@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // Kind classifies an endpoint's 2xx body, which decides what the client
@@ -119,7 +121,14 @@ type Endpoint struct {
 	// endpoint's later ones are a bodiless 204, a KindEventStream's first is
 	// 200, and a KindRedirect's are redirects.
 	Successes []Success
-	Kind      Kind
+	// A table row's: the reasons each code carries, the header parameters
+	// its fields give it, and whether the function takes an idempotency key
+	// or an If-Match tag.
+	reasons     map[string]httpwire.ReasonSet
+	wireHeaders []wireHeader
+	Kind        Kind
+	keyed       bool
+	ifMatch     bool
 }
 
 // SecurityRequirement is one OpenAPI Security Requirement Object
@@ -297,6 +306,9 @@ func (g *generator) validateEndpoints(taken map[string]string) error {
 func (e *Endpoint) claimIdents(taken map[string]string) error {
 	fn := e.tsName()
 	ids := []string{descriptorName(fn), codesName(fn), pascal(fn) + "Error", pascal(fn) + "Args"}
+	if len(e.reasons) > 0 {
+		ids = append(ids, pascal(fn)+"Reasons")
+	}
 	if e.hasFunction() {
 		ids = append(ids, fn)
 	}
@@ -782,16 +794,28 @@ type endpointArgs struct {
 	params  []argField
 	query   []argField
 	headers []Header
+	keyed   bool // takes idempotencyKey, the raw key
+	ifMatch bool // takes ifMatch, the tag a read answered
 }
 
+// The argument names of a Keyed row's key and an IfMatch row's tag.
+const (
+	argIdempotencyKey = "idempotencyKey"
+	argIfMatch        = "ifMatch"
+)
+
 func (a *endpointArgs) empty() bool {
-	return len(a.params)+len(a.query)+len(a.headers) == 0 && a.body == ""
+	return len(a.params)+len(a.query)+len(a.headers) == 0 && a.body == "" && !a.keyed && !a.ifMatch
 }
+
+// formatted reports whether request() formats a header that may refuse
+// its argument, so it may answer no request.
+func (a *endpointArgs) formatted() bool { return a.keyed || a.ifMatch }
 
 // optional reports whether every member is optional, so the whole object may
 // be omitted.
 func (a *endpointArgs) optional() bool {
-	if len(a.params) > 0 || a.body != "" {
+	if len(a.params) > 0 || a.body != "" || a.formatted() {
 		return false
 	}
 	for _, f := range a.query {
@@ -826,7 +850,7 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 // resolveArgs builds e's arguments object from its loaded Params and Query,
 // refusing two arguments of one name.
 func (g *generator) resolveArgs(e *Endpoint, engine *astEngine) (*endpointArgs, error) {
-	args := &endpointArgs{headers: e.Headers}
+	args := &endpointArgs{headers: e.Headers, keyed: e.keyed, ifMatch: e.ifMatch}
 	var err error
 	if e.Params != (Type{}) {
 		if args.params, err = paramsFields(e, engine); err != nil {
@@ -849,6 +873,12 @@ func (g *generator) resolveArgs(e *Endpoint, engine *astEngine) (*endpointArgs, 
 	if e.Request != (Type{}) {
 		args.body = g.tsName(e.Request.Name)
 		members = append(members, member{"body", "Request"})
+	}
+	if e.keyed {
+		members = append(members, member{argIdempotencyKey, "the Idempotency-Key"})
+	}
+	if e.ifMatch {
+		members = append(members, member{argIfMatch, "the If-Match tag"})
 	}
 	for _, h := range e.Headers {
 		members = append(members, member{h.Arg, "header " + h.Name})
@@ -1027,6 +1057,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
+	emitReasons(w, e, pascal(fn)+"Reasons")
 
 	param := ""
 	if !args.empty() {
@@ -1043,7 +1074,11 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	if e.Kind == KindRaw {
 		w.WriteString("  contentType: \"" + tsStringLiteral(e.ContentType) + "\",\n")
 	}
-	w.WriteString("  request(" + param + "): EndpointSpec {\n")
+	spec := "EndpointSpec"
+	if args.formatted() {
+		spec += " | undefined"
+	}
+	w.WriteString("  request(" + param + "): " + spec + " {\n")
 	emitRequestBody(w, e, codes, args, st)
 	w.WriteString("  },\n")
 	result, decode := g.endpointResult(e, st)
@@ -1066,7 +1101,42 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 		sig += ", "
 	}
 	w.WriteString("export function " + fn + "(" + sig + "opts?: ClientOpts): globalThis.Promise<ClientResult<" + result + ", " + errType + ">> {\n")
-	w.WriteString("  return clientRequest<" + result + ", " + errType + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
+	if !args.formatted() {
+		w.WriteString("  return clientRequest<" + result + ", " + errType + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
+		w.WriteString("}\n\n")
+		return
+	}
+	w.WriteString("  const spec = " + desc + ".request(" + call + ");\n")
+	w.WriteString("  if (spec === undefined) {\n")
+	w.WriteString("    return globalThis.Promise.resolve<ClientResult<" + result + ", " + errType + ">>({ ok: false, failure: \"invalid\", status: 0 });\n")
+	w.WriteString("  }\n")
+	w.WriteString("  return clientRequest<" + result + ", " + errType + ">(spec, " + desc + ".decode, opts);\n")
+	w.WriteString("}\n\n")
+}
+
+// emitReasons writes the reasons each code of e's union may carry, in the
+// union's order; an open set also takes any other string.
+func emitReasons(w *strings.Builder, e *Endpoint, name string) {
+	if len(e.reasons) == 0 {
+		return
+	}
+	w.WriteString("export interface " + name + " {\n")
+	for _, er := range e.Errors {
+		set, ok := e.reasons[er.Code]
+		if !ok {
+			continue
+		}
+		alts := make([]string, 0, len(set.Listed)+1)
+		for _, r := range set.Listed {
+			alts = append(alts, "\""+tsStringLiteral(r)+"\"")
+		}
+		if set.Open {
+			// string & {} keeps the listed literals in an editor's completions,
+			// which a bare string would absorb.
+			alts = append(alts, "(string & {})")
+		}
+		w.WriteString("  readonly " + er.Code + ": " + strings.Join(alts, " | ") + ";\n")
+	}
 	w.WriteString("}\n\n")
 }
 
@@ -1104,6 +1174,12 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 		used.typeRef(args.body)
 		member("", "body", args.body, false)
 	}
+	if args.keyed {
+		member(jsDoc("", "The idempotency key, sent quoted as Idempotency-Key."), argIdempotencyKey, tsString, false)
+	}
+	if args.ifMatch {
+		member(jsDoc("", "The tag a read of the row answered, sent as If-Match."), argIfMatch, tsString, false)
+	}
 	for _, h := range args.headers {
 		member(jsDoc("", h.Description), h.Arg, tsString, !h.Required)
 	}
@@ -1119,8 +1195,17 @@ func useArgType(ts string, used *usedIdents) {
 
 // emitRequestBody writes request()'s statements, building the EndpointSpec.
 func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpointArgs, st *clientState) {
-	if len(args.headers) > 0 {
+	sendsHeaders := len(args.headers) > 0 || args.formatted()
+	if sendsHeaders {
 		w.WriteString("    const headers: globalThis.Record<string, string> = {};\n")
+	}
+	if args.keyed {
+		emitFormatted(w, formatKey, argIdempotencyKey, headerIdempotencyKey)
+	}
+	if args.ifMatch {
+		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
+	}
+	if len(args.headers) > 0 {
 		for _, h := range args.headers {
 			set := "headers[\"" + h.Name + "\"] = args." + h.Arg + ";"
 			if h.Required {
@@ -1139,12 +1224,41 @@ func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpoi
 	if args.body != "" {
 		w.WriteString("      body: args.body,\n")
 	}
-	if len(args.headers) > 0 {
+	if sendsHeaders {
 		w.WriteString("      headers,\n")
 	}
 	w.WriteString("      codes: " + codes + ",\n")
 	w.WriteString("      write: " + strconv.FormatBool(e.Method != http.MethodGet) + ",\n")
 	w.WriteString("    };\n")
+}
+
+// formatterImports are the httpwire header formatters the client of
+// endpoints imports: one per header some endpoint formats.
+func formatterImports(endpoints []Endpoint) []string {
+	var out []string
+	if slices.ContainsFunc(endpoints, func(e Endpoint) bool { return e.keyed }) {
+		out = append(out, formatKey)
+	}
+	if slices.ContainsFunc(endpoints, func(e Endpoint) bool { return e.ifMatch }) {
+		out = append(out, formatTag)
+	}
+	return out
+}
+
+// The @cplieger/httpwire formatters of the Idempotency-Key and If-Match
+// values.
+const (
+	formatKey = "idempotencyKeyHeader"
+	formatTag = "ifMatchHeader"
+)
+
+// emitFormatted writes the statements that set header from args.<arg>
+// through httpwire's formatter, answering no request when it refuses the
+// value.
+func emitFormatted(w *strings.Builder, formatter, arg, header string) {
+	w.WriteString("    const " + arg + " = " + formatter + "(args." + arg + ");\n")
+	w.WriteString("    if (" + arg + " === undefined) {\n      return undefined;\n    }\n")
+	w.WriteString("    headers[\"" + header + "\"] = " + arg + ";\n")
 }
 
 // pathExpr renders the request path: the path with each placeholder
@@ -1271,6 +1385,9 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 		w.WriteString("import type { ClientResult, EndpointSpec } from \"" + transport + "\";\n")
 	} else {
 		w.WriteString("import type { EndpointSpec } from \"" + transport + "\";\n")
+	}
+	if formatters := formatterImports(g.Endpoints); len(formatters) > 0 {
+		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}
 	if st.used.helpers[helperDecodeArray] {
 		w.WriteString("import { decodeArray } from \"" + g.validatorsSpec(g.o.clientFilename) + "\";\n")

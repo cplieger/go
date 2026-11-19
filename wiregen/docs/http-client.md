@@ -145,6 +145,20 @@ export const usersRegisterEndpoint = {
 
 A `Header` is a typed string argument of its endpoint's function, named `Arg`, which the descriptor puts in `EndpointSpec.headers` under `Name`. It is also a header parameter in the OpenAPI document with `minLength`, `maxLength` and the printable-ASCII pattern `httpwire.PatternHeader`. An endpoint without the header has no such argument, so `tsc` refuses a call that passes one.
 
+## A table's access and headers
+
+A `Registry.Table` row's fields give its operation, its arguments and its descriptor more than a hand-filled `Endpoint` holds:
+
+- `security` from its `Access` class, over the schemes `session` (an `apiKey` in a cookie) and `key` (an `http` `bearer` scheme), which `OpenAPI.SecuritySchemes` must declare: `Public` is `[]`, `Session` `[{"session": []}]`, `Key` `[{"key": [scope]}]` (`[]` with no scope), and `Scoped` `[{"session": []}, {"key": [scope]}]`.
+- `x-access`, the `Access` as `{"class": "public" | "session" | "key" | "scoped", "scope"?, "recent_auth"?, "person_only"?, "https"?, "passive"?}`, a flag present only when set.
+- `x-person-only` `{"actions": [...], "description"}` on a `PersonOnly` row or one listing `PersonActions`; `x-personal: true` on a `Personal` row; `x-shown-once: true` on a `ShownOnce` row.
+- `x-reasons` `{"<code>": {"listed": [...], "open"?: true}}` from `Reasons`, and in the client `export interface NotesSaveReasons { readonly <code>: "a" | "b"; }`, an open set's type ending `| (string & {})`, so it takes any string while an editor still offers the listed ones.
+- `x-events-access` `{"<event>": <x-access>}` on a stream row, for each event with `Readers`.
+- `x-client-floor`, the table's `ClientHeader`, at the document root.
+- header parameters: `Idempotency-Key`, required on a `Keyed` row, 3 to 512 printable bytes (an RFC 9651 String around a key of 1 to 255 characters); `If-Match`, required on an `IfMatch` row, a string; `Wire-Version`, optional on every write, 16 printable bytes; and the `ClientHeader`, optional on every row, mount rows included.
+
+A `Keyed` row's function takes `idempotencyKey`, the raw key, and an `IfMatch` row's takes `ifMatch`, the tag a read answered. `request()` formats each with `idempotencyKeyHeader` or `ifMatchHeader` from `@cplieger/httpwire`, imported only when a row uses it, and answers `undefined` when the formatter refuses the value; the function then returns `{ok: false, failure: "invalid", status: 0}` and sends nothing. `Wire-Version` is the transport's and the client floor header a script's, so neither is an argument.
+
 ## Validation
 
 The table is validated before any file is written, and each failure is a named error from `Generate`. It rejects:
@@ -158,6 +172,7 @@ The table is validated before any file is written, and each failure is a named e
 - a `Request` on a GET, a `ContentType` anywhere but a raw endpoint, an event-stream or redirect endpoint that is not a GET, or a redirect with headers.
 - a success after the first with no status, a status listed twice, a status that does not fit the kind or its place (an event stream's first success other than 200), a body its status or kind cannot carry or none where its status needs one, or `Array` without a `Response`. Each error names the endpoint, the status and the fix.
 - a header whose name is not an RFC 9110 token, whose `Arg` is not an identifier, or whose byte bounds are inverted, or a header or `Arg` declared twice.
+- a `Table` beside `Endpoints`, `Events` or `ErrorEnvelope`, without `WithOpenAPIFiles`, underived (a row with no `Errors`, or no `Catalog`), with a code its catalog lacks, with an event name of two data types, without the `session` and `key` security schemes, or with a `ClientHeader` naming `Idempotency-Key`, `If-Match` or `Wire-Version`.
 - an error code that is not lower snake case, is listed twice, has a status outside 400 to 599, or differs from another endpoint's listing, or an extension key that does not start with `x-`.
 
 ## Transport module

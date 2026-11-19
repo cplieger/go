@@ -329,6 +329,7 @@ func (g *generator) claimIdents() (map[string]string, error) {
 	if len(g.Endpoints) > 0 {
 		claim("the client module", clientReserved...)
 	}
+	claim("the client module", formatterImports(g.Endpoints)...)
 	arbs := g.o.arbitrariesFilename != ""
 	if arbs {
 		claim("the arbitraries module", arbitrariesIdents...)

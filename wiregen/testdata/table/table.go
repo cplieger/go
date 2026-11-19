@@ -70,6 +70,11 @@ type User struct {
 	Name string `json:"name"`
 }
 
+// KeySecret is a rotated key, shown once.
+type KeySecret struct {
+	Key string `json:"key"`
+}
+
 // NoteChanged is the stream's event data.
 type NoteChanged struct {
 	ID string `json:"id"`
@@ -115,8 +120,10 @@ func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: Catalog(),
 		Prefix:  "/api",
-		Sources: []httpwire.FeedSource{{Name: "store", Log: true}},
-		Kinds:   []httpwire.FeedKind{{Name: "notes", Source: "store"}},
+		// ClientHeader names a client version floor's header.
+		ClientHeader: "Fixture-Version",
+		Sources:      []httpwire.FeedSource{{Name: "store", Log: true}},
+		Kinds:        []httpwire.FeedKind{{Name: "notes", Source: "store"}},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.list", Method: http.MethodGet, Path: "/api/notes", Summary: "List notes", Description: "Lists the notes, a page at a time.",
@@ -130,6 +137,10 @@ func Table() *httpwire.Table {
 				Name: "notes.save", Method: http.MethodPut, Path: "/api/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[NoteParams](), Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](),
 				Access: session, Codes: []string{"note_missing"}, IfMatch: true,
+				Reasons: map[string]httpwire.ReasonSet{
+					"note_missing": {Listed: []string{"deleted", "archived"}},
+					"bad_body":     {Listed: []string{"text"}, Open: true},
+				},
 			},
 			{
 				Name: "notes.remove", Method: http.MethodDelete, Path: "/api/notes/{id}", Summary: "Remove a note", Description: "Removes a note.",
@@ -137,7 +148,7 @@ func Table() *httpwire.Table {
 			},
 			{
 				Name: "notes.recent", Method: http.MethodGet, Path: "/api/notes/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
-				Response: reflect.TypeFor[[]Note](), Access: session, Successes: []httpwire.Success{{Status: http.StatusNoContent}},
+				Response: reflect.TypeFor[[]Note](), Access: session, Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Personal: true,
 			},
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/api/jobs", Summary: "Start a job", Description: "Starts a job.",
@@ -160,7 +171,16 @@ func Table() *httpwire.Table {
 			{
 				Name: "events.stream", Method: http.MethodGet, Path: "/api/events", Summary: "Events", Description: "Streams the note events.",
 				Kind: httpwire.Stream, Access: session,
-				Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: session}},
+				Events: []httpwire.Event{
+					{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: session},
+					{Name: "job_done", Data: reflect.TypeFor[Job](), Readers: httpwire.Access{Class: httpwire.Key, Scope: "read"}},
+					{Name: "heartbeat", Data: reflect.TypeFor[NoteChanged]()},
+				},
+			},
+			{
+				Name: "keys.rotate", Method: http.MethodPost, Path: "/api/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
+				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
+				Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true},
 			},
 		},
 		Mounts: []httpwire.Mount{{

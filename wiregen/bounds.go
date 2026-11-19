@@ -214,7 +214,7 @@ func (b *bounds) addKeywords(s map[string]any) {
 		s["maxLength"], s[maxBytesKeyword] = b.maxBytes, b.maxBytes
 	}
 	if b.pattern != "" {
-		s["pattern"] = b.pattern
+		s[kwPattern] = b.pattern
 	}
 	if b.hasCount {
 		if !b.list {

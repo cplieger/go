@@ -80,6 +80,17 @@
         ],
         "type": "object"
       },
+      "KeySecret": {
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
       "List_Note": {
         "properties": {
           "items": {
@@ -196,6 +207,17 @@
         ],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "fixture_session",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -208,6 +230,17 @@
       "get": {
         "description": "Exports an archive.",
         "operationId": "archive.export",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -223,11 +256,16 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -345,14 +383,32 @@
             }
           }
         },
-        "security": [],
-        "summary": "Export"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export",
+        "x-access": {
+          "class": "session"
+        }
       }
     },
     "/api/auth/sso": {
       "get": {
         "description": "Redirects to the identity provider.",
         "operationId": "auth.sso",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "303": {
             "description": "See Other",
@@ -374,11 +430,16 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -480,13 +541,27 @@
           }
         },
         "security": [],
-        "summary": "Sign in elsewhere"
+        "summary": "Sign in elsewhere",
+        "x-access": {
+          "class": "public"
+        }
       }
     },
     "/api/events": {
       "get": {
         "description": "Streams the note events.",
         "operationId": "events.stream",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -495,6 +570,12 @@
                   "type": "string"
                 },
                 "x-events": {
+                  "heartbeat": {
+                    "$ref": "#/components/schemas/NoteChanged"
+                  },
+                  "job_done": {
+                    "$ref": "#/components/schemas/Job"
+                  },
                   "note_changed": {
                     "$ref": "#/components/schemas/NoteChanged"
                   }
@@ -511,11 +592,16 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -650,8 +736,24 @@
             }
           }
         },
-        "security": [],
-        "summary": "Events"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Events",
+        "x-access": {
+          "class": "session"
+        },
+        "x-events-access": {
+          "job_done": {
+            "class": "key",
+            "scope": "read"
+          },
+          "note_changed": {
+            "class": "session"
+          }
+        }
       }
     },
     "/api/files/{name}": {
@@ -668,6 +770,15 @@
               "type": "string",
               "x-max-bytes": 255
             }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -676,6 +787,23 @@
               "application/octet-stream": {}
             },
             "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: upgrade_required",
+            "x-error-codes": {
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
           },
           "403": {
             "content": {
@@ -768,14 +896,54 @@
             }
           }
         },
-        "security": [],
-        "summary": "Read a file"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read a file",
+        "x-access": {
+          "class": "session"
+        }
       }
     },
     "/api/jobs": {
       "post": {
         "description": "Starts a job.",
         "operationId": "jobs.start",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 3,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -805,7 +973,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required",
+            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
             "x-error-codes": {
               "bad_body": {
                 "no_effect": false,
@@ -820,6 +988,11 @@
               "idempotency_key_required": {
                 "no_effect": false,
                 "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -1057,8 +1230,240 @@
             }
           }
         },
-        "security": [],
-        "summary": "Start a job"
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "key": [
+              "operate"
+            ]
+          }
+        ],
+        "summary": "Start a job",
+        "x-access": {
+          "class": "scoped",
+          "scope": "operate"
+        }
+      }
+    },
+    "/api/keys/rotate": {
+      "post": {
+        "description": "Rotates the API key and answers it once.",
+        "operationId": "keys.rotate",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeySecret"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, person_required, host_not_allowed",
+            "x-error-codes": {
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              },
+              "person_required": {
+                "no_effect": false,
+                "remediation": "Do this from a signed-in session; an API key cannot.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: wire_mismatch",
+            "x-error-codes": {
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rotate the key",
+        "x-access": {
+          "class": "session",
+          "person_only": true,
+          "recent_auth": true
+        },
+        "x-person-only": {
+          "actions": [
+            "key_rotate"
+          ],
+          "description": "Reachable only by a person's session, stepped up where the row asks for recent authentication or the action steps up, or by the owner over the app's admin socket; never by an API key."
+        },
+        "x-shown-once": true
       }
     },
     "/api/notes": {
@@ -1085,6 +1490,15 @@
               "minimum": 1,
               "type": "integer"
             }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1106,7 +1520,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_query, cursor_invalid, idempotency_key_unsupported",
+            "description": "Bad Request: bad_query, cursor_invalid, idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "bad_query": {
                 "no_effect": false,
@@ -1121,6 +1535,11 @@
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -1238,14 +1657,32 @@
             }
           }
         },
-        "security": [],
-        "summary": "List notes"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List notes",
+        "x-access": {
+          "class": "session"
+        }
       }
     },
     "/api/notes/recent": {
       "get": {
         "description": "Lists the latest notes, or none.",
         "operationId": "notes.recent",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1274,11 +1711,16 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -1396,8 +1838,16 @@
             }
           }
         },
-        "security": [],
-        "summary": "Recent notes"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Recent notes",
+        "x-access": {
+          "class": "session"
+        },
+        "x-personal": true
       }
     },
     "/api/notes/{id}": {
@@ -1414,6 +1864,26 @@
               "type": "string",
               "x-max-bytes": 64
             }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1428,11 +1898,16 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -1572,8 +2047,15 @@
             }
           }
         },
-        "security": [],
-        "summary": "Remove a note"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove a note",
+        "x-access": {
+          "class": "session"
+        }
       },
       "get": {
         "description": "Reads one note.",
@@ -1587,6 +2069,15 @@
               "maxLength": 64,
               "type": "string",
               "x-max-bytes": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
             }
           }
         ],
@@ -1609,11 +2100,16 @@
                 }
               }
             },
-            "description": "Bad Request: idempotency_key_unsupported",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -1736,8 +2232,15 @@
             }
           }
         },
-        "security": [],
-        "summary": "Read a note"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read a note",
+        "x-access": {
+          "class": "session"
+        }
       },
       "put": {
         "description": "Saves a note read at its tag.",
@@ -1751,6 +2254,34 @@
               "maxLength": 64,
               "type": "string",
               "x-max-bytes": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
             }
           }
         ],
@@ -1783,7 +2314,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, if_match_invalid, idempotency_key_unsupported",
+            "description": "Bad Request: bad_body, if_match_invalid, idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "bad_body": {
                 "no_effect": false,
@@ -1798,6 +2329,11 @@
               "if_match_invalid": {
                 "no_effect": false,
                 "remediation": "Send If-Match as the quoted tag a read of the row returned.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -2010,14 +2546,57 @@
             }
           }
         },
-        "security": [],
-        "summary": "Save a note"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Save a note",
+        "x-access": {
+          "class": "session"
+        },
+        "x-reasons": {
+          "bad_body": {
+            "listed": [
+              "text"
+            ],
+            "open": true
+          },
+          "note_missing": {
+            "listed": [
+              "deleted",
+              "archived"
+            ]
+          }
+        }
       }
     },
     "/api/users": {
       "post": {
         "description": "Registers a user, or answers the one already registered.",
         "operationId": "users.register",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2057,7 +2636,7 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, idempotency_key_unsupported",
+            "description": "Bad Request: bad_body, idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "bad_body": {
                 "no_effect": false,
@@ -2067,6 +2646,11 @@
               "idempotency_key_unsupported": {
                 "no_effect": false,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
                 "status": 400
               }
             }
@@ -2224,8 +2808,12 @@
           }
         },
         "security": [],
-        "summary": "Register"
+        "summary": "Register",
+        "x-access": {
+          "class": "public"
+        }
       }
     }
-  }
+  },
+  "x-client-floor": "Fixture-Version"
 }

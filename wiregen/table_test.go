@@ -3,6 +3,7 @@ package wiregen_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,10 +36,19 @@ func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
 	return d
 }
 
+// fixtureInfo is the document's info with the two security schemes a
+// table's access classes name.
+func fixtureInfo() wiregen.OpenAPIInfo {
+	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0", SecuritySchemes: map[string]wiregen.SecurityScheme{
+		"session": {Type: "apiKey", In: "cookie", Name: "fixture_session"},
+		"key":     {Type: "http", Scheme: "bearer"},
+	}}
+}
+
 func tableRegistry(d *httpwire.Table) *testRegistry {
 	r := newTestRegistry(wiregen.WithOpenAPIFiles("openapi.json"))
 	r.Table = d
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
+	r.OpenAPI = fixtureInfo()
 	return r
 }
 
@@ -339,8 +349,12 @@ func TestTableStreamEvents(t *testing.T) {
 		doc := tableDoc(t, d)
 		row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "events.stream" })]
 		events := obj(obj(obj(obj(obj(operationOf(doc, row)["responses"])["200"])["content"])["text/event-stream"])["x-events"])
-		if len(events) != 1 || refName(obj(events["note_changed"])) != "NoteChanged" {
-			t.Errorf("x-events = %v, want note_changed as NoteChanged", events)
+		got := map[string]string{}
+		for ev, s := range events {
+			got[ev] = refName(obj(s))
+		}
+		if want := map[string]string{"note_changed": "NoteChanged", "job_done": "Job", "heartbeat": "NoteChanged"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("x-events = %v, want %v", got, want)
 		}
 	})
 	t.Run("each stream its own events", func(t *testing.T) {
@@ -348,13 +362,13 @@ func TestTableStreamEvents(t *testing.T) {
 			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 				Name: "jobs.stream", Method: http.MethodGet, Path: "/api/jobs/events", Summary: "Job events", Description: "Streams job events.",
 				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
-				Events: []httpwire.Event{{Name: "job_done", Data: reflect.TypeFor[table.Job]()}},
+				Events: []httpwire.Event{{Name: "job_progress", Data: reflect.TypeFor[table.Job]()}},
 			})
 		})
 		doc := tableDoc(t, d)
 		for name, want := range map[string]map[string]string{
-			"events.stream": {"note_changed": "NoteChanged"},
-			"jobs.stream":   {"job_done": "Job"},
+			"events.stream": {"note_changed": "NoteChanged", "job_done": "Job", "heartbeat": "NoteChanged"},
+			"jobs.stream":   {"job_progress": "Job"},
 		} {
 			row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == name })]
 			events := obj(obj(obj(obj(obj(operationOf(doc, row)["responses"])["200"])["content"])["text/event-stream"])["x-events"])
@@ -539,6 +553,18 @@ func TestTableRefusals(t *testing.T) {
 				})
 			})
 		}},
+		{name: "no session scheme", want: `a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie`, edit: func(r *wiregen.Registry) {
+			delete(r.OpenAPI.SecuritySchemes, "session")
+		}},
+		{name: "a session scheme outside a cookie", want: `a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie`, edit: func(r *wiregen.Registry) {
+			r.OpenAPI.SecuritySchemes["session"] = wiregen.SecurityScheme{Type: "apiKey", In: "header", Name: "Fixture-Session"}
+		}},
+		{name: "no key scheme", want: `a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme`, edit: func(r *wiregen.Registry) {
+			delete(r.OpenAPI.SecuritySchemes, "key")
+		}},
+		{name: "a key scheme that is no bearer", want: `a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme`, edit: func(r *wiregen.Registry) {
+			r.OpenAPI.SecuritySchemes["key"] = wiregen.SecurityScheme{Type: "http", Scheme: "basic"}
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := tableRegistry(derivedTable(t))
@@ -550,7 +576,7 @@ func TestTableRefusals(t *testing.T) {
 		})
 	}
 	t.Run("no OpenAPI file", func(t *testing.T) {
-		r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}}
+		r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: fixtureInfo()}
 		err := r.Generate(t.Context(), wiregen.WithTSDir(t.TempDir()))
 		if err == nil || !strings.Contains(err.Error(), "a Table needs WithOpenAPIFiles") {
 			t.Errorf("Generate = %v, want WithOpenAPIFiles required", err)
@@ -570,6 +596,11 @@ func snapshotRows(rows []httpwire.Endpoint) []httpwire.Endpoint {
 		ep.Events = slices.Clone(ep.Events)
 		ep.PersonActions = slices.Clone(ep.PersonActions)
 		ep.Errors = slices.Clone(ep.Errors)
+		ep.Reasons = maps.Clone(ep.Reasons)
+		for code, set := range ep.Reasons {
+			set.Listed = slices.Clone(set.Listed)
+			ep.Reasons[code] = set
+		}
 	}
 	return out
 }
@@ -578,7 +609,7 @@ func TestTableLeavesTableUnchanged(t *testing.T) {
 	d := derivedTable(t)
 	before := snapshotRows(tableRows(d))
 	dir := t.TempDir()
-	r := &wiregen.Registry{Table: d, OpenAPI: wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}}
+	r := &wiregen.Registry{Table: d, OpenAPI: fixtureInfo()}
 	doc := filepath.Join(dir, "openapi.json")
 	for range 2 {
 		if err := r.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc)); err != nil {
@@ -614,7 +645,7 @@ func TestTableDeadsetEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(mirror, "web", "package.json"), `{"name": "app"}`)
-	r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}}
+	r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: fixtureInfo()}
 	err = r.Generate(t.Context(), wiregen.WithTSDir(filepath.Join(mirror, "web", "src", "wire")),
 		wiregen.WithOpenAPIFiles(filepath.Join(mirror, "openapi.json")),
 		wiregen.WithDeadsetEdges(root), wiregen.WithDeadsetEdgesFile(filepath.Join(mirror, "deadset-edges.json")))

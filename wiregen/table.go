@@ -3,6 +3,7 @@ package wiregen
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -69,6 +70,25 @@ func (g *generator) checkTableRegistry() error {
 		return errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
 	case g.Table.Catalog == nil:
 		return errors.New("wiregen: the Table has no Catalog; pass the table through httpwire.Derive")
+	case slices.ContainsFunc(ownHeaders, func(h string) bool { return strings.EqualFold(h, g.Table.ClientHeader) }):
+		return fmt.Errorf("wiregen: the Table's ClientHeader %q names a header the binder or the transport sends itself", g.Table.ClientHeader)
+	}
+	return checkTableSchemes(g.OpenAPI.SecuritySchemes)
+}
+
+// The security schemes a table's access classes name.
+const (
+	schemeSession = "session"
+	schemeKey     = "key"
+)
+
+func checkTableSchemes(s map[string]SecurityScheme) error {
+	if sc, ok := s[schemeSession]; !ok || sc.Type != "apiKey" || sc.In != "cookie" {
+		return errors.New(`wiregen: a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie, which its Session and Scoped rows name`)
+	}
+	// An auth scheme name is case-insensitive (RFC 9110 section 11.1).
+	if sc, ok := s[schemeKey]; !ok || sc.Type != "http" || !strings.EqualFold(sc.Scheme, "bearer") {
+		return errors.New(`wiregen: a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme, which its Key and Scoped rows name`)
 	}
 	return nil
 }
@@ -136,7 +156,13 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		Name: row.Name, Method: row.Method, Path: row.Path, ContentType: row.ContentType,
 		Summary: row.Summary, Description: row.Description, Kind: kind,
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
-		Successes: []Success{tableSuccess(row.Status, row.Response)},
+		Successes:   []Success{tableSuccess(row.Status, row.Response)},
+		Security:    accessSecurity(row.Access),
+		Extensions:  rowExtensions(row),
+		reasons:     row.Reasons,
+		wireHeaders: rowHeaders(t, row),
+		keyed:       row.Keyed,
+		ifMatch:     row.IfMatch,
 	}
 	for _, s := range row.Successes {
 		e.Successes = append(e.Successes, tableSuccess(s.Status, s.Response))
@@ -169,4 +195,128 @@ func (g *generator) eventsOf(e *Endpoint) []Event {
 		return g.streamEvents[e.Name]
 	}
 	return g.Events
+}
+
+// accessSecurity is the requirement list of a row's admission class: a
+// Scoped row admits a session or a key holding its scope.
+func accessSecurity(a httpwire.Access) []SecurityRequirement {
+	var scopes []string
+	if a.Scope != "" {
+		scopes = []string{a.Scope}
+	}
+	key := SecurityRequirement{schemeKey: scopes}
+	switch a.Class {
+	case httpwire.Session:
+		return []SecurityRequirement{{schemeSession: nil}}
+	case httpwire.Key:
+		return []SecurityRequirement{key}
+	case httpwire.Scoped:
+		return []SecurityRequirement{{schemeSession: nil}, key}
+	}
+	return nil
+}
+
+var classNames = map[httpwire.Class]string{
+	httpwire.Public: "public", httpwire.Session: "session", httpwire.Key: "key", httpwire.Scoped: "scoped",
+}
+
+// accessValue is an Access as the document's x-access object: its class,
+// and its scope and each flag only when set.
+func accessValue(a httpwire.Access) map[string]any {
+	m := map[string]any{"class": classNames[a.Class]}
+	if a.Scope != "" {
+		m["scope"] = a.Scope
+	}
+	for name, set := range map[string]bool{"recent_auth": a.RecentAuth, "person_only": a.PersonOnly, "https": a.HTTPS, "passive": a.Passive} {
+		if set {
+			m[name] = true
+		}
+	}
+	return m
+}
+
+// personOnlyText is the reach of every person-only action.
+const personOnlyText = "Reachable only by a person's session, stepped up where the row asks for recent authentication or the action steps up, or by the owner over the app's admin socket; never by an API key."
+
+// rowExtensions are the operation's x- members a row's fields give it.
+func rowExtensions(row *httpwire.Endpoint) map[string]any {
+	ext := map[string]any{"x-access": accessValue(row.Access)}
+	if row.Access.PersonOnly || len(row.PersonActions) > 0 {
+		ext["x-person-only"] = map[string]any{"actions": append([]string{}, row.PersonActions...), kwDescription: personOnlyText}
+	}
+	if row.Personal {
+		ext["x-personal"] = true
+	}
+	if row.ShownOnce {
+		ext["x-shown-once"] = true
+	}
+	if len(row.Reasons) > 0 {
+		reasons := map[string]any{}
+		for code, set := range row.Reasons {
+			r := map[string]any{"listed": append([]string{}, set.Listed...)}
+			if set.Open {
+				r["open"] = true
+			}
+			reasons[code] = r
+		}
+		ext["x-reasons"] = reasons
+	}
+	readers := map[string]any{}
+	for _, ev := range row.Events {
+		if ev.Readers != (httpwire.Access{}) {
+			readers[ev.Name] = accessValue(ev.Readers)
+		}
+	}
+	if len(readers) > 0 {
+		ext["x-events-access"] = readers
+	}
+	return ext
+}
+
+// ownHeaders are the request headers the binder reads or the transport
+// sends itself.
+var ownHeaders = []string{headerIdempotencyKey, headerIfMatch, headerWireVersion}
+
+const (
+	headerIdempotencyKey = "Idempotency-Key"
+	headerIfMatch        = "If-Match"
+	headerWireVersion    = "Wire-Version"
+	// maxIdempotencyKey is the longest key httpwire takes (its
+	// idempotencyKeyOf): the header holds it as an RFC 9651 String, two
+	// quotes around it and each quote or backslash escaped.
+	maxIdempotencyKey = 255
+)
+
+// wireVersionLen is the length of every Wire-Version, the hash's.
+var wireVersionLen = len(httpwire.WireVersion([]byte("{}")))
+
+// wireHeader is a header parameter a row's fields give its operation, which
+// the client function never takes as its own argument.
+type wireHeader struct {
+	schema   map[string]any
+	name     string
+	required bool
+}
+
+// rowHeaders are row's header parameters: the Idempotency-Key a Keyed row
+// takes, the If-Match an IfMatch row takes, the Wire-Version a write may
+// carry and t's client floor header.
+func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint) []wireHeader {
+	printable := func(lo, hi int) map[string]any {
+		return map[string]any{kwType: schemaString, "minLength": lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
+	}
+	var hs []wireHeader
+	if row.Keyed {
+		hs = append(hs, wireHeader{name: headerIdempotencyKey, required: true, schema: printable(1+2, 2*maxIdempotencyKey+2)})
+	}
+	if row.IfMatch {
+		hs = append(hs, wireHeader{name: headerIfMatch, required: true, schema: map[string]any{kwType: schemaString}})
+	}
+	if row.Method != http.MethodGet {
+		hs = append(hs, wireHeader{name: headerWireVersion, schema: printable(wireVersionLen, wireVersionLen)})
+	}
+	if t.ClientHeader != "" {
+		hs = append(hs, wireHeader{name: t.ClientHeader, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
+	}
+	return hs
 }

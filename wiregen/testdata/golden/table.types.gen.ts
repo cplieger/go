@@ -38,6 +38,11 @@ export interface JobStart {
   kind: string;
 }
 
+/** KeySecret is a rotated key, shown once. */
+export interface KeySecret {
+  key: string;
+}
+
 /**
  * List is a List row's Response, or embedded in it beside the app's own
  * fields. The binder writes a nil Items as [] and answers internal_error,

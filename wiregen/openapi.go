@@ -47,6 +47,8 @@ const (
 	kwName        = "name"
 	kwSchema      = "schema"
 	kwContent     = "content"
+	kwPattern     = "pattern"
+	inHeader      = "header"
 	schemaString  = "string"
 	schemaNull    = "null"
 	schemaObject  = "object"
@@ -137,7 +139,7 @@ func validateSecurityScheme(s *SecurityScheme) error {
 			return errors.New("type http needs a Scheme")
 		}
 	case "apiKey":
-		if s.Name == "" || (s.In != "header" && s.In != "query" && s.In != "cookie") {
+		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != "cookie") {
 			return errors.New("type apiKey needs a Name and In of header, query or cookie")
 		}
 	case "mutualTLS":
@@ -188,6 +190,9 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: g.OpenAPI.Description}),
 		"paths":      paths,
 		"components": components,
+	}
+	if g.Table != nil && g.Table.ClientHeader != "" {
+		doc["x-client-floor"] = g.Table.ClientHeader
 	}
 	var out strings.Builder
 	enc := json.NewEncoder(&out)
@@ -602,7 +607,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 			if r[0] < 0 {
 				pattern = httpwire.PatternJSONInt
 			}
-			s["propertyNames"] = map[string]any{"pattern": pattern}
+			s["propertyNames"] = map[string]any{kwPattern: pattern}
 		}
 	default:
 		s = map[string]any{kwType: scalarTypes[f.Kind]}
@@ -715,13 +720,16 @@ func (b *docBuilder) parameters(e *Endpoint) []any {
 	}
 	for _, h := range e.Headers {
 		p := map[string]any{
-			kwName: h.Name, "in": "header", kwRequired: h.Required,
-			kwSchema: map[string]any{kwType: schemaString, "minLength": h.MinBytes, "maxLength": h.MaxBytes, "pattern": httpwire.PatternHeader},
+			kwName: h.Name, "in": inHeader, kwRequired: h.Required,
+			kwSchema: map[string]any{kwType: schemaString, "minLength": h.MinBytes, "maxLength": h.MaxBytes, kwPattern: httpwire.PatternHeader},
 		}
 		if h.Description != "" {
 			p[kwDescription] = h.Description
 		}
 		out = append(out, p)
+	}
+	for _, h := range e.wireHeaders {
+		out = append(out, map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema})
 	}
 	return out
 }

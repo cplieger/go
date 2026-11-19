@@ -2,9 +2,10 @@
 
 import { clientRequest } from "@cplieger/reactive/fetch";
 import type { ClientResult, EndpointSpec } from "@cplieger/reactive/fetch";
+import { idempotencyKeyHeader, ifMatchHeader } from "@cplieger/httpwire";
 import { decodeArray } from "./validators.gen.js";
-import { decodeJob, decodeList_Note, decodeNote, decodeUser } from "./decoders.gen.js";
-import type { Job, JobStart, List_Note, Note, NoteBody, Registration, User } from "./types.gen.js";
+import { decodeJob, decodeKeySecret, decodeList_Note, decodeNote, decodeUser } from "./decoders.gen.js";
+import type { Job, JobStart, KeySecret, List_Note, Note, NoteBody, Registration, User } from "./types.gen.js";
 
 /** Options accepted by every generated client function. */
 export interface ClientOpts {
@@ -38,7 +39,7 @@ export interface NotesListArgs {
   readonly limit?: number;
 }
 
-const notesListCodes = ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesListCodes = ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type NotesListError = (typeof notesListCodes)[number];
 
@@ -82,7 +83,7 @@ export interface NotesReadArgs {
   readonly id: string;
 }
 
-const notesReadCodes = ["note_missing", "idempotency_key_unsupported", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesReadCodes = ["note_missing", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type NotesReadError = (typeof notesReadCodes)[number];
 
@@ -125,11 +126,18 @@ export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Pr
 export interface NotesSaveArgs {
   readonly id: string;
   readonly body: NoteBody;
+  /** The tag a read of the row answered, sent as If-Match. */
+  readonly ifMatch: string;
 }
 
-const notesSaveCodes = ["note_missing", "unsupported_media_type", "bad_body", "body_too_large", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesSaveCodes = ["note_missing", "unsupported_media_type", "bad_body", "body_too_large", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type NotesSaveError = (typeof notesSaveCodes)[number];
+
+export interface NotesSaveReasons {
+  readonly note_missing: "deleted" | "archived";
+  readonly bad_body: "text" | (string & {});
+}
 
 /**
  * Save a note
@@ -142,11 +150,18 @@ export const notesSaveEndpoint = {
   path: "/api/notes/{id}",
   codes: notesSaveCodes,
   statuses: [200],
-  request(args: NotesSaveArgs): EndpointSpec {
+  request(args: NotesSaveArgs): EndpointSpec | undefined {
+    const headers: globalThis.Record<string, string> = {};
+    const ifMatch = ifMatchHeader(args.ifMatch);
+    if (ifMatch === undefined) {
+      return undefined;
+    }
+    headers["If-Match"] = ifMatch;
     return {
       method: "PUT",
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
       body: args.body,
+      headers,
       codes: notesSaveCodes,
       write: true,
     };
@@ -165,14 +180,18 @@ export const notesSaveEndpoint = {
  * Saves a note read at its tag.
  */
 export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError>> {
-  return clientRequest<Note, NotesSaveError>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
+  const spec = notesSaveEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<Note, NotesSaveError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<Note, NotesSaveError>(spec, notesSaveEndpoint.decode, opts);
 }
 
 export interface NotesRemoveArgs {
   readonly id: string;
 }
 
-const notesRemoveCodes = ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesRemoveCodes = ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type NotesRemoveError = (typeof notesRemoveCodes)[number];
 
@@ -212,7 +231,7 @@ export function notesRemove(args: NotesRemoveArgs, opts?: ClientOpts): globalThi
   return clientRequest<undefined, NotesRemoveError>(notesRemoveEndpoint.request(args), notesRemoveEndpoint.decode, opts);
 }
 
-const notesRecentCodes = ["idempotency_key_unsupported", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesRecentCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type NotesRecentError = (typeof notesRecentCodes)[number];
 
@@ -258,9 +277,11 @@ export function notesRecent(opts?: ClientOpts): globalThis.Promise<ClientResult<
 
 export interface JobsStartArgs {
   readonly body: JobStart;
+  /** The idempotency key, sent quoted as Idempotency-Key. */
+  readonly idempotencyKey: string;
 }
 
-const jobsStartCodes = ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_answer_too_large", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const jobsStartCodes = ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_answer_too_large", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type JobsStartError = (typeof jobsStartCodes)[number];
 
@@ -275,11 +296,18 @@ export const jobsStartEndpoint = {
   path: "/api/jobs",
   codes: jobsStartCodes,
   statuses: [202],
-  request(args: JobsStartArgs): EndpointSpec {
+  request(args: JobsStartArgs): EndpointSpec | undefined {
+    const headers: globalThis.Record<string, string> = {};
+    const idempotencyKey = idempotencyKeyHeader(args.idempotencyKey);
+    if (idempotencyKey === undefined) {
+      return undefined;
+    }
+    headers["Idempotency-Key"] = idempotencyKey;
     return {
       method: "POST",
       path: "/api/jobs",
       body: args.body,
+      headers,
       codes: jobsStartCodes,
       write: true,
     };
@@ -298,14 +326,18 @@ export const jobsStartEndpoint = {
  * Starts a job.
  */
 export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Job, JobsStartError>> {
-  return clientRequest<Job, JobsStartError>(jobsStartEndpoint.request(args), jobsStartEndpoint.decode, opts);
+  const spec = jobsStartEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<Job, JobsStartError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<Job, JobsStartError>(spec, jobsStartEndpoint.decode, opts);
 }
 
 export interface UsersRegisterArgs {
   readonly body: Registration;
 }
 
-const usersRegisterCodes = ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const usersRegisterCodes = ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type UsersRegisterError = (typeof usersRegisterCodes)[number];
 
@@ -350,7 +382,7 @@ export function usersRegister(args: UsersRegisterArgs, opts?: ClientOpts): globa
   return clientRequest<User, UsersRegisterError>(usersRegisterEndpoint.request(args), usersRegisterEndpoint.decode, opts);
 }
 
-const archiveExportCodes = ["idempotency_key_unsupported", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const archiveExportCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type ArchiveExportError = (typeof archiveExportCodes)[number];
 
@@ -392,7 +424,7 @@ export function archiveExport(opts?: ClientOpts): globalThis.Promise<ClientResul
   return clientRequest<globalThis.Blob, ArchiveExportError>(archiveExportEndpoint.request(), archiveExportEndpoint.decode, opts);
 }
 
-const authSsoCodes = ["idempotency_key_unsupported", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type AuthSsoError = (typeof authSsoCodes)[number];
 
@@ -423,7 +455,7 @@ export const authSsoEndpoint = {
   },
 } as const;
 
-const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type EventsStreamError = (typeof eventsStreamCodes)[number];
 
@@ -454,11 +486,51 @@ export const eventsStreamEndpoint = {
   },
 } as const;
 
+const keysRotateCodes = ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+
+export type KeysRotateError = (typeof keysRotateCodes)[number];
+
+/**
+ * Rotate the key
+ *
+ * Rotates the API key and answers it once.
+ */
+export const keysRotateEndpoint = {
+  name: "keys.rotate",
+  method: "POST",
+  path: "/api/keys/rotate",
+  codes: keysRotateCodes,
+  statuses: [200],
+  request(): EndpointSpec {
+    return {
+      method: "POST",
+      path: "/api/keys/rotate",
+      codes: keysRotateCodes,
+      write: true,
+    };
+  },
+  decode: (v: unknown, status: number): KeySecret => {
+    if (status !== 200) {
+      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+    }
+    return decodeKeySecret(v);
+  },
+} as const;
+
+/**
+ * Rotate the key
+ *
+ * Rotates the API key and answers it once.
+ */
+export function keysRotate(opts?: ClientOpts): globalThis.Promise<ClientResult<KeySecret, KeysRotateError>> {
+  return clientRequest<KeySecret, KeysRotateError>(keysRotateEndpoint.request(), keysRotateEndpoint.decode, opts);
+}
+
 export interface FilesGetArgs {
   readonly name: string;
 }
 
-const filesGetCodes = ["accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const filesGetCodes = ["upgrade_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type FilesGetError = (typeof filesGetCodes)[number];
 
@@ -512,5 +584,6 @@ export const ENDPOINTS = {
   "archive.export": archiveExportEndpoint,
   "auth.sso": authSsoEndpoint,
   "events.stream": eventsStreamEndpoint,
+  "keys.rotate": keysRotateEndpoint,
   "files.get": filesGetEndpoint,
 } as const;
