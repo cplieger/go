@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 // fastCheckStub types the fast-check import loosely enough to compile the

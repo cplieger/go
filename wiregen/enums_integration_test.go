@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/enums"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/enums"
 )
 
 // A required TextEnum field decodes each named member and refuses the zero

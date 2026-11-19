@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/maps"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/maps"
 )
 
 // mapReg registers the named map fixtures as an endpoint's request and
@@ -151,7 +151,7 @@ func TestMapType_Recursion(t *testing.T) {
 func TestMapType_UnregisteredSelfMapIsRefused(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.HasLoop]()}
-	requireGenerateError(t, r, "github.com/cplieger/go/wiregen/v2/testdata/maps.Loop reaches itself; register it, so it is referenced by name")
+	requireGenerateError(t, r, "github.com/cplieger/go/wiregen/v3/testdata/maps.Loop reaches itself; register it, so it is referenced by name")
 }
 
 // A map body's element path names the body itself, with no trailing dot.
@@ -188,7 +188,7 @@ func TestMapType_ErrorEnvelope(t *testing.T) {
 // A role that needs a struct's fields refuses a named map type, and a map type
 // with its own marshaler is refused like a struct with one.
 func TestMapType_Refusals(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v2/testdata/maps"
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
 	for _, tc := range []struct {
 		name string
 		edit func(*testRegistry)
@@ -297,7 +297,7 @@ func TestMapType_IntegerKeys(t *testing.T) {
 // A role that needs fields names only a struct; one that takes a whole body
 // names a struct or a map.
 func TestMapType_RoleShape(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v2/testdata/maps"
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
 	query := mapReg()
 	query.Endpoints[0].Query = wiregen.TypeRef[maps.Word]()
 	event := mapReg()
@@ -321,7 +321,7 @@ func TestMapType_RoleShape(t *testing.T) {
 // an instance that reaches itself, or a slice that does, is refused with the
 // fix its shape takes.
 func TestMapType_GenericsAndSelfSlices(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v2/testdata/maps"
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
 	ok := newTestRegistry()
 	ok.Types = []wiregen.Type{wiregen.TypeRef[maps.Nested]()}
 	types := mustGen(t, ok.typesFile)
@@ -387,7 +387,7 @@ func TestMapType_TextDecodersAccepted(t *testing.T) {
 // A mapping replaces wiregen's reading of a type's wire form, so a request of
 // a text-only type that a mapping gives its own shape generates.
 func TestMapType_MappedTextDecoderAccepted(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v2/testdata/maps"
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
 	r := mapReg()
 	r.Endpoints[0].Request = wiregen.TypeRef[maps.HasLevel]()
 	r.Mappings = map[string]wiregen.Mapping{pkg + ".Level": {TS: "string", Schema: map[string]any{"type": "string"}}}

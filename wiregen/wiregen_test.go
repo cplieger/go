@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 var update = flag.Bool("update", false, "update golden files")
@@ -403,7 +403,7 @@ func TestMappings(t *testing.T) {
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasCustomMapped]()}
 	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
+		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
 	}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  id: string;") {
@@ -427,7 +427,7 @@ func TestMappings_CollectionElement(t *testing.T) {
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasMappedSlice]()}
 	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
+		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
 	}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  ids: string[];") {
@@ -449,7 +449,7 @@ func TestMappingsWithoutDecoder(t *testing.T) {
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasCustomMapped]()}
 	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID": {TS: "string"},
+		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string"},
 	}
 	dec := mustGen(t, r.decodersFile)
 	if !strings.Contains(dec, `id: reqRaw(o, "id", "$.has_custom_mapped") as string,`) {
@@ -768,7 +768,7 @@ func TestGenerate_ContextCancellation(t *testing.T) {
 // --- TypeRef registration ---
 func TestTypeRef(t *testing.T) {
 	if wt := wiregen.TypeRef[basic.User](); wt.Name != "User" ||
-		wt.PkgPath != "github.com/cplieger/go/wiregen/v2/testdata/basic" {
+		wt.PkgPath != "github.com/cplieger/go/wiregen/v3/testdata/basic" {
 		t.Errorf("TypeRef[User]() = %+v, want {basic, User}", wt)
 	}
 	if wt := wiregen.TypeRef[*basic.Address](); wt.Name != "Address" {
@@ -781,7 +781,7 @@ func TestTypeRef(t *testing.T) {
 // A Types entry no role names is refused as a registered type, with the
 // hints a Types entry can take.
 func TestGenerate_UnknownTypeErrors(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v2/testdata/basic"
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/basic"
 	for _, tc := range []struct{ name, typeName, want string }{
 		{"missing", "NonExistentType", "wiregen: type NonExistentType not found in package " + pkg},
 		{"a constant", "StatusActive", "wiregen: StatusActive in " + pkg + " is not a type"},
@@ -803,7 +803,7 @@ func TestGenerate_UnknownTypeErrors(t *testing.T) {
 // both configuration errors, each with its own remedy in the message.
 func TestGenerate_RejectsDuplicateTypeNames(t *testing.T) {
 	const (
-		crossrefPkg = "github.com/cplieger/go/wiregen/v2/testdata/crossref"
+		crossrefPkg = "github.com/cplieger/go/wiregen/v3/testdata/crossref"
 		depPkg      = crossrefPkg + "/dep"
 	)
 	cases := []struct {

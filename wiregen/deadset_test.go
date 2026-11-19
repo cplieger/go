@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 // wireSource is the Go package of edgesProject's target root. Status is read
@@ -103,7 +103,7 @@ func edgesProject(t *testing.T, manifest string) (root, pkg string) {
 	if manifest != "" {
 		writeFile(t, filepath.Join(root, "web", "package.json"), manifest)
 	}
-	return root, "github.com/cplieger/go/wiregen/v2/" + filepath.Base(root) + "/wire"
+	return root, "github.com/cplieger/go/wiregen/v3/" + filepath.Base(root) + "/wire"
 }
 
 func wireRegistry(pkg string, types ...string) *wiregen.Registry {
@@ -391,7 +391,7 @@ func TestDeadsetEdges_SkipsPackagesOutsideTheRoot(t *testing.T) {
 // writes that field's edge, and Generate accepts the root.
 func TestDeadsetEdges_EmbedFromInsideTheRootGetsItsEdge(t *testing.T) {
 	p := moduleTempDir(t)
-	mod := "github.com/cplieger/go/wiregen/v2/" + filepath.Base(p)
+	mod := "github.com/cplieger/go/wiregen/v3/" + filepath.Base(p)
 	for _, d := range []string{"outer", filepath.Join("inner", "base"), filepath.Join("inner", "web", "src", "wire")} {
 		if err := os.MkdirAll(filepath.Join(p, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -421,7 +421,7 @@ func TestDeadsetEdges_RefusesARootWithoutRegisteredPackages(t *testing.T) {
 	root, _ := edgesProject(t, `{"name": "app"}`)
 	r := &wiregen.Registry{Types: []wiregen.Type{wiregen.TypeRef[basic.Address]()}}
 	doc, err := generateEdges(t, root, r)
-	if err == nil || !strings.Contains(err.Error(), resolved(t, root)) || !strings.Contains(err.Error(), "github.com/cplieger/go/wiregen/v2/testdata/basic") {
+	if err == nil || !strings.Contains(err.Error(), resolved(t, root)) || !strings.Contains(err.Error(), "github.com/cplieger/go/wiregen/v3/testdata/basic") {
 		t.Errorf("Generate = %v, want a refusal naming the root %s and the package testdata/basic", err, root)
 	}
 	if doc != "" {

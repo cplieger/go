@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/unions"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // timingUnion is the enum-tagged Timing fixture's Union.
@@ -413,7 +413,7 @@ func TestUnion_PayloadRefusals(t *testing.T) {
 // to register it as an enum, whether or not it is registered as one or
 // listed in Types too.
 func TestUnion_PayloadTypeNotAStruct(t *testing.T) {
-	const role = `union case "create" payload type github.com/cplieger/go/wiregen/v2/testdata/unions.Kind`
+	const role = `union case "create" payload type github.com/cplieger/go/wiregen/v3/testdata/unions.Kind`
 	for _, tc := range []struct {
 		name  string
 		enums []wiregen.EnumRef
@@ -452,7 +452,7 @@ func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 	u.PayloadTypes["create"] = wiregen.TypeRef[unions.Custom]()
 	r.Unions = []wiregen.Union{u}
 	err := r.generate(t.Context(), t.TempDir())
-	want := `github.com/cplieger/go/wiregen/v2/testdata/unions.Custom: is the union case "create" payload type, but implements json.Marshaler`
+	want := `github.com/cplieger/go/wiregen/v3/testdata/unions.Custom: is the union case "create" payload type, but implements json.Marshaler`
 	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "Mappings") {
 		t.Errorf("Generate() error = %v, want %q and no Mappings hint", err, want)
 	}

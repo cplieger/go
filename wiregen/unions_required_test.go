@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/unions"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // checkedUnion is the Checked fixture's Union: gone and updated require
@@ -347,7 +347,7 @@ func TestGolden_UnionRequired(t *testing.T) {
 	goldenCompare(t, "testdata/golden/union-required.openapi.json", mustGen(t, r.openapiFile))
 }
 
-const unionsPkg = "github.com/cplieger/go/wiregen/v2/testdata/unions"
+const unionsPkg = "github.com/cplieger/go/wiregen/v3/testdata/unions"
 
 // parcelReg registers the Parcel union: full requires each nullable or
 // omittable field and the mapped one, empty leaves them to their own rule.

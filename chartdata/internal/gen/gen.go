@@ -9,7 +9,7 @@ import (
 	"context"
 
 	"github.com/cplieger/go/chartdata"
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 )
 
 // TypesFile is the name of the generated TypeScript types file.

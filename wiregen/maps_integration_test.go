@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/edges"
-	"github.com/cplieger/go/wiregen/v2/testdata/maps"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/edges"
+	"github.com/cplieger/go/wiregen/v3/testdata/maps"
 )
 
 // The named map decoders and the client that sends and reads them

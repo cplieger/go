@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/strict"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/strict"
 )
 
-const strictPkg = "github.com/cplieger/go/wiregen/v2/testdata/strict"
+const strictPkg = "github.com/cplieger/go/wiregen/v3/testdata/strict"
 
 func strictReg(opts []wiregen.Option, types ...wiregen.Type) *testRegistry {
 	r := newTestRegistry(opts...)

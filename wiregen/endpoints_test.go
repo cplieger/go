@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/client"
-	"github.com/cplieger/go/wiregen/v2/testdata/unions"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/client"
+	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // newEndpointRegistry returns a registry with the transport import set and
@@ -96,12 +96,12 @@ func TestEndpoints_Validation(t *testing.T) {
 		})}, "kind redirect"},
 		{"extension outside x-", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Extensions = map[string]any{"access": "read"} })}, `extension "access", which must start with x-`},
 		{"bare x- extension", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Extensions = map[string]any{"x-": 1} })}, "must start with x-"},
-		{"name takes a registered type's name", []wiregen.Endpoint{get("decodeItem", "/api/x")}, "decodeItem, which type github.com/cplieger/go/wiregen/v2/testdata/client.Item already uses"},
+		{"name takes a registered type's name", []wiregen.Endpoint{get("decodeItem", "/api/x")}, "decodeItem, which type github.com/cplieger/go/wiregen/v3/testdata/client.Item already uses"},
 		{"name takes a client binding", []wiregen.Endpoint{get("qs", "/api/x")}, "qs, which the client module already uses"},
 		{"two names collide on their types", []wiregen.Endpoint{get("x", "/api/x"), get("xEndpoint", "/api/y")}, "already uses"},
 		{"unregistered response", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) {
-			e.Response = wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v2/testdata/client", Name: "Nope"}
-		})}, "endpoint x Response type github.com/cplieger/go/wiregen/v2/testdata/client.Nope is not found in its package"},
+			e.Response = wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/client", Name: "Nope"}
+		})}, "endpoint x Response type github.com/cplieger/go/wiregen/v3/testdata/client.Nope is not found in its package"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -464,8 +464,8 @@ func TestExtraSuccessesValidated(t *testing.T) {
 			"wiregen: endpoint x lists extra success 201 twice; drop one",
 		},
 		{
-			"unregistered type", jsonEP(0, item, wiregen.Success{Status: 201, Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v2/testdata/client", Name: "Nope"}}),
-			"wiregen: endpoint x extra success 201 Response type github.com/cplieger/go/wiregen/v2/testdata/client.Nope is not found in its package",
+			"unregistered type", jsonEP(0, item, wiregen.Success{Status: 201, Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/client", Name: "Nope"}}),
+			"wiregen: endpoint x extra success 201 Response type github.com/cplieger/go/wiregen/v3/testdata/client.Nope is not found in its package",
 		},
 	}
 	for _, tc := range cases {
@@ -627,7 +627,7 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 	t.Run("same name from another package refused", func(t *testing.T) {
 		r := newEndpointRegistry(wiregen.Endpoint{
 			Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindJSON,
-			Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v2/testdata/crossref", Name: "Item"},
+			Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/crossref", Name: "Item"},
 		})
 		requireGenerateError(t, r, "registered from two packages")
 	})
@@ -674,7 +674,7 @@ func TestEventUnion(t *testing.T) {
 		r := newTestRegistry()
 		r.Events = []wiregen.Event{{Name: "a", Data: wiregen.TypeRef[client.Tick]()}}
 		r.TSNameOverride = map[string]string{"Tick": "EventFrame"}
-		requireGenerateError(t, r, "the events module and type github.com/cplieger/go/wiregen/v2/testdata/client.Tick both emit the TS identifier EventFrame")
+		requireGenerateError(t, r, "the events module and type github.com/cplieger/go/wiregen/v3/testdata/client.Tick both emit the TS identifier EventFrame")
 	})
 }
 

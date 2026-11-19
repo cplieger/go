@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/cplieger/go/chartdata v0.0.0-00010101000000-000000000000
-	github.com/cplieger/go/wiregen/v2 v2.4.0-dev.1
+	github.com/cplieger/go/wiregen/v3 v3.0.0-00010101000000-000000000000
 )
 
 require (
@@ -17,4 +17,4 @@ require (
 
 replace github.com/cplieger/go/chartdata => ../..
 
-replace github.com/cplieger/go/wiregen/v2 => ../../../wiregen
+replace github.com/cplieger/go/wiregen/v3 => ../../../wiregen

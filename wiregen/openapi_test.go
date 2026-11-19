@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/client"
-	"github.com/cplieger/go/wiregen/v2/testdata/openapi"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/client"
+	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 

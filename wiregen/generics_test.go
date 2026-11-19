@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/generics"
-	dotted "github.com/cplieger/go/wiregen/v2/testdata/generics/dotted.v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/generics/other"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/generics"
+	dotted "github.com/cplieger/go/wiregen/v3/testdata/generics/dotted.v2"
+	"github.com/cplieger/go/wiregen/v3/testdata/generics/other"
 )
 
-const genericsPkg = "github.com/cplieger/go/wiregen/v2/testdata/generics"
+const genericsPkg = "github.com/cplieger/go/wiregen/v3/testdata/generics"
 
 // genericsReg registers instantiations whose type arguments are a registered
 // struct, a builtin, a builtin and a struct, another instantiation and the
@@ -564,7 +564,7 @@ func TestDeadsetEdges_PairsAnInstanceWithItsOrigin(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(root, "wire", "wire.go"), genericWireSource)
 	writeFile(t, filepath.Join(root, "web", "package.json"), `{"name": "app"}`)
-	pkg := "github.com/cplieger/go/wiregen/v2/" + filepath.Base(root) + "/wire"
+	pkg := "github.com/cplieger/go/wiregen/v3/" + filepath.Base(root) + "/wire"
 	r := &wiregen.Registry{Types: []wiregen.Type{
 		{PkgPath: pkg, Name: "Peer"},
 		{PkgPath: pkg, Name: "List[" + pkg + ".Peer]"},
@@ -654,7 +654,7 @@ func TestDeadsetEdges_EmbeddedInstanceUnchanged(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(root, "wire", "wire.go"), genericWireSource+"\ntype Page struct {\n\tList[Peer]\n\tTotal int `json:\"total\"`\n}\n")
 	writeFile(t, filepath.Join(root, "web", "package.json"), `{"name": "app"}`)
-	pkg := "github.com/cplieger/go/wiregen/v2/" + filepath.Base(root) + "/wire"
+	pkg := "github.com/cplieger/go/wiregen/v3/" + filepath.Base(root) + "/wire"
 	edgesOf := func(types ...string) map[string]edgeSides {
 		r := &wiregen.Registry{}
 		for _, name := range types {

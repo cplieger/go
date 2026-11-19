@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/presence"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/presence"
 )
 
 func presenceReg() *testRegistry {
@@ -100,7 +100,7 @@ func requiredReg() *testRegistry {
 		wiregen.TypeRef[presence.Required](), wiregen.TypeRef[presence.Inner](), wiregen.TypeRef[presence.Named](),
 	}
 	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v2/testdata/presence.Mapped": {TS: "unknown"},
+		"github.com/cplieger/go/wiregen/v3/testdata/presence.Mapped": {TS: "unknown"},
 	}
 	return r
 }
