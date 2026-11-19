@@ -3,7 +3,6 @@
 package wiregen_test
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -31,8 +30,8 @@ log("file.ok", (await filesGet({ name: "a.txt" })).ok);
 // transport, and its ENDPOINTS hold every row, mount row included, by name
 // with the row's statuses, the primary first.
 func TestTableClientAgainstTransport(t *testing.T) {
-	r := tableRegistry(derivedTable(t, noFormatterRows))
-	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"), wiregen.WithOpenAPIFiles(filepath.Join(t.TempDir(), "openapi.json")))
+	r := tableRegistry(t, derivedTable(t, noFormatterRows))
+	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 	out := runTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": tableMain})
 	want := strings.Join([]string{
 		`rows [["notes.list","notes.list",[200]],["notes.read","notes.read",[200]],["notes.save","notes.save",[200]],` +
@@ -55,8 +54,8 @@ func TestTableClientAgainstTransport(t *testing.T) {
 // listed reasons and takes no other string.
 func TestOpenReasonTSType(t *testing.T) {
 	newReg := func() *testRegistry {
-		r := tableRegistry(derivedTable(t, noFormatterRows))
-		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"), wiregen.WithOpenAPIFiles(filepath.Join(t.TempDir(), "openapi.json")))
+		r := tableRegistry(t, derivedTable(t, noFormatterRows))
+		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 		return r
 	}
 	main := `import type { NotesSaveReasons } from "./client.gen.js";

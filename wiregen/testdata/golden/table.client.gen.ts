@@ -587,3 +587,58 @@ export const ENDPOINTS = {
   "keys.rotate": keysRotateEndpoint,
   "files.get": filesGetEndpoint,
 } as const;
+
+/** Each error code a row answers, with its status and remediation. */
+export const ERROR_CODES = {
+  "bad_query": { status: 400, remediation: "Fix the query parameters as the fields describe, then resend the request." },
+  "cursor_invalid": { status: 400, remediation: "Read the list again from its first page, without a cursor." },
+  "idempotency_key_unsupported": { status: 400, remediation: "Resend without the Idempotency-Key header; this endpoint does not take one." },
+  "upgrade_required": { status: 400, remediation: "Install the client release the message names." },
+  "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry." },
+  "auth_required": { status: 401, remediation: "Sign in, then retry." },
+  "accounts_unavailable": { status: 503, remediation: "Wait for the server's account store to open, then retry." },
+  "maintenance": { status: 503, remediation: "Wait for the Retry-After delay, then retry." },
+  "host_not_allowed": { status: 403, remediation: "Use one of the server's configured host names." },
+  "internal_error": { status: 500, remediation: "Retry the request; if it fails again, report its request id." },
+  "not_found": { status: 404, remediation: "Check the path; nothing is served at it." },
+  "method_not_allowed": { status: 405, remediation: "Resend with a method the Allow header lists." },
+  "note_missing": { status: 404, remediation: "Read the note list again; this note is gone." },
+  "unsupported_media_type": { status: 415, remediation: "Send the body as JSON, with Content-Type: application/json." },
+  "bad_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it." },
+  "body_too_large": { status: 413, remediation: "Send a smaller request body." },
+  "if_match_required": { status: 428, remediation: "Read the row, then resend with If-Match set to the tag the read returned." },
+  "if_match_invalid": { status: 400, remediation: "Send If-Match as the quoted tag a read of the row returned." },
+  "stale_version": { status: 412, remediation: "Read the row again, reapply the change, and resend with the new tag." },
+  "wire_mismatch": { status: 409, remediation: "Reload the client: the server's API changed since it loaded." },
+  "cross_origin_refused": { status: 403, remediation: "Send the request from a page served by this server's own origin." },
+  "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again." },
+  "idempotency_key_invalid": { status: 400, remediation: "Send the key as a quoted string: Idempotency-Key: \"<key>\"." },
+  "idempotency_key_required": { status: 400, remediation: "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\"." },
+  "idempotency_key_reused": { status: 422, remediation: "Use a new Idempotency-Key for a different request." },
+  "idempotency_in_flight": { status: 409, remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer." },
+  "idempotency_store_full": { status: 503, remediation: "Wait for earlier keyed requests to expire, then retry." },
+  "idempotency_answer_too_large": { status: 409, remediation: "The request completed; its result is no longer replayable." },
+  "held_limit": { status: 429, remediation: "Wait for an open request or stream to end, then retry." },
+  "rate_limited": { status: 429, remediation: "Wait for the Retry-After delay, then retry." },
+  "auth_forbidden": { status: 403, remediation: "Use a key with the scope this needs." },
+  "person_required": { status: 403, remediation: "Do this from a signed-in session; an API key cannot." },
+} as const;
+
+/** Each change kind's feed source. */
+export const KINDS = {
+  "notes": "store",
+} as const;
+
+/** The feed sources a store log stands behind, so a reader can catch up. */
+export const LOGGED_SOURCES = ["store"] as const;
+
+/** The change kinds each read row serves, by row name. */
+export const CHANGES = {
+  "notes.list": ["notes"],
+} as const;
+
+/** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
+export const WIRE_VERSION = "9a2c6ddb09c4b16d";
+
+/** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
+export const FEED_VERSION = 1;

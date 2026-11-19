@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sse/v2/feedwire"
 )
 
 // tableKinds maps an httpwire row kind to the endpoint kind it generates as.
@@ -164,6 +165,9 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		keyed:       row.Keyed,
 		ifMatch:     row.IfMatch,
 	}
+	if row.Name == feedRow && len(t.Sources) > 0 {
+		e.Extensions["x-feed"] = map[string]any{"version": feedwire.Version}
+	}
 	for _, s := range row.Successes {
 		e.Successes = append(e.Successes, tableSuccess(s.Status, s.Response))
 	}
@@ -177,6 +181,17 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		}})
 	}
 	return e, nil
+}
+
+// feedRow is the change feed's stream row, the name changefeed gives it: the
+// row whose x-feed names the frame format a page's feed parser must read.
+const feedRow = "events.stream"
+
+// hasFeed reports whether g's table serves a change feed, so its client
+// exports FEED_VERSION.
+func (g *generator) hasFeed() bool {
+	return g.Table != nil && len(g.Table.Sources) > 0 &&
+		slices.ContainsFunc(tableRows(g.Table), func(e *httpwire.Endpoint) bool { return e.Name == feedRow })
 }
 
 // tableSuccess is one success of a row: a slice body is an array of its

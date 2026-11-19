@@ -351,6 +351,9 @@ type generator struct {
 	// Table, when every stream lists every event.
 	streamEvents map[string][]Event
 	files        []genFile // every output, content unrendered
+	// wireVersion is the hash of the document this run writes, which the
+	// client holds; buildGenFiles sets it before rendering any file.
+	wireVersion string
 	Registry
 	o options
 }
@@ -665,6 +668,7 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 		if doc, err = g.renderOpenAPI(engine); err != nil {
 			return nil, err
 		}
+		g.wireVersion = WireVersion([]byte(doc))
 	}
 	files := slices.Clone(g.files)
 	render := map[string]func(*strings.Builder){

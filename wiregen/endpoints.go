@@ -989,7 +989,7 @@ type clientState struct {
 // interface, the error union, a descriptor whose request() builds the
 // transport's EndpointSpec and whose decode reads a success by its status,
 // and for JSON and raw endpoints a function returning ClientResult; then
-// ENDPOINTS, every descriptor by endpoint name.
+// ENDPOINTS, every descriptor by endpoint name, and the clientConstants.
 func (g *generator) generateClient(w *strings.Builder, args map[string]*endpointArgs) {
 	st := &clientState{used: newUsedIdents()}
 	var body strings.Builder
@@ -1023,6 +1023,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	}
 	w.WriteString(body.String())
 	g.emitEndpointsMap(w)
+	g.emitClientConstants(w)
 }
 
 // emitEndpointsMap writes ENDPOINTS: each endpoint's descriptor keyed by its

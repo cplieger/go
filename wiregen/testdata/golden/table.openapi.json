@@ -753,6 +753,9 @@
           "note_changed": {
             "class": "session"
           }
+        },
+        "x-feed": {
+          "version": 1
         }
       }
     },

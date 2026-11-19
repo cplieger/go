@@ -182,7 +182,7 @@ func TestPersonalAndShownOnce(t *testing.T) {
 
 func TestReasonsExtension(t *testing.T) {
 	d := derivedTable(t)
-	r := tableRegistry(d)
+	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	want := `{"bad_body":{"listed":["text"],"open":true},"note_missing":{"listed":["deleted","archived"]}}`
 	if got := jsonOf(t, operationOf(doc, rowNamed(t, d, "notes.save"))["x-reasons"]); got != want {
@@ -242,7 +242,7 @@ func TestClientFloorHeader(t *testing.T) {
 	})
 	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH"} {
 		t.Run("a ClientHeader of "+h, func(t *testing.T) {
-			r := tableRegistry(derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = h }))
+			r := tableRegistry(t, derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = h }))
 			_, err := r.openapiFile(t.Context())
 			if want := `ClientHeader "` + h + `"`; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("Generate = %v, want a refusal naming %s", err, want)
@@ -347,9 +347,8 @@ func TestKeyedRowTakesRawKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("the formatters", func(t *testing.T) {
-		r := tableRegistry(derivedTable(t))
-		r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.ts"),
-			wiregen.WithOpenAPIFiles(filepath.Join(t.TempDir(), "openapi.json")))
+		r := tableRegistry(t, derivedTable(t))
+		r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.ts"))
 		dir := nodeModules(t, t.Context(), r, map[string]string{
 			"api-client.ts":       string(transport),
 			"decoders.gen.js":     "export * from \"./decoders.gen.ts\";\n",
@@ -377,7 +376,7 @@ func TestKeyedRowTakesRawKey(t *testing.T) {
 		}
 	})
 	t.Run("the arguments", func(t *testing.T) {
-		client := mustGen(t, tableRegistry(derivedTable(t)).clientFile)
+		client := mustGen(t, tableRegistry(t, derivedTable(t)).clientFile)
 		for _, s := range []string{
 			"import { idempotencyKeyHeader, ifMatchHeader } from \"@cplieger/httpwire\";\n",
 			"  readonly idempotencyKey: string;\n",
@@ -392,7 +391,7 @@ func TestKeyedRowTakesRawKey(t *testing.T) {
 	})
 	t.Run("no Keyed or IfMatch row", func(t *testing.T) {
 		d := derivedTable(t, noFormatterRows)
-		if client := mustGen(t, tableRegistry(d).clientFile); strings.Contains(client, "@cplieger/httpwire") {
+		if client := mustGen(t, tableRegistry(t, d).clientFile); strings.Contains(client, "@cplieger/httpwire") {
 			t.Errorf("the client imports @cplieger/httpwire with no row using it:\n%s", client)
 		}
 	})

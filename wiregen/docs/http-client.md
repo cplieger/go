@@ -159,6 +159,16 @@ A `Registry.Table` row's fields give its operation, its arguments and its descri
 
 A `Keyed` row's function takes `idempotencyKey`, the raw key, and an `IfMatch` row's takes `ifMatch`, the tag a read answered. `request()` formats each with `idempotencyKeyHeader` or `ifMatchHeader` from `@cplieger/httpwire`, imported only when a row uses it, and answers `undefined` when the formatter refuses the value; the function then returns `{ok: false, failure: "invalid", status: 0}` and sends nothing. `Wire-Version` is the transport's and the client floor header a script's, so neither is an argument.
 
+## A table's client constants
+
+After `ENDPOINTS`, a table's client exports, each `as const`:
+
+- `ERROR_CODES`: each code of every row's union once, with its catalog `status` and `remediation`, `unsupported_media_type` at 415 among them on any row taking a body. A test's fake server answers its envelopes from it.
+- `KINDS`: each of `Table.Kinds` to its source; `LOGGED_SOURCES`: each of `Table.Sources` with `Log`; `CHANGES`: each row with `Changes`, by row name, so a view knows which kinds to watch after a read.
+- `FEED_VERSION`: on a table with `Sources` and a row named `events.stream`, `feedwire.Version` from the `sse/v2` module the build resolves. That row's operation carries the same value as `x-feed: {"version": N}`, so a change of frame format changes the wire version too. An app passes `FEED_VERSION` to `createFeed`, which refuses a parser of another format.
+
+Any client whose run writes a document, a table's or a hand-filled registry's, exports `WIRE_VERSION`, the document's `wiregen.WireVersion` (`httpwire.WireVersion`: the first 16 hex characters of the SHA-256 of its normal form, which drops `summary`, `description`, `info` and each `x-error-codes` remediation). The transport compares it with each answer's `Wire-Version`, so an open page learns of a new build. The document is rendered before the client, which holds its hash.
+
 ## Validation
 
 The table is validated before any file is written, and each failure is a named error from `Generate`. It rejects:

@@ -4,6 +4,8 @@ github.com/cplieger/go/httpserver/v2 v2.0.0-dev.8 h1:vbohBT7UZmmzAZOpmsWSIYm7NvA
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.8/go.mod h1:MBXpBuVO/zdiyXOcq5eRMRJVmdryzDfH7DFo+olLF88=
 github.com/cplieger/go/httpwire v1.0.0-dev.1 h1:nLhIV6V6VBsRom/KrT9bYuUXsFfHjSYeCj0aleWW4uw=
 github.com/cplieger/go/httpwire v1.0.0-dev.1/go.mod h1:sLjzxNeLivERW73/+j3Feigw5ctKJj8YDGfgEF7LKUg=
+github.com/cplieger/go/sse/v2 v2.3.0-dev.16 h1:QLzRRJG27otnmStvsrWk//1ccnqlIWMT9agD9vCUDpY=
+github.com/cplieger/go/sse/v2 v2.3.0-dev.16/go.mod h1:lYqTTQFKffXJhj3CNBtnydiPKEb2JZnPztw0WQ2TBUo=
 github.com/cplieger/go/ssrf v1.1.0 h1:gyP7pYm1415RkHmIdod1YCvuX+I1xD1dXiRa8tvz8Bg=
 github.com/cplieger/go/ssrf v1.1.0/go.mod h1:95hUJ04+tP4FHFyd9Vp+egJpNDuf8d+jtgvcxzf7Mkw=
 github.com/cplieger/go/textsafe v1.1.0 h1:D+p7ZDBQmABv/empI2TNMZfvhMXNlfii8E2e5V+dUWE=

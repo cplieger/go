@@ -45,8 +45,10 @@ func fixtureInfo() wiregen.OpenAPIInfo {
 	}}
 }
 
-func tableRegistry(d *httpwire.Table) *testRegistry {
-	r := newTestRegistry(wiregen.WithOpenAPIFiles("openapi.json"))
+// tableRegistry writes its document under a temporary directory, so a
+// Generate a test expected to fail never leaves one in the module.
+func tableRegistry(t testing.TB, d *httpwire.Table) *testRegistry {
+	r := newTestRegistry(wiregen.WithOpenAPIFiles(filepath.Join(t.TempDir(), "openapi.json")))
 	r.Table = d
 	r.OpenAPI = fixtureInfo()
 	return r
@@ -72,7 +74,7 @@ func decodeDoc(t *testing.T, doc string) map[string]any {
 
 func tableDoc(t *testing.T, d *httpwire.Table) map[string]any {
 	t.Helper()
-	return decodeDoc(t, mustGen(t, tableRegistry(d).openapiFile))
+	return decodeDoc(t, mustGen(t, tableRegistry(t, d).openapiFile))
 }
 
 func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
@@ -268,7 +270,7 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 
 func TestTableUnionIsDerives(t *testing.T) {
 	d := derivedTable(t)
-	r := tableRegistry(d)
+	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	client := mustGen(t, r.clientFile)
 	cat := d.Catalog
@@ -324,7 +326,7 @@ func TestTableErrorCodesEntries(t *testing.T) {
 
 func TestTableMountRows(t *testing.T) {
 	d := derivedTable(t)
-	r := tableRegistry(d)
+	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	row := &d.Mounts[0].Rows[0]
 	op := operationOf(doc, row)
@@ -382,7 +384,7 @@ func TestTableStreamEvents(t *testing.T) {
 		}
 	})
 	t.Run("the events file", func(t *testing.T) {
-		events := mustGen(t, tableRegistry(derivedTable(t)).eventsFile)
+		events := mustGen(t, tableRegistry(t, derivedTable(t)).eventsFile)
 		if !strings.Contains(events, `"note_changed"`) {
 			t.Errorf("events.gen.ts names no note_changed:\n%s", events)
 		}
@@ -494,7 +496,7 @@ func TestTagFieldIsPlainString(t *testing.T) {
 
 func TestJobStartIsKeyed202(t *testing.T) {
 	d := derivedTable(t)
-	r := tableRegistry(d)
+	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })]
 	if !row.Keyed {
@@ -567,7 +569,7 @@ func TestTableRefusals(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(derivedTable(t))
+			r := tableRegistry(t, derivedTable(t))
 			c.edit(&r.Registry)
 			_, err := r.openapiFile(t.Context())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -668,7 +670,7 @@ func TestTableDeadsetEdges(t *testing.T) {
 }
 
 func TestGolden_Table(t *testing.T) {
-	r := tableRegistry(derivedTable(t))
+	r := tableRegistry(t, derivedTable(t))
 	goldenCompare(t, "testdata/golden/table.types.gen.ts", mustGen(t, r.typesFile))
 	goldenCompare(t, "testdata/golden/table.client.gen.ts", mustGen(t, r.clientFile))
 	goldenCompare(t, "testdata/golden/table.openapi.json", mustGen(t, r.openapiFile))
