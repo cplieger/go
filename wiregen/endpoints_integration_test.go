@@ -23,8 +23,8 @@ func transportTS(t *testing.T) string {
 
 const clientMain = `import { recorded, recordedOpts, respondWith } from "./api-client.js";
 import {
-  adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listItems, oidcCallbackEndpoint, poster, startJob,
-  startJobEndpoint, thumbnail, usersRegister, waitEvents,
+  adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, poster,
+  startJob, startJobEndpoint, thumbnail, usersRegister, waitEvents,
 } from "./client.gen.js";
 import type { StartJobError } from "./client.gen.js";
 import { decodeEventFrame } from "./events.gen.js";
@@ -55,6 +55,9 @@ await listItems();
 log("listItems.bare", last().path);
 respondWith(() => ({ status: 200, body: null }));
 log("listItems.null", await listItems());
+respondWith(() => ({ status: 200, body: [] }));
+const holders: readonly string[] = ["a/b", "c"];
+log("listHolders.spec", (await listHolders({ path: holders, kind: ["movie", "series"] }), last().path));
 
 respondWith(() => ({ status: 202, body: { id: "job-1" } }));
 log("startJob", await startJob({ body: { item: "a" }, idempotencyKey: "k" }));
@@ -122,8 +125,8 @@ try {
 `
 
 // clientRegistry is a registry over every kind, with params, a query, a
-// body, a declared header, an array response, no-body responses, extra
-// successes and events.
+// query list, a body, a declared header, an array response, no-body
+// responses, extra successes and events.
 func clientRegistry() *testRegistry {
 	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
 	params := wiregen.TypeRef[client.ItemParams]()
@@ -173,6 +176,10 @@ func clientRegistry() *testRegistry {
 		},
 		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
 		{Name: "oidcCallback", Method: "GET", Path: "/api/oidc/callback", Kind: wiregen.KindRedirect},
+		{
+			Name: "listHolders", Method: "GET", Path: "/api/holders", Kind: wiregen.KindJSON,
+			Query: wiregen.TypeRef[client.PathsQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item](), Array: true}},
+		},
 	}
 	r.Events = []wiregen.Event{
 		{Name: "position", Data: wiregen.TypeRef[client.Position]()},
@@ -196,6 +203,7 @@ func TestClientAgainstTransport(t *testing.T) {
 		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","codes":["internal_error"],"write":false}`,
 		`listItems.bare "/api/items"`,
 		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
+		`listHolders.spec "/api/holders?path=a%2Fb&path=c&kind=movie&kind=series"`,
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
 		`startJob.spec {"method":"POST","path":"/api/jobs","body":{"item":"a"},"headers":{"Idempotency-Key":"k"},"codes":["job_capacity","internal_error"],"write":true}`,
 		`startJob.nokey {}`,
@@ -220,7 +228,7 @@ func TestClientAgainstTransport(t *testing.T) {
 		`events.spec {"method":"GET","path":"/api/events","codes":[],"write":false}`,
 		`oidc.spec {"method":"GET","path":"/api/oidc/callback","codes":[],"write":false}`,
 		`rows [["getItem",[200]],["listItems",[200]],["startJob",[202]],["deleteItem",[204]],["adminUsers",[200]],["poster",[200]],` +
-			`["users.register",[201,200]],["waitEvents",[200,204]],["thumbnail",[200,204]],["events.stream",[200]],["oidcCallback",[302]]]`,
+			`["users.register",[201,200]],["waitEvents",[200,204]],["thumbnail",[200,204]],["events.stream",[200]],["oidcCallback",[302]],["listHolders",[200]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
 		`frame.unknown "unknown event \"nope\""`,
 		`frame.bad "$.tick.at: expected number, got string"`,
@@ -246,6 +254,12 @@ void getItem; void listItems; void startJob;
 	}{
 		{"header argument on an endpoint without it", importing(`void listItems({ idempotencyKey: "k" });`), "idempotencyKey", nil},
 		{"code outside the union", importing(`const e: StartJobError = "item_unknown"; void e;`), `"item_unknown"`, nil},
+		{"one value for a query list", `import { listHolders } from "./client.gen.js";
+void listHolders({ path: "a" });
+`, "readonly string[]", nil},
+		{"a query list of another element type", `import { listHolders } from "./client.gen.js";
+void listHolders({ kind: ["film"] });
+`, `"film"`, nil},
 		{"function for an event stream", `import { eventsStream } from "./client.gen.js"; void eventsStream;`, "eventsStream", nil},
 		{"function for a redirect", `import { oidcCallback } from "./client.gen.js"; void oidcCallback;`, "oidcCallback", nil},
 		{"required param missing", importing(`void getItem({});`), "id", nil},

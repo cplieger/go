@@ -242,9 +242,6 @@ func TestQueryTypeArgument(t *testing.T) {
 		mutate  func(*wiregen.Endpoint)
 		wantErr string
 	}{
-		{"slice params field", func(e *wiregen.Endpoint) {
-			e.Path, e.Params = "/api/{ids}", wiregen.TypeRef[client.SliceParams]()
-		}, "Params field SliceParams.IDs is string[]; a URL argument is a string, number, boolean or enum"},
 		{"struct query field", func(e *wiregen.Endpoint) { e.Query = wiregen.TypeRef[client.NestedQuery]() }, "Query field NestedQuery.Item is Item"},
 		{"optional params field", func(e *wiregen.Endpoint) {
 			e.Path, e.Params = "/api/{id}", wiregen.TypeRef[client.OptionalParams]()

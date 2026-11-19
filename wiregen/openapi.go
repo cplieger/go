@@ -160,7 +160,7 @@ type docBuilder struct {
 func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	b := &docBuilder{g: g, engine: engine}
 	b.differs = b.differingTypes()
-	b.used = b.usedDirections()
+	b.used = engine.usedDirections()
 	schemas, err := b.componentSchemas()
 	if err != nil {
 		return "", err
@@ -395,34 +395,6 @@ func refsAny(f *fieldInfo, set map[string]bool) bool {
 		return set[f.GoTypeName]
 	}
 	return false
-}
-
-// usedDirections returns the directions each type's component is emitted
-// in: those it is reached in from the endpoints' bodies, events and
-// ErrorEnvelope, then the response form of every other type that is not only
-// an endpoint's parameters, which become parameters instead. The walk visits
-// every field of each form it emits, so every $ref resolves.
-func (b *docBuilder) usedDirections() map[string]map[direction]bool {
-	used := map[string]map[direction]bool{}
-	params := map[string]bool{}
-	for i := range b.g.Endpoints {
-		e := &b.g.Endpoints[i]
-		b.engine.reach(used, e.Request, dirRequest)
-		for _, s := range e.Successes {
-			b.engine.reach(used, s.Response, dirResponse)
-		}
-		params[e.Params.Name], params[e.Query.Name] = true, true
-	}
-	for _, ev := range b.g.Events {
-		b.engine.reach(used, ev.Data, dirResponse)
-	}
-	b.engine.reach(used, b.g.ErrorEnvelope, dirResponse)
-	for _, wt := range b.g.Types {
-		if len(used[wt.Name]) == 0 && !params[wt.Name] {
-			b.engine.reach(used, wt, dirResponse)
-		}
-	}
-	return used
 }
 
 // componentSchemas renders every component schema, refusing two that share a
@@ -732,7 +704,13 @@ func (b *docBuilder) parameters(e *Endpoint) []any {
 		ti := b.engine.byName[e.Query.Name]
 		for i := range ti.Fields {
 			f := &ti.Fields[i]
-			out = append(out, map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.valueSchema(f, dirRequest)})
+			p := map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.valueSchema(f, dirRequest)}
+			if f.Kind == kindSlice {
+				// The client sends a list as one name=value per element,
+				// which httpwire.New requires the parameter to state.
+				p["style"], p["explode"] = "form", true
+			}
+			out = append(out, p)
 		}
 	}
 	for _, h := range e.Headers {

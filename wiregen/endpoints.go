@@ -766,9 +766,10 @@ func isHexDigit(c byte) bool {
 // argField is one member of an endpoint's arguments object.
 type argField struct {
 	name     string
-	tsType   string
+	tsType   string // a list's element type
 	doc      string // the field's JSDoc, or ""
 	optional bool
+	list     bool // a query list, one name=value per element
 }
 
 // endpointArgs is the arguments object of one endpoint: its path params, its
@@ -881,7 +882,7 @@ func paramsFields(e *Endpoint, engine *astEngine) ([]argField, error) {
 }
 
 // scalarFields returns wt's fields as arguments, refusing any that is not a
-// string, number, boolean or enum.
+// URL scalar or, in a Query, a list of one.
 func scalarFields(e *Endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
 	label := wt.Name
@@ -891,20 +892,46 @@ func scalarFields(e *Endpoint, role string, wt Type, engine *astEngine) ([]argFi
 	fields := make([]argField, 0, len(ti.Fields))
 	for i := range ti.Fields {
 		f := &ti.Fields[i]
-		ts := f.TSType
-		if !urlScalar(f) {
-			return nil, fmt.Errorf("wiregen: endpoint %s %s field %s.%s is %s; a URL argument is a string, number, boolean or enum", e.Name, role, label, f.GoName, ts)
+		at := fmt.Sprintf("wiregen: endpoint %s %s field %s.%s", e.Name, role, label, f.GoName)
+		arg := argField{name: f.WireName, tsType: f.TSType, doc: f.Doc, optional: f.optionalIn()}
+		if f.Kind == kindSlice {
+			if why := listRefusal(f, role); why != "" {
+				return nil, errors.New(at + " " + why)
+			}
+			arg.tsType, arg.list = f.Elem.TSType, true
+		} else if !urlScalar(f) {
+			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
 		}
 		if !isValidTSIdent(f.WireName) {
-			return nil, fmt.Errorf("wiregen: endpoint %s %s field %s.%s has wire name %q, which is not a valid TS identifier", e.Name, role, label, f.GoName, f.WireName)
+			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
 		}
-		fields = append(fields, argField{name: f.WireName, tsType: ts, doc: f.Doc, optional: f.optionalIn()})
+		fields = append(fields, arg)
 	}
 	return fields, nil
 }
 
-// urlScalar reports whether f is a string, number, boolean or enum, which a
-// URL argument carries as its text.
+// listRefusal returns why slice field f of a role type is no query list, or
+// "": the binder decodes a list only in a query, from a slice type declaring
+// MaxItems, not behind a pointer, one URL scalar per occurrence
+// (httpwire docs/binder.md "Building the API").
+func listRefusal(f *fieldInfo, role string) string {
+	switch {
+	case role != roleQuery:
+		return "is a list; a path segment holds one value, so only a Query field may be a list"
+	case f.Ptrs > 0:
+		return "is a list behind a pointer; omitempty makes a query list optional"
+	case f.Bounds == nil || !f.Bounds.list:
+		return "is a list with no MaxItems; a query list's type declares MaxItems() int, the most values it takes"
+	case f.Elem.Ptrs > 0:
+		return "is a list of pointers; a query list's element is one value"
+	case !urlScalar(f.Elem):
+		return "is a list of " + f.Elem.TSType + "; a query list's element is a string, number, boolean, enum or time"
+	}
+	return ""
+}
+
+// urlScalar reports whether f is a string, number, boolean, enum or
+// time.Time, which a URL argument carries as its text.
 func urlScalar(f *fieldInfo) bool {
 	switch f.Kind {
 	case kindSlice, kindMap, kindStruct, kindRaw, kindBytes, kindRefused:
@@ -945,10 +972,11 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n}\n\n")
 	}
 	if st.qs {
-		w.WriteString("function qs(entries: readonly (readonly [string, string | number | boolean | undefined])[]): string {\n")
+		w.WriteString("function qs(entries: readonly (readonly [string, string | number | boolean | readonly (string | number | boolean)[] | undefined])[]): string {\n")
 		w.WriteString("  const p = new globalThis.URLSearchParams();\n")
 		w.WriteString("  for (const [k, v] of entries) {\n")
-		w.WriteString("    if (v !== undefined) {\n      p.append(k, globalThis.String(v));\n    }\n")
+		w.WriteString("    if (v === undefined) {\n      continue;\n    }\n")
+		w.WriteString("    for (const one of typeof v === \"object\" ? v : [v]) {\n      p.append(k, globalThis.String(one));\n    }\n")
 		w.WriteString("  }\n")
 		w.WriteString("  const s = p.toString();\n")
 		w.WriteString("  return s === \"\" ? \"\" : `?${s}`;\n")
@@ -1062,7 +1090,11 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 	for _, group := range [][]argField{args.params, args.query} {
 		for _, f := range group {
 			useArgType(f.tsType, used)
-			member(f.doc, f.name, f.tsType, f.optional)
+			ts := f.tsType
+			if f.list {
+				ts = "readonly " + ts + "[]"
+			}
+			member(f.doc, f.name, ts, f.optional)
 		}
 	}
 	if args.body != "" {

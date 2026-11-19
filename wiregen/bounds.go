@@ -22,6 +22,9 @@ type bounds struct {
 	maxItems int
 	hasRange bool
 	hasCount bool
+	// list: the count is MaxItems, a query list's bound, which has no
+	// lower end (httpwire refuses a minItems on a list parameter).
+	list bool
 }
 
 // boundMethod is one method wiregen reads a bound from: its name and the
@@ -35,6 +38,7 @@ var boundMethods = []boundMethod{
 	{"Range", []types.BasicKind{types.Int64, types.Int64}},
 	{"MaxBytes", []types.BasicKind{types.Int}},
 	{"Count", []types.BasicKind{types.Int, types.Int}},
+	{"MaxItems", []types.BasicKind{types.Int}}, // after Count, which set refuses beside it
 }
 
 // namedBounds reads t's bound methods. Each must have a value receiver, its
@@ -171,6 +175,8 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 		b.maxBytes = int(ints[0])
 	case "Count":
 		return b.setCount(ints[0], ints[1])
+	case "MaxItems":
+		return b.setMaxItems(ints[0])
 	}
 	return ""
 }
@@ -181,6 +187,18 @@ func (b *bounds) setCount(lo, hi int64) string {
 		return fmt.Sprintf("Count %d to %d is not 0 <= lo <= hi", lo, hi)
 	}
 	b.hasCount, b.minItems, b.maxItems = true, int(lo), int(hi)
+	return ""
+}
+
+// setMaxItems records a query list's MaxItems, returning why it is not one.
+func (b *bounds) setMaxItems(n int64) string {
+	switch {
+	case b.hasCount:
+		return "declares both Count and MaxItems; a JSON array takes Count, a query list MaxItems"
+	case n < 1 || n > math.MaxInt32:
+		return fmt.Sprintf("MaxItems %d is below 1 or past int32; a query list takes at least one value", n)
+	}
+	b.hasCount, b.list, b.maxItems = true, true, int(n)
 	return ""
 }
 
@@ -199,14 +217,19 @@ func (b *bounds) addKeywords(s map[string]any) {
 		s["pattern"] = b.pattern
 	}
 	if b.hasCount {
-		s["minItems"], s["maxItems"] = b.minItems, b.maxItems
+		if !b.list {
+			s["minItems"] = b.minItems
+		}
+		s["maxItems"] = b.maxItems
 	}
 }
 
 // misfit returns why b cannot bound a field of fi's shape, or "": Range bounds
-// an integer, MaxBytes a string, Count a slice.
+// an integer, MaxBytes a string, Count and MaxItems a slice.
 func (b *bounds) misfit(fi *fieldInfo) string {
 	switch {
+	case b.list && fi.Kind != kindSlice:
+		return "declares MaxItems, which bounds a query list, a slice type"
 	case b.hasRange && fi.Kind != kindInt && fi.Kind != kindUint:
 		return "declares Range, which bounds an integer type"
 	case b.maxBytes > 0 && fi.Kind != kindString:

@@ -478,7 +478,7 @@ func TestGenerics_RoleRefusalsNameTheGoType(t *testing.T) {
 		r.Endpoints = []wiregen.Endpoint{{
 			Name: "listInts", Method: "GET", Path: "/api/ints", Kind: wiregen.KindJSON, Query: listInt, Successes: []wiregen.Success{{Response: listInt}},
 		}}
-		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int].Items is number[]")
+		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int].Items is a list with no MaxItems")
 	})
 }
 

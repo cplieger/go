@@ -63,7 +63,7 @@ type Header struct {
 
 Every type the table names is generated as if listed in `Types`.
 
-- `Params` holds the path placeholders: its fields' wire names are exactly the `Path`'s `{name}` segments, each required. `Params` and `Query` hold only string, number, boolean and enum fields.
+- `Params` holds the path placeholders: its fields' wire names are exactly the `Path`'s `{name}` segments, each required. `Params` and `Query` hold string, number, boolean, enum and `time.Time` fields. A `Query` field may also be a list: a slice type of one of those with a `MaxItems() int` method of at least 1 (see [Bounds](type-mapping.md#bounds)), optional through `omitempty` and never behind a pointer. The client takes it as a readonly array and sends one `name=value` per element, in order; the document's parameter is an array with `maxItems` and `style: form`, `explode: true`, which the binder decodes occurrence by occurrence.
 - `Kind` is required:
   - `KindJSON` answers each success's `Response` as JSON, or no body when it is zero.
   - `KindRaw` answers a body of `ContentType`, which the client reads as a `Blob`.
@@ -83,7 +83,7 @@ Every type the table names is generated as if listed in `Types`.
 
 - `NotesReadArgs`, a readonly interface of its path parameters, query fields, `body` and header arguments. A parameter or query field keeps its field's JSDoc, and a header argument takes its `Description` as JSDoc.
 - `NotesReadError`, the union of its error codes.
-- `notesReadEndpoint`, a descriptor `{name, method, path, codes, statuses, request(args), decode}`. `path` is the template with its `{name}` placeholders, and `statuses` the success statuses, the primary first. `request` returns the transport's `EndpointSpec`: placeholders percent-encoded, the query folded into `path` with undefined values skipped, `raw: true` on a raw endpoint, the body, the declared headers when given, `codes`, the error union's members, and `write`, true for every method but GET. `decode(v, status)` decodes the body the answer's status declares and throws a `TypeError` on any other status.
+- `notesReadEndpoint`, a descriptor `{name, method, path, codes, statuses, request(args), decode}`. `path` is the template with its `{name}` placeholders, and `statuses` the success statuses, the primary first. `request` returns the transport's `EndpointSpec`: placeholders percent-encoded, the query folded into `path` with undefined values skipped and a list sent as one `name=value` per element, `raw: true` on a raw endpoint, the body, the declared headers when given, `codes`, the error union's members, and `write`, true for every method but GET. `decode(v, status)` decodes the body the answer's status declares and throws a `TypeError` on any other status.
 - and for `KindJSON` and `KindRaw` endpoints, a function `notesRead(args, opts)` returning `globalThis.Promise<ClientResult<T, NotesReadError>>`.
 
 ```ts
@@ -153,7 +153,7 @@ The table is validated before any file is written, and each failure is a named e
 - an unknown method, a missing or unknown kind, or two endpoints with one method and path, placeholder names aside.
 - two paths that differ only in placeholder names, such as `/a/{id}` and `/a/{name}`, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a path that does not start with `/`, holds a character outside RFC 3986's path characters or a `%` not followed by two hex digits, or has a malformed, nested or repeated placeholder.
-- `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar.
+- `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar; a list in `Params`, a query list behind a pointer, of pointers or of a non-scalar, or one whose type has no `MaxItems`.
 - two arguments of one name, such as a query field named `body` beside a body.
 - a `Request` on a GET, a `ContentType` anywhere but a raw endpoint, an event-stream or redirect endpoint that is not a GET, or a redirect with headers.
 - a success after the first with no status, a status listed twice, a status that does not fit the kind or its place (an event stream's first success other than 200), a body its status or kind cannot carry or none where its status needs one, or `Array` without a `Response`. Each error names the endpoint, the status and the fix.
@@ -175,7 +175,7 @@ The generated client calls `@cplieger/reactive/fetch`, which implements this con
 `WithOpenAPIFiles` writes the table as an OpenAPI 3.1 document, in the JSON Schema 2020-12 dialect:
 
 - each endpoint is an operation, `operationId` its name, with its `Summary`, `Description` and `Extensions`.
-- its path, query and header parameters, and its request body as a reference to the request form of its type.
+- its path, query and header parameters (a query list as an array with `maxItems`, `style: form` and `explode: true`), and its request body as a reference to the request form of its type.
 - its success responses, each at its status: a JSON schema, a raw body's media type, `text/event-stream` with `x-events` naming each event's data schema, a redirect's `Location` header, or no content for a bodiless success.
 - its errors grouped by status, each with the `ErrorEnvelope` schema and `x-error-codes` mapping each code to its extensions.
 - `security` from `Endpoint.Security`, one Security Requirement Object per alternative, in order, each scheme with its role list (`[{"session": []}, {"apiKey": ["chats:read"]}]`), `[]` for a public endpoint, and `OpenAPI.SecuritySchemes` as `components.securitySchemes`. A role list holds the role names, such as an API key's scopes, that OAS 3.1 allows for the `http`, `apiKey` and `mutualTLS` schemes wiregen declares.

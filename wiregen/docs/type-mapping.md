@@ -67,10 +67,13 @@ A field type can declare its own limits through methods with a value receiver wh
 | `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: an integer from lo to hi |
 | `MaxBytes() int` | a string type | `x-max-bytes`, plus `maxLength` at the same number | `checkBytes`: at most that many UTF-8 bytes |
 | `Count() (lo, hi int)` | a slice type | `minItems`, `maxItems` | `checkCount`: lo to hi items |
+| `MaxItems() int` | a slice type an endpoint's `Query` field holds | `maxItems`, no `minItems` | `checkCount`: at most that many items |
 
 A string's shape is never an app's pattern: it is a named format added to wiregen with a Go check, a TS check and one shared corpus. `Generate` refuses a wire type that declares `Pattern() string`, naming the field, because the only `pattern` keywords a document carries are httpwire's fixed ones (`httpwire.IsWirePattern`), which the binder's `ParseSchema` holds it to. A fixed set of values is an enum; another shape is an `encoding.TextUnmarshaler` with `MaxBytes`, checked on the server.
 
 `maxLength` counts code points, so a generic JSON Schema validator checks only a coarse form of `MaxBytes`. The generated decoder checks the exact byte count. A slice whose `Count` lower bound is 1 or more refuses `null`, in the decoder and in the schema, because `encoding/json` decodes `null` to an empty slice below the bound. Under a pointer, `null` is the nil pointer and stays allowed.
+
+`MaxItems` bounds a query list, one parameter repeated per value, which is what httpwire's binder reads it on; at least 1. A JSON array's bound is `Count`, so a type declaring both, or a `MaxItems` type that a body, a response, an event or a registered type reaches, is refused naming the field.
 
 A pointer-receiver bound method, one whose body is not a single return of constants, an empty range, or a method on the wrong kind of type, such as `Range` on a string, is refused with the field's path.
 
