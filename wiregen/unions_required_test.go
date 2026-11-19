@@ -402,7 +402,7 @@ func TestUnionRequired_NullableFieldsOpenAPI(t *testing.T) {
 	r.opts = []wiregen.Option{wiregen.WithTransportImport("./api-client.js")}
 	r.Endpoints = []wiregen.Endpoint{{
 		Name: "putParcel", Method: "POST", Path: "/api/parcel", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[unions.Parcel](), Response: wiregen.TypeRef[unions.Parcel](),
+		Request: wiregen.TypeRef[unions.Parcel](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[unions.Parcel]()}},
 	}}
 	doc := mustGen(t, r.openapiFile)
 	for _, name := range []string{"Parcel.full", "ParcelInput.full"} {

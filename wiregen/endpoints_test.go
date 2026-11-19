@@ -84,10 +84,6 @@ func TestEndpoints_Validation(t *testing.T) {
 		{"placeholder without params", []wiregen.Endpoint{get("x", "/api/{id}")}, "Params exactly when its path has placeholders"},
 		{"params without placeholder", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Params = params })}, "Params exactly when its path has placeholders"},
 		{"get with body", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Request = item })}, "GET and cannot take a Request body"},
-		{"array without response", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Array = true })}, "Array without a Response"},
-		{"raw with response", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) {
-			e.Kind, e.ContentType, e.Response = wiregen.KindRaw, "text/vtt", item
-		})}, "cannot set Response or Array"},
 		{"raw without content type", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Kind = wiregen.KindRaw })}, "ContentType exactly when it is kind raw"},
 		{"json with content type", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.ContentType = "text/plain" })}, "ContentType exactly when it is kind raw"},
 		{"event stream not a get", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Kind, e.Method = wiregen.KindEventStream, "POST" })}, "must be a GET"},
@@ -100,8 +96,8 @@ func TestEndpoints_Validation(t *testing.T) {
 		{"name takes a client binding", []wiregen.Endpoint{get("qs", "/api/x")}, "qs, which the client module already uses"},
 		{"two names collide on their types", []wiregen.Endpoint{get("x", "/api/x"), get("xEndpoint", "/api/y")}, "already uses"},
 		{"unregistered response", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) {
-			e.Response = wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/client", Name: "Nope"}
-		})}, "endpoint x Response type github.com/cplieger/go/wiregen/v3/testdata/client.Nope is not found in its package"},
+			e.Successes = []wiregen.Success{{Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/client", Name: "Nope"}}}
+		})}, "endpoint x success 200 Response type github.com/cplieger/go/wiregen/v3/testdata/client.Nope is not found in its package"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -314,8 +310,8 @@ func TestHeadersArgument(t *testing.T) {
 func TestKindsEmit(t *testing.T) {
 	item := wiregen.TypeRef[client.Item]()
 	r := newEndpointRegistry(
-		wiregen.Endpoint{Name: "getItem", Method: "GET", Path: "/api/item", Kind: wiregen.KindJSON, Response: item},
-		wiregen.Endpoint{Name: "listItems", Method: "GET", Path: "/api/items", Kind: wiregen.KindJSON, Response: item, Array: true},
+		wiregen.Endpoint{Name: "getItem", Method: "GET", Path: "/api/item", Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: item}}},
+		wiregen.Endpoint{Name: "listItems", Method: "GET", Path: "/api/items", Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: item, Array: true}}},
 		wiregen.Endpoint{Name: "deleteItem", Method: "DELETE", Path: "/api/item", Kind: wiregen.KindJSON},
 		wiregen.Endpoint{Name: "render", Method: "POST", Path: "/api/render", Kind: wiregen.KindRaw, ContentType: "text/vtt"},
 		wiregen.Endpoint{Name: "stream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
@@ -353,162 +349,40 @@ func TestKindsEmit(t *testing.T) {
 	}
 }
 
-// TestExtraSuccessesValidated: each extra success is a status its endpoint's
-// kind can answer, distinct from the primary and from the other extras, and
-// each refusal names the endpoint, the status and the fix.
-func TestExtraSuccessesValidated(t *testing.T) {
-	item := wiregen.TypeRef[client.Item]()
-	jsonEP := func(primary int, response wiregen.Type, extras ...wiregen.Success) wiregen.Endpoint {
-		return wiregen.Endpoint{Name: "x", Method: "POST", Path: "/api/x", Kind: wiregen.KindJSON, Status: primary, Response: response, ExtraSuccesses: extras}
-	}
-	raw := func(extras ...wiregen.Success) wiregen.Endpoint {
-		return wiregen.Endpoint{Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindRaw, ContentType: "text/vtt", ExtraSuccesses: extras}
-	}
-	stream := func(extras ...wiregen.Success) wiregen.Endpoint {
-		return wiregen.Endpoint{Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindEventStream, ExtraSuccesses: extras}
-	}
-	redirect := func(primary int, extras ...wiregen.Success) wiregen.Endpoint {
-		return wiregen.Endpoint{Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindRedirect, Status: primary, ExtraSuccesses: extras}
-	}
-	cases := []struct {
-		name    string
-		e       wiregen.Endpoint
-		wantErr string
-	}{
-		{
-			"raw extra with a body", raw(wiregen.Success{Status: 204, Response: item}),
-			"wiregen: endpoint x is kind raw, so its extra success 204 cannot set Response or Array; drop them, since only kind json answers a JSON body",
-		},
-		{
-			"raw extra with Array alone", raw(wiregen.Success{Status: 204, Array: true}),
-			"wiregen: endpoint x is kind raw, so its extra success 204 cannot set Response or Array",
-		},
-		{
-			"event-stream extra with a body", stream(wiregen.Success{Status: 204, Response: item}),
-			"wiregen: endpoint x is kind event-stream, so its extra success 204 cannot set Response or Array",
-		},
-		{
-			"redirect extra with a body", redirect(303, wiregen.Success{Status: 307, Response: item}),
-			"wiregen: endpoint x is kind redirect, so its extra success 307 cannot set Response or Array",
-		},
-		{
-			"array without a response", jsonEP(0, item, wiregen.Success{Status: 201, Array: true}),
-			"wiregen: endpoint x extra success 201 sets Array without a Response; set Response to the element type or drop Array",
-		},
-		{
-			"2xx on a redirect", redirect(303, wiregen.Success{Status: 200}),
-			"wiregen: endpoint x is kind redirect and has extra success status 200, which is not a redirect; use 301, 302, 303, 307 or 308",
-		},
-		{
-			"304 on a redirect", redirect(303, wiregen.Success{Status: 304}),
-			"wiregen: endpoint x is kind redirect and has extra success status 304, which is not a redirect; use 301, 302, 303, 307 or 308",
-		},
-		{
-			"zero status", jsonEP(0, item, wiregen.Success{Response: item}),
-			"wiregen: endpoint x has extra success status 0, which is not a 2xx other than 205; set Status to one, and list a failure in Errors instead",
-		},
-		{
-			"zero status without a body", jsonEP(0, item, wiregen.Success{}),
-			"wiregen: endpoint x has extra success status 0, which is not a 2xx other than 205",
-		},
-		{
-			"3xx on json", jsonEP(0, item, wiregen.Success{Status: 302, Response: item}),
-			"wiregen: endpoint x has extra success status 302, which is not a 2xx other than 205",
-		},
-		{
-			"4xx on json", jsonEP(0, item, wiregen.Success{Status: 404, Response: item}),
-			"wiregen: endpoint x has extra success status 404, which is not a 2xx other than 205",
-		},
-		{
-			"205 on json", jsonEP(0, item, wiregen.Success{Status: 205}),
-			"wiregen: endpoint x has extra success status 205, which is not a 2xx other than 205",
-		},
-		{
-			"3xx on raw", raw(wiregen.Success{Status: 302}),
-			"wiregen: endpoint x has extra success status 302, which is not a 2xx other than 205",
-		},
-		{
-			"204 with a body", jsonEP(0, item, wiregen.Success{Status: 204, Response: item}),
-			"wiregen: endpoint x extra success 204 sets a Response, but a 204 has no body; drop Response or use another 2xx",
-		},
-		{
-			"2xx without a body", jsonEP(0, item, wiregen.Success{Status: 201}),
-			"wiregen: endpoint x extra success 201 has no Response, but only a 204 has no body; set Response or use 204",
-		},
-		{
-			"raw extra other than 204", raw(wiregen.Success{Status: 206}),
-			"wiregen: endpoint x is kind raw, whose only extra success is a 204 with no body, and has extra success status 206; use 204",
-		},
-		{
-			"event-stream extra other than 204", stream(wiregen.Success{Status: 201}),
-			"wiregen: endpoint x is kind event-stream, whose only extra success is a 204 with no body, and has extra success status 201; use 204",
-		},
-		{
-			"the explicit primary", jsonEP(201, item, wiregen.Success{Status: 201, Response: item}),
-			"wiregen: endpoint x extra success 201 is its primary success status; drop it from ExtraSuccesses, or give the primary another Status",
-		},
-		{
-			"the defaulted 200 primary", jsonEP(0, item, wiregen.Success{Status: 200, Response: item}),
-			"wiregen: endpoint x extra success 200 is its primary success status",
-		},
-		{
-			"the defaulted 204 primary", jsonEP(0, wiregen.Type{}, wiregen.Success{Status: 204}),
-			"wiregen: endpoint x extra success 204 is its primary success status",
-		},
-		{
-			"the defaulted 302 primary", redirect(0, wiregen.Success{Status: 302}),
-			"wiregen: endpoint x extra success 302 is its primary success status",
-		},
-		{
-			"listed twice", jsonEP(0, item, wiregen.Success{Status: 201, Response: item}, wiregen.Success{Status: 201, Response: item}),
-			"wiregen: endpoint x lists extra success 201 twice; drop one",
-		},
-		{
-			"unregistered type", jsonEP(0, item, wiregen.Success{Status: 201, Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/client", Name: "Nope"}}),
-			"wiregen: endpoint x extra success 201 Response type github.com/cplieger/go/wiregen/v3/testdata/client.Nope is not found in its package",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			requireGenerateError(t, newEndpointRegistry(tc.e), tc.wantErr)
-		})
-	}
-}
-
-// TestExtraSuccessesEmit: a function endpoint with extra successes decodes
-// the body its answer's status declares, returns the union of the declared
+// TestSuccessesEmit: a function endpoint with several successes decodes the
+// body its answer's status declares, returns the union of the declared
 // bodies and throws on any other status; a descriptor-only kind stays one.
-func TestExtraSuccessesEmit(t *testing.T) {
+func TestSuccessesEmit(t *testing.T) {
 	item := wiregen.TypeRef[client.Item]()
 	job := wiregen.TypeRef[client.Job]()
 	r := newEndpointRegistry(
 		wiregen.Endpoint{
-			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON, Status: 201, Response: job,
-			ExtraSuccesses: []wiregen.Success{{Status: 200, Response: job}},
+			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON,
+			Successes: []wiregen.Success{{Status: 201, Response: job}, {Status: 200, Response: job}},
 		},
 		wiregen.Endpoint{
 			Name: "waitEvents", Method: "POST", Path: "/api/events/wait", Kind: wiregen.KindJSON,
-			Response: wiregen.TypeRef[client.Position](), ExtraSuccesses: []wiregen.Success{{Status: 204}},
+			Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Position]()}, {Status: 204}},
 		},
 		wiregen.Endpoint{
-			Name: "batch", Method: "POST", Path: "/api/batch", Kind: wiregen.KindJSON, Response: item,
-			ExtraSuccesses: []wiregen.Success{{Status: 202, Response: job}, {Status: 206, Response: item, Array: true}},
+			Name: "batch", Method: "POST", Path: "/api/batch", Kind: wiregen.KindJSON,
+			Successes: []wiregen.Success{{Response: item}, {Status: 202, Response: job}, {Status: 206, Response: item, Array: true}},
 		},
 		wiregen.Endpoint{
 			Name: "touch", Method: "POST", Path: "/api/touch", Kind: wiregen.KindJSON,
-			ExtraSuccesses: []wiregen.Success{{Status: 200, Response: item}},
+			Successes: []wiregen.Success{{}, {Status: 200, Response: item}},
 		},
 		wiregen.Endpoint{
 			Name: "thumb", Method: "GET", Path: "/api/thumb", Kind: wiregen.KindRaw, ContentType: "image/png",
-			ExtraSuccesses: []wiregen.Success{{Status: 204}},
+			Successes: []wiregen.Success{{}, {Status: 204}},
 		},
 		wiregen.Endpoint{
 			Name: "feed", Method: "GET", Path: "/api/feed", Kind: wiregen.KindEventStream,
-			ExtraSuccesses: []wiregen.Success{{Status: 204}},
+			Successes: []wiregen.Success{{}, {Status: 204}},
 		},
 		wiregen.Endpoint{
-			Name: "signOut", Method: "GET", Path: "/api/sign-out", Kind: wiregen.KindRedirect, Status: 303,
-			ExtraSuccesses: []wiregen.Success{{Status: 307}},
+			Name: "signOut", Method: "GET", Path: "/api/sign-out", Kind: wiregen.KindRedirect,
+			Successes: []wiregen.Success{{Status: 303}, {Status: 307}},
 		},
 	)
 	out := mustGen(t, r.clientFile)
@@ -583,7 +457,7 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
 	e := wiregen.Endpoint{
 		Name: "startJob", Method: "POST", Path: "/api/jobs", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[client.StartRequest](), Response: wiregen.TypeRef[client.Job](),
+		Request: wiregen.TypeRef[client.StartRequest](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Job]()}},
 	}
 	r.Endpoints = []wiregen.Endpoint{e}
 	r.Events = []wiregen.Event{{Name: "tick", Data: wiregen.TypeRef[client.Tick]()}}
@@ -602,10 +476,10 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 			t.Errorf("Job emitted %d times, want 1", n)
 		}
 	})
-	t.Run("named only by an extra success", func(t *testing.T) {
+	t.Run("named only by a later success", func(t *testing.T) {
 		r := newEndpointRegistry(wiregen.Endpoint{
-			Name: "startJob", Method: "POST", Path: "/api/jobs", Kind: wiregen.KindJSON, Response: wiregen.TypeRef[client.Item](),
-			ExtraSuccesses: []wiregen.Success{{Status: 202, Response: wiregen.TypeRef[client.Job]()}},
+			Name: "startJob", Method: "POST", Path: "/api/jobs", Kind: wiregen.KindJSON,
+			Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item]()}, {Status: 202, Response: wiregen.TypeRef[client.Job]()}},
 		})
 		if types := mustGen(t, r.typesFile); !strings.Contains(types, "export interface Job {") {
 			t.Errorf("types missing Job:\n%s", types)
@@ -620,14 +494,14 @@ func TestEndpointTypesJoinRegistry(t *testing.T) {
 	t.Run("unnamed reference refused", func(t *testing.T) {
 		r := newEndpointRegistry(wiregen.Endpoint{
 			Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindJSON,
-			Response: wiregen.TypeOf(reflect.TypeFor[[]int]()),
+			Successes: []wiregen.Success{{Response: wiregen.TypeOf(reflect.TypeFor[[]int]())}},
 		})
-		requireGenerateError(t, r, "endpoint x Response type", "[]int", "names no package-level type")
+		requireGenerateError(t, r, "endpoint x success 200 Response type", "[]int", "names no package-level type")
 	})
 	t.Run("same name from another package refused", func(t *testing.T) {
 		r := newEndpointRegistry(wiregen.Endpoint{
 			Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindJSON,
-			Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/crossref", Name: "Item"},
+			Successes: []wiregen.Success{{Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/crossref", Name: "Item"}}},
 		})
 		requireGenerateError(t, r, "registered from two packages")
 	})

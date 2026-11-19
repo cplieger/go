@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/wiregen/v3"
-	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -51,7 +50,7 @@ func fullReg() *testRegistry {
 	r.Endpoints = []wiregen.Endpoint{
 		{
 			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Kind: wiregen.KindJSON,
-			Params: params, Response: wiregen.TypeRef[openapi.Detail](),
+			Params: params, Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Detail]()}},
 			Summary: "Read an item.", Description: "The whole row.",
 			Errors: []wiregen.ErrorRef{
 				{Code: "not_found", Status: 404, Extensions: map[string]any{"x-no-effect": true}},
@@ -66,43 +65,43 @@ func fullReg() *testRegistry {
 		},
 		{
 			Name: "listItems", Method: "GET", Path: "/api/items", Kind: wiregen.KindJSON,
-			Query: wiregen.TypeRef[openapi.ListQuery](), Response: wiregen.TypeRef[openapi.Item](), Array: true,
+			Query: wiregen.TypeRef[openapi.ListQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Item](), Array: true}},
 		},
 		{
-			Name: "createItem", Method: "POST", Path: "/api/items", Kind: wiregen.KindJSON, Status: 202,
-			Request: wiregen.TypeRef[openapi.Create](), Response: wiregen.TypeRef[openapi.Item](),
+			Name: "createItem", Method: "POST", Path: "/api/items", Kind: wiregen.KindJSON,
+			Request: wiregen.TypeRef[openapi.Create](), Successes: []wiregen.Success{{Status: 202, Response: wiregen.TypeRef[openapi.Item]()}},
 			Headers: []wiregen.Header{{Name: "Idempotency-Key", Arg: "idempotencyKey", MinBytes: 1, MaxBytes: 255, Description: "Replays the job."}},
 			Errors:  []wiregen.ErrorRef{{Code: "body_invalid", Status: 400}, internal},
 		},
 		{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Kind: wiregen.KindJSON, Params: params},
 		{
 			Name: "retime", Method: "PUT", Path: "/api/items/{id}/timing", Kind: wiregen.KindJSON, Params: params,
-			Request: wiregen.TypeRef[openapi.Retime](), Response: wiregen.TypeRef[openapi.Stamped](),
+			Request: wiregen.TypeRef[openapi.Retime](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Stamped]()}},
 		},
 		{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: wiregen.KindRaw, Params: params, ContentType: "image/jpeg"},
 		{Name: "events", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
-		{Name: "signIn", Method: "GET", Path: "/api/sign-in", Kind: wiregen.KindRedirect, Status: 303},
+		{Name: "signIn", Method: "GET", Path: "/api/sign-in", Kind: wiregen.KindRedirect, Successes: []wiregen.Success{{Status: 303}}},
 		{
-			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON, Status: 201,
-			Response: wiregen.TypeRef[openapi.Item](), ExtraSuccesses: []wiregen.Success{{Status: 200, Response: wiregen.TypeRef[openapi.Item]()}},
+			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON,
+			Successes: []wiregen.Success{{Status: 201, Response: wiregen.TypeRef[openapi.Item]()}, {Status: 200, Response: wiregen.TypeRef[openapi.Item]()}},
 		},
 		{
 			Name: "waitTick", Method: "POST", Path: "/api/tick/wait", Kind: wiregen.KindJSON,
-			Response: wiregen.TypeRef[openapi.Tick](), ExtraSuccesses: []wiregen.Success{{Status: 204}},
+			Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Tick]()}, {Status: 204}},
 		},
 		{
-			Name: "batch", Method: "POST", Path: "/api/batch", Kind: wiregen.KindJSON, Response: wiregen.TypeRef[openapi.Detail](),
-			ExtraSuccesses: []wiregen.Success{{Status: 202, Response: wiregen.TypeRef[openapi.Item](), Array: true}},
+			Name: "batch", Method: "POST", Path: "/api/batch", Kind: wiregen.KindJSON,
+			Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Detail]()}, {Status: 202, Response: wiregen.TypeRef[openapi.Item](), Array: true}},
 		},
 		{
 			Name: "thumb", Method: "GET", Path: "/api/items/{id}/thumb", Kind: wiregen.KindRaw, Params: params, ContentType: "image/png",
-			ExtraSuccesses: []wiregen.Success{{Status: 204}},
+			Successes: []wiregen.Success{{}, {Status: 204}},
 		},
-		{Name: "feed", Method: "GET", Path: "/api/feed", Kind: wiregen.KindEventStream, ExtraSuccesses: []wiregen.Success{{Status: 204}}},
-		{Name: "signOut", Method: "GET", Path: "/api/sign-out", Kind: wiregen.KindRedirect, Status: 303, ExtraSuccesses: []wiregen.Success{{Status: 307}}},
+		{Name: "feed", Method: "GET", Path: "/api/feed", Kind: wiregen.KindEventStream, Successes: []wiregen.Success{{}, {Status: 204}}},
+		{Name: "signOut", Method: "GET", Path: "/api/sign-out", Kind: wiregen.KindRedirect, Successes: []wiregen.Success{{Status: 303}, {Status: 307}}},
 		{
 			Name: "ping", Method: "POST", Path: "/api/ping", Kind: wiregen.KindJSON,
-			ExtraSuccesses: []wiregen.Success{{Status: 200, Response: wiregen.TypeRef[openapi.Item]()}},
+			Successes: []wiregen.Success{{}, {Status: 200, Response: wiregen.TypeRef[openapi.Item]()}},
 		},
 	}
 	return r
@@ -207,12 +206,12 @@ func TestOpenAPIComponents(t *testing.T) {
 			t.Errorf("components = %v, want the response forms only", got)
 		}
 	})
-	t.Run("an extra success's body is documented when its type is also a parameters type", func(t *testing.T) {
+	t.Run("a later success's body is documented when its type is also a parameters type", func(t *testing.T) {
 		r := fullReg()
 		r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
 			Name: "touch", Method: "POST", Path: "/api/items/{id}/touch", Kind: wiregen.KindJSON,
-			Params: wiregen.TypeRef[openapi.ItemParams](), Response: wiregen.TypeRef[openapi.Item](),
-			ExtraSuccesses: []wiregen.Success{{Status: 202, Response: wiregen.TypeRef[openapi.ItemParams]()}},
+			Params:    wiregen.TypeRef[openapi.ItemParams](),
+			Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Item]()}, {Status: 202, Response: wiregen.TypeRef[openapi.ItemParams]()}},
 		})
 		doc := mustGen(t, r.openapiFile)
 		if !slices.Contains(componentNames(t, doc), "ItemParams") {
@@ -510,13 +509,13 @@ func TestOpenAPIOperations(t *testing.T) {
 		{"raw", "get", "/api/items/{id}/poster", "responses", `{"200":{"content":{"image/jpeg":{}},"description":"OK"}}`},
 		{"event stream", "get", "/api/events", "responses", `{"200":{"content":{"text/event-stream":{"schema":{"type":"string"},"x-events":{"tick":{"$ref":"#/components/schemas/Tick"}}}},"description":"OK"}}`},
 		{"redirect", "get", "/api/sign-in", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
-		{"extra success with the primary's body", "post", "/api/register", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK"},"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Created"}}`},
-		{"extra success with no body", "post", "/api/tick/wait", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Tick"}}},"description":"OK"},"204":{"description":"No Content"}}`},
-		{"extra success with an array body", "post", "/api/batch", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Detail"}}},"description":"OK"},"202":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"Accepted"}}`},
-		{"raw extra success", "get", "/api/items/{id}/thumb", "responses", `{"200":{"content":{"image/png":{}},"description":"OK"},"204":{"description":"No Content"}}`},
-		{"event-stream extra success", "get", "/api/feed", "responses", `{"200":{"content":{"text/event-stream":{"schema":{"type":"string"},"x-events":{"tick":{"$ref":"#/components/schemas/Tick"}}}},"description":"OK"},"204":{"description":"No Content"}}`},
-		{"redirect extra success", "get", "/api/sign-out", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}},"307":{"description":"Temporary Redirect","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
-		{"bodiless primary with an extra body", "post", "/api/ping", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK"},"204":{"description":"No Content"}}`},
+		{"a later success with the primary's body", "post", "/api/register", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK"},"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Created"}}`},
+		{"a later success with no body", "post", "/api/tick/wait", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Tick"}}},"description":"OK"},"204":{"description":"No Content"}}`},
+		{"a later success with an array body", "post", "/api/batch", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Detail"}}},"description":"OK"},"202":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"Accepted"}}`},
+		{"a raw later success", "get", "/api/items/{id}/thumb", "responses", `{"200":{"content":{"image/png":{}},"description":"OK"},"204":{"description":"No Content"}}`},
+		{"an event-stream later success", "get", "/api/feed", "responses", `{"200":{"content":{"text/event-stream":{"schema":{"type":"string"},"x-events":{"tick":{"$ref":"#/components/schemas/Tick"}}}},"description":"OK"},"204":{"description":"No Content"}}`},
+		{"a redirect later success", "get", "/api/sign-out", "responses", `{"303":{"description":"See Other","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}},"307":{"description":"Temporary Redirect","headers":{"Location":{"required":true,"schema":{"format":"uri-reference","type":"string"}}}}}`},
+		{"a bodiless primary with a later body", "post", "/api/ping", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"OK"},"204":{"description":"No Content"}}`},
 		{"summary", "get", "/api/items/{id}", "summary", `"Read an item."`},
 		{"operation id", "get", "/api/items/{id}", "operationId", `"getItem"`},
 	} {
@@ -528,30 +527,6 @@ func TestOpenAPIOperations(t *testing.T) {
 	}
 	if got := prop(t, component(t, doc, "Stamped"), "at"); got != `{"type":"integer"}` {
 		t.Errorf("a mapped field's schema = %s, want the mapping's", got)
-	}
-}
-
-func TestEndpointStatus(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		edit func(*wiregen.Endpoint)
-		want string
-	}{
-		{"204 with a body", func(e *wiregen.Endpoint) { e.Status = 204 }, "204 is exactly the status of a JSON endpoint with no Response"},
-		{"200 without a body", func(e *wiregen.Endpoint) { e.Response = wiregen.Type{}; e.Status = 200 }, "204 is exactly"},
-		{"3xx on JSON", func(e *wiregen.Endpoint) { e.Status = 302 }, "success status 302, which is not a 2xx other than 205"},
-		{"205", func(e *wiregen.Endpoint) { e.Status = 205 }, "success status 205, which is not a 2xx other than 205"},
-		{"2xx on a redirect", func(e *wiregen.Endpoint) {
-			e.Kind, e.Response, e.Status = wiregen.KindRedirect, wiregen.Type{}, 200
-		}, "is kind redirect and has status 200"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := get("x", "/api/x")
-			e.Response = wiregen.TypeRef[client.Item]()
-			tc.edit(&e)
-			r := newEndpointRegistry(e)
-			requireGenerateError(t, r, tc.want)
-		})
 	}
 }
 
@@ -638,7 +613,7 @@ func TestOpenAPIRefsResolve(t *testing.T) {
 	probe.Endpoints = append(probe.Endpoints, wiregen.Endpoint{
 		Name: "putInner", Method: "PUT", Path: "/api/inner/{id}", Kind: wiregen.KindJSON,
 		Params: wiregen.TypeRef[openapi.ItemParams](), Request: wiregen.TypeRef[openapi.Inner](),
-		Response: wiregen.TypeRef[openapi.Item](),
+		Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Item]()}},
 	})
 	for name, r := range map[string]*testRegistry{"full": fullReg(), "unreached": probe} {
 		t.Run(name, func(t *testing.T) {

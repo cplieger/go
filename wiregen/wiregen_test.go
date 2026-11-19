@@ -493,7 +493,7 @@ func TestOptions_FileNames(t *testing.T) {
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
 	r.Events = []wiregen.Event{r.event("addr", "Address")}
 	r.Constants = []wiregen.Const{{TSName: "X", Value: 1}}
-	r.Endpoints = []wiregen.Endpoint{{Name: "getAddr", Method: "GET", Path: "/api/addr", Kind: wiregen.KindJSON, Response: wiregen.TypeRef[basic.Address]()}}
+	r.Endpoints = []wiregen.Endpoint{{Name: "getAddr", Method: "GET", Path: "/api/addr", Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: wiregen.TypeRef[basic.Address]()}}}}
 	dir := t.TempDir()
 	if err := r.generate(t.Context(), dir); err != nil {
 		t.Fatalf("Generate failed: %v", err)

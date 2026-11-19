@@ -372,7 +372,7 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	g.Endpoints = slices.Clone(r.Endpoints)
 	for i := range g.Endpoints {
 		// eachType rewrites these slots in place; shared, they would rewrite the caller's Registry.
-		g.Endpoints[i].ExtraSuccesses = slices.Clone(g.Endpoints[i].ExtraSuccesses)
+		g.Endpoints[i].Successes = slices.Clone(g.Endpoints[i].Successes)
 	}
 	g.Events = slices.Clone(r.Events)
 	if err := g.validate(); err != nil {
@@ -545,11 +545,11 @@ func (g *generator) referencedTypes() []typeReference {
 		for _, f := range []struct {
 			role string
 			wt   Type
-		}{{roleParams, e.Params}, {roleQuery, e.Query}, {"Request", e.Request}, {"Response", e.Response}} {
+		}{{roleParams, e.Params}, {roleQuery, e.Query}, {"Request", e.Request}} {
 			refs = append(refs, typeReference{role: "endpoint " + e.Name + " " + f.role + " type", wt: f.wt})
 		}
-		for _, s := range e.ExtraSuccesses {
-			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s extra success %d Response type", e.Name, s.Status), wt: s.Response})
+		for _, s := range e.successes() {
+			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s success %d Response type", e.Name, s.Status), wt: s.Response})
 		}
 	}
 	for _, ev := range g.Events {

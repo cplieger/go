@@ -12,7 +12,6 @@ type Endpoint struct {
     Params      Type           // the path placeholders' struct
     Query       Type           // the query string's struct
     Request     Type           // the JSON request body
-    Response    Type           // the JSON response body; zero: none
     Name        string         // a TS identifier: the function's name
     Method      string         // GET, POST, PUT, PATCH or DELETE
     Path        string         // "/api/items/{id}"
@@ -23,15 +22,13 @@ type Endpoint struct {
     Errors      []ErrorRef
     Security    []SecurityRequirement // the operation's alternatives, in order; nil: public
     Servers     []Server              // the servers it answers on; nil: the document's
-    ExtraSuccesses []Success          // the success statuses it answers besides Status
-    Status      int                   // the primary success status; zero: the kind's default
-    Array       bool     // the body is a JSON array of Response
-    Kind        Kind     // KindJSON, KindRaw, KindEventStream or KindRedirect
+    Successes   []Success             // the success responses, the first the primary
+    Kind        Kind                  // KindJSON, KindRaw, KindEventStream or KindRedirect
 }
 
 type Success struct {
     Response Type // the JSON body; zero: none
-    Status   int  // required
+    Status   int  // zero on the first entry only: the kind's default
     Array    bool // the body is a JSON array of Response
 }
 
@@ -68,16 +65,15 @@ Every type the table names is generated as if listed in `Types`.
 
 - `Params` holds the path placeholders: its fields' wire names are exactly the `Path`'s `{name}` segments, each required. `Params` and `Query` hold only string, number, boolean and enum fields.
 - `Kind` is required:
-  - `KindJSON` answers `Response` as JSON, or no body when `Response` is zero.
+  - `KindJSON` answers each success's `Response` as JSON, or no body when it is zero.
   - `KindRaw` answers a body of `ContentType`, which the client reads as a `Blob`.
   - `KindEventStream` answers `text/event-stream` carrying `Registry.Events`.
   - `KindRedirect` answers a redirect a browser navigation follows.
-- `Status` is the primary success status. Zero is 200, 204 for a `KindJSON` endpoint with no `Response`, and 302 for a redirect. A redirect's is 301, 302, 303, 307 or 308. Any other kind's is a 2xx other than 205, and 204 exactly when there is no body.
-- `ExtraSuccesses` lists the other success statuses an endpoint answers, each with its own body. Each `Status` is required and differs from the primary's and from the others'. What each kind allows:
+- `Successes` lists the success responses an endpoint answers, each with its own body, the first the primary. With no `Successes`, or a zero `Status` on the first, the primary answers its kind's default: 200, 204 for a `KindJSON` endpoint with no `Response`, and 302 for a redirect. Every later entry states its `Status`, and no status is listed twice. Only `KindJSON` sets `Response` or `Array`. What each kind allows:
   - `KindJSON`: a 2xx other than 205 with a `Response`, or a 204 with none.
-  - `KindRaw`: only a 204 with no body, because the transport reads every 2xx of a raw endpoint as a `Blob`.
-  - `KindEventStream`: only a 204 with no body, which an `EventSource` reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
-  - `KindRedirect`: another redirect status, with no body.
+  - `KindRaw`: a first success answering the `ContentType` body at a 2xx other than 204 and 205, then only a 204 with no body, because the transport reads every 2xx of a raw endpoint as a `Blob`.
+  - `KindEventStream`: a first success of 200, the only status an `EventSource` reads a stream from, then only a 204 with no body, which it reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
+  - `KindRedirect`: 301, 302, 303, 307 or 308, with no body.
 - A code means one thing across the registry, so every endpoint listing it gives the same `Status` and `Extensions`.
 
 ## The generated client
@@ -104,13 +100,16 @@ An event-stream or redirect endpoint gets its descriptor only, whose `request` n
 
 ### Several success statuses
 
-An endpoint with `ExtraSuccesses` decodes the body that the answer's status declares. Its descriptor's `decode` takes the status and switches on it, the primary first, then each extra in order. Any other status throws a `TypeError`, which the transport reports as a decode failure. `T` is the union of the declared bodies in that order, with `undefined` for the bodiless status and each type listed once. This endpoint answers 201 for a new identity and 200 for an existing one:
+An endpoint with several `Successes` decodes the body that the answer's status declares. Its descriptor's `decode` takes the status and switches on it, in the order of `Successes`. Any other status throws a `TypeError`, which the transport reports as a decode failure. `T` is the union of the declared bodies in that order, with `undefined` for the bodiless status and each type listed once. This endpoint answers 201 for a new identity and 200 for an existing one:
 
 ```go
 {
     Name: "register", Method: http.MethodPost, Path: "/v1/register", Kind: wiregen.KindJSON,
-    Request: wiregen.TypeRef[wire.Register](), Response: wiregen.TypeRef[wire.Identity](), Status: http.StatusCreated,
-    ExtraSuccesses: []wiregen.Success{{Status: http.StatusOK, Response: wiregen.TypeRef[wire.Identity]()}},
+    Request: wiregen.TypeRef[wire.Register](),
+    Successes: []wiregen.Success{
+        {Status: http.StatusCreated, Response: wiregen.TypeRef[wire.Identity]()},
+        {Status: http.StatusOK, Response: wiregen.TypeRef[wire.Identity]()},
+    },
 },
 ```
 
@@ -130,7 +129,7 @@ export const registerEndpoint = {
 } as const;
 ```
 
-`register` returns `ApiResult<Identity, RegisterError>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ApiResult<Nudge | undefined, …>`. An endpoint without `ExtraSuccesses` keeps a `decode` that ignores the status.
+`register` returns `ApiResult<Identity, RegisterError>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ApiResult<Nudge | undefined, …>`. An endpoint with one success keeps a `decode` that ignores the status.
 
 ## Declared headers
 
@@ -146,9 +145,8 @@ The table is validated before any file is written, and each failure is a named e
 - a path that does not start with `/`, holds a character outside RFC 3986's path characters or a `%` not followed by two hex digits, or has a malformed, nested or repeated placeholder.
 - `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar.
 - two arguments of one name, such as a query field named `body` beside a body.
-- a `Request` on a GET, a `Response` or `Array` on a non-JSON kind, a `ContentType` anywhere but a raw endpoint, an event-stream or redirect endpoint that is not a GET, or a redirect with headers.
-- a success status that does not fit the kind.
-- an extra success whose status is zero, does not fit the kind, repeats the primary's or another extra's, has a body its status or kind cannot carry or lacks one its status needs, or sets `Array` without a `Response`. Each error names the endpoint, the status and the fix.
+- a `Request` on a GET, a `ContentType` anywhere but a raw endpoint, an event-stream or redirect endpoint that is not a GET, or a redirect with headers.
+- a success after the first with no status, a status listed twice, a status that does not fit the kind or its place (an event stream's first success other than 200), a body its status or kind cannot carry or none where its status needs one, or `Array` without a `Response`. Each error names the endpoint, the status and the fix.
 - a header whose name is not an RFC 9110 token, whose `Arg` is not an identifier, or whose byte bounds are inverted, or a header or `Arg` declared twice.
 - an error code that is not lower snake case, is listed twice, has a status outside 400 to 599, or differs from another endpoint's listing, or an extension key that does not start with `x-`.
 
@@ -160,7 +158,7 @@ The module at `WithTransportImport` is yours. It must export:
 - `type ApiResult<T, E extends string>`, in whatever envelope shape your app uses.
 - `clientRequest<T, E extends string>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal}): Promise<ApiResult<T, E>>`.
 
-`clientRequest` sends the request, decodes a 2xx body with `decode(body, response.status)` (a `Blob` for a raw endpoint, `undefined` for no body), reports a `decode` that throws as a decode failure, and maps an error body's code to `E` when `spec.codes` lists it. An endpoint with `ExtraSuccesses` reads the status and throws on an undeclared one. A transport whose `decode` takes only the body still compiles for every other endpoint, and `tsc` refuses it for an endpoint with `ExtraSuccesses`. A module importing only the types is enough when the table has no `KindJSON` or `KindRaw` endpoint.
+`clientRequest` sends the request, decodes a 2xx body with `decode(body, response.status)` (a `Blob` for a raw endpoint, `undefined` for no body), reports a `decode` that throws as a decode failure, and maps an error body's code to `E` when `spec.codes` lists it. An endpoint with several successes reads the status and throws on an undeclared one. A transport whose `decode` takes only the body still compiles for every other endpoint, and `tsc` refuses it for an endpoint with several successes. A module importing only the types is enough when the table has no `KindJSON` or `KindRaw` endpoint.
 
 ## The OpenAPI document
 
@@ -168,7 +166,7 @@ The module at `WithTransportImport` is yours. It must export:
 
 - each endpoint is an operation, `operationId` its name, with its `Summary`, `Description` and `Extensions`.
 - its path, query and header parameters, and its request body as a reference to the request form of its type.
-- its success responses, each at its status: a JSON schema, a raw body's media type, `text/event-stream` with `x-events` naming each event's data schema, a redirect's `Location` header, or no content for a bodiless extra success.
+- its success responses, each at its status: a JSON schema, a raw body's media type, `text/event-stream` with `x-events` naming each event's data schema, a redirect's `Location` header, or no content for a bodiless success.
 - its errors grouped by status, each with the `ErrorEnvelope` schema and `x-error-codes` mapping each code to its extensions.
 - `security` from `Endpoint.Security`, one Security Requirement Object per alternative, in order, each scheme with its role list (`[{"session": []}, {"apiKey": ["chats:read"]}]`), `[]` for a public endpoint, and `OpenAPI.SecuritySchemes` as `components.securitySchemes`. A role list holds the role names, such as an API key's scopes, that OAS 3.1 allows for the `http`, `apiKey` and `mutualTLS` schemes wiregen declares.
 - `servers` from `Endpoint.Servers`, when set, overriding the document's for that operation. The TypeScript client still calls same-origin paths.

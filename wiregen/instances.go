@@ -174,9 +174,9 @@ func (g *generator) eachType(fn func(*Type)) {
 	}
 	for i := range g.Endpoints {
 		e := &g.Endpoints[i]
-		slots = append(slots, &e.Params, &e.Query, &e.Request, &e.Response)
-		for j := range e.ExtraSuccesses {
-			slots = append(slots, &e.ExtraSuccesses[j].Response)
+		slots = append(slots, &e.Params, &e.Query, &e.Request)
+		for j := range e.Successes {
+			slots = append(slots, &e.Successes[j].Response)
 		}
 	}
 	for i := range g.Events {

@@ -45,7 +45,7 @@ func newOracleCase(response, request []reflect.Type, more ...wiregen.Type) oracl
 	for i, t := range response {
 		r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
 			Name: fmt.Sprintf("get%d", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i),
-			Kind: wiregen.KindJSON, Response: wiregen.TypeOf(t),
+			Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: wiregen.TypeOf(t)}},
 		})
 	}
 	for i, t := range request {

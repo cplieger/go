@@ -19,8 +19,8 @@ type Kind uint8
 
 // Endpoint kinds. The zero Kind is no kind: every endpoint states one.
 const (
-	// KindJSON answers Response as JSON, or no body when Response is zero; the
-	// client gets a descriptor and a function.
+	// KindJSON answers each success's Response as JSON, or no body when it
+	// is zero; the client gets a descriptor and a function.
 	KindJSON Kind = iota + 1
 	// KindRaw answers a body of ContentType that the transport reads as a
 	// Blob; the client gets a descriptor and a function.
@@ -69,11 +69,11 @@ type Header struct {
 	Required               bool
 }
 
-// Success is one success response an endpoint answers besides its primary
-// one: Response as JSON at Status, or no body when Response is zero.
+// Success is one success response an endpoint answers: Response as JSON at
+// Status, or no body when Response is zero.
 type Success struct {
 	Response Type // zero: no body
-	Status   int  // required; ExtraSuccesses lists what each kind allows
+	Status   int  // zero on the first entry only: the kind's default
 	Array    bool // the body is a JSON array of Response
 }
 
@@ -90,7 +90,6 @@ type Endpoint struct {
 	Params      Type
 	Query       Type
 	Request     Type
-	Response    Type   // zero: no body
 	Name        string // a TS identifier: the function's name
 	Method      string
 	Path        string
@@ -105,17 +104,15 @@ type Endpoint struct {
 	// Servers are the servers this operation answers on, in place of the
 	// document's. nil: the document's.
 	Servers []Server
-	// ExtraSuccesses are the success statuses it answers besides Status,
-	// each with its own body. A KindJSON endpoint's are a 2xx other than
-	// 205 with a Response or a 204 with none, a KindRaw or KindEventStream
-	// endpoint's only a 204, and a KindRedirect endpoint's other redirects.
-	ExtraSuccesses []Success
-	// Status is the primary success status: a 2xx other than 205, or a
-	// redirect's 3xx. Zero is 200, 204 for a KindJSON endpoint with no
-	// Response, and 302 for KindRedirect.
-	Status int
-	Array  bool // the body is a JSON array of Response
-	Kind   Kind
+	// Successes are the success responses it answers, each status once, the
+	// first the primary, which the client's decode tries first. No Successes,
+	// or a zero first Status, is the kind's default: 200, 204 for KindJSON
+	// with no Response, 302 for KindRedirect. Only KindJSON sets Response or
+	// Array, a 204 exactly when it has none. A KindRaw or KindEventStream
+	// endpoint's later ones are a bodiless 204, a KindEventStream's first is
+	// 200, and a KindRedirect's are redirects.
+	Successes []Success
+	Kind      Kind
 }
 
 // SecurityRequirement is one OpenAPI Security Requirement Object
@@ -144,17 +141,29 @@ type ServerVariable struct {
 	Enum        []string
 }
 
-// successStatus is e's primary success status, Status or its kind's default.
-func (e *Endpoint) successStatus() int {
-	switch {
-	case e.Status != 0:
-		return e.Status
-	case e.Kind == KindRedirect:
-		return http.StatusFound
-	case e.Kind == KindJSON && e.Response == (Type{}):
-		return http.StatusNoContent
+// successes returns e's success responses, the primary first with its
+// status resolved to the kind's default when zero.
+func (e *Endpoint) successes() []Success {
+	var primary Success
+	if len(e.Successes) > 0 {
+		primary = e.Successes[0]
 	}
-	return http.StatusOK
+	if primary.Status == 0 {
+		switch {
+		case e.Kind == KindRedirect:
+			primary.Status = http.StatusFound
+		case e.Kind == KindJSON && primary.Response == (Type{}):
+			primary.Status = http.StatusNoContent
+		default:
+			primary.Status = http.StatusOK
+		}
+	}
+	out := make([]Success, 0, max(1, len(e.Successes)))
+	out = append(out, primary)
+	if len(e.Successes) > 1 {
+		out = append(out, e.Successes[1:]...)
+	}
+	return out
 }
 
 // Event is one named frame of an event-stream endpoint, whose data is a JSON
@@ -290,7 +299,7 @@ func validateEndpoint(e *Endpoint) error {
 	if err := validateKind(e); err != nil {
 		return err
 	}
-	if err := validateExtraSuccesses(e); err != nil {
+	if err := validateSuccesses(e); err != nil {
 		return err
 	}
 	if e.Request != (Type{}) && e.Method == http.MethodGet {
@@ -308,17 +317,10 @@ func validateEndpoint(e *Endpoint) error {
 	return validateHeaders(e)
 }
 
-// validateKind checks the fields each kind allows.
+// validateKind checks the fields each kind allows besides its successes.
 func validateKind(e *Endpoint) error {
 	switch e.Kind {
-	case KindJSON:
-		if e.Array && e.Response == (Type{}) {
-			return fmt.Errorf("wiregen: endpoint %s sets Array without a Response", e.Name)
-		}
-	case KindRaw, KindEventStream, KindRedirect:
-		if e.Response != (Type{}) || e.Array {
-			return fmt.Errorf("wiregen: endpoint %s is kind %s and cannot set Response or Array", e.Name, e.Kind)
-		}
+	case KindJSON, KindRaw, KindEventStream, KindRedirect:
 	case 0:
 		return fmt.Errorf("wiregen: endpoint %s has no Kind", e.Name)
 	default:
@@ -334,27 +336,6 @@ func validateKind(e *Endpoint) error {
 	}
 	if e.Kind == KindRedirect && len(e.Headers) > 0 {
 		return fmt.Errorf("wiregen: endpoint %s is kind redirect, which a navigation follows with no headers of its own", e.Name)
-	}
-	return validateStatus(e)
-}
-
-// validateStatus checks e's success status against its kind: a redirect
-// answers 301, 302, 303, 307 or 308; anything else a 2xx other than 205, 204
-// exactly when it has no body.
-func validateStatus(e *Endpoint) error {
-	st := e.successStatus()
-	if e.Kind == KindRedirect {
-		if isRedirectStatus(st) {
-			return nil
-		}
-		return fmt.Errorf("wiregen: endpoint %s is kind redirect and has status %d, which is not a redirect", e.Name, st)
-	}
-	if !isSuccess2xx(st) {
-		return fmt.Errorf("wiregen: endpoint %s has success status %d, which is not a 2xx other than 205", e.Name, st)
-	}
-	noBody := e.Kind == KindJSON && e.Response == (Type{})
-	if noBody != (st == http.StatusNoContent) {
-		return fmt.Errorf("wiregen: endpoint %s has status %d; 204 is exactly the status of a JSON endpoint with no Response", e.Name, st)
 	}
 	return nil
 }
@@ -376,64 +357,66 @@ func isSuccess2xx(st int) bool {
 	return st >= 200 && st <= 299 && st != http.StatusResetContent
 }
 
-// validateExtraSuccesses checks each of e's extra successes against its
-// kind, its primary and each other. It assumes validateKind accepted e's
-// primary.
-func validateExtraSuccesses(e *Endpoint) error {
-	primary := e.successStatus()
-	seen := make(map[int]bool, len(e.ExtraSuccesses))
-	for i := range e.ExtraSuccesses {
-		s := &e.ExtraSuccesses[i]
-		if err := validateExtraSuccess(e, s); err != nil {
+// validateSuccesses checks each of e's successes against its kind and its
+// place, and that no status repeats.
+func validateSuccesses(e *Endpoint) error {
+	successes := e.successes()
+	seen := make(map[int]bool, len(successes))
+	for i := range successes {
+		s := &successes[i]
+		if s.Status == 0 {
+			return fmt.Errorf("wiregen: endpoint %s success %d has no Status; every success after the first states its status", e.Name, i+1)
+		}
+		if err := validateSuccess(e, s, i == 0); err != nil {
 			return err
 		}
-		if s.Status == primary {
-			return fmt.Errorf("wiregen: endpoint %s extra success %d is its primary success status; drop it from ExtraSuccesses, or give the primary another Status", e.Name, s.Status)
-		}
 		if seen[s.Status] {
-			return fmt.Errorf("wiregen: endpoint %s lists extra success %d twice; drop one", e.Name, s.Status)
+			return fmt.Errorf("wiregen: endpoint %s lists success status %d twice; drop one", e.Name, s.Status)
 		}
 		seen[s.Status] = true
 	}
 	return nil
 }
 
-// validateExtraSuccess checks one extra success's status and body against
-// e's kind. A raw endpoint's transport reads every 2xx as a Blob and an
-// EventSource reads a stream only at 200
-// (https://html.spec.whatwg.org/multipage/server-sent-events.html), so
-// their only sound extra is a bodiless 204.
-func validateExtraSuccess(e *Endpoint, s *Success) error {
+// validateSuccess checks one success's status and body against e's kind.
+func validateSuccess(e *Endpoint, s *Success, primary bool) error {
 	hasBody := s.Response != (Type{})
 	if e.Kind != KindJSON && (hasBody || s.Array) {
-		return fmt.Errorf("wiregen: endpoint %s is kind %s, so its extra success %d cannot set Response or Array; drop them, since only kind json answers a JSON body", e.Name, e.Kind, s.Status)
+		return fmt.Errorf("wiregen: endpoint %s is kind %s, so its success %d cannot set Response or Array; drop them, since only kind json answers a JSON body", e.Name, e.Kind, s.Status)
 	}
 	if s.Array && !hasBody {
-		return fmt.Errorf("wiregen: endpoint %s extra success %d sets Array without a Response; set Response to the element type or drop Array", e.Name, s.Status)
+		return fmt.Errorf("wiregen: endpoint %s success %d sets Array without a Response; set Response to the element type or drop Array", e.Name, s.Status)
 	}
 	if e.Kind == KindRedirect {
 		if !isRedirectStatus(s.Status) {
-			return fmt.Errorf("wiregen: endpoint %s is kind redirect and has extra success status %d, which is not a redirect; use 301, 302, 303, 307 or 308", e.Name, s.Status)
+			return fmt.Errorf("wiregen: endpoint %s is kind redirect and has success status %d, which is not a redirect; use 301, 302, 303, 307 or 308", e.Name, s.Status)
 		}
 		return nil
 	}
 	if !isSuccess2xx(s.Status) {
-		return fmt.Errorf("wiregen: endpoint %s has extra success status %d, which is not a 2xx other than 205; set Status to one, and list a failure in Errors instead", e.Name, s.Status)
+		return fmt.Errorf("wiregen: endpoint %s has success status %d, which is not a 2xx other than 205; list a failure in Errors instead", e.Name, s.Status)
 	}
-	return validateExtraBody(e, s)
+	if e.Kind == KindEventStream && primary && s.Status != http.StatusOK {
+		return fmt.Errorf("wiregen: endpoint %s is kind event-stream and answers %d first; an EventSource reads a stream only from a 200 (https://html.spec.whatwg.org/multipage/server-sent-events.html), so its first success is 200", e.Name, s.Status)
+	}
+	return validateSuccessBody(e, s, primary)
 }
 
-// validateExtraBody checks a non-redirect extra success's body against its
-// status: a 204 exactly when it has no body, and only a 204 off kind json.
-func validateExtraBody(e *Endpoint, s *Success) error {
+// validateSuccessBody checks a non-redirect success's body against its
+// status: a 204 exactly when it has no body. A raw endpoint's transport
+// reads every 2xx as a Blob, so only its first success answers a body, and
+// an event stream's later successes are bodiless like a raw one's.
+func validateSuccessBody(e *Endpoint, s *Success, primary bool) error {
 	hasBody := s.Response != (Type{})
 	switch {
 	case hasBody && s.Status == http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s extra success 204 sets a Response, but a 204 has no body; drop Response or use another 2xx", e.Name)
+		return fmt.Errorf("wiregen: endpoint %s success 204 sets a Response, but a 204 has no body; drop Response or use another 2xx", e.Name)
 	case e.Kind == KindJSON && !hasBody && s.Status != http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s extra success %d has no Response, but only a 204 has no body; set Response or use 204", e.Name, s.Status)
-	case e.Kind != KindJSON && s.Status != http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s is kind %s, whose only extra success is a 204 with no body, and has extra success status %d; use 204", e.Name, e.Kind, s.Status)
+		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 has no body; set Response or use 204", e.Name, s.Status)
+	case e.Kind == KindRaw && primary && s.Status == http.StatusNoContent:
+		return fmt.Errorf("wiregen: endpoint %s is kind raw and answers 204 first, but its first success answers a %s body; use another 2xx", e.Name, e.ContentType)
+	case e.Kind != KindJSON && !primary && s.Status != http.StatusNoContent:
+		return fmt.Errorf("wiregen: endpoint %s is kind %s, whose only success after the first is a 204 with no body, and has success status %d; use 204", e.Name, e.Kind, s.Status)
 	}
 	return nil
 }
@@ -1099,29 +1082,29 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 }
 
 // endpointResult returns a function endpoint's success type and its decode
-// expression: the primary body's when it declares no extra successes, else a
-// dispatch on the answer's status.
+// expression: the one body's when it declares one success, else a dispatch
+// on the answer's status.
 func (g *generator) endpointResult(e *Endpoint, st *clientState) (tsType, decode string) {
-	primary := g.primaryBody(e, st)
-	if len(e.ExtraSuccesses) == 0 {
-		return primary.tsType, primary.decode
+	successes := e.successes()
+	bodies := make([]successBody, len(successes))
+	for i, s := range successes {
+		if e.Kind == KindRaw && i == 0 {
+			st.blob = true
+			bodies[i] = successBody{tsType: "globalThis.Blob", decode: "decodeBlob", call: "decodeBlob(v)"}
+			continue
+		}
+		bodies[i] = g.jsonBody(s.Response, s.Array, st)
 	}
-	return g.statusDispatch(e, primary, st)
+	if len(successes) == 1 {
+		return bodies[0].tsType, bodies[0].decode
+	}
+	return statusDispatch(successes, bodies)
 }
 
 // successBody is one success response's TypeScript type, its decode
 // expression as a whole function, and its decode call on v.
 type successBody struct {
 	tsType, decode, call string
-}
-
-// primaryBody returns e's primary success body.
-func (g *generator) primaryBody(e *Endpoint, st *clientState) successBody {
-	if e.Kind == KindRaw {
-		st.blob = true
-		return successBody{tsType: "globalThis.Blob", decode: "decodeBlob", call: "decodeBlob(v)"}
-	}
-	return g.jsonBody(e.Response, e.Array, st)
 }
 
 // jsonBody returns the success body that decodes t as JSON, an array of t
@@ -1144,19 +1127,15 @@ func (g *generator) jsonBody(t Type, array bool, st *clientState) successBody {
 	return successBody{tsType: tn, decode: dec, call: dec + "(v)"}
 }
 
-// statusDispatch returns the union of e's declared bodies and a decode that
-// picks the body by status, primary first, and throws on any other status
-// in the decoders' TypeError form, which the transport reports as a decode
-// failure. Only one status is bodiless (validateExtraSuccesses), so some
-// case reads v.
-func (g *generator) statusDispatch(e *Endpoint, primary successBody, st *clientState) (tsType, decode string) {
-	statuses := make([]string, 0, 1+len(e.ExtraSuccesses))
-	statuses = append(statuses, strconv.Itoa(e.successStatus()))
-	bodies := make([]successBody, 0, 1+len(e.ExtraSuccesses))
-	bodies = append(bodies, primary)
-	for _, s := range e.ExtraSuccesses {
-		statuses = append(statuses, strconv.Itoa(s.Status))
-		bodies = append(bodies, g.jsonBody(s.Response, s.Array, st))
+// statusDispatch returns the union of the bodies successes declare and a
+// decode that picks the body by status, in successes' order, and throws on
+// any other status in the decoders' TypeError form, which the transport
+// reports as a decode failure. Only one status is bodiless
+// (validateSuccesses), so some case reads v.
+func statusDispatch(successes []Success, bodies []successBody) (tsType, decode string) {
+	statuses := make([]string, len(successes))
+	for i, s := range successes {
+		statuses[i] = strconv.Itoa(s.Status)
 	}
 	var union []string
 	var sw strings.Builder

@@ -16,7 +16,7 @@ func mapReg() *testRegistry {
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Ranked](), wiregen.TypeRef[maps.Holder](), wiregen.TypeRef[maps.Item]()}
 	r.Endpoints = []wiregen.Endpoint{{
 		Name: "patchSettings", Method: "PATCH", Path: "/api/settings", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[maps.Settings](), Response: wiregen.TypeRef[maps.Labels](),
+		Request: wiregen.TypeRef[maps.Settings](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Labels]()}},
 	}}
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	return r
@@ -171,7 +171,7 @@ func TestMapType_ErrorEnvelope(t *testing.T) {
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Item]()}
 	r.Endpoints = []wiregen.Endpoint{{
 		Name: "item", Method: "GET", Path: "/api/item", Kind: wiregen.KindJSON,
-		Response: wiregen.TypeRef[maps.Item](), Errors: []wiregen.ErrorRef{{Code: "item_unknown", Status: 404}},
+		Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Item]()}}, Errors: []wiregen.ErrorRef{{Code: "item_unknown", Status: 404}},
 	}}
 	r.ErrorEnvelope = wiregen.TypeRef[maps.Settings]()
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
@@ -204,8 +204,8 @@ func TestMapType_Refusals(t *testing.T) {
 			r.Endpoints[0].Query = wiregen.TypeRef[maps.Ranked]()
 		}, "endpoint patchSettings Query type Ranked is a map; URL arguments are a plain struct's fields"},
 		{"a map with its own marshaler", func(r *testRegistry) {
-			r.Endpoints[0].Response = wiregen.TypeRef[maps.Custom]()
-		}, pkg + ".Custom: is the endpoint patchSettings Response type, but implements json.Marshaler"},
+			r.Endpoints[0].Successes = []wiregen.Success{{Response: wiregen.TypeRef[maps.Custom]()}}
+		}, pkg + ".Custom: is the endpoint patchSettings success 200 Response type, but implements json.Marshaler"},
 		{"an alias of a map", func(r *testRegistry) {
 			r.Types = append(r.Types, wiregen.Type{PkgPath: pkg, Name: "Alias"})
 		}, "registered type " + pkg + ".Alias is an alias; register the type it stands for"},
@@ -270,7 +270,7 @@ func TestMapType_RequestForm(t *testing.T) {
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Opt]()}
 	r.Endpoints = []wiregen.Endpoint{{
 		Name: "opts", Method: "PUT", Path: "/api/opts", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[maps.Opts](), Response: wiregen.TypeRef[maps.Opts](),
+		Request: wiregen.TypeRef[maps.Opts](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Opts]()}},
 	}}
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	doc := mustGen(t, r.openapiFile)
@@ -359,10 +359,10 @@ func TestMapType_NullByUse(t *testing.T) {
 	r := mapReg()
 	r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
 		Name: "listLabels", Method: "GET", Path: "/api/labels", Kind: wiregen.KindJSON,
-		Response: wiregen.TypeRef[maps.Labels](), Array: true,
+		Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Labels](), Array: true}},
 	}, wiregen.Endpoint{
 		Name: "prefixed", Method: "GET", Path: "/api/prefixed", Kind: wiregen.KindJSON,
-		Response: wiregen.TypeRef[maps.ByPrefixed](),
+		Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.ByPrefixed]()}},
 	}, wiregen.Endpoint{
 		Name: "stream", Method: "GET", Path: "/api/stream", Kind: wiregen.KindEventStream,
 	})

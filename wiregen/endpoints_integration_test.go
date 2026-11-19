@@ -110,17 +110,17 @@ func clientRegistry() *testRegistry {
 	r.Endpoints = []wiregen.Endpoint{
 		{
 			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Kind: wiregen.KindJSON,
-			Params: params, Response: wiregen.TypeRef[client.Item](),
+			Params: params, Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item]()}},
 			Errors: []wiregen.ErrorRef{{Code: "item_unknown", Status: 404}, internal},
 		},
 		{
 			Name: "listItems", Method: "GET", Path: "/api/items", Kind: wiregen.KindJSON,
-			Query: wiregen.TypeRef[client.ListQuery](), Response: wiregen.TypeRef[client.Item](), Array: true,
+			Query: wiregen.TypeRef[client.ListQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item](), Array: true}},
 			Errors: []wiregen.ErrorRef{internal},
 		},
 		{
 			Name: "startJob", Method: "POST", Path: "/api/jobs", Kind: wiregen.KindJSON,
-			Request: wiregen.TypeRef[client.StartRequest](), Response: wiregen.TypeRef[client.Job](),
+			Request: wiregen.TypeRef[client.StartRequest](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Job]()}},
 			Headers: []wiregen.Header{{Name: "Idempotency-Key", Arg: "idempotencyKey", MinBytes: 1, MaxBytes: 255}},
 			Errors:  []wiregen.ErrorRef{{Code: "job_capacity", Status: 429}, internal},
 		},
@@ -130,25 +130,25 @@ func clientRegistry() *testRegistry {
 		},
 		{
 			Name: "adminUsers", Method: "GET", Path: "/api/users", Kind: wiregen.KindJSON,
-			Query: wiregen.TypeRef[client.RequiredQuery](), Response: wiregen.TypeRef[client.Item](), Array: true,
+			Query: wiregen.TypeRef[client.RequiredQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item](), Array: true}},
 		},
 		{
 			Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: wiregen.KindRaw,
 			Params: params, ContentType: "image/jpeg", Errors: []wiregen.ErrorRef{internal},
 		},
 		{
-			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON, Status: 201,
-			Request: wiregen.TypeRef[client.StartRequest](), Response: wiregen.TypeRef[client.Job](),
-			ExtraSuccesses: []wiregen.Success{{Status: 200, Response: wiregen.TypeRef[client.Job]()}},
-			Errors:         []wiregen.ErrorRef{internal},
+			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON,
+			Request:   wiregen.TypeRef[client.StartRequest](),
+			Successes: []wiregen.Success{{Status: 201, Response: wiregen.TypeRef[client.Job]()}, {Status: 200, Response: wiregen.TypeRef[client.Job]()}},
+			Errors:    []wiregen.ErrorRef{internal},
 		},
 		{
 			Name: "waitEvents", Method: "POST", Path: "/api/events/wait", Kind: wiregen.KindJSON,
-			Response: wiregen.TypeRef[client.Position](), ExtraSuccesses: []wiregen.Success{{Status: 204}},
+			Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Position]()}, {Status: 204}},
 		},
 		{
 			Name: "thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: wiregen.KindRaw,
-			Params: params, ContentType: "image/jpeg", ExtraSuccesses: []wiregen.Success{{Status: 204}},
+			Params: params, ContentType: "image/jpeg", Successes: []wiregen.Success{{}, {Status: 204}},
 		},
 		{Name: "eventsStream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
 		{Name: "oidcCallback", Method: "GET", Path: "/api/oidc/callback", Kind: wiregen.KindRedirect},

@@ -31,7 +31,7 @@ func genericsReg(opts ...wiregen.Option) *testRegistry {
 	}
 	r.Endpoints = []wiregen.Endpoint{{
 		Name: "listPeers", Method: "GET", Path: "/api/peers", Kind: wiregen.KindJSON,
-		Response: wiregen.TypeRef[generics.List[generics.Peer]](),
+		Successes: []wiregen.Success{{Response: wiregen.TypeRef[generics.List[generics.Peer]]()}},
 	}}
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	return r
@@ -121,12 +121,12 @@ func TestGenerics_OpenAPIComponentPerInstance(t *testing.T) {
 	}
 }
 
-// An extra success's instantiation decodes and is documented under its
+// A later success's instantiation decodes and is documented under its
 // derived name, leaving the caller's registry as written.
-func TestGenerics_ExtraSuccessInstance(t *testing.T) {
+func TestGenerics_LaterSuccessInstance(t *testing.T) {
 	listPeer := wiregen.TypeRef[generics.List[generics.Peer]]()
 	r := genericsReg()
-	r.Endpoints[0].ExtraSuccesses = []wiregen.Success{{Status: 206, Response: listPeer}}
+	r.Endpoints[0].Successes = append(r.Endpoints[0].Successes, wiregen.Success{Status: 206, Response: listPeer})
 	if out := mustGen(t, r.clientFile); !strings.Contains(out, "      case 206:\n        return decodeList_Peer(v);\n") {
 		t.Errorf("client missing the 206 case decoding List_Peer:\n%s", out)
 	}
@@ -135,8 +135,8 @@ func TestGenerics_ExtraSuccessInstance(t *testing.T) {
 	if got := mustJSON(t, op["responses"].(map[string]any)["206"]); got != want {
 		t.Errorf("206 = %s\nwant %s", got, want)
 	}
-	if got := r.Endpoints[0].ExtraSuccesses[0].Response; got != listPeer {
-		t.Errorf("Generate rewrote the caller's extra success to %+v, want %+v", got, listPeer)
+	if got := r.Endpoints[0].Successes[1].Response; got != listPeer {
+		t.Errorf("Generate rewrote the caller's later success to %+v, want %+v", got, listPeer)
 	}
 }
 
@@ -445,7 +445,7 @@ func TestGenerics_LateCollisionsNameTheGoType(t *testing.T) {
 		r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.Dir_PeerInput]()}
 		r.Endpoints = []wiregen.Endpoint{{
-			Name: "putDir", Method: "POST", Path: "/api/dir", Kind: wiregen.KindJSON, Request: dirPeer, Response: dirPeer,
+			Name: "putDir", Method: "POST", Path: "/api/dir", Kind: wiregen.KindJSON, Request: dirPeer, Successes: []wiregen.Success{{Response: dirPeer}},
 		}}
 		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 		_, err := r.openapiFile(t.Context())
@@ -476,7 +476,7 @@ func TestGenerics_RoleRefusalsNameTheGoType(t *testing.T) {
 		listInt := wiregen.TypeRef[generics.List[int]]()
 		r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
 		r.Endpoints = []wiregen.Endpoint{{
-			Name: "listInts", Method: "GET", Path: "/api/ints", Kind: wiregen.KindJSON, Query: listInt, Response: listInt,
+			Name: "listInts", Method: "GET", Path: "/api/ints", Kind: wiregen.KindJSON, Query: listInt, Successes: []wiregen.Success{{Response: listInt}},
 		}}
 		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int].Items is number[]")
 	})

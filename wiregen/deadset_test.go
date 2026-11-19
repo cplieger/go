@@ -593,15 +593,17 @@ func TestDeadsetEdges_RemovedTypeDropsItsEdges(t *testing.T) {
 	}
 }
 
-// A type an endpoint names only as an extra success's body gets its edges,
-// as one named as the endpoint's Response does.
-func TestDeadsetEdges_PairsATypeNamedOnlyByAnExtraSuccess(t *testing.T) {
+// A type an endpoint names only as a later success's body gets its edges,
+// as one named by its primary does.
+func TestDeadsetEdges_PairsATypeNamedOnlyByALaterSuccess(t *testing.T) {
 	root, pkg := edgesProject(t, `{"name": "app"}`)
 	r := wireRegistry(pkg, "User")
 	r.Endpoints = []wiregen.Endpoint{{
 		Name: "getUser", Method: "GET", Path: "/api/user", Kind: wiregen.KindJSON,
-		Response:       wiregen.Type{PkgPath: pkg, Name: "User"},
-		ExtraSuccesses: []wiregen.Success{{Status: 203, Response: wiregen.Type{PkgPath: pkg, Name: "Other"}}},
+		Successes: []wiregen.Success{
+			{Response: wiregen.Type{PkgPath: pkg, Name: "User"}},
+			{Status: 203, Response: wiregen.Type{PkgPath: pkg, Name: "Other"}},
+		},
 	}}
 	err := r.Generate(t.Context(), wiregen.WithTSDir(filepath.Join(root, "web", "src", "wire")),
 		wiregen.WithDeadsetEdges(root), wiregen.WithTransportImport("./api-client.js"))

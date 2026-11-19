@@ -403,8 +403,7 @@ func (b *docBuilder) usedDirections() map[string]map[direction]bool {
 	for i := range b.g.Endpoints {
 		e := &b.g.Endpoints[i]
 		b.engine.reach(used, e.Request, dirRequest)
-		b.engine.reach(used, e.Response, dirResponse)
-		for _, s := range e.ExtraSuccesses {
+		for _, s := range e.Successes {
 			b.engine.reach(used, s.Response, dirResponse)
 		}
 		params[e.Params.Name], params[e.Query.Name] = true, true
@@ -666,9 +665,9 @@ func (b *docBuilder) operation(e *Endpoint) map[string]any {
 			kwContent:  map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(e.Request.Name, dirRequest)}},
 		}
 	}
-	responses := map[string]any{strconv.Itoa(e.successStatus()): b.successResponse(e)}
-	for _, s := range e.ExtraSuccesses {
-		responses[strconv.Itoa(s.Status)] = b.extraResponse(e, s)
+	responses := map[string]any{}
+	for i, s := range e.successes() {
+		responses[strconv.Itoa(s.Status)] = b.successResponse(e, s, i == 0)
 	}
 	maps.Copy(responses, b.errorResponses(e))
 	op["responses"] = responses
@@ -744,15 +743,17 @@ func (b *docBuilder) parameters(e *Endpoint) []any {
 	return out
 }
 
-// successResponse renders e's 2xx or redirect response.
-func (b *docBuilder) successResponse(e *Endpoint) map[string]any {
-	resp := map[string]any{kwDescription: http.StatusText(e.successStatus())}
-	switch e.Kind {
-	case KindJSON:
-		b.addJSONBody(resp, e.Response, e.Array)
-	case KindRaw:
+// successResponse renders one of e's 2xx or redirect responses: a JSON body,
+// the primary's raw body or stream, a redirect's Location, or a description
+// alone for a bodiless status.
+func (b *docBuilder) successResponse(e *Endpoint, s Success, primary bool) map[string]any {
+	resp := map[string]any{kwDescription: http.StatusText(s.Status)}
+	switch {
+	case e.Kind == KindJSON:
+		b.addJSONBody(resp, s.Response, s.Array)
+	case e.Kind == KindRaw && primary:
 		resp[kwContent] = map[string]any{e.ContentType: map[string]any{}}
-	case KindEventStream:
+	case e.Kind == KindEventStream && primary:
 		media := map[string]any{kwSchema: map[string]any{kwType: schemaString}}
 		if len(b.g.Events) > 0 {
 			events := map[string]any{}
@@ -762,20 +763,7 @@ func (b *docBuilder) successResponse(e *Endpoint) map[string]any {
 			media["x-events"] = events
 		}
 		resp[kwContent] = map[string]any{"text/event-stream": media}
-	case KindRedirect:
-		resp["headers"] = locationHeader()
-	}
-	return resp
-}
-
-// extraResponse renders one of e's extra success responses: a JSON body, a
-// redirect's Location, or a description alone for a bodiless status.
-func (b *docBuilder) extraResponse(e *Endpoint, s Success) map[string]any {
-	resp := map[string]any{kwDescription: http.StatusText(s.Status)}
-	switch e.Kind {
-	case KindJSON:
-		b.addJSONBody(resp, s.Response, s.Array)
-	case KindRedirect:
+	case e.Kind == KindRedirect:
 		resp["headers"] = locationHeader()
 	}
 	return resp
