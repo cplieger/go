@@ -7,13 +7,13 @@ import (
 	"go/constant"
 	"go/types"
 	"math"
-	"regexp"
 	"strconv"
 )
 
 // bounds are the limits a field type declares through its bound methods.
 // The binder calls the same methods, so the schema keywords and the
-// generated validator checks have one source.
+// generated validator checks have one source. pattern is never an app's: only
+// the ,string option sets it, to one of httpwire's fixed patterns.
 type bounds struct {
 	pattern  string
 	min, max int64
@@ -34,7 +34,6 @@ type boundMethod struct {
 var boundMethods = []boundMethod{
 	{"Range", []types.BasicKind{types.Int64, types.Int64}},
 	{"MaxBytes", []types.BasicKind{types.Int}},
-	{"Pattern", []types.BasicKind{types.String}},
 	{"Count", []types.BasicKind{types.Int, types.Int}},
 }
 
@@ -58,6 +57,19 @@ func (e *astEngine) namedBounds(t *types.Named) (b *bounds, refusals []string) {
 		}
 	}
 	return b, refusals
+}
+
+// patternRefusal is why a wire type may not declare Pattern() string: the
+// binder's ParseSchema admits only httpwire's fixed patterns
+// (httpwire.IsWirePattern), so no app pattern reaches a document.
+const patternRefusal = "declares Pattern, which no check reads: a document carries only httpwire's fixed patterns, so make a fixed set of values an enum and any other shape an encoding.TextUnmarshaler with MaxBytes"
+
+// declaresPattern reports whether t has a Pattern() string method, under
+// either receiver.
+func declaresPattern(t *types.Named) bool {
+	obj, _, _ := types.LookupFieldOrMethod(t, true, t.Obj().Pkg(), "Pattern")
+	fn, ok := obj.(*types.Func)
+	return ok && boundSignature(fn.Signature(), []types.BasicKind{types.String})
 }
 
 // boundValues returns the constants method m of t returns; ok is false when
@@ -138,16 +150,6 @@ func funcDeclAt(files []*ast.File, fn *types.Func) *ast.FuncDecl {
 
 // set records method name's values, returning why they are not a bound.
 func (b *bounds) set(name string, vals []constant.Value) string {
-	if name == "Pattern" {
-		b.pattern = constant.StringVal(vals[0])
-		if b.pattern == "" {
-			return "Pattern is empty"
-		}
-		if _, err := regexp.Compile(b.pattern); err != nil {
-			return "Pattern is not a Go regexp, so no Go binder can check it: " + err.Error()
-		}
-		return ""
-	}
 	ints := make([]int64, 0, len(vals))
 	for _, v := range vals {
 		n, exact := constant.Int64Val(v)
@@ -202,13 +204,13 @@ func (b *bounds) addKeywords(s map[string]any) {
 }
 
 // misfit returns why b cannot bound a field of fi's shape, or "": Range bounds
-// an integer, MaxBytes and Pattern a string, Count a slice.
+// an integer, MaxBytes a string, Count a slice.
 func (b *bounds) misfit(fi *fieldInfo) string {
 	switch {
 	case b.hasRange && fi.Kind != kindInt && fi.Kind != kindUint:
 		return "declares Range, which bounds an integer type"
-	case (b.maxBytes > 0 || b.pattern != "") && fi.Kind != kindString:
-		return "declares MaxBytes or Pattern, which bound a string type"
+	case b.maxBytes > 0 && fi.Kind != kindString:
+		return "declares MaxBytes, which bounds a string type"
 	case b.hasCount && fi.Kind != kindSlice:
 		return "declares Count, which bounds a slice type"
 	}

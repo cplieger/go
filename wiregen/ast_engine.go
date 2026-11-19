@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/cplieger/go/httpwire"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -858,12 +859,12 @@ func (fi *fieldInfo) quote() {
 // quoted value's kind: the JSON grammar of a string, number or boolean
 // (https://www.rfc-editor.org/rfc/rfc8259#section-6).
 var quotedPatterns = map[wireKind]string{
-	kindString: `^"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"$`,
-	kindEnum:   `^"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"$`,
-	kindNumber: `^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`,
-	kindInt:    `^-?(?:0|[1-9][0-9]*)$`,
-	kindUint:   `^(?:0|[1-9][0-9]*)$`,
-	kindBool:   `^(?:true|false)$`,
+	kindString: httpwire.PatternJSONString,
+	kindEnum:   httpwire.PatternJSONString,
+	kindNumber: httpwire.PatternJSONNumber,
+	kindInt:    httpwire.PatternJSONInt,
+	kindUint:   httpwire.PatternJSONUint,
+	kindBool:   httpwire.PatternJSONBool,
 }
 
 // quotable reports whether encoding/json applies the ,string option to a
@@ -1005,6 +1006,10 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	}
 	key, fullName, registered := e.gen.namedRef(ut)
 
+	if declaresPattern(ut) {
+		fi.refuse(fullName + " " + patternRefusal)
+		return
+	}
 	if stdlibWireType(pkgPath, name, fi) {
 		return
 	}

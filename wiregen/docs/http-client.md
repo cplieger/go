@@ -133,7 +133,7 @@ export const registerEndpoint = {
 
 ## Declared headers
 
-A `Header` is a typed string argument of its endpoint's function, named `Arg`, which the descriptor puts in `EndpointSpec.headers` under `Name`. It is also a header parameter in the OpenAPI document with `minLength`, `maxLength` and a printable-ASCII pattern. An endpoint without the header has no such argument, so `tsc` refuses a call that passes one.
+A `Header` is a typed string argument of its endpoint's function, named `Arg`, which the descriptor puts in `EndpointSpec.headers` under `Name`. It is also a header parameter in the OpenAPI document with `minLength`, `maxLength` and the printable-ASCII pattern `httpwire.PatternHeader`. An endpoint without the header has no such argument, so `tsc` refuses a call that passes one.
 
 ## Validation
 

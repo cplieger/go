@@ -11,11 +11,11 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - A field `encoding/json` may leave out is optional in TypeScript, `key?: T`: a field tagged `omitzero`, a field tagged `omitempty` whose type `omitempty` can find empty (never a struct), and a field promoted through an embedded pointer, which is skipped when nil. Every other field is required.
 - A required pointer field and a pointer element of a slice or map are `T | null`, as `encoding/json` writes a nil one as `null`. An optional pointer field stays `key?: T`, its `null` read as absent. A nil slice, map or `[]byte` with no pointer above it reads as empty, so its type admits no `null`.
 - A string or string enum field tagged `wiregen:"const=<value>"` is typed as that one value, so a TypeScript union of types that each pin their own value on one field narrows on that field. A field `Type FrameType` tagged `json:"type" wiregen:"const=bins"` becomes `type: "bins"`; its decoder accepts `"bins"` alone, its schema is `{"type": "string", "const": "bins"}` and its arbitrary draws `"bins"`. The tag states what the field holds, and the Go code that builds the value must set it, so test that it does.
-- A map key is typed `string`. An integer key, one that is not an `encoding.TextMarshaler`, is decimal text on the wire, so the schema gives it `propertyNames` with a decimal pattern, which does not carry the key kind's range.
+- A map key is typed `string`. An integer key, one that is not an `encoding.TextMarshaler`, is decimal text on the wire, so the schema gives it `propertyNames` with the decimal pattern `httpwire.PatternJSONInt` (a signed key) or `httpwire.PatternJSONUint` (an unsigned one), which does not carry the key kind's range.
 - `time.Time` maps to `string`, and `json.Number` to `number`. A slice of `byte`, or of any other `uint8` type without a marshaler, maps to `string`, because JSON encodes it as base64.
 - `json.RawMessage` (and `jsontext.Value`, which it aliases from Go 1.27) maps to `unknown`. It is the one opaque type wiregen lets cross the wire.
 - A type implementing `encoding.TextMarshaler` with a value receiver maps to `string`, a fixed-size array included. Marshalers are found by their method signatures, promoted methods included, as `encoding/json` finds them.
-- `json:",string"` types the field as `string`, as `encoding/json` writes the value's JSON encoding as text. It applies to a boolean, number or string with no marshaler, under at most one pointer. The decoder and the schema's `pattern` hold the text to that encoding's grammar: `"5"` for an integer, `"true"` for a boolean, `"\"a\""` for a string.
+- `json:",string"` types the field as `string`, as `encoding/json` writes the value's JSON encoding as text. It applies to a boolean, number or string with no marshaler, under at most one pointer. The decoder and the schema's `pattern` (httpwire's `PatternJSONString`, `PatternJSONNumber`, `PatternJSONInt`, `PatternJSONUint` or `PatternJSONBool`) hold the text to that encoding's grammar: `"5"` for an integer, `"true"` for a boolean, `"\"a\""` for a string.
 - A map is `{ [key: string]: V }` in the TypeScript, because JSON object keys are strings.
 - Nested collections are checked at every level, and a malformed inner array or map throws with the element's path.
 
@@ -66,10 +66,9 @@ A field type can declare its own limits through methods with a value receiver wh
 | --- | --- | --- | --- |
 | `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: an integer from lo to hi |
 | `MaxBytes() int` | a string type | `x-max-bytes`, plus `maxLength` at the same number | `checkBytes`: at most that many UTF-8 bytes |
-| `Pattern() string` | a string type | `pattern` | `checkPattern`: an ECMA-262 match, unanchored like JSON Schema's |
 | `Count() (lo, hi int)` | a slice type | `minItems`, `maxItems` | `checkCount`: lo to hi items |
 
-A pattern is checked by Go's `regexp` in the binder and by ECMA-262 in the decoder, so write it in the syntax both share: no inline flags such as `(?i)`, no POSIX classes such as `[[:alpha:]]`, and `\p{L}` with braces. `Generate` refuses a pattern Go's `regexp` does not compile.
+A string's shape is never an app's pattern: it is a named format added to wiregen with a Go check, a TS check and one shared corpus. `Generate` refuses a wire type that declares `Pattern() string`, naming the field, because the only `pattern` keywords a document carries are httpwire's fixed ones (`httpwire.IsWirePattern`), which the binder's `ParseSchema` holds it to. A fixed set of values is an enum; another shape is an `encoding.TextUnmarshaler` with `MaxBytes`, checked on the server.
 
 `maxLength` counts code points, so a generic JSON Schema validator checks only a coarse form of `MaxBytes`. The generated decoder checks the exact byte count. A slice whose `Count` lower bound is 1 or more refuses `null`, in the decoder and in the schema, because `encoding/json` decodes `null` to an empty slice below the bound. Under a pointer, `null` is the nil pointer and stays allowed.
 

@@ -654,39 +654,53 @@ func collectRefs(v any) []string {
 	return out
 }
 
-// A $ref the document would carry, such as one a Mappings Schema gives, that
-// is not a string or not an RFC 6901 pointer to a value in the document is
-// refused before any file is written; one that names a value passes.
+// A $ref an Extensions value carries that is not a string or not an RFC
+// 6901 pointer to a value in the document is refused before any file is
+// written; one that names a value passes. A Mappings Schema's $ref is a
+// schema's, which the binder reads only as a name under
+// #/components/schemas/.
 func TestOpenAPI_refusesDanglingRef(t *testing.T) {
+	const ext = "/paths/~1api~1items~1{id}/get/x-link"
+	const notASchema = "names no schema under #/components/schemas/"
 	cases := map[string]struct {
-		ref  any
-		want string
+		ref       any
+		inMapping bool
+		want      string
 	}{
-		"a missing component":          {"#/components/schemas/Missing", `$ref "#/components/schemas/Missing" at /components/schemas/Stamped/properties/at`},
-		"another document":             {"https://example.com/stamp.json", `$ref "https://example.com/stamp.json"`},
-		"a number":                     {1, `the $ref at /components/schemas/Stamped/properties/at is not a string`},
-		"an index with a leading zero": {"#/components/schemas/ShiftInput/oneOf/01", `$ref "#/components/schemas/ShiftInput/oneOf/01"`},
-		"an index with a sign":         {"#/components/schemas/ShiftInput/oneOf/+0", `$ref "#/components/schemas/ShiftInput/oneOf/+0"`},
-		"the index past the end":       {"#/components/schemas/ShiftInput/oneOf/-", `$ref "#/components/schemas/ShiftInput/oneOf/-"`},
-		"a tilde escaping nothing":     {"#/paths/~1api~1items~1{id}/get/x-keys/a~b", `$ref "#/paths/~1api~1items~1{id}/get/x-keys/a~b"`},
-		"a tilde escaping a tilde":     {"#/paths/~1api~1items~1{id}/get/x-keys/a~0b", ""},
-		"an emitted component":         {"#/components/schemas/Item", ""},
-		"an array element":             {"#/components/schemas/ShiftInput/oneOf/0", ""},
-		"an escaped name":              {"#/paths/~1api~1items~1{id}", ""},
+		"a missing component":           {"#/components/schemas/Missing", false, `$ref "#/components/schemas/Missing" at ` + ext},
+		"another document":              {"https://example.com/stamp.json", false, `$ref "https://example.com/stamp.json"`},
+		"a number":                      {1, false, `the $ref at ` + ext + ` is not a string`},
+		"an index with a leading zero":  {"#/components/schemas/ShiftInput/oneOf/01", false, `$ref "#/components/schemas/ShiftInput/oneOf/01"`},
+		"an index with a sign":          {"#/components/schemas/ShiftInput/oneOf/+0", false, `$ref "#/components/schemas/ShiftInput/oneOf/+0"`},
+		"the index past the end":        {"#/components/schemas/ShiftInput/oneOf/-", false, `$ref "#/components/schemas/ShiftInput/oneOf/-"`},
+		"a tilde escaping nothing":      {"#/paths/~1api~1items~1{id}/get/x-keys/a~b", false, `$ref "#/paths/~1api~1items~1{id}/get/x-keys/a~b"`},
+		"a tilde escaping a tilde":      {"#/paths/~1api~1items~1{id}/get/x-keys/a~0b", false, ""},
+		"an emitted component":          {"#/components/schemas/Item", false, ""},
+		"an array element":              {"#/components/schemas/ShiftInput/oneOf/0", false, ""},
+		"an escaped name":               {"#/paths/~1api~1items~1{id}", false, ""},
+		"a mapping's missing component": {"#/components/schemas/Missing", true, `$ref "#/components/schemas/Missing" at /components/schemas/Stamped/properties/at`},
+		"a mapping's number":            {1, true, `the $ref at /components/schemas/Stamped/properties/at is not a string`},
+		"a mapping's emitted component": {"#/components/schemas/Item", true, ""},
+		"a mapping's array element":     {"#/components/schemas/ShiftInput/oneOf/0", true, notASchema},
+		"a mapping's path item":         {"#/paths/~1api~1items~1{id}", true, notASchema},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := fullReg()
-			r.Mappings = map[string]wiregen.Mapping{
-				openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"$ref": tc.ref}},
-			}
 			r.Endpoints[0].Extensions = map[string]any{"x-keys": map[string]any{"a~b": 1}}
+			if tc.inMapping {
+				r.Mappings = map[string]wiregen.Mapping{
+					openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"$ref": tc.ref}},
+				}
+			} else {
+				r.Endpoints[0].Extensions["x-link"] = map[string]any{"$ref": tc.ref}
+			}
 			dir := t.TempDir()
 			tsDir := filepath.Join(dir, "ts")
 			err := r.Generate(t.Context(), append(r.opts, wiregen.WithTSDir(tsDir), wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")))...)
 			if tc.want == "" {
 				if err != nil {
-					t.Fatalf("Generate refused a $ref to an emitted component: %v", err)
+					t.Fatalf("Generate refused a $ref naming a value: %v", err)
 				}
 				return
 			}

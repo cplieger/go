@@ -49,9 +49,6 @@ type Name string
 // MaxBytes bounds a Name in UTF-8 bytes.
 func (Name) MaxBytes() int { return 510 }
 
-// Pattern refuses a slash.
-func (Name) Pattern() string { return `^[^/]*$` }
-
 // Limit is a bounded integer.
 type Limit int
 
@@ -179,19 +176,12 @@ type EmptyRange int
 // Range is empty.
 func (EmptyRange) Range() (lo, hi int64) { return 5, 1 }
 
-// RE2Only's pattern is not one Go's regexp compiles.
-type RE2Only string
-
-// Pattern has an unclosed group.
-func (RE2Only) Pattern() string { return "(a" }
-
 // Misbound gathers the refused bounds.
 type Misbound struct {
 	A BadRange   `json:"a"`
 	B PtrBound   `json:"b"`
 	C Computed   `json:"c"`
 	D EmptyRange `json:"d"`
-	E RE2Only    `json:"e"`
 }
 
 // Inner's request and response schemas differ: P is optional only in a

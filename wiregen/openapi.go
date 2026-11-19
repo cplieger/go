@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // OpenAPIInfo is the OpenAPI document's info object and its security
@@ -56,9 +58,6 @@ const (
 // maxBytesKeyword is the schema extension carrying a MaxBytes bound in UTF-8
 // bytes; maxLength beside it counts code points, so it is only a coarse form.
 const maxBytesKeyword = "x-max-bytes"
-
-// headerPattern is the printable ASCII a declared header's value holds.
-const headerPattern = `^[\x20-\x7E]*$`
 
 // direction is which way a schema's value crosses: encoding/json writes a
 // response and decodes a request, and the two differ in presence and null.
@@ -203,6 +202,12 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	}
 	if err := checkRefs(written, written, ""); err != nil {
 		return "", err
+	}
+	// The binder starts from this document, so one it cannot read (a
+	// Mapping's schema keyword or pattern outside its closed set) fails here
+	// rather than at the app's start.
+	if _, err := httpwire.ParseSchema([]byte(out.String())); err != nil {
+		return "", fmt.Errorf("wiregen: the OpenAPI document is not one httpwire reads: %w", err)
 	}
 	return out.String(), nil
 }
@@ -621,9 +626,9 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text, and
 			// reads back only that.
-			pattern := "^(0|[1-9][0-9]*)$"
+			pattern := httpwire.PatternJSONUint
 			if r[0] < 0 {
-				pattern = "^-?(0|[1-9][0-9]*)$"
+				pattern = httpwire.PatternJSONInt
 			}
 			s["propertyNames"] = map[string]any{"pattern": pattern}
 		}
@@ -733,7 +738,7 @@ func (b *docBuilder) parameters(e *Endpoint) []any {
 	for _, h := range e.Headers {
 		p := map[string]any{
 			kwName: h.Name, "in": "header", kwRequired: h.Required,
-			kwSchema: map[string]any{kwType: schemaString, "minLength": h.MinBytes, "maxLength": h.MaxBytes, "pattern": headerPattern},
+			kwSchema: map[string]any{kwType: schemaString, "minLength": h.MinBytes, "maxLength": h.MaxBytes, "pattern": httpwire.PatternHeader},
 		}
 		if h.Description != "" {
 			p[kwDescription] = h.Description
