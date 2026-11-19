@@ -12,7 +12,7 @@ type Endpoint struct {
     Params      Type           // the path placeholders' struct
     Query       Type           // the query string's struct
     Request     Type           // the JSON request body
-    Name        string         // a TS identifier: the function's name
+    Name        string         // the operationId: "notes.read"
     Method      string         // GET, POST, PUT, PATCH or DELETE
     Path        string         // "/api/items/{id}"
     ContentType string         // the 2xx media type; KindRaw only, and required there
@@ -75,36 +75,46 @@ Every type the table names is generated as if listed in `Types`.
   - `KindEventStream`: a first success of 200, the only status an `EventSource` reads a stream from, then only a 204 with no body, which it reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
   - `KindRedirect`: 301, 302, 303, 307 or 308, with no body.
 - A code means one thing across the registry, so every endpoint listing it gives the same `Status` and `Extensions`.
+- `Name` is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its dot-separated parts, each part after the first starting with a capital: `notes.read` is `notesRead`. That name must be a valid TypeScript identifier and no reserved word, and no two endpoints may share it.
 
 ## The generated client
 
-`client.gen.ts` holds, for each endpoint:
+`client.gen.ts` holds, for each endpoint, under its TypeScript name (`notesRead` below):
 
-- `<Name>Args`, a readonly interface of its path parameters, query fields, `body` and header arguments. A parameter or query field keeps its field's JSDoc, and a header argument takes its `Description` as JSDoc.
-- `<Name>Error`, the union of its error codes.
-- `<name>Endpoint`, a descriptor `{method, path, codes, request(args), decode}`, whose `request` returns the transport's `EndpointSpec`: placeholders percent-encoded, the query folded into `path` with undefined values skipped, `raw: true` on a raw endpoint, the body, the declared headers when given, and `codes`, the error union's members.
-- and for `KindJSON` and `KindRaw` endpoints, a function returning `globalThis.Promise<ApiResult<T, <Name>Error>>`.
+- `NotesReadArgs`, a readonly interface of its path parameters, query fields, `body` and header arguments. A parameter or query field keeps its field's JSDoc, and a header argument takes its `Description` as JSDoc.
+- `NotesReadError`, the union of its error codes.
+- `notesReadEndpoint`, a descriptor `{name, method, path, codes, statuses, request(args), decode}`. `path` is the template with its `{name}` placeholders, and `statuses` the success statuses, the primary first. `request` returns the transport's `EndpointSpec`: placeholders percent-encoded, the query folded into `path` with undefined values skipped, `raw: true` on a raw endpoint, the body, the declared headers when given, `codes`, the error union's members, and `write`, true for every method but GET. `decode(v, status)` decodes the body the answer's status declares and throws a `TypeError` on any other status.
+- and for `KindJSON` and `KindRaw` endpoints, a function `notesRead(args, opts)` returning `globalThis.Promise<ClientResult<T, NotesReadError>>`.
 
 ```ts
-export interface CreateItemArgs {
-  readonly body: Create;
-  readonly idempotencyKey?: string;
+export interface NotesSaveArgs {
+  readonly id: string;
+  readonly body: NoteEdit;
 }
 
-export function createItem(args: CreateItemArgs, opts?: ClientOpts): globalThis.Promise<ApiResult<Item, CreateItemError>> {
-  return clientRequest<Item, CreateItemError>(createItemEndpoint.request(args), createItemEndpoint.decode, opts);
+export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError>> {
+  return clientRequest<Note, NotesSaveError>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
 }
 ```
 
-An event-stream or redirect endpoint gets its descriptor only, whose `request` names the URL to open or navigate to. The arguments object may be omitted when every member is optional. `ClientOpts` carries an optional `signal`.
+An event-stream or redirect endpoint gets its descriptor only, whose `request` names the URL to open or navigate to. The arguments object may be omitted when every member is optional. `ClientOpts` carries an optional `signal` and `timeoutMs`, which the function passes to the transport.
+
+`ENDPOINTS` maps each endpoint's `Name` to its descriptor, in table order, so a test's fake server can answer every endpoint from the descriptors alone:
+
+```ts
+export const ENDPOINTS = {
+  "notes.read": notesReadEndpoint,
+  "notes.save": notesSaveEndpoint,
+} as const;
+```
 
 ### Several success statuses
 
-An endpoint with several `Successes` decodes the body that the answer's status declares. Its descriptor's `decode` takes the status and switches on it, in the order of `Successes`. Any other status throws a `TypeError`, which the transport reports as a decode failure. `T` is the union of the declared bodies in that order, with `undefined` for the bodiless status and each type listed once. This endpoint answers 201 for a new identity and 200 for an existing one:
+An endpoint with several `Successes` decodes the body that the answer's status declares. Its descriptor's `decode` switches on the status, in the order of `Successes`. Any other status throws a `TypeError`, which the transport reports as a decode failure. `T` is the union of the declared bodies in that order, with `undefined` for the bodiless status and each type listed once. This endpoint answers 201 for a new identity and 200 for an existing one:
 
 ```go
 {
-    Name: "register", Method: http.MethodPost, Path: "/v1/register", Kind: wiregen.KindJSON,
+    Name: "users.register", Method: http.MethodPost, Path: "/v1/users", Kind: wiregen.KindJSON,
     Request: wiregen.TypeRef[wire.Register](),
     Successes: []wiregen.Success{
         {Status: http.StatusCreated, Response: wiregen.TypeRef[wire.Identity]()},
@@ -114,8 +124,8 @@ An endpoint with several `Successes` decodes the body that the answer's status d
 ```
 
 ```ts
-export const registerEndpoint = {
-  // method, path, codes and request as above
+export const usersRegisterEndpoint = {
+  // name, method, path, codes, statuses ([201, 200]) and request as above
   decode: (v: unknown, status: number): Identity => {
     switch (status) {
       case 201:
@@ -129,7 +139,7 @@ export const registerEndpoint = {
 } as const;
 ```
 
-`register` returns `ApiResult<Identity, RegisterError>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ApiResult<Nudge | undefined, …>`. An endpoint with one success keeps a `decode` that ignores the status.
+`usersRegister` returns `ClientResult<Identity, UsersRegisterError>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ClientResult<Nudge | undefined, …>`. An endpoint with one success checks its one status the same way, and a bodiless one returns `undefined`.
 
 ## Declared headers
 
@@ -139,7 +149,7 @@ A `Header` is a typed string argument of its endpoint's function, named `Arg`, w
 
 The table is validated before any file is written, and each failure is a named error from `Generate`. It rejects:
 
-- a name that is not a valid TypeScript identifier, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
+- an empty name or one with an empty dot-separated part, a name whose TypeScript name is not a valid, unreserved identifier, two names with one TypeScript name, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
 - an unknown method, a missing or unknown kind, or two endpoints with one method and path, placeholder names aside.
 - two paths that differ only in placeholder names, such as `/a/{id}` and `/a/{name}`, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a path that does not start with `/`, holds a character outside RFC 3986's path characters or a `%` not followed by two hex digits, or has a malformed, nested or repeated placeholder.
@@ -152,13 +162,13 @@ The table is validated before any file is written, and each failure is a named e
 
 ## Transport module
 
-The module at `WithTransportImport` is yours. It must export:
+The generated client calls `@cplieger/reactive/fetch`, which implements this contract; `WithTransportImport` names another module. Any module the client imports must export:
 
-- `type EndpointSpec = {method, path, raw?: true, body?, headers?, codes: readonly string[]}`.
-- `type ApiResult<T, E extends string>`, in whatever envelope shape your app uses.
-- `clientRequest<T, E extends string>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal}): Promise<ApiResult<T, E>>`.
+- `type EndpointSpec = {method, path, raw?: true, body?, headers?, codes: readonly string[], write: boolean}`.
+- `type ClientResult<T, E extends string>`: on success `{ok: true, status, data: T, headers}`; on an error envelope whose code is in `spec.codes`, `{ok: false, failure: "http", status, code: E, envelope, headers}`; otherwise `{ok: false, failure, status, envelope?, headers?}`, where `failure` is `network`, `timeout`, `cancelled`, `invalid` or `decode`.
+- `clientRequest<T, E extends string>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal; timeoutMs?: number}): Promise<ClientResult<T, E>>`.
 
-`clientRequest` sends the request, decodes a 2xx body with `decode(body, response.status)` (a `Blob` for a raw endpoint, `undefined` for no body), reports a `decode` that throws as a decode failure, and maps an error body's code to `E` when `spec.codes` lists it. An endpoint with several successes reads the status and throws on an undeclared one. A transport whose `decode` takes only the body still compiles for every other endpoint, and `tsc` refuses it for an endpoint with several successes. A module importing only the types is enough when the table has no `KindJSON` or `KindRaw` endpoint.
+`clientRequest` sends the request, adds `Wire-Version` when `spec.write` is set, and decodes a 2xx body with `decode(body, response.status)`, where `body` is a `Blob` for a raw endpoint and `undefined` for no body. A `decode` that throws, which includes an undeclared status, is a `decode` failure, and so is an error body that is no envelope or whose code `spec.codes` does not list. A failure is returned, never thrown. A module exporting only `EndpointSpec` is enough when the table has no `KindJSON` or `KindRaw` endpoint.
 
 ## The OpenAPI document
 

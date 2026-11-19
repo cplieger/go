@@ -12,7 +12,7 @@ Options apply in the order you pass them, and a later option for the same settin
 | `WithValidatorsFile(name string)` | `"validators.gen.ts"` | Path of the validators module inside the TS directory, written on every run. |
 | `WithValidatorsImport(module string)` | the relative specifier from each importing file | Specifier every generated module imports the validators module by. Set it only when a bundler alias reaches the module. |
 | `WithTypesImport(module string)` | the relative specifier from each importing file | Specifier the decoders, events module, client and arbitraries import the types file by. |
-| `WithTransportImport(module string)` | required with `Endpoints` | Specifier of your transport module, which the generated client calls. See [Typed HTTP client](http-client.md#transport-module). |
+| `WithTransportImport(module string)` | `@cplieger/reactive/fetch` | Specifier of the transport module the generated client calls. See [Typed HTTP client](http-client.md#transport-module). |
 | `WithTypesFile(name string)` | `"types.gen.ts"` | Path of the types file inside the TS directory. |
 | `WithDecodersFile(name string)` | `"decoders.gen.ts"` | Path of the decoders file inside the TS directory. |
 | `WithEventsFile(name string)` | `"events.gen.ts"` | Path of the events module, written when `Events` are registered. |

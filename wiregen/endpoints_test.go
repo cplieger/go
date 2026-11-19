@@ -54,11 +54,11 @@ func TestEndpoints_Validation(t *testing.T) {
 		wantErr string
 	}{
 		{"bad method", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Method = "FETCH" })}, "unknown method"},
-		{"bad name", []wiregen.Endpoint{get("1x", "/api/x")}, "not a valid TS identifier"},
-		{"empty name", []wiregen.Endpoint{get("", "/api/x")}, "not a valid TS identifier"},
-		{"reserved name", []wiregen.Endpoint{get("delete", "/api/x")}, "not a valid TS identifier"},
-		{"globalThis name", []wiregen.Endpoint{get("globalThis", "/api/x")}, "not a valid TS identifier"},
-		{"duplicate name", []wiregen.Endpoint{get("x", "/api/x"), get("x", "/api/y")}, "xEndpoint, which endpoint x already uses"},
+		{"bad name", []wiregen.Endpoint{get("1x", "/api/x")}, "not a valid, unreserved TS identifier"},
+		{"empty name", []wiregen.Endpoint{get("", "/api/x")}, "an endpoint has no Name"},
+		{"reserved name", []wiregen.Endpoint{get("delete", "/api/x")}, "not a valid, unreserved TS identifier"},
+		{"globalThis name", []wiregen.Endpoint{get("globalThis", "/api/x")}, "not a valid, unreserved TS identifier"},
+		{"duplicate name", []wiregen.Endpoint{get("x", "/api/x"), get("x", "/api/y")}, "endpoint name x is registered twice"},
 		{"no kind", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Kind = 0 })}, "has no Kind"},
 		{"unknown kind", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Kind = 9 })}, "unknown kind Kind(9)"},
 		{"relative path", []wiregen.Endpoint{get("x", "api/x")}, "must start with /"},
@@ -94,6 +94,7 @@ func TestEndpoints_Validation(t *testing.T) {
 		{"bare x- extension", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Extensions = map[string]any{"x-": 1} })}, "must start with x-"},
 		{"name takes a registered type's name", []wiregen.Endpoint{get("decodeItem", "/api/x")}, "decodeItem, which type github.com/cplieger/go/wiregen/v3/testdata/client.Item already uses"},
 		{"name takes a client binding", []wiregen.Endpoint{get("qs", "/api/x")}, "qs, which the client module already uses"},
+		{"dotted name takes a client binding", []wiregen.Endpoint{get("decode.blob", "/api/x")}, "decodeBlob, which the client module already uses"},
 		{"two names collide on their types", []wiregen.Endpoint{get("x", "/api/x"), get("xEndpoint", "/api/y")}, "already uses"},
 		{"unregistered response", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) {
 			e.Successes = []wiregen.Success{{Response: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/client", Name: "Nope"}}}
@@ -306,7 +307,8 @@ func TestHeadersArgument(t *testing.T) {
 }
 
 // TestKindsEmit: JSON and raw endpoints get a descriptor and a function; an
-// event stream and a redirect only a descriptor.
+// event stream and a redirect only a descriptor. Every descriptor's decode
+// takes the answer's status.
 func TestKindsEmit(t *testing.T) {
 	item := wiregen.TypeRef[client.Item]()
 	r := newEndpointRegistry(
@@ -319,26 +321,36 @@ func TestKindsEmit(t *testing.T) {
 	)
 	out := mustGen(t, r.clientFile)
 	for _, want := range []string{
-		"  decode: decodeItem,\n",
-		"export function getItem(opts?: ClientOpts): globalThis.Promise<ApiResult<Item, GetItemError>> {\n  return clientRequest<Item, GetItemError>(getItemEndpoint.request(), getItemEndpoint.decode, opts);\n}",
-		`  decode: (v: unknown): Item[] => v === null ? [] : decodeArray(v, decodeItem, "$"),`,
+		"  decode: (v: unknown, status: number): Item => {\n" +
+			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
+			"    return decodeItem(v);\n  },\n",
+		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError>> {\n  return clientRequest<Item, GetItemError>(getItemEndpoint.request(), getItemEndpoint.decode, opts);\n}",
+		"  decode: (v: unknown, status: number): Item[] => {\n" +
+			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
+			"    return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n  },\n",
 		"import { decodeArray } from \"./validators.gen.js\";",
-		"  decode: (): void => undefined,\n",
-		"globalThis.Promise<ApiResult<void, DeleteItemError>>",
-		"  contentType: \"text/vtt\",\n",
+		"  decode: (_v: unknown, status: number): undefined => {\n" +
+			"    if (status !== 204) {\n      throw new globalThis.TypeError(`$: expected status 204, got ${status}`);\n    }\n" +
+			"    return undefined;\n  },\n",
+		"globalThis.Promise<ClientResult<undefined, DeleteItemError>>",
+		"  statuses: [200],\n  contentType: \"text/vtt\",\n",
 		"      raw: true,\n",
-		"  decode: decodeBlob,\n",
+		"    return decodeBlob(v);\n",
 		"function decodeBlob(v: unknown): globalThis.Blob {",
-		"globalThis.Promise<ApiResult<globalThis.Blob, RenderError>>",
+		"globalThis.Promise<ClientResult<globalThis.Blob, RenderError>>",
 		"export const streamEndpoint = {",
-		"export const callbackEndpoint = {",
-		"import { clientRequest } from \"./api-client.js\";\nimport type { ApiResult, EndpointSpec } from \"./api-client.js\";",
+		"export const callbackEndpoint = {\n  name: \"callback\",\n  method: \"GET\",\n  path: \"/api/cb\",\n  codes: callbackCodes,\n  statuses: [302],\n",
+		"    if (status !== 302) {\n",
+		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n}\n",
+		"import { clientRequest } from \"./api-client.js\";\nimport type { ClientResult, EndpointSpec } from \"./api-client.js\";",
+		"export const ENDPOINTS = {\n  \"getItem\": getItemEndpoint,\n  \"listItems\": listItemsEndpoint,\n  \"deleteItem\": deleteItemEndpoint,\n" +
+			"  \"render\": renderEndpoint,\n  \"stream\": streamEndpoint,\n  \"callback\": callbackEndpoint,\n} as const;\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"function stream(", "function callback(", "PATH_"} {
+	for _, unwanted := range []string{"function stream(", "function callback(", "PATH_", "ApiResult"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("client emits %q:\n%s", unwanted, out)
 		}
@@ -393,7 +405,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 200:\n        return decodeJob(v);\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 201 or 200, got ${status}`);\n" +
 			"    }\n  },\n",
-		"export function register(opts?: ClientOpts): globalThis.Promise<ApiResult<Job, RegisterError>> {\n" +
+		"export function register(opts?: ClientOpts): globalThis.Promise<ClientResult<Job, RegisterError>> {\n" +
 			"  return clientRequest<Job, RegisterError>(registerEndpoint.request(), registerEndpoint.decode, opts);\n}",
 		"  decode: (v: unknown, status: number): Position | undefined => {\n" +
 			"    switch (status) {\n" +
@@ -401,7 +413,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 204:\n        return undefined;\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);\n" +
 			"    }\n  },\n",
-		"globalThis.Promise<ApiResult<Position | undefined, WaitEventsError>>",
+		"globalThis.Promise<ClientResult<Position | undefined, WaitEventsError>>",
 		"  decode: (v: unknown, status: number): Item | Job | Item[] => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodeItem(v);\n" +
@@ -409,7 +421,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 206:\n        return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 200, 202 or 206, got ${status}`);\n" +
 			"    }\n  },\n",
-		"globalThis.Promise<ApiResult<Item | Job | Item[], BatchError>>",
+		"globalThis.Promise<ClientResult<Item | Job | Item[], BatchError>>",
 		"import { decodeArray } from \"./validators.gen.js\";",
 		"  decode: (v: unknown, status: number): undefined | Item => {\n" +
 			"    switch (status) {\n" +
@@ -417,7 +429,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 200:\n        return decodeItem(v);\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 204 or 200, got ${status}`);\n" +
 			"    }\n  },\n",
-		"globalThis.Promise<ApiResult<undefined | Item, TouchError>>",
+		"globalThis.Promise<ClientResult<undefined | Item, TouchError>>",
 		"  decode: (v: unknown, status: number): globalThis.Blob | undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodeBlob(v);\n" +
@@ -425,15 +437,22 @@ func TestSuccessesEmit(t *testing.T) {
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);\n" +
 			"    }\n  },\n",
 		"function decodeBlob(v: unknown): globalThis.Blob {",
-		"globalThis.Promise<ApiResult<globalThis.Blob | undefined, ThumbError>>",
+		"globalThis.Promise<ClientResult<globalThis.Blob | undefined, ThumbError>>",
 		"export const feedEndpoint = {",
+		"  statuses: [200, 204],\n  request(): EndpointSpec {\n",
+		"  decode: (_v: unknown, status: number): undefined => {\n" +
+			"    switch (status) {\n" +
+			"      case 303:\n        return undefined;\n" +
+			"      case 307:\n        return undefined;\n" +
+			"      default:\n        throw new globalThis.TypeError(`$: expected status 303 or 307, got ${status}`);\n" +
+			"    }\n  },\n",
 		"export const signOutEndpoint = {",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"function feed(", "function signOut(", "ApiResult<Job | Job,"} {
+	for _, unwanted := range []string{"function feed(", "function signOut(", "ClientResult<Job | Job,"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("client emits %q:\n%s", unwanted, out)
 		}
@@ -550,12 +569,6 @@ func TestEventUnion(t *testing.T) {
 		r.TSNameOverride = map[string]string{"Tick": "EventFrame"}
 		requireGenerateError(t, r, "the events module and type github.com/cplieger/go/wiregen/v3/testdata/client.Tick both emit the TS identifier EventFrame")
 	})
-}
-
-func TestEndpoints_TransportImportRequired(t *testing.T) {
-	r := newTestRegistry()
-	r.Endpoints = []wiregen.Endpoint{get("getItem", "/api/item")}
-	requireGenerateError(t, r, "WithTransportImport must be set")
 }
 
 // TestGenerateWritesUnderTSDir: every TS file lands under WithTSDir's

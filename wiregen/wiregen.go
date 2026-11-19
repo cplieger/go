@@ -197,7 +197,7 @@ func WithArbitrariesImport(module string) Option {
 }
 
 // WithTransportImport sets the specifier of the transport module the
-// generated client calls into; required when endpoints are registered. The
+// generated client calls into (default "@cplieger/reactive/fetch"). The
 // module's contract is docs/http-client.md "Transport module".
 func WithTransportImport(module string) Option {
 	return func(o *options) { o.transportImport = module }
@@ -292,6 +292,7 @@ func (o *options) resolve() {
 		{&o.clientFilename, "client.gen.ts"},
 		{&o.validatorsFilename, "validators.gen.ts"},
 		{&o.arbitrariesImport, "fast-check"},
+		{&o.transportImport, "@cplieger/reactive/fetch"},
 	}
 	for _, d := range defaults {
 		if *d.field == "" {
@@ -389,9 +390,6 @@ func (g *generator) validate() error {
 	}
 	if err := g.registerNames(); err != nil {
 		return err
-	}
-	if len(g.Endpoints) > 0 && g.o.transportImport == "" {
-		return errors.New("wiregen: WithTransportImport must be set when endpoints are registered")
 	}
 	if err := g.validateConstants(); err != nil {
 		return err

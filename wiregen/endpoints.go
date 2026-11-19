@@ -86,11 +86,15 @@ type Success struct {
 // only string, number, boolean or enum fields. Every non-zero Type here
 // joins the registry's types.
 type Endpoint struct {
-	Extensions  map[string]any // OpenAPI x- members of the operation
-	Params      Type
-	Query       Type
-	Request     Type
-	Name        string // a TS identifier: the function's name
+	Extensions map[string]any // OpenAPI x- members of the operation
+	Params     Type
+	Query      Type
+	Request    Type
+	// Name is the operationId and the ENDPOINTS key. Its TS name is the
+	// camel join of its dot-separated parts ("notes.read" is notesRead),
+	// which names the function, the <name>Endpoint descriptor and, with its
+	// first letter upper-cased, the Error union and the Args interface.
+	Name        string
 	Method      string
 	Path        string
 	ContentType string // the 2xx body's media type; KindRaw only, and required there
@@ -216,16 +220,28 @@ func pascal(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-// descriptorName is the exported descriptor constant of endpoint name.
-func descriptorName(name string) string { return name + "Endpoint" }
+// tsName is e's TS name: its Name's dot-separated parts joined, each after
+// the first with its first letter upper-cased. validateEndpoint refuses an
+// empty part first.
+func (e *Endpoint) tsName() string {
+	parts := strings.Split(e.Name, ".")
+	for i := 1; i < len(parts); i++ {
+		parts[i] = pascal(parts[i])
+	}
+	return strings.Join(parts, "")
+}
 
-// codesName is the module-private constant holding endpoint name's codes,
-// from which its error union is derived.
-func codesName(name string) string { return name + "Codes" }
+// descriptorName is the exported descriptor constant of the endpoint whose
+// TS name is fn.
+func descriptorName(fn string) string { return fn + "Endpoint" }
 
-// clientReserved are the identifiers the client file binds itself, which no
-// endpoint-derived name may take.
-var clientReserved = []string{"clientRequest", "ApiResult", "EndpointSpec", "ClientOpts", "qs", "decodeBlob"}
+// codesName is the module-private constant holding the codes of the
+// endpoint whose TS name is fn, from which its error union is derived.
+func codesName(fn string) string { return fn + "Codes" }
+
+// clientReserved are the identifiers every client file binds or exports
+// itself, which no endpoint-derived name may take.
+var clientReserved = []string{"clientRequest", "ClientResult", "EndpointSpec", "ClientOpts", "qs", "decodeBlob", "ENDPOINTS"}
 
 // errorCatalogEntry is the first listing of a code, against which every
 // other listing must agree.
@@ -240,12 +256,19 @@ type errorCatalogEntry struct {
 // Field-level checks that need the loaded types are validateEndpointTypes'.
 func (g *generator) validateEndpoints(taken map[string]string) error {
 	catalog := map[string]errorCatalogEntry{}
-	routes, paths := map[string]string{}, map[string]string{}
+	routes, paths, tsNames := map[string]string{}, map[string]string{}, map[string]string{}
 	for i := range g.Endpoints {
 		e := &g.Endpoints[i]
 		if err := validateEndpoint(e); err != nil {
 			return err
 		}
+		switch prev, dup := tsNames[e.tsName()]; {
+		case dup && prev == e.Name:
+			return fmt.Errorf("wiregen: endpoint name %s is registered twice", e.Name)
+		case dup:
+			return fmt.Errorf("wiregen: endpoints %s and %s both take the TS name %s; rename one", prev, e.Name, e.tsName())
+		}
+		tsNames[e.tsName()] = e.Name
 		template := pathTemplate(e.Path)
 		if prev, ok := paths[template]; ok && prev != e.Path {
 			return fmt.Errorf("wiregen: paths %s and %s differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev, e.Path)
@@ -269,9 +292,10 @@ func (g *generator) validateEndpoints(taken map[string]string) error {
 // claimIdents records the identifiers the client emits for e in taken,
 // refusing one already taken.
 func (e *Endpoint) claimIdents(taken map[string]string) error {
-	ids := []string{descriptorName(e.Name), codesName(e.Name), pascal(e.Name) + "Error", pascal(e.Name) + "Args"}
+	fn := e.tsName()
+	ids := []string{descriptorName(fn), codesName(fn), pascal(fn) + "Error", pascal(fn) + "Args"}
 	if e.hasFunction() {
-		ids = append(ids, e.Name)
+		ids = append(ids, fn)
 	}
 	for _, id := range ids {
 		if prev, dup := taken[id]; dup {
@@ -287,8 +311,14 @@ func (e *Endpoint) hasFunction() bool { return e.Kind == KindJSON || e.Kind == K
 
 // validateEndpoint checks one endpoint's own fields.
 func validateEndpoint(e *Endpoint) error {
-	if !isValidTSIdent(e.Name) || tsReservedWords[e.Name] {
-		return fmt.Errorf("wiregen: endpoint name %q is not a valid TS identifier or is a reserved one", e.Name)
+	if e.Name == "" {
+		return errors.New("wiregen: an endpoint has no Name")
+	}
+	if slices.Contains(strings.Split(e.Name, "."), "") {
+		return fmt.Errorf("wiregen: endpoint name %q has an empty dot-separated part", e.Name)
+	}
+	if fn := e.tsName(); !isValidTSIdent(fn) || tsReservedWords[fn] {
+		return fmt.Errorf("wiregen: endpoint name %q gives the TS name %q, which is not a valid, unreserved TS identifier", e.Name, fn)
 	}
 	if !endpointMethods[e.Method] {
 		return fmt.Errorf("wiregen: endpoint %s has unknown method %q", e.Name, e.Method)
@@ -896,9 +926,10 @@ type clientState struct {
 }
 
 // generateClient writes the client module: per endpoint an arguments
-// interface, a descriptor whose request() builds the transport's
-// EndpointSpec, the error union, and for JSON and raw endpoints a function
-// returning ApiResult.
+// interface, the error union, a descriptor whose request() builds the
+// transport's EndpointSpec and whose decode reads a success by its status,
+// and for JSON and raw endpoints a function returning ClientResult; then
+// ENDPOINTS, every descriptor by endpoint name.
 func (g *generator) generateClient(w *strings.Builder, args map[string]*endpointArgs) {
 	st := &clientState{used: newUsedIdents()}
 	var body strings.Builder
@@ -911,7 +942,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	g.emitClientImports(w, st)
 	if st.functions {
 		w.WriteString("/** Options accepted by every generated client function. */\n")
-		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n}\n\n")
+		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n}\n\n")
 	}
 	if st.qs {
 		w.WriteString("function qs(entries: readonly (readonly [string, string | number | boolean | undefined])[]): string {\n")
@@ -929,16 +960,30 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  return v;\n")
 		w.WriteString("}\n\n")
 	}
-	w.WriteString(strings.TrimSuffix(body.String(), "\n"))
+	w.WriteString(body.String())
+	g.emitEndpointsMap(w)
+}
+
+// emitEndpointsMap writes ENDPOINTS: each endpoint's descriptor keyed by its
+// name, in registry order, the rows a fake server answers from.
+func (g *generator) emitEndpointsMap(w *strings.Builder) {
+	w.WriteString("/** Every endpoint's descriptor, keyed by its name. */\n")
+	w.WriteString("export const ENDPOINTS = {\n")
+	for i := range g.Endpoints {
+		e := &g.Endpoints[i]
+		w.WriteString("  \"" + tsStringLiteral(e.Name) + "\": " + descriptorName(e.tsName()) + ",\n")
+	}
+	w.WriteString("} as const;\n")
 }
 
 // emitEndpoint writes one endpoint's arguments interface, codes and error
 // union, descriptor and, for JSON and raw endpoints, its function.
 func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpointArgs, st *clientState) {
-	argsType := pascal(e.Name) + "Args"
-	errType := pascal(e.Name) + "Error"
-	desc := descriptorName(e.Name)
-	codes := codesName(e.Name)
+	fn := e.tsName()
+	argsType := pascal(fn) + "Args"
+	errType := pascal(fn) + "Error"
+	desc := descriptorName(fn)
+	codes := codesName(fn)
 	if !args.empty() {
 		emitArgsInterface(w, argsType, args, st.used)
 	}
@@ -959,21 +1004,19 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	doc := jsDoc(e.Summary, e.Description)
 	w.WriteString(doc)
 	w.WriteString("export const " + desc + " = {\n")
+	w.WriteString("  name: \"" + tsStringLiteral(e.Name) + "\",\n")
 	w.WriteString("  method: \"" + e.Method + "\",\n")
 	w.WriteString("  path: \"" + e.Path + "\",\n")
 	w.WriteString("  codes: " + codes + ",\n")
+	w.WriteString("  statuses: " + statusList(e.successes()) + ",\n")
 	if e.Kind == KindRaw {
 		w.WriteString("  contentType: \"" + tsStringLiteral(e.ContentType) + "\",\n")
 	}
 	w.WriteString("  request(" + param + "): EndpointSpec {\n")
 	emitRequestBody(w, e, codes, args, st)
 	w.WriteString("  },\n")
-	result := ""
-	if e.hasFunction() {
-		var decode string
-		result, decode = g.endpointResult(e, st)
-		w.WriteString("  decode: " + decode + ",\n")
-	}
+	result, decode := g.endpointResult(e, st)
+	w.WriteString("  decode: " + decode + ",\n")
 	w.WriteString("} as const;\n\n")
 	if !e.hasFunction() {
 		return
@@ -991,9 +1034,18 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	if sig != "" {
 		sig += ", "
 	}
-	w.WriteString("export function " + e.Name + "(" + sig + "opts?: ClientOpts): globalThis.Promise<ApiResult<" + result + ", " + errType + ">> {\n")
+	w.WriteString("export function " + fn + "(" + sig + "opts?: ClientOpts): globalThis.Promise<ClientResult<" + result + ", " + errType + ">> {\n")
 	w.WriteString("  return clientRequest<" + result + ", " + errType + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
+}
+
+// statusList renders successes' statuses as a TS array literal, in order.
+func statusList(successes []Success) string {
+	statuses := make([]string, len(successes))
+	for i, s := range successes {
+		statuses[i] = strconv.Itoa(s.Status)
+	}
+	return "[" + strings.Join(statuses, ", ") + "]"
 }
 
 // emitArgsInterface writes the exported arguments interface.
@@ -1056,6 +1108,7 @@ func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpoi
 		w.WriteString("      headers,\n")
 	}
 	w.WriteString("      codes: " + codes + ",\n")
+	w.WriteString("      write: " + strconv.FormatBool(e.Method != http.MethodGet) + ",\n")
 	w.WriteString("    };\n")
 }
 
@@ -1081,37 +1134,33 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	return expr + " + qs([" + strings.Join(entries, ", ") + "])"
 }
 
-// endpointResult returns a function endpoint's success type and its decode
-// expression: the one body's when it declares one success, else a dispatch
-// on the answer's status.
+// endpointResult returns e's success type and its descriptor's decode, which
+// takes the answer's status and decodes the body that status declares.
 func (g *generator) endpointResult(e *Endpoint, st *clientState) (tsType, decode string) {
 	successes := e.successes()
 	bodies := make([]successBody, len(successes))
 	for i, s := range successes {
 		if e.Kind == KindRaw && i == 0 {
 			st.blob = true
-			bodies[i] = successBody{tsType: "globalThis.Blob", decode: "decodeBlob", call: "decodeBlob(v)"}
+			bodies[i] = successBody{tsType: "globalThis.Blob", call: "decodeBlob(v)"}
 			continue
 		}
 		bodies[i] = g.jsonBody(s.Response, s.Array, st)
 	}
-	if len(successes) == 1 {
-		return bodies[0].tsType, bodies[0].decode
-	}
 	return statusDispatch(successes, bodies)
 }
 
-// successBody is one success response's TypeScript type, its decode
-// expression as a whole function, and its decode call on v.
+// successBody is one success response's TypeScript type and its decode call
+// on v.
 type successBody struct {
-	tsType, decode, call string
+	tsType, call string
 }
 
 // jsonBody returns the success body that decodes t as JSON, an array of t
-// when array is set, or nothing when t is zero.
+// when array is set, or the value undefined when t is zero.
 func (g *generator) jsonBody(t Type, array bool, st *clientState) successBody {
 	if t == (Type{}) {
-		return successBody{tsType: tsVoid, decode: "(): void => undefined", call: tsUndefined}
+		return successBody{tsType: tsUndefined, call: tsUndefined}
 	}
 	tn := g.tsName(t.Name)
 	dec := g.decoderName(t.Name)
@@ -1121,43 +1170,51 @@ func (g *generator) jsonBody(t Type, array bool, st *clientState) successBody {
 		// encoding/json writes a nil slice as null, so an array body reads it
 		// as [], as a required slice field does.
 		st.used.helper(helperDecodeArray)
-		call := "v === null ? [] : decodeArray(v, " + dec + ", \"$\")"
-		return successBody{tsType: tn + "[]", decode: "(v: unknown): " + tn + "[] => " + call, call: call}
+		return successBody{tsType: tn + "[]", call: "v === null ? [] : decodeArray(v, " + dec + ", \"$\")"}
 	}
-	return successBody{tsType: tn, decode: dec, call: dec + "(v)"}
+	return successBody{tsType: tn, call: dec + "(v)"}
 }
 
 // statusDispatch returns the union of the bodies successes declare and a
 // decode that picks the body by status, in successes' order, and throws on
 // any other status in the decoders' TypeError form, which the transport
-// reports as a decode failure. Only one status is bodiless
-// (validateSuccesses), so some case reads v.
+// reports as a decode failure.
 func statusDispatch(successes []Success, bodies []successBody) (tsType, decode string) {
 	statuses := make([]string, len(successes))
 	for i, s := range successes {
 		statuses[i] = strconv.Itoa(s.Status)
 	}
 	var union []string
-	var sw strings.Builder
-	for i, b := range bodies {
-		ts := b.tsType
-		if ts == tsVoid {
-			// A bodiless status returns the value undefined, which void does not name.
-			ts = tsUndefined
+	readsBody := false
+	for _, b := range bodies {
+		if !slices.Contains(union, b.tsType) {
+			union = append(union, b.tsType)
 		}
-		if !slices.Contains(union, ts) {
-			union = append(union, ts)
-		}
-		sw.WriteString("      case " + statuses[i] + ":\n        return " + b.call + ";\n")
+		readsBody = readsBody || b.call != tsUndefined
 	}
 	tsType = strings.Join(union, " | ")
-	decode = "(v: unknown, status: number): " + tsType + " => {\n    switch (status) {\n" + sw.String() +
-		"      default:\n        throw new globalThis.TypeError(`$: expected status " + orList(statuses) + ", got ${status}`);\n    }\n  }"
-	return tsType, decode
+	// tsc's noUnusedParameters passes a parameter named with a leading _.
+	v := "_v"
+	if readsBody {
+		v = "v"
+	}
+	refuse := "throw new globalThis.TypeError(`$: expected status " + orList(statuses) + ", got ${status}`);"
+	head := "(" + v + ": unknown, status: number): " + tsType + " => {\n"
+	if len(successes) == 1 {
+		return tsType, head + "    if (status !== " + statuses[0] + ") {\n      " + refuse + "\n    }\n    return " + bodies[0].call + ";\n  }"
+	}
+	var sw strings.Builder
+	for i, b := range bodies {
+		sw.WriteString("      case " + statuses[i] + ":\n        return " + b.call + ";\n")
+	}
+	return tsType, head + "    switch (status) {\n" + sw.String() + "      default:\n        " + refuse + "\n    }\n  }"
 }
 
-// orList joins two or more items as "a, b or c".
+// orList joins items as "a", "a or b" or "a, b or c".
 func orList(items []string) string {
+	if len(items) == 1 {
+		return items[0]
+	}
 	return strings.Join(items[:len(items)-1], ", ") + " or " + items[len(items)-1]
 }
 
@@ -1176,7 +1233,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	transport := tsStringLiteral(g.o.transportImport)
 	if st.functions {
 		w.WriteString("import { clientRequest } from \"" + transport + "\";\n")
-		w.WriteString("import type { ApiResult, EndpointSpec } from \"" + transport + "\";\n")
+		w.WriteString("import type { ClientResult, EndpointSpec } from \"" + transport + "\";\n")
 	} else {
 		w.WriteString("import type { EndpointSpec } from \"" + transport + "\";\n")
 	}

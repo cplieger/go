@@ -154,7 +154,7 @@ func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
 	r := clientRegistry()
 	r.TSNameOverride = map[string]string{"Item": "AbortSignal", "Job": "Promise", "Position": "Map", "Tick": "TypeError"}
 	out := runTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
-	if !strings.Contains(out, `getItem {"ok":true,"data":{"id":"a/b","name":"n"}}`) {
+	if !strings.Contains(out, `getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`) {
 		t.Errorf("node output:\n%s", out)
 	}
 }

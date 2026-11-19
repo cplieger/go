@@ -21,13 +21,24 @@ func transportTS(t *testing.T) string {
 	return string(b)
 }
 
-const clientMain = `import { recorded, respondWith } from "./api-client.js";
+const clientMain = `import { recorded, recordedOpts, respondWith } from "./api-client.js";
 import {
-  adminUsers, deleteItem, eventsStreamEndpoint, getItem, listItems, oidcCallbackEndpoint, poster, register, startJob,
-  startJobEndpoint, thumbnail, waitEvents,
+  adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listItems, oidcCallbackEndpoint, poster, startJob,
+  startJobEndpoint, thumbnail, usersRegister, waitEvents,
 } from "./client.gen.js";
 import type { StartJobError } from "./client.gen.js";
 import { decodeEventFrame } from "./events.gen.js";
+
+// The row shape @cplieger/httpwire/testing's fake server reads ENDPOINTS as.
+interface GeneratedEndpoint<T> {
+  readonly name: string;
+  readonly method: string;
+  readonly path: string;
+  readonly decode: (v: unknown, status: number) => T;
+  readonly codes: readonly string[];
+  readonly statuses: readonly number[];
+}
+const rows: Readonly<Record<string, GeneratedEndpoint<unknown>>> = ENDPOINTS;
 
 const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
 const last = () => recorded[recorded.length - 1];
@@ -35,8 +46,9 @@ const last = () => recorded[recorded.length - 1];
 respondWith((spec) => spec.path.startsWith("/api/items/") && spec.method === "GET"
   ? { status: 200, body: { id: "a/b", name: "n" } }
   : { status: 200, body: [{ id: "1", name: "x" }] });
-log("getItem", await getItem({ id: "a/b" }));
+log("getItem", await getItem({ id: "a/b" }, { timeoutMs: 5000 }));
 log("getItem.spec", last());
+log("getItem.opts", recordedOpts[recordedOpts.length - 1]);
 log("listItems", await listItems({ kind: "movie", limit: 5 }));
 log("listItems.spec", last());
 await listItems();
@@ -53,13 +65,19 @@ log("startJob.nokey", last().headers ?? null);
 const codes: readonly StartJobError[] = startJobEndpoint.codes;
 log("startJob.codes", codes);
 
-respondWith(() => ({ status: 429, body: { code: "job_capacity" } }));
-log("startJob.429", await startJob({ body: { item: "a" } }));
-respondWith(() => ({ status: 409, body: { code: "not_listed" } }));
+respondWith(() => ({ status: 429, body: { code: "job_capacity", message: "busy" } }));
+const busy = await startJob({ body: { item: "a" } });
+log("startJob.429", busy);
+if (!busy.ok && busy.failure === "http") {
+  const code: StartJobError = busy.code;
+  log("startJob.429.code", code);
+}
+respondWith(() => ({ status: 409, body: { code: "not_listed", message: "no" } }));
 log("startJob.409", await startJob({ body: { item: "a" } }));
 
 respondWith(() => ({ status: 204 }));
 log("deleteItem", await deleteItem({ id: "x" }));
+log("deleteItem.write", last().write);
 log("adminUsers.spec", (await adminUsers({ key: 7 }), last().path));
 
 respondWith(() => ({ status: 200, body: "jpeg" }));
@@ -68,11 +86,11 @@ log("poster", p.ok && p.data instanceof Blob ? [p.data.type, await p.data.text()
 log("poster.spec", last());
 
 respondWith(() => ({ status: 201, body: { id: "j1" } }));
-log("register.201", await register({ body: { item: "a" } }));
+log("register.201", await usersRegister({ body: { item: "a" } }));
 respondWith(() => ({ status: 200, body: { id: "j1" } }));
-log("register.200", await register({ body: { item: "a" } }));
+log("register.200", await usersRegister({ body: { item: "a" } }));
 respondWith(() => ({ status: 202, body: { id: "j1" } }));
-log("register.202", await register({ body: { item: "a" } }));
+log("register.202", await usersRegister({ body: { item: "a" } }));
 respondWith(() => ({ status: 200, body: { rev: 4 } }));
 log("waitEvents.200", await waitEvents());
 respondWith(() => ({ status: 204 }));
@@ -84,9 +102,12 @@ log("thumbnail.204", await thumbnail({ id: "r1" }));
 respondWith(() => ({ status: 200, body: "png" }));
 const th = await thumbnail({ id: "r1" });
 log("thumbnail.200", th.ok && th.data instanceof Blob ? await th.data.text() : th);
+respondWith(() => ({ status: 201, body: { id: "1", name: "x" } }));
+log("getItem.201", await getItem({ id: "1" }));
 
 log("events.spec", eventsStreamEndpoint.request());
 log("oidc.spec", oidcCallbackEndpoint.request());
+log("rows", Object.values(rows).map((r) => [r.name, r.statuses]));
 log("frame", decodeEventFrame("position", { rev: 3 }));
 try {
   decodeEventFrame("nope", {});
@@ -120,7 +141,7 @@ func clientRegistry() *testRegistry {
 		},
 		{
 			Name: "startJob", Method: "POST", Path: "/api/jobs", Kind: wiregen.KindJSON,
-			Request: wiregen.TypeRef[client.StartRequest](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Job]()}},
+			Request: wiregen.TypeRef[client.StartRequest](), Successes: []wiregen.Success{{Status: 202, Response: wiregen.TypeRef[client.Job]()}},
 			Headers: []wiregen.Header{{Name: "Idempotency-Key", Arg: "idempotencyKey", MinBytes: 1, MaxBytes: 255}},
 			Errors:  []wiregen.ErrorRef{{Code: "job_capacity", Status: 429}, internal},
 		},
@@ -137,7 +158,7 @@ func clientRegistry() *testRegistry {
 			Params: params, ContentType: "image/jpeg", Errors: []wiregen.ErrorRef{internal},
 		},
 		{
-			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON,
+			Name: "users.register", Method: "POST", Path: "/api/users", Kind: wiregen.KindJSON,
 			Request:   wiregen.TypeRef[client.StartRequest](),
 			Successes: []wiregen.Success{{Status: 201, Response: wiregen.TypeRef[client.Job]()}, {Status: 200, Response: wiregen.TypeRef[client.Job]()}},
 			Errors:    []wiregen.ErrorRef{internal},
@@ -150,7 +171,7 @@ func clientRegistry() *testRegistry {
 			Name: "thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: wiregen.KindRaw,
 			Params: params, ContentType: "image/jpeg", Successes: []wiregen.Success{{}, {Status: 204}},
 		},
-		{Name: "eventsStream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
+		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
 		{Name: "oidcCallback", Method: "GET", Path: "/api/oidc/callback", Kind: wiregen.KindRedirect},
 	}
 	r.Events = []wiregen.Event{
@@ -163,37 +184,43 @@ func clientRegistry() *testRegistry {
 }
 
 // TestClientAgainstTransport compiles the generated client against a
-// transport exporting only clientRequest, EndpointSpec and ApiResult, and
+// transport exporting only clientRequest, EndpointSpec and ClientResult, and
 // runs every endpoint kind through it under node.
 func TestClientAgainstTransport(t *testing.T) {
 	out := runTS(t, clientRegistry(), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
 	want := strings.Join([]string{
-		`getItem {"ok":true,"data":{"id":"a/b","name":"n"}}`,
-		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","codes":["item_unknown","internal_error"]}`,
-		`listItems {"ok":true,"data":[{"id":"1","name":"x"}]}`,
-		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","codes":["internal_error"]}`,
+		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
+		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","codes":["item_unknown","internal_error"],"write":false}`,
+		`getItem.opts {"timeoutMs":5000}`,
+		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
+		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","codes":["internal_error"],"write":false}`,
 		`listItems.bare "/api/items"`,
-		`listItems.null {"ok":true,"data":[]}`,
-		`startJob {"ok":true,"data":{"id":"job-1"}}`,
-		`startJob.spec {"method":"POST","path":"/api/jobs","body":{"item":"a"},"headers":{"Idempotency-Key":"k"},"codes":["job_capacity","internal_error"]}`,
+		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
+		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
+		`startJob.spec {"method":"POST","path":"/api/jobs","body":{"item":"a"},"headers":{"Idempotency-Key":"k"},"codes":["job_capacity","internal_error"],"write":true}`,
 		`startJob.nokey {}`,
 		`startJob.codes ["job_capacity","internal_error"]`,
-		`startJob.429 {"ok":false,"status":429,"code":"job_capacity"}`,
-		`startJob.409 {"ok":false,"status":409,"code":"http"}`,
-		`deleteItem {"ok":true}`,
+		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy"},"headers":{}}`,
+		`startJob.429.code "job_capacity"`,
+		`startJob.409 {"ok":false,"failure":"decode","status":409,"envelope":{"code":"not_listed","message":"no"},"headers":{}}`,
+		`deleteItem {"ok":true,"status":204,"headers":{}}`,
+		`deleteItem.write true`,
 		`adminUsers.spec "/api/users?key=7"`,
 		`poster ["image/jpeg","jpeg"]`,
-		`poster.spec {"method":"GET","path":"/api/items/r1/poster","raw":true,"codes":["internal_error"]}`,
-		`register.201 {"ok":true,"data":{"id":"j1"}}`,
-		`register.200 {"ok":true,"data":{"id":"j1"}}`,
-		`register.202 {"ok":false,"status":202,"code":"decode"}`,
-		`waitEvents.200 {"ok":true,"data":{"rev":4}}`,
-		`waitEvents.204 {"ok":true}`,
-		`waitEvents.bad {"ok":false,"status":200,"code":"decode"}`,
-		`thumbnail.204 {"ok":true}`,
+		`poster.spec {"method":"GET","path":"/api/items/r1/poster","raw":true,"codes":["internal_error"],"write":false}`,
+		`register.201 {"ok":true,"status":201,"data":{"id":"j1"},"headers":{}}`,
+		`register.200 {"ok":true,"status":200,"data":{"id":"j1"},"headers":{}}`,
+		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{}}`,
+		`waitEvents.200 {"ok":true,"status":200,"data":{"rev":4},"headers":{}}`,
+		`waitEvents.204 {"ok":true,"status":204,"headers":{}}`,
+		`waitEvents.bad {"ok":false,"failure":"decode","status":200,"headers":{}}`,
+		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
-		`events.spec {"method":"GET","path":"/api/events","codes":[]}`,
-		`oidc.spec {"method":"GET","path":"/api/oidc/callback","codes":[]}`,
+		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
+		`events.spec {"method":"GET","path":"/api/events","codes":[],"write":false}`,
+		`oidc.spec {"method":"GET","path":"/api/oidc/callback","codes":[],"write":false}`,
+		`rows [["getItem",[200]],["listItems",[200]],["startJob",[202]],["deleteItem",[204]],["adminUsers",[200]],["poster",[200]],` +
+			`["users.register",[201,200]],["waitEvents",[200,204]],["thumbnail",[200,204]],["events.stream",[200]],["oidcCallback",[302]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
 		`frame.unknown "unknown event \"nope\""`,
 		`frame.bad "$.tick.at: expected number, got string"`,
@@ -225,13 +252,28 @@ void getItem; void listItems; void startJob;
 		{"transport without codes", importing(""), "codes", func(ts string) string {
 			return strings.Replace(ts, "  readonly codes: readonly string[];\n", "", 1)
 		}},
-		{"transport with the v3 functions only", importing(""), "clientRequest", func(ts string) string {
+		{"transport without the write flag", importing(""), "write", func(ts string) string {
+			return strings.Replace(ts, "  readonly write: boolean;\n", "", 1)
+		}},
+		{"transport without clientRequest", importing(""), "clientRequest", func(ts string) string {
 			return strings.Replace(ts, "export function clientRequest<", "export function clientRequestV3<", 1)
 		}},
-		{"transport whose decode takes no status", `import { register } from "./client.gen.js"; void register;`, "Target signature provides too few arguments", func(ts string) string {
-			ts = strings.Replace(ts, "  decode: (v: unknown, status: number) => T,\n", "  decode: (v: unknown) => T,\n", 1)
+		{"transport naming its result ApiResult", importing(""), "ClientResult", func(ts string) string {
+			return strings.ReplaceAll(ts, "ClientResult", "ApiResult")
+		}},
+		{"transport whose decode takes no status", importing(""), "Target signature provides too few arguments", func(ts string) string {
+			ts = strings.Replace(ts, "export type Decoder<T> = (v: unknown, status: number) => T;", "export type Decoder<T> = (v: unknown) => T;", 1)
 			return strings.Replace(ts, "decode(body, answer.status)", "decode(body)", 1)
 		}},
+		{"a code read before narrowing to an http failure", importing(`const r = await startJob({ body: { item: "a" } });
+if (!r.ok) {
+  const c: StartJobError = r.code;
+  void c;
+}
+`), "code", nil},
+		{"ENDPOINTS keyed by the TS name", `import { ENDPOINTS } from "./client.gen.js";
+void ENDPOINTS.usersRegister;
+`, "usersRegister", nil},
 		{"bodiless status in the union", `import { waitEvents } from "./client.gen.js";
 import type { Position } from "./types.gen.js";
 const r = await waitEvents();
