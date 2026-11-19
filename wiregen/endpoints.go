@@ -56,8 +56,11 @@ func (k Kind) String() string {
 // Extensions, whose keys are OpenAPI x- members of that code's entry.
 type ErrorRef struct {
 	Extensions map[string]any
-	Code       string
-	Status     int
+	// entry is a table code's catalog entry, the members its x-error-codes
+	// entry holds besides Extensions.
+	entry  map[string]any
+	Code   string
+	Status int
 }
 
 // Header is one request header an endpoint declares: a typed argument of its

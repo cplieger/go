@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // Type names a registered Go type by package path and name. An
@@ -62,6 +64,13 @@ type Const struct {
 // type an endpoint, an event, a union or ErrorEnvelope names is generated as
 // if listed in Types.
 type Registry struct {
+	// Table is an app's derived httpwire table (the result of
+	// httpwire.Derive): each row, mount rows included, generates one
+	// endpoint, its union in Derive's order with each code's catalog entry,
+	// and ErrorEnvelope is httpwire.Envelope. A Registry with a Table sets
+	// no Endpoints, Events or ErrorEnvelope, and Generate needs
+	// [WithOpenAPIFiles], since the binder starts from the document.
+	Table *httpwire.Table
 	// ErrorEnvelope is every non-2xx JSON body; zero when none is declared.
 	ErrorEnvelope Type
 	// OpenAPI is the document's info and security schemes, read when
@@ -338,7 +347,10 @@ type generator struct {
 	// instances spells each registered instantiation, keyed by the wire
 	// name nameInstances renamed it to.
 	instances map[string]typeSpelling
-	files     []genFile // every output, content unrendered
+	// streamEvents holds each table stream row's own events; nil without a
+	// Table, when every stream lists every event.
+	streamEvents map[string][]Event
+	files        []genFile // every output, content unrendered
 	Registry
 	o options
 }
@@ -376,6 +388,9 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 		g.Endpoints[i].Successes = slices.Clone(g.Endpoints[i].Successes)
 	}
 	g.Events = slices.Clone(r.Events)
+	if err := g.fromTable(); err != nil {
+		return nil, err
+	}
 	if err := g.validate(); err != nil {
 		return nil, err
 	}

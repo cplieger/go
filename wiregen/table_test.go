@@ -1,0 +1,644 @@
+package wiregen_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
+)
+
+// The expected values in this file come from the fixture table's rows, the
+// catalog's Lookup and encoding/json's rules for the rows' Go types, never
+// from wiregen's output.
+
+func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
+	t.Helper()
+	tbl := table.Table()
+	for _, f := range edit {
+		f(tbl)
+	}
+	d, err := httpwire.Derive(tbl, table.GuardCodes)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	return d
+}
+
+func tableRegistry(d *httpwire.Table) *testRegistry {
+	r := newTestRegistry(wiregen.WithOpenAPIFiles("openapi.json"))
+	r.Table = d
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
+	return r
+}
+
+// tableRows is every row of d, mount rows last, as Derive left them.
+func tableRows(d *httpwire.Table) []httpwire.Endpoint {
+	rows := slices.Clone(d.Endpoints)
+	for _, m := range d.Mounts {
+		rows = append(rows, m.Rows...)
+	}
+	return rows
+}
+
+func decodeDoc(t *testing.T, doc string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(doc), &m); err != nil {
+		t.Fatalf("the document does not parse: %v", err)
+	}
+	return m
+}
+
+func tableDoc(t *testing.T, d *httpwire.Table) map[string]any {
+	t.Helper()
+	return decodeDoc(t, mustGen(t, tableRegistry(d).openapiFile))
+}
+
+func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
+
+func operationOf(doc map[string]any, ep *httpwire.Endpoint) map[string]any {
+	return obj(obj(obj(doc["paths"])[ep.Path])[strings.ToLower(ep.Method)])
+}
+
+// deref follows a schema's $ref inside doc.
+func deref(doc, schema map[string]any) map[string]any {
+	ref, ok := schema["$ref"].(string)
+	if !ok {
+		return schema
+	}
+	name, _ := strings.CutPrefix(ref, "#/components/schemas/")
+	return obj(obj(obj(doc["components"])["schemas"])[name])
+}
+
+func refName(schema map[string]any) string {
+	ref, _ := schema["$ref"].(string)
+	name, _ := strings.CutPrefix(ref, "#/components/schemas/")
+	return name
+}
+
+// primaryStatus is the row's primary status by httpwire.Endpoint.Status's
+// documented rule.
+func primaryStatus(ep *httpwire.Endpoint) int {
+	switch {
+	case ep.Status != 0:
+		return ep.Status
+	case ep.Kind == httpwire.Redirect:
+		return http.StatusFound
+	case ep.Kind == httpwire.JSON && ep.Response == nil:
+		return http.StatusNoContent
+	}
+	return http.StatusOK
+}
+
+type wantParam struct {
+	name     string
+	required bool
+}
+
+// jsonFields lists t's fields by encoding/json's rules: an embedded struct's
+// fields as t's own, the tag's name, optional with omitempty.
+func jsonFields(t reflect.Type) []wantParam {
+	var out []wantParam
+	for f := range t.Fields() {
+		if f.Anonymous && f.Type.Kind() == reflect.Struct {
+			out = append(out, jsonFields(f.Type)...)
+			continue
+		}
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		out = append(out, wantParam{name: name, required: !strings.Contains(opts, "omitempty")})
+	}
+	return out
+}
+
+func paramsIn(op map[string]any, in string) []wantParam {
+	var out []wantParam
+	params, _ := op["parameters"].([]any)
+	for _, p := range params {
+		if obj(p)["in"] == in {
+			out = append(out, wantParam{name: obj(p)["name"].(string), required: obj(p)["required"] == true})
+		}
+	}
+	return out
+}
+
+func paramNamed(op map[string]any, name string) map[string]any {
+	params, _ := op["parameters"].([]any)
+	for _, p := range params {
+		if obj(p)["name"] == name {
+			return obj(p)
+		}
+	}
+	return nil
+}
+
+// errorCodesOf is each code an operation's error responses list, by status.
+func errorCodesOf(op map[string]any) map[string]int {
+	codes := map[string]int{}
+	for key, resp := range obj(op["responses"]) {
+		status, _ := strconv.Atoi(key)
+		for code := range obj(obj(resp)["x-error-codes"]) {
+			codes[code] = status
+		}
+	}
+	return codes
+}
+
+// camel is a row name's TS name: the camel join of its dot-separated parts.
+func camel(name string) string {
+	parts := strings.Split(name, ".")
+	for i := 1; i < len(parts); i++ {
+		parts[i] = strings.ToUpper(parts[i][:1]) + parts[i][1:]
+	}
+	return strings.Join(parts, "")
+}
+
+func TestTableRowsOneToOne(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	for _, ep := range tableRows(d) {
+		t.Run(ep.Name, func(t *testing.T) {
+			op := operationOf(doc, &ep)
+			if op == nil {
+				t.Fatalf("no operation at %s %s", ep.Method, ep.Path)
+			}
+			if op["operationId"] != ep.Name || op["summary"] != ep.Summary || op["description"] != ep.Description {
+				t.Errorf("operationId, summary, description = %v, %v, %v; want %s, %s, %s", op["operationId"], op["summary"], op["description"], ep.Name, ep.Summary, ep.Description)
+			}
+			var wantPath, wantQuery []wantParam
+			if ep.Params != nil {
+				wantPath = jsonFields(ep.Params)
+			}
+			if ep.Query != nil {
+				wantQuery = jsonFields(ep.Query)
+			}
+			if got := paramsIn(op, "path"); !slices.Equal(got, wantPath) {
+				t.Errorf("path parameters = %v, want %v", got, wantPath)
+			}
+			if got := paramsIn(op, "query"); !slices.Equal(got, wantQuery) {
+				t.Errorf("query parameters = %v, want %v", got, wantQuery)
+			}
+			body := obj(obj(obj(obj(op["requestBody"])["content"])["application/json"])["schema"])
+			switch {
+			case ep.Request == nil && op["requestBody"] != nil:
+				t.Errorf("requestBody = %v, want none", op["requestBody"])
+			case ep.Request != nil && (refName(body) != ep.Request.Name() || obj(op["requestBody"])["required"] != true):
+				t.Errorf("requestBody = %v, want a required %s", op["requestBody"], ep.Request.Name())
+			}
+			want := map[int]reflect.Type{primaryStatus(&ep): ep.Response}
+			for _, s := range ep.Successes {
+				want[s.Status] = s.Response
+			}
+			got := map[int]bool{}
+			for key, resp := range obj(op["responses"]) {
+				status, _ := strconv.Atoi(key)
+				if status >= 400 {
+					continue
+				}
+				got[status] = true
+				rt, ok := want[status]
+				if !ok {
+					t.Errorf("response %d is not one the row answers", status)
+					continue
+				}
+				checkSuccessBody(t, doc, &ep, status, obj(resp), rt)
+			}
+			for status := range want {
+				if !got[status] {
+					t.Errorf("response %d is missing", status)
+				}
+			}
+		})
+	}
+}
+
+func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, status int, resp map[string]any, rt reflect.Type) {
+	t.Helper()
+	content := obj(resp["content"])
+	switch {
+	case ep.Kind == httpwire.Raw && status == primaryStatus(ep):
+		if _, ok := content[ep.ContentType]; !ok || len(content) != 1 {
+			t.Errorf("%d content = %v, want %s only", status, content, ep.ContentType)
+		}
+	case ep.Kind == httpwire.Stream && status == primaryStatus(ep):
+		if _, ok := content["text/event-stream"]; !ok {
+			t.Errorf("%d content = %v, want text/event-stream", status, content)
+		}
+	case ep.Kind == httpwire.Redirect:
+		if obj(resp["headers"])["Location"] == nil {
+			t.Errorf("%d has no Location header", status)
+		}
+	case rt == nil:
+		if content != nil {
+			t.Errorf("%d content = %v, want none", status, content)
+		}
+	default:
+		schema := obj(obj(content["application/json"])["schema"])
+		if rt.Kind() == reflect.Slice {
+			if items := obj(schema["items"]); refName(items) != rt.Elem().Name() {
+				t.Errorf("%d schema = %v, want an array of %s", status, schema, rt.Elem().Name())
+			}
+			return
+		}
+		if deref(doc, schema) == nil || !strings.HasPrefix(refName(schema), strings.SplitN(rt.Name(), "[", 2)[0]) {
+			t.Errorf("%d schema = %v, want %s", status, schema, rt.Name())
+		}
+	}
+}
+
+func TestTableUnionIsDerives(t *testing.T) {
+	d := derivedTable(t)
+	r := tableRegistry(d)
+	doc := decodeDoc(t, mustGen(t, r.openapiFile))
+	client := mustGen(t, r.clientFile)
+	cat := d.Catalog
+	for _, ep := range tableRows(d) {
+		t.Run(ep.Name, func(t *testing.T) {
+			got := errorCodesOf(operationOf(doc, &ep))
+			want := map[string]int{}
+			for _, code := range ep.Errors {
+				s, _ := cat.Lookup(code)
+				want[code] = s.Status
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("error codes by status = %v, want %v", got, want)
+			}
+			if ep.Request != nil && got["unsupported_media_type"] != http.StatusUnsupportedMediaType {
+				t.Errorf("a JSON body row's union has unsupported_media_type at %d, want 415", got["unsupported_media_type"])
+			}
+			m := regexp.MustCompile(`const ` + camel(ep.Name) + `Codes = \[(.*)\] as const;`).FindStringSubmatch(client)
+			if m == nil {
+				t.Fatalf("the client has no %sCodes", camel(ep.Name))
+			}
+			var codes []string
+			if err := json.Unmarshal([]byte("["+m[1]+"]"), &codes); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(codes, ep.Errors) {
+				t.Errorf("%sCodes = %v, want Derive's %v", camel(ep.Name), codes, ep.Errors)
+			}
+		})
+	}
+}
+
+func TestTableErrorCodesEntries(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	for _, ep := range tableRows(d) {
+		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			for code, entry := range obj(obj(resp)["x-error-codes"]) {
+				s, ok := d.Catalog.Lookup(code)
+				want := map[string]any{"status": float64(s.Status), "no_effect": s.NoEffect, "remediation": s.Remediation}
+				if !ok || !reflect.DeepEqual(entry, want) {
+					t.Errorf("%s %s x-error-codes[%s] = %v, want %v", ep.Name, key, code, entry, want)
+				}
+			}
+		}
+	}
+	read := operationOf(doc, &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })])
+	entry := obj(obj(obj(read["responses"])["409"])["x-error-codes"])["job_busy"]
+	if want := map[string]any{"status": float64(409), "no_effect": true, "remediation": table.JobBusyRemediation}; !reflect.DeepEqual(entry, want) {
+		t.Errorf("jobs.start 409 job_busy = %v, want %v", entry, want)
+	}
+}
+
+func TestTableMountRows(t *testing.T) {
+	d := derivedTable(t)
+	r := tableRegistry(d)
+	doc := decodeDoc(t, mustGen(t, r.openapiFile))
+	row := &d.Mounts[0].Rows[0]
+	op := operationOf(doc, row)
+	if op == nil || op["operationId"] != "files.get" {
+		t.Fatalf("files.get operation = %v", op)
+	}
+	if got := paramsIn(op, "path"); !slices.Equal(got, []wantParam{{"name", true}}) {
+		t.Errorf("path parameters = %v, want name, required", got)
+	}
+	if _, ok := obj(obj(obj(op["responses"])["200"])["content"])["application/octet-stream"]; !ok {
+		t.Errorf("200 = %v, want application/octet-stream", obj(op["responses"])["200"])
+	}
+	client := mustGen(t, r.clientFile)
+	if !strings.Contains(client, "export function filesGet(") || !strings.Contains(client, `name: "files.get"`) {
+		t.Errorf("the client has no filesGet function or descriptor:\n%s", client)
+	}
+}
+
+func TestTableStreamEvents(t *testing.T) {
+	t.Run("one stream", func(t *testing.T) {
+		d := derivedTable(t)
+		doc := tableDoc(t, d)
+		row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "events.stream" })]
+		events := obj(obj(obj(obj(obj(operationOf(doc, row)["responses"])["200"])["content"])["text/event-stream"])["x-events"])
+		if len(events) != 1 || refName(obj(events["note_changed"])) != "NoteChanged" {
+			t.Errorf("x-events = %v, want note_changed as NoteChanged", events)
+		}
+	})
+	t.Run("each stream its own events", func(t *testing.T) {
+		d := derivedTable(t, func(tbl *httpwire.Table) {
+			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+				Name: "jobs.stream", Method: http.MethodGet, Path: "/api/jobs/events", Summary: "Job events", Description: "Streams job events.",
+				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
+				Events: []httpwire.Event{{Name: "job_done", Data: reflect.TypeFor[table.Job]()}},
+			})
+		})
+		doc := tableDoc(t, d)
+		for name, want := range map[string]map[string]string{
+			"events.stream": {"note_changed": "NoteChanged"},
+			"jobs.stream":   {"job_done": "Job"},
+		} {
+			row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == name })]
+			events := obj(obj(obj(obj(obj(operationOf(doc, row)["responses"])["200"])["content"])["text/event-stream"])["x-events"])
+			got := map[string]string{}
+			for ev, s := range events {
+				got[ev] = refName(obj(s))
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s x-events = %v, want %v", name, got, want)
+			}
+		}
+	})
+	t.Run("the events file", func(t *testing.T) {
+		events := mustGen(t, tableRegistry(derivedTable(t)).eventsFile)
+		if !strings.Contains(events, `"note_changed"`) {
+			t.Errorf("events.gen.ts names no note_changed:\n%s", events)
+		}
+	})
+}
+
+func TestTableEnvelopeSchema(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	for _, ep := range tableRows(d) {
+		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			if status, _ := strconv.Atoi(key); status < 400 {
+				continue
+			}
+			if got := refName(obj(obj(obj(obj(resp)["content"])["application/json"])["schema"])); got != "Envelope" {
+				t.Errorf("%s %s body = %q, want Envelope", ep.Name, key, got)
+			}
+		}
+	}
+	schemas := obj(obj(doc["components"])["schemas"])
+	env := obj(schemas["Envelope"])
+	required := func(s map[string]any) []string {
+		var out []string
+		vals, _ := s["required"].([]any)
+		for _, v := range vals {
+			out = append(out, v.(string))
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got, want := required(env), []string{"code", "message", "remediation", "request_id"}; !slices.Equal(got, want) {
+		t.Errorf("Envelope required = %v, want %v", got, want)
+	}
+	if refName(obj(obj(env["properties"])["upstream"])) != "Upstream" && refName(firstAlt(obj(obj(env["properties"])["upstream"]))) != "Upstream" {
+		t.Errorf("Envelope upstream = %v, want an Upstream reference", obj(env["properties"])["upstream"])
+	}
+	up := obj(schemas["Upstream"])
+	if got, want := required(up), []string{"message", "service"}; !slices.Equal(got, want) {
+		t.Errorf("Upstream required = %v, want %v", got, want)
+	}
+	for _, p := range []string{"service", "status", "message"} {
+		if obj(up["properties"])[p] == nil {
+			t.Errorf("Upstream has no %s", p)
+		}
+	}
+}
+
+// firstAlt is the non-null alternative of an anyOf or oneOf schema.
+func firstAlt(s map[string]any) map[string]any {
+	for _, k := range []string{"anyOf", "oneOf"} {
+		alts, _ := s[k].([]any)
+		for _, a := range alts {
+			if obj(a)["type"] != "null" {
+				return obj(a)
+			}
+		}
+	}
+	return nil
+}
+
+func TestPageAndListSchemas(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	op := operationOf(doc, &d.Endpoints[0])
+	cursor, limit := paramNamed(op, "cursor"), paramNamed(op, "limit")
+	if cursor == nil || cursor["required"] != false {
+		t.Fatalf("cursor = %v, want an optional parameter", cursor)
+	}
+	cs := obj(cursor["schema"])
+	if cs["type"] != "string" || cs["maxLength"] != float64(1416) || cs["x-max-bytes"] != float64(1416) || cs["pattern"] != nil {
+		t.Errorf("cursor schema = %v, want a string of at most 1416 bytes with no pattern", cs)
+	}
+	if limit == nil || limit["required"] != false {
+		t.Fatalf("limit = %v, want an optional parameter", limit)
+	}
+	if ls := obj(limit["schema"]); ls["type"] != "integer" || ls["minimum"] != float64(1) || ls["maximum"] != float64(200) {
+		t.Errorf("limit schema = %v, want an integer from 1 to 200", ls)
+	}
+	list := deref(doc, obj(obj(obj(obj(obj(op["responses"])["200"])["content"])["application/json"])["schema"]))
+	var req []string
+	vals, _ := list["required"].([]any)
+	for _, v := range vals {
+		req = append(req, v.(string))
+	}
+	slices.Sort(req)
+	if want := []string{"items", "offset", "total"}; !slices.Equal(req, want) {
+		t.Errorf("the list's required = %v, want %v", req, want)
+	}
+	for _, c := range []string{"next_cursor", "prev_cursor"} {
+		if s := obj(obj(list["properties"])[c]); s["type"] != "string" {
+			t.Errorf("%s = %v, want an optional string", c, s)
+		}
+	}
+	for _, n := range []string{"offset", "total"} {
+		if s := obj(obj(list["properties"])[n]); s["type"] != "integer" {
+			t.Errorf("%s = %v, want an integer", n, s)
+		}
+	}
+}
+
+func TestTagFieldIsPlainString(t *testing.T) {
+	doc := tableDoc(t, derivedTable(t))
+	note := obj(obj(obj(doc["components"])["schemas"])["Note"])
+	tag := obj(obj(note["properties"])["tag"])
+	if tag["type"] != "string" || tag["pattern"] != nil {
+		t.Errorf("Note.tag = %v, want a string with no pattern", tag)
+	}
+}
+
+func TestJobStartIsKeyed202(t *testing.T) {
+	d := derivedTable(t)
+	r := tableRegistry(d)
+	doc := decodeDoc(t, mustGen(t, r.openapiFile))
+	row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })]
+	if !row.Keyed {
+		t.Fatal("the fixture's jobs.start is not Keyed")
+	}
+	var success []string
+	for key := range obj(operationOf(doc, row)["responses"]) {
+		if key < "400" {
+			success = append(success, key)
+		}
+	}
+	if !slices.Equal(success, []string{"202"}) {
+		t.Errorf("jobs.start success responses = %v, want 202 alone", success)
+	}
+	if client := mustGen(t, r.clientFile); !strings.Contains(client, "statuses: [202]") {
+		t.Errorf("jobsStartEndpoint's statuses are not [202]:\n%s", client)
+	}
+}
+
+func TestTableRefusals(t *testing.T) {
+	for _, c := range []struct {
+		edit func(*wiregen.Registry)
+		name string
+		want string
+		opts []wiregen.Option
+	}{
+		{name: "beside Endpoints", want: "Table, Endpoints", edit: func(r *wiregen.Registry) {
+			r.Endpoints = []wiregen.Endpoint{{Name: "x.y", Method: "GET", Path: "/x", Kind: wiregen.KindJSON}}
+		}},
+		{name: "beside Events", want: "Table, Events", edit: func(r *wiregen.Registry) {
+			r.Events = []wiregen.Event{{Name: "x", Data: wiregen.TypeRef[table.Job]()}}
+		}},
+		{name: "beside ErrorEnvelope", want: "Table, ErrorEnvelope", edit: func(r *wiregen.Registry) {
+			r.ErrorEnvelope = wiregen.TypeRef[table.Job]()
+		}},
+		{name: "an underived table", want: "pass the table through httpwire.Derive", edit: func(r *wiregen.Registry) {
+			r.Table = table.Table()
+		}},
+		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
+			tbl := *r.Table
+			tbl.Catalog = httpwire.NewCatalog()
+			for _, code := range []string{"job_busy", "auth_required", "auth_forbidden"} {
+				s, _ := table.Catalog().Lookup(code)
+				if err := tbl.Catalog.Add(code, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.Table = &tbl
+		}},
+		{name: "an event of two data types", want: `event "note_changed" is events.stream's NoteChanged and jobs.stream's Job`, edit: func(r *wiregen.Registry) {
+			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
+				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+					Name: "jobs.stream", Method: http.MethodGet, Path: "/api/jobs/events", Summary: "Job events", Description: "Streams job events.",
+					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
+					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
+				})
+			})
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := tableRegistry(derivedTable(t))
+			c.edit(&r.Registry)
+			_, err := r.openapiFile(t.Context())
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Generate = %v, want an error naming %q", err, c.want)
+			}
+		})
+	}
+	t.Run("no OpenAPI file", func(t *testing.T) {
+		r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}}
+		err := r.Generate(t.Context(), wiregen.WithTSDir(t.TempDir()))
+		if err == nil || !strings.Contains(err.Error(), "a Table needs WithOpenAPIFiles") {
+			t.Errorf("Generate = %v, want WithOpenAPIFiles required", err)
+		}
+	})
+}
+
+// snapshotRows copies every slice and map a row holds, so a write through
+// the generator's copy shows as a difference.
+func snapshotRows(rows []httpwire.Endpoint) []httpwire.Endpoint {
+	out := slices.Clone(rows)
+	for i := range out {
+		ep := &out[i]
+		ep.Successes = slices.Clone(ep.Successes)
+		ep.Codes = slices.Clone(ep.Codes)
+		ep.Changes = slices.Clone(ep.Changes)
+		ep.Events = slices.Clone(ep.Events)
+		ep.PersonActions = slices.Clone(ep.PersonActions)
+		ep.Errors = slices.Clone(ep.Errors)
+	}
+	return out
+}
+
+func TestTableLeavesTableUnchanged(t *testing.T) {
+	d := derivedTable(t)
+	before := snapshotRows(tableRows(d))
+	dir := t.TempDir()
+	r := &wiregen.Registry{Table: d, OpenAPI: wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}}
+	doc := filepath.Join(dir, "openapi.json")
+	for range 2 {
+		if err := r.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc)); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+	}
+	if after := tableRows(d); !reflect.DeepEqual(after, before) {
+		t.Errorf("Generate changed the table's rows:\n%+v\nwant:\n%+v", after, before)
+	}
+	if r.Endpoints != nil || r.Events != nil || r.ErrorEnvelope != (wiregen.Type{}) {
+		t.Errorf("Generate filled the caller's Registry: %d endpoints, %d events, envelope %v", len(r.Endpoints), len(r.Events), r.ErrorEnvelope)
+	}
+	b, err := os.ReadFile(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := 0
+	for _, item := range obj(decodeDoc(t, string(b))["paths"]) {
+		ops += len(obj(item))
+	}
+	if ops != len(before) {
+		t.Errorf("the document holds %d operations, want one per row: %d", ops, len(before))
+	}
+}
+
+func TestTableDeadsetEdges(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("testdata", "table"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror := t.TempDir()
+	if err := os.Mkdir(filepath.Join(mirror, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(mirror, "web", "package.json"), `{"name": "app"}`)
+	r := &wiregen.Registry{Table: derivedTable(t), OpenAPI: wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}}
+	err = r.Generate(t.Context(), wiregen.WithTSDir(filepath.Join(mirror, "web", "src", "wire")),
+		wiregen.WithOpenAPIFiles(filepath.Join(mirror, "openapi.json")),
+		wiregen.WithDeadsetEdges(root), wiregen.WithDeadsetEdgesFile(filepath.Join(mirror, "deadset-edges.json")))
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(mirror, "deadset-edges.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edges := readEdges(t, string(b))
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/table"
+	for _, name := range []string{"Note", "NoteBody", "Job", "JobStart", "User", "Registration", "NoteChanged", "NoteParams", "FileParams"} {
+		id := "wiregen/" + name
+		want := edgeSides{Provides: fmt.Sprintf("go://%s#%s", pkg, name), UsedBy: "ts://app/src/wire/types.gen.ts#" + name}
+		if got := edges[id]; got.Provides != want.Provides || got.UsedBy != want.UsedBy {
+			t.Errorf("%s = %+v, want %+v", id, got, want)
+		}
+	}
+}
+
+func TestGolden_Table(t *testing.T) {
+	r := tableRegistry(derivedTable(t))
+	goldenCompare(t, "testdata/golden/table.types.gen.ts", mustGen(t, r.typesFile))
+	goldenCompare(t, "testdata/golden/table.client.gen.ts", mustGen(t, r.clientFile))
+	goldenCompare(t, "testdata/golden/table.openapi.json", mustGen(t, r.openapiFile))
+}

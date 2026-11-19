@@ -738,9 +738,9 @@ func (b *docBuilder) successResponse(e *Endpoint, s Success, primary bool) map[s
 		resp[kwContent] = map[string]any{e.ContentType: map[string]any{}}
 	case e.Kind == KindEventStream && primary:
 		media := map[string]any{kwSchema: map[string]any{kwType: schemaString}}
-		if len(b.g.Events) > 0 {
+		if evs := b.g.eventsOf(e); len(evs) > 0 {
 			events := map[string]any{}
-			for _, ev := range b.g.Events {
+			for _, ev := range evs {
 				events[ev.Name] = b.bodyRef(ev.Data.Name, dirResponse)
 			}
 			media["x-events"] = events
@@ -784,6 +784,7 @@ func (b *docBuilder) errorResponses(e *Endpoint) map[string]any {
 		names := make([]string, 0, len(refs))
 		for _, er := range refs {
 			ext := map[string]any{}
+			maps.Copy(ext, er.entry)
 			maps.Copy(ext, er.Extensions)
 			codes[er.Code] = ext
 			names = append(names, er.Code)
