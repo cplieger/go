@@ -50,9 +50,8 @@ func headerParam(op map[string]any, name string) map[string]any {
 	return nil
 }
 
-// noFormatterRows clears every Keyed and IfMatch row, whose client imports
-// @cplieger/httpwire's formatters, which neither tsc nor node
-// resolves with no npm release installed.
+// noFormatterRows clears every Keyed and IfMatch row, the rows whose client
+// imports @cplieger/httpwire's formatters.
 func noFormatterRows(tbl *httpwire.Table) {
 	for i := range tbl.Endpoints {
 		tbl.Endpoints[i].Keyed, tbl.Endpoints[i].IfMatch = false, false

@@ -30,9 +30,9 @@ log("file.ok", (await filesGet({ name: "a.txt" })).ok);
 // transport, and its ENDPOINTS hold every row, mount row included, by name
 // with the row's statuses, the primary first.
 func TestTableClientAgainstTransport(t *testing.T) {
-	r := tableRegistry(t, derivedTable(t, noFormatterRows))
+	r := tableRegistry(t, derivedTable(t))
 	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
-	out := runTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": tableMain})
+	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": tableMain})
 	want := strings.Join([]string{
 		`rows [["notes.list","notes.list",[200]],["notes.read","notes.read",[200]],["notes.save","notes.save",[200]],` +
 			`["notes.remove","notes.remove",[204]],["notes.recent","notes.recent",[200,204]],["jobs.start","jobs.start",[202]],` +
@@ -54,7 +54,7 @@ func TestTableClientAgainstTransport(t *testing.T) {
 // listed reasons and takes no other string.
 func TestOpenReasonTSType(t *testing.T) {
 	newReg := func() *testRegistry {
-		r := tableRegistry(t, derivedTable(t, noFormatterRows))
+		r := tableRegistry(t, derivedTable(t))
 		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 		return r
 	}
@@ -76,13 +76,13 @@ function other(r: Closed): "deleted" | "archived" {
 }
 console.log([listed, anyField, closed, isText(listed), isText(anyField), other(closed)].join(" "));
 `
-	if out := runTS(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main}); out != "text any other field archived true false deleted\n" {
+	if out := runHTTPWireTS(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main}); out != "text any other field archived true false deleted\n" {
 		t.Errorf("node output = %q", out)
 	}
-	tscFails(t, newReg(), map[string]string{
+	tscRefuses(t, httpwireProject(t, newReg(), map[string]string{
 		"api-client.ts": transportTS(t),
 		"main.ts": `import type { NotesSaveReasons } from "./client.gen.js";
 export const r: NotesSaveReasons["note_missing"] = "other";
 `,
-	}, `"other"`)
+	}), `"other"`)
 }

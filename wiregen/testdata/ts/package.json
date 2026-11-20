@@ -1,0 +1,8 @@
+{
+  "name": "wiregen-test-packages",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cplieger/httpwire": "file:../../../httpwire/web"
+  }
+}
