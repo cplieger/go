@@ -304,11 +304,21 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// writeStore is an in-memory WriteStore; addErr fails AddWrite while set.
+// writeStore is an in-memory WriteStore; addErr, countErr and pruneErr fail
+// AddWrite, CountSince and PruneBefore while set.
 type writeStore struct {
-	addErr error
-	at     []time.Time
-	mu     sync.Mutex
+	addErr   error
+	countErr error
+	pruneErr error
+	at       []time.Time
+	mu       sync.Mutex
+}
+
+// fail sets the store's faults; nil clears one.
+func (w *writeStore) fail(add, count, prune error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.addErr, w.countErr, w.pruneErr = add, count, prune
 }
 
 var _ callgate.WriteStore = (*writeStore)(nil)
@@ -316,6 +326,9 @@ var _ callgate.WriteStore = (*writeStore)(nil)
 func (w *writeStore) CountSince(_ context.Context, since time.Time) (int, time.Time, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.countErr != nil {
+		return 0, time.Time{}, w.countErr
+	}
 	n, oldest := 0, time.Time{}
 	for _, at := range w.at {
 		if at.Before(since) {
@@ -342,6 +355,9 @@ func (w *writeStore) AddWrite(_ context.Context, at time.Time) error {
 func (w *writeStore) PruneBefore(_ context.Context, before time.Time) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.pruneErr != nil {
+		return w.pruneErr
+	}
 	kept := w.at[:0]
 	for _, at := range w.at {
 		if !at.Before(before) {

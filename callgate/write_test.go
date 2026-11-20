@@ -355,3 +355,212 @@ func newGateCapped(t *testing.T) *callgate.Gate {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// writeUnder sends one POST through rt under r.
+func writeUnder(t *testing.T, b *callgate.Binding, rt http.RoundTripper, r *callgate.Reservation) error {
+	t.Helper()
+	return b.Call(callgate.WithReservation(t.Context(), r), callgate.Person, func(ctx context.Context) error {
+		return send(ctx, rt, http.MethodPost, "", nil)
+	})
+}
+
+func TestWriteCapUntilWhenSeveralMustLeave(t *testing.T) {
+	inBubble(t, "second_oldest", func(t *testing.T) {
+		g, b, rt, _ := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 3, Window: time.Hour})
+		start := time.Now()
+		for _, at := range []time.Duration{0, 10 * time.Minute, 20 * time.Minute} {
+			time.Sleep(time.Until(start.Add(at)))
+			if err := write(t, g, b, rt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(10 * time.Minute)
+		// Two units fit once the writes at 0 and 10m have left the hour.
+		_, err := g.Reserve(t.Context(), 2)
+		refusedUntil(t, err, "write_cap_reached", start.Add(time.Hour+10*time.Minute))
+	})
+	inBubble(t, "same_instant", func(t *testing.T) {
+		g, b, rt, _ := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 3, Window: time.Hour})
+		start := time.Now()
+		for range 2 {
+			if err := write(t, g, b, rt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(10 * time.Minute)
+		if err := write(t, g, b, rt); err != nil {
+			t.Fatal(err)
+		}
+		_, err := g.Reserve(t.Context(), 2)
+		refusedUntil(t, err, "write_cap_reached", start.Add(time.Hour))
+	})
+	inBubble(t, "write_then_deadline", func(t *testing.T) {
+		g, b, rt, _ := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		start := time.Now()
+		if err := write(t, g, b, rt); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithDeadline(t.Context(), start.Add(2*time.Hour))
+		defer cancel()
+		if _, err := g.Reserve(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		// The write leaves at 1h and the held unit comes back at 2h: two
+		// units fit only then.
+		_, err := g.Reserve(t.Context(), 2)
+		refusedUntil(t, err, "write_cap_reached", start.Add(2*time.Hour))
+	})
+	inBubble(t, "held_without_deadline", func(t *testing.T) {
+		g, _, _, _ := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		if _, err := g.Reserve(t.Context(), 2); err != nil {
+			t.Fatal(err)
+		}
+		_, err := g.Reserve(t.Context(), 1)
+		if re := refusal(t, err, "write_cap_reached"); !re.Until.IsZero() {
+			t.Errorf("Until = %v, want zero: only a reservation with no deadline holds the room", re.Until)
+		}
+	})
+	inBubble(t, "one_window_unknown", func(t *testing.T) {
+		g, b, rt, _ := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 2, Window: time.Hour}, callgate.WriteWindow{Limit: 1, Window: time.Minute})
+		if err := write(t, g, b, rt); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Minute)
+		if _, err := g.Reserve(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		// The hour fits again at 1h, but the minute window stays full for as
+		// long as the held unit with no deadline runs.
+		_, err := g.Reserve(t.Context(), 1)
+		if re := refusal(t, err, "write_cap_reached"); !re.Until.IsZero() {
+			t.Errorf("Until = %v, want zero: one refusing window has no known moment", re.Until)
+		}
+	})
+}
+
+func TestReserveErrors(t *testing.T) {
+	inBubble(t, "above_a_limit", func(t *testing.T) {
+		g := newGateCapped(t)
+		r, err := g.Reserve(t.Context(), 61)
+		if r != nil || err == nil {
+			t.Fatalf("Reserve(61) under a minute window of 60 = %v, %v; want an error", r, err)
+		}
+		if _, ok := errors.AsType[*callgate.RefusedError](err); ok {
+			t.Errorf("Reserve(61) = %v; want an error, not a refusal it could wait out", err)
+		}
+	})
+	inBubble(t, "context_ended", func(t *testing.T) {
+		g := newGateCapped(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if r, err := g.Reserve(ctx, 1); r != nil || !errors.Is(err, context.Canceled) {
+			t.Errorf("Reserve on an ended context = %v, %v; want context.Canceled", r, err)
+		}
+	})
+	inBubble(t, "store_unreadable", func(t *testing.T) {
+		ws := &writeStore{}
+		g, _, _, _ := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
+		ws.fail(nil, errBusy, nil)
+		_, err := g.Reserve(t.Context(), 1)
+		refusal(t, err, "store_unavailable")
+		if !errors.Is(err, errBusy) {
+			t.Errorf("err = %v, want it to wrap the store's error", err)
+		}
+		ws.fail(nil, nil, nil)
+		if r, err := g.Reserve(t.Context(), 1); err != nil {
+			t.Errorf("after the store recovered: %v; want the refused reservation to hold nothing", err)
+		} else {
+			r.Release()
+		}
+	})
+	inBubble(t, "prune_failure_logged", func(t *testing.T) {
+		ws := &writeStore{}
+		logs, buf := logTo()
+		g := newGate(t, newStore(), logs, func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
+		})
+		ws.fail(nil, nil, errBusy)
+		r, err := g.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("Reserve with a failing prune: %v; want the reservation", err)
+		}
+		r.Release()
+		if !strings.Contains(buf.String(), "level=ERROR") || !strings.Contains(buf.String(), errBusy.Error()) {
+			t.Errorf("logs = %q, want the prune failure at ERROR", buf.String())
+		}
+	})
+}
+
+func TestWriteUnreservedReservationGone(t *testing.T) {
+	inBubble(t, "released", func(t *testing.T) {
+		ws := &writeStore{}
+		g, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		r, err := g.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Release()
+		refusal(t, writeUnder(t, b, rt, r), "write_unreserved")
+		if len(u.sends()) != 0 || len(ws.writes()) != 0 {
+			t.Errorf("a write under a released reservation: sent %d, counted %d; want neither", len(u.sends()), len(ws.writes()))
+		}
+	})
+	inBubble(t, "context_ended", func(t *testing.T) {
+		ws := &writeStore{}
+		g, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
+		ctx, cancel := context.WithCancel(t.Context())
+		r, err := g.Reserve(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		refusal(t, writeUnder(t, b, rt, r), "write_unreserved")
+		if len(u.sends()) != 0 {
+			t.Errorf("a write under an ended reservation was sent %d times", len(u.sends()))
+		}
+		if again, err := g.Reserve(t.Context(), 1); err != nil {
+			t.Errorf("after the reservation's context ended: %v; want its unit back", err)
+		} else {
+			again.Release()
+		}
+	})
+	inBubble(t, "another_gate", func(t *testing.T) {
+		ws := &writeStore{}
+		_, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		other, _, _, _ := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		r, err := other.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Release()
+		refusal(t, writeUnder(t, b, rt, r), "write_unreserved")
+		if len(u.sends()) != 0 || len(ws.writes()) != 0 {
+			t.Errorf("a write under another gate's reservation: sent %d, counted %d; want neither", len(u.sends()), len(ws.writes()))
+		}
+	})
+}
+
+func TestWriteCapFailingCommitKeepsUnit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ws := &writeStore{}
+		g, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
+		r, err := g.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Release()
+		ws.fail(errBusy, nil, nil)
+		err = writeUnder(t, b, rt, r)
+		refusal(t, err, "store_unavailable")
+		if !errors.Is(err, errBusy) {
+			t.Errorf("err = %v, want it to wrap the store's error", err)
+		}
+		ws.fail(nil, nil, nil)
+		if err := writeUnder(t, b, rt, r); err != nil {
+			t.Errorf("the reservation's unit after a failed commit: %v; want the write sent", err)
+		}
+		if len(u.sends()) != 1 || len(ws.writes()) != 1 {
+			t.Errorf("sent %d, counted %d; want 1 and 1", len(u.sends()), len(ws.writes()))
+		}
+	})
+}

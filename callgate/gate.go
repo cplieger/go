@@ -26,6 +26,7 @@ type Gate struct {
 	spent         []attemptTime
 	creds         []*credState // most recently used first
 	slots         slots
+	writes        writes
 	// cool is the Transient cooldown: its end, its step on the curve, the
 	// failures inside the window and the last one's cause.
 	cool     cooling
