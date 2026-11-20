@@ -743,7 +743,11 @@ func (b *docBuilder) successResponse(e *Endpoint, s Success, primary bool) map[s
 	case e.Kind == KindJSON:
 		b.addJSONBody(resp, s.Response, s.Array)
 	case e.Kind == KindRaw && primary:
-		resp[kwContent] = map[string]any{e.ContentType: map[string]any{}}
+		content := map[string]any{}
+		for _, ct := range e.ContentTypes {
+			content[ct] = map[string]any{}
+		}
+		resp[kwContent] = content
 	case e.Kind == KindEventStream && primary:
 		media := map[string]any{kwSchema: map[string]any{kwType: schemaString}}
 		if evs := b.g.eventsOf(e); len(evs) > 0 {

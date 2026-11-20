@@ -154,13 +154,13 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		return Endpoint{}, fmt.Errorf("wiregen: row %s has Kind %d, which httpwire does not define", row.Name, row.Kind)
 	}
 	e := Endpoint{
-		Name: row.Name, Method: row.Method, Path: row.Path, ContentType: row.ContentType,
+		Name: row.Name, Method: row.Method, Path: t.Prefix + row.Path, ContentTypes: row.ContentTypes,
 		Summary: row.Summary, Description: row.Description, Kind: kind,
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []Success{tableSuccess(row.Status, row.Response)},
 		Security:    accessSecurity(row.Access),
 		Extensions:  rowExtensions(row),
-		reasons:     row.Reasons,
+		reasons:     rowReasons(row),
 		wireHeaders: rowHeaders(t, row),
 		keyed:       row.Keyed,
 		ifMatch:     row.IfMatch,
@@ -176,11 +176,24 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		if !ok {
 			return Endpoint{}, fmt.Errorf("wiregen: row %s: code %q is not in the table's Catalog", row.Name, code)
 		}
-		e.Errors = append(e.Errors, ErrorRef{Code: code, Status: spec.Status, entry: map[string]any{
+		e.Errors = append(e.Errors, ErrorRef{Code: string(code), Status: spec.Status, entry: map[string]any{
 			"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation,
 		}})
 	}
 	return e, nil
+}
+
+// rowReasons is row's Reasons keyed by the code's string, as an Endpoint's
+// Errors name it.
+func rowReasons(row *httpwire.Endpoint) map[string]httpwire.ReasonSet {
+	if len(row.Reasons) == 0 {
+		return nil
+	}
+	out := make(map[string]httpwire.ReasonSet, len(row.Reasons))
+	for code, set := range row.Reasons {
+		out[string(code)] = set
+	}
+	return out
 }
 
 // feedRow is the change feed's stream row, the name changefeed gives it: the
@@ -272,7 +285,7 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 			if set.Open {
 				r["open"] = true
 			}
-			reasons[code] = r
+			reasons[string(code)] = r
 		}
 		ext["x-reasons"] = reasons
 	}

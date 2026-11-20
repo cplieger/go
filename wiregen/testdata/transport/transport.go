@@ -57,22 +57,22 @@ func Table() *httpwire.Table {
 		Prefix:  "/api",
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.read", Method: http.MethodGet, Path: "/api/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
+				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
 				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: httpwire.Access{Class: httpwire.Key},
 			},
 			{
-				Name: "notes.save", Method: http.MethodPut, Path: "/api/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
+				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[NoteParams](), Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](),
 				Access: public, IfMatch: true,
 			},
 			{
-				Name: "users.register", Method: http.MethodPost, Path: "/api/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
+				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[Registration](), Response: reflect.TypeFor[User](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}},
 				Access:    httpwire.Access{Class: httpwire.Session}, Keyed: true,
 			},
 			{
-				Name: "events.wait", Method: http.MethodGet, Path: "/api/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",
+				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",
 				Response: reflect.TypeFor[Nudge](), Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Access: public, Held: true,
 			},
 		},

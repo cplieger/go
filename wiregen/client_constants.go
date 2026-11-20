@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/sse/v2/feedwire"
 )
 
@@ -51,7 +52,7 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 			}
 			seen[er.Code] = true
 			// tableEndpoint refused a code the catalog lacks.
-			spec, _ := t.Catalog.Lookup(er.Code)
+			spec, _ := t.Catalog.Lookup(httpserver.ErrorCode(er.Code))
 			codes = append(codes, er.Code)
 			entries = append(entries, "{ status: "+strconv.Itoa(spec.Status)+", remediation: "+tsQuote(spec.Remediation)+" }")
 		}

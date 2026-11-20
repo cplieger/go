@@ -108,7 +108,7 @@ func TestSuccessesFirstIsPrimary(t *testing.T) {
 		},
 		{
 			"no successes on a raw endpoint is 200", "get", "/api/thumb",
-			wiregen.Endpoint{Name: "thumb", Method: "GET", Path: "/api/thumb", Kind: wiregen.KindRaw, ContentType: "image/png"},
+			wiregen.Endpoint{Name: "thumb", Method: "GET", Path: "/api/thumb", Kind: wiregen.KindRaw, ContentTypes: []string{"image/png"}},
 			[]string{"200"},
 		},
 	} {
@@ -129,7 +129,7 @@ func TestSuccessesRefusals(t *testing.T) {
 		return wiregen.Endpoint{Name: "x", Method: "POST", Path: "/api/x", Kind: wiregen.KindJSON, Successes: successes}
 	}
 	raw := func(successes ...wiregen.Success) wiregen.Endpoint {
-		return wiregen.Endpoint{Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindRaw, ContentType: "text/vtt", Successes: successes}
+		return wiregen.Endpoint{Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindRaw, ContentTypes: []string{"text/vtt"}, Successes: successes}
 	}
 	stream := func(successes ...wiregen.Success) wiregen.Endpoint {
 		return wiregen.Endpoint{Name: "x", Method: "GET", Path: "/api/x", Kind: wiregen.KindEventStream, Successes: successes}

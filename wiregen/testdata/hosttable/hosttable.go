@@ -28,11 +28,11 @@ func Table() *httpwire.Table {
 		Prefix:  "/host",
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "host.status", Method: http.MethodGet, Path: "/host/status", Summary: "Host status", Description: "Reads the host's status.",
+				Name: "host.status", Method: http.MethodGet, Path: "/status", Summary: "Host status", Description: "Reads the host's status.",
 				Response: reflect.TypeFor[Status](), Access: public,
 			},
 			{
-				Name: "host.restart", Method: http.MethodPost, Path: "/host/restart", Summary: "Restart", Description: "Restarts the host.",
+				Name: "host.restart", Method: http.MethodPost, Path: "/restart", Summary: "Restart", Description: "Restarts the host.",
 				Request: reflect.TypeFor[Restart](), Access: public,
 			},
 		},

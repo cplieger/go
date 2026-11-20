@@ -398,7 +398,7 @@ export const archiveExportEndpoint = {
   path: "/api/archive",
   codes: archiveExportCodes,
   statuses: [200],
-  contentType: "application/zip",
+  contentTypes: ["application/zip", "application/gzip"],
   request(): EndpointSpec {
     return {
       method: "GET",
@@ -546,7 +546,7 @@ export const filesGetEndpoint = {
   path: "/api/files/{name}",
   codes: filesGetCodes,
   statuses: [200],
-  contentType: "application/octet-stream",
+  contentTypes: ["application/octet-stream"],
   request(args: FilesGetArgs): EndpointSpec {
     return {
       method: "GET",
@@ -639,7 +639,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "40f95385b7812bcb";
+export const WIRE_VERSION = "d6da31ceeeccd78b";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

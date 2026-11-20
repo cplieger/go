@@ -68,8 +68,8 @@ func jobRow(name, path string, a httpwire.Access) httpwire.Endpoint {
 func TestAccessSecurity(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
-			jobRow("keys.scoped", "/api/keys/scoped", httpwire.Access{Class: httpwire.Key, Scope: "read"}),
-			jobRow("keys.any", "/api/keys/any", httpwire.Access{Class: httpwire.Key}))
+			jobRow("keys.scoped", "/keys/scoped", httpwire.Access{Class: httpwire.Key, Scope: "read"}),
+			jobRow("keys.any", "/keys/any", httpwire.Access{Class: httpwire.Key}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -95,11 +95,11 @@ func TestAccessExtension(t *testing.T) {
 	s := httpwire.Session
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
-			jobRow("flags.recent", "/api/flags/recent", httpwire.Access{Class: s, RecentAuth: true}),
-			jobRow("flags.https", "/api/flags/https", httpwire.Access{Class: s, HTTPS: true}),
-			jobRow("flags.passive", "/api/flags/passive", httpwire.Access{Class: s, Passive: true}),
-			jobRow("flags.person", "/api/flags/person", httpwire.Access{Class: s, PersonOnly: true}),
-			jobRow("flags.scope", "/api/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}))
+			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, RecentAuth: true}),
+			jobRow("flags.https", "/flags/https", httpwire.Access{Class: s, HTTPS: true}),
+			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Passive: true}),
+			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, PersonOnly: true}),
+			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -128,10 +128,10 @@ func TestPersonOnlyExtension(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			httpwire.Endpoint{
-				Name: "secrets.retarget", Method: http.MethodPost, Path: "/api/secrets/retarget", Summary: "S", Description: "D.",
+				Name: "secrets.retarget", Method: http.MethodPost, Path: "/secrets/retarget", Summary: "S", Description: "D.",
 				Access: httpwire.Access{Class: httpwire.Session}, PersonActions: []string{httpwire.PersonSecretRetarget},
 			},
-			jobRow("flags.person", "/api/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true}))
+			jobRow("flags.person", "/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true}))
 	})
 	doc := tableDoc(t, d)
 	for name, actions := range map[string]string{

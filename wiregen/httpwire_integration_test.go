@@ -173,15 +173,6 @@ func lowerKeys(h map[string]string) map[string]string {
 	return out
 }
 
-// derivedUnionWants holds the cases whose answer's code TRANSPORT_FIXTURE's
-// row omits but the row's derived union lists: an envelope whose code the
-// row lists is an http failure, and every derived union holds not_found.
-// The fixture's case is to swap not_found for a code outside every derived
-// users.register union (stale_version); its entry goes with that swap.
-var derivedUnionWants = map[string]map[string]any{
-	"register refused with a code outside its union is decode": {"ok": false, "failure": "http", "status": float64(404), "code": "not_found"},
-}
-
 func TestTransportFixtureCases(t *testing.T) {
 	out := runHTTPWireTS(t, transportRegistry(t), map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": fixtureCasesMain})
 	var run fixtureRun
@@ -211,12 +202,8 @@ func TestTransportFixtureCases(t *testing.T) {
 	}
 	for _, c := range run.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			want := c.Want
-			if w, ok := derivedUnionWants[c.Name]; ok {
-				want = w
-			}
-			if !reflect.DeepEqual(c.Got, want) {
-				t.Errorf("the generated function answered %v, want %v", c.Got, want)
+			if !reflect.DeepEqual(c.Got, c.Want) {
+				t.Errorf("the generated function answered %v, want %v", c.Got, c.Want)
 			}
 			if c.Request == nil {
 				if len(c.Sent) != 0 {

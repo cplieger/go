@@ -158,7 +158,7 @@ func clientRegistry() *testRegistry {
 		},
 		{
 			Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: wiregen.KindRaw,
-			Params: params, ContentType: "image/jpeg", Errors: []wiregen.ErrorRef{internal},
+			Params: params, ContentTypes: []string{"image/jpeg"}, Errors: []wiregen.ErrorRef{internal},
 		},
 		{
 			Name: "users.register", Method: "POST", Path: "/api/users", Kind: wiregen.KindJSON,
@@ -172,7 +172,7 @@ func clientRegistry() *testRegistry {
 		},
 		{
 			Name: "thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: wiregen.KindRaw,
-			Params: params, ContentType: "image/jpeg", Successes: []wiregen.Success{{}, {Status: 204}},
+			Params: params, ContentTypes: []string{"image/jpeg"}, Successes: []wiregen.Success{{}, {Status: 204}},
 		},
 		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
 		{Name: "oidcCallback", Method: "GET", Path: "/api/oidc/callback", Kind: wiregen.KindRedirect},

@@ -20,9 +20,10 @@ import (
 
 type none = httpwire.None
 
-// stub binds a JSON row to a handler answering R's zero value.
+// stub binds a JSON row with no Headers to a handler answering R's zero
+// value.
 func stub[P, Q, B, R any](name string) httpwire.Binding {
-	return httpwire.Bind(name, func(context.Context, httpwire.Call[P, Q, B]) (R, error) {
+	return httpwire.Bind(name, func(context.Context, httpwire.Call[P, Q, B, none]) (R, error) {
 		var r R
 		return r, nil
 	})
@@ -32,7 +33,7 @@ func stub[P, Q, B, R any](name string) httpwire.Binding {
 type binderGuard struct{}
 
 func (binderGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
-func (binderGuard) Codes(a httpwire.Access) []string                          { return table.GuardCodes(a) }
+func (binderGuard) Codes(a httpwire.Access) []httpserver.ErrorCode            { return table.GuardCodes(a) }
 
 func (binderGuard) Shape(*http.Request) httpwire.Shape {
 	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
@@ -105,7 +106,7 @@ func hostBindings() []httpwire.Binding {
 
 // generatedDoc renders tbl's document as Generate writes it, from the
 // table Derive answers under guardCodes.
-func generatedDoc(t *testing.T, tbl *httpwire.Table, guardCodes func(httpwire.Access) []string) []byte {
+func generatedDoc(t *testing.T, tbl *httpwire.Table, guardCodes func(httpwire.Access) []httpserver.ErrorCode) []byte {
 	t.Helper()
 	d, err := httpwire.Derive(tbl, guardCodes)
 	if err != nil {

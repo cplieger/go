@@ -50,7 +50,7 @@ func TestDescriptorDecodeTakesStatus(t *testing.T) {
 		},
 		wiregen.Endpoint{Name: "dropNote", Method: "DELETE", Path: "/api/notes", Kind: wiregen.KindJSON},
 		wiregen.Endpoint{Name: "noteFeed", Method: "GET", Path: "/api/notes/feed", Kind: wiregen.KindEventStream},
-		wiregen.Endpoint{Name: "noteImage", Method: "GET", Path: "/api/notes/image", Kind: wiregen.KindRaw, ContentType: "image/png"},
+		wiregen.Endpoint{Name: "noteImage", Method: "GET", Path: "/api/notes/image", Kind: wiregen.KindRaw, ContentTypes: []string{"image/png"}},
 	)
 	main := `import { dropNoteEndpoint, noteFeedEndpoint, noteImageEndpoint, readNoteEndpoint } from "./client.gen.ts";
 const tries: [string, (v: unknown, status: number) => unknown, unknown, number][] = [

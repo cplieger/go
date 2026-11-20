@@ -169,7 +169,7 @@ func TestErrorCodesExport(t *testing.T) {
 			if !ok {
 				t.Fatalf("the catalog has no %s", code)
 			}
-			want[code] = errorCodeEntry{Status: spec.Status, Remediation: spec.Remediation}
+			want[string(code)] = errorCodeEntry{Status: spec.Status, Remediation: spec.Remediation}
 		}
 	}
 	if !maps.Equal(got.ErrorCodes, want) {
@@ -207,8 +207,8 @@ func docTable(t *testing.T, resp reflect.Type, remediation string, edit func(*ht
 		t.Fatal(err)
 	}
 	row := httpwire.Endpoint{
-		Name: "docs.read", Method: http.MethodGet, Path: "/api/docs", Summary: "Read the doc", Description: "Reads the doc.",
-		Response: resp, Access: httpwire.Access{Class: httpwire.Public}, Codes: []string{"doc_missing"},
+		Name: "docs.read", Method: http.MethodGet, Path: "/docs", Summary: "Read the doc", Description: "Reads the doc.",
+		Response: resp, Access: httpwire.Access{Class: httpwire.Public}, Codes: []httpserver.ErrorCode{"doc_missing"},
 	}
 	if edit != nil {
 		edit(&row)

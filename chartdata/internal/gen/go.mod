@@ -8,10 +8,12 @@ require (
 )
 
 require (
-	github.com/cplieger/go/filesafe v1.2.0-dev.1 // indirect
-	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.8 // indirect
-	github.com/cplieger/go/httpwire v1.0.0-dev.1 // indirect
+	github.com/cplieger/go/filesafe v1.2.0-dev.4 // indirect
+	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.13 // indirect
+	github.com/cplieger/go/httpwire v1.0.0-dev.8 // indirect
+	github.com/cplieger/go/masked v1.0.0-dev.1 // indirect
 	github.com/cplieger/go/measure/v2 v2.1.0-dev.2 // indirect
+	github.com/cplieger/go/sealed v1.0.0-dev.1 // indirect
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.16 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/textsafe v1.1.0 // indirect

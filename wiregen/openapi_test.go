@@ -78,7 +78,7 @@ func fullReg() *testRegistry {
 			Name: "retime", Method: "PUT", Path: "/api/items/{id}/timing", Kind: wiregen.KindJSON, Params: params,
 			Request: wiregen.TypeRef[openapi.Retime](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Stamped]()}},
 		},
-		{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: wiregen.KindRaw, Params: params, ContentType: "image/jpeg"},
+		{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: wiregen.KindRaw, Params: params, ContentTypes: []string{"image/jpeg"}},
 		{Name: "events", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
 		{Name: "signIn", Method: "GET", Path: "/api/sign-in", Kind: wiregen.KindRedirect, Successes: []wiregen.Success{{Status: 303}}},
 		{
@@ -94,7 +94,7 @@ func fullReg() *testRegistry {
 			Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Detail]()}, {Status: 202, Response: wiregen.TypeRef[openapi.Item](), Array: true}},
 		},
 		{
-			Name: "thumb", Method: "GET", Path: "/api/items/{id}/thumb", Kind: wiregen.KindRaw, Params: params, ContentType: "image/png",
+			Name: "thumb", Method: "GET", Path: "/api/items/{id}/thumb", Kind: wiregen.KindRaw, Params: params, ContentTypes: []string{"image/png"},
 			Successes: []wiregen.Success{{}, {Status: 204}},
 		},
 		{Name: "feed", Method: "GET", Path: "/api/feed", Kind: wiregen.KindEventStream, Successes: []wiregen.Success{{}, {Status: 204}}},

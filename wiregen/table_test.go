@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
@@ -81,8 +82,21 @@ func tableDoc(t *testing.T, d *httpwire.Table) map[string]any {
 
 func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
 
+// operationOf is the operation whose operationId is ep's name.
 func operationOf(doc map[string]any, ep *httpwire.Endpoint) map[string]any {
-	return obj(obj(obj(doc["paths"])[ep.Path])[strings.ToLower(ep.Method)])
+	_, op := operationAt(doc, ep)
+	return op
+}
+
+// operationAt is the path and operation whose operationId is ep's name,
+// under ep's method.
+func operationAt(doc map[string]any, ep *httpwire.Endpoint) (string, map[string]any) {
+	for path, item := range obj(doc["paths"]) {
+		if op := obj(obj(item)[strings.ToLower(ep.Method)]); op != nil && op["operationId"] == ep.Name {
+			return path, op
+		}
+	}
+	return "", nil
 }
 
 // deref follows a schema's $ref inside doc.
@@ -168,6 +182,15 @@ func errorCodesOf(op map[string]any) map[string]int {
 	return codes
 }
 
+// codeStrings is codes as the strings a client's union holds.
+func codeStrings(codes []httpserver.ErrorCode) []string {
+	out := make([]string, len(codes))
+	for i, c := range codes {
+		out[i] = string(c)
+	}
+	return out
+}
+
 // camel is a row name's TS name: the camel join of its dot-separated parts.
 func camel(name string) string {
 	parts := strings.Split(name, ".")
@@ -182,9 +205,14 @@ func TestTableRowsOneToOne(t *testing.T) {
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {
 		t.Run(ep.Name, func(t *testing.T) {
-			op := operationOf(doc, &ep)
+			path, op := operationAt(doc, &ep)
 			if op == nil {
-				t.Fatalf("no operation at %s %s", ep.Method, ep.Path)
+				t.Fatalf("no %s operation %s", ep.Method, ep.Name)
+			}
+			// A row's Path is relative to the table's Prefix, which New
+			// prepends.
+			if path != d.Prefix+ep.Path {
+				t.Errorf("the operation's path = %s, want %s", path, d.Prefix+ep.Path)
 			}
 			if op["operationId"] != ep.Name || op["summary"] != ep.Summary || op["description"] != ep.Description {
 				t.Errorf("operationId, summary, description = %v, %v, %v; want %s, %s, %s", op["operationId"], op["summary"], op["description"], ep.Name, ep.Summary, ep.Description)
@@ -241,8 +269,8 @@ func checkSuccessBody(t *testing.T, doc map[string]any, ep *httpwire.Endpoint, s
 	content := obj(resp["content"])
 	switch {
 	case ep.Kind == httpwire.Raw && status == primaryStatus(ep):
-		if _, ok := content[ep.ContentType]; !ok || len(content) != 1 {
-			t.Errorf("%d content = %v, want %s only", status, content, ep.ContentType)
+		if got := slices.Sorted(maps.Keys(content)); !slices.Equal(got, slices.Sorted(slices.Values(ep.ContentTypes))) {
+			t.Errorf("%d content = %v, want one entry per ContentTypes value %v", status, got, ep.ContentTypes)
 		}
 	case ep.Kind == httpwire.Stream && status == primaryStatus(ep):
 		if _, ok := content["text/event-stream"]; !ok {
@@ -282,7 +310,7 @@ func TestTableUnionIsDerives(t *testing.T) {
 			want := map[string]int{}
 			for _, code := range ep.Errors {
 				s, _ := cat.Lookup(code)
-				want[code] = s.Status
+				want[string(code)] = s.Status
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("error codes by status = %v, want %v", got, want)
@@ -298,7 +326,7 @@ func TestTableUnionIsDerives(t *testing.T) {
 			if err := json.Unmarshal([]byte("["+m[1]+"]"), &codes); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(codes, ep.Errors) {
+			if !slices.Equal(codes, codeStrings(ep.Errors)) {
 				t.Errorf("%sCodes = %v, want Derive's %v", camel(ep.Name), codes, ep.Errors)
 			}
 		})
@@ -311,7 +339,7 @@ func TestTableErrorCodesEntries(t *testing.T) {
 	for _, ep := range tableRows(d) {
 		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
 			for code, entry := range obj(obj(resp)["x-error-codes"]) {
-				s, ok := d.Catalog.Lookup(code)
+				s, ok := d.Catalog.Lookup(httpserver.ErrorCode(code))
 				want := map[string]any{"status": float64(s.Status), "no_effect": s.NoEffect, "remediation": s.Remediation}
 				if !ok || !reflect.DeepEqual(entry, want) {
 					t.Errorf("%s %s x-error-codes[%s] = %v, want %v", ep.Name, key, code, entry, want)
@@ -364,7 +392,7 @@ func TestTableStreamEvents(t *testing.T) {
 	t.Run("each stream its own events", func(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
-				Name: "jobs.stream", Method: http.MethodGet, Path: "/api/jobs/events", Summary: "Job events", Description: "Streams job events.",
+				Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
 				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
 				Events: []httpwire.Event{{Name: "job_progress", Data: reflect.TypeFor[table.Job]()}},
 			})
@@ -540,7 +568,7 @@ func TestTableRefusals(t *testing.T) {
 		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
 			tbl := *r.Table
 			tbl.Catalog = httpwire.NewCatalog()
-			for _, code := range []string{"job_busy", "auth_required", "auth_forbidden"} {
+			for _, code := range []httpserver.ErrorCode{"job_busy", "auth_required", "auth_forbidden"} {
 				s, _ := table.Catalog().Lookup(code)
 				if err := tbl.Catalog.Add(code, s); err != nil {
 					t.Fatal(err)
@@ -551,7 +579,7 @@ func TestTableRefusals(t *testing.T) {
 		{name: "an event of two data types", want: `event "note_changed" is events.stream's NoteChanged and jobs.stream's Job`, edit: func(r *wiregen.Registry) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
-					Name: "jobs.stream", Method: http.MethodGet, Path: "/api/jobs/events", Summary: "Job events", Description: "Streams job events.",
+					Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
 					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
 					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
 				})

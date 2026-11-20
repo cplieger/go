@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"mime"
 	"net/http"
 	"reflect"
 	"slices"
@@ -24,7 +25,7 @@ const (
 	// KindJSON answers each success's Response as JSON, or no body when it
 	// is zero; the client gets a descriptor and a function.
 	KindJSON Kind = iota + 1
-	// KindRaw answers a body of ContentType that the transport reads as a
+	// KindRaw answers a body of one of ContentTypes, which the transport reads as a
 	// Blob; the client gets a descriptor and a function.
 	KindRaw
 	// KindEventStream answers text/event-stream carrying Registry.Events; the
@@ -99,14 +100,16 @@ type Endpoint struct {
 	// camel join of its dot-separated parts ("notes.read" is notesRead),
 	// which names the function, the <name>Endpoint descriptor and, with its
 	// first letter upper-cased, the Error union and the Args interface.
-	Name        string
-	Method      string
-	Path        string
-	ContentType string // the 2xx body's media type; KindRaw only, and required there
-	Summary     string
-	Description string
-	Headers     []Header
-	Errors      []ErrorRef
+	Name   string
+	Method string
+	Path   string
+	// ContentTypes are a KindRaw endpoint's 2xx media types, one or more,
+	// required there and only there.
+	ContentTypes []string
+	Summary      string
+	Description  string
+	Headers      []Header
+	Errors       []ErrorRef
 	// Security are the operation's alternatives, in order: a request must
 	// satisfy one of them. nil: public.
 	Security []SecurityRequirement
@@ -371,8 +374,11 @@ func validateKind(e *Endpoint) error {
 	default:
 		return fmt.Errorf("wiregen: endpoint %s has unknown kind %s", e.Name, e.Kind)
 	}
-	if (e.Kind == KindRaw) != (e.ContentType != "") {
-		return fmt.Errorf("wiregen: endpoint %s must set ContentType exactly when it is kind raw", e.Name)
+	if (e.Kind == KindRaw) != (len(e.ContentTypes) > 0) {
+		return fmt.Errorf("wiregen: endpoint %s must set ContentTypes exactly when it is kind raw", e.Name)
+	}
+	if err := validateContentTypes(e); err != nil {
+		return err
 	}
 	if e.Kind == KindEventStream || e.Kind == KindRedirect {
 		if e.Method != http.MethodGet {
@@ -381,6 +387,25 @@ func validateKind(e *Endpoint) error {
 	}
 	if e.Kind == KindRedirect && len(e.Headers) > 0 {
 		return fmt.Errorf("wiregen: endpoint %s is kind redirect, which a navigation follows with no headers of its own", e.Name)
+	}
+	return nil
+}
+
+// validateContentTypes refuses a content type that is no media type, and
+// one media type listed twice, compared as mime.ParseMediaType lowers it.
+func validateContentTypes(e *Endpoint) error {
+	seen := map[string]bool{}
+	for _, ct := range e.ContentTypes {
+		// ParseMediaType also takes a Content-Disposition's bare token, so the
+		// type/subtype shape (RFC 9110 section 8.3.1) is checked apart.
+		m, _, err := mime.ParseMediaType(ct)
+		if typ, sub, ok := strings.Cut(m, "/"); err != nil || !ok || typ == "" || sub == "" {
+			return fmt.Errorf("wiregen: endpoint %s content type %q is not a media type", e.Name, ct)
+		}
+		if seen[m] {
+			return fmt.Errorf("wiregen: endpoint %s lists content type %s twice", e.Name, ct)
+		}
+		seen[m] = true
 	}
 	return nil
 }
@@ -459,7 +484,7 @@ func validateSuccessBody(e *Endpoint, s *Success, primary bool) error {
 	case e.Kind == KindJSON && !hasBody && s.Status != http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 has no body; set Response or use 204", e.Name, s.Status)
 	case e.Kind == KindRaw && primary && s.Status == http.StatusNoContent:
-		return fmt.Errorf("wiregen: endpoint %s is kind raw and answers 204 first, but its first success answers a %s body; use another 2xx", e.Name, e.ContentType)
+		return fmt.Errorf("wiregen: endpoint %s is kind raw and answers 204 first, but its first success answers a %s body; use another 2xx", e.Name, strings.Join(e.ContentTypes, " or "))
 	case e.Kind != KindJSON && !primary && s.Status != http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s is kind %s, whose only success after the first is a 204 with no body, and has success status %d; use 204", e.Name, e.Kind, s.Status)
 	}
@@ -1073,7 +1098,11 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	w.WriteString("  codes: " + codes + ",\n")
 	w.WriteString("  statuses: " + statusList(e.successes()) + ",\n")
 	if e.Kind == KindRaw {
-		w.WriteString("  contentType: \"" + tsStringLiteral(e.ContentType) + "\",\n")
+		quoted := make([]string, len(e.ContentTypes))
+		for i, ct := range e.ContentTypes {
+			quoted[i] = "\"" + tsStringLiteral(ct) + "\""
+		}
+		w.WriteString("  contentTypes: [" + strings.Join(quoted, ", ") + "],\n")
 	}
 	spec := "EndpointSpec"
 	if args.formatted() {

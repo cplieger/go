@@ -84,8 +84,8 @@ func TestEndpoints_Validation(t *testing.T) {
 		{"placeholder without params", []wiregen.Endpoint{get("x", "/api/{id}")}, "Params exactly when its path has placeholders"},
 		{"params without placeholder", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Params = params })}, "Params exactly when its path has placeholders"},
 		{"get with body", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Request = item })}, "GET and cannot take a Request body"},
-		{"raw without content type", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Kind = wiregen.KindRaw })}, "ContentType exactly when it is kind raw"},
-		{"json with content type", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.ContentType = "text/plain" })}, "ContentType exactly when it is kind raw"},
+		{"raw without content type", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Kind = wiregen.KindRaw })}, "ContentTypes exactly when it is kind raw"},
+		{"json with content type", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.ContentTypes = []string{"text/plain"} })}, "ContentTypes exactly when it is kind raw"},
 		{"event stream not a get", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) { e.Kind, e.Method = wiregen.KindEventStream, "POST" })}, "must be a GET"},
 		{"redirect with header", []wiregen.Endpoint{with(get("x", "/api/x"), func(e *wiregen.Endpoint) {
 			e.Kind, e.Headers = wiregen.KindRedirect, []wiregen.Header{{Name: "X-A", Arg: "a", MaxBytes: 1}}
@@ -312,7 +312,7 @@ func TestKindsEmit(t *testing.T) {
 		wiregen.Endpoint{Name: "getItem", Method: "GET", Path: "/api/item", Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: item}}},
 		wiregen.Endpoint{Name: "listItems", Method: "GET", Path: "/api/items", Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: item, Array: true}}},
 		wiregen.Endpoint{Name: "deleteItem", Method: "DELETE", Path: "/api/item", Kind: wiregen.KindJSON},
-		wiregen.Endpoint{Name: "render", Method: "POST", Path: "/api/render", Kind: wiregen.KindRaw, ContentType: "text/vtt"},
+		wiregen.Endpoint{Name: "render", Method: "POST", Path: "/api/render", Kind: wiregen.KindRaw, ContentTypes: []string{"text/vtt"}},
 		wiregen.Endpoint{Name: "stream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
 		wiregen.Endpoint{Name: "callback", Method: "GET", Path: "/api/cb", Kind: wiregen.KindRedirect},
 	)
@@ -330,7 +330,7 @@ func TestKindsEmit(t *testing.T) {
 			"    if (status !== 204) {\n      throw new globalThis.TypeError(`$: expected status 204, got ${status}`);\n    }\n" +
 			"    return undefined;\n  },\n",
 		"globalThis.Promise<ClientResult<undefined, DeleteItemError>>",
-		"  statuses: [200],\n  contentType: \"text/vtt\",\n",
+		"  statuses: [200],\n  contentTypes: [\"text/vtt\"],\n",
 		"      raw: true,\n",
 		"    return decodeBlob(v);\n",
 		"function decodeBlob(v: unknown): globalThis.Blob {",
@@ -382,7 +382,7 @@ func TestSuccessesEmit(t *testing.T) {
 			Successes: []wiregen.Success{{}, {Status: 200, Response: item}},
 		},
 		wiregen.Endpoint{
-			Name: "thumb", Method: "GET", Path: "/api/thumb", Kind: wiregen.KindRaw, ContentType: "image/png",
+			Name: "thumb", Method: "GET", Path: "/api/thumb", Kind: wiregen.KindRaw, ContentTypes: []string{"image/png"},
 			Successes: []wiregen.Success{{}, {Status: 204}},
 		},
 		wiregen.Endpoint{

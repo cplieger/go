@@ -104,7 +104,7 @@ var session = httpwire.Access{Class: httpwire.Session}
 // Catalog is httpwire's catalog with the fixture's codes and its guard's.
 func Catalog() *httpwire.Catalog {
 	c := httpwire.NewCatalog()
-	for code, s := range map[string]httpserver.CodeSpec{
+	for code, s := range map[httpserver.ErrorCode]httpserver.CodeSpec{
 		"note_missing":   {Status: http.StatusNotFound, Remediation: NoteMissingRemediation},
 		"job_busy":       {Status: http.StatusConflict, Remediation: JobBusyRemediation, NoEffect: true},
 		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry."},
@@ -118,12 +118,12 @@ func Catalog() *httpwire.Catalog {
 }
 
 // GuardCodes is the fixture guard's codes for an Access.
-func GuardCodes(a httpwire.Access) []string {
+func GuardCodes(a httpwire.Access) []httpserver.ErrorCode {
 	switch a.Class {
 	case httpwire.Session:
-		return []string{"auth_required"}
+		return []httpserver.ErrorCode{"auth_required"}
 	case httpwire.Key, httpwire.Scoped:
-		return []string{"auth_required", "auth_forbidden"}
+		return []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
 	}
 	return nil
 }
@@ -139,50 +139,50 @@ func Table() *httpwire.Table {
 		Kinds:        []httpwire.FeedKind{{Name: "notes", Source: "store"}},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.list", Method: http.MethodGet, Path: "/api/notes", Summary: "List notes", Description: "Lists the notes, a page at a time.",
+				Name: "notes.list", Method: http.MethodGet, Path: "/notes", Summary: "List notes", Description: "Lists the notes, a page at a time.",
 				Query: reflect.TypeFor[NotesQuery](), Response: reflect.TypeFor[httpwire.List[Note]](), List: true, Access: session, Changes: []string{"notes"},
 			},
 			{
-				Name: "notes.read", Method: http.MethodGet, Path: "/api/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []string{"note_missing"},
+				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
+				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []httpserver.ErrorCode{"note_missing"},
 			},
 			{
-				Name: "notes.save", Method: http.MethodPut, Path: "/api/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
+				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[NoteParams](), Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](),
-				Access: session, Codes: []string{"note_missing"}, IfMatch: true,
-				Reasons: map[string]httpwire.ReasonSet{
+				Access: session, Codes: []httpserver.ErrorCode{"note_missing"}, IfMatch: true,
+				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{
 					"note_missing": {Listed: []string{"deleted", "archived"}},
 					"bad_body":     {Listed: []string{"text"}, Open: true},
 				},
 			},
 			{
-				Name: "notes.remove", Method: http.MethodDelete, Path: "/api/notes/{id}", Summary: "Remove a note", Description: "Removes a note.",
+				Name: "notes.remove", Method: http.MethodDelete, Path: "/notes/{id}", Summary: "Remove a note", Description: "Removes a note.",
 				Params: reflect.TypeFor[NoteParams](), Access: session,
 			},
 			{
-				Name: "notes.recent", Method: http.MethodGet, Path: "/api/notes/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
+				Name: "notes.recent", Method: http.MethodGet, Path: "/notes/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
 				Response: reflect.TypeFor[[]Note](), Access: session, Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Personal: true,
 			},
 			{
-				Name: "jobs.start", Method: http.MethodPost, Path: "/api/jobs", Summary: "Start a job", Description: "Starts a job.",
+				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate"}, Codes: []string{"job_busy"}, Keyed: true,
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
 			},
 			{
-				Name: "users.register", Method: http.MethodPost, Path: "/api/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",
+				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",
 				Request: reflect.TypeFor[Registration](), Response: reflect.TypeFor[User](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}}, Access: httpwire.Access{Class: httpwire.Public},
 			},
 			{
-				Name: "archive.export", Method: http.MethodGet, Path: "/api/archive", Summary: "Export", Description: "Exports an archive.",
-				Kind: httpwire.Raw, ContentType: "application/zip", Access: session,
+				Name: "archive.export", Method: http.MethodGet, Path: "/archive", Summary: "Export", Description: "Exports an archive.",
+				Kind: httpwire.Raw, ContentTypes: []string{"application/zip", "application/gzip"}, Access: session,
 			},
 			{
-				Name: "auth.sso", Method: http.MethodGet, Path: "/api/auth/sso", Summary: "Sign in elsewhere", Description: "Redirects to the identity provider.",
+				Name: "auth.sso", Method: http.MethodGet, Path: "/auth/sso", Summary: "Sign in elsewhere", Description: "Redirects to the identity provider.",
 				Kind: httpwire.Redirect, Status: http.StatusSeeOther, Access: httpwire.Access{Class: httpwire.Public},
 			},
 			{
-				Name: "events.stream", Method: http.MethodGet, Path: "/api/events", Summary: "Events", Description: "Streams the note events.",
+				Name: "events.stream", Method: http.MethodGet, Path: "/events", Summary: "Events", Description: "Streams the note events.",
 				Kind: httpwire.Stream, Access: session,
 				Events: []httpwire.Event{
 					{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: session},
@@ -191,7 +191,7 @@ func Table() *httpwire.Table {
 				},
 			},
 			{
-				Name: "keys.rotate", Method: http.MethodPost, Path: "/api/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
+				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
 				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
 				Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true},
 			},
@@ -199,8 +199,8 @@ func Table() *httpwire.Table {
 		Mounts: []httpwire.Mount{{
 			Handler: http.NotFoundHandler(),
 			Rows: []httpwire.Endpoint{{
-				Name: "files.get", Method: http.MethodGet, Path: "/api/files/{name}", Summary: "Read a file", Description: "Reads a stored file.",
-				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentType: "application/octet-stream", Access: session,
+				Name: "files.get", Method: http.MethodGet, Path: "/files/{name}", Summary: "Read a file", Description: "Reads a stored file.",
+				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"application/octet-stream"}, Access: session,
 			}},
 		}},
 	}
