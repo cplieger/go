@@ -16,6 +16,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
+    name: "catalog-detail",
+    body: '{"code":"arr_queued","message":"A search is queued.","remediation":"Wait for the queued search to finish, then retry.","detail":{"queue":"sonarr","position":3},"request_id":"req-1"}\n',
+    valid: true,
+  },
+  {
     name: "catalog-internal-error",
     body: '{"code":"internal_error","message":"internal error","remediation":"Retry the request; if it fails again, report its request id.","request_id":"req-1"}\n',
     valid: true,
@@ -78,6 +83,26 @@ export const ENVELOPE_FIXTURES: readonly {
   {
     name: "refused-code-null",
     body: '{"code":null,"message":"No such row.","remediation":"Check the id.","request_id":"req-1"}',
+    valid: false,
+  },
+  {
+    name: "refused-detail-array",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":[{"queue":"sonarr"}]}',
+    valid: false,
+  },
+  {
+    name: "refused-detail-null",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":null}',
+    valid: false,
+  },
+  {
+    name: "refused-detail-number",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":3}',
+    valid: false,
+  },
+  {
+    name: "refused-detail-string",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":"sonarr"}',
     valid: false,
   },
   {
@@ -283,6 +308,16 @@ export const ENVELOPE_FIXTURES: readonly {
   {
     name: "server-default-outside-specs",
     body: '{"code":"app_code","message":"Refused.","remediation":"","request_id":"req-1"}\n',
+    valid: true,
+  },
+  {
+    name: "valid-detail-empty-object",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":{}}',
+    valid: true,
+  },
+  {
+    name: "valid-detail-object",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":{"queue":"sonarr","position":3}}',
     valid: true,
   },
   {

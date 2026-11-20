@@ -33,6 +33,9 @@ type Error struct {
 	Upstream *Upstream
 	Code     httpserver.ErrorCode
 	Message  string
+	// Detail is nil or Code's typed detail, a value of exactly the type
+	// SetDetail declared for Code.
+	Detail any
 	// Reason is optional machine detail: the code grammar, at most 64 bytes.
 	Reason string
 	// remediation replaces the catalog's line where the binder completes

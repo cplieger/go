@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,15 +77,16 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 // Catalog is the one code table of an app's listeners: every code any layer
 // answers, with its status and remediation. It is safe for concurrent use.
 type Catalog struct {
-	specs map[httpserver.ErrorCode]httpserver.CodeSpec // each code as it was added
-	words map[httpserver.ErrorCode]string              // the app's remediation, replacing the added one
-	mu    sync.RWMutex
+	specs   map[httpserver.ErrorCode]httpserver.CodeSpec // each code as it was added
+	words   map[httpserver.ErrorCode]string              // the app's remediation, replacing the added one
+	details map[httpserver.ErrorCode]reflect.Type
+	mu      sync.RWMutex
 }
 
 // NewCatalog returns a catalog holding httpwire's own codes and every code of
 // httpserver.CodeSpecs.
 func NewCatalog() *Catalog {
-	c := &Catalog{specs: maps.Clone(libraryCodes), words: map[httpserver.ErrorCode]string{}}
+	c := &Catalog{specs: maps.Clone(libraryCodes), words: map[httpserver.ErrorCode]string{}, details: map[httpserver.ErrorCode]reflect.Type{}}
 	maps.Copy(c.specs, httpserver.CodeSpecs())
 	return c
 }
@@ -150,6 +153,39 @@ func (c *Catalog) SetRemediation(code httpserver.ErrorCode, remediation string) 
 	return nil
 }
 
+// SetDetail declares the struct type F as code's detail: an Error answering
+// code may carry an F as its Detail, and an open check's error answer with
+// code a detail that decodes as one. It refuses an F that is not a struct, a
+// code not in the catalog, internal_error, and a code that already has a
+// detail type.
+func SetDetail[F any](c *Catalog, code httpserver.ErrorCode) error {
+	t := reflect.TypeFor[F]()
+	if t.Kind() != reflect.Struct {
+		return fmt.Errorf("httpwire: code %q: detail type %s is not a struct", code, t)
+	}
+	if code == codeInternal {
+		return fmt.Errorf("httpwire: code %q carries no detail", code)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.specs[code]; !ok {
+		return fmt.Errorf("httpwire: code %q is not in the catalog", code)
+	}
+	if have, ok := c.details[code]; ok {
+		return fmt.Errorf("httpwire: code %q already has the detail type %s", code, have)
+	}
+	c.details[code] = t
+	return nil
+}
+
+// Detail returns the detail type SetDetail declared for code.
+func (c *Catalog) Detail(code httpserver.ErrorCode) (reflect.Type, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	t, ok := c.details[code]
+	return t, ok
+}
+
 // Lookup returns code's status and remediation.
 func (c *Catalog) Lookup(code httpserver.ErrorCode) (httpserver.CodeSpec, bool) {
 	c.mu.RLock()
@@ -196,9 +232,9 @@ func checkLine(s string) error {
 // only Content-Type, X-Request-Id and, when e carries one, Retry-After. The
 // body always decodes with DecodeEnvelope: text is capped to the envelope's
 // bounds, and internal_error carries the message "internal error" and
-// nothing else. A code missing from the catalog, a reason outside the
-// grammar and an upstream service outside it are wiring bugs: each is logged
-// at ERROR and answered as internal_error, or left out. r may be nil.
+// nothing else. A code missing from the catalog or a detail not of its
+// code's SetDetail type answers internal_error, and a reason or upstream
+// service outside the grammar is left out, each logged at ERROR; r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)
@@ -224,6 +260,12 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 		spec, _ = c.Lookup(codeInternal)
 		e = &Error{Code: codeInternal}
 	}
+	detail, problem := c.encodeDetail(e)
+	if problem != "" {
+		logError(r, "httpwire: an error's detail breaks its code's detail type, answered internal_error", "code", e.Code, "problem", problem)
+		spec, _ = c.Lookup(codeInternal)
+		e = &Error{Code: codeInternal}
+	}
 	env = Envelope{Code: e.Code, Remediation: cmp.Or(e.remediation, spec.Remediation)}
 	if e.Code == codeInternal {
 		env.Message = internalMessage
@@ -236,7 +278,32 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 		env.RetryAfterMS = ceilDiv(e.RetryAfter, time.Millisecond)
 	}
 	env.Upstream = upstreamOf(r, e)
+	env.Detail = detail
 	return env, spec.Status
+}
+
+// encodeDetail answers e's detail as a JSON object, or why it breaks the
+// type SetDetail declared for e's code.
+func (c *Catalog) encodeDetail(e *Error) (detail json.RawMessage, problem string) {
+	if e.Detail == nil {
+		return nil, ""
+	}
+	want, ok := c.Detail(e.Code)
+	got := reflect.TypeOf(e.Detail)
+	switch {
+	case !ok:
+		return nil, fmt.Sprintf("a %s detail on a code that declares no detail type", got)
+	case got != want:
+		return nil, fmt.Sprintf("the detail is a %s, not the code's %s", got, want)
+	}
+	b, err := json.Marshal(e.Detail)
+	switch {
+	case err != nil:
+		return nil, "the detail does not encode: " + err.Error()
+	case b[0] != '{':
+		return nil, "the detail does not encode as a JSON object"
+	}
+	return b, ""
 }
 
 func reasonOf(r *http.Request, e *Error) string {

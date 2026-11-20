@@ -38,7 +38,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 			return
 		}
 	}
-	body, problem := boundChecked(body, func(source, service string) {
+	body, problem := boundChecked(body, a.table.Catalog, func(source, service string) {
 		a.log().ErrorContext(r.Context(), "httpwire: an open check's upstream service is outside the code grammar, left out", "row", ep.Name, "source", source, "service", textsafe.SanitizeSingleLineBounded(service, maxReason))
 	})
 	if problem != "" {

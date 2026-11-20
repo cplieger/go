@@ -52,6 +52,12 @@ func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *h
 	if err := c.SetRemediation("not_found", "Check the row id in the list."); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.Add("arr_queued", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpwire.SetDetail[queueDetail](c, "arr_queued"); err != nil {
+		t.Fatal(err)
+	}
 	return func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, e) }
 }
 
@@ -110,6 +116,14 @@ func writerCases(t *testing.T) []writerCase {
 			name: "catalog-upstream-message-control", status: 502,
 			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr refused the search.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad\x1b[31m key\nretry\u202e"}}),
 			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr refused the search.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad [31m key retry "}},
+		},
+		{
+			name: "catalog-detail", status: 409,
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_queued", Message: "A search is queued.", Detail: queueDetail{Queue: "sonarr", Position: 3}}),
+			want: httpwire.Envelope{
+				Code: "arr_queued", Message: "A search is queued.", Remediation: "Wait for the queued search to finish, then retry.", RequestID: "req-1",
+				Detail: json.RawMessage(`{"queue":"sonarr","position":3}`),
+			},
 		},
 		{
 			name: "catalog-internal-error", status: 500,
@@ -203,6 +217,8 @@ func handCases() map[string]envelopeFixture {
 		"valid-upstream-status-599":     upstreamOf(`"service":"github"`, `"status":599`, `"message":"x"`),
 		"valid-upstream-status-decimal": upstreamOf(`"service":"github"`, `"status":4.01e2`, `"message":"x"`),
 		"valid-upstream-message-at-cap": upstreamOf(`"service":"github"`, "", `"message":`+quoted(at512)),
+		"valid-detail-object":           envelopeBody(member{"detail", `{"queue":"sonarr","position":3}`}),
+		"valid-detail-empty-object":     envelopeBody(member{"detail", `{}`}),
 	}
 	refused := map[string]string{
 		"refused-not-json":                    `{"code":`,
@@ -247,6 +263,10 @@ func handCases() map[string]envelopeFixture {
 		"refused-upstream-status-null":        upstreamOf(`"service":"sonarr"`, `"status":null`, `"message":"x"`),
 		"refused-upstream-status-string":      upstreamOf(`"service":"sonarr"`, `"status":"401"`, `"message":"x"`),
 		"refused-upstream-message-over-cap":   upstreamOf(`"service":"sonarr"`, "", `"message":`+quoted(at512+"a")),
+		"refused-detail-null":                 envelopeBody(member{"detail", `null`}),
+		"refused-detail-array":                envelopeBody(member{"detail", `[{"queue":"sonarr"}]`}),
+		"refused-detail-string":               envelopeBody(member{"detail", `"sonarr"`}),
+		"refused-detail-number":               envelopeBody(member{"detail", `3`}),
 	}
 	out := make(map[string]envelopeFixture, len(valid)+len(refused))
 	for name, body := range valid {

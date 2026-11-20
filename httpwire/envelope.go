@@ -33,7 +33,9 @@ type Envelope struct {
 	// RetryAfterMS is the wait before a retry, in milliseconds; 0 is none.
 	RetryAfterMS int64     `json:"retry_after_ms,omitempty"`
 	Upstream     *Upstream `json:"upstream,omitempty"`
-	RequestID    string    `json:"request_id"`
+	// Detail is the code's typed detail, a JSON object, kept undecoded.
+	Detail    json.RawMessage `json:"detail,omitempty"`
+	RequestID string          `json:"request_id"`
 }
 
 // DecodeEnvelope decodes an error body by the rules the TypeScript
@@ -41,8 +43,9 @@ type Envelope struct {
 // present and strings; code, reason and upstream.service in the code grammar;
 // reason at most 64 bytes, fields at most 100 entries, upstream.message at
 // most 512 bytes and every other string at most 4 KiB; retry_after_ms an
-// integer from 0 to 2^53 - 1 and upstream.status one from 100 to 599. A
-// member present as null breaks its rule, and an unknown member is ignored.
+// integer from 0 to 2^53 - 1, upstream.status one from 100 to 599, and
+// detail a JSON object, kept undecoded for the code's own decoder. A member
+// present as null breaks its rule, and an unknown member is ignored.
 func DecodeEnvelope(body []byte) (Envelope, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(body, &top); err != nil {
@@ -82,6 +85,11 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 	if raw, ok := top["upstream"]; ok {
 		env.Upstream, err = decodeUpstream(raw)
 		note("upstream", err)
+	}
+	if raw, ok := top["detail"]; ok {
+		_, err = decodeObject(raw)
+		env.Detail = raw
+		note("detail", err)
 	}
 	if len(errs) > 0 {
 		return Envelope{}, errors.Join(errs...)

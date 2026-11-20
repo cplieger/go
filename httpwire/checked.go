@@ -1,6 +1,9 @@
 package httpwire
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -37,12 +40,12 @@ type Checked[T any] struct {
 }
 
 // SourceCheck is one source's answer. Which fields are set follows Answer:
-//   - same: none of Row, Stored, NotStored, Code and Upstream;
+//   - same: none of Row, Stored and NotStored;
 //   - updated: Row (as stored when Stored, else as the source answered it),
 //     and exactly one of Stored and NotStored;
 //   - gone: exactly one of Stored and NotStored, and no Row;
-//   - error: Code, and Upstream when the source answered; no Row, Stored
-//     or NotStored;
+//   - error: Code, Upstream when the source answered and any Detail, the
+//     only answer to set those three; no Row, Stored or NotStored;
 //   - Position exactly when Stored.
 type SourceCheck[T any] struct {
 	Row      *T        `json:"row,omitempty"`
@@ -57,26 +60,29 @@ type SourceCheck[T any] struct {
 	// write, set exactly when Stored, so a tab marks seen no further than
 	// the write it read.
 	Position string `json:"position,omitempty"`
-	Stored   bool   `json:"stored"`
+	// Detail is the error's typed detail, held to the type SetDetail
+	// declared for Code.
+	Detail json.RawMessage `json:"detail,omitempty"`
+	Stored bool            `json:"stored"`
 }
 
 // checkAnswer is implemented by every Checked[T], and by a type embedding
 // one, which checkedIndex tells apart.
 type checkAnswer interface {
 	checkedType() reflect.Type
-	bound(dropped func(source, service string)) (out any, problem string)
+	bound(c *Catalog, dropped func(source, service string)) (out any, problem string)
 }
 
 func (Checked[T]) checkedType() reflect.Type { return reflect.TypeFor[Checked[T]]() }
 
 // bound answers c as it is written, its nil Sources as [] and each upstream
 // held to the envelope's rules (dropped is told of one left out), or the
-// first rule c breaks.
-func (c Checked[T]) bound(dropped func(source, service string)) (out any, problem string) {
+// first rule c breaks; cat holds each detail type.
+func (c Checked[T]) bound(cat *Catalog, dropped func(source, service string)) (out any, problem string) {
 	b := Checked[T]{Sources: make([]SourceCheck[T], len(c.Sources))}
 	seen := make(map[string]bool, len(c.Sources))
 	for i, s := range c.Sources {
-		if problem = s.problem(); problem != "" {
+		if problem = cmp.Or(s.problem(), s.detailProblem(cat)); problem != "" {
 			return nil, fmt.Sprintf("source %d (%q): %s", i, s.Source, problem)
 		}
 		if seen[s.Source] {
@@ -123,8 +129,8 @@ func (s *SourceCheck[T]) answerProblem() string {
 		return s.errorProblem()
 	case !slices.Contains([]CheckAnswer{CheckSame, CheckUpdated, CheckGone}, s.Answer):
 		return fmt.Sprintf("answer %q is not same, updated, gone or error", s.Answer)
-	case s.Code != "" || s.Upstream != nil:
-		return fmt.Sprintf("a %s answer carries a code or an upstream, which only error does", s.Answer)
+	case s.Code != "" || s.Upstream != nil || len(s.Detail) > 0:
+		return fmt.Sprintf("a %s answer carries a code, an upstream or a detail, which only error does", s.Answer)
 	case s.Answer == CheckSame:
 		return s.sameProblem()
 	}
@@ -165,6 +171,35 @@ func (s *SourceCheck[T]) errorProblem() string {
 	return ""
 }
 
+// detailProblem holds an error answer's detail to the type SetDetail
+// declared for its code: one JSON object that decodes as that type and
+// encodes back to the same value, so no member is unknown, missing or
+// differently spelt.
+func (s *SourceCheck[T]) detailProblem(c *Catalog) string {
+	if len(s.Detail) == 0 {
+		return ""
+	}
+	t, ok := c.Detail(s.Code)
+	if !ok {
+		return fmt.Sprintf("an error answer carries a detail, and code %q declares no detail type", s.Code)
+	}
+	in, ok := decodeJSON(s.Detail)
+	if _, obj := in.(map[string]any); !ok || !obj {
+		return "an error answer's detail is not one JSON object"
+	}
+	v := reflect.New(t)
+	dec := json.NewDecoder(bytes.NewReader(s.Detail))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v.Interface()); err != nil {
+		return fmt.Sprintf("an error answer's detail does not decode as %s: %v", t, err)
+	}
+	b, err := json.Marshal(v.Elem().Interface())
+	if out, _ := decodeJSON(b); err != nil || !jsonEqual(in, out) {
+		return fmt.Sprintf("an error answer's detail is not a %s member for member", t)
+	}
+	return ""
+}
+
 // checkedIndex answers the index of the Checked[T] that t is or embeds,
 // empty when t is one.
 func checkedIndex(t reflect.Type) ([]int, bool) {
@@ -176,7 +211,7 @@ func checkedIndex(t reflect.Type) ([]int, bool) {
 
 // boundChecked answers body with the Checked[T] it is or embeds bound, or
 // the rule that Checked breaks; a body holding none is answered as it is.
-func boundChecked(body any, dropped func(source, service string)) (out any, problem string) {
+func boundChecked(body any, c *Catalog, dropped func(source, service string)) (out any, problem string) {
 	v := reflect.ValueOf(body)
 	if !v.IsValid() {
 		return body, ""
@@ -188,8 +223,8 @@ func boundChecked(body any, dropped func(source, service string)) (out any, prob
 	o := reflect.New(v.Type()).Elem()
 	o.Set(v)
 	f := o.FieldByIndex(idx)
-	c, _ := reflect.TypeAssert[checkAnswer](f)
-	b, problem := c.bound(dropped)
+	ca, _ := reflect.TypeAssert[checkAnswer](f)
+	b, problem := ca.bound(c, dropped)
 	if problem != "" {
 		return nil, problem
 	}
