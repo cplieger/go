@@ -1475,6 +1475,22 @@
         "operationId": "notes.list",
         "parameters": [
           {
+            "explode": true,
+            "in": "query",
+            "name": "label",
+            "required": false,
+            "schema": {
+              "items": {
+                "maxLength": 32,
+                "type": "string",
+                "x-max-bytes": 32
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
             "in": "query",
             "name": "cursor",
             "required": false,

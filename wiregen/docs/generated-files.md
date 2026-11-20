@@ -11,9 +11,9 @@ This page lists the files `Generate` writes, when it refuses to write them, and 
 | `types.gen.ts` | always |
 | `decoders.gen.ts` | always |
 | `validators.gen.ts` | always |
-| `events.gen.ts` | `Events` is non-empty |
+| `events.gen.ts` | `Events` is non-empty, or a `Table` row streams events |
 | `constants.gen.ts` | `Constants` is non-empty |
-| `client.gen.ts` | `Endpoints` is non-empty, see [Typed HTTP client](http-client.md) |
+| `client.gen.ts` | `Endpoints` is non-empty or a `Table` has a row, see [Typed HTTP client](http-client.md) |
 | the arbitraries module | `WithArbitrariesFile` is set, see [Property-test arbitraries](arbitraries.md) |
 | the OpenAPI document | `WithOpenAPIFiles` is set, with the same bytes at every path it names |
 | `deadset-edges.json` | `WithDeadsetEdges` is set, at the target root it names or at the path `WithDeadsetEdgesFile` names, see [Deadset edges file](#deadset-edges-file) |
@@ -46,6 +46,20 @@ Every error that lists fields lists all of them, so one run reports every fix.
 Each file, the OpenAPI documents included, is then staged with [filesafe](https://github.com/cplieger/go/tree/main/filesafe) as a temporary file beside its target, creating any missing parent directory as `os.MkdirAll` does, with the mode the umask leaves, and only once every file is staged is each committed: synced, renamed into place and its directory synced. A staging failure, such as a full disk, an unwritable directory or a target that is not a regular file, leaves every target untouched and no temporary file behind, though a parent directory it created stays. Each commit is atomic, but the commits run one after another, so a failure partway through them can leave some files new and others old.
 
 `ctx` bounds the package load, which runs the `go` command as a subprocess. Cancelling it stops the pass, and the cancellation reason, including a cause set with `context.WithCancelCause`, is reachable with `errors.Is`.
+
+## Checking the committed files
+
+Commit every generated file, the OpenAPI document included, and have CI regenerate them into a temporary tree and compare the result byte for byte with the committed files, failing on any difference or on a file one side lacks. An app built on httpwire needs the check: its server embeds the committed document and hands it to `httpwire.New` with `WithSchema`, which validates every request against it and derives the wire version from its bytes. A stale document stops the server at start when its operations no longer match the rows, and otherwise checks requests against old schemas under a wire version the regenerated client does not hold. Point `WithTSDir`, `WithOpenAPIFiles` and, when used, `WithDeadsetEdgesFile` into the temporary tree; [Writing into another tree](#writing-into-another-tree) covers what to copy there for the edges file.
+
+Run `Generate` once per table, each run with its own TS directory and document: a product table and a host table give two documents and two `WIRE_VERSION`s, and each server is handed its own.
+
+A library that serves rows of its own, through a table its tests pass to `httpwire.New`, keeps the same check inside `go test`:
+
+- a fixture table in a non-test package of its own, `<package>/internal/wirefixture`, which `go/packages` can load;
+- that table's document, written by wiregen, under `testdata/` as `openapi.gen.json`, which the library's tests pass to `WithSchema`;
+- one test in that package, `TestWireFixture`, which runs `Generate` on the fixture table into `t.TempDir()`, compares the bytes with the committed document, and rewrites the committed file when run with `-update`.
+
+The library's ordinary `go test` then fails when its fixture table and its committed document differ, with no CI step of its own, and only that test file imports wiregen.
 
 ## Validators module
 

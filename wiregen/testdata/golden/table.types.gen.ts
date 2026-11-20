@@ -82,8 +82,9 @@ export interface NoteParams {
   id: string;
 }
 
-/** NotesQuery is the note list's query: a page. */
+/** NotesQuery is the note list's query: a page and a label filter. */
 export interface NotesQuery {
+  label?: string[];
   cursor?: string;
   limit?: number;
 }

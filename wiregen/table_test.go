@@ -16,6 +16,8 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/generics"
+	"github.com/cplieger/go/wiregen/v3/testdata/namesakes"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
@@ -634,6 +636,28 @@ func TestTableLeavesTableUnchanged(t *testing.T) {
 	}
 	if ops != len(before) {
 		t.Errorf("the document holds %d operations, want one per row: %d", ops, len(before))
+	}
+}
+
+func TestHTTPWireTypesTakeBareNames(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		typ  wiregen.Type
+		want string
+	}{
+		{name: "an app Envelope", typ: wiregen.TypeRef[namesakes.Envelope](), want: `name "Envelope" is registered from two packages`},
+		{name: "an app FieldError", typ: wiregen.TypeRef[namesakes.FieldError](), want: `name "FieldError" is registered from two packages`},
+		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: `name "Upstream" is registered from two packages`},
+		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "both take the name List_Note"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := tableRegistry(t, derivedTable(t))
+			r.Types = []wiregen.Type{c.typ}
+			_, err := r.openapiFile(t.Context())
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Generate = %v, want an error naming %q", err, c.want)
+			}
+		})
 	}
 }
 

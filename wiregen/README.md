@@ -2,9 +2,9 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/wiregen/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/wiregen/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=wiregen%2Fgo.mod)](https://github.com/cplieger/go/blob/main/wiregen/go.mod)
 
-wiregen generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and endpoint table, so your TypeScript front end checks every payload your Go server sends.
+wiregen generates TypeScript types, validating JSON decoders, a typed HTTP client and an OpenAPI 3.1 document from your Go structs and your [httpwire](https://github.com/cplieger/go/tree/main/httpwire) table, so your TypeScript front end checks every payload your Go server sends.
 
-It replaces hand-written TypeScript interfaces, type guards and API descriptions. It runs at build time from a short Go program and depends on `golang.org/x/tools` and `github.com/cplieger/go/filesafe`. The generated TypeScript needs no npm package except fast-check, for the optional tests. It is licensed under Apache-2.0.
+It replaces hand-written TypeScript interfaces, type guards and API descriptions. It runs at build time from a short Go program and depends on `golang.org/x/tools`, `github.com/cplieger/go/filesafe`, `github.com/cplieger/go/httpwire` and `github.com/cplieger/go/sse/v2`. The generated client calls `@cplieger/reactive/fetch` unless you name your own transport, and imports `@cplieger/httpwire`'s header formatters when a row takes an `Idempotency-Key` or an `If-Match`. The generated types and decoders need no npm package, and the optional property-test module needs fast-check. It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -95,15 +95,51 @@ export const decodeUser: Decoder<User> = (v) => {
 
 ## API
 
-- A `Registry` is plain data: `Types`, `Enums`, `Unions`, `Mappings`, `Endpoints`, `Events`, `ErrorEnvelope`, `OpenAPI`, `Constants`, and name overrides. Register each struct, or a named map type for an open JSON object, with `TypeRef[T]()`. An instantiation of a generic type, `TypeRef[wire.List[wire.Peer]]()`, generates under the name `List_Peer`, and each type argument must be registered or a builtin ([Generic types](docs/type-mapping.md#generic-types)). Register the instantiation itself when it is the whole body, and embed it in a struct of your own only to add fields beside it. A `Union` tags a struct by one field, lists each case's fields in `Cases`, types a `json.RawMessage` per case with `Payload` and `PayloadTypes`, and names the fields each case always sends in `Required` ([Unions](docs/type-mapping.md#unions)). A type that an endpoint, event or union names is generated without being listed.
+- A `Registry` is plain data: `Table`, `Types`, `Enums`, `Unions`, `Mappings`, `Endpoints`, `Events`, `ErrorEnvelope`, `OpenAPI`, `Constants`, and name overrides. `Table` is an app's derived httpwire table, whose rows become the endpoints, events and error envelope, so a registry with a `Table` leaves those three empty ([Typed HTTP client](docs/http-client.md#generating-from-an-httpwire-table)). Register each struct, or a named map type for an open JSON object, with `TypeRef[T]()`. An instantiation of a generic type, `TypeRef[wire.List[wire.Peer]]()`, generates under the name `List_Peer`, and each type argument must be registered or a builtin ([Generic types](docs/type-mapping.md#generic-types)). Register the instantiation itself when it is the whole body, and embed it in a struct of your own only to add fields beside it. A `Union` tags a struct by one field, lists each case's fields in `Cases`, types a `json.RawMessage` per case with `Payload` and `PayloadTypes`, and names the fields each case always sends in `Required` ([Unions](docs/type-mapping.md#unions)). A type that an endpoint, event or union names is generated without being listed.
 - Register an enum by its type: `StringEnum[T]()` for a string type, `TextEnum[T]()` for a `uint8` type whose `MarshalText` names its members.
-- `Registry.Generate(ctx, opts ...Option)` writes every file under `WithTSDir(dir)`, which is required. `WithOpenAPIFiles(paths...)` adds the OpenAPI document, `WithDeadsetEdges(targetRoot)` writes a deadset [edges document](https://github.com/cplieger/deadset-spec/blob/dev/docs/edges.md), and `WithDeadsetEdgesFile(path)` writes it elsewhere. A CI check can use that to regenerate into a temporary tree and compare it with the committed files ([Writing into another tree](docs/generated-files.md#writing-into-another-tree)). `WithRequireJSONTags(true)` refuses an untagged field, and the other `With*` options set import paths, file names and the optional modules.
+- `Registry.Generate(ctx, opts ...Option)` writes every file under `WithTSDir(dir)`, which is required. `WithOpenAPIFiles(paths...)` adds the OpenAPI document, which a `Table` requires, `WithDeadsetEdges(targetRoot)` writes a deadset [edges document](https://github.com/cplieger/deadset-spec/blob/dev/docs/edges.md), and `WithDeadsetEdgesFile(path)` writes it elsewhere. A CI check can use that to regenerate into a temporary tree and compare it with the committed files ([Writing into another tree](docs/generated-files.md#writing-into-another-tree)). `WithRequireJSONTags(true)` refuses an untagged field, and the other `With*` options set import paths, file names and the optional modules.
+- `WireVersion(doc)` answers a document's wire version, the value the generated client exports as `WIRE_VERSION` and the binder sends as `Wire-Version`.
 
 `Generate` returns an error for a configuration problem, a nil `Registry` or a nil context, and nothing exported panics. [Options and fields](docs/configuration.md) lists each option with its default, and the full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/wiregen/v3).
 
-## The endpoint table is authoritative
+## The httpwire table is authoritative
 
-Bind your server's routes, generate the client and write the OpenAPI document from one `[]wiregen.Endpoint`, so no second route list can drift from it. Each endpoint gets an arguments interface, an error union from its declared codes, a descriptor, and a function over one transport, `clientRequest(spec, decode, opts)` from `@cplieger/reactive/fetch` unless `WithTransportImport` names your own, returning `ClientResult<T, E>`. `ENDPOINTS` holds every descriptor by endpoint name, for a test's fake server. Declared request headers, such as `Idempotency-Key`, become typed arguments. An endpoint can answer several success statuses, each with its own body, and its function decodes the body the answer's status declares. [Typed HTTP client](docs/http-client.md) has the table, the client and the transport contract.
+An app declares its routes once, in an `httpwire.Table`. The server's `httpwire.New` binds them, and the app's generator hands the same table, run through `httpwire.Derive`, to wiregen, so no second route list can drift from it:
+
+```go
+// cmd/gen/main.go
+package main
+
+import (
+	"context"
+	"log"
+
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+
+	"example.com/app/internal/wirespec"
+)
+
+func main() {
+	d, err := httpwire.Derive(wirespec.Table(), wirespec.GuardCodes)
+	if err != nil {
+		log.Fatal(err)
+	}
+	r := wiregen.Registry{Table: d, OpenAPI: wiregen.OpenAPIInfo{
+		Title: "Notes", Version: "1.0.0",
+		SecuritySchemes: map[string]wiregen.SecurityScheme{
+			"session": {Type: "apiKey", In: "cookie", Name: "notes_session"},
+			"key":     {Type: "http", Scheme: "bearer"},
+		},
+	}}
+	err = r.Generate(context.Background(), wiregen.WithTSDir("web/src/wire"), wiregen.WithOpenAPIFiles("api/openapi.gen.json"))
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Each row gets an arguments interface, an error union of the codes `Derive` gave it, a descriptor, and a function over one transport, `clientRequest(spec, decode, opts)` from `@cplieger/reactive/fetch` unless `WithTransportImport` names your own, returning `ClientResult<T, E>`. `ENDPOINTS` and `ERROR_CODES` hold every descriptor and code for a test's fake server, and `WIRE_VERSION` the document's hash. A row can answer several success statuses, each with its own body, and its function decodes the body the answer's status declares. The server passes the committed document to `httpwire.New` with `WithSchema`, which refuses to start when it no longer matches the table, so the app's CI regenerates and compares it ([Checking the committed files](docs/generated-files.md#checking-the-committed-files)). A registry with no `Table` can still list its `Endpoints` by hand. [Typed HTTP client](docs/http-client.md) has the table, the client and the transport contract.
 
 ## Decoders follow encoding/json
 
@@ -129,8 +165,8 @@ wiregen reads your types from source with `go/packages` and applies the field ru
 
 - [Options and fields](docs/configuration.md) lists every option, registry field and helper type, with defaults.
 - [Type mapping](docs/type-mapping.md) shows how each Go type becomes TypeScript and a schema, with strict mode, enums, bounds, unions and mappings.
-- [Generated files](docs/generated-files.md) covers the files `Generate` writes, its errors, the validators and events modules and the deadset edges.
-- [Typed HTTP client](docs/http-client.md) covers the endpoint table, the generated client, the transport module and the OpenAPI document.
+- [Generated files](docs/generated-files.md) covers the files `Generate` writes, its errors, the validators and events modules, the check that keeps the committed files current and the deadset edges.
+- [Typed HTTP client](docs/http-client.md) covers generating from an httpwire table, the hand-filled endpoint table, the generated client, the transport module and the OpenAPI document.
 - [Property-test arbitraries](docs/arbitraries.md) describes the fast-check module and how its values are drawn.
 
 ## Contributing

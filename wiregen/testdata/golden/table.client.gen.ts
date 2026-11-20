@@ -35,6 +35,7 @@ function decodeBlob(v: unknown): globalThis.Blob {
 }
 
 export interface NotesListArgs {
+  readonly label?: readonly string[];
   readonly cursor?: string;
   readonly limit?: number;
 }
@@ -57,7 +58,7 @@ export const notesListEndpoint = {
   request(args: NotesListArgs): EndpointSpec {
     return {
       method: "GET",
-      path: "/api/notes" + qs([["cursor", args.cursor], ["limit", args.limit]]),
+      path: "/api/notes" + qs([["label", args.label], ["cursor", args.cursor], ["limit", args.limit]]),
       codes: notesListCodes,
       write: false,
     };
@@ -638,7 +639,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "9a2c6ddb09c4b16d";
+export const WIRE_VERSION = "40f95385b7812bcb";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

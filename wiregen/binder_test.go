@@ -1,0 +1,246 @@
+package wiregen_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/hosttable"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
+)
+
+// httpwire.New is the oracle here: an app whose generated document New
+// refuses, matched row by row with its table, cannot start.
+
+type none = httpwire.None
+
+// stub binds a JSON row to a handler answering R's zero value.
+func stub[P, Q, B, R any](name string) httpwire.Binding {
+	return httpwire.Bind(name, func(context.Context, httpwire.Call[P, Q, B]) (R, error) {
+		var r R
+		return r, nil
+	})
+}
+
+// binderGuard admits everyone and carries the fixture guard's codes.
+type binderGuard struct{}
+
+func (binderGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
+func (binderGuard) Codes(a httpwire.Access) []string                          { return table.GuardCodes(a) }
+
+func (binderGuard) Shape(*http.Request) httpwire.Shape {
+	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
+}
+
+func (binderGuard) Shapes() []httpwire.Shape {
+	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
+}
+func (binderGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
+func (binderGuard) Person(context.Context) error                { return nil }
+
+type binderFeed struct{}
+
+func (binderFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
+
+// binderTable is the fixture table with no Keyed row: New holds a Keyed
+// row to an x-idempotency policy this document does not write.
+func binderTable() *httpwire.Table {
+	tbl := table.Table()
+	for i := range tbl.Endpoints {
+		tbl.Endpoints[i].Keyed = false
+	}
+	return tbl
+}
+
+func productBindings() []httpwire.Binding {
+	return []httpwire.Binding{
+		stub[none, table.NotesQuery, none, httpwire.List[table.Note]]("notes.list"),
+		stub[table.NoteParams, none, none, table.Note]("notes.read"),
+		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"),
+		stub[table.NoteParams, none, none, none]("notes.remove"),
+		stub[none, none, none, httpwire.Status[[]table.Note]]("notes.recent"),
+		stub[none, none, table.JobStart, table.Job]("jobs.start"),
+		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
+		httpwire.BindRaw("archive.export", http.NotFoundHandler()),
+		httpwire.BindRaw("auth.sso", http.NotFoundHandler()),
+		httpwire.BindStream("events.stream", http.NotFoundHandler()),
+		stub[none, none, none, table.KeySecret]("keys.rotate"),
+	}
+}
+
+// productOptions are the options New requires of the fixture table, the
+// document aside.
+func productOptions(t *testing.T) []httpwire.Option {
+	t.Helper()
+	l, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := func(*http.Request) string { return "fixture" }
+	return []httpwire.Option{
+		httpwire.WithGuard(binderGuard{}),
+		httpwire.WithCredential(who),
+		httpwire.WithCursorOwner(who),
+		httpwire.WithKeyRate(l, func(*http.Request) (string, bool) { return "", false }),
+		httpwire.WithFeed(binderFeed{}),
+		httpwire.WithClientFloor(httpwire.ClientFloor{
+			Below:   func(string) bool { return false },
+			Message: func(string) string { return "Install the current client." },
+		}),
+	}
+}
+
+func hostBindings() []httpwire.Binding {
+	return []httpwire.Binding{
+		stub[none, none, none, hosttable.Status]("host.status"),
+		stub[none, none, hosttable.Restart, none]("host.restart"),
+	}
+}
+
+// generatedDoc renders tbl's document as Generate writes it, from the
+// table Derive answers under guardCodes.
+func generatedDoc(t *testing.T, tbl *httpwire.Table, guardCodes func(httpwire.Access) []string) []byte {
+	t.Helper()
+	d, err := httpwire.Derive(tbl, guardCodes)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	return []byte(mustGen(t, tableRegistry(t, d).openapiFile))
+}
+
+// editOperation answers doc after f edits the operation of method and path.
+func editOperation(t *testing.T, doc []byte, method, path string, f func(op map[string]any)) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(doc, &m); err != nil {
+		t.Fatal(err)
+	}
+	op := obj(obj(obj(m["paths"])[path])[strings.ToLower(method)])
+	if op == nil {
+		t.Fatalf("the document has no %s %s", method, path)
+	}
+	f(op)
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// paramOf is op's parameter of that place and name.
+func paramOf(t *testing.T, op map[string]any, in, name string) map[string]any {
+	t.Helper()
+	params, _ := op["parameters"].([]any)
+	for _, p := range params {
+		if n, _ := obj(p)["name"].(string); obj(p)["in"] == in && strings.EqualFold(n, name) {
+			return obj(p)
+		}
+	}
+	t.Fatalf("the operation has no %s parameter %s", in, name)
+	return nil
+}
+
+func TestDocumentStartsBinder(t *testing.T) {
+	doc := generatedDoc(t, binderTable(), table.GuardCodes)
+	t.Run("the generated document", func(t *testing.T) {
+		opts := append(productOptions(t), httpwire.WithSchema(doc))
+		if _, err := httpwire.New(binderTable(), productBindings(), opts...); err != nil {
+			t.Fatalf("New refused the generated document:\n%v", err)
+		}
+	})
+	for _, c := range []struct {
+		edit         func(op map[string]any)
+		name, method string
+		path, want   string
+	}{
+		{
+			name: "an optional query parameter made required", method: http.MethodGet, path: "/api/notes",
+			edit: func(op map[string]any) { paramOf(t, op, "query", "limit")["required"] = true },
+			want: `Query field "limit" is optional`,
+		},
+		{
+			name: "the If-Match header made optional", method: http.MethodPut, path: "/api/notes/{id}",
+			edit: func(op map[string]any) { paramOf(t, op, "header", "If-Match")["required"] = false },
+			want: "If-Match header parameter is not required",
+		},
+		{
+			name: "a query list's maxItems moved", method: http.MethodGet, path: "/api/notes",
+			edit: func(op map[string]any) { obj(paramOf(t, op, "query", "label")["schema"])["maxItems"] = 9 },
+			want: `Query field "label" takes maxItems 8`,
+		},
+		{
+			name: "a query list sent as one value", method: http.MethodGet, path: "/api/notes",
+			edit: func(op map[string]any) { paramOf(t, op, "query", "label")["explode"] = false },
+			want: "style form and explode true",
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bad := editOperation(t, doc, c.method, c.path, c.edit)
+			opts := append(productOptions(t), httpwire.WithSchema(bad))
+			_, err := httpwire.New(binderTable(), productBindings(), opts...)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("New(edited document) = %v, want an error containing %q", err, c.want)
+			}
+		})
+	}
+}
+
+// operationIDs lists a document's operationIds, sorted.
+func operationIDs(t *testing.T, doc []byte) []string {
+	t.Helper()
+	var ids []string
+	for _, item := range obj(decodeDoc(t, string(doc))["paths"]) {
+		for _, op := range obj(item) {
+			if id, ok := obj(op)["operationId"].(string); ok {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func TestTablesGenerateApart(t *testing.T) {
+	product := generatedDoc(t, binderTable(), table.GuardCodes)
+	host := generatedDoc(t, hosttable.Table(), nil)
+	t.Run("each document holds only its table's rows", func(t *testing.T) {
+		if got, want := operationIDs(t, host), []string{"host.restart", "host.status"}; !slices.Equal(got, want) {
+			t.Errorf("the host document's operations = %v, want %v", got, want)
+		}
+		var rows []string
+		for _, ep := range tableRows(binderTable()) {
+			rows = append(rows, ep.Name)
+		}
+		slices.Sort(rows)
+		if got := operationIDs(t, product); !slices.Equal(got, rows) {
+			t.Errorf("the product document's operations = %v, want %v", got, rows)
+		}
+	})
+	t.Run("each document parses as httpwire reads it", func(t *testing.T) {
+		for name, doc := range map[string][]byte{"product": product, "host": host} {
+			if _, err := httpwire.ParseSchema(doc); err != nil {
+				t.Errorf("ParseSchema(%s document): %v", name, err)
+			}
+		}
+	})
+	t.Run("two wire versions", func(t *testing.T) {
+		if wiregen.WireVersion(product) == wiregen.WireVersion(host) {
+			t.Errorf("both documents hash to %s", wiregen.WireVersion(host))
+		}
+	})
+	t.Run("each document starts its own table and refuses the other", func(t *testing.T) {
+		if _, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(host)); err != nil {
+			t.Errorf("New(host table, host document): %v", err)
+		}
+		_, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(product))
+		if err == nil || !strings.Contains(err.Error(), `row "host.status" has no operation`) {
+			t.Errorf("New(host table, product document) = %v, want the host rows refused", err)
+		}
+	})
+}

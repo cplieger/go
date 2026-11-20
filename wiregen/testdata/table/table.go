@@ -32,8 +32,21 @@ type FileParams struct {
 	Name FileName `json:"name"`
 }
 
-// NotesQuery is the note list's query: a page.
+// Label is one label a note list filters by.
+type Label string
+
+// MaxBytes bounds a label.
+func (Label) MaxBytes() int { return 32 }
+
+// Labels is a note list's label filter, sent once per label.
+type Labels []Label
+
+// MaxItems bounds the labels one list names.
+func (Labels) MaxItems() int { return 8 }
+
+// NotesQuery is the note list's query: a page and a label filter.
 type NotesQuery struct {
+	Labels Labels `json:"label,omitempty"`
 	httpwire.Page
 }
 

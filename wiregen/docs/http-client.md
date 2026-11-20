@@ -1,10 +1,24 @@
 # Typed HTTP client
 
-This page is for a developer whose front end calls a Go JSON API. It shows how to put your HTTP endpoints in the registry, so wiregen writes a typed client and an OpenAPI document from the same table your server binds its routes from.
+This page is for a developer whose front end calls a Go JSON API. It shows how to hand wiregen your httpwire table, or put your HTTP endpoints in the registry by hand, so wiregen writes a typed client and an OpenAPI document from the same table your server binds its routes from.
+
+## Generating from an httpwire table
+
+`Registry.Table` takes the table `httpwire.Derive` answers, the one the server's `httpwire.New` binds, so the generator and the binder read one derivation. `Generate` leaves it unchanged and turns each row, each mount's rows last, into one `Endpoint`:
+
+- `Name`, `Method`, `Path`, `Summary` and `Description` as the row states them; `Params`, `Query` and `Request` as the types of the row's `reflect.Type`s.
+- `Successes`: the row's primary, `{Status, Response}`, then each of the row's `Successes` in order. A slice response of a named element type is that element with `Array` set.
+- `Kind`: `httpwire.JSON` is `KindJSON`, `Raw` `KindRaw`, `Stream` `KindEventStream` and `Redirect` `KindRedirect`, with the row's `ContentType`.
+- `Errors`: the row's derived `Errors`, in their order, each at its catalog status, its `x-error-codes` entry `{"status", "no_effect", "remediation"}` from `Catalog.Lookup`. A code the catalog lacks is refused naming the row and the code.
+- a stream row's `Events`, each its own: the operation's `x-events` lists that row's events, and the events module every row's. One event name on two rows must carry one data type.
+
+`ErrorEnvelope` is `httpwire.Envelope`, and every type a row names joins the registry as if listed in `Types`. A `Table` comes with no `Endpoints`, `Events` or `ErrorEnvelope`, and needs `WithOpenAPIFiles`, since the binder validates every request against the document and its hash is the client's `WIRE_VERSION`. `OpenAPI.SecuritySchemes` declares the two schemes the access classes name: `session`, an `apiKey` in a cookie whose name the app picks, and `key`, an `http` `bearer` scheme. [A table's access and headers](#a-tables-access-and-headers) and [A table's client constants](#a-tables-client-constants) list what a row adds beyond a hand-filled endpoint.
+
+An app serving two tables, such as its product API and a host's own, runs `Generate` once per table, each with its own TS directory and document, and passes each server its own document: a document lists only its table's rows, and `httpwire.New` refuses one whose operations and rows differ.
 
 ## The endpoint table
 
-The table is authoritative: build the server's routes, the client and the document from the same values, so no second route list can drift from it.
+A registry with no `Table` lists its endpoints by hand. The table is authoritative: build the server's routes, the client and the document from the same values, so no second route list can drift from it.
 
 ```go
 type Endpoint struct {
