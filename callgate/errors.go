@@ -14,7 +14,8 @@ import (
 type RefusedError struct {
 	// Until is when the refusal's cause ends, zero when it names none.
 	Until time.Time
-	// Err is the client's own error behind an upstream_reserve refusal.
+	// Err is the cause behind the refusal: the client's own error for
+	// upstream_reserve, the store's for store_unavailable.
 	Err     error
 	Code    httpserver.ErrorCode
 	Service string

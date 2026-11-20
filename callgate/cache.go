@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// errNotBuilt answers what the outcome, the open check and the cache do
+// until they are built.
+var errNotBuilt = errors.New("callgate: not built")
+
 // Cache maps keys to fetched values and coalesces concurrent fetches of one
 // key; NewCache makes one, and its owner ends it with Close.
 type Cache[T any] struct {
