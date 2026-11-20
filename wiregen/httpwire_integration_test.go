@@ -51,7 +51,7 @@ func TestClientTypeChecksAgainstHTTPWire(t *testing.T) {
 	if !strings.Contains(string(client), `from "@cplieger/httpwire"`) {
 		t.Fatalf("the fixture table's client imports no formatter from @cplieger/httpwire")
 	}
-	if out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--noEmit"); err != nil {
+	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Errorf("tsc refused the client against @cplieger/httpwire: %v\n%s", err, out)
 	}
 }

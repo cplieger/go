@@ -58,7 +58,7 @@ func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--noEmit"); err != nil {
+	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Fatalf("tsc refuses the generated modules before any shadow: %v\n%s", err, out)
 	}
 	globals := libGlobals(t, dir)
@@ -90,7 +90,7 @@ func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
 			}
 		}
 		// The shadows are declared to be unused, so this run allows that.
-		out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--noEmit", "--noUnusedLocals", "false")
+		out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit", "--noUnusedLocals", "false")
 		if err == nil {
 			return
 		}
@@ -118,7 +118,7 @@ func declaresTopLevel(body, name string) bool {
 // declare at the top level, except those no module may redeclare.
 func libGlobals(t *testing.T, dir string) []string {
 	t.Helper()
-	out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--listFilesOnly")
+	out, err := tsc(t, dir, "-p", "tsconfig.json", "--listFilesOnly")
 	if err != nil {
 		t.Fatalf("tsc --listFilesOnly: %v\n%s", err, out)
 	}

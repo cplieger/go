@@ -97,7 +97,7 @@ func TestMapType_ArbitrariesTypeCheck(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--noEmit"); err != nil {
+			if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 				t.Fatalf("tsc: %v\n%s", err, out)
 			}
 		})
