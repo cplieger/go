@@ -2,6 +2,7 @@ package callgate
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -27,6 +28,9 @@ type Config struct {
 	TimeCap *TimeCap
 	// WriteCap counts writes in windows. Optional.
 	WriteCap *WriteCap
+	// Logger receives the gate's own failures, such as a disable record it
+	// could not write; nil is slog.Default().
+	Logger *slog.Logger
 	// Observer receives one call per call and one per state change.
 	Observer Observer
 	// Service names the upstream in the code grammar ("sonarr", "github").

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpwire"
 )
 
 // RefusedError is the gate refusing a call or an attempt; nothing was sent.
@@ -21,6 +22,9 @@ func (e *RefusedError) Error() string { return "callgate: not built" }
 
 func (e *RefusedError) Unwrap() error { return e.Err }
 
+// Wire is the refusal as the app's handler answers it.
+func (e *RefusedError) Wire() *httpwire.Error { return &httpwire.Error{} }
+
 var (
 	// ErrReleased answers a call on a released binding.
 	ErrReleased = errors.New("callgate: the binding was released")
@@ -31,5 +35,5 @@ var (
 // CodeSpecs returns the codes the gate's refusals answer, for
 // Catalog.AddOwned. The map is the caller's own copy.
 func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
-	return nil
+	return map[httpserver.ErrorCode]httpserver.CodeSpec{}
 }

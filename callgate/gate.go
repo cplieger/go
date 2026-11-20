@@ -58,6 +58,12 @@ func New(cfg Config) (*Gate, error) {
 	return &Gate{cfg: cfg}, nil
 }
 
+// Reconfigure replaces the gate's Config, validated as New validates it, or
+// refuses it and keeps the old one.
+func (g *Gate) Reconfigure(cfg Config) error {
+	return errNotBuilt
+}
+
 // Bind binds credential, the zero Secret for a service with none, and makes
 // it the newest binding.
 func (g *Gate) Bind(credential masked.Secret) *Binding {
