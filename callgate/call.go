@@ -1,0 +1,245 @@
+package callgate
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/masked"
+)
+
+// The results Observer.Call reports beside a refusal's code.
+const (
+	resultOK       = "ok"
+	resultCanceled = "canceled"
+	resultError    = "error"
+)
+
+type ctxKey uint8
+
+const (
+	classKey ctxKey = iota + 1
+	priorityKey
+	reservationKey
+)
+
+// classOf is the class of the call ctx runs under, 0 outside any call.
+func classOf(ctx context.Context) Class {
+	c, _ := ctx.Value(classKey).(Class)
+	return c
+}
+
+// Call admits a call of class c, runs fn and learns from its error. A
+// refusal, with fn never run, is ErrReleased or a *RefusedError. When ctx
+// ended and fn failed, Call returns ctx's error and learns nothing. A
+// Deferred answer comes back as an upstream_reserve *RefusedError wrapping
+// fn's error; every other error comes back as fn returned it.
+func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
+	result, took, err := b.run(ctx, c, fn)
+	b.g.observeCall(c, result, took)
+	return err
+}
+
+func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) error) (string, time.Duration, error) {
+	if c < Person || c > Held {
+		return resultError, 0, errClass
+	}
+	if _, err := b.admit(ctx, c); err != nil {
+		return refusalResult(err), 0, err
+	}
+	if c == Background {
+		if err := b.g.pace(ctx); err != nil {
+			return resultCanceled, 0, err
+		}
+	}
+	if c != Held {
+		if err := b.g.slots.acquire(ctx, c == Person || ctx.Value(priorityKey) != nil); err != nil {
+			return resultCanceled, 0, err
+		}
+		defer b.g.slots.release()
+	}
+	// The waits may have outlived a hold or a release made meanwhile.
+	cfg, err := b.admit(ctx, c)
+	if err != nil {
+		return refusalResult(err), 0, err
+	}
+	start := time.Now()
+	err = fn(context.WithValue(ctx, classKey, c))
+	took := time.Since(start)
+	result, err := b.g.learn(ctx, b, &cfg, err)
+	return result, took, err
+}
+
+// admit is the admission rules, the first-call record check included. It
+// returns the Config the call runs under.
+func (b *Binding) admit(ctx context.Context, c Class) (Config, error) {
+	if b.released.Load() {
+		return Config{}, ErrReleased
+	}
+	g := b.g
+	g.mu.Lock()
+	defer g.unlock()
+	cred := g.credential(b.key)
+	if !cred.checked && !b.credential.IsZero() {
+		if err := g.firstCall(ctx, cred, b.credential); err != nil {
+			return Config{}, err
+		}
+	}
+	now := time.Now()
+	if cred.disabled {
+		return Config{}, g.refuse("upstream_credential_disabled", time.Time{})
+	}
+	if until := g.holds[""]; until.After(now) {
+		return Config{}, g.refuse("upstream_held", until)
+	}
+	if cred.authUntil.After(now) {
+		return Config{}, g.refuse("upstream_credential_wait", cred.authUntil)
+	}
+	if c == Background {
+		if g.cool.until.After(now) {
+			return Config{}, g.refuse("upstream_cooling", g.cool.until)
+		}
+		if until, capped := g.paced(now); capped {
+			return Config{}, g.refuse("upstream_paced", until)
+		}
+	}
+	return g.cfg, nil
+}
+
+// refuse is the gate's refusal of code until until; g.mu is held.
+func (g *Gate) refuse(code httpserver.ErrorCode, until time.Time) error {
+	return &RefusedError{Code: code, Service: g.cfg.Service, Until: until}
+}
+
+// firstCall compares the credential's first call with the stored record. A
+// nil error admits the call to the remaining rules; g.mu is held.
+func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Secret) error {
+	svc := g.cfg.Service
+	rec, found, err := g.cfg.Disables.Disable(ctx, svc)
+	if err != nil {
+		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be read", "service", svc, "err", err)
+		return g.refuse("upstream_credential_wait", time.Now().Add(busyWait))
+	}
+	if !found {
+		c.checked = true
+		return nil
+	}
+	match, err := g.cfg.Disables.Verify(ctx, rec.Fingerprint, credential)
+	if err != nil {
+		g.logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable record", "service", svc, "err", err)
+		return g.refuse("upstream_credential_wait", time.Now().Add(busyWait))
+	}
+	switch {
+	case match:
+		g.setDisabled(&c.key, rec.Reason)
+	case c.key == g.latest:
+		// The person replaced the refused credential.
+		if err := g.cfg.Disables.DeleteDisable(ctx, svc); err != nil {
+			g.logger.ErrorContext(ctx, "callgate: a replaced credential's disable record could not be deleted", "service", svc, "err", err)
+			return nil
+		}
+		g.setDisabled(nil, "")
+	}
+	c.checked = true
+	g.publish(time.Now())
+	return nil
+}
+
+// learn turns fn's error into the call's result and at most one transition.
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (string, error) {
+	switch {
+	case err == nil:
+		if !b.released.Load() {
+			g.mu.Lock()
+			g.succeeded(b.key)
+			g.unlock()
+		}
+		return resultOK, nil
+	case ctx.Err() != nil:
+		return resultCanceled, ctx.Err()
+	}
+	if re, ok := errors.AsType[*RefusedError](err); ok {
+		// Wrap refused an attempt: nothing was sent.
+		return string(re.Code), err
+	}
+	a := cfg.answer(err)
+	switch a.Kind {
+	case Deferred:
+		return "deferred", &RefusedError{Code: "upstream_reserve", Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
+	case Limited:
+		// The upstream's limit is the service's, so a released binding's
+		// answer still holds it.
+		g.mu.Lock()
+		g.hold(cfg, a)
+		g.unlock()
+	case Refused, Transient:
+		if !b.released.Load() {
+			g.mu.Lock()
+			if a.Kind == Transient {
+				g.transient(a)
+			} else if !b.credential.IsZero() {
+				g.refused(ctx, b, a)
+			}
+			g.unlock()
+		}
+	}
+	return kindResult(a.Kind), err
+}
+
+// answer classifies err. An error past fn's own deadline under a live caller
+// is Transient, whatever the classifier reads.
+func (c *Config) answer(err error) Answer {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return Answer{Kind: Transient, Cause: httpclient.CauseTimeout}
+	}
+	return c.Classify(err)
+}
+
+// reserveEnd is the end Budget gives pool, zero when it names none.
+func reserveEnd(cfg *Config, pool string) time.Time {
+	if cfg.Budget == nil {
+		return time.Time{}
+	}
+	for _, p := range cfg.Budget() {
+		if p.Name == pool {
+			return p.Reset
+		}
+	}
+	return time.Time{}
+}
+
+func kindResult(k Kind) string {
+	switch k {
+	case Refused:
+		return "refused"
+	case Limited:
+		return "limited"
+	case Transient:
+		return "transient"
+	case Deferred:
+		return "deferred"
+	}
+	return resultError
+}
+
+// refusalResult names a call that never ran.
+func refusalResult(err error) string {
+	if re, ok := errors.AsType[*RefusedError](err); ok {
+		return string(re.Code)
+	}
+	if errors.Is(err, ErrReleased) {
+		return "released"
+	}
+	return resultError
+}
+
+func (g *Gate) observeCall(c Class, result string, took time.Duration) {
+	g.mu.Lock()
+	svc, observe := g.cfg.Service, g.cfg.Observer.Call
+	g.mu.Unlock()
+	if observe != nil {
+		observe(svc, c, result, took)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -230,12 +231,7 @@ func TestSettleWithoutBinding(t *testing.T) {
 	}
 	runners := []string{"runner-7"}
 	got := callgate.Settle(t.Context(), r, func(context.Context) (bool, error) {
-		for _, id := range runners {
-			if id == "runner-7" {
-				return true, nil
-			}
-		}
-		return false, nil
+		return slices.Contains(runners, "runner-7"), nil
 	})
 	if got.Outcome != callgate.OutcomeOK {
 		t.Errorf("Settle after the runner was listed = %+v, want OutcomeOK", got)
