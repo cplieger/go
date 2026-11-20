@@ -176,6 +176,8 @@ func lowerKeys(h map[string]string) map[string]string {
 // derivedUnionWants holds the cases whose answer's code TRANSPORT_FIXTURE's
 // row omits but the row's derived union lists: an envelope whose code the
 // row lists is an http failure, and every derived union holds not_found.
+// The fixture's case is to swap not_found for a code outside every derived
+// users.register union (stale_version); its entry goes with that swap.
 var derivedUnionWants = map[string]map[string]any{
 	"register refused with a code outside its union is decode": {"ok": false, "failure": "http", "status": float64(404), "code": "not_found"},
 }
