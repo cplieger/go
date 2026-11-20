@@ -40,6 +40,15 @@ func TestNewRefusesBadConfig(t *testing.T) {
 		"write_window_negative": func(c *callgate.Config) {
 			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: -1, Window: time.Hour}}}
 		},
+		"time_cap_no_window": func(c *callgate.Config) {
+			c.TimeCap = &callgate.TimeCap{Cap: 30 * time.Second}
+		},
+		"time_cap_negative": func(c *callgate.Config) {
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: -time.Second}
+		},
+		"pool_cap_zero": func(c *callgate.Config) {
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, PoolCap: map[string]time.Duration{"graphql": 0}}
+		},
 	}
 	for name, mod := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -549,5 +558,48 @@ func TestLimitedNeverCountsTowardDisable(t *testing.T) {
 		if got := waitOf(t, b.Call(t.Context(), callgate.Person, returns(nil)), "upstream_credential_wait"); got != 5*time.Minute {
 			t.Errorf("the first refusal after Limited answers waits %v, want 5m", got)
 		}
+	})
+}
+
+func TestUnknownClassRefused(t *testing.T) {
+	b := newGate(t, newStore()).Bind(secret("key-a"))
+	if called, err := ran(t, b, callgate.Class(0)); called || err == nil {
+		t.Errorf("a call of class 0: ran %v, err %v; want a refusal", called, err)
+	}
+}
+
+func TestOwnDeadlineIsTransient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		for range 5 {
+			err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, time.Second)
+				defer cancel()
+				<-ctx.Done()
+				return ctx.Err()
+			})
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("a call past its own deadline returned %v", err)
+			}
+		}
+		if s := g.State(); s.Code != callgate.StateUnreachable || !strings.Contains(s.Reason, "timed out") {
+			t.Errorf("State = %+v, want unreachable naming the timeout", s)
+		}
+	})
+}
+
+func TestConfigCopiedAtNew(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		caps := map[string]time.Duration{"graphql": 20 * time.Second}
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.PoolOf = poolOf
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, PoolCap: caps}
+		})
+		caps["graphql"] = time.Hour
+		rt := g.Wrap(&upstream{took: 20 * time.Second})
+		b := g.Bind(secret("key-a"))
+		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "graphql", nil))
+		refusal(t, b.Call(t.Context(), callgate.Background, attempt(rt, "graphql", nil)), "upstream_paced")
 	})
 }

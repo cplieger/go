@@ -2,8 +2,12 @@ package callgate
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -38,6 +42,56 @@ type Config struct {
 	Service string
 	// Spacing is the gap between Background starts; 0 is none.
 	Spacing time.Duration
+}
+
+// validate refuses a Config New could not build a gate from, naming the
+// field.
+func (c *Config) validate() error {
+	switch {
+	case c.Classify == nil:
+		return errors.New("callgate: Config.Classify is required")
+	case c.Disables == nil:
+		return errors.New("callgate: Config.Disables is required")
+	case !isCode(c.Service):
+		return fmt.Errorf("callgate: Config.Service %q is not one or more lowercase letters, digits and underscores", c.Service)
+	}
+	if err := c.TimeCap.validate(); err != nil {
+		return err
+	}
+	return c.WriteCap.validate()
+}
+
+// owned is c with its own copies of the caps, so a caller editing its Config
+// afterwards changes no live gate.
+func (c *Config) owned() Config {
+	out := *c
+	if c.TimeCap != nil {
+		t := *c.TimeCap
+		t.PoolCap = maps.Clone(t.PoolCap)
+		out.TimeCap = &t
+	}
+	if c.WriteCap != nil {
+		w := *c.WriteCap
+		w.Windows = slices.Clone(w.Windows)
+		out.WriteCap = &w
+	}
+	return out
+}
+
+// isCode reports whether s is in the code grammar: one or more lowercase
+// ASCII letters, digits and underscores.
+func isCode(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		switch b := s[i]; {
+		case b >= 'a' && b <= 'z', b >= '0' && b <= '9', b == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Pool is one of the upstream's budget pools as it reports them.
@@ -113,4 +167,36 @@ type Observer struct {
 	Call func(service string, c Class, result string, took time.Duration)
 	// State fires when the gate's State changes.
 	State func(service string, s State)
+}
+
+func (t *TimeCap) validate() error {
+	if t == nil {
+		return nil
+	}
+	if t.Window <= 0 || t.Cap < 0 {
+		return errors.New("callgate: Config.TimeCap needs a Window above 0 and a Cap of 0 or more")
+	}
+	for pool, d := range t.PoolCap {
+		if d <= 0 {
+			return fmt.Errorf("callgate: Config.TimeCap.PoolCap[%q] is not above 0", pool)
+		}
+	}
+	return nil
+}
+
+func (w *WriteCap) validate() error {
+	switch {
+	case w == nil:
+		return nil
+	case w.Store == nil:
+		return errors.New("callgate: Config.WriteCap.Store is required")
+	case len(w.Windows) == 0:
+		return errors.New("callgate: Config.WriteCap needs a window")
+	}
+	for i, win := range w.Windows {
+		if win.Limit <= 0 || win.Window <= 0 {
+			return fmt.Errorf("callgate: Config.WriteCap.Windows[%d] needs a Limit and a Window above 0", i)
+		}
+	}
+	return nil
 }

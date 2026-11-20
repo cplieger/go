@@ -2,6 +2,7 @@ package callgate_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"slices"
 	"testing"
@@ -372,3 +373,32 @@ func TestGitHubRowsAsAnswers(t *testing.T) {
 // synctestEpoch is a synctest bubble's start time, the instant the cases'
 // answers are built against.
 func synctestEpoch() time.Time { return time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC) }
+
+func TestRefusedAttemptClosesBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, b, rt, u := pooled(t)
+		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", RetryAfter: time.Minute})))
+		body := &closeBody{}
+		err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/", body)
+			if err != nil {
+				return err
+			}
+			req.Header.Set("X-Pool", "core")
+			resp, err := rt.RoundTrip(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+			return err
+		})
+		refusal(t, err, "upstream_held")
+		if !body.closed || len(u.sends()) != 0 {
+			t.Errorf("a refused attempt: body closed %v, sent %v; want closed and not sent", body.closed, u.sends())
+		}
+	})
+}
+
+type closeBody struct{ closed bool }
+
+func (c *closeBody) Read([]byte) (int, error) { return 0, io.EOF }
+func (c *closeBody) Close() error             { c.closed = true; return nil }

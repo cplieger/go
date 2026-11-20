@@ -1,8 +1,12 @@
 package callgate
 
 import (
-	"context"
 	"errors"
+	"log/slog"
+	"reflect"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -11,12 +15,41 @@ import (
 // Gate is one service's admission and learning; an app keeps one per service
 // for the process.
 type Gate struct {
-	cfg Config
+	// lastStart is the latest Background start, which Spacing counts from.
+	lastStart     time.Time
+	holds         map[string]time.Time // by pool; "" holds the whole service
+	logger        *slog.Logger
+	published     State
+	disableReason string // the stored record's Reason while one is mirrored
+	cfg           Config
+	pending       []State // published while mu was held, for the observer
+	spent         []attemptTime
+	creds         []*credState // most recently used first
+	slots         slots
+	// cool is the Transient cooldown: its end, its step on the curve, the
+	// failures inside the window and the last one's cause.
+	cool     cooling
+	holdStep int // the whole-service curve's step
+	mu       sync.Mutex
+	latest   [32]byte // the newest binding's credential key
+}
+
+// credState is one credential's memory; disabled mirrors a stored record
+// whose fingerprint matches it.
+type credState struct {
+	authUntil time.Time
+	failures  int
+	key       [32]byte
+	checked   bool // the first call compared it with the stored record
+	disabled  bool
 }
 
 // Binding is one credential bound to a gate.
 type Binding struct {
-	g *Gate
+	g          *Gate
+	credential masked.Secret
+	released   atomic.Bool
+	key        [32]byte
 }
 
 // Health is a service's health on its row.
@@ -35,12 +68,12 @@ type StateCode string
 
 // The state codes.
 const (
-	StateHeld               StateCode = "held"        // a pool held
-	StateSlowed             StateCode = "slowed"      // the whole service held
-	StateUnreachable        StateCode = "unreachable" // cooling after transient failures
-	StateCredentialWait     StateCode = "credential_wait"
-	StateCredentialDisabled StateCode = "credential_disabled"
-	StatePaced              StateCode = "paced" // Background at the time cap
+	StateHeld               StateCode = "held"                // a pool held
+	StateSlowed             StateCode = "slowed"              // the whole service held
+	StateUnreachable        StateCode = "unreachable"         // cooling after transient failures
+	StateCredentialWait     StateCode = "credential_wait"     //nolint:gosec // G101: a state code, not a credential
+	StateCredentialDisabled StateCode = "credential_disabled" //nolint:gosec // G101: a state code, not a credential
+	StatePaced              StateCode = "paced"               // Background at the time cap
 )
 
 // State is what the service's row shows.
@@ -51,39 +84,173 @@ type State struct {
 	Reason string
 }
 
-var errNotBuilt = errors.New("callgate: not built")
+const (
+	maxCredentials = 4 // per service; the least recently used goes first
+	// busyWait refuses a credential's first call while its record cannot be
+	// read or checked, so a disabled key is never sent on a guess.
+	busyWait = 5 * time.Second
+)
 
-// New builds a gate.
-func New(cfg Config) (*Gate, error) {
-	return &Gate{cfg: cfg}, nil
+// New builds a gate. It refuses a Config with no Classify, Disables or
+// Service, a Service outside the code grammar, a TimeCap with no Window, and
+// a WriteCap with no Store, no window or a window whose Limit or Window is
+// not above 0.
+func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight}}
+	g.set(&cfg)
+	g.published = State{Health: HealthOK}
+	return g, nil
+}
+
+func (g *Gate) set(cfg *Config) {
+	g.cfg = cfg.owned()
+	g.logger = cfg.Logger
+	if g.logger == nil {
+		g.logger = slog.Default()
+	}
 }
 
 // Reconfigure replaces the gate's Config, validated as New validates it, or
-// refuses it and keeps the old one.
-func (g *Gate) Reconfigure(cfg Config) error {
-	return errNotBuilt
+// refuses it and keeps the old one. A call already admitted keeps the Config
+// it was admitted under; the next start reads the new one. Service,
+// Disables, and WriteCap.Store while both Configs carry a WriteCap cannot
+// change on a live gate, and a Config changing one is refused naming it.
+func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: New's Config, read once, and a value keeps the caller's config unshared
+	if err := cfg.validate(); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.unlock()
+	switch old := g.cfg; {
+	case cfg.Service != old.Service:
+		return errors.New("callgate: Reconfigure cannot change Service on a live gate")
+	case !same(cfg.Disables, old.Disables):
+		return errors.New("callgate: Reconfigure cannot change Disables on a live gate")
+	case cfg.WriteCap != nil && old.WriteCap != nil && !same(cfg.WriteCap.Store, old.WriteCap.Store):
+		return errors.New("callgate: Reconfigure cannot change WriteCap.Store on a live gate")
+	}
+	g.set(&cfg)
+	g.publish(time.Now())
+	return nil
+}
+
+// same reports whether a and b are one store. A store whose type cannot be
+// compared is never the same, so it cannot be swapped in unnoticed.
+func same(a, b any) bool {
+	ta := reflect.TypeOf(a)
+	if ta != reflect.TypeOf(b) || ta == nil || !ta.Comparable() {
+		return false
+	}
+	return a == b
 }
 
 // Bind binds credential, the zero Secret for a service with none, and makes
-// it the newest binding.
+// it the newest binding. The gate never reveals the credential: only the
+// DisableStore's Hasher reads it.
 func (g *Gate) Bind(credential masked.Secret) *Binding {
-	return &Binding{g: g}
+	key := credential.Key()
+	g.mu.Lock()
+	g.credential(key)
+	g.latest = key
+	g.publish(time.Now())
+	g.unlock()
+	return &Binding{g: g, credential: credential, key: key}
 }
 
-// Call admits a call of class c, runs fn and learns from its error.
-func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
-	return errNotBuilt
-}
+// Release answers every later call ErrReleased; calls still running learn
+// only their Limited answers. It never blocks.
+func (b *Binding) Release() { b.released.Store(true) }
 
-// Release answers every later call ErrReleased.
-func (b *Binding) Release() {}
-
-// Probe runs fn as the connection test of credential.
-func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(context.Context) error) (cleared bool, err error) {
-	return false, errNotBuilt
-}
-
-// State returns the service's state now.
+// State returns the service's state now: a disabled credential first, then a
+// cooldown, the credential's wait, the latest hold and the time cap.
 func (g *Gate) State() State {
-	return State{}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.stateAt(time.Now())
+}
+
+// credential returns key's state, creating it, and marks it most recently
+// used; g.mu is held.
+func (g *Gate) credential(key [32]byte) *credState {
+	i := slices.IndexFunc(g.creds, func(c *credState) bool { return c.key == key })
+	var c *credState
+	if i >= 0 {
+		c = g.creds[i]
+		g.creds = slices.Delete(g.creds, i, i+1)
+	} else {
+		c = &credState{key: key}
+	}
+	g.creds = slices.Insert(g.creds, 0, c)
+	if len(g.creds) > maxCredentials {
+		g.creds = g.creds[:maxCredentials]
+	}
+	return c
+}
+
+// lookup returns key's state without creating or touching it.
+func (g *Gate) lookup(key [32]byte) *credState {
+	if i := slices.IndexFunc(g.creds, func(c *credState) bool { return c.key == key }); i >= 0 {
+		return g.creds[i]
+	}
+	return nil
+}
+
+// setDisabled makes the mirror match a record naming key, or no record.
+func (g *Gate) setDisabled(key *[32]byte, reason string) {
+	for _, c := range g.creds {
+		c.disabled = key != nil && c.key == *key
+	}
+	g.disableReason = reason
+}
+
+func (g *Gate) stateAt(now time.Time) State {
+	latest := g.lookup(g.latest)
+	switch {
+	case latest != nil && latest.disabled:
+		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: "the credential was " + g.disableReason}
+	case g.cool.until.After(now):
+		return State{Health: HealthDegraded, Code: StateUnreachable, Until: g.cool.until, Reason: g.cool.reason(g.cfg.Service)}
+	case latest != nil && latest.authUntil.After(now):
+		return State{Health: HealthDegraded, Code: StateCredentialWait, Until: latest.authUntil, Reason: "the credential was refused; retrying after a wait"}
+	}
+	if pool, until := g.latestHold(now); !until.IsZero() {
+		if pool == "" {
+			return State{Health: HealthDegraded, Code: StateSlowed, Until: until, Reason: "rate limited"}
+		}
+		return State{Health: HealthDegraded, Code: StateHeld, Until: until, Reason: "rate limited on " + pool}
+	}
+	if until, capped := g.paced(now); capped {
+		return State{Health: HealthDegraded, Code: StatePaced, Until: until, Reason: "at the response-time cap"}
+	}
+	return State{Health: HealthOK}
+}
+
+// publish queues the state for the observer when it changed; g.mu is held,
+// and unlock delivers it.
+func (g *Gate) publish(now time.Time) {
+	s := g.stateAt(now)
+	if old := g.published; s.Health == old.Health && s.Code == old.Code && s.Reason == old.Reason && s.Until.Equal(old.Until) {
+		return
+	}
+	g.published = s
+	if g.cfg.Observer.State != nil {
+		g.pending = append(g.pending, s)
+	}
+}
+
+// unlock releases g.mu, then hands the observer each state published under
+// it, so the observer may call back into the gate.
+func (g *Gate) unlock() {
+	pending, svc, observe := g.pending, g.cfg.Service, g.cfg.Observer.State
+	g.pending = nil
+	g.mu.Unlock()
+	if observe == nil {
+		return
+	}
+	for _, s := range pending {
+		observe(svc, s)
+	}
 }

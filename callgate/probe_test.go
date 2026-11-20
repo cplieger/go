@@ -179,10 +179,11 @@ func TestProbePassEndsCooldown(t *testing.T) {
 		}
 		_, err := ran(t, b, callgate.Background)
 		refusal(t, err, "upstream_cooling")
-		if called, err := ran(t, b, callgate.Person); !called || err != nil {
-			t.Errorf("Person during the cooldown: ran %v, err %v", called, err)
+		called := false
+		_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { called = true; return okErr(403) })
+		if !called {
+			t.Error("a Person call during the cooldown did not run")
 		}
-		_ = b.Call(t.Context(), callgate.Person, returns(okErr(403)))
 		if s := g.State(); s.Code != callgate.StateUnreachable {
 			t.Errorf("State after an OK error = %+v, want unreachable", s)
 		}

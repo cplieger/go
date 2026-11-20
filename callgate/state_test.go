@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/httpclient"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpserver/v2/httpservertest"
+	"github.com/cplieger/go/httpwire"
 )
 
 func TestStateShowsWorst(t *testing.T) {
@@ -225,5 +226,15 @@ func TestCodeSpecs(t *testing.T) {
 	specs["upstream_held"] = httpserver.CodeSpec{Status: 1}
 	if again := callgate.CodeSpecs(); again["upstream_held"].Status != http.StatusServiceUnavailable {
 		t.Error("CodeSpecs returned its own map, not a copy")
+	}
+}
+
+func TestCodeSpecsAddOwned(t *testing.T) {
+	c := httpwire.NewCatalog()
+	if err := c.AddOwned(callgate.CodeSpecs()); err != nil {
+		t.Errorf("AddOwned(CodeSpecs()) onto a new catalog: %v", err)
+	}
+	if err := c.AddOwned(callgate.CodeSpecs()); err != nil {
+		t.Errorf("a second AddOwned(CodeSpecs()): %v", err)
 	}
 }
