@@ -22,8 +22,8 @@ func (e *RefusedError) Error() string { return "callgate: not built" }
 
 func (e *RefusedError) Unwrap() error { return e.Err }
 
-// Wire is the refusal as the app's handler answers it.
-func (e *RefusedError) Wire() *httpwire.Error { return &httpwire.Error{} }
+// Wire is the refusal's envelope as of now, for the app's handler.
+func (e *RefusedError) Wire(now time.Time) *httpwire.Error { return &httpwire.Error{} }
 
 var (
 	// ErrReleased answers a call on a released binding.

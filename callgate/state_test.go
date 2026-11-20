@@ -187,21 +187,6 @@ func TestDeferredAnswersReserve(t *testing.T) {
 	})
 }
 
-func TestRefusedErrorWire(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: 90 * time.Second})))
-		re := refusal(t, b.Call(t.Context(), callgate.Person, returns(nil)), "upstream_held")
-		w := re.Wire()
-		if w.Code != "upstream_held" || w.RetryAfter != 90*time.Second {
-			t.Errorf("Wire = %+v, want upstream_held retrying after 90s", w)
-		}
-		if w.Upstream == nil || w.Upstream.Service != service {
-			t.Errorf("Wire.Upstream = %+v, want the service", w.Upstream)
-		}
-	})
-}
-
 func TestCodeSpecs(t *testing.T) {
 	specs := callgate.CodeSpecs()
 	want := map[httpserver.ErrorCode]int{

@@ -1,0 +1,316 @@
+package callgate_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/httpclient"
+)
+
+func TestOutcomeOfTable(t *testing.T) {
+	sendErr := errors.New("send failed")
+	gateRefusal := &callgate.RefusedError{Code: "upstream_held", Service: service}
+	type row struct {
+		name string
+		err  error
+		a    callgate.Answer
+		want callgate.Outcome
+	}
+	rows := []row{
+		{"nil_error", nil, callgate.Answer{Kind: callgate.Transient, Unsure: true}, callgate.OutcomeOK},
+		{"gate_refusal", gateRefusal, callgate.Answer{Unsure: true}, callgate.OutcomeRefused},
+		{"gate_refusal_wrapped", fmt.Errorf("forge: %w", gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
+		{"unsure_ok", sendErr, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
+		{"unsure_refused", sendErr, callgate.Answer{Kind: callgate.Refused, Attributed: true, Unsure: true}, callgate.OutcomeUnknown},
+		{"unsure_dns", sendErr, callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS, Unsure: true}, callgate.OutcomeUnknown},
+	}
+	for _, k := range []callgate.Kind{callgate.OK, callgate.Refused, callgate.Limited, callgate.Deferred} {
+		for _, attributed := range []bool{false, true} {
+			for _, status := range []int{0, http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusTooManyRequests, http.StatusForbidden} {
+				rows = append(rows, row{fmt.Sprintf("kind%d_attributed%v_status%d", k, attributed, status), sendErr, callgate.Answer{Kind: k, Attributed: attributed, Status: status}, callgate.OutcomeRefused})
+			}
+		}
+	}
+	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusInternalServerError} {
+		rows = append(rows,
+			row{fmt.Sprintf("transient_%d_attributed", status), sendErr, callgate.Answer{Kind: callgate.Transient, Status: status, Attributed: true}, callgate.OutcomeRefused},
+			row{fmt.Sprintf("transient_%d_unattributed", status), sendErr, callgate.Answer{Kind: callgate.Transient, Status: status}, callgate.OutcomeUnknown},
+		)
+	}
+	for _, c := range []httpclient.Cause{httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS} {
+		for _, attributed := range []bool{false, true} {
+			rows = append(rows, row{fmt.Sprintf("before_send_%v_attributed%v", c, attributed), sendErr, callgate.Answer{Kind: callgate.Transient, Cause: c, Attributed: attributed}, callgate.OutcomeRefused})
+		}
+	}
+	for _, c := range []httpclient.Cause{httpclient.CauseTimeout, httpclient.CauseReset, httpclient.CauseTooLarge, httpclient.CauseUnknown} {
+		for _, attributed := range []bool{false, true} {
+			rows = append(rows, row{fmt.Sprintf("after_send_%v_attributed%v", c, attributed), sendErr, callgate.Answer{Kind: callgate.Transient, Cause: c, Attributed: attributed}, callgate.OutcomeUnknown})
+		}
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			if got := callgate.OutcomeOf(r.err, r.a); got != r.want {
+				t.Errorf("OutcomeOf(%v, %+v) = %d, want %d", r.err, r.a, got, r.want)
+			}
+		})
+	}
+}
+
+func TestActCompletesAfterCallerCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		ctx, cancel := context.WithCancel(t.Context())
+		type key struct{}
+		ctx = context.WithValue(ctx, key{}, "press")
+		var sawCancel, sawValue bool
+		r := b.Act(ctx, callgate.Person, func(ctx context.Context) error {
+			cancel()
+			time.Sleep(time.Second)
+			sawCancel = ctx.Err() != nil
+			sawValue = ctx.Value(key{}) == "press"
+			return nil
+		})
+		if r.Outcome != callgate.OutcomeOK || r.Err != nil {
+			t.Errorf("Act after its caller left = %+v, want OutcomeOK", r)
+		}
+		if sawCancel || !sawValue {
+			t.Errorf("the write saw its caller's cancel %v, kept its values %v; want false, true", sawCancel, sawValue)
+		}
+	})
+}
+
+func TestActKeepsCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start := time.Now()
+		r := b.Act(ctx, callgate.Person, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+		if took := time.Since(start); took != time.Second {
+			t.Errorf("the write ran %v, want the caller's 1s deadline", took)
+		}
+		if r.Outcome != callgate.OutcomeUnknown || !errors.Is(r.Err, context.DeadlineExceeded) {
+			t.Errorf("a write cut by its deadline = %+v, want OutcomeUnknown with the deadline's error", r)
+		}
+	})
+}
+
+func TestActResult(t *testing.T) {
+	inBubble(t, "upstream_refusal", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		fail := okErr(http.StatusConflict)
+		r := b.Act(t.Context(), callgate.Person, returns(fail))
+		if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, fail) || r.Answer.Kind != callgate.OK || r.Answer.Status != http.StatusConflict {
+			t.Errorf("Act = %+v, want OutcomeRefused with the classified 409", r)
+		}
+	})
+	inBubble(t, "may_have_run", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		r := b.Act(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
+		if r.Outcome != callgate.OutcomeUnknown || r.Answer.Cause != httpclient.CauseReset {
+			t.Errorf("Act = %+v, want OutcomeUnknown after a reset", r)
+		}
+	})
+	inBubble(t, "gate_refusal_sends_nothing", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
+		called := false
+		r := b.Act(t.Context(), callgate.Person, func(context.Context) error { called = true; return nil })
+		if called || r.Outcome != callgate.OutcomeRefused {
+			t.Errorf("Act during a hold: ran %v, %+v; want OutcomeRefused and no send", called, r)
+		}
+		refusal(t, r.Err, "upstream_held")
+	})
+	inBubble(t, "learns", func(t *testing.T) {
+		st := newStore()
+		b := newGate(t, st).Bind(secret("key-a"))
+		_ = b.Act(t.Context(), callgate.Person, returns(attributedRefused()))
+		if _, found := st.record(t); !found {
+			t.Error("an action's attributed refusal disabled nothing")
+		}
+	})
+}
+
+func TestActBackgroundMeetsCooldownAndCap(t *testing.T) {
+	inBubble(t, "cooling", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		cool(t, b)
+		called := false
+		r := b.Act(t.Context(), callgate.Background, func(context.Context) error { called = true; return nil })
+		if called || r.Outcome != callgate.OutcomeRefused {
+			t.Errorf("a Background action during a cooldown: ran %v, %+v", called, r)
+		}
+		refusal(t, r.Err, "upstream_cooling")
+		if r := b.Act(t.Context(), callgate.Person, returns(nil)); r.Outcome != callgate.OutcomeOK {
+			t.Errorf("a Person action during a cooldown = %+v, want OutcomeOK", r)
+		}
+	})
+	inBubble(t, "paced", func(t *testing.T) {
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 30 * time.Second}
+		})
+		rt := g.Wrap(&upstream{took: 30 * time.Second})
+		b := g.Bind(secret("key-a"))
+		_ = b.Call(t.Context(), callgate.Person, attempt(rt, "", nil))
+		r := b.Act(t.Context(), callgate.Background, returns(nil))
+		if r.Outcome != callgate.OutcomeRefused {
+			t.Errorf("a Background action at the time cap = %+v", r)
+		}
+		refusal(t, r.Err, "upstream_paced")
+		if r := b.Act(t.Context(), callgate.Person, returns(nil)); r.Outcome != callgate.OutcomeOK {
+			t.Errorf("a Person action at the time cap = %+v, want OutcomeOK", r)
+		}
+	})
+}
+
+func TestActRefusesHeld(t *testing.T) {
+	b := newGate(t, newStore()).Bind(secret("key-a"))
+	called := false
+	r := b.Act(t.Context(), callgate.Held, func(context.Context) error { called = true; return nil })
+	if called || r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, callgate.ErrActionClass) {
+		t.Errorf("Act with Held: ran %v, %+v; want OutcomeRefused with ErrActionClass", called, r)
+	}
+}
+
+func TestSettle(t *testing.T) {
+	unknown := callgate.Result{Outcome: callgate.OutcomeUnknown, Answer: callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseReset}, Err: errBusy}
+	rereadErr := errors.New("re-read failed")
+	cases := []struct {
+		name       string
+		in         callgate.Result
+		done       bool
+		err        error
+		want       callgate.Outcome
+		reread     bool
+		keepsInErr bool
+	}{
+		{name: "done", in: unknown, done: true, want: callgate.OutcomeOK, reread: true},
+		{name: "not_done", in: unknown, want: callgate.OutcomeUnknown, reread: true, keepsInErr: true},
+		{name: "reread_fails", in: unknown, err: rereadErr, want: callgate.OutcomeUnknown, reread: true, keepsInErr: true},
+		{name: "reread_fails_done", in: unknown, done: true, err: rereadErr, want: callgate.OutcomeUnknown, reread: true, keepsInErr: true},
+		{name: "ok_not_reread", in: callgate.Result{Outcome: callgate.OutcomeOK}, done: false, want: callgate.OutcomeOK},
+		{name: "refused_not_reread", in: callgate.Result{Outcome: callgate.OutcomeRefused, Err: errBusy}, done: true, want: callgate.OutcomeRefused, keepsInErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			got := callgate.Settle(t.Context(), tc.in, func(context.Context) (bool, error) { called = true; return tc.done, tc.err })
+			if called != tc.reread {
+				t.Errorf("re-read ran %v, want %v", called, tc.reread)
+			}
+			if got.Outcome != tc.want {
+				t.Errorf("Settle = %+v, want outcome %d", got, tc.want)
+			}
+			if tc.keepsInErr && !errors.Is(got.Err, tc.in.Err) {
+				t.Errorf("Settle's error %v lost the action's %v", got.Err, tc.in.Err)
+			}
+			if got.Outcome == callgate.OutcomeOK && (got.Err != nil || got.Answer != (callgate.Answer{})) {
+				t.Errorf("a settled OK carries %+v, want no error and no answer", got)
+			}
+		})
+	}
+}
+
+func TestSettleWithoutBinding(t *testing.T) {
+	// A container start over a host channel: no reply came, so the app
+	// builds the Answer itself and re-reads the host's runner list.
+	errNoReply := errors.New("host: no reply to the start")
+	a := callgate.Answer{Kind: callgate.Transient, Unsure: true}
+	r := callgate.Result{Outcome: callgate.OutcomeOf(errNoReply, a), Answer: a, Err: errNoReply}
+	if r.Outcome != callgate.OutcomeUnknown {
+		t.Fatalf("OutcomeOf a start with no reply = %d, want OutcomeUnknown", r.Outcome)
+	}
+	runners := []string{"runner-7"}
+	got := callgate.Settle(t.Context(), r, func(context.Context) (bool, error) {
+		for _, id := range runners {
+			if id == "runner-7" {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	if got.Outcome != callgate.OutcomeOK {
+		t.Errorf("Settle after the runner was listed = %+v, want OutcomeOK", got)
+	}
+}
+
+func TestCooldownLetsOneThrough(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := callgate.NewCooldowns(map[string]time.Duration{"rescan": 2 * time.Minute, "search": 10 * time.Minute})
+		var lock sync.Mutex
+		var passed, refused int
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				lock.Lock()
+				defer lock.Unlock()
+				if err := c.Check("rescan", "item-1"); err != nil {
+					refused++
+					return
+				}
+				passed++
+				c.Start("rescan", "item-1", callgate.OutcomeOK)
+			})
+		}
+		wg.Wait()
+		if passed != 1 || refused != 1 {
+			t.Errorf("two requests under the item lock: %d passed, %d refused; want 1 and 1", passed, refused)
+		}
+	})
+}
+
+func TestCooldownRules(t *testing.T) {
+	d := map[string]time.Duration{"rescan": 2 * time.Minute, "search": 10 * time.Minute}
+	inBubble(t, "refusal_until", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		start := time.Now()
+		c.Start("rescan", "item-1", callgate.OutcomeOK)
+		re, ok := errors.AsType[*callgate.RefusedError](c.Check("rescan", "item-1"))
+		if !ok || re.Code != "cooldown_active" || !re.Until.Equal(start.Add(2*time.Minute)) {
+			t.Errorf("Check inside the cooldown = %v, want cooldown_active until 2m", re)
+		}
+		time.Sleep(2 * time.Minute)
+		if err := c.Check("rescan", "item-1"); err != nil {
+			t.Errorf("Check at the deadline: %v; want it passed", err)
+		}
+	})
+	inBubble(t, "unknown_starts", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		c.Start("search", "item-1", callgate.OutcomeUnknown)
+		if err := c.Check("search", "item-1"); err == nil {
+			t.Error("a write that may have run started no cooldown")
+		}
+	})
+	inBubble(t, "refused_starts_none", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		c.Start("search", "item-1", callgate.OutcomeRefused)
+		if err := c.Check("search", "item-1"); err != nil {
+			t.Errorf("a refused write started a cooldown: %v", err)
+		}
+	})
+	inBubble(t, "separate_keys", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		c.Start("rescan", "item-1", callgate.OutcomeOK)
+		if err := c.Check("search", "item-1"); err != nil {
+			t.Errorf("a rescan delayed a search on the same item: %v", err)
+		}
+		if err := c.Check("rescan", "item-2"); err != nil {
+			t.Errorf("a rescan of one item delayed another's: %v", err)
+		}
+	})
+	inBubble(t, "action_without_duration", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		c.Start("grab", "item-1", callgate.OutcomeOK)
+		if err := c.Check("grab", "item-1"); err != nil {
+			t.Errorf("an action with no duration cooled down: %v", err)
+		}
+	})
+}
