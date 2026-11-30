@@ -8,8 +8,8 @@ github.com/cplieger/go/urlform v1.2.0 h1:AQkwiRasHq1e57dzpFyrSRZWgp503XNPJ0DikXQ
 github.com/cplieger/go/urlform v1.2.0/go.mod h1:o7cRPRmslS3o05jpTJHqGKebD4eawAV7rIOB4AdGLao=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
 github.com/evanw/esbuild v0.28.2/go.mod h1:D2vIQZqV/vIf/VRHtViaUtViZmG7o+kKmlBfVQuRi48=
-github.com/srwiley/oksvg v0.0.0-20261130175910-0e2e4b8ba73f h1:k9jiJbqchUrnxN+lAs90LzRoXh6X0dHd0LT8UqBtsdQ=
-github.com/srwiley/oksvg v0.0.0-20261130175910-0e2e4b8ba73f/go.mod h1:/IDkhd6oVxHu5mGDgEZ4saN5eGQzFLH8gM5fUh8Q4uk=
+github.com/srwiley/oksvg v0.0.0-20261130192221-7226c6c68bde h1:MF9B13ldBASIntHFFVpHAn3LqSN3n0TOcKr2ZE9AND4=
+github.com/srwiley/oksvg v0.0.0-20261130192221-7226c6c68bde/go.mod h1:/IDkhd6oVxHu5mGDgEZ4saN5eGQzFLH8gM5fUh8Q4uk=
 github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592 h1:pd3VnNYlvepO3o7LMQI4wWkGfRO3ENSaVl6nR3gi0CM=
 github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592/go.mod h1:nXTWP6+gD5+LUJ8krVhhoeHjvHTutPxMYl5SvkcnJNE=
 golang.org/x/image v0.48.0 h1:1AvuPcuoOTJpA7s4VZ5umrb90T3So0rkB/bSGmxkxik=
