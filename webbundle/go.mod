@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.13
 	github.com/evanw/esbuild v0.28.2
-	github.com/srwiley/oksvg v0.0.0-20261130172509-c469ea92a2c2
+	github.com/srwiley/oksvg v0.0.0-20261130175910-0e2e4b8ba73f
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 	golang.org/x/net v0.63.0
 )
