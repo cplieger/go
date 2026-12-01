@@ -309,6 +309,9 @@ func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
 	c.shape(ep, at)
 	c.textParts(ep, at, r.mount)
 	c.kindAndStatus(ep, at)
+	if ep.Cacheable && (r.mount || ep.Kind != Raw || ep.Method != http.MethodGet) {
+		c.fail("%s: Cacheable is set only on a Raw GET row the binder serves", at)
+	}
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
 	}

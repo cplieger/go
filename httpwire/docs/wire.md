@@ -11,6 +11,7 @@ This page describes what an httpwire API sends and accepts, for anyone writing a
 | `Idempotency-Key` | request | One quoted string of 1 to 255 printable ASCII characters on a `Keyed` row, refused on any other |
 | `If-Match` | request | One quoted tag on an `IfMatch` row: missing is `if_match_required` (428), malformed `if_match_invalid`, another tag `stale_version` (412) |
 | `Feed-Position` | answer | Every 2xx of a row with `Changes`, from the change feed |
+| `Cache-Control` | answer | `no-store` on every answer, refusals, replays and bodiless answers included, except a 2xx or 304 of a `Cacheable` row, which keeps the policy its handler sets, else `private, no-cache`. A mount row (sign-in and key routes served by their own handler) sends `no-store` unless that handler sets another policy on a success |
 | `Retry-After` | answer | Whole seconds, rounded up, on a refusal that carries a wait; the envelope's `retry_after_ms` gives the exact wait |
 
 A row may also take request headers of its own, each an `in: header` parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers `bad_header` (400), with a `fields` entry per refused header named canonically (`X-Thing`). No row takes `Wire-Version`, `X-Request-Id`, `Idempotency-Key`, `If-Match`, `If-None-Match`, a credential, body framing or connection header, or the client version header as its own.

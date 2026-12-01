@@ -85,6 +85,10 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 			s:    script{status: http.StatusNotFound, body: `{"code":"probe_missing","message":"m","remediation":"r","request_id":"a b"}`},
 			want: []string{`request_id "a b"`, "not a valid request id"},
 		},
+		"no Cache-Control": {s: script{body: goodProbe, drop: []string{"Cache-Control"}}, want: []string{"no Cache-Control"}},
+		"a cacheable refusal": {
+			s: script{refuse: "probe_missing", header: map[string]string{"Cache-Control": "max-age=60"}}, want: []string{`Cache-Control "max-age=60"`, "no-store"},
+		},
 		"no Wire-Version":                 {s: script{body: goodProbe, drop: []string{"Wire-Version"}}, want: []string{"Wire-Version"}},
 		"another Wire-Version":            {s: script{body: goodProbe, header: map[string]string{"Wire-Version": "0123456789abcdef"}}, want: []string{"Wire-Version", "0123456789abcdef"}},
 		"no X-Request-Id":                 {s: script{body: goodProbe, drop: []string{"X-Request-Id"}}, want: []string{"no X-Request-Id"}},

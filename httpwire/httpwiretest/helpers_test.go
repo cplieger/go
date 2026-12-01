@@ -347,6 +347,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	status := http.StatusOK
 	body := []byte(s.body)
+	w.Header().Set("Cache-Control", "no-store")
 	if s.refuse != "" {
 		rec, kept := httptest.NewRecorder(), r
 		if s.keptID != "" {

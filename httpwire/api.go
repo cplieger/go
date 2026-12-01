@@ -77,11 +77,11 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
-		a.mux.Handle(pattern(d.Prefix, ep), &route{a.rowHandler(ep, bound[ep.Name])})
+		a.mux.Handle(pattern(d.Prefix, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep})
 	}
 	for _, m := range d.Mounts {
 		for i := range m.Rows {
-			a.mux.Handle(pattern(d.Prefix, &m.Rows[i]), &route{a.mountHandler(&m.Rows[i], m.Handler)})
+			a.mux.Handle(pattern(d.Prefix, &m.Rows[i]), &route{Handler: a.mountHandler(&m.Rows[i], m.Handler), ep: &m.Rows[i], mount: true})
 		}
 	}
 	return a, nil
@@ -92,15 +92,30 @@ func (a *API) Table() *Table { return cloneTable(a.table) }
 
 // route marks a handler the API registered, so ServeHTTP can tell a row
 // from the mux's own not-found, redirect and 405 answers.
-type route struct{ http.Handler }
+type route struct {
+	http.Handler
+	ep    *Endpoint
+	mount bool
+}
 
 // ServeHTTP answers a row, or method_not_allowed with Allow when the path
 // is a row's under another method, or not_found. Every answer carries
-// Wire-Version and the request's X-Request-Id.
+// Wire-Version, the request's X-Request-Id and Cache-Control: no-store,
+// except a Cacheable row's 2xx and 304; a mount row's handler starts from
+// no-store and owns what it sends.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerWireVersion, a.version)
 	r = withRequestID(w, r)
-	if h, _ := a.mux.Handler(r); isRoute(h) {
+	h, _ := a.mux.Handler(r)
+	if rt, ok := h.(*route); ok && rt.mount {
+		w.Header().Set("Cache-Control", "no-store")
+		a.mux.ServeHTTP(w, r)
+		return
+	}
+	cw := &cacheWriter{ResponseWriter: w}
+	w = cw
+	if rt, ok := h.(*route); ok {
+		cw.cacheable = rt.ep.Cacheable
 		a.mux.ServeHTTP(w, r)
 		return
 	}

@@ -227,14 +227,14 @@ func checkLine(s string) error {
 	return nil
 }
 
-// WriteError answers e as the error envelope, at its code's catalog status
-// and with its remediation. It keeps every header the caller set, setting
-// only Content-Type, X-Request-Id and, when e carries one, Retry-After. The
-// body always decodes with DecodeEnvelope: text is capped to the envelope's
-// bounds, and internal_error carries the message "internal error" and
-// nothing else. A code missing from the catalog or a detail not of its
-// code's SetDetail type answers internal_error, and a reason or upstream
-// service outside the grammar is left out, each logged at ERROR; r may be nil.
+// WriteError answers e as the error envelope at its code's catalog status,
+// keeping the caller's headers but Content-Type, X-Request-Id,
+// Cache-Control (no-store) and, when e carries a wait, Retry-After. The
+// body always decodes with DecodeEnvelope: text is capped to its bounds,
+// and internal_error carries only the message "internal error". A code
+// missing from the catalog or a detail not of its SetDetail type answers
+// internal_error, and a reason or upstream service outside the grammar is
+// left out, each logged at ERROR; r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)
@@ -246,6 +246,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	if env.RetryAfterMS > 0 {
 		h.Set("Retry-After", strconv.FormatInt((env.RetryAfterMS+999)/1000, 10))
 	}
+	h.Set("Cache-Control", "no-store")
 	httpserver.WriteJSONStatus(w, status, env)
 }
 

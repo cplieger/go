@@ -76,7 +76,11 @@ type Endpoint struct {
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool
-	List        bool // a list read: takes Page, answers List[T]
+	// Cacheable marks a Raw GET row whose handler sets the Cache-Control
+	// of its 2xx and 304 answers, "private, no-cache" when it sets none.
+	// Every other answer of the API is no-store.
+	Cacheable bool
+	List      bool // a list read: takes Page, answers List[T]
 	// Personal marks a read whose rows differ per principal within one shape;
 	// it names a kind only in a OnePerson table.
 	Personal bool

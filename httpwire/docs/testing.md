@@ -13,6 +13,7 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 - an error that is not an envelope of a code in the row's union, at the catalog's status;
 - a refusal whose `request_id` is missing or not a valid request id;
 - an answer without this API's `Wire-Version`, or whose `X-Request-Id` is not this request's id: the id in the request's context, else its valid inbound `X-Request-Id`, else one Contract gives it.
+- an answer without `Cache-Control`, or a refusal whose `Cache-Control` is not `no-store`.
 
 Contract never compares a refusal's `request_id` with its `X-Request-Id`, because a replayed answer keeps the first request's `request_id` ([wire.md](wire.md)). Which answers replay, and for whom, is the server's rule ([binder.md](binder.md)).
 
