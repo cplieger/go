@@ -3,7 +3,7 @@ module github.com/cplieger/go/wiregen/v3
 go 1.27.4
 
 require (
-	github.com/cplieger/go/filesafe v1.2.0-dev.4
+	github.com/cplieger/go/filesafe v1.2.0
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.13
 	github.com/cplieger/go/httpwire v1.0.0-dev.8
 	github.com/cplieger/go/sealed v1.0.0-dev.1
