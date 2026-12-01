@@ -1,4 +1,11 @@
-import { code, decodeUpstream, type ErrorEnvelope, isObject, MAX_STRING } from "./envelope.js";
+import {
+  boundDetail,
+  code,
+  decodeUpstream,
+  type ErrorEnvelope,
+  isObject,
+  MAX_STRING,
+} from "./envelope.js";
 
 /** The answers one source gives to an open check, a keyed re-read of one item. */
 export const CHECK_ANSWERS = ["same", "updated", "gone", "error"] as const;
@@ -97,8 +104,8 @@ function answerProblem(s: Members): string {
     if (has("upstream") && decodeUpstream(s["upstream"]) === undefined) {
       return "an error answer's upstream breaks the error envelope's rules";
     }
-    if (has("detail") && !isObject(s["detail"])) {
-      return "an error answer's detail is not one JSON object";
+    if (has("detail") && boundDetail(s["detail"]) === undefined) {
+      return "an error answer's detail breaks the error envelope's detail bounds";
     }
     return has("row") || s["stored"] || has("not_stored")
       ? "an error answer carries a row, stored or not_stored"
@@ -123,8 +130,9 @@ function answerProblem(s: Members): string {
 /**
  * Answers `a` when it holds the rules the server checks before it writes an open check's answer:
  * `sources` a list, each entry following SourceCheck's rules, its `upstream` the error envelope's,
- * its `detail` an object (its type is the server's to hold), and each `source` named once (compared exactly). Otherwise it throws a TypeError, which a
- * generated decoder reports as a decode failure. Members the wire does not name are kept.
+ * its `detail` within the envelope's detail bounds (its type is the server's to hold), and each
+ * `source` named once (compared exactly). Otherwise it throws a TypeError, which a generated
+ * decoder reports as a decode failure. Members the wire does not name are kept.
  */
 export function checkChecked<A extends Checked<unknown>>(a: A): A {
   const o: unknown = a;

@@ -6,6 +6,22 @@ export interface FieldError {
   code: string;
   /** A sentence for the user, in the server's words. */
   message: string;
+  /** The bound the value broke, on a `range` code only. */
+  range?: FieldRange;
+}
+
+/** What a field range's bounds count. */
+export const RANGE_UNITS = ["value", "characters", "bytes", "items"] as const;
+Object.freeze(RANGE_UNITS);
+
+/** The bound a `range` field broke; a missing min or max is unbounded on that side. */
+export interface FieldRange {
+  /** The least allowed, a safe integer at most max. */
+  min?: number;
+  /** The most allowed, a safe integer. */
+  max?: number;
+  /** What min and max count: the value itself, or its characters, UTF-8 bytes or items. */
+  of: (typeof RANGE_UNITS)[number];
 }
 
 /**
@@ -41,6 +57,8 @@ export interface ErrorEnvelope {
   retry_after_ms?: number;
   /** What another service said. Untrusted: show it only as quoted text under the app's own sentence. */
   upstream?: { service: string; status?: number; message: string };
+  /** The code's typed detail, one JSON object of the type the server declares for `code`. Untrusted text, as upstream's is. */
+  detail?: Readonly<Record<string, unknown>>;
 }
 
 // The bounds the Go writer and DecodeEnvelope hold too; string lengths are UTF-8 bytes.
@@ -49,6 +67,9 @@ export const MAX_STRING = 4096;
 const MAX_REASON = 64;
 const MAX_FIELDS = 100;
 const MAX_UPSTREAM_MESSAGE = 512;
+/** The most UTF-8 bytes `JSON.stringify` of an envelope's detail may take. */
+export const MAX_DETAIL_BYTES = 4096;
+const MAX_DETAIL_DEPTH = 8;
 
 const CODE = /^[a-z0-9_]+$/;
 const utf8 = new TextEncoder();
@@ -97,9 +118,98 @@ function decodeFields(v: unknown): FieldError[] | undefined {
     if (path === undefined || c === undefined || message === undefined) {
       return undefined;
     }
-    out.push({ path, code: c, message });
+    const f: FieldError = { path, code: c, message };
+    if (Object.hasOwn(item, "range")) {
+      const r = decodeRange(item["range"], c);
+      if (r === undefined) {
+        return undefined;
+      }
+      f.range = r;
+    }
+    out.push(f);
   }
   return out;
+}
+
+function decodeRange(v: unknown, fieldCode: string): FieldRange | undefined {
+  if (fieldCode !== "range" || !isObject(v)) {
+    return undefined;
+  }
+  const of = v["of"];
+  if (!Object.hasOwn(v, "of") || !RANGE_UNITS.some((u) => u === of)) {
+    return undefined;
+  }
+  const r: FieldRange = { of: of as FieldRange["of"] };
+  for (const name of ["min", "max"] as const) {
+    if (Object.hasOwn(v, name)) {
+      const n = integer(v[name], -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+      if (n === undefined) {
+        return undefined;
+      }
+      r[name] = n;
+    }
+  }
+  return r.min !== undefined && r.max !== undefined && r.min > r.max ? undefined : r;
+}
+
+// The runes Go's textsafe.IsUnsafeSingleLine names: C0, DEL, C1, the bidi controls and the
+// line separators, which the Go writer turns into spaces.
+function unsafeRune(c: number): boolean {
+  return (
+    c < 0x20 ||
+    (c >= 0x7f && c <= 0x9f) ||
+    c === 0x61c ||
+    c === 0x200e ||
+    c === 0x200f ||
+    (c >= 0x202a && c <= 0x202e) ||
+    (c >= 0x2066 && c <= 0x2069) ||
+    c === 0x2028 ||
+    c === 0x2029
+  );
+}
+
+function detailString(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    if (unsafeRune(s.charCodeAt(i))) {
+      return false;
+    }
+  }
+  return utf8.encode(s).length <= MAX_UPSTREAM_MESSAGE;
+}
+
+/**
+ * @internal Answers v when it holds the detail bounds the Go writer cleans to: one object, every
+ * string and member name one line of at most 512 UTF-8 bytes, at most 100 members per object and
+ * 100 items per array, nesting at most 8 deep, and JSON.stringify(v) at most MAX_DETAIL_BYTES
+ * UTF-8 bytes; else undefined. It walks with its own stack, as wellFormed does.
+ */
+export function boundDetail(v: unknown): Members | undefined {
+  if (!isObject(v)) {
+    return undefined;
+  }
+  const stack: [unknown, number][] = [[v, 1]];
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const [x, depth] = top;
+    if (typeof x === "string") {
+      if (!detailString(x)) {
+        return undefined;
+      }
+    } else if (Array.isArray(x) || isObject(x)) {
+      const entries = Array.isArray(x)
+        ? (x as readonly unknown[]).map((item): [string, unknown] => ["", item])
+        : Object.entries(x);
+      if (depth > MAX_DETAIL_DEPTH || entries.length > MAX_FIELDS) {
+        return undefined;
+      }
+      for (const [k, item] of entries) {
+        if (!detailString(k)) {
+          return undefined;
+        }
+        stack.push([item, depth + 1]);
+      }
+    }
+  }
+  return utf8.encode(JSON.stringify(v)).length <= MAX_DETAIL_BYTES ? v : undefined;
 }
 
 /** @internal Answers v as an envelope's upstream member, or undefined when it breaks the member's rules. */
@@ -147,12 +257,12 @@ function wellFormed(v: unknown): boolean {
 }
 
 /**
- * Decodes an error body by the rules the Go DecodeEnvelope holds: every string well-formed
- * UTF-16; code, message, remediation and request_id present and strings; code, reason and
- * upstream.service in the code grammar; reason at most 64 bytes, fields at most 100 entries,
- * upstream.message at most 512 bytes and every other string at most 4 KiB; retry_after_ms an
- * integer from 0 to 2^53 - 1 and upstream.status one from 100 to 599. A member present with
- * any other value, null and undefined included, answers undefined; an unknown member is dropped.
+ * Decodes an error body by the Go DecodeEnvelope's rules: strings well-formed UTF-16; code,
+ * message, remediation and request_id present strings; code, reason and upstream.service in the
+ * code grammar; reason at most 64 bytes, fields 100 entries, upstream.message 512 bytes, any other
+ * string 4 KiB; retry_after_ms an integer from 0 to 2^53 - 1, upstream.status one from 100 to 599;
+ * a range by FieldRange's rules; detail in boundDetail's bounds, answered as measured. A member
+ * present with any other value (null, undefined) answers undefined; an unknown one is dropped.
  */
 export function decodeEnvelope(v: unknown): ErrorEnvelope | undefined {
   if (!isObject(v) || !wellFormed(v)) {
@@ -198,6 +308,13 @@ export function decodeEnvelope(v: unknown): ErrorEnvelope | undefined {
       return undefined;
     }
     env.upstream = upstream;
+  }
+  if (Object.hasOwn(v, "detail")) {
+    const detail = boundDetail(v["detail"]);
+    if (detail === undefined) {
+      return undefined;
+    }
+    env.detail = detail;
   }
   return env;
 }

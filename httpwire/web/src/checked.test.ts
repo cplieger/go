@@ -63,6 +63,8 @@ const broken: Record<string, unknown> = {
   "upstream status 99": one({ ...failed, upstream: { ...upstream, status: 99 } }),
   "upstream status fractional": one({ ...failed, upstream: { ...upstream, status: 503.5 } }),
   "upstream on same": one({ ...same, upstream }),
+  "error detail an array": one({ ...failed, detail: [] }),
+  "error detail with a line break": one({ ...failed, detail: { msg: "a\nb" } }),
   "the same source twice, with different answers": {
     sources: [same, { ...updated, source: "sonarr" }],
   },
@@ -80,6 +82,10 @@ const kept: Record<string, Checked<unknown>> = {
       { ...failed, source: "radarr", upstream: { ...upstream, status: 599 } },
     ],
   } as Checked<unknown>,
+  "error detail string of 512 bytes": one({
+    ...failed,
+    detail: { msg: "é".repeat(256) },
+  }) as Checked<unknown>,
   "a member the wire does not name": one({ ...same, seen_at: 1 }) as Checked<unknown>,
   "sources named alike in another case": {
     sources: [same, { ...same, source: "Sonarr" }],
