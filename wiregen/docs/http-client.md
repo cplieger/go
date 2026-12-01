@@ -146,6 +146,14 @@ The generated client calls `@cplieger/reactive/fetch`, which implements this con
 
 `clientRequest` sends the request, adds `Wire-Version` on every method but GET, and decodes a 2xx body with `decode(body, response.status)`, reading it as `spec.answers` declares for that status: a `Blob` for `bytes`, the parsed JSON for `json`, `undefined` for `none`. A `types` entry carries no parameters, and the transport compares a media type by type and subtype alone. A `decode` that throws, which includes an undeclared status, is a `decode` failure, and so is an error body that is no envelope or whose code `spec.codes` does not list. A spec carrying `ifNoneMatch` is sent with it as `If-None-Match`, and a 304 to it answers `{ok: true, status: 304, notModified: true, headers}` before any success check or body read; a 304 to any other spec is a `decode` failure. A failure is returned, never thrown. A module exporting only `EndpointSpec` is enough when the table has no `JSON` or `Raw` row.
 
+## Callers that are not browsers
+
+A CLI, a script or an agent calling the API reads the same document, and three rules keep it working across server upgrades:
+
+- Send no `Wire-Version` unless you reload on a mismatch. The value is the hash of the whole document's normal form, so any change to the wire gives a new one. A write that names an old value answers `wire_mismatch` (409), which tells a browser page to reload; a request that names none is never refused for its version. A long-running caller that sends the value it was built with gets `wire_mismatch` on every write after the next upgrade. The `@cplieger/reactive/fetch` transport sends it, because a page reloads; a TypeScript caller that does not reload generates its client with `WithTransportImport` naming a transport that leaves it out.
+- Branch on the envelope's `code`, never on the status or the `message`. Several codes share one status, and the message is text for a person, which may change without a new wire version. Each operation's `x-error-codes` lists its codes with their status and whether the refused request had no effect.
+- Read a `Keyed` operation's `x-idempotency` for how long you may resend. Within `window_s` seconds of the first request, a resend with the same `Idempotency-Key` joins the run in flight or replays its answer instead of running the write again; after it, the server may no longer hold the first answer, and the resend can run the write again.
+
 ## The OpenAPI document
 
 `WithOpenAPIFiles` writes the table as an OpenAPI 3.1 document, in the JSON Schema 2020-12 dialect:
