@@ -49,16 +49,6 @@ type binderFeed struct{}
 
 func (binderFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
 
-// binderTable is the fixture table with no Keyed row: New holds a Keyed
-// row to an x-idempotency policy this document does not write.
-func binderTable() *httpwire.Table {
-	tbl := table.Table()
-	for i := range tbl.Endpoints {
-		tbl.Endpoints[i].Keyed = false
-	}
-	return tbl
-}
-
 func productBindings() []httpwire.Binding {
 	return []httpwire.Binding{
 		stub[none, table.NotesQuery, none, httpwire.List[table.Note]]("notes.list"),
@@ -67,6 +57,8 @@ func productBindings() []httpwire.Binding {
 		stub[table.NoteParams, none, none, none]("notes.remove"),
 		stub[none, none, none, httpwire.Status[[]table.Note]]("notes.recent"),
 		stub[none, none, table.JobStart, table.Job]("jobs.start"),
+		stub[none, none, table.JobStart, table.Job]("jobs.import"),
+		stub[none, none, table.NoteBody, table.Note]("notes.import"),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
 		httpwire.BindRaw("archive.export", http.NotFoundHandler()),
 		httpwire.BindRaw("auth.sso", http.NotFoundHandler()),
@@ -90,6 +82,7 @@ func productOptions(t *testing.T) []httpwire.Option {
 		httpwire.WithCursorOwner(who),
 		httpwire.WithKeyRate(l, func(*http.Request) (string, bool) { return "", false }),
 		httpwire.WithFeed(binderFeed{}),
+		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
 			Message: func(string) string { return "Install the current client." },
@@ -148,10 +141,10 @@ func paramOf(t *testing.T, op map[string]any, in, name string) map[string]any {
 }
 
 func TestDocumentStartsBinder(t *testing.T) {
-	doc := generatedDoc(t, binderTable(), table.GuardCodes)
+	doc := generatedDoc(t, table.Table(), table.GuardCodes)
 	t.Run("the generated document", func(t *testing.T) {
 		opts := append(productOptions(t), httpwire.WithSchema(doc))
-		if _, err := httpwire.New(binderTable(), productBindings(), opts...); err != nil {
+		if _, err := httpwire.New(table.Table(), productBindings(), opts...); err != nil {
 			t.Fatalf("New refused the generated document:\n%v", err)
 		}
 	})
@@ -184,7 +177,7 @@ func TestDocumentStartsBinder(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			bad := editOperation(t, doc, c.method, c.path, c.edit)
 			opts := append(productOptions(t), httpwire.WithSchema(bad))
-			_, err := httpwire.New(binderTable(), productBindings(), opts...)
+			_, err := httpwire.New(table.Table(), productBindings(), opts...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New(edited document) = %v, want an error containing %q", err, c.want)
 			}
@@ -208,14 +201,14 @@ func operationIDs(t *testing.T, doc []byte) []string {
 }
 
 func TestTablesGenerateApart(t *testing.T) {
-	product := generatedDoc(t, binderTable(), table.GuardCodes)
+	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
 		if got, want := operationIDs(t, host), []string{"host.restart", "host.status"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string
-		for _, ep := range tableRows(binderTable()) {
+		for _, ep := range tableRows(table.Table()) {
 			rows = append(rows, ep.Name)
 		}
 		slices.Sort(rows)

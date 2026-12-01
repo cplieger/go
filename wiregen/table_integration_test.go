@@ -36,6 +36,7 @@ func TestTableClientAgainstTransport(t *testing.T) {
 	want := strings.Join([]string{
 		`rows [["notes.list","notes.list",[200]],["notes.read","notes.read",[200]],["notes.save","notes.save",[200]],` +
 			`["notes.remove","notes.remove",[204]],["notes.recent","notes.recent",[200,204]],["jobs.start","jobs.start",[202]],` +
+			`["jobs.import","jobs.import",[202]],["notes.import","notes.import",[200]],` +
 			`["users.register","users.register",[201,200]],["archive.export","archive.export",[200]],["auth.sso","auth.sso",[303]],` +
 			`["events.stream","events.stream",[200]],["keys.rotate","keys.rotate",[200]],["files.get","files.get",[200]]]`,
 		`register {"ok":true,"status":201,"data":{"id":"u1","name":"n"},"headers":{}}`,
