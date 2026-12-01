@@ -445,13 +445,18 @@ func (a *API) decodeLast(r *http.Request, ep *Endpoint, d *decoded) *Error {
 }
 
 // clientFloor refuses a request whose client header names a version below
-// the floor; a request without the header passes.
+// the floor, or that lacks the header where the floor requires it.
 func (a *API) clientFloor(next http.Handler) http.Handler {
 	f := a.o.floor
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, v := range r.Header.Values(a.table.ClientHeader) {
+		values := r.Header.Values(a.table.ClientHeader)
+		if len(values) == 0 && f.Required != nil && f.Required(r) {
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeUpgrade, Message: f.Message("")})
+			return
+		}
+		for _, v := range values {
 			if f.Below(v) {
-				a.table.Catalog.WriteError(w, r, &Error{Code: "upgrade_required", Message: f.Message(v)})
+				a.table.Catalog.WriteError(w, r, &Error{Code: codeUpgrade, Message: f.Message(v)})
 				return
 			}
 		}

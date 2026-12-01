@@ -130,6 +130,64 @@ func floorOption() httpwire.Option {
 	})
 }
 
+// requiredFloor is floorOption whose header is required on a request
+// carrying the header Require.
+func requiredFloor() httpwire.Option {
+	return httpwire.WithClientFloor(httpwire.ClientFloor{
+		Below:    func(v string) bool { return v < "2" },
+		Message:  func(v string) string { return "This server needs client 2 or later; you run " + v + "." },
+		Required: func(r *http.Request) bool { return r.Header.Get("Require") != "" },
+	})
+}
+
+func TestClientFloorRequired(t *testing.T) {
+	t.Run("a required header that is missing", func(t *testing.T) {
+		o := newOrderCase(t)
+		o.opts["floor"] = requiredFloor()
+		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes"))
+		env := envelopeOf(t, rec)
+		if rec.Code != http.StatusBadRequest || env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run ." {
+			t.Errorf("answer %d %s %q, want 400 upgrade_required with Message(\"\")", rec.Code, env.Code, env.Message)
+		}
+		if len(o.guarded) != 0 || len(o.handled) != 0 {
+			t.Errorf("the guard ran for %v and the handler for %v", o.guarded, o.handled)
+		}
+	})
+	t.Run("a required header below the floor", func(t *testing.T) {
+		o := newOrderCase(t)
+		o.opts["floor"] = requiredFloor()
+		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes", "Fixture-Version", "1"))
+		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run 1." {
+			t.Errorf("answer %d %s %q", rec.Code, env.Code, env.Message)
+		}
+	})
+	t.Run("a mount row's required header that is missing", func(t *testing.T) {
+		c := newCase(t)
+		c.opts["floor"] = requiredFloor()
+		mounted := mountReached(c)
+		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/auth/keys", "", "Require", "yes"))
+		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || *mounted {
+			t.Errorf("answer %d %s, mount reached %v; want upgrade_required first", rec.Code, env.Code, *mounted)
+		}
+	})
+	for name, tc := range map[string]struct {
+		floor  httpwire.Option
+		header []string
+	}{
+		"a required header at the floor": {requiredFloor(), []string{"Require", "yes", "Fixture-Version", "2"}},
+		"a header not required, missing": {requiredFloor(), nil},
+		"a nil Required, header missing": {floorOption(), []string{"Require", "yes"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOrderCase(t)
+			o.opts["floor"] = tc.floor
+			if rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", tc.header...)); rec.Code != http.StatusOK || len(o.handled) != 1 {
+				t.Errorf("answer %d %q, handler ran for %v", rec.Code, rec.Body.String(), o.handled)
+			}
+		})
+	}
+}
+
 func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("a client below the floor", func(t *testing.T) {
 		o := newOrderCase(t)

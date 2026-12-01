@@ -23,7 +23,7 @@ A row's `Headers` is a struct of the request headers its handler reads, each fie
 ## The order on every row
 
 1. A write (any method but GET and HEAD) meets `httpserver.CrossOrigin`, which answers `cross_origin_refused`.
-2. The client version floor answers `upgrade_required` for a client header below the floor.
+2. The client version floor answers `upgrade_required` for a client header below the floor, and, where `ClientFloor.Required` answers true for the request, for a request without the header, with `Message("")`. A nil `Required` leaves the header optional; a header that is present is always checked.
 3. Maintenance refuses or holds the request (below).
 4. The outage: while `WithOutage` names `accounts` or `store`, every row not marked `DuringOutage` answers `accounts_unavailable` or `store_unavailable`.
 5. The guard's `Wrap` admits the principal.

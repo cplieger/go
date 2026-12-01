@@ -38,6 +38,7 @@ const (
 	codeKeyRequired = "idempotency_key_required"
 	codeKeyReused   = "idempotency_key_reused"
 	codeInFlight    = "idempotency_in_flight"
+	codeUpgrade     = "upgrade_required"
 	codeStoreFull   = "idempotency_store_full"
 	codeTooLarge    = "idempotency_answer_too_large"
 	codeBadHeader   = "bad_header"

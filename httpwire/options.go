@@ -84,10 +84,14 @@ type ClientFloor struct {
 	// Message is the one line naming this server's version and the client
 	// release to install.
 	Message func(version string) string
+	// Required reports whether r must carry the client header; a request
+	// it answers true for without one is refused with Message(""). Nil
+	// requires it on no request. A present header is always checked.
+	Required func(r *http.Request) bool
 }
 
 // WithClientFloor turns on the client version floor. New requires it
-// exactly when the table names a ClientHeader, with both functions set.
+// exactly when the table names a ClientHeader, with Below and Message set.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
 }
