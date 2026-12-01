@@ -155,6 +155,13 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 	if !ok {
 		return Endpoint{}, fmt.Errorf("wiregen: row %s has Kind %d, which httpwire does not define", row.Name, row.Kind)
 	}
+	// httpwire.New refuses a document missing these rows' parameters or 304.
+	switch {
+	case row.Headers != nil:
+		return Endpoint{}, fmt.Errorf("wiregen: row %s declares Headers, which this wiregen cannot write yet", row.Name)
+	case row.Conditional:
+		return Endpoint{}, fmt.Errorf("wiregen: row %s is Conditional, which this wiregen cannot write yet", row.Name)
+	}
 	e := Endpoint{
 		Name: row.Name, Method: row.Method, Path: t.Prefix + row.Path, ContentTypes: row.ContentTypes,
 		Summary: row.Summary, Description: row.Description, Kind: kind,

@@ -616,6 +616,36 @@ func TestTableRefusals(t *testing.T) {
 	})
 }
 
+type traceHeaders struct {
+	Trace bool `header:"Fixture-Trace"`
+}
+
+// httpwire.New refuses a document that leaves out a row's Headers
+// parameters or a Conditional row's 304 and If-None-Match, so Generate must
+// refuse what it cannot write rather than write a document New rejects.
+func TestUnsupportedRowsRefused(t *testing.T) {
+	for _, c := range []struct {
+		edit func(*httpwire.Table)
+		name string
+		want string
+	}{
+		{name: "Headers", want: "row notes.read declares Headers", edit: func(tbl *httpwire.Table) {
+			tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.read" })].Headers = reflect.TypeFor[traceHeaders]()
+		}},
+		{name: "Conditional", want: "row archive.export is Conditional", edit: func(tbl *httpwire.Table) {
+			tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "archive.export" })].Conditional = true
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := tableRegistry(t, derivedTable(t, c.edit))
+			err := r.Generate(t.Context(), append(slices.Clone(r.opts), wiregen.WithTSDir(t.TempDir()))...)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Generate = %v, want an error naming %q", err, c.want)
+			}
+		})
+	}
+}
+
 // snapshotRows copies every slice and map a row holds, so a write through
 // the generator's copy shows as a difference.
 func snapshotRows(rows []httpwire.Endpoint) []httpwire.Endpoint {
