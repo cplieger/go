@@ -226,6 +226,18 @@ func stubWriteFile(t *testing.T, fn func(ctx context.Context, path string, data 
 	t.Cleanup(func() { writeFile = old })
 }
 
+func stubOpenRegularNoFollow(t *testing.T, fn func(path string) (*os.File, os.FileInfo, error)) {
+	t.Helper()
+	old := openRegularNoFollow
+	openRegularNoFollow = fn
+	t.Cleanup(func() { openRegularNoFollow = old })
+}
+
+// openRefused is the open(2) error errno answers for path.
+func openRefused(path string, errno syscall.Errno) error {
+	return &fs.PathError{Op: "open", Path: path, Err: errno}
+}
+
 // notDurable makes the writeFile seam answer Durable false, after its write
 // reached the path, while the flag it returns is true.
 func notDurable(t *testing.T) *bool {
@@ -510,6 +522,55 @@ func TestUnsafeKeyFile(t *testing.T) {
 		}
 		checkNoLease(t, path)
 	})
+	// The unprivileged witness of TestForeignKeyFile's real file: the file
+	// is this user's and the euid seen another, and the open is refused
+	// (open(2) EACCES), as for another user's 0600 file. Create on a keyless
+	// KeyFile finds that file at the path: ErrKeyExists, writing nothing.
+	t.Run("another owner, unreadable", func(t *testing.T) {
+		dir := privateDir(t)
+		g := openKeyless(t, filepath.Join(dir, "sealing.key"))
+		path := writeKeyFile(t, dir, text, 0o600)
+		stubGeteuid(t, os.Geteuid()+1)
+		stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+			return nil, nil, openRefused(p, syscall.EACCES)
+		})
+		refused := []error{ErrUnsafeKeyFile, fs.ErrPermission}
+		owned := fmt.Sprintf("owned by uid %d", uint32(os.Geteuid()))
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, refused, []error{ErrKeyFileFormat})
+		if err != nil && !strings.Contains(err.Error(), owned) {
+			t.Errorf("%q does not say %q", err, owned)
+		}
+		checkNoLease(t, path)
+		before := statePath(t, path)
+		checkErr(t, g.Create(t.Context()), path, []error{ErrKeyExists, ErrUnsafeKeyFile, fs.ErrPermission}, nil)
+		checkUnchanged(t, path, before)
+		checkNoLease(t, path)
+	})
+	// A file this user owns and cannot open is not another user's: the
+	// refusal stays the open's, as when the file goes before it is looked at.
+	for _, tc := range []struct {
+		name string
+		gone bool
+	}{{"own file, unreadable", false}, {"unreadable, then gone", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeKeyFile(t, privateDir(t), text, 0o600)
+			if tc.gone {
+				stubGeteuid(t, os.Geteuid()+1)
+			}
+			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+				if tc.gone {
+					if err := os.Remove(p); err != nil {
+						t.Errorf("remove the key file: %v", err)
+					}
+				}
+				return nil, nil, openRefused(p, syscall.EACCES)
+			})
+			f, err := OpenKeyFile(t.Context(), path)
+			checkRefusal(t, f, err, path, []error{fs.ErrPermission}, []error{ErrUnsafeKeyFile})
+			checkNoLease(t, path)
+		})
+	}
 	t.Run("mode 0400", func(t *testing.T) {
 		f := openKeyFile(t, writeKeyFile(t, privateDir(t), text, 0o400))
 		if got := f.Sealer().KeyIDs().Current; got != vectorIDs(t)["K1"] {
