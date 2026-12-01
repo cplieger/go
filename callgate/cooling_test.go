@@ -31,6 +31,21 @@ func TestTransientCooldown(t *testing.T) {
 			t.Errorf("the cooldown after a success is %v, want 1m", d)
 		}
 	})
+	inBubble(t, "success_keeps_the_window", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		for range 4 {
+			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
+			time.Sleep(time.Minute)
+		}
+		_ = b.Call(t.Context(), callgate.Person, returns(nil))
+		time.Sleep(time.Minute)
+		_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
+		called, err := ran(t, b, callgate.Background)
+		if called {
+			t.Fatal("four transients, a success and a fifth transient inside ten minutes: Background ran, want a cooldown")
+		}
+		refusal(t, err, "upstream_cooling")
+	})
 	inBubble(t, "four_do_not_cool", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		for range 4 {

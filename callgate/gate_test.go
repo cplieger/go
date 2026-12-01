@@ -463,16 +463,6 @@ func TestOKWithErrorTeachesNothing(t *testing.T) {
 			t.Error("401, 404, 401, 401 left the credential enabled")
 		}
 	})
-	inBubble(t, "four_transients_and_ok_do_not_cool", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
-		for range 4 {
-			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
-		}
-		_ = b.Call(t.Context(), callgate.Person, returns(okErr(http.StatusNotFound)))
-		if called, err := ran(t, b, callgate.Background); !called || err != nil {
-			t.Errorf("after four transients and an OK error: ran %v, err %v; want no cooldown", called, err)
-		}
-	})
 }
 
 // TestGateRefusalNeverClassified: an attempt Wrap refused sent nothing, so
