@@ -6,7 +6,6 @@ import (
 	"maps"
 	"mime"
 	"net/http"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,80 +17,67 @@ import (
 
 // Kind classifies an endpoint's 2xx body, which decides what the client
 // emits for it.
-type Kind uint8
+type endpointKind uint8
 
-// Endpoint kinds. The zero Kind is no kind: every endpoint states one.
+// The endpoint kinds; tableKinds gives every row one.
 const (
-	// KindJSON answers each success's Response as JSON, or no body when it
+	// endpointJSON answers each success's Response as JSON, or no body when it
 	// is zero; the client gets a descriptor and a function.
-	KindJSON Kind = iota + 1
-	// KindRaw answers a body of one of ContentTypes, which the transport reads as a
+	endpointJSON endpointKind = iota + 1
+	// endpointRaw answers a body of one of ContentTypes, which the transport reads as a
 	// Blob; the client gets a descriptor and a function.
-	KindRaw
-	// KindEventStream answers text/event-stream carrying Registry.Events; the
+	endpointRaw
+	// endpointEventStream answers text/event-stream carrying Registry.Events; the
 	// client gets a descriptor only, whose request names the stream's URL.
-	KindEventStream
-	// KindRedirect answers a redirect a browser navigation follows; the client
+	endpointEventStream
+	// endpointRedirect answers a redirect a browser navigation follows; the client
 	// gets a descriptor only.
-	KindRedirect
+	endpointRedirect
 )
 
 // String returns json, raw, event-stream or redirect, or Kind(n) for a value
 // outside the constants.
-func (k Kind) String() string {
+func (k endpointKind) String() string {
 	switch k {
-	case KindJSON:
+	case endpointJSON:
 		return "json"
-	case KindRaw:
+	case endpointRaw:
 		return "raw"
-	case KindEventStream:
+	case endpointEventStream:
 		return "event-stream"
-	case KindRedirect:
+	case endpointRedirect:
 		return "redirect"
 	default:
 		return fmt.Sprintf("Kind(%d)", uint8(k))
 	}
 }
 
-// ErrorRef is one error an endpoint may answer. Code joins the endpoint's TS
+// errorRef is one error an endpoint may answer. Code joins the endpoint's TS
 // error union and its descriptor's codes. A code means one thing across the
-// registry, so every endpoint listing it gives the same Status and
-// Extensions, whose keys are OpenAPI x- members of that code's entry.
-type ErrorRef struct {
-	Extensions map[string]any
-	// entry is a table code's catalog entry, the members its x-error-codes
-	// entry holds besides Extensions.
+// table, so every endpoint listing it gives the same Status.
+type errorRef struct {
+	// entry is the code's catalog entry, its x-error-codes members.
 	entry  map[string]any
 	Code   string
 	Status int
 }
 
-// Header is one request header an endpoint declares: a typed argument of its
-// TS function, named Arg, sent in the transport's headers. Its value is
-// printable ASCII of MinBytes to MaxBytes bytes.
-type Header struct {
-	Name, Arg, Description string
-	MinBytes, MaxBytes     int
-	Required               bool
-}
-
-// Success is one success response an endpoint answers: Response as JSON at
+// success is one success response an endpoint answers: Response as JSON at
 // Status, or no body when Response is zero.
-type Success struct {
+type success struct {
 	Response Type // zero: no body
 	Status   int  // zero on the first entry only: the kind's default
 	Array    bool // the body is a JSON array of Response
 }
 
-// Endpoint is one HTTP operation of the wire contract. The table is
-// authoritative: generate the client and document from the same values the
-// server binds its routes from, so no second route list can drift from it.
+// endpoint is one table row as the generator reads it; tableEndpoint alone
+// builds one.
 //
 // Params names the path placeholders' struct, its fields' wire names exactly
 // the Path's {name} segments; Query is the query string's struct. Both hold
 // only string, number, boolean or enum fields. Every non-zero Type here
 // joins the registry's types.
-type Endpoint struct {
+type endpoint struct {
 	Extensions map[string]any // OpenAPI x- members of the operation
 	Params     Type
 	Query      Type
@@ -103,28 +89,25 @@ type Endpoint struct {
 	Name   string
 	Method string
 	Path   string
-	// ContentTypes are a KindRaw endpoint's 2xx media types, one or more,
+	// ContentTypes are an endpointRaw endpoint's 2xx media types, one or more,
 	// required there and only there.
 	ContentTypes []string
 	Summary      string
 	Description  string
-	Headers      []Header
-	Errors       []ErrorRef
+	Errors       []errorRef
 	// Security are the operation's alternatives, in order: a request must
 	// satisfy one of them. nil: public.
-	Security []SecurityRequirement
-	// Servers are the servers this operation answers on, in place of the
-	// document's. nil: the document's.
-	Servers []Server
+	Security []securityRequirement
 	// Successes are the success responses it answers, each status once, the
 	// first the primary, which the client's decode tries first. No Successes,
-	// or a zero first Status, is the kind's default: 200, 204 for KindJSON
-	// with no Response, 302 for KindRedirect. Only KindJSON sets Response or
-	// Array, a 204 exactly when it has none. A KindRaw or KindEventStream
-	// endpoint's later ones are a bodiless 204, a KindEventStream's first is
-	// 200, and a KindRedirect's are redirects.
-	Successes []Success
-	// A table row's: the reasons each code carries, the header parameters
+	// or a zero first Status, is the kind's default: 200, 204 for
+	// endpointJSON with no Response, 302 for endpointRedirect. Only
+	// endpointJSON sets Response or Array, a 204 exactly when it has none.
+	// An endpointRaw or endpointEventStream endpoint's later ones are a
+	// bodiless 204, an endpointEventStream's first is 200, and an
+	// endpointRedirect's are redirects.
+	Successes []success
+	// The reasons each code carries, the header parameters
 	// its fields give it, and whether the function takes an idempotency key,
 	// an If-Match tag or an If-None-Match validator.
 	reasons     map[string]httpwire.ReasonSet
@@ -132,23 +115,24 @@ type Endpoint struct {
 	// windowMs is a Keyed row's idempotency window, which its descriptor
 	// carries for a client resending with one key; zero on any other.
 	windowMs    int64
-	Kind        Kind
+	Kind        endpointKind
 	keyed       bool
 	ifMatch     bool
 	conditional bool
 }
 
-// SecurityRequirement is one OpenAPI Security Requirement Object
+// securityRequirement is one OpenAPI Security Requirement Object
 // (https://spec.openapis.org/oas/v3.1.0#security-requirement-object): every
 // scheme it names must be satisfied together, each with its role list, which
 // OAS 3.1 allows for the http, apiKey and mutualTLS schemes wiregen declares.
 // A nil list emits []. An empty requirement makes the operation's security
 // optional.
-type SecurityRequirement map[string][]string
+type securityRequirement map[string][]string
 
 // Server is one OpenAPI Server Object
-// (https://spec.openapis.org/oas/v3.1.0#server-object). URL may hold
-// {name} placeholders, each defined by one of Variables.
+// (https://spec.openapis.org/oas/v3.1.0#server-object), an address a
+// table's listener answers on ([WithServers]). URL may hold {name}
+// placeholders, each defined by one of Variables.
 type Server struct {
 	Variables   map[string]ServerVariable
 	URL         string
@@ -166,22 +150,22 @@ type ServerVariable struct {
 
 // successes returns e's success responses, the primary first with its
 // status resolved to the kind's default when zero.
-func (e *Endpoint) successes() []Success {
-	var primary Success
+func (e *endpoint) successes() []success {
+	var primary success
 	if len(e.Successes) > 0 {
 		primary = e.Successes[0]
 	}
 	if primary.Status == 0 {
 		switch {
-		case e.Kind == KindRedirect:
+		case e.Kind == endpointRedirect:
 			primary.Status = http.StatusFound
-		case e.Kind == KindJSON && primary.Response == (Type{}):
+		case e.Kind == endpointJSON && primary.Response == (Type{}):
 			primary.Status = http.StatusNoContent
 		default:
 			primary.Status = http.StatusOK
 		}
 	}
-	out := make([]Success, 0, max(1, len(e.Successes)))
+	out := make([]success, 0, max(1, len(e.Successes)))
 	out = append(out, primary)
 	if len(e.Successes) > 1 {
 		out = append(out, e.Successes[1:]...)
@@ -196,7 +180,7 @@ type Event struct {
 	Name string
 }
 
-// endpointMethods is the closed set of allowed Endpoint.Method values.
+// endpointMethods is the closed set of allowed endpoint.Method values.
 var endpointMethods = map[string]bool{
 	http.MethodGet: true, http.MethodPost: true, http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true,
 }
@@ -242,7 +226,7 @@ func pascal(name string) string {
 // tsName is e's TS name: its Name's dot-separated parts joined, each after
 // the first with its first letter upper-cased. validateEndpoint refuses an
 // empty part first.
-func (e *Endpoint) tsName() string {
+func (e *endpoint) tsName() string {
 	parts := strings.Split(e.Name, ".")
 	for i := 1; i < len(parts); i++ {
 		parts[i] = pascal(parts[i])
@@ -262,14 +246,6 @@ func codesName(fn string) string { return fn + "Codes" }
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{"clientRequest", "ClientResult", "EndpointSpec", "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS"}
 
-// errorCatalogEntry is the first listing of a code, against which every
-// other listing must agree.
-type errorCatalogEntry struct {
-	ext      map[string]any
-	endpoint string
-	status   int
-}
-
 // checkDocumentOnly records DocumentOnly as a set, refusing every name that
 // is no endpoint and any stream endpoint.
 func (g *generator) checkDocumentOnly() error {
@@ -277,18 +253,18 @@ func (g *generator) checkDocumentOnly() error {
 	for _, n := range g.DocumentOnly {
 		g.documentOnly[n] = true
 	}
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		if !g.documentOnly[e.Name] {
 			continue
 		}
-		if e.Kind == KindEventStream {
+		if e.Kind == endpointEventStream {
 			return fmt.Errorf("wiregen: row %s is a Stream row, whose frames the events module writes, so DocumentOnly cannot leave it out of the TS files", e.Name)
 		}
 	}
 	var unknown []string
 	for _, n := range slices.Sorted(maps.Keys(g.documentOnly)) {
-		if !slices.ContainsFunc(g.Endpoints, func(e Endpoint) bool { return e.Name == n }) {
+		if !slices.ContainsFunc(g.endpoints, func(e endpoint) bool { return e.Name == n }) {
 			unknown = append(unknown, strconv.Quote(n))
 		}
 	}
@@ -299,11 +275,11 @@ func (g *generator) checkDocumentOnly() error {
 }
 
 // clientEndpoints is every endpoint the client module writes, by name.
-func (g *generator) clientEndpoints() []*Endpoint {
-	var out []*Endpoint
-	for i := range g.Endpoints {
-		if !g.documentOnly[g.Endpoints[i].Name] {
-			out = append(out, &g.Endpoints[i])
+func (g *generator) clientEndpoints() []*endpoint {
+	var out []*endpoint
+	for i := range g.endpoints {
+		if !g.documentOnly[g.endpoints[i].Name] {
+			out = append(out, &g.endpoints[i])
 		}
 	}
 	return out
@@ -313,10 +289,9 @@ func (g *generator) clientEndpoints() []*Endpoint {
 // package is loaded, claiming each endpoint's identifiers in taken.
 // Field-level checks that need the loaded types are validateEndpointTypes'.
 func (g *generator) validateEndpoints(taken map[string]string) error {
-	catalog := map[string]errorCatalogEntry{}
 	routes, paths, tsNames := map[string]string{}, map[string]string{}, map[string]string{}
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		if err := validateEndpoint(e); err != nil {
 			return err
 		}
@@ -337,7 +312,7 @@ func (g *generator) validateEndpoints(taken map[string]string) error {
 			return fmt.Errorf("wiregen: endpoints %s and %s are both %s %s", prev, e.Name, e.Method, e.Path)
 		}
 		routes[route] = e.Name
-		if err := validateEndpointErrors(e, catalog); err != nil {
+		if err := validateEndpointErrors(e); err != nil {
 			return err
 		}
 		if err := e.claimIdents(taken); err != nil {
@@ -349,7 +324,7 @@ func (g *generator) validateEndpoints(taken map[string]string) error {
 
 // claimIdents records the identifiers the client emits for e in taken,
 // refusing one already taken.
-func (e *Endpoint) claimIdents(taken map[string]string) error {
+func (e *endpoint) claimIdents(taken map[string]string) error {
 	fn := e.tsName()
 	ids := []string{descriptorName(fn), codesName(fn), pascal(fn) + "Error", pascal(fn) + "Args"}
 	if len(e.reasons) > 0 {
@@ -368,10 +343,10 @@ func (e *Endpoint) claimIdents(taken map[string]string) error {
 }
 
 // hasFunction reports whether the client emits a function for e.
-func (e *Endpoint) hasFunction() bool { return e.Kind == KindJSON || e.Kind == KindRaw }
+func (e *endpoint) hasFunction() bool { return e.Kind == endpointJSON || e.Kind == endpointRaw }
 
 // validateEndpoint checks one endpoint's own fields.
-func validateEndpoint(e *Endpoint) error {
+func validateEndpoint(e *endpoint) error {
 	if e.Name == "" {
 		return errors.New("wiregen: an endpoint has no Name")
 	}
@@ -399,37 +374,21 @@ func validateEndpoint(e *Endpoint) error {
 	if (len(pathParams(e.Path)) > 0) != (e.Params != (Type{})) {
 		return fmt.Errorf("wiregen: endpoint %s must set Params exactly when its path has placeholders", e.Name)
 	}
-	if err := validateExtensions("endpoint "+e.Name, e.Extensions); err != nil {
-		return err
-	}
-	if err := validateServers(e); err != nil {
-		return err
-	}
-	return validateHeaders(e)
+	return nil
 }
 
 // validateKind checks the fields each kind allows besides its successes.
-func validateKind(e *Endpoint) error {
-	switch e.Kind {
-	case KindJSON, KindRaw, KindEventStream, KindRedirect:
-	case 0:
-		return fmt.Errorf("wiregen: endpoint %s has no Kind", e.Name)
-	default:
-		return fmt.Errorf("wiregen: endpoint %s has unknown kind %s", e.Name, e.Kind)
-	}
-	if (e.Kind == KindRaw) != (len(e.ContentTypes) > 0) {
+func validateKind(e *endpoint) error {
+	if (e.Kind == endpointRaw) != (len(e.ContentTypes) > 0) {
 		return fmt.Errorf("wiregen: endpoint %s must set ContentTypes exactly when it is kind raw", e.Name)
 	}
 	if err := validateContentTypes(e); err != nil {
 		return err
 	}
-	if e.Kind == KindEventStream || e.Kind == KindRedirect {
+	if e.Kind == endpointEventStream || e.Kind == endpointRedirect {
 		if e.Method != http.MethodGet {
 			return fmt.Errorf("wiregen: endpoint %s is kind %s and must be a GET", e.Name, e.Kind)
 		}
-	}
-	if e.Kind == KindRedirect && len(e.Headers) > 0 {
-		return fmt.Errorf("wiregen: endpoint %s is kind redirect, which a navigation follows with no headers of its own", e.Name)
 	}
 	return nil
 }
@@ -438,7 +397,7 @@ func validateKind(e *Endpoint) error {
 // carrying parameters, and one media type listed twice, compared as
 // mime.ParseMediaType lowers it. The transport matches an answer by type
 // and subtype alone, so a parameter would never be checked.
-func validateContentTypes(e *Endpoint) error {
+func validateContentTypes(e *endpoint) error {
 	seen := map[string]bool{}
 	for _, ct := range e.ContentTypes {
 		// ParseMediaType also takes a Content-Disposition's bare token, so the
@@ -458,7 +417,7 @@ func validateContentTypes(e *Endpoint) error {
 	return nil
 }
 
-// isRedirectStatus reports whether st is a status a KindRedirect endpoint
+// isRedirectStatus reports whether st is a status an endpointRedirect endpoint
 // answers.
 func isRedirectStatus(st int) bool {
 	switch st {
@@ -477,7 +436,7 @@ func isSuccess2xx(st int) bool {
 
 // validateSuccesses checks each of e's successes against its kind and its
 // place, and that no status repeats.
-func validateSuccesses(e *Endpoint) error {
+func validateSuccesses(e *endpoint) error {
 	successes := e.successes()
 	seen := make(map[int]bool, len(successes))
 	for i := range successes {
@@ -497,15 +456,15 @@ func validateSuccesses(e *Endpoint) error {
 }
 
 // validateSuccess checks one success's status and body against e's kind.
-func validateSuccess(e *Endpoint, s *Success, primary bool) error {
+func validateSuccess(e *endpoint, s *success, primary bool) error {
 	hasBody := s.Response != (Type{})
-	if e.Kind != KindJSON && (hasBody || s.Array) {
+	if e.Kind != endpointJSON && (hasBody || s.Array) {
 		return fmt.Errorf("wiregen: endpoint %s is kind %s, so its success %d cannot set Response or Array; drop them, since only kind json answers a JSON body", e.Name, e.Kind, s.Status)
 	}
 	if s.Array && !hasBody {
 		return fmt.Errorf("wiregen: endpoint %s success %d sets Array without a Response; set Response to the element type or drop Array", e.Name, s.Status)
 	}
-	if e.Kind == KindRedirect {
+	if e.Kind == endpointRedirect {
 		if !isRedirectStatus(s.Status) {
 			return fmt.Errorf("wiregen: endpoint %s is kind redirect and has success status %d, which is not a redirect; use 301, 302, 303, 307 or 308", e.Name, s.Status)
 		}
@@ -514,7 +473,7 @@ func validateSuccess(e *Endpoint, s *Success, primary bool) error {
 	if !isSuccess2xx(s.Status) {
 		return fmt.Errorf("wiregen: endpoint %s has success status %d, which is not a 2xx other than 205; list a failure in Errors instead", e.Name, s.Status)
 	}
-	if e.Kind == KindEventStream && primary && s.Status != http.StatusOK {
+	if e.Kind == endpointEventStream && primary && s.Status != http.StatusOK {
 		return fmt.Errorf("wiregen: endpoint %s is kind event-stream and answers %d first; an EventSource reads a stream only from a 200 (https://html.spec.whatwg.org/multipage/server-sent-events.html), so its first success is 200", e.Name, s.Status)
 	}
 	return validateSuccessBody(e, s, primary)
@@ -524,26 +483,26 @@ func validateSuccess(e *Endpoint, s *Success, primary bool) error {
 // status: a 204 exactly when it has no body. A raw endpoint's transport
 // reads every 2xx as a Blob, so only its first success answers a body, and
 // an event stream's later successes are bodiless like a raw one's.
-func validateSuccessBody(e *Endpoint, s *Success, primary bool) error {
+func validateSuccessBody(e *endpoint, s *success, primary bool) error {
 	hasBody := s.Response != (Type{})
 	switch {
 	case hasBody && s.Status == http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s success 204 sets a Response, but a 204 has no body; drop Response or use another 2xx", e.Name)
-	case e.Kind == KindJSON && !hasBody && s.Status != http.StatusNoContent:
+	case e.Kind == endpointJSON && !hasBody && s.Status != http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s success %d has no Response, but only a 204 has no body; set Response or use 204", e.Name, s.Status)
-	case e.Kind == KindRaw && primary && s.Status == http.StatusNoContent:
+	case e.Kind == endpointRaw && primary && s.Status == http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s is kind raw and answers 204 first, but its first success answers a %s body; use another 2xx", e.Name, strings.Join(e.ContentTypes, " or "))
-	case e.Kind != KindJSON && !primary && s.Status != http.StatusNoContent:
+	case e.Kind != endpointJSON && !primary && s.Status != http.StatusNoContent:
 		return fmt.Errorf("wiregen: endpoint %s is kind %s, whose only success after the first is a 204 with no body, and has success status %d; use 204", e.Name, e.Kind, s.Status)
 	}
 	return nil
 }
 
-// validateServers checks each of e's servers.
-func validateServers(e *Endpoint) error {
-	for i := range e.Servers {
-		if err := validateServer(&e.Servers[i]); err != nil {
-			return fmt.Errorf("wiregen: endpoint %s %w", e.Name, err)
+// validateServers checks each server WithServers names.
+func validateServers(servers []Server) error {
+	for i := range servers {
+		if err := validateServer(&servers[i]); err != nil {
+			return fmt.Errorf("wiregen: WithServers %w", err)
 		}
 	}
 	return nil
@@ -666,20 +625,9 @@ func badServerRune(s string) (rune, bool) {
 	return 0, false
 }
 
-// validateExtensions rejects an extension key outside OpenAPI's x- space
-// (https://spec.openapis.org/oas/v3.1.0#specification-extensions).
-func validateExtensions(owner string, ext map[string]any) error {
-	for _, k := range slices.Sorted(maps.Keys(ext)) {
-		if !strings.HasPrefix(k, "x-") || len(k) == 2 {
-			return fmt.Errorf("wiregen: %s has extension %q, which must start with x-", owner, k)
-		}
-	}
-	return nil
-}
-
-// validateEndpointErrors checks e's error list and records each code's first
-// listing in catalog, rejecting a listing that disagrees with it.
-func validateEndpointErrors(e *Endpoint, catalog map[string]errorCatalogEntry) error {
+// validateEndpointErrors refuses a code that is not lower snake case or is
+// listed twice; the catalog gives each code its one status.
+func validateEndpointErrors(e *endpoint) error {
 	seen := map[string]bool{}
 	for _, er := range e.Errors {
 		if !isErrorCode(er.Code) {
@@ -689,30 +637,8 @@ func validateEndpointErrors(e *Endpoint, catalog map[string]errorCatalogEntry) e
 			return fmt.Errorf("wiregen: endpoint %s lists error %s twice", e.Name, er.Code)
 		}
 		seen[er.Code] = true
-		if er.Status < 400 || er.Status > 599 {
-			return fmt.Errorf("wiregen: endpoint %s error %s has status %d, outside 400 to 599", e.Name, er.Code, er.Status)
-		}
-		if err := validateExtensions("endpoint "+e.Name+" error "+er.Code, er.Extensions); err != nil {
-			return err
-		}
-		prev, ok := catalog[er.Code]
-		if !ok {
-			catalog[er.Code] = errorCatalogEntry{endpoint: e.Name, status: er.Status, ext: er.Extensions}
-			continue
-		}
-		if prev.status != er.Status || !reflect.DeepEqual(normExt(prev.ext), normExt(er.Extensions)) {
-			return fmt.Errorf("wiregen: error %s differs between endpoints %s and %s; a code has one status and one set of extensions", er.Code, prev.endpoint, e.Name)
-		}
 	}
 	return nil
-}
-
-// normExt makes a nil and an empty extension map compare equal.
-func normExt(m map[string]any) map[string]any {
-	if len(m) == 0 {
-		return nil
-	}
-	return m
 }
 
 // isErrorCode reports whether code is lower snake case.
@@ -723,48 +649,6 @@ func isErrorCode(code string) bool {
 	for i := 1; i < len(code); i++ {
 		c := code[i]
 		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
-			return false
-		}
-	}
-	return true
-}
-
-// validateHeaders checks e's declared headers.
-func validateHeaders(e *Endpoint) error {
-	names := map[string]bool{}
-	args := map[string]bool{}
-	for _, h := range e.Headers {
-		if !isHTTPToken(h.Name) {
-			return fmt.Errorf("wiregen: endpoint %s header %q is not an HTTP field name", e.Name, h.Name)
-		}
-		lower := strings.ToLower(h.Name)
-		if names[lower] {
-			return fmt.Errorf("wiregen: endpoint %s declares header %s twice", e.Name, h.Name)
-		}
-		names[lower] = true
-		if !isValidTSIdent(h.Arg) {
-			return fmt.Errorf("wiregen: endpoint %s header %s has Arg %q, which is not a valid TS identifier", e.Name, h.Name, h.Arg)
-		}
-		if args[h.Arg] {
-			return fmt.Errorf("wiregen: endpoint %s has two headers with Arg %s", e.Name, h.Arg)
-		}
-		args[h.Arg] = true
-		if h.MinBytes < 0 || h.MaxBytes < 1 || h.MinBytes > h.MaxBytes {
-			return fmt.Errorf("wiregen: endpoint %s header %s needs 0 <= MinBytes <= MaxBytes and MaxBytes >= 1, got %d and %d", e.Name, h.Name, h.MinBytes, h.MaxBytes)
-		}
-	}
-	return nil
-}
-
-// isHTTPToken reports whether s is an RFC 9110 token, the grammar of a field
-// name (https://www.rfc-editor.org/rfc/rfc9110#section-5.6.2).
-func isHTTPToken(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if !isAlnum(c) && !strings.ContainsRune("!#$%&'*+-.^_`|~", rune(c)) {
 			return false
 		}
 	}
@@ -866,7 +750,6 @@ type endpointArgs struct {
 	body        string // the body's TS type; "" when the endpoint takes none
 	params      []argField
 	query       []argField
-	headers     []Header
 	keyed       bool // takes idempotencyKey, the raw key
 	ifMatch     bool // takes ifMatch, the tag a read answered
 	conditional bool // takes an optional ifNoneMatch, the validator a page holds
@@ -880,7 +763,7 @@ const (
 )
 
 func (a *endpointArgs) empty() bool {
-	return len(a.params)+len(a.query)+len(a.headers) == 0 && a.body == "" && !a.keyed && !a.ifMatch && !a.conditional
+	return len(a.params)+len(a.query) == 0 && a.body == "" && !a.keyed && !a.ifMatch && !a.conditional
 }
 
 // formatted reports whether request() formats a header that may refuse
@@ -914,11 +797,6 @@ func (a *endpointArgs) optional() bool {
 			return false
 		}
 	}
-	for _, h := range a.headers {
-		if h.Required {
-			return false
-		}
-	}
 	return true
 }
 
@@ -926,9 +804,9 @@ func (a *endpointArgs) optional() bool {
 // fields match the placeholders and are required scalars, that Query fields
 // are scalars, and that no two arguments share a name. It records each endpoint's arguments for the emitter.
 func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpointArgs, error) {
-	out := make(map[string]*endpointArgs, len(g.Endpoints))
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	out := make(map[string]*endpointArgs, len(g.endpoints))
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		args, err := g.resolveArgs(e, engine)
 		if err != nil {
 			return nil, err
@@ -940,8 +818,8 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 
 // resolveArgs builds e's arguments object from its loaded Params and Query,
 // refusing two arguments of one name.
-func (g *generator) resolveArgs(e *Endpoint, engine *astEngine) (*endpointArgs, error) {
-	args := &endpointArgs{headers: e.Headers, keyed: e.keyed, ifMatch: e.ifMatch, conditional: e.conditional}
+func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, error) {
+	args := &endpointArgs{keyed: e.keyed, ifMatch: e.ifMatch, conditional: e.conditional}
 	var err error
 	if e.Params != (Type{}) {
 		if args.params, err = paramsFields(e, engine); err != nil {
@@ -991,15 +869,12 @@ func (a *endpointArgs) members() []argMember {
 	if a.conditional {
 		members = append(members, argMember{argIfNoneMatch, "the If-None-Match validator"})
 	}
-	for _, h := range a.headers {
-		members = append(members, argMember{h.Arg, "header " + h.Name})
-	}
 	return members
 }
 
 // paramsFields returns e's Params fields, which must be required and name
 // exactly the path's placeholders.
-func paramsFields(e *Endpoint, engine *astEngine) ([]argField, error) {
+func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
 	fields, err := scalarFields(e, roleParams, e.Params, engine)
 	if err != nil {
 		return nil, err
@@ -1020,7 +895,7 @@ func paramsFields(e *Endpoint, engine *astEngine) ([]argField, error) {
 
 // scalarFields returns wt's fields as arguments, refusing any that is not a
 // URL scalar or, in a Query, a list of one.
-func scalarFields(e *Endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
+func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
 	label := wt.Name
 	if sp, ok := engine.gen.instances[wt.Name]; ok {
@@ -1150,7 +1025,7 @@ func (g *generator) emitEndpointsMap(w *strings.Builder) {
 
 // emitEndpoint writes one endpoint's arguments interface, codes and error
 // union, descriptor and, for JSON and raw endpoints, its function.
-func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpointArgs, st *clientState) {
+func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clientState) {
 	fn := e.tsName()
 	argsType := pascal(fn) + "Args"
 	errType := pascal(fn) + "Error"
@@ -1235,7 +1110,7 @@ const notModifiedArm = "{ readonly ok: true; readonly status: 304; readonly notM
 
 // emitReasons writes the reasons each code of e's union may carry, in the
 // union's order; an open set also takes any other string.
-func emitReasons(w *strings.Builder, e *Endpoint, name string) {
+func emitReasons(w *strings.Builder, e *endpoint, name string) {
 	if len(e.reasons) == 0 {
 		return
 	}
@@ -1260,7 +1135,7 @@ func emitReasons(w *strings.Builder, e *Endpoint, name string) {
 }
 
 // statusList renders successes' statuses as a TS array literal, in order.
-func statusList(successes []Success) string {
+func statusList(successes []success) string {
 	statuses := make([]string, len(successes))
 	for i, s := range successes {
 		statuses[i] = strconv.Itoa(s.Status)
@@ -1302,9 +1177,6 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 	if args.conditional {
 		member(jsDoc("", "The ETag of the copy held, sent as If-None-Match; a 304 answers notModified."), argIfNoneMatch, tsString, true)
 	}
-	for _, h := range args.headers {
-		member(jsDoc("", h.Description), h.Arg, tsString, !h.Required)
-	}
 	w.WriteString("}\n\n")
 }
 
@@ -1316,12 +1188,12 @@ func useArgType(ts string, used *usedIdents) {
 }
 
 // emitRequestBody writes request()'s statements, building the EndpointSpec.
-func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpointArgs, st *clientState) {
+func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpointArgs, st *clientState) {
 	for _, p := range args.segmentParams() {
 		st.segments = true
 		w.WriteString("    if (unsafeSegment(args." + p.name + ")) {\n      return undefined;\n    }\n")
 	}
-	sendsHeaders := len(args.headers) > 0 || args.formatted()
+	sendsHeaders := args.formatted()
 	if sendsHeaders {
 		w.WriteString("    const headers: globalThis.Record<string, string> = {};\n")
 	}
@@ -1330,16 +1202,6 @@ func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpoi
 	}
 	if args.ifMatch {
 		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
-	}
-	if len(args.headers) > 0 {
-		for _, h := range args.headers {
-			set := "headers[\"" + h.Name + "\"] = args." + h.Arg + ";"
-			if h.Required {
-				w.WriteString("    " + set + "\n")
-				continue
-			}
-			w.WriteString("    if (args." + h.Arg + " !== undefined) {\n      " + set + "\n    }\n")
-		}
 	}
 	w.WriteString("    return {\n")
 	w.WriteString("      method: \"" + e.Method + "\",\n")
@@ -1361,17 +1223,17 @@ func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpoi
 
 // answersLiteral renders the spec's answers: each success status and the
 // body the document declares at it, the shape the transport reads it by.
-func answersLiteral(e *Endpoint) string {
+func answersLiteral(e *endpoint) string {
 	successes := e.successes()
 	parts := make([]string, len(successes))
 	for i, s := range successes {
 		shape := `{ body: "none" }`
 		switch {
-		case e.Kind == KindRaw && i == 0:
+		case e.Kind == endpointRaw && i == 0:
 			shape = bytesAnswer(e.ContentTypes)
-		case e.Kind == KindEventStream && i == 0:
+		case e.Kind == endpointEventStream && i == 0:
 			shape = bytesAnswer([]string{"text/event-stream"})
-		case e.Kind == KindJSON && s.Response != (Type{}):
+		case e.Kind == endpointJSON && s.Response != (Type{}):
 			shape = `{ body: "json" }`
 		}
 		parts[i] = strconv.Itoa(s.Status) + ": " + shape
@@ -1390,12 +1252,12 @@ func bytesAnswer(types []string) string {
 
 // formatterImports are the httpwire header formatters the client of
 // endpoints imports: one per header some endpoint formats.
-func formatterImports(endpoints []*Endpoint) []string {
+func formatterImports(endpoints []*endpoint) []string {
 	var out []string
-	if slices.ContainsFunc(endpoints, func(e *Endpoint) bool { return e.keyed }) {
+	if slices.ContainsFunc(endpoints, func(e *endpoint) bool { return e.keyed }) {
 		out = append(out, formatKey)
 	}
-	if slices.ContainsFunc(endpoints, func(e *Endpoint) bool { return e.ifMatch }) {
+	if slices.ContainsFunc(endpoints, func(e *endpoint) bool { return e.ifMatch }) {
 		out = append(out, formatTag)
 	}
 	return out
@@ -1441,11 +1303,11 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 
 // endpointResult returns e's success type and its descriptor's decode, which
 // takes the answer's status and decodes the body that status declares.
-func (g *generator) endpointResult(e *Endpoint, st *clientState) (tsType, decode string) {
+func (g *generator) endpointResult(e *endpoint, st *clientState) (tsType, decode string) {
 	successes := e.successes()
 	bodies := make([]successBody, len(successes))
 	for i, s := range successes {
-		if e.Kind == KindRaw && i == 0 {
+		if e.Kind == endpointRaw && i == 0 {
 			st.blob = true
 			bodies[i] = successBody{tsType: "globalThis.Blob", call: "decodeBlob(v)"}
 			continue
@@ -1484,7 +1346,7 @@ func (g *generator) jsonBody(t Type, array bool, st *clientState) successBody {
 // decode that picks the body by status, in successes' order, and throws on
 // any other status in the decoders' TypeError form, which the transport
 // reports as a decode failure.
-func statusDispatch(successes []Success, bodies []successBody) (tsType, decode string) {
+func statusDispatch(successes []success, bodies []successBody) (tsType, decode string) {
 	statuses := make([]string, len(successes))
 	for i, s := range successes {
 		statuses[i] = strconv.Itoa(s.Status)

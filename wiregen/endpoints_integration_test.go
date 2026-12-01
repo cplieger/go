@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sealed"
 	"github.com/cplieger/go/wiregen/v3"
@@ -69,10 +70,8 @@ const holders: readonly string[] = ["a/b", "c"];
 log("listHolders.spec", (await listHolders({ path: holders, kind: ["movie", "series"] }), last().path));
 
 respondWith(() => ({ status: 202, body: { id: "job-1" } }));
-log("startJob", await startJob({ body: { item: "a" }, idempotencyKey: "k" }));
+log("startJob", await startJob({ body: { item: "a" } }));
 log("startJob.spec", last());
-await startJob({ body: { item: "a" } });
-log("startJob.nokey", last().headers ?? null);
 
 const codes: readonly StartJobError[] = startJobEndpoint.codes;
 log("startJob.codes", codes);
@@ -134,68 +133,40 @@ try {
 `
 
 // clientRegistry is a registry over every kind, with params, a query, a
-// query list, a body, a declared header, an array response, no-body
-// responses, extra successes and events.
-func clientRegistry() *testRegistry {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
-	params := wiregen.TypeRef[client.ItemParams]()
-	internal := wiregen.ErrorRef{Code: "internal_error", Status: 500}
-	r.Endpoints = []wiregen.Endpoint{
-		{
-			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Kind: wiregen.KindJSON,
-			Params: params, Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item]()}},
-			Errors: []wiregen.ErrorRef{{Code: "item_unknown", Status: 404}, internal},
+// query list, a body, an array response, no-body responses, extra successes
+// and events.
+func clientRegistry(t testing.TB) *testRegistry {
+	params := typ[client.ItemParams]()
+	r := newEndpointRegistry(t,
+		httpwire.Endpoint{
+			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[client.Item](),
+			Errors: []httpserver.ErrorCode{"item_unknown", "internal_error"},
 		},
-		{
-			Name: "listItems", Method: "GET", Path: "/api/items", Kind: wiregen.KindJSON,
-			Query: wiregen.TypeRef[client.ListQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item](), Array: true}},
-			Errors: []wiregen.ErrorRef{internal},
+		httpwire.Endpoint{Name: "listItems", Method: "GET", Path: "/api/items", Query: typ[client.ListQuery](), Response: typ[[]client.Item]()},
+		httpwire.Endpoint{
+			Name: "startJob", Method: "POST", Path: "/api/jobs", Request: typ[client.StartRequest](), Status: 202, Response: typ[client.Job](),
+			Errors: []httpserver.ErrorCode{"job_capacity", "internal_error"},
 		},
-		{
-			Name: "startJob", Method: "POST", Path: "/api/jobs", Kind: wiregen.KindJSON,
-			Request: wiregen.TypeRef[client.StartRequest](), Successes: []wiregen.Success{{Status: 202, Response: wiregen.TypeRef[client.Job]()}},
-			Headers: []wiregen.Header{{Name: "Idempotency-Key", Arg: "idempotencyKey", MinBytes: 1, MaxBytes: 255}},
-			Errors:  []wiregen.ErrorRef{{Code: "job_capacity", Status: 429}, internal},
+		httpwire.Endpoint{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Params: params},
+		httpwire.Endpoint{Name: "adminUsers", Method: "GET", Path: "/api/users", Query: typ[client.RequiredQuery](), Response: typ[[]client.Item]()},
+		httpwire.Endpoint{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
+		httpwire.Endpoint{
+			Name: "users.register", Method: "POST", Path: "/api/users", Request: typ[client.StartRequest](), Status: 201, Response: typ[client.Job](),
+			Successes: []httpwire.Success{{Status: 200, Response: typ[client.Job]()}},
 		},
-		{
-			Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Kind: wiregen.KindJSON,
-			Params: params, Errors: []wiregen.ErrorRef{internal},
+		httpwire.Endpoint{Name: "waitEvents", Method: "POST", Path: "/api/events/wait", Response: typ[client.Position](), Successes: []httpwire.Success{{Status: 204}}},
+		httpwire.Endpoint{
+			Name: "thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"},
+			Successes: []httpwire.Success{{Status: 204}},
 		},
-		{
-			Name: "adminUsers", Method: "GET", Path: "/api/users", Kind: wiregen.KindJSON,
-			Query: wiregen.TypeRef[client.RequiredQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item](), Array: true}},
+		httpwire.Endpoint{
+			Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
+			Events: []httpwire.Event{{Name: "position", Data: typ[client.Position]()}, {Name: "tick", Data: typ[client.Tick]()}},
 		},
-		{
-			Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: wiregen.KindRaw,
-			Params: params, ContentTypes: []string{"image/jpeg"}, Errors: []wiregen.ErrorRef{internal},
-		},
-		{
-			Name: "users.register", Method: "POST", Path: "/api/users", Kind: wiregen.KindJSON,
-			Request:   wiregen.TypeRef[client.StartRequest](),
-			Successes: []wiregen.Success{{Status: 201, Response: wiregen.TypeRef[client.Job]()}, {Status: 200, Response: wiregen.TypeRef[client.Job]()}},
-			Errors:    []wiregen.ErrorRef{internal},
-		},
-		{
-			Name: "waitEvents", Method: "POST", Path: "/api/events/wait", Kind: wiregen.KindJSON,
-			Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Position]()}, {Status: 204}},
-		},
-		{
-			Name: "thumbnail", Method: "GET", Path: "/api/items/{id}/thumbnail", Kind: wiregen.KindRaw,
-			Params: params, ContentTypes: []string{"image/jpeg"}, Successes: []wiregen.Success{{}, {Status: 204}},
-		},
-		{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
-		{Name: "oidcCallback", Method: "GET", Path: "/api/oidc/callback", Kind: wiregen.KindRedirect},
-		{
-			Name: "listHolders", Method: "GET", Path: "/api/holders", Kind: wiregen.KindJSON,
-			Query: wiregen.TypeRef[client.PathsQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item](), Array: true}},
-		},
-	}
-	r.Events = []wiregen.Event{
-		{Name: "position", Data: wiregen.TypeRef[client.Position]()},
-		{Name: "tick", Data: wiregen.TypeRef[client.Tick]()},
-	}
-	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Kind]()}
-	r.ErrorEnvelope = wiregen.TypeRef[client.ErrorBody]()
+		httpwire.Endpoint{Name: "oidcCallback", Method: "GET", Path: "/api/oidc/callback", Kind: httpwire.Redirect},
+		httpwire.Endpoint{Name: "listHolders", Method: "GET", Path: "/api/holders", Query: typ[client.PathsQuery](), Response: typ[[]client.Item]()},
+	)
+	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[client.Genre]()}
 	return r
 }
 
@@ -203,7 +174,7 @@ func clientRegistry() *testRegistry {
 // transport exporting only clientRequest, EndpointSpec and ClientResult, and
 // runs every endpoint kind through it under node.
 func TestClientAgainstTransport(t *testing.T) {
-	out := runTS(t, clientRegistry(), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
+	out := runTS(t, clientRegistry(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
 	want := strings.Join([]string{
 		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
 		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"]}`,
@@ -214,8 +185,7 @@ func TestClientAgainstTransport(t *testing.T) {
 		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
 		`listHolders.spec "/api/holders?path=a%2Fb&path=c&kind=movie&kind=series"`,
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
-		`startJob.spec {"method":"POST","path":"/api/jobs","headers":{"Idempotency-Key":"k"},"body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"]}`,
-		`startJob.nokey {}`,
+		`startJob.spec {"method":"POST","path":"/api/jobs","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"]}`,
 		`startJob.codes ["job_capacity","internal_error"]`,
 		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
@@ -234,8 +204,8 @@ func TestClientAgainstTransport(t *testing.T) {
 		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
 		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
-		`events.spec {"method":"GET","path":"/api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":[]}`,
-		`oidc.spec {"method":"GET","path":"/api/oidc/callback","answers":{"302":{"body":"none"}},"codes":[]}`,
+		`events.spec {"method":"GET","path":"/api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":["internal_error"]}`,
+		`oidc.spec {"method":"GET","path":"/api/oidc/callback","answers":{"302":{"body":"none"}},"codes":["internal_error"]}`,
 		`rows [["adminUsers",[200]],["deleteItem",[204]],["events.stream",[200]],["getItem",[200]],["listHolders",[200]],["listItems",[200]],` +
 			`["oidcCallback",[302]],["poster",[200]],["startJob",[202]],["thumbnail",[200,204]],["users.register",[201,200]],["waitEvents",[200,204]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
@@ -261,7 +231,7 @@ void getItem; void listItems; void startJob;
 		name, main, want string
 		transport        func(string) string
 	}{
-		{"header argument on an endpoint without it", importing(`void listItems({ idempotencyKey: "k" });`), "idempotencyKey", nil},
+		{"an argument the endpoint lacks", importing(`void listItems({ idempotencyKey: "k" });`), "idempotencyKey", nil},
 		{"code outside the union", importing(`const e: StartJobError = "item_unknown"; void e;`), `"item_unknown"`, nil},
 		{"one value for a query list", `import { listHolders } from "./client.gen.js";
 void listHolders({ path: "a" });
@@ -312,7 +282,7 @@ if (r.ok) {
 			if tc.transport != nil {
 				transport = tc.transport(transport)
 			}
-			tscFails(t, clientRegistry(), map[string]string{"api-client.ts": transport, "main.ts": tc.main}, tc.want)
+			tscFails(t, clientRegistry(t), map[string]string{"api-client.ts": transport, "main.ts": tc.main}, tc.want)
 		})
 	}
 }

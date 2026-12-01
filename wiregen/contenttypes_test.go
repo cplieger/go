@@ -7,20 +7,18 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/wiregen/v3"
 )
 
 // A raw endpoint may answer any of several media types, which httpwire.New
 // matches one to one with its primary response's content entries.
 
-func rawEndpoint(types ...string) wiregen.Endpoint {
-	return wiregen.Endpoint{Name: "files.read", Method: "GET", Path: "/api/file", Kind: wiregen.KindRaw, ContentTypes: types}
+func rawEndpoint(types ...string) httpwire.Endpoint {
+	return httpwire.Endpoint{Name: "files.read", Method: "GET", Path: "/api/file", Kind: httpwire.Raw, ContentTypes: types}
 }
 
 func TestRawContentTypes(t *testing.T) {
 	types := []string{"image/png", "image/jpeg"}
-	r := newEndpointRegistry(rawEndpoint(types...))
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "T", Version: "1"}
+	r := newEndpointRegistry(t, rawEndpoint(types...))
 	t.Run("one content entry per type", func(t *testing.T) {
 		doc := decodeDoc(t, mustGen(t, r.openapiFile))
 		content := obj(obj(obj(obj(obj(obj(doc["paths"])["/api/file"])["get"])["responses"])["200"])["content"])
@@ -46,7 +44,7 @@ func TestRawContentTypesRefused(t *testing.T) {
 		{name: "a type listed twice", types: []string{"image/png", "IMAGE/PNG"}, want: "endpoint files.read lists content type IMAGE/PNG twice"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			requireGenerateError(t, newEndpointRegistry(rawEndpoint(c.types...)), c.want)
+			requireGenerateError(t, newEndpointRegistry(t, rawEndpoint(c.types...)), c.want)
 		})
 	}
 }

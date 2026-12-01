@@ -2,12 +2,12 @@
 // integration test generate from.
 package client
 
-// Kind is a string enum carried in a query.
-type Kind string
+// Genre is a string enum carried in a query.
+type Genre string
 
 const (
-	KindMovie  Kind = "movie"
-	KindSeries Kind = "series"
+	KindMovie  Genre = "movie"
+	KindSeries Genre = "series"
 )
 
 // ItemParams names GET /api/items/{id}'s placeholder.
@@ -24,7 +24,7 @@ type OtherParams struct {
 type ListQuery struct {
 	// Cursor resumes the list after the item it names.
 	Cursor string `json:"cursor,omitempty"`
-	Kind   Kind   `json:"kind,omitempty"`
+	Kind   Genre  `json:"kind,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 	Fresh  bool   `json:"fresh,omitempty"`
 }
@@ -91,16 +91,16 @@ type Paths []Path
 
 func (Paths) MaxItems() int { return 8 }
 
-// Kinds is a query list of at most two kinds.
-type Kinds []Kind
+// Genres is a query list of at most two genres.
+type Genres []Genre
 
-func (Kinds) MaxItems() int { return 2 }
+func (Genres) MaxItems() int { return 2 }
 
 // PathsQuery filters by any of up to eight paths.
 type PathsQuery struct {
 	// Path names a path to match; each value is one parameter.
-	Path Paths `json:"path,omitempty"`
-	Kind Kinds `json:"kind,omitempty"`
+	Path Paths  `json:"path,omitempty"`
+	Kind Genres `json:"kind,omitempty"`
 }
 
 // RequiredPathsQuery takes at least one path.

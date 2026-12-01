@@ -554,14 +554,8 @@ func TestTableRefusals(t *testing.T) {
 		want string
 		opts []wiregen.Option
 	}{
-		{name: "beside Endpoints", want: "Table, Endpoints", edit: func(r *wiregen.Registry) {
-			r.Endpoints = []wiregen.Endpoint{{Name: "x.y", Method: "GET", Path: "/x", Kind: wiregen.KindJSON}}
-		}},
-		{name: "beside Events", want: "Table, Events", edit: func(r *wiregen.Registry) {
+		{name: "beside Events", want: "takes its events from the Table's stream rows, but it sets Events", edit: func(r *wiregen.Registry) {
 			r.Events = []wiregen.Event{{Name: "x", Data: wiregen.TypeRef[table.Job]()}}
-		}},
-		{name: "beside ErrorEnvelope", want: "Table, ErrorEnvelope", edit: func(r *wiregen.Registry) {
-			r.ErrorEnvelope = wiregen.TypeRef[table.Job]()
 		}},
 		{name: "an underived table", want: "pass the table through httpwire.Derive", edit: func(r *wiregen.Registry) {
 			r.Table = table.Table()
@@ -714,8 +708,8 @@ func TestTableLeavesTableUnchanged(t *testing.T) {
 	if after := tableRows(d); !reflect.DeepEqual(after, before) {
 		t.Errorf("Generate changed the table's rows:\n%+v\nwant:\n%+v", after, before)
 	}
-	if r.Endpoints != nil || r.Events != nil || r.ErrorEnvelope != (wiregen.Type{}) {
-		t.Errorf("Generate filled the caller's Registry: %d endpoints, %d events, envelope %v", len(r.Endpoints), len(r.Events), r.ErrorEnvelope)
+	if r.Events != nil || r.Types != nil {
+		t.Errorf("Generate filled the caller's Registry: %d events, %d types", len(r.Events), len(r.Types))
 	}
 	b, err := os.ReadFile(doc)
 	if err != nil {

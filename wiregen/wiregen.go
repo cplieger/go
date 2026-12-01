@@ -59,20 +59,18 @@ type Const struct {
 	Value  int
 }
 
-// Registry is the wire contract: the types, enums, unions, endpoints and
-// events to generate from. Generate reads it and never modifies it. Every
-// type an endpoint, an event, a union or ErrorEnvelope names is generated as
-// if listed in Types.
+// Registry is the wire contract: the table, types, enums, unions and events
+// to generate from. Generate reads it and never modifies it. Every type a
+// row, an event or a union names is generated as if listed in
+// Types. A registry with no Table writes types only, and no client.
 type Registry struct {
 	// Table is an app's derived httpwire table (the result of
 	// httpwire.Derive): each row, mount rows included, generates one
 	// endpoint, its union in Derive's order with each code's catalog entry,
-	// and ErrorEnvelope is httpwire.Envelope. A Registry with a Table sets
-	// no Endpoints, Events or ErrorEnvelope, and Generate needs
+	// and every error body is httpwire.Envelope. A Registry with a Table sets
+	// no Events, and Generate needs
 	// [WithOpenAPIFiles], since the binder starts from the document.
 	Table *httpwire.Table
-	// ErrorEnvelope is every non-2xx JSON body; zero when none is declared.
-	ErrorEnvelope Type
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
 	OpenAPI OpenAPIInfo
@@ -99,13 +97,13 @@ type Registry struct {
 	Types     []Type
 	Unions    []Union
 	Constants []Const
-	Endpoints []Endpoint
 	// DocumentOnly names rows written into the OpenAPI document and left out
 	// of the client module: no descriptor, function, ENDPOINTS entry or
 	// ERROR_CODES entry of their own. A name that is no row, and a stream
 	// row, whose frames the events module writes, are refused.
 	DocumentOnly []string
-	// Events are the frames of the event-stream endpoints, by name.
+	// Events are the frames a types-only registry writes into the events
+	// module, by name; a Table gives its stream rows' own.
 	Events []Event
 }
 
@@ -172,6 +170,7 @@ type options struct {
 	deadsetRoot         string
 	deadsetEdgesFile    string
 	openAPIFiles        []string
+	servers             []Server
 	requireJSONTags     bool
 }
 
@@ -218,7 +217,8 @@ func WithTransportImport(module string) Option {
 }
 
 // WithClientFile names the generated client file, inside the TS directory
-// (default "client.gen.ts"), written when endpoints are registered.
+// (default "client.gen.ts"), written when the Table has a row the client
+// module writes.
 func WithClientFile(name string) Option { return func(o *options) { o.clientFilename = name } }
 
 // WithTypesFile names the generated types file, inside the TS directory
@@ -263,6 +263,14 @@ func WithRequireJSONTags(require bool) Option {
 // Registry.OpenAPI must name a title and a version.
 func WithOpenAPIFiles(paths ...string) Option {
 	return func(o *options) { o.openAPIFiles = slices.Clone(paths) }
+}
+
+// WithServers makes the OpenAPI document list servers as its root servers
+// (https://spec.openapis.org/oas/v3.1.0#openapi-object), the addresses the
+// table's listener answers on; none, the default, writes no servers member.
+// Generate refuses a URL or variable OAS 3.2.0's server grammar refuses.
+func WithServers(servers ...Server) Option {
+	return func(o *options) { o.servers = slices.Clone(servers) }
 }
 
 // WithDeadsetEdges makes Generate write deadset-edges.json at targetRoot, the
@@ -346,7 +354,7 @@ type generator struct {
 	typeNames map[string]string
 	enums     map[string]enumDef
 	// typeRoles names the first role an endpoint, event, union or
-	// ErrorEnvelope gives each type, listed in Types or not, for the errors
+	// the error envelope gives each type, listed in Types or not, for the errors
 	// that refuse it.
 	typeRoles map[string]string
 	// instances spells each registered instantiation, keyed by the wire
@@ -356,6 +364,10 @@ type generator struct {
 	// Table, when every stream lists every event.
 	streamEvents map[string][]Event
 	documentOnly map[string]bool
+	// endpoints are the table's rows as the generator reads them, and
+	// errorEnvelope its every error body.
+	endpoints     []endpoint
+	errorEnvelope Type
 	// edges are the generated edges the edges file holds, which Check
 	// compares; set by renderDeadsetEdges.
 	edges map[string]edge
@@ -394,18 +406,13 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	}
 	g.Enums = slices.Clone(r.Enums)
 	g.Types = slices.Clone(r.Types)
-	g.Endpoints = slices.Clone(r.Endpoints)
-	for i := range g.Endpoints {
-		// eachType rewrites these slots in place; shared, they would rewrite the caller's Registry.
-		g.Endpoints[i].Successes = slices.Clone(g.Endpoints[i].Successes)
-	}
 	g.Events = slices.Clone(r.Events)
 	if err := g.fromTable(); err != nil {
 		return nil, err
 	}
 	// Every file lists endpoints and events by name, so reordering them in
 	// source changes no output and so no WIRE_VERSION.
-	slices.SortStableFunc(g.Endpoints, func(a, b Endpoint) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(g.endpoints, func(a, b endpoint) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
 	if err := g.checkDocumentOnly(); err != nil {
 		return nil, err
@@ -527,7 +534,7 @@ func (g *generator) registerNames() error {
 }
 
 // registerTypes fills typeNames from Types, then appends each type the
-// endpoints, events, unions and ErrorEnvelope name that Types lacks, and
+// endpoints, events, unions and the error envelope name that Types lacks, and
 // records each referenced type's first role. It returns the bare names taken,
 // for the enums to share.
 func (g *generator) registerTypes() (map[string]string, error) {
@@ -569,11 +576,11 @@ type typeReference struct {
 }
 
 // referencedTypes lists the types the endpoints, events, unions and
-// ErrorEnvelope name, endpoints and events by name.
+// error envelope name, endpoints and events by name.
 func (g *generator) referencedTypes() []typeReference {
 	var refs []typeReference
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		for _, f := range []struct {
 			role string
 			wt   Type
@@ -593,7 +600,7 @@ func (g *generator) referencedTypes() []typeReference {
 			refs = append(refs, typeReference{role: fmt.Sprintf("union case %q payload type", c), wt: u.PayloadTypes[c]})
 		}
 	}
-	return append(refs, typeReference{role: "ErrorEnvelope type", wt: g.ErrorEnvelope})
+	return append(refs, typeReference{role: "error envelope type", wt: g.errorEnvelope})
 }
 
 // eventsIdents are the names the events module exports.

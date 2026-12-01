@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
@@ -177,7 +178,7 @@ func TestGenerateToDir(t *testing.T) {
 // beside it alike, on every platform: Windows refuses filesafe's
 // mode-proving option, so the folders are created like os.MkdirAll.
 func TestGenerate_CreatesMissingOutputFolders(t *testing.T) {
-	r := fullReg()
+	r := fullReg(t)
 	dir := t.TempDir()
 	openapi := filepath.Join(dir, "api", "v1", "openapi.json")
 	err := r.Generate(t.Context(), append(r.opts,
@@ -221,7 +222,7 @@ func moduleTempDir(t *testing.T) string {
 //
 // Serial (no t.Parallel): t.Chdir changes process state.
 func TestGenerate_RelativeOpenAPIPathsAreTheWorkingDirectorys(t *testing.T) {
-	r := fullReg()
+	r := fullReg(t)
 	dir := moduleTempDir(t)
 	t.Chdir(dir)
 	err := r.Generate(t.Context(), append(r.opts,
@@ -246,7 +247,7 @@ func TestGenerate_RelativeOpenAPIPathsAreTheWorkingDirectorys(t *testing.T) {
 //
 // Serial (no t.Parallel): t.Chdir and t.Setenv change process state.
 func TestGenerate_RelativeOpenAPIPathsResolveAsTheOSDoes(t *testing.T) {
-	r := fullReg()
+	r := fullReg(t)
 	base := moduleTempDir(t)
 	real := filepath.Join(base, "real", "sub")
 	if err := os.MkdirAll(real, 0o755); err != nil {
@@ -491,9 +492,11 @@ func TestOptions_FileNames(t *testing.T) {
 		wiregen.WithTypesFile("my_types.ts"), wiregen.WithDecodersFile("my_decoders.ts"), wiregen.WithEventsFile("my_events.ts"), wiregen.WithConstantsFile("my_consts.ts"),
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	r.Events = []wiregen.Event{r.event("addr", "Address")}
 	r.Constants = []wiregen.Const{{TSName: "X", Value: 1}}
-	r.Endpoints = []wiregen.Endpoint{{Name: "getAddr", Method: "GET", Path: "/api/addr", Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: wiregen.TypeRef[basic.Address]()}}}}
+	withRows(t, r, httpwire.Endpoint{Name: "getAddr", Method: "GET", Path: "/api/addr", Response: typ[basic.Address]()}, httpwire.Endpoint{
+		Name: "events", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
+		Events: []httpwire.Event{{Name: "addr", Data: typ[basic.Address]()}},
+	})
 	dir := t.TempDir()
 	if err := r.generate(t.Context(), dir); err != nil {
 		t.Fatalf("Generate failed: %v", err)

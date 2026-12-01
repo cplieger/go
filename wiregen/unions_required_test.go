@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
@@ -180,11 +181,7 @@ func TestUnionRequired_OpenAPI(t *testing.T) {
 // In a request body the required field is required and not null too, while
 // the case that does not list it admits null, which decodes to nil.
 func TestUnionRequired_OpenAPIRequest(t *testing.T) {
-	r := checkedReg(wiregen.WithTransportImport("./api-client.js"))
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "check", Method: "POST", Path: "/api/check", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[unions.Checked](),
-	}}
+	r := withRows(t, checkedReg(), httpwire.Endpoint{Name: "check", Method: "POST", Path: "/api/check", Request: typ[unions.Checked]()})
 	doc := mustGen(t, r.openapiFile)
 	if got := requiredOf(t, component(t, doc, "CheckedInput.gone")); !slices.Equal(got, []string{"state", "stored"}) {
 		t.Errorf("CheckedInput.gone required = %v, want [state stored]", got)
@@ -399,11 +396,8 @@ func TestUnionRequired_NullableFieldsDecoder(t *testing.T) {
 // null encoding/json would decode to nil; the other case keeps it nullable.
 func TestUnionRequired_NullableFieldsOpenAPI(t *testing.T) {
 	r := parcelReg()
-	r.opts = []wiregen.Option{wiregen.WithTransportImport("./api-client.js")}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "putParcel", Method: "POST", Path: "/api/parcel", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[unions.Parcel](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[unions.Parcel]()}},
-	}}
+	r.opts = nil
+	withRows(t, r, httpwire.Endpoint{Name: "putParcel", Method: "POST", Path: "/api/parcel", Request: typ[unions.Parcel](), Response: typ[unions.Parcel]()})
 	doc := mustGen(t, r.openapiFile)
 	for _, name := range []string{"Parcel.full", "ParcelInput.full"} {
 		if got := requiredOf(t, component(t, doc, name)); !slices.Equal(got, []string{"at", "data", "kind", "labels", "tags"}) {

@@ -104,14 +104,6 @@ func TestKindsSourcesChanges(t *testing.T) {
 	if !maps.EqualFunc(got.Changes, wantChanges, slices.Equal) {
 		t.Errorf("CHANGES = %v, want %v", got.Changes, wantChanges)
 	}
-	t.Run("a registry with no table", func(t *testing.T) {
-		client := mustGen(t, newEndpointRegistry(get("readNote", "/api/notes")).clientFile)
-		for _, name := range []string{"KINDS", "LOGGED_SOURCES", "CHANGES", "ERROR_CODES", "FEED_VERSION"} {
-			if strings.Contains(client, "export const "+name+" ") {
-				t.Errorf("a hand-filled registry's client exports %s", name)
-			}
-		}
-	})
 	t.Run("a type named KINDS refused", func(t *testing.T) {
 		r := tableRegistry(t, derivedTable(t))
 		r.TSNameOverride = map[string]string{"Note": "KINDS"}

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/oracle"
 )
@@ -36,29 +37,23 @@ type oracleCase struct {
 	request  []reflect.Type
 }
 
-func newOracleCase(response, request []reflect.Type, more ...wiregen.Type) oracleCase {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+func newOracleCase(tb testing.TB, response, request []reflect.Type, more ...wiregen.Type) oracleCase {
+	var rows []httpwire.Endpoint
+	for i, t := range response {
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("get%d", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i), Response: t})
+	}
+	for i, t := range request {
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("put%d", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i), Request: t})
+	}
+	r := withRows(tb, newTestRegistry(), rows...)
 	r.Types = more
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[oracle.Color](), wiregen.TextEnum[oracle.Level]()}
 	r.Mappings = oracleMappings
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "oracle", Version: "0"}
-	for i, t := range response {
-		r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
-			Name: fmt.Sprintf("get%d", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i),
-			Kind: wiregen.KindJSON, Successes: []wiregen.Success{{Response: wiregen.TypeOf(t)}},
-		})
-	}
-	for i, t := range request {
-		r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
-			Name: fmt.Sprintf("put%d", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i),
-			Kind: wiregen.KindJSON, Request: wiregen.TypeOf(t),
-		})
-	}
 	return oracleCase{reg: r, response: response, request: request}
 }
 
-func fixtureCase() oracleCase {
-	return newOracleCase(
+func fixtureCase(tb testing.TB) oracleCase {
+	return newOracleCase(tb,
 		[]reflect.Type{reflect.TypeFor[oracle.Resp](), reflect.TypeFor[oracle.Inner]()},
 		[]reflect.Type{reflect.TypeFor[oracle.Req]()},
 	)
@@ -377,7 +372,7 @@ func FuzzOracle_encodingJSONRoundTrip(f *testing.F) {
 	for seed := range uint64(8) {
 		f.Add(seed)
 	}
-	o, err := startOracle(f, fixtureCase())
+	o, err := startOracle(f, fixtureCase(f))
 	if err != nil {
 		f.Fatalf("generate: %v", err)
 	}
@@ -396,13 +391,13 @@ func TestOracle_acceptedOrRefusedByField(t *testing.T) {
 		field string
 	}{
 		"embedded pointer to an unexported struct in a request": {
-			newOracleCase(nil, []reflect.Type{reflect.TypeFor[oracle.SeedReqEmbedPtr]()}), "SeedReqEmbedPtr.hidden.H",
+			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedReqEmbedPtr]()}), "SeedReqEmbedPtr.hidden.H",
 		},
 		"a mapped type under ,string": {
-			newOracleCase([]reflect.Type{reflect.TypeFor[oracle.SeedQuotedMapped]()}, nil), "SeedQuotedMapped.M",
+			newOracleCase(t, []reflect.Type{reflect.TypeFor[oracle.SeedQuotedMapped]()}, nil), "SeedQuotedMapped.M",
 		},
 		"a text marshaler with no UnmarshalText in a request": {
-			newOracleCase(nil, []reflect.Type{reflect.TypeFor[oracle.SeedTextNoUnmarshal]()}), "SeedTextNoUnmarshal.L",
+			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedTextNoUnmarshal]()}), "SeedTextNoUnmarshal.L",
 		},
 	}
 	for name, tc := range cases {
@@ -425,7 +420,7 @@ func TestOracle_acceptedOrRefusedByField(t *testing.T) {
 // does: a key it never leaves out is required, and a key it never writes as
 // null is not nullable.
 func TestOracle_presenceIsTight(t *testing.T) {
-	o, err := startOracle(t, fixtureCase())
+	o, err := startOracle(t, fixtureCase(t))
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}

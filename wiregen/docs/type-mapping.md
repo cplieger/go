@@ -186,7 +186,7 @@ In a case that lists it, the field is present and not `null`, in both directions
 
 ## Named maps
 
-A registered named map type, `type Settings map[string]json.RawMessage`, is a body of its own: an open JSON object whose keys are not known in advance. It can be listed in `Types`, or named as an endpoint's `Request` or a success's `Response`, an event's data, a union case's payload or the `ErrorEnvelope`. Its key and value follow the rules of a map field, so the value is any type wiregen reads, `json.RawMessage` included, and the key is a string, an integer or an `encoding.TextMarshaler`.
+A registered named map type, `type Settings map[string]json.RawMessage`, is a body of its own: an open JSON object whose keys are not known in advance. It can be listed in `Types`, or named as a row's `Request` or a success's `Response`, an event's data or a union case's payload. Its key and value follow the rules of a map field, so the value is any type wiregen reads, `json.RawMessage` included, and the key is a string, an integer or an `encoding.TextMarshaler`.
 
 - The types file carries `export type Settings = { [key: string]: unknown };`, with the type's doc comment.
 - The decoder refuses a body that is not an object and decodes each value with the value's decoder. `null` reads as `{}`, as for a map field, because encoding/json writes a nil map as `null`.
@@ -197,7 +197,7 @@ A union or an endpoint's `Params` or `Query` cannot be a named map, because both
 
 ## Generic types
 
-An instantiation of a generic struct or named map is registered as any other type is, `wiregen.TypeRef[wire.List[wire.Peer]]()`, and an endpoint, event, union or `ErrorEnvelope` can name it the same way. A hand-written `Type` spells it as `TypeRef` does, `Type{PkgPath: "example.com/wire", Name: "List[example.com/wire.Peer]"}`. The generic declaration alone, `List`, is refused, since only an instantiation has a JSON shape. Each instantiation generates one TypeScript type, one decoder and one OpenAPI component, however many fields and endpoints name it.
+An instantiation of a generic struct or named map is registered as any other type is, `wiregen.TypeRef[wire.List[wire.Peer]]()`, and a row, event or union can name it the same way. A hand-written `Type` spells it as `TypeRef` does, `Type{PkgPath: "example.com/wire", Name: "List[example.com/wire.Peer]"}`. The generic declaration alone, `List`, is refused, since only an instantiation has a JSON shape. Each instantiation generates one TypeScript type, one decoder and one OpenAPI component, however many fields and endpoints name it.
 
 Its name is the generic type's name followed by each type argument's name, in order, joined by `_`:
 

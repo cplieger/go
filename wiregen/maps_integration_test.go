@@ -17,7 +17,7 @@ import (
 // type-check under tsc, and under node decode each value with its decoder,
 // read null as empty and refuse a non-object or a bad value.
 func TestMapType_DecoderRuns(t *testing.T) {
-	out := runTS(t, mapReg(), map[string]string{
+	out := runTS(t, mapReg(t), map[string]string{
 		"api-client.ts": transportTS(t),
 		"main.ts": `import { decodeLabels, decodeSettings } from "./decoders.gen.js";
 import type { Labels, Settings } from "./types.gen.js";

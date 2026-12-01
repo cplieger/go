@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 )
@@ -43,14 +45,11 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 // the endpoint does not declare, a one-status endpoint included, which the
 // transport reports as a decode failure.
 func TestDescriptorDecodeTakesStatus(t *testing.T) {
-	r := newEndpointRegistry(
-		wiregen.Endpoint{
-			Name: "readNote", Method: "GET", Path: "/api/notes/{id}", Kind: wiregen.KindJSON,
-			Params: wiregen.TypeRef[client.ItemParams](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item]()}},
-		},
-		wiregen.Endpoint{Name: "dropNote", Method: "DELETE", Path: "/api/notes", Kind: wiregen.KindJSON},
-		wiregen.Endpoint{Name: "noteFeed", Method: "GET", Path: "/api/notes/feed", Kind: wiregen.KindEventStream},
-		wiregen.Endpoint{Name: "noteImage", Method: "GET", Path: "/api/notes/image", Kind: wiregen.KindRaw, ContentTypes: []string{"image/png"}},
+	r := newEndpointRegistry(t,
+		httpwire.Endpoint{Name: "readNote", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item]()},
+		httpwire.Endpoint{Name: "dropNote", Method: "DELETE", Path: "/api/notes"},
+		httpwire.Endpoint{Name: "noteFeed", Method: "GET", Path: "/api/notes/feed", Kind: httpwire.Stream},
+		httpwire.Endpoint{Name: "noteImage", Method: "GET", Path: "/api/notes/image", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}},
 	)
 	main := `import { dropNoteEndpoint, noteFeedEndpoint, noteImageEndpoint, readNoteEndpoint } from "./client.gen.ts";
 const tries: [string, (v: unknown, status: number) => unknown, unknown, number][] = [
@@ -105,25 +104,22 @@ for (const [label, decode, v, status] of tries) {
 // decode, error codes and success statuses, the primary first: the shape
 // a fake server answers from.
 func TestEndpointsExport(t *testing.T) {
-	job := wiregen.TypeRef[client.Job]()
-	r := newEndpointRegistry(
-		wiregen.Endpoint{
-			Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Kind: wiregen.KindJSON,
-			Params: wiregen.TypeRef[client.ItemParams](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item]()}},
-			Errors: []wiregen.ErrorRef{{Code: "not_found", Status: 404}, {Code: "rate_limited", Status: 429}},
+	job := typ[client.Job]()
+	r := newEndpointRegistry(t,
+		httpwire.Endpoint{
+			Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
+			Errors: []httpserver.ErrorCode{"not_found", "rate_limited"},
 		},
-		wiregen.Endpoint{
-			Name: "users.register", Method: "POST", Path: "/api/users", Kind: wiregen.KindJSON,
-			Request:   wiregen.TypeRef[client.StartRequest](),
-			Successes: []wiregen.Success{{Status: 201, Response: job}, {Status: 200, Response: job}},
-			Errors:    []wiregen.ErrorRef{{Code: "bad_body", Status: 400}},
+		httpwire.Endpoint{
+			Name: "users.register", Method: "POST", Path: "/api/users", Request: typ[client.StartRequest](),
+			Status: 201, Response: job, Successes: []httpwire.Success{{Status: 200, Response: job}},
+			Errors: []httpserver.ErrorCode{"bad_request"},
 		},
-		wiregen.Endpoint{
-			Name: "events.wait", Method: "GET", Path: "/api/events/wait", Kind: wiregen.KindJSON,
-			Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Position]()}, {Status: 204}},
-			Errors:    []wiregen.ErrorRef{{Code: "held_limit", Status: 429}},
+		httpwire.Endpoint{
+			Name: "events.wait", Method: "GET", Path: "/api/events/wait", Response: typ[client.Position](),
+			Successes: []httpwire.Success{{Status: 204}}, Errors: []httpserver.ErrorCode{"held_limit"},
 		},
-		wiregen.Endpoint{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
+		httpwire.Endpoint{Name: "events.stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream},
 	)
 	main := `import { ENDPOINTS } from "./client.gen.ts";
 console.log(JSON.stringify(Object.keys(ENDPOINTS)));
@@ -135,16 +131,16 @@ for (const ep of Object.values(ENDPOINTS)) {
 	got := runClient(t, r, main)
 	want := []string{
 		`["events.stream","events.wait","notes.read","users.register"]`,
-		`{"name":"events.stream","method":"GET","path":"/api/events","codes":[],"statuses":[200],"decode":"function"}`,
+		`{"name":"events.stream","method":"GET","path":"/api/events","codes":["internal_error"],"statuses":[200],"decode":"function"}`,
 		`{"name":"events.wait","method":"GET","path":"/api/events/wait","codes":["held_limit"],"statuses":[200,204],"decode":"function"}`,
 		`{"name":"notes.read","method":"GET","path":"/api/notes/{id}","codes":["not_found","rate_limited"],"statuses":[200],"decode":"function"}`,
-		`{"name":"users.register","method":"POST","path":"/api/users","codes":["bad_body"],"statuses":[201,200],"decode":"function"}`,
+		`{"name":"users.register","method":"POST","path":"/api/users","codes":["bad_request"],"statuses":[201,200],"decode":"function"}`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ENDPOINTS:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	t.Run("a type named ENDPOINTS refused", func(t *testing.T) {
-		r := newEndpointRegistry(get("getItem", "/api/item"))
+		r := newEndpointRegistry(t, get("getItem", "/api/item"))
 		r.TSNameOverride = map[string]string{"Item": "ENDPOINTS"}
 		requireGenerateError(t, r, "the client module and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier ENDPOINTS")
 	})
@@ -153,12 +149,10 @@ for (const ep of Object.values(ENDPOINTS)) {
 // TestRowNameIsOperationID: an endpoint's name is its operationId as given,
 // and its TS names come from the camel join of its dot-separated parts.
 func TestRowNameIsOperationID(t *testing.T) {
-	read := wiregen.Endpoint{
-		Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Kind: wiregen.KindJSON,
-		Params: wiregen.TypeRef[client.ItemParams](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item]()}},
+	read := httpwire.Endpoint{
+		Name: "notes.read", Method: "GET", Path: "/api/notes/{id}", Params: typ[client.ItemParams](), Response: typ[client.Item](),
 	}
-	r := newEndpointRegistry(read, wiregen.Endpoint{Name: "notes.delete", Method: "DELETE", Path: "/api/notes", Kind: wiregen.KindJSON})
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "Fixture API", Version: "0"}
+	r := newEndpointRegistry(t, read, httpwire.Endpoint{Name: "notes.delete", Method: "DELETE", Path: "/api/notes"})
 	t.Run("operationId", func(t *testing.T) {
 		doc := mustGen(t, r.openapiFile)
 		if got := operation(t, doc, "get", "/api/notes/{id}")["operationId"]; got != "notes.read" {
@@ -172,7 +166,7 @@ func TestRowNameIsOperationID(t *testing.T) {
 		out := mustGen(t, r.clientFile)
 		for _, want := range []string{
 			"export interface NotesReadArgs {",
-			"const notesReadCodes = [] as const;",
+			"const notesReadCodes = [\"internal_error\"] as const;",
 			"export type NotesReadError = (typeof notesReadCodes)[number];",
 			"export const notesReadEndpoint = {\n  name: \"notes.read\",\n",
 			"export function notesRead(args: NotesReadArgs, opts?: ClientOpts)",
@@ -185,19 +179,19 @@ func TestRowNameIsOperationID(t *testing.T) {
 	})
 	for _, tc := range []struct {
 		name  string
-		eps   []wiregen.Endpoint
+		eps   []httpwire.Endpoint
 		wants []string
 	}{
-		{"two names of one camel form", []wiregen.Endpoint{get("notes.read", "/api/a"), get("notesRead", "/api/b")}, []string{"notes.read", "notesRead", "both take the TS name notesRead"}},
-		{"two names of one camel form apart", []wiregen.Endpoint{get("notes.read", "/api/a"), get("other", "/api/c"), get("notes.Read", "/api/b")}, []string{"notes.read", "notes.Read", "notesRead"}},
-		{"an empty part", []wiregen.Endpoint{get("notes..read", "/api/a")}, []string{`"notes..read"`, "empty"}},
-		{"a leading dot", []wiregen.Endpoint{get(".read", "/api/a")}, []string{`".read"`, "empty"}},
-		{"a trailing dot", []wiregen.Endpoint{get("notes.", "/api/a")}, []string{`"notes."`, "empty"}},
-		{"a camel form that is no identifier", []wiregen.Endpoint{get("notes.re-ad", "/api/a")}, []string{`"notes.re-ad"`, "notesRe-ad", "valid, unreserved TS identifier"}},
-		{"a reserved camel form", []wiregen.Endpoint{get("delete", "/api/a")}, []string{`"delete"`, "valid, unreserved TS identifier"}},
+		{"two names of one camel form", []httpwire.Endpoint{get("notes.read", "/api/a"), get("notesRead", "/api/b")}, []string{"notes.read", "notesRead", "both take the TS name notesRead"}},
+		{"two names of one camel form apart", []httpwire.Endpoint{get("notes.read", "/api/a"), get("other", "/api/c"), get("notes.Read", "/api/b")}, []string{"notes.read", "notes.Read", "notesRead"}},
+		{"an empty part", []httpwire.Endpoint{get("notes..read", "/api/a")}, []string{`"notes..read"`, "empty"}},
+		{"a leading dot", []httpwire.Endpoint{get(".read", "/api/a")}, []string{`".read"`, "empty"}},
+		{"a trailing dot", []httpwire.Endpoint{get("notes.", "/api/a")}, []string{`"notes."`, "empty"}},
+		{"a camel form that is no identifier", []httpwire.Endpoint{get("notes.re-ad", "/api/a")}, []string{`"notes.re-ad"`, "notesRe-ad", "valid, unreserved TS identifier"}},
+		{"a reserved camel form", []httpwire.Endpoint{get("delete", "/api/a")}, []string{`"delete"`, "valid, unreserved TS identifier"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireGenerateError(t, newEndpointRegistry(tc.eps...), tc.wants...)
+			requireGenerateError(t, newEndpointRegistry(t, tc.eps...), tc.wants...)
 		})
 	}
 }
@@ -205,15 +199,15 @@ func TestRowNameIsOperationID(t *testing.T) {
 // TestDefaultTransportImport: the client calls @cplieger/reactive/fetch
 // unless WithTransportImport names another module.
 func TestDefaultTransportImport(t *testing.T) {
-	r := newTestRegistry()
-	r.Endpoints = []wiregen.Endpoint{get("getItem", "/api/item")}
+	r := newEndpointRegistry(t, get("getItem", "/api/item"))
+	r.opts = r.opts[:len(r.opts)-1]
 	out := mustGen(t, r.clientFile)
 	want := "import { clientRequest } from \"@cplieger/reactive/fetch\";\n" +
 		"import type { ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("client without WithTransportImport does not import %q:\n%s", want, out)
 	}
-	r.opts = []wiregen.Option{wiregen.WithTransportImport("./transport.js")}
+	r.opts = append(r.opts, wiregen.WithTransportImport("./transport.js"))
 	if out := mustGen(t, r.clientFile); !strings.Contains(out, "import { clientRequest } from \"./transport.js\";\n") || strings.Contains(out, "@cplieger/reactive/fetch") {
 		t.Errorf("client with WithTransportImport(./transport.js) imports another module:\n%s", out)
 	}

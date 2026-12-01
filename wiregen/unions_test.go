@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
@@ -356,11 +357,7 @@ func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
 	u.PayloadTypes["rename"] = wiregen.TypeRef[unions.Nested]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Rename]()}
 	r.Unions = []wiregen.Union{u}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "send", Method: "POST", Path: "/api/command", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[unions.Command](),
-	}}
+	withRows(t, r, httpwire.Endpoint{Name: "send", Method: "POST", Path: "/api/command", Request: typ[unions.Command]()})
 	doc := mustGen(t, r.openapiFile)
 	// Nested is reached only through the rename payload of a request body, so
 	// its request form exists and the request case references it.

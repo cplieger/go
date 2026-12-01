@@ -44,17 +44,14 @@ func TestPatternMethodRefused(t *testing.T) {
 }
 
 // patternsReg renders ,string fields of each kind, a signed and an unsigned
-// integer-keyed map and a declared header.
-func patternsReg() *testRegistry {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+// integer-keyed map and a Keyed row's header parameters.
+func patternsReg(t testing.TB) *testRegistry {
+	r := newEndpointRegistry(t, httpwire.Endpoint{
+		Name: "save", Method: "POST", Path: "/api/save", Keyed: true,
+		Request: typ[patterns.Quoted](), Response: typ[patterns.Keyed](),
+	})
 	r.Types = []wiregen.Type{wiregen.TypeRef[patterns.Quoted](), wiregen.TypeRef[patterns.Keyed]()}
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[patterns.Shade]()}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "save", Method: "POST", Path: "/api/save", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[patterns.Quoted](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[patterns.Keyed]()}},
-		Headers: []wiregen.Header{{Name: "Idempotency-Key", Arg: "idempotencyKey", MinBytes: 1, MaxBytes: 255}},
-	}}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	return r
 }
 
@@ -92,7 +89,7 @@ func docPatterns(t *testing.T, doc []byte) map[string]string {
 // Every pattern the document carries is one of httpwire's six, the one its
 // field's kind names.
 func TestFixedPatternsAreHTTPWires(t *testing.T) {
-	doc := mustGen(t, patternsReg().openapiFile)
+	doc := mustGen(t, patternsReg(t).openapiFile)
 	got := docPatterns(t, []byte(doc))
 	if len(got) == 0 {
 		t.Fatalf("no pattern in:\n%s", doc)
@@ -134,7 +131,7 @@ func TestGoldenDocumentsParse(t *testing.T) {
 		}
 		docs[filepath.Base(f)] = b
 	}
-	for name, r := range map[string]*testRegistry{"bounds": boundsReg(), "full": fullReg(), "patterns": patternsReg()} {
+	for name, r := range map[string]*testRegistry{"bounds": boundsReg(), "full": fullReg(t), "patterns": patternsReg(t)} {
 		docs[name] = []byte(mustGen(t, r.openapiFile))
 	}
 	for name, doc := range docs {

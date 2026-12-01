@@ -17,7 +17,7 @@ import (
 )
 
 // OpenAPIInfo is the OpenAPI document's info object and its security
-// schemes, which Endpoint.Security names.
+// schemes, which endpoint.Security names.
 type OpenAPIInfo struct {
 	SecuritySchemes map[string]SecurityScheme
 	Title           string
@@ -83,6 +83,9 @@ func (g *generator) validateOpenAPI() error {
 	if g.OpenAPI.Title == "" || g.OpenAPI.Version == "" {
 		return errors.New("wiregen: WithOpenAPIFiles needs Registry.OpenAPI's Title and Version")
 	}
+	if err := validateServers(g.o.servers); err != nil {
+		return err
+	}
 	for _, key := range slices.Sorted(maps.Keys(g.Mappings)) {
 		if g.Mappings[key].Schema == nil {
 			return fmt.Errorf("wiregen: mapping %s has no Schema, which the OpenAPI document needs", key)
@@ -91,42 +94,13 @@ func (g *generator) validateOpenAPI() error {
 	return nil
 }
 
-// validateSecurity checks every scheme and every scheme name an endpoint
-// lists.
+// validateSecurity checks every declared scheme; a row's requirements name
+// only the schemes checkTableSchemes requires.
 func (g *generator) validateSecurity() error {
 	for _, name := range slices.Sorted(maps.Keys(g.OpenAPI.SecuritySchemes)) {
 		s := g.OpenAPI.SecuritySchemes[name]
 		if err := validateSecurityScheme(&s); err != nil {
 			return fmt.Errorf("wiregen: security scheme %q: %w", name, err)
-		}
-	}
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
-		for _, req := range e.Security {
-			if err := g.validateRequirement(req); err != nil {
-				return fmt.Errorf("wiregen: endpoint %s %w", e.Name, err)
-			}
-		}
-	}
-	return nil
-}
-
-// validateRequirement checks one security requirement: each scheme
-// declared, and its role list free of empty and repeated roles.
-func (g *generator) validateRequirement(req SecurityRequirement) error {
-	for _, name := range slices.Sorted(maps.Keys(req)) {
-		if _, ok := g.OpenAPI.SecuritySchemes[name]; !ok {
-			return fmt.Errorf("names security scheme %q, which OpenAPI.SecuritySchemes does not declare", name)
-		}
-		seen := map[string]bool{}
-		for _, role := range req[name] {
-			switch {
-			case role == "":
-				return fmt.Errorf("security scheme %q lists an empty role", name)
-			case seen[role]:
-				return fmt.Errorf("security scheme %q lists role %q twice", name, role)
-			}
-			seen[role] = true
 		}
 	}
 	return nil
@@ -176,8 +150,8 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		components["securitySchemes"] = sec
 	}
 	paths := map[string]any{}
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		item, _ := paths[e.Path].(map[string]any)
 		if item == nil {
 			item = map[string]any{}
@@ -190,6 +164,9 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: g.OpenAPI.Description}),
 		"paths":      paths,
 		"components": components,
+	}
+	if len(g.o.servers) > 0 {
+		doc["servers"] = serversValue(g.o.servers)
 	}
 	if g.Table != nil && g.Table.ClientHeader != "" {
 		doc["x-client-floor"] = g.Table.ClientHeader
@@ -633,7 +610,7 @@ func nullable(s map[string]any) map[string]any {
 }
 
 // operation renders e's operation object.
-func (b *docBuilder) operation(e *Endpoint) map[string]any {
+func (b *docBuilder) operation(e *endpoint) map[string]any {
 	op := omitEmpty(map[string]any{"operationId": e.Name, "summary": e.Summary, kwDescription: e.Description})
 	if params := b.parameters(e); len(params) > 0 {
 		op["parameters"] = params
@@ -654,16 +631,13 @@ func (b *docBuilder) operation(e *Endpoint) map[string]any {
 	maps.Copy(responses, b.errorResponses(e))
 	op["responses"] = responses
 	op["security"] = securityValue(e.Security)
-	if len(e.Servers) > 0 {
-		op["servers"] = serversValue(e.Servers)
-	}
 	maps.Copy(op, e.Extensions)
 	return op
 }
 
 // securityValue renders an operation's security: one requirement object per
 // alternative, in order, a nil role list as [].
-func securityValue(reqs []SecurityRequirement) []any {
+func securityValue(reqs []securityRequirement) []any {
 	out := make([]any, 0, len(reqs))
 	for _, req := range reqs {
 		alt := make(map[string]any, len(req))
@@ -697,7 +671,7 @@ func serversValue(servers []Server) []any {
 }
 
 // parameters renders e's path, query and header parameters in that order.
-func (b *docBuilder) parameters(e *Endpoint) []any {
+func (b *docBuilder) parameters(e *endpoint) []any {
 	var out []any
 	if e.Params != (Type{}) {
 		ti := b.engine.byName[e.Params.Name]
@@ -718,16 +692,6 @@ func (b *docBuilder) parameters(e *Endpoint) []any {
 			out = append(out, p)
 		}
 	}
-	for _, h := range e.Headers {
-		p := map[string]any{
-			kwName: h.Name, "in": inHeader, kwRequired: h.Required,
-			kwSchema: map[string]any{kwType: schemaString, "minLength": h.MinBytes, "maxLength": h.MaxBytes, kwPattern: httpwire.PatternHeader},
-		}
-		if h.Description != "" {
-			p[kwDescription] = h.Description
-		}
-		out = append(out, p)
-	}
 	for _, h := range e.wireHeaders {
 		out = append(out, map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema})
 	}
@@ -737,18 +701,18 @@ func (b *docBuilder) parameters(e *Endpoint) []any {
 // successResponse renders one of e's 2xx or redirect responses: a JSON body,
 // the primary's raw body or stream, a redirect's Location, or a description
 // alone for a bodiless status.
-func (b *docBuilder) successResponse(e *Endpoint, s Success, primary bool) map[string]any {
+func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[string]any {
 	resp := map[string]any{kwDescription: http.StatusText(s.Status)}
 	switch {
-	case e.Kind == KindJSON:
+	case e.Kind == endpointJSON:
 		b.addJSONBody(resp, s.Response, s.Array)
-	case e.Kind == KindRaw && primary:
+	case e.Kind == endpointRaw && primary:
 		content := map[string]any{}
 		for _, ct := range e.ContentTypes {
 			content[ct] = map[string]any{}
 		}
 		resp[kwContent] = content
-	case e.Kind == KindEventStream && primary:
+	case e.Kind == endpointEventStream && primary:
 		media := map[string]any{kwSchema: map[string]any{kwType: schemaString}}
 		if evs := b.g.eventsOf(e); len(evs) > 0 {
 			events := map[string]any{}
@@ -758,7 +722,7 @@ func (b *docBuilder) successResponse(e *Endpoint, s Success, primary bool) map[s
 			media["x-events"] = events
 		}
 		resp[kwContent] = map[string]any{"text/event-stream": media}
-	case e.Kind == KindRedirect:
+	case e.Kind == endpointRedirect:
 		resp["headers"] = locationHeader()
 	}
 	return resp
@@ -785,8 +749,8 @@ func locationHeader() map[string]any {
 
 // errorResponses renders e's errors grouped by status, each code's
 // extensions under x-error-codes.
-func (b *docBuilder) errorResponses(e *Endpoint) map[string]any {
-	byStatus := map[int][]ErrorRef{}
+func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
+	byStatus := map[int][]errorRef{}
 	for _, er := range e.Errors {
 		byStatus[er.Status] = append(byStatus[er.Status], er)
 	}
@@ -797,7 +761,6 @@ func (b *docBuilder) errorResponses(e *Endpoint) map[string]any {
 		for _, er := range refs {
 			ext := map[string]any{}
 			maps.Copy(ext, er.entry)
-			maps.Copy(ext, er.Extensions)
 			codes[er.Code] = ext
 			names = append(names, er.Code)
 		}
@@ -805,8 +768,8 @@ func (b *docBuilder) errorResponses(e *Endpoint) map[string]any {
 			kwDescription:   http.StatusText(status) + ": " + strings.Join(names, ", "),
 			"x-error-codes": codes,
 		}
-		if b.g.ErrorEnvelope != (Type{}) {
-			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(b.g.ErrorEnvelope.Name, dirResponse)}}
+		if b.g.errorEnvelope != (Type{}) {
+			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(b.g.errorEnvelope.Name, dirResponse)}}
 		}
 		out[strconv.Itoa(status)] = resp
 	}

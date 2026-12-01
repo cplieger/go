@@ -3,7 +3,6 @@ package wiregen_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -20,15 +21,51 @@ import (
 const docURL = "file:///openapi.json"
 
 // fullReg is a registry using every part of the document: each kind, params,
-// query, headers, errors, security, extensions, events, an envelope, a union,
-// enums, bounds and a mapping.
-func fullReg() *testRegistry {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+// query, header parameters, errors, security, events, a union, enums, bounds
+// and a mapping.
+func fullReg(t testing.TB) *testRegistry {
+	params := typ[openapi.ItemParams]()
+	tick := []httpwire.Event{{Name: "tick", Data: typ[openapi.Tick]()}}
+	rows := []httpwire.Endpoint{
+		{
+			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[openapi.Detail](),
+			Summary: "Read an item.", Description: "The whole row.",
+			Access: httpwire.Access{Class: httpwire.Scoped, Scope: "items:read"},
+			Errors: []httpserver.ErrorCode{"not_found", "removed", "internal_error"},
+		},
+		{Name: "listItems", Method: "GET", Path: "/api/items", Query: typ[openapi.ListQuery](), Response: typ[[]openapi.Item]()},
+		{
+			Name: "createItem", Method: "POST", Path: "/api/items", Request: typ[openapi.Create](), Status: 202, Response: typ[openapi.Item](),
+			Errors: []httpserver.ErrorCode{"bad_request", "internal_error"},
+		},
+		{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Params: params},
+		{Name: "retime", Method: "PUT", Path: "/api/items/{id}/timing", Params: params, Request: typ[openapi.Retime](), Response: typ[openapi.Stamped]()},
+		{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/jpeg"}},
+		{Name: "events", Method: "GET", Path: "/api/events", Kind: httpwire.Stream, Events: tick},
+		{Name: "signIn", Method: "GET", Path: "/api/sign-in", Kind: httpwire.Redirect, Status: 303},
+		{
+			Name: "register", Method: "POST", Path: "/api/register", Status: 201, Response: typ[openapi.Item](),
+			Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}},
+		},
+		{Name: "waitTick", Method: "POST", Path: "/api/tick/wait", Response: typ[openapi.Tick](), Successes: []httpwire.Success{{Status: 204}}},
+		{
+			Name: "batch", Method: "POST", Path: "/api/batch", Response: typ[openapi.Detail](),
+			Successes: []httpwire.Success{{Status: 202, Response: typ[[]openapi.Item]()}},
+		},
+		{
+			Name: "thumb", Method: "GET", Path: "/api/items/{id}/thumb", Kind: httpwire.Raw, Params: params, ContentTypes: []string{"image/png"},
+			Successes: []httpwire.Success{{Status: 204}},
+		},
+		{Name: "feed", Method: "GET", Path: "/api/feed", Kind: httpwire.Stream, Events: tick, Successes: []httpwire.Success{{Status: 204}}},
+		{Name: "signOut", Method: "GET", Path: "/api/sign-out", Kind: httpwire.Redirect, Status: 303, Successes: []httpwire.Success{{Status: 307}}},
+		{Name: "ping", Method: "POST", Path: "/api/ping", Successes: []httpwire.Success{{Status: 200, Response: typ[openapi.Item]()}}},
+	}
+	r := newEndpointRegistry(t, rows...)
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[openapi.Item](), wiregen.TypeRef[openapi.Shared](),
 		wiregen.TypeRef[openapi.Detail](), wiregen.TypeRef[openapi.Create](),
 	}
-	r.Enums = []wiregen.EnumRef{wiregen.TextEnum[openapi.Level](), wiregen.StringEnum[openapi.Kind]()}
+	r.Enums = []wiregen.EnumRef{wiregen.TextEnum[openapi.Level](), wiregen.StringEnum[openapi.ShiftKind]()}
 	r.Unions = []wiregen.Union{{
 		Type: wiregen.TypeRef[openapi.Shift](), Tag: "kind",
 		Cases: map[string][]string{"none": {}, "shift": {"ms"}},
@@ -36,75 +73,20 @@ func fullReg() *testRegistry {
 	r.Mappings = map[string]wiregen.Mapping{
 		openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"type": "integer"}},
 	}
-	r.ErrorEnvelope = wiregen.TypeRef[openapi.Problem]()
-	r.Events = []wiregen.Event{{Name: "tick", Data: wiregen.TypeRef[openapi.Tick]()}}
-	r.OpenAPI = wiregen.OpenAPIInfo{
-		Title: "Fixture API", Version: "0", Description: "The fixture.",
-		SecuritySchemes: map[string]wiregen.SecurityScheme{
-			"bearer":  {Type: "http", Scheme: "bearer"},
-			"session": {Type: "apiKey", In: "cookie", Name: "sid"},
-		},
-	}
-	params := wiregen.TypeRef[openapi.ItemParams]()
-	internal := wiregen.ErrorRef{Code: "internal_error", Status: 500}
-	r.Endpoints = []wiregen.Endpoint{
-		{
-			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Kind: wiregen.KindJSON,
-			Params: params, Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Detail]()}},
-			Summary: "Read an item.", Description: "The whole row.",
-			Errors: []wiregen.ErrorRef{
-				{Code: "not_found", Status: 404, Extensions: map[string]any{"x-no-effect": true}},
-				{Code: "gone", Status: 404},
-				internal,
-			},
-			Security: []wiregen.SecurityRequirement{
-				{"session": nil},
-				{"bearer": {"items:read"}},
-			},
-			Extensions: map[string]any{"x-subflux-access": "read"},
-		},
-		{
-			Name: "listItems", Method: "GET", Path: "/api/items", Kind: wiregen.KindJSON,
-			Query: wiregen.TypeRef[openapi.ListQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Item](), Array: true}},
-		},
-		{
-			Name: "createItem", Method: "POST", Path: "/api/items", Kind: wiregen.KindJSON,
-			Request: wiregen.TypeRef[openapi.Create](), Successes: []wiregen.Success{{Status: 202, Response: wiregen.TypeRef[openapi.Item]()}},
-			Headers: []wiregen.Header{{Name: "Idempotency-Key", Arg: "idempotencyKey", MinBytes: 1, MaxBytes: 255, Description: "Replays the job."}},
-			Errors:  []wiregen.ErrorRef{{Code: "body_invalid", Status: 400}, internal},
-		},
-		{Name: "deleteItem", Method: "DELETE", Path: "/api/items/{id}", Kind: wiregen.KindJSON, Params: params},
-		{
-			Name: "retime", Method: "PUT", Path: "/api/items/{id}/timing", Kind: wiregen.KindJSON, Params: params,
-			Request: wiregen.TypeRef[openapi.Retime](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Stamped]()}},
-		},
-		{Name: "poster", Method: "GET", Path: "/api/items/{id}/poster", Kind: wiregen.KindRaw, Params: params, ContentTypes: []string{"image/jpeg"}},
-		{Name: "events", Method: "GET", Path: "/api/events", Kind: wiregen.KindEventStream},
-		{Name: "signIn", Method: "GET", Path: "/api/sign-in", Kind: wiregen.KindRedirect, Successes: []wiregen.Success{{Status: 303}}},
-		{
-			Name: "register", Method: "POST", Path: "/api/register", Kind: wiregen.KindJSON,
-			Successes: []wiregen.Success{{Status: 201, Response: wiregen.TypeRef[openapi.Item]()}, {Status: 200, Response: wiregen.TypeRef[openapi.Item]()}},
-		},
-		{
-			Name: "waitTick", Method: "POST", Path: "/api/tick/wait", Kind: wiregen.KindJSON,
-			Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Tick]()}, {Status: 204}},
-		},
-		{
-			Name: "batch", Method: "POST", Path: "/api/batch", Kind: wiregen.KindJSON,
-			Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Detail]()}, {Status: 202, Response: wiregen.TypeRef[openapi.Item](), Array: true}},
-		},
-		{
-			Name: "thumb", Method: "GET", Path: "/api/items/{id}/thumb", Kind: wiregen.KindRaw, Params: params, ContentTypes: []string{"image/png"},
-			Successes: []wiregen.Success{{}, {Status: 204}},
-		},
-		{Name: "feed", Method: "GET", Path: "/api/feed", Kind: wiregen.KindEventStream, Successes: []wiregen.Success{{}, {Status: 204}}},
-		{Name: "signOut", Method: "GET", Path: "/api/sign-out", Kind: wiregen.KindRedirect, Successes: []wiregen.Success{{Status: 303}, {Status: 307}}},
-		{
-			Name: "ping", Method: "POST", Path: "/api/ping", Kind: wiregen.KindJSON,
-			Successes: []wiregen.Success{{}, {Status: 200, Response: wiregen.TypeRef[openapi.Item]()}},
-		},
-	}
+	r.OpenAPI.Title, r.OpenAPI.Version, r.OpenAPI.Description = "Fixture API", "0", "The fixture."
 	return r
+}
+
+// row is the row of r's table named name.
+func row(t testing.TB, r *testRegistry, name string) *httpwire.Endpoint {
+	t.Helper()
+	for i := range r.Table.Endpoints {
+		if r.Table.Endpoints[i].Name == name {
+			return &r.Table.Endpoints[i]
+		}
+	}
+	t.Fatalf("no row %s", name)
+	return nil
 }
 
 // compiled compiles the schema at ref in doc, the emitted document.
@@ -152,7 +134,7 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 func TestOpenAPIDocumentValidatesAgainstOAS31(t *testing.T) {
-	doc := mustGen(t, fullReg().openapiFile)
+	doc := mustGen(t, fullReg(t).openapiFile)
 	oas, err := os.ReadFile(filepath.Join("testdata", "openapi", "oas-3.1-schema.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -189,11 +171,11 @@ func TestOpenAPIDocumentValidatesAgainstOAS31(t *testing.T) {
 // TestOpenAPIComponents pins which components exist: each type in the
 // directions it crosses, the request form suffixed Input where the two differ.
 func TestOpenAPIComponents(t *testing.T) {
-	doc := mustGen(t, fullReg().openapiFile)
+	doc := mustGen(t, fullReg(t).openapiFile)
 	got := componentNames(t, doc)
 	want := []string{
-		"CreateInput", "Detail", "Item", "Kind", "Level", "Problem", "RetimeInput",
-		"Shared", "SharedInput", "ShiftInput", "ShiftInput.none", "ShiftInput.shift", "Stamped", "Tick",
+		"CreateInput", "Detail", "Envelope", "FieldError", "Item", "Level", "RetimeInput",
+		"Shared", "SharedInput", "ShiftInput", "ShiftInput.none", "ShiftInput.shift", "ShiftKind", "Stamped", "Tick", "Upstream",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("components = %v, want %v", got, want)
@@ -207,11 +189,11 @@ func TestOpenAPIComponents(t *testing.T) {
 		}
 	})
 	t.Run("a later success's body is documented when its type is also a parameters type", func(t *testing.T) {
-		r := fullReg()
-		r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
-			Name: "touch", Method: "POST", Path: "/api/items/{id}/touch", Kind: wiregen.KindJSON,
-			Params:    wiregen.TypeRef[openapi.ItemParams](),
-			Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Item]()}, {Status: 202, Response: wiregen.TypeRef[openapi.ItemParams]()}},
+		r := fullReg(t)
+		r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
+			Name: "touch", Method: "POST", Path: "/api/items/{id}/touch", Params: typ[openapi.ItemParams](), Response: typ[openapi.Item](),
+			Successes: []httpwire.Success{{Status: 202, Response: typ[openapi.ItemParams]()}},
+			Access:    httpwire.Access{Class: httpwire.Public}, Errors: []httpserver.ErrorCode{"internal_error"},
 		})
 		doc := mustGen(t, r.openapiFile)
 		if !slices.Contains(componentNames(t, doc), "ItemParams") {
@@ -246,7 +228,7 @@ func componentNames(t *testing.T, doc string) []string {
 // TestNullabilityByDirection holds the schemas to encoding/json in each
 // direction, validating what the encoder writes and the decoder admits.
 func TestNullabilityByDirection(t *testing.T) {
-	doc := mustGen(t, fullReg().openapiFile)
+	doc := mustGen(t, fullReg(t).openapiFile)
 	detail := compiled(t, doc, "#/components/schemas/Detail")
 	create := compiled(t, doc, "#/components/schemas/CreateInput")
 	full := openapi.Detail{Level: openapi.LevelHigh, Raw: json.RawMessage(`{"a":1}`)}
@@ -322,7 +304,7 @@ func TestNullabilityByDirection(t *testing.T) {
 }
 
 func TestUnionDiscriminator(t *testing.T) {
-	doc := mustGen(t, fullReg().openapiFile)
+	doc := mustGen(t, fullReg(t).openapiFile)
 	if got, want := mustJSON(t, component(t, doc, "ShiftInput")), `{"discriminator":{"mapping":{"none":"#/components/schemas/ShiftInput.none","shift":"#/components/schemas/ShiftInput.shift"},"propertyName":"kind"},"oneOf":[{"$ref":"#/components/schemas/ShiftInput.none"},{"$ref":"#/components/schemas/ShiftInput.shift"}]}`; got != want {
 		t.Errorf("ShiftInput = %s, want %s", got, want)
 	}
@@ -359,16 +341,16 @@ func operation(t *testing.T, doc, method, path string) map[string]any {
 	return op
 }
 
-func TestSecurityAndExtensions(t *testing.T) {
-	doc := mustGen(t, fullReg().openapiFile)
+// TestSecurityFromAccess: a row's admission class gives its security, one
+// alternative per scheme it admits, over the table's declared schemes.
+func TestSecurityFromAccess(t *testing.T) {
+	doc := mustGen(t, fullReg(t).openapiFile)
 	get := operation(t, doc, "get", "/api/items/{id}")
-	// Each requirement is one alternative, in order, with its role list; a nil
-	// list emits [].
-	if got := mustJSON(t, get["security"]); got != `[{"session":[]},{"bearer":["items:read"]}]` {
-		t.Errorf("getItem security = %s", got)
+	if got := mustJSON(t, get["security"]); got != `[{"session":[]},{"key":["items:read"]}]` {
+		t.Errorf("a Scoped row's security = %s", got)
 	}
-	if get["x-subflux-access"] != "read" {
-		t.Errorf("getItem lacks its extension: %v", get)
+	if got := mustJSON(t, get["x-access"]); got != `{"class":"scoped","scope":"items:read"}` {
+		t.Errorf("a Scoped row's x-access = %s", got)
 	}
 	if got := mustJSON(t, operation(t, doc, "get", "/api/items")["security"]); got != `[]` {
 		t.Errorf("a public operation's security = %s, want []", got)
@@ -381,129 +363,37 @@ func TestSecurityAndExtensions(t *testing.T) {
 	if err := json.Unmarshal([]byte(doc), &d); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustJSON(t, d.Components.SecuritySchemes); got != `{"bearer":{"scheme":"bearer","type":"http"},"session":{"in":"cookie","name":"sid","type":"apiKey"}}` {
+	if got := mustJSON(t, d.Components.SecuritySchemes); got != `{"key":{"scheme":"bearer","type":"http"},"session":{"in":"cookie","name":"fixture_session","type":"apiKey"}}` {
 		t.Errorf("securitySchemes = %s", got)
 	}
-	t.Run("schemes in one requirement are satisfied together", func(t *testing.T) {
-		r := fullReg()
-		r.Endpoints[0].Security = []wiregen.SecurityRequirement{{"bearer": {"a", "b"}, "session": nil}}
-		doc := mustGen(t, r.openapiFile)
-		if got := mustJSON(t, operation(t, doc, "get", "/api/items/{id}")["security"]); got != `[{"bearer":["a","b"],"session":[]}]` {
-			t.Errorf("security = %s", got)
-		}
-	})
-	t.Run("an empty requirement makes the operation's security optional", func(t *testing.T) {
-		r := fullReg()
-		r.Endpoints[0].Security = []wiregen.SecurityRequirement{{"bearer": nil}, {}}
-		doc := mustGen(t, r.openapiFile)
-		if got := mustJSON(t, operation(t, doc, "get", "/api/items/{id}")["security"]); got != `[{"bearer":[]},{}]` {
-			t.Errorf("security = %s", got)
-		}
-	})
-	for _, tc := range []struct {
-		name string
-		req  []wiregen.SecurityRequirement
-		want string
-	}{
-		{"an undeclared scheme", []wiregen.SecurityRequirement{{"oauth": nil}}, `names security scheme "oauth"`},
-		{"an undeclared scheme beside a declared one", []wiregen.SecurityRequirement{{"bearer": nil, "oauth": {"x"}}}, `names security scheme "oauth"`},
-		{"an empty role", []wiregen.SecurityRequirement{{"bearer": {"read", ""}}}, `security scheme "bearer" lists an empty role`},
-		{"a role twice", []wiregen.SecurityRequirement{{"bearer": {"read", "read"}}}, `security scheme "bearer" lists role "read" twice`},
-	} {
-		t.Run(tc.name+" is refused", func(t *testing.T) {
-			r := fullReg()
-			r.Endpoints[0].Security = tc.req
-			requireGenerateError(t, r, tc.want)
-		})
-	}
 	t.Run("a malformed scheme is refused", func(t *testing.T) {
-		r := fullReg()
+		r := fullReg(t)
 		r.OpenAPI.SecuritySchemes["bad"] = wiregen.SecurityScheme{Type: "apiKey", In: "body", Name: "k"}
 		requireGenerateError(t, r, `security scheme "bad": type apiKey needs a Name and In of header, query or cookie`)
 	})
 }
 
-func TestOperationServers(t *testing.T) {
-	loopback := wiregen.Server{
-		URL:         "http://127.0.0.1:{port}",
-		Description: "reachable only from loopback inside the container",
-		Variables:   map[string]wiregen.ServerVariable{"port": {Default: "9847"}},
+// successesOf is a responses object's success entries, below 400.
+func successesOf(v any) map[string]any {
+	out := map[string]any{}
+	for st, r := range v.(map[string]any) {
+		if st < "400" {
+			out[st] = r
+		}
 	}
-	r := fullReg()
-	r.Endpoints[0].Servers = []wiregen.Server{loopback, {URL: "https://{host}/v1", Variables: map[string]wiregen.ServerVariable{
-		"host": {Default: "a.example", Enum: []string{"a.example", "b.example"}, Description: "the region"},
-	}}, {URL: "https://{the region}.example/", Variables: map[string]wiregen.ServerVariable{
-		"the region": {Default: "eu"},
-	}}}
-	doc := mustGen(t, r.openapiFile)
-	want := `[{"description":"reachable only from loopback inside the container","url":"http://127.0.0.1:{port}","variables":{"port":{"default":"9847"}}},` +
-		`{"url":"https://{host}/v1","variables":{"host":{"default":"a.example","description":"the region","enum":["a.example","b.example"]}}},` +
-		`{"url":"https://{the region}.example/","variables":{"the region":{"default":"eu"}}}]`
-	if got := mustJSON(t, operation(t, doc, "get", "/api/items/{id}")["servers"]); got != want {
-		t.Errorf("servers = %s\nwant %s", got, want)
-	}
-	if _, ok := operation(t, doc, "get", "/api/items")["servers"]; ok {
-		t.Error("an operation with no Servers carries a servers member")
-	}
-	for _, tc := range []struct {
-		name   string
-		server wiregen.Server
-		want   string
-	}{
-		{"no URL", wiregen.Server{}, "has a server with no URL"},
-		{"a placeholder with no variable", wiregen.Server{URL: "http://h:{port}"}, `server "http://h:{port}" uses {port}, which Variables does not define`},
-		{"a variable the URL does not use", wiregen.Server{URL: "http://h", Variables: map[string]wiregen.ServerVariable{"port": {Default: "1"}}}, `server "http://h" defines variable "port", which its URL does not use`},
-		{"an empty default", wiregen.Server{URL: "http://h:{port}", Variables: map[string]wiregen.ServerVariable{"port": {}}}, `server "http://h:{port}" variable "port" has no Default`},
-		{"a default outside the enum", wiregen.Server{URL: "http://h:{port}", Variables: map[string]wiregen.ServerVariable{"port": {Default: "1", Enum: []string{"2"}}}}, `server "http://h:{port}" variable "port" has Default "1", which is not in its Enum`},
-		{"an unclosed placeholder", wiregen.Server{URL: "http://h:{port"}, `server "http://h:{port" has an unclosed or nested {`},
-		{"a nested placeholder", wiregen.Server{URL: "http://h:{{port}}", Variables: map[string]wiregen.ServerVariable{"port": {Default: "1"}}}, `server "http://h:{{port}}" has an unclosed or nested {`},
-		{"an unbalanced close", wiregen.Server{URL: "http://h:port}"}, `server "http://h:port}" has an unbalanced }`},
-		{"an empty placeholder", wiregen.Server{URL: "http://h:{}", Variables: map[string]wiregen.ServerVariable{"": {Default: "1"}}}, `server "http://h:{}" has an empty placeholder {}`},
-		{"a placeholder twice", wiregen.Server{URL: "http://{h}/{h}", Variables: map[string]wiregen.ServerVariable{"h": {Default: "a"}}}, `server "http://{h}/{h}" uses {h} twice`},
-		{"a query", wiregen.Server{URL: "http://h/api?x=1"}, `server "http://h/api?x=1" holds '?' outside a placeholder`},
-		{"a fragment after a placeholder", wiregen.Server{URL: "http://{h}/#top", Variables: map[string]wiregen.ServerVariable{"h": {Default: "a"}}}, `server "http://{h}/#top" holds '#' outside a placeholder`},
-		{"a space", wiregen.Server{URL: "http://h /a"}, `server "http://h /a" holds ' ' outside a placeholder`},
-		{"a control character", wiregen.Server{URL: "http://h/\x7f"}, `server "http://h/\x7f" holds '\x7f' outside a placeholder`},
-		{"a bare percent", wiregen.Server{URL: "http://h/100%"}, `server "http://h/100%" holds '%' outside a placeholder`},
-		{"a percent with one hex digit", wiregen.Server{URL: "http://h/%2"}, `server "http://h/%2" holds '%'`},
-		{"a percent with no hex digits", wiregen.Server{URL: "http://h/%zz"}, `server "http://h/%zz" holds '%'`},
-		{"invalid UTF-8", wiregen.Server{URL: "http://h/\xff"}, `server "http://h/\xff" is not valid UTF-8`},
-		{"a default holding a query", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "a?b"}}}, `server "http://{h}/" variable "h" value "a?b" holds '?'`},
-		{"an enum value holding a brace", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "a", Enum: []string{"a", "b}"}}}}, `variable "h" value "b}" holds '}'`},
-		{"a default that is not UTF-8", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "\xff"}}}, `variable "h" value "\xff" is not valid UTF-8`},
-	} {
-		t.Run(tc.name+" is refused", func(t *testing.T) {
-			r := fullReg()
-			r.Endpoints[0].Servers = []wiregen.Server{tc.server}
-			requireGenerateError(t, r, tc.want)
-		})
-	}
-	for _, c := range "\"<>\\^`|" {
-		u := "http://h/a" + string(c) + "b"
-		t.Run(fmt.Sprintf("a literal %q is refused", c), func(t *testing.T) {
-			r := fullReg()
-			r.Endpoints[0].Servers = []wiregen.Server{{URL: u}}
-			requireGenerateError(t, r, fmt.Sprintf("server %q holds %q outside a placeholder", u, c))
-		})
-	}
-	t.Run("percent-encoding and an IPv6 zone are accepted", func(t *testing.T) {
-		r := fullReg()
-		r.Endpoints[0].Servers = []wiregen.Server{{URL: "http://h/a%20b"}, {URL: "http://[fe80::1%25eth0]/"}}
-		mustGen(t, r.openapiFile)
-	})
+	return out
 }
 
 func TestOpenAPIOperations(t *testing.T) {
-	doc := mustGen(t, fullReg().openapiFile)
+	doc := mustGen(t, fullReg(t).openapiFile)
 	for _, tc := range []struct {
 		name, method, path, key, want string
 	}{
-		{"path and header parameters", "post", "/api/items", "parameters", `[{"description":"Replays the job.","in":"header","name":"Idempotency-Key","required":false,"schema":{"maxLength":255,"minLength":1,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
+		{"path and header parameters", "put", "/api/items/{id}/timing", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}},{"in":"header","name":"Wire-Version","required":false,"schema":{"maxLength":16,"minLength":16,"pattern":"^[\\x20-\\x7E]*$","type":"string"}}]`},
 		{"query parameters", "get", "/api/items", "parameters", `[{"in":"query","name":"limit","required":false,"schema":{"maximum":500,"minimum":1,"type":"integer"}},{"in":"query","name":"cursor","required":true,"schema":{"type":"string"}}]`},
-		{"path parameter", "delete", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
+		{"path parameter", "get", "/api/items/{id}", "parameters", `[{"in":"path","name":"id","required":true,"schema":{"maximum":9007199254740991,"minimum":-9007199254740991,"type":"integer"}}]`},
 		{"request body", "post", "/api/items", "requestBody", `{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateInput"}}},"required":true}`},
-		{"declared success status", "post", "/api/items", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted"},"400":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Problem"}}},"description":"Bad Request: body_invalid","x-error-codes":{"body_invalid":{}}},"500":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Problem"}}},"description":"Internal Server Error: internal_error","x-error-codes":{"internal_error":{}}}}`},
-		{"errors grouped by status", "get", "/api/items/{id}", "responses", `{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Detail"}}},"description":"OK"},"404":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Problem"}}},"description":"Not Found: not_found, gone","x-error-codes":{"gone":{},"not_found":{"x-no-effect":true}}},"500":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Problem"}}},"description":"Internal Server Error: internal_error","x-error-codes":{"internal_error":{}}}}`},
+		{"declared success status", "post", "/api/items", "responses", `{"202":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Item"}}},"description":"Accepted"}}`},
 		{"array response", "get", "/api/items", "responses", `{"200":{"content":{"application/json":{"schema":{"items":{"$ref":"#/components/schemas/Item"},"type":["array","null"]}}},"description":"OK"}}`},
 		{"no body is 204", "delete", "/api/items/{id}", "responses", `{"204":{"description":"No Content"}}`},
 		{"raw", "get", "/api/items/{id}/poster", "responses", `{"200":{"content":{"image/jpeg":{}},"description":"OK"}}`},
@@ -520,11 +410,45 @@ func TestOpenAPIOperations(t *testing.T) {
 		{"operation id", "get", "/api/items/{id}", "operationId", `"getItem"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := mustJSON(t, operation(t, doc, tc.method, tc.path)[tc.key]); got != tc.want {
+			v := operation(t, doc, tc.method, tc.path)[tc.key]
+			if tc.key == "responses" {
+				v = successesOf(v)
+			}
+			if got := mustJSON(t, v); got != tc.want {
 				t.Errorf("%s = %s\nwant %s", tc.key, got, tc.want)
 			}
 		})
 	}
+	t.Run("errors grouped by status with their catalog entries", func(t *testing.T) {
+		c := rowsCatalog(t)
+		entry := func(code httpserver.ErrorCode) map[string]any {
+			spec, ok := c.Lookup(code)
+			if !ok {
+				t.Fatalf("catalog lacks %s", code)
+			}
+			return map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+		}
+		envelope := map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Envelope"}}}
+		want := map[string]any{
+			"404": map[string]any{
+				"content": envelope, "description": "Not Found: not_found, removed",
+				"x-error-codes": map[string]any{"not_found": entry("not_found"), "removed": entry("removed")},
+			},
+			"500": map[string]any{
+				"content": envelope, "description": "Internal Server Error: internal_error",
+				"x-error-codes": map[string]any{"internal_error": entry("internal_error")},
+			},
+		}
+		got := map[string]any{}
+		for st, r := range operation(t, doc, "get", "/api/items/{id}")["responses"].(map[string]any) {
+			if st >= "400" {
+				got[st] = r
+			}
+		}
+		if mustJSON(t, got) != mustJSON(t, want) {
+			t.Errorf("error responses = %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
+		}
+	})
 	if got := prop(t, component(t, doc, "Stamped"), "at"); got != `{"type":"integer"}` {
 		t.Errorf("a mapped field's schema = %s, want the mapping's", got)
 	}
@@ -540,10 +464,10 @@ func TestOpenAPIRefusals(t *testing.T) {
 		{"mapping without a schema", func(r *testRegistry) {
 			r.Mappings[openapiPkg+".Stamp"] = wiregen.Mapping{TS: "number"}
 		}, "mapping " + openapiPkg + ".Stamp has no Schema"},
-		{"one route twice", func(r *testRegistry) { r.Endpoints[1].Path = "/api/events" }, "endpoints events and listItems are both GET /api/events"},
+		{"one route twice", func(r *testRegistry) { row(t, r, "listItems").Path = "/api/events" }, "endpoints events and listItems are both GET /api/events"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := fullReg()
+			r := fullReg(t)
 			tc.edit(r)
 			_, err := r.openapiFile(t.Context())
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -571,7 +495,7 @@ func TestGenerateAtomicPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := filepath.Join(root, "openapi.json")
-	r := fullReg()
+	r := fullReg(t)
 	err := r.Generate(t.Context(), append(r.opts, wiregen.WithTSDir(tsDir),
 		wiregen.WithOpenAPIFiles(good, filepath.Join(blocker, "openapi.json")))...)
 	if err == nil {
@@ -608,14 +532,13 @@ func TestGenerateAtomicPass(t *testing.T) {
 // type reached from no endpoint that names a request-only or a
 // parameters-only type.
 func TestOpenAPIRefsResolve(t *testing.T) {
-	probe := fullReg()
+	probe := fullReg(t)
 	probe.Types = append(probe.Types, wiregen.TypeRef[openapi.Wrapper]())
-	probe.Endpoints = append(probe.Endpoints, wiregen.Endpoint{
-		Name: "putInner", Method: "PUT", Path: "/api/inner/{id}", Kind: wiregen.KindJSON,
-		Params: wiregen.TypeRef[openapi.ItemParams](), Request: wiregen.TypeRef[openapi.Inner](),
-		Successes: []wiregen.Success{{Response: wiregen.TypeRef[openapi.Item]()}},
+	probe.Table.Endpoints = append(probe.Table.Endpoints, httpwire.Endpoint{
+		Name: "putInner", Method: "PUT", Path: "/api/inner/{id}", Params: typ[openapi.ItemParams](), Request: typ[openapi.Inner](),
+		Response: typ[openapi.Item](), Access: httpwire.Access{Class: httpwire.Public}, Errors: []httpserver.ErrorCode{"internal_error"},
 	})
-	for name, r := range map[string]*testRegistry{"full": fullReg(), "unreached": probe} {
+	for name, r := range map[string]*testRegistry{"full": fullReg(t), "unreached": probe} {
 		t.Run(name, func(t *testing.T) {
 			var doc map[string]any
 			if err := json.Unmarshal([]byte(mustGen(t, r.openapiFile)), &doc); err != nil {
@@ -654,46 +577,33 @@ func collectRefs(v any) []string {
 	return out
 }
 
-// A $ref an Extensions value carries that is not a string or not an RFC
-// 6901 pointer to a value in the document is refused before any file is
-// written; one that names a value passes. A Mappings Schema's $ref is a
-// schema's, which the binder reads only as a name under
-// #/components/schemas/.
+// A Mappings Schema's $ref that is not a string or names no schema under
+// #/components/schemas/ is refused before any file is written; one naming
+// an emitted component passes. The binder reads a schema's $ref only as such
+// a name.
 func TestOpenAPI_refusesDanglingRef(t *testing.T) {
-	const ext = "/paths/~1api~1items~1{id}/get/x-link"
 	const notASchema = "names no schema under #/components/schemas/"
+	const at = "/components/schemas/Stamped/properties/at"
 	cases := map[string]struct {
-		ref       any
-		inMapping bool
-		want      string
+		ref  any
+		want string
 	}{
-		"a missing component":           {"#/components/schemas/Missing", false, `$ref "#/components/schemas/Missing" at ` + ext},
-		"another document":              {"https://example.com/stamp.json", false, `$ref "https://example.com/stamp.json"`},
-		"a number":                      {1, false, `the $ref at ` + ext + ` is not a string`},
-		"an index with a leading zero":  {"#/components/schemas/ShiftInput/oneOf/01", false, `$ref "#/components/schemas/ShiftInput/oneOf/01"`},
-		"an index with a sign":          {"#/components/schemas/ShiftInput/oneOf/+0", false, `$ref "#/components/schemas/ShiftInput/oneOf/+0"`},
-		"the index past the end":        {"#/components/schemas/ShiftInput/oneOf/-", false, `$ref "#/components/schemas/ShiftInput/oneOf/-"`},
-		"a tilde escaping nothing":      {"#/paths/~1api~1items~1{id}/get/x-keys/a~b", false, `$ref "#/paths/~1api~1items~1{id}/get/x-keys/a~b"`},
-		"a tilde escaping a tilde":      {"#/paths/~1api~1items~1{id}/get/x-keys/a~0b", false, ""},
-		"an emitted component":          {"#/components/schemas/Item", false, ""},
-		"an array element":              {"#/components/schemas/ShiftInput/oneOf/0", false, ""},
-		"an escaped name":               {"#/paths/~1api~1items~1{id}", false, ""},
-		"a mapping's missing component": {"#/components/schemas/Missing", true, `$ref "#/components/schemas/Missing" at /components/schemas/Stamped/properties/at`},
-		"a mapping's number":            {1, true, `the $ref at /components/schemas/Stamped/properties/at is not a string`},
-		"a mapping's emitted component": {"#/components/schemas/Item", true, ""},
-		"a mapping's array element":     {"#/components/schemas/ShiftInput/oneOf/0", true, notASchema},
-		"a mapping's path item":         {"#/paths/~1api~1items~1{id}", true, notASchema},
+		"a missing component":          {"#/components/schemas/Missing", `$ref "#/components/schemas/Missing" at ` + at},
+		"another document":             {"https://example.com/stamp.json", `$ref "https://example.com/stamp.json"`},
+		"a number":                     {1, `the $ref at ` + at + ` is not a string`},
+		"an index with a leading zero": {"#/components/schemas/ShiftInput/oneOf/01", `$ref "#/components/schemas/ShiftInput/oneOf/01"`},
+		"an index with a sign":         {"#/components/schemas/ShiftInput/oneOf/+0", `$ref "#/components/schemas/ShiftInput/oneOf/+0"`},
+		"the index past the end":       {"#/components/schemas/ShiftInput/oneOf/-", `$ref "#/components/schemas/ShiftInput/oneOf/-"`},
+		"a tilde escaping nothing":     {"#/paths/~1api~1items~1{id}/get/x-a~b", `$ref "#/paths/~1api~1items~1{id}/get/x-a~b"`},
+		"an emitted component":         {"#/components/schemas/Item", ""},
+		"an array element":             {"#/components/schemas/ShiftInput/oneOf/0", notASchema},
+		"a path item":                  {"#/paths/~1api~1items~1{id}", notASchema},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			r := fullReg()
-			r.Endpoints[0].Extensions = map[string]any{"x-keys": map[string]any{"a~b": 1}}
-			if tc.inMapping {
-				r.Mappings = map[string]wiregen.Mapping{
-					openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"$ref": tc.ref}},
-				}
-			} else {
-				r.Endpoints[0].Extensions["x-link"] = map[string]any{"$ref": tc.ref}
+			r := fullReg(t)
+			r.Mappings = map[string]wiregen.Mapping{
+				openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"$ref": tc.ref}},
 			}
 			dir := t.TempDir()
 			tsDir := filepath.Join(dir, "ts")

@@ -203,8 +203,8 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 // reach.
 func (e *astEngine) refuseUndecodable() {
 	used := map[string]map[direction]bool{}
-	for i := range e.gen.Endpoints {
-		ep := &e.gen.Endpoints[i]
+	for i := range e.gen.endpoints {
+		ep := &e.gen.endpoints[i]
 		for _, wt := range []Type{ep.Request, ep.Params, ep.Query} {
 			e.reach(used, wt, dirRequest)
 		}
@@ -218,14 +218,14 @@ func (e *astEngine) refuseUndecodable() {
 
 // usedDirections returns the directions each type's component is emitted
 // in: those it is reached in from the endpoints' bodies, events and
-// ErrorEnvelope, then the response form of every other type that is not only
+// the error envelope, then the response form of every other type that is not only
 // an endpoint's parameters, which become parameters instead. The walk visits
 // every field of each form it emits, so every $ref resolves.
 func (e *astEngine) usedDirections() map[string]map[direction]bool {
 	used := map[string]map[direction]bool{}
 	params := map[string]bool{}
-	for i := range e.gen.Endpoints {
-		ep := &e.gen.Endpoints[i]
+	for i := range e.gen.endpoints {
+		ep := &e.gen.endpoints[i]
 		e.reach(used, ep.Request, dirRequest)
 		for _, s := range ep.Successes {
 			e.reach(used, s.Response, dirResponse)
@@ -235,7 +235,7 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 	for _, ev := range e.gen.Events {
 		e.reach(used, ev.Data, dirResponse)
 	}
-	e.reach(used, e.gen.ErrorEnvelope, dirResponse)
+	e.reach(used, e.gen.errorEnvelope, dirResponse)
 	for _, wt := range e.gen.Types {
 		if len(used[wt.Name]) == 0 && !params[wt.Name] {
 			e.reach(used, wt, dirResponse)
@@ -251,8 +251,8 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 func (e *astEngine) refuseBodyLists() {
 	used := e.usedDirections()
 	urlTypes := map[string]bool{}
-	for i := range e.gen.Endpoints {
-		urlTypes[e.gen.Endpoints[i].Params.Name], urlTypes[e.gen.Endpoints[i].Query.Name] = true, true
+	for i := range e.gen.endpoints {
+		urlTypes[e.gen.endpoints[i].Params.Name], urlTypes[e.gen.endpoints[i].Query.Name] = true, true
 	}
 	for _, ti := range e.types {
 		if urlTypes[ti.Name] && len(used[ti.Name]) == 0 {
@@ -528,7 +528,7 @@ func wireName(ref EnumRef, c *types.Const) (name string, member bool, err error)
 
 // lookupType finds wt's struct or named map, setting exactly one of st and
 // mp; an instantiation is built from its origin in pkg. A type an endpoint,
-// event, union or ErrorEnvelope names is refused under that role, with no
+// event, union or the error envelope names is refused under that role, with no
 // hint a role cannot use.
 func (e *astEngine) lookupType(pkg *packages.Package, wt Type) (t types.Type, st *types.Struct, mp *types.Named, err error) {
 	role, named := e.gen.typeRoles[wt.Name]
@@ -648,8 +648,8 @@ const (
 // or a map: URL arguments are a plain struct's fields, which the client's
 // arguments and the document's parameters both read.
 func (e *astEngine) checkURLArguments() error {
-	for i := range e.gen.Endpoints {
-		ep := &e.gen.Endpoints[i]
+	for i := range e.gen.endpoints {
+		ep := &e.gen.endpoints[i]
 		for _, a := range []struct {
 			role string
 			wt   Type

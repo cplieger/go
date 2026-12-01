@@ -167,13 +167,13 @@ func spellingOf(t types.Type) (typeSpelling, bool) {
 // eachType calls fn on every Type the registry names outside Enums, union
 // payloads last in case order, so fn can rewrite it.
 func (g *generator) eachType(fn func(*Type)) {
-	slots := make([]*Type, 0, 1+len(g.Types)+5*len(g.Endpoints)+len(g.Events)+len(g.Unions))
-	slots = append(slots, &g.ErrorEnvelope)
+	slots := make([]*Type, 0, 1+len(g.Types)+5*len(g.endpoints)+len(g.Events)+len(g.Unions))
+	slots = append(slots, &g.errorEnvelope)
 	for i := range g.Types {
 		slots = append(slots, &g.Types[i])
 	}
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		slots = append(slots, &e.Params, &e.Query, &e.Request)
 		for j := range e.Successes {
 			slots = append(slots, &e.Successes[j].Response)

@@ -15,16 +15,16 @@ import (
 )
 
 // tableKinds maps an httpwire row kind to the endpoint kind it generates as.
-var tableKinds = map[httpwire.Kind]Kind{
-	httpwire.JSON:     KindJSON,
-	httpwire.Raw:      KindRaw,
-	httpwire.Stream:   KindEventStream,
-	httpwire.Redirect: KindRedirect,
+var tableKinds = map[httpwire.Kind]endpointKind{
+	httpwire.JSON:     endpointJSON,
+	httpwire.Raw:      endpointRaw,
+	httpwire.Stream:   endpointEventStream,
+	httpwire.Redirect: endpointRedirect,
 }
 
 // fromTable fills g's endpoints, events and error envelope from g.Table, one
-// endpoint per row, mount rows included, so every check a hand-filled
-// registry gets runs on the table's rows.
+// endpoint per row, mount rows included, so wiregen's own row checks run on
+// every row.
 func (g *generator) fromTable() error {
 	t := g.Table
 	if t == nil {
@@ -42,12 +42,12 @@ func (g *generator) fromTable() error {
 		if err != nil {
 			return err
 		}
-		g.Endpoints = append(g.Endpoints, e)
+		g.endpoints = append(g.endpoints, e)
 		if err := g.addRowEvents(row, eventRows); err != nil {
 			return err
 		}
 	}
-	g.ErrorEnvelope = TypeRef[httpwire.Envelope]()
+	g.errorEnvelope = TypeRef[httpwire.Envelope]()
 	for _, wt := range []Type{TypeRef[httpwire.FieldError](), TypeRef[httpwire.Upstream]()} {
 		if !slices.Contains(g.Types, wt) {
 			g.Types = append(g.Types, wt)
@@ -56,21 +56,12 @@ func (g *generator) fromTable() error {
 	return nil
 }
 
-// checkTableRegistry refuses a second route list beside the Table, and a
-// run writing no document.
+// checkTableRegistry refuses events beside the Table, whose stream rows
+// give their own, and a run writing no document.
 func (g *generator) checkTableRegistry() error {
-	var set []string
-	for _, f := range []struct {
-		name string
-		set  bool
-	}{{"Endpoints", len(g.Endpoints) > 0}, {"Events", len(g.Events) > 0}, {"ErrorEnvelope", g.ErrorEnvelope != (Type{})}} {
-		if f.set {
-			set = append(set, f.name)
-		}
-	}
 	switch {
-	case len(set) > 0:
-		return fmt.Errorf("wiregen: a Registry's routes come from its Table alone, but it sets Table, %s", strings.Join(set, ", "))
+	case len(g.Events) > 0:
+		return errors.New("wiregen: a Registry with a Table takes its events from the Table's stream rows, but it sets Events")
 	case len(g.o.openAPIFiles) == 0:
 		return errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
 	case g.Table.Catalog == nil:
@@ -151,23 +142,23 @@ func typeName(t reflect.Type) string {
 
 // tableEndpoint converts one derived row. Its errors are the row's union in
 // Derive's order, each with the catalog's entry.
-func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) {
+func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (endpoint, error) {
 	if len(row.Errors) == 0 {
-		return Endpoint{}, fmt.Errorf("wiregen: row %s has no Errors; pass the table through httpwire.Derive, which fills each row's union", row.Name)
+		return endpoint{}, fmt.Errorf("wiregen: row %s has no Errors; pass the table through httpwire.Derive, which fills each row's union", row.Name)
 	}
 	kind, ok := tableKinds[row.Kind]
 	if !ok {
-		return Endpoint{}, fmt.Errorf("wiregen: row %s has Kind %d, which httpwire does not define", row.Name, row.Kind)
+		return endpoint{}, fmt.Errorf("wiregen: row %s has Kind %d, which httpwire does not define", row.Name, row.Kind)
 	}
 	// httpwire.New refuses a document missing these rows' parameters.
 	if row.Headers != nil {
-		return Endpoint{}, fmt.Errorf("wiregen: row %s declares Headers, which this wiregen cannot write yet", row.Name)
+		return endpoint{}, fmt.Errorf("wiregen: row %s declares Headers, which this wiregen cannot write yet", row.Name)
 	}
-	e := Endpoint{
+	e := endpoint{
 		Name: row.Name, Method: row.Method, Path: t.Prefix + row.Path, ContentTypes: row.ContentTypes,
 		Summary: row.Summary, Description: row.Description, Kind: kind,
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
-		Successes:   []Success{tableSuccess(row.Status, row.Response)},
+		Successes:   []success{tableSuccess(row.Status, row.Response)},
 		Security:    accessSecurity(row.Access),
 		Extensions:  rowExtensions(row),
 		reasons:     rowReasons(row),
@@ -186,9 +177,9 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 	for _, code := range row.Errors {
 		spec, ok := t.Catalog.Lookup(code)
 		if !ok {
-			return Endpoint{}, fmt.Errorf("wiregen: row %s: code %q is not in the table's Catalog", row.Name, code)
+			return endpoint{}, fmt.Errorf("wiregen: row %s: code %q is not in the table's Catalog", row.Name, code)
 		}
-		e.Errors = append(e.Errors, ErrorRef{Code: string(code), Status: spec.Status, entry: map[string]any{
+		e.Errors = append(e.Errors, errorRef{Code: string(code), Status: spec.Status, entry: map[string]any{
 			"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation,
 		}})
 	}
@@ -202,7 +193,7 @@ func windowMs(row *httpwire.Endpoint) int64 {
 	return p.WindowS * int64(time.Second/time.Millisecond)
 }
 
-// rowReasons is row's Reasons keyed by the code's string, as an Endpoint's
+// rowReasons is row's Reasons keyed by the code's string, as an endpoint's
 // Errors name it.
 func rowReasons(row *httpwire.Endpoint) map[string]httpwire.ReasonSet {
 	if len(row.Reasons) == 0 {
@@ -228,16 +219,16 @@ func (g *generator) hasFeed() bool {
 
 // tableSuccess is one success of a row: a slice body is an array of its
 // element, the shape encoding/json writes.
-func tableSuccess(status int, body reflect.Type) Success {
+func tableSuccess(status int, body reflect.Type) success {
 	if body != nil && body.Kind() == reflect.Slice {
-		return Success{Status: status, Response: TypeOf(body.Elem()), Array: true}
+		return success{Status: status, Response: TypeOf(body.Elem()), Array: true}
 	}
-	return Success{Status: status, Response: TypeOf(body)}
+	return success{Status: status, Response: TypeOf(body)}
 }
 
 // eventsOf is the events a stream endpoint's document lists: a table row's
 // own, else every registered event.
-func (g *generator) eventsOf(e *Endpoint) []Event {
+func (g *generator) eventsOf(e *endpoint) []Event {
 	if g.streamEvents != nil {
 		return g.streamEvents[e.Name]
 	}
@@ -246,19 +237,19 @@ func (g *generator) eventsOf(e *Endpoint) []Event {
 
 // accessSecurity is the requirement list of a row's admission class: a
 // Scoped row admits a session or a key holding its scope.
-func accessSecurity(a httpwire.Access) []SecurityRequirement {
+func accessSecurity(a httpwire.Access) []securityRequirement {
 	var scopes []string
 	if a.Scope != "" {
 		scopes = []string{a.Scope}
 	}
-	key := SecurityRequirement{schemeKey: scopes}
+	key := securityRequirement{schemeKey: scopes}
 	switch a.Class {
 	case httpwire.Session:
-		return []SecurityRequirement{{schemeSession: nil}}
+		return []securityRequirement{{schemeSession: nil}}
 	case httpwire.Key:
-		return []SecurityRequirement{key}
+		return []securityRequirement{key}
 	case httpwire.Scoped:
-		return []SecurityRequirement{{schemeSession: nil}, key}
+		return []securityRequirement{{schemeSession: nil}, key}
 	}
 	return nil
 }

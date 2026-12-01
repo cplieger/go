@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
 	dotted "github.com/cplieger/go/wiregen/v3/testdata/generics/dotted.v2"
@@ -18,8 +19,10 @@ const genericsPkg = "github.com/cplieger/go/wiregen/v3/testdata/generics"
 // genericsReg registers instantiations whose type arguments are a registered
 // struct, a builtin, a builtin and a struct, another instantiation and the
 // instance itself, used again as a field and as an endpoint's answer.
-func genericsReg(opts ...wiregen.Option) *testRegistry {
-	r := newTestRegistry(append([]wiregen.Option{wiregen.WithTransportImport("./api-client.js")}, opts...)...)
+func genericsReg(t testing.TB, opts ...wiregen.Option) *testRegistry {
+	r := withRows(t, newTestRegistry(opts...), httpwire.Endpoint{
+		Name: "listPeers", Method: "GET", Path: "/api/peers", Response: typ[generics.List[generics.Peer]](),
+	})
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[generics.Peer](),
 		wiregen.TypeRef[generics.List[generics.Peer]](),
@@ -29,16 +32,11 @@ func genericsReg(opts ...wiregen.Option) *testRegistry {
 		wiregen.TypeRef[generics.Tree[int]](),
 		wiregen.TypeRef[generics.Holder](),
 	}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "listPeers", Method: "GET", Path: "/api/peers", Kind: wiregen.KindJSON,
-		Successes: []wiregen.Success{{Response: wiregen.TypeRef[generics.List[generics.Peer]]()}},
-	}}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	return r
 }
 
 func TestGenerics_TypesNameEachInstance(t *testing.T) {
-	out := mustGen(t, genericsReg().typesFile)
+	out := mustGen(t, genericsReg(t).typesFile)
 	cases := []struct {
 		iface string
 		want  []string
@@ -66,7 +64,7 @@ func TestGenerics_TypesNameEachInstance(t *testing.T) {
 }
 
 func TestGenerics_DecodersNameEachInstance(t *testing.T) {
-	out := mustGen(t, genericsReg().decodersFile)
+	out := mustGen(t, genericsReg(t).decodersFile)
 	for _, want := range []string{
 		"export const decodeList_Peer: Decoder<List_Peer>",
 		"export const decodeList_List_Peer: Decoder<List_List_Peer>",
@@ -86,7 +84,7 @@ func TestGenerics_DecodersNameEachInstance(t *testing.T) {
 // The endpoint's answer references the instance's component, and a value
 // encoding/json writes for the Go instantiation validates against it.
 func TestGenerics_OpenAPIComponentPerInstance(t *testing.T) {
-	doc := mustGen(t, genericsReg().openapiFile)
+	doc := mustGen(t, genericsReg(t).openapiFile)
 	var d struct {
 		Paths map[string]map[string]struct {
 			Responses map[string]struct {
@@ -122,11 +120,10 @@ func TestGenerics_OpenAPIComponentPerInstance(t *testing.T) {
 }
 
 // A later success's instantiation decodes and is documented under its
-// derived name, leaving the caller's registry as written.
+// derived name.
 func TestGenerics_LaterSuccessInstance(t *testing.T) {
-	listPeer := wiregen.TypeRef[generics.List[generics.Peer]]()
-	r := genericsReg()
-	r.Endpoints[0].Successes = append(r.Endpoints[0].Successes, wiregen.Success{Status: 206, Response: listPeer})
+	r := genericsReg(t)
+	r.Table.Endpoints[0].Successes = []httpwire.Success{{Status: 206, Response: typ[generics.List[generics.Peer]]()}}
 	if out := mustGen(t, r.clientFile); !strings.Contains(out, "      case 206:\n        return decodeList_Peer(v);\n") {
 		t.Errorf("client missing the 206 case decoding List_Peer:\n%s", out)
 	}
@@ -135,13 +132,10 @@ func TestGenerics_LaterSuccessInstance(t *testing.T) {
 	if got := mustJSON(t, op["responses"].(map[string]any)["206"]); got != want {
 		t.Errorf("206 = %s\nwant %s", got, want)
 	}
-	if got := r.Endpoints[0].Successes[1].Response; got != listPeer {
-		t.Errorf("Generate rewrote the caller's later success to %+v, want %+v", got, listPeer)
-	}
 }
 
 func TestGenerics_TSNameOverrideKeysTheDerivedName(t *testing.T) {
-	r := genericsReg()
+	r := genericsReg(t)
 	r.TSNameOverride = map[string]string{"List_Peer": "PeerPage"}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "export interface PeerPage {") {
@@ -155,7 +149,7 @@ func TestGenerics_TSNameOverrideKeysTheDerivedName(t *testing.T) {
 // TestGolden_Generics pins the whole types, decoders and OpenAPI files of
 // genericsReg; the tests above pin its names independently.
 func TestGolden_Generics(t *testing.T) {
-	r := genericsReg()
+	r := genericsReg(t)
 	goldenCompare(t, "testdata/golden/generics.types.gen.ts", mustGen(t, r.typesFile))
 	goldenCompare(t, "testdata/golden/generics.decoders.gen.ts", mustGen(t, r.decodersFile))
 	goldenCompare(t, "testdata/golden/generics.openapi.json", mustGen(t, r.openapiFile))
@@ -276,7 +270,7 @@ func TestGenerics_BuiltinArguments(t *testing.T) {
 	}
 }
 
-// An event's data, a union, a union's payload and the ErrorEnvelope each name
+// An event's data, a union and a union's payload each name
 // an instantiation as TypeRef spells it, and generate under its derived name,
 // leaving the caller's registry as written.
 func TestGenerics_EveryRoleNamesAnInstance(t *testing.T) {
@@ -284,7 +278,6 @@ func TestGenerics_EveryRoleNamesAnInstance(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer]()}
 	r.Events = []wiregen.Event{{Name: "page", Data: listPeer}}
-	r.ErrorEnvelope = wiregen.TypeRef[generics.List[int]]()
 	r.Unions = []wiregen.Union{
 		{
 			Type: wiregen.TypeRef[generics.Pair[string, generics.Peer]](), Tag: "key",
@@ -299,7 +292,6 @@ func TestGenerics_EveryRoleNamesAnInstance(t *testing.T) {
 	types := mustGen(t, r.typesFile)
 	for _, want := range []string{
 		"export interface List_Peer {",
-		"export interface List_int {",
 		"export type Pair_string_Peer =",
 		"payload?: List_Peer;",
 	} {
@@ -441,13 +433,10 @@ func TestGenerics_LateCollisionsNameTheGoType(t *testing.T) {
 		requireGenerateError(t, r, listPeer+" and type "+genericsPkg+".Peer both emit the TS identifier Peer")
 	})
 	t.Run("a request component", func(t *testing.T) {
-		dirPeer := wiregen.TypeRef[generics.Dir[generics.Peer]]()
-		r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+		r := withRows(t, newTestRegistry(), httpwire.Endpoint{
+			Name: "putDir", Method: "POST", Path: "/api/dir", Request: typ[generics.Dir[generics.Peer]](), Response: typ[generics.Dir[generics.Peer]](),
+		})
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.Dir_PeerInput]()}
-		r.Endpoints = []wiregen.Endpoint{{
-			Name: "putDir", Method: "POST", Path: "/api/dir", Kind: wiregen.KindJSON, Request: dirPeer, Successes: []wiregen.Success{{Response: dirPeer}},
-		}}
-		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 		_, err := r.openapiFile(t.Context())
 		for _, want := range []string{
 			"OpenAPI component Dir_PeerInput is named by both",
@@ -473,11 +462,8 @@ func TestGenerics_RoleRefusalsNameTheGoType(t *testing.T) {
 		requireGenerateError(t, r, "union "+genericsPkg+".Pair[string,"+genericsPkg+`.Peer]: has no field "nosuch"`)
 	})
 	t.Run("an endpoint's query", func(t *testing.T) {
-		listInt := wiregen.TypeRef[generics.List[int]]()
-		r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
-		r.Endpoints = []wiregen.Endpoint{{
-			Name: "listInts", Method: "GET", Path: "/api/ints", Kind: wiregen.KindJSON, Query: listInt, Successes: []wiregen.Success{{Response: listInt}},
-		}}
+		listInt := typ[generics.List[int]]()
+		r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "listInts", Method: "GET", Path: "/api/ints", Query: listInt, Response: listInt})
 		requireGenerateError(t, r, "Query field "+genericsPkg+".List[int].Items is a list with no MaxItems")
 	})
 }

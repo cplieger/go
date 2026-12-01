@@ -5,27 +5,34 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/maps"
 )
 
 // mapReg registers the named map fixtures as an endpoint's request and
 // response bodies.
-func mapReg() *testRegistry {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+func mapReg(t testing.TB) *testRegistry {
+	r := withRows(t, newTestRegistry(), httpwire.Endpoint{
+		Name: "patchSettings", Method: "PATCH", Path: "/api/settings", Request: typ[maps.Settings](), Response: typ[maps.Labels](),
+	})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Ranked](), wiregen.TypeRef[maps.Holder](), wiregen.TypeRef[maps.Item]()}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "patchSettings", Method: "PATCH", Path: "/api/settings", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[maps.Settings](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Labels]()}},
-	}}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	return r
+}
+
+// addStream adds a stream row named name carrying events to r's table.
+func addStream(r *testRegistry, name string, events ...httpwire.Event) {
+	r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
+		Name: name, Method: "GET", Path: "/api/" + name, Kind: httpwire.Stream, Events: events,
+		Access: httpwire.Access{Class: httpwire.Public}, Errors: []httpserver.ErrorCode{"internal_error"},
+	})
 }
 
 // A registered named map type is a type alias of its record shape, with the
 // type's doc.
 func TestMapType_TypesFile(t *testing.T) {
-	out := mustGen(t, mapReg().typesFile)
+	out := mustGen(t, mapReg(t).typesFile)
 	for _, want := range []string{
 		"/** Settings is an open settings patch: any key, each value raw JSON. */\nexport type Settings = { [key: string]: unknown };",
 		"export type Labels = { [key: string]: Item };",
@@ -43,7 +50,7 @@ func TestMapType_TypesFile(t *testing.T) {
 // with the value's decoder, and reads null as empty, as encoding/json writes a
 // nil map.
 func TestMapType_Decoder(t *testing.T) {
-	out := mustGen(t, mapReg().decodersFile)
+	out := mustGen(t, mapReg(t).decodersFile)
 	for _, want := range []string{
 		`export const decodeLabels: Decoder<Labels> = (v) => v === null ? {} : decodeRecord(v, decodeItem, "$.labels");`,
 		`export const decodeSettings: Decoder<Settings> = (v) => v === null ? {} : decodeRecord(v, (v) => v as unknown, "$.settings");`,
@@ -61,7 +68,7 @@ func TestMapType_Decoder(t *testing.T) {
 // null is added on a body, and on a field or element encoding/json can write
 // as null, so an omitempty field is a plain ref.
 func TestMapType_OpenAPI(t *testing.T) {
-	doc := mustGen(t, mapReg().openapiFile)
+	doc := mustGen(t, mapReg(t).openapiFile)
 	if got := mustJSON(t, component(t, doc, "Labels")); got != `{"additionalProperties":{"$ref":"#/components/schemas/Item"},"type":"object"}` {
 		t.Errorf("Labels component = %s", got)
 	}
@@ -101,7 +108,7 @@ func TestMapType_OpenAPI(t *testing.T) {
 // A named map type has an arbitrary and a row in the arbitrary table, like a
 // struct.
 func TestMapType_Arbitraries(t *testing.T) {
-	out := mustGen(t, mapReg().arbitrariesFile)
+	out := mustGen(t, mapReg(t).arbitrariesFile)
 	for _, want := range []string{
 		"export const arbLabels: fc.Arbitrary<Labels>",
 		"  Labels: arbLabels,",
@@ -164,27 +171,6 @@ func TestMapType_ElementPath(t *testing.T) {
 	}
 }
 
-// An error envelope that is a named map is the schema of each declared error
-// status, and has a decoder.
-func TestMapType_ErrorEnvelope(t *testing.T) {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
-	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Item]()}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "item", Method: "GET", Path: "/api/item", Kind: wiregen.KindJSON,
-		Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Item]()}}, Errors: []wiregen.ErrorRef{{Code: "item_unknown", Status: 404}},
-	}}
-	r.ErrorEnvelope = wiregen.TypeRef[maps.Settings]()
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
-	doc := mustGen(t, r.openapiFile)
-	op := operation(t, doc, "get", "/api/item")
-	if got := mustJSON(t, op["responses"]); !strings.Contains(got, `"404":{"content":{"application/json":{"schema":{"anyOf":[{"$ref":"#/components/schemas/Settings"},{"type":"null"}]}}}`) {
-		t.Errorf("404 response = %s, want the Settings envelope", got)
-	}
-	if dec := mustGen(t, r.decodersFile); !strings.Contains(dec, "export const decodeSettings: Decoder<Settings>") {
-		t.Errorf("no decoder for the map envelope:\n%s", dec)
-	}
-}
-
 // A role that needs a struct's fields refuses a named map type, and a map type
 // with its own marshaler is refused like a struct with one.
 func TestMapType_Refusals(t *testing.T) {
@@ -198,13 +184,13 @@ func TestMapType_Refusals(t *testing.T) {
 			r.Unions = []wiregen.Union{{Type: wiregen.TypeRef[maps.Union](), Tag: "type", Cases: map[string][]string{"a": {}}}}
 		}, "union " + pkg + ".Union: a union type is a struct"},
 		{"a map as path parameters", func(r *testRegistry) {
-			r.Endpoints[0].Path, r.Endpoints[0].Params = "/api/settings/{id}", wiregen.TypeRef[maps.Ranked]()
+			r.Table.Endpoints[0].Path, r.Table.Endpoints[0].Params = "/api/settings/{id}", typ[maps.Ranked]()
 		}, "endpoint patchSettings Params type Ranked is a map; URL arguments are a plain struct's fields"},
 		{"a map as a query", func(r *testRegistry) {
-			r.Endpoints[0].Query = wiregen.TypeRef[maps.Ranked]()
+			r.Table.Endpoints[0].Query = typ[maps.Ranked]()
 		}, "endpoint patchSettings Query type Ranked is a map; URL arguments are a plain struct's fields"},
 		{"a map with its own marshaler", func(r *testRegistry) {
-			r.Endpoints[0].Successes = []wiregen.Success{{Response: wiregen.TypeRef[maps.Custom]()}}
+			r.Table.Endpoints[0].Response = typ[maps.Custom]()
 		}, pkg + ".Custom: is the endpoint patchSettings success 200 Response type, but implements json.Marshaler"},
 		{"an alias of a map", func(r *testRegistry) {
 			r.Types = append(r.Types, wiregen.Type{PkgPath: pkg, Name: "Alias"})
@@ -216,38 +202,37 @@ func TestMapType_Refusals(t *testing.T) {
 			r.Types = append(r.Types, wiregen.TypeRef[maps.Counted]())
 		}, pkg + ".Counted: declares Count, which bounds a slice type"},
 		{"a key a request cannot decode", func(r *testRegistry) {
-			r.Endpoints[0].Request = wiregen.TypeRef[maps.Keyed]()
+			r.Table.Endpoints[0].Request = typ[maps.Keyed]()
 		}, pkg + ".Keyed: map key " + pkg + ".Key writes through MarshalText but has no UnmarshalText, so encoding/json reads it back as a decimal integer, which MarshalText need not write, and a request carries it"},
 		{"a string key read through UnmarshalText", func(r *testRegistry) {
-			r.Endpoints[0].Request = wiregen.TypeRef[maps.ByPrefixed]()
+			r.Table.Endpoints[0].Request = typ[maps.ByPrefixed]()
 		}, pkg + ".ByPrefixed: map key " + pkg + ".Prefixed is written as its string but read through UnmarshalText, which reads MarshalText's form, and a request carries it"},
 		{"a field read only from a JSON string", func(r *testRegistry) {
-			r.Endpoints[0].Request = wiregen.TypeRef[maps.HasLevel]()
+			r.Table.Endpoints[0].Request = typ[maps.HasLevel]()
 		}, pkg + ".HasLevel.Level: " + pkg + ".Level has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
 		{"a base64 field read through UnmarshalText", func(r *testRegistry) {
-			r.Endpoints[0].Request = wiregen.TypeRef[maps.HasBlob]()
+			r.Table.Endpoints[0].Request = typ[maps.HasBlob]()
 		}, pkg + ".HasBlob.Blob: " + pkg + ".Blob has a pointer UnmarshalText and no UnmarshalJSON"},
 		{"a map body read only from a JSON string", func(r *testRegistry) {
-			r.Endpoints[0].Request = wiregen.TypeRef[maps.TextMap]()
+			r.Table.Endpoints[0].Request = typ[maps.TextMap]()
 		}, pkg + ".TextMap: " + pkg + ".TextMap has a pointer UnmarshalText and no UnmarshalJSON, so encoding/json reads it only from a JSON string, through a method that need not read the form it writes, and a request carries it"},
 		{"a decimal key read through a pointer UnmarshalText", func(r *testRegistry) {
-			r.Endpoints[0].Request = wiregen.TypeRef[maps.ByPtrID]()
+			r.Table.Endpoints[0].Request = typ[maps.ByPtrID]()
 		}, pkg + ".ByPtrID: map key " + pkg + ".PtrID is written as a decimal integer but read through UnmarshalText, which need not accept it, and a request carries it"},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
-			r := mapReg()
+			r := mapReg(t)
 			tc.edit(r)
 			requireGenerateError(t, r, tc.want)
 		})
 	}
 }
 
-// A named map serves every role that names a whole body: an event's data, a
-// union case's payload and the error envelope.
+// A named map serves every role that names a whole body: an event's data
+// and a union case's payload.
 func TestMapType_BodyRoles(t *testing.T) {
-	r := mapReg()
-	r.Events = []wiregen.Event{{Name: "labels", Data: wiregen.TypeRef[maps.Labels]()}}
-	r.ErrorEnvelope = wiregen.TypeRef[maps.Settings]()
+	r := mapReg(t)
+	addStream(r, "events", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()})
 	u := commandUnion()
 	u.PayloadTypes["create"] = wiregen.TypeRef[maps.Labels]()
 	r.Unions = []wiregen.Union{u}
@@ -266,13 +251,8 @@ func TestMapType_BodyRoles(t *testing.T) {
 // A named map whose value reads differently by direction has a request form
 // whose values are the value type's request form.
 func TestMapType_RequestForm(t *testing.T) {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+	r := withRows(t, newTestRegistry(), httpwire.Endpoint{Name: "opts", Method: "PUT", Path: "/api/opts", Request: typ[maps.Opts](), Response: typ[maps.Opts]()})
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.Opt]()}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "opts", Method: "PUT", Path: "/api/opts", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[maps.Opts](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Opts]()}},
-	}}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "OptsInput")); !strings.Contains(got, `"additionalProperties":{"$ref":"#/components/schemas/OptInput"}`) {
 		t.Errorf("OptsInput = %s, want values of OptInput", got)
@@ -283,7 +263,7 @@ func TestMapType_RequestForm(t *testing.T) {
 // An integer key is decimal text on the wire: the schema says so, and the
 // arbitrary draws keys encoding/json can read back.
 func TestMapType_IntegerKeys(t *testing.T) {
-	r := mapReg()
+	r := mapReg(t)
 	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
@@ -298,10 +278,10 @@ func TestMapType_IntegerKeys(t *testing.T) {
 // names a struct or a map.
 func TestMapType_RoleShape(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
-	query := mapReg()
-	query.Endpoints[0].Query = wiregen.TypeRef[maps.Word]()
-	event := mapReg()
-	event.Events = []wiregen.Event{{Name: "w", Data: wiregen.TypeRef[maps.Word]()}}
+	query := mapReg(t)
+	query.Table.Endpoints[0].Query = typ[maps.Word]()
+	event := mapReg(t)
+	addStream(event, "events", httpwire.Event{Name: "w", Data: typ[maps.Word]()})
 	for name, tc := range map[string]struct {
 		r    *testRegistry
 		want string
@@ -356,17 +336,15 @@ func TestMapType_BoundedValuePath(t *testing.T) {
 // written as null, and an event of a named map is nullable; a response-only
 // map keyed through UnmarshalText generates.
 func TestMapType_NullByUse(t *testing.T) {
-	r := mapReg()
-	r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
-		Name: "listLabels", Method: "GET", Path: "/api/labels", Kind: wiregen.KindJSON,
-		Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.Labels](), Array: true}},
-	}, wiregen.Endpoint{
-		Name: "prefixed", Method: "GET", Path: "/api/prefixed", Kind: wiregen.KindJSON,
-		Successes: []wiregen.Success{{Response: wiregen.TypeRef[maps.ByPrefixed]()}},
-	}, wiregen.Endpoint{
-		Name: "stream", Method: "GET", Path: "/api/stream", Kind: wiregen.KindEventStream,
+	r := mapReg(t)
+	public := httpwire.Access{Class: httpwire.Public}
+	internal := []httpserver.ErrorCode{"internal_error"}
+	r.Table.Endpoints = append(r.Table.Endpoints, httpwire.Endpoint{
+		Name: "listLabels", Method: "GET", Path: "/api/labels", Response: typ[[]maps.Labels](), Access: public, Errors: internal,
+	}, httpwire.Endpoint{
+		Name: "prefixed", Method: "GET", Path: "/api/prefixed", Response: typ[maps.ByPrefixed](), Access: public, Errors: internal,
 	})
-	r.Events = []wiregen.Event{{Name: "labels", Data: wiregen.TypeRef[maps.Labels]()}}
+	addStream(r, "stream", httpwire.Event{Name: "labels", Data: typ[maps.Labels]()})
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, operation(t, doc, "get", "/api/labels")["responses"]); !strings.Contains(got, `"schema":{"items":{"anyOf":[{"$ref":"#/components/schemas/Labels"},{"type":"null"}]},"type":["array","null"]}`) {
 		t.Errorf("array response = %s, want a nullable array of nullable Labels items", got)
@@ -379,8 +357,8 @@ func TestMapType_NullByUse(t *testing.T) {
 // A string type or key read through UnmarshalText, and a type with
 // UnmarshalJSON beside UnmarshalText, are decodable request shapes.
 func TestMapType_TextDecodersAccepted(t *testing.T) {
-	r := mapReg()
-	r.Endpoints[0].Request = wiregen.TypeRef[maps.Accepted]()
+	r := mapReg(t)
+	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
 	mustGen(t, r.decodersFile)
 }
 
@@ -388,8 +366,8 @@ func TestMapType_TextDecodersAccepted(t *testing.T) {
 // a text-only type that a mapping gives its own shape generates.
 func TestMapType_MappedTextDecoderAccepted(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
-	r := mapReg()
-	r.Endpoints[0].Request = wiregen.TypeRef[maps.HasLevel]()
+	r := mapReg(t)
+	r.Table.Endpoints[0].Request = typ[maps.HasLevel]()
 	r.Mappings = map[string]wiregen.Mapping{pkg + ".Level": {TS: "string", Schema: map[string]any{"type": "string"}}}
 	mustGen(t, r.decodersFile)
 }
@@ -409,8 +387,8 @@ func TestMapType_PtrIDFixture(t *testing.T) {
 // A registered type with a marshaler is refused for it, not also as
 // text-only.
 func TestMapType_MarshalerOneReason(t *testing.T) {
-	r := mapReg()
-	r.Endpoints[0].Request = wiregen.TypeRef[maps.Coin]()
+	r := mapReg(t)
+	r.Table.Endpoints[0].Request = typ[maps.Coin]()
 	err := r.generate(t.Context(), t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "implements encoding.TextMarshaler") || strings.Contains(err.Error(), "has a pointer UnmarshalText") {
 		t.Errorf("Generate() = %v, want the marshaler refusal alone", err)
@@ -420,8 +398,8 @@ func TestMapType_MarshalerOneReason(t *testing.T) {
 // A registered type's own refusal is reported once, by the type, however a
 // request reaches it.
 func TestMapType_RegisteredRefusalOnce(t *testing.T) {
-	r := mapReg()
+	r := mapReg(t)
 	r.Types = append(r.Types, wiregen.TypeRef[maps.TextMap]())
-	r.Endpoints[0].Request = wiregen.TypeRef[maps.HasTextMap]()
+	r.Table.Endpoints[0].Request = typ[maps.HasTextMap]()
 	requireGenerateError(t, r, "wiregen: 1 field(s)", "maps.TextMap: ")
 }

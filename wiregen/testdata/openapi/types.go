@@ -121,19 +121,19 @@ type Tick struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Kind tags a Shift.
-type Kind string
+// ShiftKind tags a Shift.
+type ShiftKind string
 
 // The shift kinds.
 const (
-	KindNone  Kind = "none"
-	KindShift Kind = "shift"
+	KindNone  ShiftKind = "none"
+	KindShift ShiftKind = "shift"
 )
 
 // Shift is a union tagged by a string enum.
 type Shift struct {
-	Kind Kind   `json:"kind"`
-	Ms   *int64 `json:"ms,omitempty"`
+	Kind ShiftKind `json:"kind"`
+	Ms   *int64    `json:"ms,omitempty"`
 }
 
 // Retime is a request carrying a union.
