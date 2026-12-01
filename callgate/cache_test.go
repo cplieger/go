@@ -398,8 +398,8 @@ func TestLeftFetchKeepsNothing(t *testing.T) {
 		})
 		synctest.Wait()
 		leave()
-		close(release)
 		wg.Wait()
+		close(release)
 		synctest.Wait()
 		if got, called := fetch(t, c, "k", []int{2}); !called || !slices.Equal(got, []int{2}) {
 			t.Errorf("after a left fetch ended: %v, fetched %v; want a fetch of its own, [2]", got, called)
