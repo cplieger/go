@@ -6,7 +6,7 @@ This page describes how an app sends a write through the gate, decides whether a
 
 `Binding.Act(ctx, class, fn)` runs `fn`, one write, as a call of that class, and answers a `Result` with its `Outcome`. Admission, the slots and learning are those of `Call`. The class is the caller's: `Person` for a person's press, `Background` for a write the app's own loop sends, which is spaced, stopped at the time cap and refused while the service cools down. `Held` is no action class: `Act` answers `OutcomeRefused` with `ErrActionClass` and runs nothing.
 
-`fn` runs on the caller's context values without its cancellation, so a person who closes the tab never turns a sent write into an unknown one. When the caller's context has a deadline, `fn` still ends at it, and a write cut there is `OutcomeUnknown`.
+Admission and the waits before the send (a trial read, the spacing, a slot) follow the caller's context, so a write queued from a tab the person closed is never sent: `Act` answers `OutcomeRefused` with the context's error. Once the send starts, `fn` runs on the caller's context values without its cancellation, so a person who closes the tab then never turns a sent write into an unknown one. When the caller's context has a deadline, `fn` still ends at it, and a write cut there is `OutcomeUnknown`.
 
 `fn` must send at most one attempt, because the gate cannot see a retry inside it. callgate adds no `Idempotency-Key` header to a write, so the retrying transport of [httpclient](https://github.com/cplieger/go/tree/main/httpclient), which retries a `POST` or another unsafe method only when it carries that header or the client sets `RetryNonIdempotent`, sends the write once. An action's client never sets `RetryNonIdempotent`.
 
@@ -37,7 +37,7 @@ An answer of no `Kind` is `OutcomeUnknown`. `OutcomeOf` needs no `Binding`, so a
 
 The app may map one of its own refusals to `OutcomeUnknown` before `Settle` when the refusal can be the action's own earlier effect. A resent file write that answers `stale_version` may have found the file changed by its own first attempt, so the re-read compares the file with what the write meant to leave.
 
-An action with no re-read, such as a rescan an upstream runs on its own queue, passes no `reread` and answers `OutcomeUnknown` as it is. The app answers an unknown outcome with httpwire's `outcome_unknown` code, which a keyed row's replay store keeps, so a resend with the same `Idempotency-Key` from the page never sends a second write.
+An action with no re-read, such as a rescan an upstream runs on its own queue, passes a nil `reread`, and `Settle` keeps its result as it is, `OutcomeUnknown` included. The app answers an unknown outcome with httpwire's `outcome_unknown` code, which a keyed row's replay store keeps, so a resend with the same `Idempotency-Key` from the page never sends a second write.
 
 ## The cooldown per action and item
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -143,6 +144,96 @@ func TestActKeepsCallerDeadline(t *testing.T) {
 	})
 }
 
+// A write queued from a tab the person closed is never sent: the waits
+// before the send follow the caller's cancel.
+func TestActNotSentAfterCallerLeft(t *testing.T) {
+	notSent := func(t *testing.T, r callgate.Result, called bool, want error) {
+		t.Helper()
+		if called {
+			t.Error("the write was sent after its caller left")
+		}
+		if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, want) || r.Answer != (callgate.Answer{}) {
+			t.Errorf("Act = %+v, want OutcomeRefused with %v and no answer", r, want)
+		}
+	}
+	inBubble(t, "left_before_act", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		called := false
+		r := b.Act(ctx, callgate.Person, func(context.Context) error { called = true; return nil })
+		notSent(t, r, called, context.Canceled)
+		if ran, err := ran(t, b, callgate.Person); !ran || err != nil {
+			t.Errorf("the next call: ran %v, err %v; want it run", ran, err)
+		}
+	})
+	inBubble(t, "left_waiting_for_a_slot", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		var wg sync.WaitGroup
+		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
+		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
+		ctx, cancel := context.WithCancel(t.Context())
+		var called bool
+		var r callgate.Result
+		wg.Go(func() {
+			r = b.Act(ctx, callgate.Person, func(context.Context) error { called = true; return nil })
+		})
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		free1()
+		free2()
+		wg.Wait()
+		notSent(t, r, called, context.Canceled)
+	})
+	inBubble(t, "left_waiting_for_a_trial", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		curveHeld(t, b)
+		var entered atomic.Int32
+		release := make(chan struct{})
+		trial := entering(t, b, callgate.Background, &entered, release, nil)
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		got := make(chan callgate.Result, 1)
+		var called atomic.Bool
+		go func() {
+			got <- b.Act(ctx, callgate.Person, func(context.Context) error { called.Store(true); return nil })
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		close(release)
+		if err := <-trial; err != nil {
+			t.Errorf("the trial: %v", err)
+		}
+		notSent(t, <-got, called.Load(), context.Canceled)
+	})
+	inBubble(t, "left_waiting_for_spacing", func(t *testing.T) {
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(secret("key-a"))
+		if r := b.Act(t.Context(), callgate.Background, returns(nil)); r.Outcome != callgate.OutcomeOK {
+			t.Fatalf("the first Background action = %+v", r)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		called := false
+		start := time.Now()
+		r := b.Act(ctx, callgate.Background, func(context.Context) error { called = true; return nil })
+		if took := time.Since(start); took != time.Second {
+			t.Errorf("Act returned after %v, want at the caller's cancel 1s in", took)
+		}
+		notSent(t, r, called, context.Canceled)
+	})
+	inBubble(t, "deadline_passed_waiting", func(t *testing.T) {
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(secret("key-a"))
+		_ = b.Act(t.Context(), callgate.Background, returns(nil))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		called := false
+		r := b.Act(ctx, callgate.Background, func(context.Context) error { called = true; return nil })
+		notSent(t, r, called, context.DeadlineExceeded)
+	})
+}
+
 func TestActResult(t *testing.T) {
 	inBubble(t, "upstream_refusal", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
@@ -254,6 +345,30 @@ func TestSettle(t *testing.T) {
 			}
 			if got.Outcome == callgate.OutcomeOK && (got.Err != nil || got.Answer != (callgate.Answer{})) {
 				t.Errorf("a settled OK carries %+v, want no error and no answer", got)
+			}
+		})
+	}
+}
+
+// An action with no re-read passes a nil reread and keeps its result.
+func TestSettleNilReread(t *testing.T) {
+	for _, in := range []callgate.Result{
+		{Outcome: callgate.OutcomeUnknown, Answer: callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseReset}, Err: errBusy},
+		{Outcome: callgate.OutcomeOK},
+		{Outcome: callgate.OutcomeRefused, Err: errBusy},
+	} {
+		t.Run(fmt.Sprintf("outcome_%d", in.Outcome), func(t *testing.T) {
+			var got callgate.Result
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						t.Fatalf("Settle with a nil re-read panicked: %v", p)
+					}
+				}()
+				got = callgate.Settle(t.Context(), in, nil)
+			}()
+			if got.Outcome != in.Outcome || got.Answer != in.Answer || !errors.Is(got.Err, in.Err) || (got.Err == nil) != (in.Err == nil) {
+				t.Errorf("Settle(nil) = %+v, want %+v unchanged", got, in)
 			}
 		})
 	}
