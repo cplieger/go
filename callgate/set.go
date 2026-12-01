@@ -8,11 +8,13 @@ import (
 	"maps"
 	"sync"
 	"time"
+
+	"github.com/cplieger/go/masked"
 )
 
 // Set is the gates a process adds and removes while it runs, one per key:
 // what owns the budget the gate paces, such as "installation:<id>" or
-// "user:<id>". The key is the gate's name: its disable record and its
+// "user:<id>". The key is the gate's name: its disable records and its
 // observer's calls carry it, while Service stays the wire's name. Its zero
 // value is ready.
 type Set struct {
@@ -119,14 +121,14 @@ func (s *Set) Get(key string) (*Gate, bool) {
 }
 
 // Remove takes key's gate out of s: every call waiting for a slot or its
-// spacing answers ErrRemoved, every later call does too, its group's hold
-// stays on the rest of the group, and its disable record is deleted under
-// ctx. Calls already running finish, and a refusal they meet writes no
-// record. Once Remove returns, the gate's Observer is never called again,
-// so the app may delete the gate's series; Remove waits for an observer call
-// in progress, so an Observer must not call it. An unknown key is nil. A
-// record that cannot be deleted is the error, with the gate removed.
-func (s *Set) Remove(ctx context.Context, key string) error {
+// spacing answers ErrRemoved, every later call does too, and its group's
+// hold stays on the rest of the group. Its disable records stay, so the key
+// added again still refuses its refused credentials; an app forgets them
+// with Forget before Remove. Calls already running finish, and a refusal
+// they meet writes no record. Once Remove returns, the gate's Observer is
+// never called again, so the app may delete the gate's series; Remove waits
+// for an observer call in progress, so an Observer must not call it.
+func (s *Set) Remove(key string) {
 	s.mu.Lock()
 	g := s.gates[key]
 	delete(s.gates, key)
@@ -134,16 +136,24 @@ func (s *Set) Remove(ctx context.Context, key string) error {
 		g.group.leave(g)
 	}
 	s.mu.Unlock()
-	if g == nil {
-		return nil
+	if g != nil {
+		g.leave(ErrRemoved)
 	}
-	return g.leave(ctx, ErrRemoved, true)
 }
 
-// Close stops every gate as Remove does, answering ErrClosed, but keeps
-// every disable record, since a refused credential stays refused across a
-// restart. Later Adds answer ErrClosed. Close waits for observer calls in
-// progress, so an Observer must not call it.
+// Forget is Gate.Forget on key's gate. A key s does not hold is an error,
+// since its records are out of reach.
+func (s *Set) Forget(ctx context.Context, key string, credential masked.Secret) error {
+	g, ok := s.Get(key)
+	if !ok {
+		return fmt.Errorf("callgate: Set holds no gate for %q", key)
+	}
+	return g.Forget(ctx, credential)
+}
+
+// Close stops every gate as Remove does, answering ErrClosed. Later Adds
+// answer ErrClosed. Close waits for observer calls in progress, so an
+// Observer must not call it.
 func (s *Set) Close() {
 	s.mu.Lock()
 	s.closed = true
@@ -156,14 +166,13 @@ func (s *Set) Close() {
 	}
 	s.mu.Unlock()
 	for _, g := range gates {
-		_ = g.leave(context.Background(), ErrClosed, false)
+		g.leave(ErrClosed)
 	}
 }
 
 // leave stops g with err: its observer silenced first, so a waiter woken
-// below reports nothing, then its waiters and its end timer. With
-// deleteRecord it deletes g's disable record.
-func (g *Gate) leave(ctx context.Context, err error, deleteRecord bool) error {
+// below reports nothing, then its waiters and its end timer.
+func (g *Gate) leave(err error) {
 	g.obs.Lock()
 	g.silent = true
 	g.obs.Unlock()
@@ -172,23 +181,7 @@ func (g *Gate) leave(ctx context.Context, err error, deleteRecord bool) error {
 	close(g.stop)
 	g.armEnd(0)
 	g.pending = nil
-	st, name := g.cfg.Disables, g.name
 	g.mu.Unlock()
-	if !deleteRecord {
-		return nil
-	}
-	// Under the records lock, so a save in flight lands before the delete.
-	if err := g.lockRecords(ctx); err != nil {
-		return fmt.Errorf("callgate: the removed gate's disable record could not be deleted: %w", err)
-	}
-	defer g.unlockRecords()
-	if derr := st.DeleteDisable(ctx, name); derr != nil {
-		return fmt.Errorf("callgate: the removed gate's disable record could not be deleted: %w", derr)
-	}
-	g.mu.Lock()
-	g.setDisabled(nil, "")
-	g.mu.Unlock()
-	return nil
 }
 
 // left is the error a gate out of its Set answers, nil while it is in one.

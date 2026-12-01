@@ -189,17 +189,13 @@ func (g *Gate) transient(a Answer) {
 }
 
 // refused is a Refused answer for a live binding's credential, returning
-// the save a disable needs; g.mu is held. Only the newest credential is
-// ever disabled, so a call under an old one never writes over the newest
-// one's record.
+// the save a disable needs; g.mu is held.
 func (g *Gate) refused(b *Binding, a Answer) *disableSave {
 	c := g.credential(b.key)
 	now := time.Now()
 	n := c.failures + 1
 	var s *disableSave
 	switch {
-	case b.key != g.latest && (a.Attributed || n >= maxAuthFailures):
-		c.failures, c.authUntil = maxAuthFailures-1, now.Add(authCooldowns[maxAuthFailures-2])
 	case a.Attributed:
 		s = g.disable(b, c, refusalReason("refused", a))
 	case n < maxAuthFailures:

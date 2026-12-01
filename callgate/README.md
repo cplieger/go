@@ -11,7 +11,7 @@ It replaces the backoff, pause and disable rules each client otherwise writes fo
 callgate is built for Go services that call APIs they do not run, such as a forge, an indexer or a subtitle site, from a person's press and from their own loops.
 
 - A rate-limit answer holds the pool it names, or the whole service, until the end the answer states, else on a curve from one to fifteen minutes.
-- A refused credential is disabled at once and durably, kept off in memory while its record cannot be saved, and comes back through a passing connection test or a new credential.
+- A refused credential is disabled at once and durably, kept off in memory while its record cannot be saved, and comes back through a passing connection test or when your app forgets it. Each credential has its own record, so a refused token never blocks or clears its siblings.
 - A person's call goes first and passes the cooldowns and pacing your background calls meet.
 - A failed write tells you whether it may have run, so you never send a merge or a grab twice.
 - A write cap and a response-time cap keep you under an upstream's content and CPU limits.
@@ -30,7 +30,7 @@ go get github.com/cplieger/go/callgate@latest
 gate, err := callgate.New(callgate.Config{
     Service:  "sonarr",
     Classify: classify, // reads your client's errors as callgate.Answer values
-    Disables: store,    // keeps the refused-credential record across restarts
+    Disables: store,    // keeps the refused-credential records across restarts
 })
 if err != nil {
     return err
@@ -45,8 +45,8 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 
 ## API
 
-- Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `State`, `Reconfigure`, and `Wrap` for each attempt.
-- Gate sets: `Set` with `Add`, `Get`, `Remove` and `Close`, and `InGroup` for one App's gates.
+- Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State`, `Reconfigure`, and `Wrap` for each attempt.
+- Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, `Cooldowns`, and the write cap's `Reserve` and `WithReservation`.
 - Reads: `Cache` and its options, `Checker` and `ReadSource` for an item's open check.
 - Errors: `*RefusedError` with its `Code` and `Until`, `ErrReleased`, `ErrRemoved`, `ErrClosed` and `ErrActionClass`.

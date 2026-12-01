@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -319,9 +320,7 @@ func TestRemoveKeepsGroupHold(t *testing.T) {
 		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		start := time.Now()
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 10 * time.Minute})))
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
+		s.Remove("user:1")
 		if g, ok := s.Get("user:1"); ok || g != nil {
 			t.Errorf("Get after Remove = %v, %v; want none", g, ok)
 		}
@@ -470,7 +469,7 @@ func TestSetGatesIsolated(t *testing.T) {
 		}
 		runs(t, two, b2)
 		rec, ok := st.named("user:1")
-		if !ok || rec.Gate != "user:1" || rec.Fingerprint != "fp:key-user:1" {
+		if !ok || rec.Fingerprint != "fp:key-user:1" {
 			t.Errorf("record = %+v, %v; want user:1's record under its gate name", rec, ok)
 		}
 		if _, ok := st.named(service); ok {
@@ -533,9 +532,7 @@ func TestRemove(t *testing.T) {
 		paceWaiter := blocked(t, b, callgate.Background, release, nil)
 		synctest.Wait()
 		start := time.Now()
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
+		s.Remove("user:1")
 		for name, ch := range map[string]<-chan error{"slot": slotWaiter, "spacing": paceWaiter} {
 			if err := <-ch; !errors.Is(err, callgate.ErrRemoved) {
 				t.Errorf("the %s waiter answered %v, want ErrRemoved", name, err)
@@ -558,42 +555,20 @@ func TestRemove(t *testing.T) {
 			t.Errorf("Probe after Remove: ran %v, err %v; want ErrRemoved", probed, err)
 		}
 	})
-	inBubble(t, "deletes_its_record", func(t *testing.T) {
+	inBubble(t, "keeps_its_records", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
 		_, b := add(t, &s, st, "user:1", nil)
-		_, bo := add(t, &s, st, "user:2", nil)
 		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		_ = bo.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		if _, ok := st.named("user:1"); !ok {
-			t.Fatal("no record before Remove")
+		s.Remove("user:1")
+		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:key-user:1"}) {
+			t.Errorf("records after Remove = %v, want the refused key's kept", fps)
 		}
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
-		if rec, ok := st.named("user:1"); ok {
-			t.Errorf("record %+v kept after Remove", rec)
-		}
-		if _, ok := st.named("user:2"); !ok {
-			t.Error("Remove deleted another gate's record")
-		}
-	})
-	inBubble(t, "record_delete_fails", func(t *testing.T) {
-		var s callgate.Set
-		st := newStore()
-		add(t, &s, st, "user:1", nil)
-		st.fault(&st.putErr, errBusy)
-		if err := s.Remove(t.Context(), "user:1"); !errors.Is(err, errBusy) {
-			t.Errorf("Remove = %v, want the store's error", err)
-		}
-		if g, ok := s.Get("user:1"); ok || g != nil {
-			t.Errorf("Get after a failed record delete = %v, %v; want the gate removed", g, ok)
-		}
-	})
-	t.Run("unknown_key", func(t *testing.T) {
-		var s callgate.Set
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Errorf("Remove of an unknown key = %v, want nil", err)
+		_, again := add(t, &s, st, "user:1", nil)
+		if called, err := ran(t, again, callgate.Person); called {
+			t.Error("a removed and added again key sent its refused credential")
+		} else {
+			refusal(t, err, "upstream_credential_disabled")
 		}
 	})
 	inBubble(t, "silences_observer", func(t *testing.T) {
@@ -619,9 +594,7 @@ func TestRemove(t *testing.T) {
 		release := make(chan struct{})
 		running := blocked(t, b, callgate.Person, release, limited(callgate.Answer{RetryAfter: 2 * time.Minute}))
 		synctest.Wait()
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
+		s.Remove("user:1")
 		mu.Lock()
 		remove = true
 		mu.Unlock()
@@ -642,9 +615,7 @@ func TestRemove(t *testing.T) {
 		release := make(chan struct{})
 		running := blocked(t, b, callgate.Person, release, attributedRefused())
 		synctest.Wait()
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
+		s.Remove("user:1")
 		close(release)
 		<-running
 		if rec, ok := st.named("user:1"); ok {
@@ -659,9 +630,7 @@ func TestRemove(t *testing.T) {
 		release := make(chan struct{})
 		running := blocked(t, ba, callgate.Person, release, groupLimit(callgate.Answer{RetryAfter: time.Minute}))
 		synctest.Wait()
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
+		s.Remove("user:1")
 		start := time.Now()
 		close(release)
 		<-running
@@ -700,9 +669,6 @@ func TestClose(t *testing.T) {
 		}
 		if g, ok := s.Get("user:1"); ok || g != nil {
 			t.Errorf("Get after Close = %v, %v; want none", g, ok)
-		}
-		if err := s.Remove(t.Context(), "user:1"); err != nil {
-			t.Errorf("Remove after Close = %v, want nil", err)
 		}
 	})
 }
@@ -787,9 +753,7 @@ func TestCorroboratedSecondaryHoldsGroup(t *testing.T) {
 		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
 		three, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
 		_ = b1.Call(t.Context(), callgate.Background, returns(secondary()))
-		if err := s.Remove(t.Context(), "installation:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
+		s.Remove("installation:1")
 		_ = b2.Call(t.Context(), callgate.Background, returns(secondary()))
 		runs(t, three, b3)
 	})

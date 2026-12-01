@@ -9,10 +9,10 @@ import (
 
 type noRecords struct{}
 
-func (noRecords) Disable(context.Context, string) (Record, bool, error) { return Record{}, false, nil }
-func (noRecords) PutDisable(context.Context, Record) error              { return nil }
-func (noRecords) DeleteDisable(context.Context, string) error           { return nil }
-func (noRecords) Hash(context.Context, masked.Secret) (string, error)   { return "", nil }
+func (noRecords) Disables(context.Context, string) ([]Record, error)  { return nil, nil }
+func (noRecords) PutDisable(context.Context, string, Record) error    { return nil }
+func (noRecords) DeleteDisable(context.Context, string, string) error { return nil }
+func (noRecords) Hash(context.Context, masked.Secret) (string, error) { return "", nil }
 func (noRecords) Verify(context.Context, string, masked.Secret) (bool, error) {
 	return false, nil
 }

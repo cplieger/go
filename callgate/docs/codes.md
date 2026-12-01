@@ -10,7 +10,7 @@ Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it name
 | --- | --- | --- |
 | `upstream_held` | 503 | The upstream asked for a pause: a hold of the service, of the attempt's pool or of the gate's group |
 | `upstream_cooling` | 503 | A `Background` call while the service cools down after transient failures |
-| `upstream_credential_wait` | 503 | The credential was refused and waits before the next try, or its disable record cannot be read |
+| `upstream_credential_wait` | 503 | The credential was refused and waits before the next try, or its disable records cannot be read |
 | `upstream_credential_disabled` | 503 | The credential is disabled until a passing connection test or a new credential |
 | `upstream_reserve` | 429 | The app's own client held the call at its budget reserve |
 | `upstream_paced` | 429 | A `Background` call or attempt at the response-time cap |

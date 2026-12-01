@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -271,25 +272,18 @@ func TestFirstCallReadsRecord(t *testing.T) {
 			t.Error("an old key's first call deleted the newest key's record")
 		}
 	})
-	inBubble(t, "new_key_deletes_record", func(t *testing.T) {
+	inBubble(t, "new_key_keeps_record", func(t *testing.T) {
 		st, g := restarted(t)
 		if called, err := ran(t, g.Bind(secret("key-b")), callgate.Person); !called || err != nil {
 			t.Errorf("a new key's first call: ran %v, err %v; want it run", called, err)
 		}
-		if _, found := st.record(t); found {
-			t.Error("the record outlived the new key's first call")
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:key-a"}) {
+			t.Errorf("records after a new key's first call = %v, want key-a's kept", fps)
 		}
-	})
-	inBubble(t, "new_key_delete_logs_nothing", func(t *testing.T) {
-		st := newStore()
-		disable(t, newGate(t, st).Bind(secret("key-a")))
-		logs, buf := logTo()
-		g := newGate(t, st, logs)
-		if called, err := ran(t, g.Bind(secret("key-b")), callgate.Person); !called || err != nil {
-			t.Errorf("a new key's first call: ran %v, err %v; want it run", called, err)
-		}
-		if strings.Contains(buf.String(), "level=ERROR") {
-			t.Errorf("a record deleted as asked logged an error:\n%s", buf.String())
+		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Person); called {
+			t.Error("the refused key ran once a new key had run")
+		} else {
+			refusal(t, err, "upstream_credential_disabled")
 		}
 	})
 	inBubble(t, "no_credential", func(t *testing.T) {
@@ -323,7 +317,7 @@ func TestRefusalLadder(t *testing.T) {
 		time.Sleep(30 * time.Minute)
 		_ = b.Call(t.Context(), callgate.Background, returns(refused()))
 		rec, found := st.record(t)
-		if !found || rec.Fingerprint != "fp:key-a" || rec.Gate != service || !rec.At.Equal(time.Now()) {
+		if !found || rec.Fingerprint != "fp:key-a" || !rec.At.Equal(time.Now()) {
 			t.Errorf("record = %+v, %v; want key-a's fingerprint, the service and now", rec, found)
 		}
 		called, err := ran(t, b, callgate.Person)
@@ -379,7 +373,7 @@ type hangingStore struct {
 	why   error
 }
 
-func (h *hangingStore) PutDisable(ctx context.Context, _ callgate.Record) error {
+func (h *hangingStore) PutDisable(ctx context.Context, _ string, _ callgate.Record) error {
 	<-ctx.Done()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -558,7 +552,9 @@ func TestCredentialLRU(t *testing.T) {
 	})
 }
 
-func TestOldCredentialNeverDisablesNewest(t *testing.T) {
+// TestOldCredentialDisabledAlone: a credential refused while a newer one is
+// bound gets its own record, and the newest one keeps running.
+func TestOldCredentialDisabledAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
@@ -569,17 +565,19 @@ func TestOldCredentialNeverDisablesNewest(t *testing.T) {
 		}
 		newest := g.Bind(secret("key-b"))
 		_ = old.Call(t.Context(), callgate.Background, returns(refused()))
-		if _, found := st.record(t); found {
-			t.Error("a refusal under an old key wrote a record")
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:key-a"}) {
+			t.Errorf("records = %v, want the old key's own", fps)
 		}
-		if got := waitOf(t, old.Call(t.Context(), callgate.Person, returns(nil)), "upstream_credential_wait"); got != 30*time.Minute {
-			t.Errorf("the old key waits %v, want 30m", got)
+		called, err := ran(t, old, callgate.Person)
+		if called {
+			t.Error("the refused old key ran")
 		}
+		refusal(t, err, "upstream_credential_disabled")
 		if called, err := ran(t, newest, callgate.Background); !called || err != nil {
 			t.Errorf("the newest key: ran %v, err %v", called, err)
 		}
 		if s := g.State(); s.Health != callgate.HealthOK {
-			t.Errorf("State = %+v; an old key's wait changed the newest key's state", s)
+			t.Errorf("State = %+v; an old key's refusal changed the newest key's state", s)
 		}
 	})
 }

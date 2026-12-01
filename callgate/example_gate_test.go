@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,28 +19,27 @@ import (
 // memStore keeps disable records in memory; an app keeps them in its own
 // store, so a refused credential stays refused across a restart.
 type memStore struct {
-	recs map[string]callgate.Record
+	recs map[string][]callgate.Record
 	mu   sync.Mutex
 }
 
-func (s *memStore) Disable(_ context.Context, gate string) (callgate.Record, bool, error) {
+func (s *memStore) Disables(_ context.Context, gate string) ([]callgate.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.recs[gate]
-	return r, ok, nil
+	return slices.Clone(s.recs[gate]), nil
 }
 
-func (s *memStore) PutDisable(_ context.Context, r callgate.Record) error {
+func (s *memStore) PutDisable(_ context.Context, gate string, r callgate.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recs[r.Gate] = r
+	s.recs[gate] = append(s.recs[gate], r)
 	return nil
 }
 
-func (s *memStore) DeleteDisable(_ context.Context, gate string) error {
+func (s *memStore) DeleteDisable(_ context.Context, gate, fingerprint string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.recs, gate)
+	s.recs[gate] = slices.DeleteFunc(s.recs[gate], func(r callgate.Record) bool { return r.Fingerprint == fingerprint })
 	return nil
 }
 
@@ -83,7 +83,7 @@ func ExampleBinding_Call() {
 	gate, err := callgate.New(callgate.Config{
 		Service:  "indexer",
 		Classify: classifyStatus,
-		Disables: &memStore{recs: map[string]callgate.Record{}},
+		Disables: &memStore{recs: map[string][]callgate.Record{}},
 	})
 	if err != nil {
 		fmt.Println(err)

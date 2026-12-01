@@ -6,15 +6,16 @@ This page describes `Set`, which keeps one gate per account a process connects w
 
 A `Set` is keyed by what owns the budget a gate paces, such as `installation:<id>`, `user:<id>`, `app:<id>`, `account:<id>` or `unauthenticated`. A key is 1 to 128 bytes of lowercase ASCII letters, digits, `_`, `:` and `/`. Tokens acting for one GitHub user share one primary budget, so they are credentials of one gate `user:<id>`, never a gate per token.
 
-The key is the gate's name. Its disable record and its observer's calls carry the key, and the app's metrics label should too. `Config.Service` stays the name on the wire, one `Service` for every gate of the set.
+The key is the gate's name. Its disable records and its observer's calls carry the key, and the app's metrics label should too. `Config.Service` stays the name on the wire, one `Service` for every gate of the set.
 
-Each gate is isolated: its own state, its own refusal count per credential and its own record. A limit or a refused credential on one account holds only that account's calls. An app with fixed gates adds them once at start, or builds them with `New`. The zero `Set` is ready to use.
+Each gate is isolated: its own state, its own refusal count per credential and its own records. A limit or a refused credential on one account holds only that account's calls. An app with fixed gates adds them once at start, or builds them with `New`. The zero `Set` is ready to use.
 
 ## Adding and removing
 
 - `Add(key, cfg, opts...)` builds the gate from `cfg`, validated as `New` validates it. A key already in the set is refused. A gate added to a held group is held at once.
 - `Get(key)` returns the gate.
-- `Remove(ctx, key)` takes the gate out. Every call waiting for a slot, its spacing or a trial answers `ErrRemoved` at once, and so do later calls and `Probe`. Calls already running finish, and a refusal they meet writes no record. The gate's disable record is deleted under `ctx`, and a delete that fails is the error, with the gate removed. Once `Remove` returns, the gate's observer is never called again, so the app may delete the gate's series. An unknown key answers nil.
+- `Remove(key)` takes the gate out. Every call waiting for a slot, its spacing or a trial answers `ErrRemoved` at once, and so do later calls, `Probe` and `Forget`. Calls already running finish, and a refusal they meet writes no record. The gate's disable records stay, so the key added again still refuses its refused credentials. Once `Remove` returns, the gate's observer is never called again, so the app may delete the gate's series. An unknown key answers nil.
+- `Forget(ctx, key, credential)` deletes one credential's records under the key, as `Gate.Forget` does. A key the set does not hold is an error. An app that deletes an account forgets each of its credentials before `Remove`.
 - `Close()` stops every gate as `Remove` does, answering `ErrClosed`, and keeps every record, since a refused credential stays refused across a restart. Later calls to `Add` answer `ErrClosed`.
 
 `Remove` and `Close` wait for an observer call in progress, so an observer must not call either.
