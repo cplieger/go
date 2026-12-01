@@ -375,3 +375,98 @@ func TestSecret_non_regular_file_is_refused_at_once(t *testing.T) {
 		})
 	}
 }
+
+// TestSecret_follows_a_Kubernetes_secret_volume shows the layout the kubelet's
+// AtomicWriter writes (https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go):
+// each key is a symlink through ..data to a timestamped directory, and an
+// update swaps ..data with a rename. Secret follows the links, judges
+// "..data" as a name rather than a traversal, and reads the file again on
+// every call, so the swap is seen at the next call.
+func TestSecret_follows_a_Kubernetes_secret_volume(t *testing.T) {
+	dir := t.TempDir()
+	publish := func(stamp, content string) {
+		t.Helper()
+		if err := os.Mkdir(filepath.Join(dir, stamp), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeSecretFile(t, filepath.Join(dir, stamp), "token", content)
+		tmp := filepath.Join(dir, "..data_tmp")
+		if err := os.Symlink(stamp, tmp); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, "..data")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish("..2026_12_01_10_00_00.000000001", "first\n")
+	if err := os.Symlink(filepath.Join("..data", "token"), filepath.Join(dir, "token")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, p := range []string{filepath.Join(dir, "token"), filepath.Join(dir, "..data", "token")} {
+		t.Run(filepath.Base(filepath.Dir(p))+"/token", func(t *testing.T) {
+			t.Setenv("ENVX_TEST_SEC", "from-env")
+			t.Setenv("ENVX_TEST_SEC_FILE", p)
+			if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != "first" {
+				t.Errorf("Secret() = (%q, %v), want (first, nil)", v.Reveal(), err)
+			}
+		})
+	}
+	t.Run("an update is read at the next call", func(t *testing.T) {
+		t.Setenv("ENVX_TEST_SEC_FILE", filepath.Join(dir, "token"))
+		publish("..2026_12_01_11_00_00.000000002", "second\n")
+		if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != "second" {
+			t.Errorf("Secret() after the swap = (%q, %v), want (second, nil)", v.Reveal(), err)
+		}
+	})
+}
+
+// TestSecret_relative_KEY_FILE_is_read_from_the_working_directory pins that a
+// relative path is opened as written, so it resolves against the working
+// directory as open(2) resolves any relative path.
+func TestSecret_relative_KEY_FILE_is_read_from_the_working_directory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSecretFile(t, dir, "token", "top\n")
+	writeSecretFile(t, filepath.Join(dir, "secrets"), "token", "nested\n")
+	t.Chdir(dir)
+	for path, want := range map[string]string{"token": "top", filepath.Join("secrets", "token"): "nested"} {
+		t.Run(path, func(t *testing.T) {
+			t.Setenv("ENVX_TEST_SEC_FILE", path)
+			if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != want {
+				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, want)
+			}
+		})
+	}
+}
+
+// TestSecret_file_content_is_returned_byte_for_byte pins that a binary secret,
+// such as a raw key, keeps every byte but one trailing line ending: NUL and
+// invalid UTF-8 are content, and NUL is not whitespace, so it is not blank.
+func TestSecret_file_content_is_returned_byte_for_byte(t *testing.T) {
+	for name, tc := range map[string]struct{ content, want string }{
+		"NUL bytes":         {content: "\x00raw\x00key\n", want: "\x00raw\x00key"},
+		"invalid UTF-8":     {content: "\xff\xfe\xfd", want: "\xff\xfe\xfd"},
+		"a lone NUL":        {content: "\x00", want: "\x00"},
+		"every byte value":  {content: allBytes(), want: allBytes()},
+		"a CR before bytes": {content: "\r\x01\n", want: "\r\x01"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ENVX_TEST_SEC_FILE", writeSecretFile(t, t.TempDir(), "secret", tc.content))
+			v, err := Secret("ENVX_TEST_SEC")
+			if err != nil || v.Reveal() != tc.want {
+				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, tc.want)
+			}
+		})
+	}
+}
+
+// allBytes is every byte value once, ending in 0xff so no line ending is cut.
+func allBytes() string {
+	b := make([]byte, 256)
+	for i := range b {
+		b[i] = byte(i)
+	}
+	return string(b)
+}

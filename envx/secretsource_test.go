@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -341,6 +342,103 @@ func TestSecretWithSource_never_leaks_the_value(t *testing.T) {
 	assertErrorOmits(t, err, "canary-blank")
 	if !strings.Contains(err.Error(), "ENVX_SWS_FILE") {
 		t.Errorf("error %q must name ENVX_SWS_FILE so the operator knows which variable to fix", err)
+	}
+}
+
+// secretStates sets KEY and KEY_FILE in the process for each answer class the
+// secret calls give: the two channels, absence, and every file failure.
+func secretStates(t *testing.T) map[string]func(t *testing.T, key Key) {
+	dir := t.TempDir()
+	readable := writeSecretFile(t, dir, "token", "s3cret\n")
+	blank := writeSecretFile(t, dir, "blank", " \n")
+	big := writeSecretFile(t, dir, "big", strings.Repeat("s", maxSecretFileSize+1))
+	set := func(k, f envVar) func(*testing.T, Key) {
+		return func(t *testing.T, key Key) {
+			k.apply(t, key)
+			f.apply(t, secretFileKey(key))
+		}
+	}
+	return map[string]func(*testing.T, Key){
+		"KEY set":            set(present("from-env"), envVar{}),
+		"neither set":        set(envVar{}, envVar{}),
+		"KEY empty":          set(present(""), envVar{}),
+		"a readable file":    set(present("from-env"), present(readable)),
+		"a blank KEY_FILE":   set(present("from-env"), present(" ")),
+		"a rejected path":    set(present("from-env"), present("/run/secrets/../token")),
+		"an absent file":     set(present("from-env"), present(filepath.Join(dir, "nope"))),
+		"a directory":        set(present("from-env"), present(dir)),
+		"a blank file":       set(present("from-env"), present(blank)),
+		"a file over 1 MiB":  set(present("from-env"), present(big)),
+		"KEY_FILE alone set": set(envVar{}, present(readable)),
+	}
+}
+
+// TestSecret_calls_never_log pins that the secret calls return every outcome
+// to the caller and write nothing to slog's default logger, on success and on
+// each failure, since a library that computes leaves logging to its caller.
+func TestSecret_calls_never_log(t *testing.T) {
+	const key Key = "ENVX_SILENT"
+	calls := map[string]func(Key){
+		"Secret":                  func(k Key) { _, _ = Secret(k) },
+		"SecretWithSource":        func(k Key) { _, _, _, _ = SecretWithSource(k) },
+		"SecretFilePath":          func(k Key) { _, _, _ = SecretFilePath(k) },
+		"Source.Secret":           func(k Key) { _, _ = Source{}.Secret(k) },
+		"Source.SecretWithSource": func(k Key) { _, _, _, _ = Source{}.SecretWithSource(k) },
+		"Source.SecretFilePath":   func(k Key) { _, _, _ = Source{}.SecretFilePath(k) },
+	}
+	for state, apply := range secretStates(t) {
+		for name, call := range calls {
+			t.Run(state+"/"+name, func(t *testing.T) {
+				apply(t, key)
+				rec := captureWarns(t)
+				call(key)
+				if len(rec.msgs) != 0 {
+					t.Errorf("%s logged %q, want nothing logged", name, rec.msgs)
+				}
+			})
+		}
+	}
+}
+
+// TestSecret_missing_names_KEY pins the absence answer a caller aggregates
+// into one startup failure: a *MissingError whose Key is KEY, not KEY_FILE,
+// for KEY absent or empty with KEY_FILE absent, in the process and through an
+// injected Source.
+func TestSecret_missing_names_KEY(t *testing.T) {
+	const key Key = "ENVX_ABSENT"
+	for name, k := range map[string]envVar{"KEY absent": {}, "KEY empty": present("")} {
+		for _, mode := range secretModes {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				got := resolveIn(t, mode, key, secretCase{key: k})
+				miss, ok := errors.AsType[*MissingError](got.err)
+				if !ok {
+					t.Fatalf("err = %v, want *MissingError", got.err)
+				}
+				if miss.Key != key {
+					t.Errorf("MissingError.Key = %q, want %q", miss.Key, key)
+				}
+				if want := "required environment variable is missing: ENVX_ABSENT"; got.err.Error() != want {
+					t.Errorf("Error() = %q, want %q", got.err, want)
+				}
+			})
+		}
+	}
+}
+
+// TestSecret_KEY_channel_keeps_every_byte pins that KEY is the secret as set:
+// nothing is trimmed, so a whitespace-only KEY is a value, not absence, and a
+// caller that refuses edge whitespace sees the bytes it must judge.
+func TestSecret_KEY_channel_keeps_every_byte(t *testing.T) {
+	const key Key = "ENVX_RAW"
+	for _, value := range []string{"   ", "\t", " tok ", "tok\n", "\ntok", "tok\r\n"} {
+		for _, mode := range secretModes {
+			t.Run(mode+"/"+strconv.Quote(value), func(t *testing.T) {
+				got := resolveIn(t, mode, key, secretCase{key: present(value)})
+				if got.err != nil || got.value != value || got.source != SecretSourceEnv {
+					t.Errorf("SecretWithSource = (%q, %q, %v), want (%q, %q, nil)", got.value, got.source, got.err, value, SecretSourceEnv)
+				}
+			})
+		}
 	}
 }
 

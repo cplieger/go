@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/cplieger/go/masked"
 )
 
 // TestSourceAgreesWithPackageGetters pins the documented identity: the zero
@@ -61,6 +63,52 @@ func TestSourceAgreesWithPackageGetters(t *testing.T) {
 				assertTripleAgrees(t, "BoolStrict", tripleOf(src.BoolStrict(key)), tripleOf(BoolStrict(key)))
 				assertTripleAgrees(t, "IntStrict", tripleOf(src.IntStrict(key)), tripleOf(IntStrict(key)))
 				assertTripleAgrees(t, "DurationStrict", tripleOf(src.DurationStrict(key)), tripleOf(DurationStrict(key)))
+			})
+		}
+	}
+}
+
+// TestSource_secret_calls_agree_with_the_package_level pins the same identity
+// for the secret calls, on every answer class: the zero Source, a Source over
+// os.LookupEnv, and one that also opens through os.Open answer what the
+// package-level calls do, errors by text included, since a regular file or a
+// directory opens alike with or without the non-blocking flag.
+func TestSource_secret_calls_agree_with_the_package_level(t *testing.T) {
+	const key Key = "ENVX_PARITY"
+	osOpen := func(name string) (fs.File, error) { return os.Open(name) }
+	sources := map[string]Source{
+		"zero value":                   {},
+		"explicit os.LookupEnv":        {Lookup: os.LookupEnv},
+		"os.LookupEnv and os.Open":     {Lookup: os.LookupEnv, Open: osOpen},
+		"os.Open over the process env": {Open: osOpen},
+	}
+	errText := func(err error) string {
+		if err == nil {
+			return ""
+		}
+		return err.Error()
+	}
+	type answer struct {
+		value, source, err string
+		path, pathErr      string
+		keySet, pathOK     bool
+	}
+	answerOf := func(sws func(Key) (masked.Secret, SecretSource, bool, error), sfp func(Key) (string, bool, error)) answer {
+		v, src, keySet, err := sws(key)
+		path, ok, pathErr := sfp(key)
+		return answer{
+			value: v.Reveal(), source: string(src), err: errText(err), keySet: keySet,
+			path: path, pathOK: ok, pathErr: errText(pathErr),
+		}
+	}
+	for state, apply := range secretStates(t) {
+		for name, src := range sources {
+			t.Run(state+"/"+name, func(t *testing.T) {
+				apply(t, key)
+				want := answerOf(SecretWithSource, SecretFilePath)
+				if got := answerOf(src.SecretWithSource, src.SecretFilePath); got != want {
+					t.Errorf("Source = %+v, package level = %+v", got, want)
+				}
 			})
 		}
 	}
