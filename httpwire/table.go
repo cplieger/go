@@ -166,8 +166,8 @@ type Table struct {
 	Catalog *Catalog
 	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1".
 	Prefix string
-	// ClientHeader is the header a client version floor reads; "" is no
-	// floor.
+	// ClientHeader is the header a client version floor reads, never one
+	// httpwire or the platform owns (docs/binder.md); "" is no floor.
 	ClientHeader string
 	Endpoints    []Endpoint
 	// Sources are the change feed's sources.

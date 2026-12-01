@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/cond"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
@@ -270,6 +271,9 @@ func (c *checker) conditionalAnswer(ep *httpwire.Endpoint, r *http.Request, a an
 	switch {
 	case a.rec.Code == http.StatusNotModified:
 		notModified(ep, r, a)
+		if ep.Conditional && r.Header.Get(headerIfNoneMatch) != "" {
+			c.validator(r, a)
+		}
 		return true
 	case ep.Conditional && a.rec.Code == http.StatusOK:
 		c.conditional(ep, r, a)
@@ -289,6 +293,37 @@ func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	}
 	if n := a.rec.Body.Len(); n > 0 && r.Method != http.MethodHead {
 		a.fail("a 304 with a body of %d bytes", n)
+	}
+}
+
+// validator judges a Conditional row's 304 against the answer to r without
+// If-None-Match: r must match its entity-tag, and the 304 sends the ETag,
+// Cache-Control, Vary and Expires that 200 sends (RFC 9110 sections 13.1.2
+// and 15.4.5).
+func (c *checker) validator(r *http.Request, a answer) {
+	plain := r.Clone(r.Context())
+	plain.Header.Del(headerIfNoneMatch)
+	if plain.Body != nil {
+		plain.Body = http.NoBody
+	}
+	current := httptest.NewRecorder()
+	c.api.ServeHTTP(current, plain)
+	if current.Code != http.StatusOK {
+		a.fail("a 304 while the request without If-None-Match answers %d", current.Code)
+		return
+	}
+	if etag := current.Header().Get("ETag"); !cond.IfNoneMatch(r.Header, etag) {
+		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(r.Header.Values(headerIfNoneMatch), ", "), etag)
+	}
+	for _, name := range []string{"ETag", "Cache-Control", "Vary", "Expires"} {
+		want, got := current.Header().Values(name), a.rec.Header().Values(name)
+		switch {
+		case len(want) == 0:
+		case len(got) == 0:
+			a.fail("a 304 with no %s; the 200 sends %s", name, strings.Join(want, ", "))
+		case !slices.Equal(got, want):
+			a.fail("a 304 with %s %s; the 200 sends %s", name, strings.Join(got, ", "), strings.Join(want, ", "))
+		}
 	}
 }
 

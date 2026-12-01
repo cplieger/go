@@ -9,6 +9,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"net/textproto"
 	"reflect"
 	"slices"
 	"strings"
@@ -238,8 +239,11 @@ func (c *tableChecker) table() {
 	if t.Window != 0 && (t.Window < minWindow || t.Window > maxWindow) {
 		c.fail("the table's Window %v is outside 1 minute to 7 days", t.Window)
 	}
-	if t.ClientHeader != "" && !isToken(t.ClientHeader) {
+	switch {
+	case t.ClientHeader != "" && !isToken(t.ClientHeader):
 		c.fail("ClientHeader %q is not a header name", t.ClientHeader)
+	case slices.Contains(ownedHeaders, textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
+		c.fail("ClientHeader %q names a header httpwire or the platform owns", t.ClientHeader)
 	}
 	for i, m := range t.Mounts {
 		if m.Handler == nil {

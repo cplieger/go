@@ -862,3 +862,16 @@ func TestDeriveRefusesNoneAsADeclaredType(t *testing.T) {
 		"an event's Data": {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Data = none }), []string{`row "live.stream"`, `event "changed"`, "Data"}},
 	})
 }
+
+// TestFloorHeaderCollision holds the floor's header apart from the headers
+// the binder and the platform own (docs/binder.md "Headers"), on a table
+// none of whose rows declares Headers.
+func TestFloorHeaderCollision(t *testing.T) {
+	runRefusals(t, map[string]refusal{
+		"the key header":         {func(tb *httpwire.Table) { tb.ClientHeader = "Idempotency-Key" }, []string{`ClientHeader "Idempotency-Key"`, "owns"}},
+		"the wire version":       {func(tb *httpwire.Table) { tb.ClientHeader = "wire-version" }, []string{`ClientHeader "wire-version"`, "owns"}},
+		"a hop-by-hop header":    {func(tb *httpwire.Table) { tb.ClientHeader = "Connection" }, []string{`ClientHeader "Connection"`, "owns"}},
+		"the credential header":  {func(tb *httpwire.Table) { tb.ClientHeader = "Authorization" }, []string{`ClientHeader "Authorization"`, "owns"}},
+		"the conditional header": {func(tb *httpwire.Table) { tb.ClientHeader = "If-None-Match" }, []string{`ClientHeader "If-None-Match"`, "owns"}},
+	})
+}
