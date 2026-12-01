@@ -1100,7 +1100,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 }
 
 // emitEndpointsMap writes ENDPOINTS: each endpoint's descriptor keyed by its
-// name, in registry order, the rows a fake server answers from.
+// name, sorted by name, the rows a fake server answers from.
 func (g *generator) emitEndpointsMap(w *strings.Builder) {
 	w.WriteString("/** Every endpoint's descriptor, keyed by its name. */\n")
 	w.WriteString("export const ENDPOINTS = {\n")

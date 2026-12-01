@@ -360,8 +360,8 @@ func TestKindsEmit(t *testing.T) {
 		"    if (status !== 302) {\n",
 		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n}\n",
 		"import { clientRequest } from \"./api-client.js\";\nimport type { ClientResult, EndpointSpec } from \"./api-client.js\";",
-		"export const ENDPOINTS = {\n  \"getItem\": getItemEndpoint,\n  \"listItems\": listItemsEndpoint,\n  \"deleteItem\": deleteItemEndpoint,\n" +
-			"  \"render\": renderEndpoint,\n  \"stream\": streamEndpoint,\n  \"callback\": callbackEndpoint,\n} as const;\n",
+		"export const ENDPOINTS = {\n  \"callback\": callbackEndpoint,\n  \"deleteItem\": deleteItemEndpoint,\n  \"getItem\": getItemEndpoint,\n" +
+			"  \"listItems\": listItemsEndpoint,\n  \"render\": renderEndpoint,\n  \"stream\": streamEndpoint,\n} as const;\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("client missing %q:\n%s", want, out)

@@ -2,16 +2,9 @@ package wiregen_test
 
 import (
 	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/wiregen/v3"
 )
 
 // The expected values here come from httpwire.PolicyOf, the policy New
@@ -67,55 +60,4 @@ func decodeJSON(t *testing.T, s string) any {
 		t.Fatal(err)
 	}
 	return v
-}
-
-const windowMain = `import { ENDPOINTS } from "./client.gen.ts";
-console.log(JSON.stringify(Object.fromEntries(Object.entries(ENDPOINTS).map(([k, v]) => [k, (v as { idempotencyWindowMs?: number }).idempotencyWindowMs ?? null]))));
-`
-
-// TestIdempotencyWindowInClient: each Keyed row's descriptor, and so its
-// ENDPOINTS entry, carries its window in milliseconds, the published
-// window_s times 1000, for a client that resends with the same key; no
-// other row carries one.
-func TestIdempotencyWindowInClient(t *testing.T) {
-	headers, err := os.ReadFile(filepath.Join("..", "httpwire", "web", "src", "headers.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	transport, err := os.ReadFile("testdata/client/api-client.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := derivedTable(t)
-	r := tableRegistry(t, d)
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.ts"))
-	dir := nodeModules(t, t.Context(), r, map[string]string{
-		"api-client.ts":       string(transport),
-		"decoders.gen.js":     "export * from \"./decoders.gen.ts\";\n",
-		"httpwire-headers.ts": string(headers),
-		"hooks.mjs":           httpwireHooks,
-		"main.ts":             windowMain,
-	})
-	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./hooks.mjs", "main.ts")...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("node: %v\n%s", err, out)
-	}
-	var got map[string]*int64
-	if err := json.Unmarshal(out, &got); err != nil {
-		t.Fatalf("node output %q: %v", out, err)
-	}
-	for _, ep := range tableRows(d) {
-		p, ok := httpwire.PolicyOf(&ep)
-		switch w := got[ep.Name]; {
-		case !ok && w != nil:
-			t.Errorf("%s is not Keyed, but carries idempotencyWindowMs %d", ep.Name, *w)
-		case ok && (w == nil || *w != p.WindowS*int64(time.Second/time.Millisecond)):
-			t.Errorf("%s idempotencyWindowMs = %v, want %d", ep.Name, w, p.WindowS*1000)
-		}
-	}
-	if !strings.Contains(string(out), `"jobs.import":86400000`) {
-		t.Errorf("jobs.import's window is not a day in milliseconds: %s", out)
-	}
 }

@@ -101,7 +101,7 @@ for (const [label, decode, v, status] of tries) {
 }
 
 // TestEndpointsExport: ENDPOINTS holds one entry per endpoint keyed by its
-// name, in registry order, each with the name, method, path template,
+// name, sorted by name, each with the name, method, path template,
 // decode, error codes and success statuses, the primary first: the shape
 // a fake server answers from.
 func TestEndpointsExport(t *testing.T) {
@@ -134,11 +134,11 @@ for (const ep of Object.values(ENDPOINTS)) {
 `
 	got := runClient(t, r, main)
 	want := []string{
-		`["notes.read","users.register","events.wait","events.stream"]`,
+		`["events.stream","events.wait","notes.read","users.register"]`,
+		`{"name":"events.stream","method":"GET","path":"/api/events","codes":[],"statuses":[200],"decode":"function"}`,
+		`{"name":"events.wait","method":"GET","path":"/api/events/wait","codes":["held_limit"],"statuses":[200,204],"decode":"function"}`,
 		`{"name":"notes.read","method":"GET","path":"/api/notes/{id}","codes":["not_found","rate_limited"],"statuses":[200],"decode":"function"}`,
 		`{"name":"users.register","method":"POST","path":"/api/users","codes":["bad_body"],"statuses":[201,200],"decode":"function"}`,
-		`{"name":"events.wait","method":"GET","path":"/api/events/wait","codes":["held_limit"],"statuses":[200,204],"decode":"function"}`,
-		`{"name":"events.stream","method":"GET","path":"/api/events","codes":[],"statuses":[200],"decode":"function"}`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("ENDPOINTS:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

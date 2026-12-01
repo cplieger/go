@@ -35,7 +35,9 @@ func (g *generator) fromTable() error {
 	}
 	g.streamEvents = map[string][]Event{}
 	eventRows := map[string]*httpwire.Endpoint{}
-	for _, row := range tableRows(t) {
+	rows := tableRows(t)
+	slices.SortStableFunc(rows, func(a, b *httpwire.Endpoint) int { return strings.Compare(a.Name, b.Name) })
+	for _, row := range rows {
 		e, err := tableEndpoint(t, row)
 		if err != nil {
 			return err
@@ -110,10 +112,12 @@ func tableRows(t *httpwire.Table) []*httpwire.Endpoint {
 	return rows
 }
 
-// addRowEvents records row's events as its stream's own and, the first time
-// a name appears, as a registered event; eventRows holds that first row.
+// addRowEvents records row's events, by name, as its stream's own and, the
+// first time a name appears, as a registered event; eventRows holds that
+// first row.
 func (g *generator) addRowEvents(row *httpwire.Endpoint, eventRows map[string]*httpwire.Endpoint) error {
-	for _, ev := range row.Events {
+	events := slices.SortedStableFunc(slices.Values(row.Events), func(a, b httpwire.Event) int { return strings.Compare(a.Name, b.Name) })
+	for _, ev := range events {
 		ge := Event{Name: ev.Name, Data: TypeOf(ev.Data)}
 		g.streamEvents[row.Name] = append(g.streamEvents[row.Name], ge)
 		prev, ok := eventRows[ev.Name]

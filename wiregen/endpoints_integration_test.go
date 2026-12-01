@@ -3,14 +3,21 @@
 package wiregen_test
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sealed"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
 // transportTS is the recording transport the generated client imports.
@@ -229,8 +236,8 @@ func TestClientAgainstTransport(t *testing.T) {
 		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
 		`events.spec {"method":"GET","path":"/api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":[]}`,
 		`oidc.spec {"method":"GET","path":"/api/oidc/callback","answers":{"302":{"body":"none"}},"codes":[]}`,
-		`rows [["getItem",[200]],["listItems",[200]],["startJob",[202]],["deleteItem",[204]],["adminUsers",[200]],["poster",[200]],` +
-			`["users.register",[201,200]],["waitEvents",[200,204]],["thumbnail",[200,204]],["events.stream",[200]],["oidcCallback",[302]],["listHolders",[200]]]`,
+		`rows [["adminUsers",[200]],["deleteItem",[204]],["events.stream",[200]],["getItem",[200]],["listHolders",[200]],["listItems",[200]],` +
+			`["oidcCallback",[302]],["poster",[200]],["startJob",[202]],["thumbnail",[200,204]],["users.register",[201,200]],["waitEvents",[200,204]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
 		`frame.unknown "unknown event \"nope\""`,
 		`frame.bad "$.tick.at: expected number, got string"`,
@@ -420,4 +427,122 @@ func TestEndpointSpecShape(t *testing.T) {
 			}
 		})
 	}
+}
+
+// queryPathsMain prints the path notesList sends for each label list in
+// CASES, with the cursor at the same index of CURSORS when one is given.
+const queryPathsMain = `import { recorded, respondWith } from "./api-client.ts";
+import { notesList } from "./client.gen.ts";
+const cases: string[][] = JSON.parse(process.env.CASES ?? "[]");
+const cursors: (string | null)[] = JSON.parse(process.env.CURSORS ?? "[]");
+respondWith(() => ({ status: 200, body: { items: [], offset: 0, total: 0 } }));
+for (const [i, label] of cases.entries()) {
+  const cursor = cursors[i] ?? undefined;
+  await notesList(cursor === undefined ? { label, limit: 1 } : { label, cursor, limit: 1 });
+  console.log(recorded.at(-1)?.path);
+}
+`
+
+// TestQueryStringsThroughBinder: the query the generated client builds
+// decodes, in httpwire's binder at the pin, to the values the client was
+// given, a list value holding a comma or non-ASCII text and a cursor
+// WithSealer sealed among them.
+func TestQueryStringsThroughBinder(t *testing.T) {
+	cases := [][]string{
+		{"a,b"},
+		{""},
+		{"größe", "日本"},
+		{"a&b=c", "+ %20", "#x"},
+		{"a", "a"},
+	}
+	var got struct {
+		labels   []string
+		position []byte
+	}
+	list := httpwire.Bind("notes.list", func(_ context.Context, c httpwire.Call[none, table.NotesQuery, none, none]) (httpwire.List[table.Note], error) {
+		got.labels, got.position = labelStrings(c.Query.Labels), c.Position
+		note := table.Note{ID: "n1", Text: "t"}
+		if c.Position != nil {
+			return httpwire.List[table.Note]{Items: []table.Note{note}, Total: 1}, nil
+		}
+		next, err := c.SealNext([]byte(positionOf(got.labels)))
+		if err != nil {
+			return httpwire.List[table.Note]{}, err
+		}
+		return httpwire.List[table.Note]{Items: []table.Note{note}, NextCursor: next, Total: 2}, nil
+	})
+	// productBindings binds notes.list first; New refuses the set if not.
+	bindings := append([]httpwire.Binding{list}, productBindings()[1:]...)
+	var key [32]byte
+	key[0] = 1
+	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, table.Table(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
+	api, err := httpwire.New(table.Table(), bindings, opts...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	casesJSON, err := json.Marshal(cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := func(cursors []*string) []string {
+		t.Helper()
+		c, err := json.Marshal(cursors)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CASES", string(casesJSON))
+		t.Setenv("CURSORS", string(c))
+		_, out := recordedClient(t, tableRegistry(t, derivedTable(t)), queryPathsMain)
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		if len(lines) != len(cases) {
+			t.Fatalf("node printed %d paths for %d cases:\n%s", len(lines), len(cases), out)
+		}
+		return lines
+	}
+	serve := func(path string) []byte {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body)
+		}
+		return rec.Body.Bytes()
+	}
+	cursors := make([]*string, len(cases))
+	for i, path := range paths(cursors) {
+		var page struct {
+			NextCursor string `json:"next_cursor"`
+		}
+		if err := json.Unmarshal(serve(path), &page); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.labels, cases[i]) || got.position != nil {
+			t.Errorf("GET %s: the handler read labels %q at position %q, want %q on the first page", path, got.labels, got.position, cases[i])
+		}
+		if page.NextCursor == "" {
+			t.Fatalf("GET %s answered no next_cursor", path)
+		}
+		cursors[i] = &page.NextCursor
+	}
+	for i, path := range paths(cursors) {
+		serve(path)
+		if want := positionOf(cases[i]); !slices.Equal(got.labels, cases[i]) || string(got.position) != want {
+			t.Errorf("GET %s: the handler read labels %q at position %q, want %q at %q", path, got.labels, got.position, cases[i], want)
+		}
+	}
+}
+
+func labelStrings(l table.Labels) []string {
+	out := make([]string, len(l))
+	for i, v := range l {
+		out[i] = string(v)
+	}
+	return out
+}
+
+// positionOf is the position the first page seals for labels, which the
+// cursor's page must read back.
+func positionOf(labels []string) string {
+	b, _ := json.Marshal(labels)
+	return "pos:" + string(b)
 }

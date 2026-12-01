@@ -113,7 +113,7 @@ export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Pr
 
 An event-stream or redirect endpoint gets its descriptor only, whose `request` names the URL to open or navigate to. The arguments object may be omitted when every member is optional. `ClientOpts` carries an optional `signal` and `timeoutMs`, which the function passes to the transport.
 
-`ENDPOINTS` maps each endpoint's `Name` to its descriptor, in table order, so a test's fake server can answer every endpoint from the descriptors alone:
+`ENDPOINTS` maps each endpoint's `Name` to its descriptor, sorted by name, so a test's fake server can answer every endpoint from the descriptors alone:
 
 ```ts
 export const ENDPOINTS = {

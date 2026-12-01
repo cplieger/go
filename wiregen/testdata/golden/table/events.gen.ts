@@ -5,26 +5,26 @@ import type { Job, NoteChanged } from "./types.gen.js";
 import type { Decoder } from "./validators.gen.js";
 
 export type EventFrame =
-  | { readonly event: "note_changed"; readonly data: NoteChanged }
+  | { readonly event: "heartbeat"; readonly data: NoteChanged }
   | { readonly event: "job_done"; readonly data: Job }
-  | { readonly event: "heartbeat"; readonly data: NoteChanged };
+  | { readonly event: "note_changed"; readonly data: NoteChanged };
 
 export type EventName = EventFrame["event"];
 
 export const EVENT_DECODERS: { readonly [K in EventName]: Decoder<globalThis.Extract<EventFrame, { readonly event: K }>["data"]> } = {
-  note_changed: decodeNoteChanged,
-  job_done: decodeJob,
   heartbeat: decodeNoteChanged,
+  job_done: decodeJob,
+  note_changed: decodeNoteChanged,
 };
 
 export function decodeEventFrame(event: string, data: unknown): EventFrame {
   switch (event) {
-    case "note_changed":
-      return { event: "note_changed", data: decodeNoteChanged(data) };
-    case "job_done":
-      return { event: "job_done", data: decodeJob(data) };
     case "heartbeat":
       return { event: "heartbeat", data: decodeNoteChanged(data) };
+    case "job_done":
+      return { event: "job_done", data: decodeJob(data) };
+    case "note_changed":
+      return { event: "note_changed", data: decodeNoteChanged(data) };
     default:
       throw new globalThis.TypeError(`unknown event ${globalThis.JSON.stringify(event)}`);
   }

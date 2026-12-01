@@ -540,7 +540,7 @@ func TestOpenAPIRefusals(t *testing.T) {
 		{"mapping without a schema", func(r *testRegistry) {
 			r.Mappings[openapiPkg+".Stamp"] = wiregen.Mapping{TS: "number"}
 		}, "mapping " + openapiPkg + ".Stamp has no Schema"},
-		{"one route twice", func(r *testRegistry) { r.Endpoints[1].Path = "/api/events" }, "endpoints listItems and events are both GET /api/events"},
+		{"one route twice", func(r *testRegistry) { r.Endpoints[1].Path = "/api/events" }, "endpoints events and listItems are both GET /api/events"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := fullReg()

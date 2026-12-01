@@ -394,6 +394,10 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	if err := g.fromTable(); err != nil {
 		return nil, err
 	}
+	// Every file lists endpoints and events by name, so reordering them in
+	// source changes no output and so no WIRE_VERSION.
+	slices.SortStableFunc(g.Endpoints, func(a, b Endpoint) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
 	if err := g.validate(); err != nil {
 		return nil, err
 	}
@@ -553,7 +557,7 @@ type typeReference struct {
 }
 
 // referencedTypes lists the types the endpoints, events, unions and
-// ErrorEnvelope name, in registry order.
+// ErrorEnvelope name, endpoints and events by name.
 func (g *generator) referencedTypes() []typeReference {
 	var refs []typeReference
 	for i := range g.Endpoints {
