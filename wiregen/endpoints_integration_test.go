@@ -310,6 +310,42 @@ if (r.ok) {
 	}
 }
 
+const unsafePathMain = `import { recorded } from "./api-client.js";
+import { notesRead } from "./client.gen.js";
+
+for (const id of ["..", ".", ""]) {
+  const before = recorded.length;
+  const r = await notesRead({ id });
+  console.log(JSON.stringify([id, r, recorded.length - before]));
+}
+for (const id of ["a.b", "...", "%2E"]) {
+  await notesRead({ id });
+  console.log(JSON.stringify([id, recorded[recorded.length - 1]?.path]));
+}
+`
+
+// TestUnsafePathArguments: a path argument the URL parser would drop or
+// pop (WHATWG URL dot-segment removal) answers invalid before any request,
+// and every other argument is sent as one percent-encoded segment.
+func TestUnsafePathArguments(t *testing.T) {
+	r := tableRegistry(t, derivedTable(t))
+	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
+	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": unsafePathMain})
+	invalid := `{"ok":false,"failure":"invalid","status":0}`
+	want := strings.Join([]string{
+		`["..",` + invalid + `,0]`,
+		`[".",` + invalid + `,0]`,
+		`["",` + invalid + `,0]`,
+		`["a.b","/api/notes/a.b"]`,
+		`["...","/api/notes/..."]`,
+		`["%2E","/api/notes/%252E"]`,
+		"",
+	}, "\n")
+	if out != want {
+		t.Errorf("node output:\n%s\nwant:\n%s", out, want)
+	}
+}
+
 const specShapeMain = `import {
   archiveExportEndpoint, authSsoEndpoint, coversGetEndpoint, eventsStreamEndpoint, filesGetEndpoint, jobsStartEndpoint,
   keysRotateEndpoint, notesListEndpoint, notesReadEndpoint, notesRecentEndpoint, notesRemoveEndpoint, notesSaveEndpoint,

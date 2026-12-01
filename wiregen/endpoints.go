@@ -260,7 +260,7 @@ func codesName(fn string) string { return fn + "Codes" }
 
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
-var clientReserved = []string{"clientRequest", "ClientResult", "EndpointSpec", "ClientOpts", "qs", "decodeBlob", "ENDPOINTS"}
+var clientReserved = []string{"clientRequest", "ClientResult", "EndpointSpec", "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS"}
 
 // errorCatalogEntry is the first listing of a code, against which every
 // other listing must agree.
@@ -848,6 +848,22 @@ func (a *endpointArgs) empty() bool {
 // its argument, so it may answer no request.
 func (a *endpointArgs) formatted() bool { return a.keyed || a.ifMatch }
 
+// segmentParams are the path params a caller can set to a segment no
+// request may carry; a number or boolean never spells one.
+func (a *endpointArgs) segmentParams() []argField {
+	var out []argField
+	for _, p := range a.params {
+		if p.tsType != tsNumber && p.tsType != tsBoolean {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// mayRefuse reports whether request() may answer no request: a formatted
+// header or a path param can refuse its argument.
+func (a *endpointArgs) mayRefuse() bool { return a.formatted() || len(a.segmentParams()) > 0 }
+
 // optional reports whether every member is optional, so the whole object may
 // be omitted.
 func (a *endpointArgs) optional() bool {
@@ -1032,6 +1048,7 @@ type clientState struct {
 	functions bool
 	qs        bool
 	blob      bool
+	segments  bool
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -1062,6 +1079,13 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  }\n")
 		w.WriteString("  const s = p.toString();\n")
 		w.WriteString("  return s === \"\" ? \"\" : `?${s}`;\n")
+		w.WriteString("}\n\n")
+	}
+	if st.segments {
+		// WHATWG URL parsing drops a "." segment and pops a ".." one, and an
+		// empty segment routes to another path: none can name the argument.
+		w.WriteString("function unsafeSegment(v: string): boolean {\n")
+		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\";\n")
 		w.WriteString("}\n\n")
 	}
 	if st.blob {
@@ -1125,7 +1149,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 		w.WriteString("  idempotencyWindowMs: " + strconv.FormatInt(e.windowMs, 10) + ",\n")
 	}
 	spec := "EndpointSpec"
-	if args.formatted() {
+	if args.mayRefuse() {
 		spec += " | undefined"
 	}
 	w.WriteString("  request(" + param + "): " + spec + " {\n")
@@ -1155,7 +1179,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 		returns += " | " + notModifiedArm
 	}
 	w.WriteString("export function " + fn + "(" + sig + "opts?: ClientOpts): globalThis.Promise<" + returns + "> {\n")
-	if !args.formatted() {
+	if !args.mayRefuse() {
 		w.WriteString("  return clientRequest<" + result + ", " + errType + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 		w.WriteString("}\n\n")
 		return
@@ -1256,6 +1280,10 @@ func useArgType(ts string, used *usedIdents) {
 
 // emitRequestBody writes request()'s statements, building the EndpointSpec.
 func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpointArgs, st *clientState) {
+	for _, p := range args.segmentParams() {
+		st.segments = true
+		w.WriteString("    if (unsafeSegment(args." + p.name + ")) {\n      return undefined;\n    }\n")
+	}
 	sendsHeaders := len(args.headers) > 0 || args.formatted()
 	if sendsHeaders {
 		w.WriteString("    const headers: globalThis.Record<string, string> = {};\n")

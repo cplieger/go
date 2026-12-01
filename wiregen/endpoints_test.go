@@ -303,6 +303,23 @@ func TestHeadersArgument(t *testing.T) {
 	}
 }
 
+// TestNumberPathArgumentUnchecked: a number's string form is never "", "."
+// or ".." (ECMA-262 Number::toString), so a number placeholder adds no
+// refusal and request() always answers a spec.
+func TestNumberPathArgumentUnchecked(t *testing.T) {
+	r := newEndpointRegistry(wiregen.Endpoint{
+		Name: "user", Method: "GET", Path: "/api/users/{key}", Kind: wiregen.KindJSON,
+		Params: wiregen.TypeRef[client.RequiredQuery](), Successes: []wiregen.Success{{Response: wiregen.TypeRef[client.Item]()}},
+	})
+	out := mustGen(t, r.clientFile)
+	if !strings.Contains(out, "  request(args: UserArgs): EndpointSpec {\n") {
+		t.Errorf("request() of a number placeholder may answer no spec:\n%s", out)
+	}
+	if strings.Contains(out, "unsafeSegment") {
+		t.Errorf("a number placeholder is checked as a segment:\n%s", out)
+	}
+}
+
 // TestKindsEmit: JSON and raw endpoints get a descriptor and a function; an
 // event stream and a redirect only a descriptor. Every descriptor's decode
 // takes the answer's status.

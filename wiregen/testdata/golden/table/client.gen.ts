@@ -27,6 +27,10 @@ function qs(entries: readonly (readonly [string, string | number | boolean | rea
   return s === "" ? "" : `?${s}`;
 }
 
+function unsafeSegment(v: string): boolean {
+  return v === "" || v === "." || v === "..";
+}
+
 function decodeBlob(v: unknown): globalThis.Blob {
   if (!(v instanceof globalThis.Blob)) {
     throw new globalThis.TypeError("$: expected Blob");
@@ -99,7 +103,10 @@ export const notesReadEndpoint = {
   path: "/api/notes/{id}",
   codes: notesReadCodes,
   statuses: [200],
-  request(args: NotesReadArgs): EndpointSpec {
+  request(args: NotesReadArgs): EndpointSpec | undefined {
+    if (unsafeSegment(args.id)) {
+      return undefined;
+    }
     return {
       method: "GET",
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
@@ -121,7 +128,11 @@ export const notesReadEndpoint = {
  * Reads one note.
  */
 export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesReadError>> {
-  return clientRequest<Note, NotesReadError>(notesReadEndpoint.request(args), notesReadEndpoint.decode, opts);
+  const spec = notesReadEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<Note, NotesReadError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<Note, NotesReadError>(spec, notesReadEndpoint.decode, opts);
 }
 
 export interface NotesSaveArgs {
@@ -152,6 +163,9 @@ export const notesSaveEndpoint = {
   codes: notesSaveCodes,
   statuses: [200],
   request(args: NotesSaveArgs): EndpointSpec | undefined {
+    if (unsafeSegment(args.id)) {
+      return undefined;
+    }
     const headers: globalThis.Record<string, string> = {};
     const ifMatch = ifMatchHeader(args.ifMatch);
     if (ifMatch === undefined) {
@@ -207,7 +221,10 @@ export const notesRemoveEndpoint = {
   path: "/api/notes/{id}",
   codes: notesRemoveCodes,
   statuses: [204],
-  request(args: NotesRemoveArgs): EndpointSpec {
+  request(args: NotesRemoveArgs): EndpointSpec | undefined {
+    if (unsafeSegment(args.id)) {
+      return undefined;
+    }
     return {
       method: "DELETE",
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
@@ -229,7 +246,11 @@ export const notesRemoveEndpoint = {
  * Removes a note.
  */
 export function notesRemove(args: NotesRemoveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<undefined, NotesRemoveError>> {
-  return clientRequest<undefined, NotesRemoveError>(notesRemoveEndpoint.request(args), notesRemoveEndpoint.decode, opts);
+  const spec = notesRemoveEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<undefined, NotesRemoveError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<undefined, NotesRemoveError>(spec, notesRemoveEndpoint.decode, opts);
 }
 
 const notesRecentCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
@@ -563,7 +584,10 @@ export const coversGetEndpoint = {
   path: "/api/covers/{id}",
   codes: coversGetCodes,
   statuses: [200],
-  request(args: CoversGetArgs): EndpointSpec {
+  request(args: CoversGetArgs): EndpointSpec | undefined {
+    if (unsafeSegment(args.id)) {
+      return undefined;
+    }
     return {
       method: "GET",
       path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
@@ -586,7 +610,11 @@ export const coversGetEndpoint = {
  * Reads a note's cover image, or answers that the held one is current.
  */
 export function coversGet(args: CoversGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError> | { readonly ok: true; readonly status: 304; readonly notModified: true; readonly headers: globalThis.Headers }> {
-  return clientRequest<globalThis.Blob, CoversGetError>(coversGetEndpoint.request(args), coversGetEndpoint.decode, opts);
+  const spec = coversGetEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<globalThis.Blob, CoversGetError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<globalThis.Blob, CoversGetError>(spec, coversGetEndpoint.decode, opts);
 }
 
 const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
@@ -710,7 +738,10 @@ export const filesGetEndpoint = {
   path: "/api/files/{name}",
   codes: filesGetCodes,
   statuses: [200],
-  request(args: FilesGetArgs): EndpointSpec {
+  request(args: FilesGetArgs): EndpointSpec | undefined {
+    if (unsafeSegment(args.name)) {
+      return undefined;
+    }
     return {
       method: "GET",
       path: `/api/files/${globalThis.encodeURIComponent(globalThis.String(args.name))}`,
@@ -732,7 +763,11 @@ export const filesGetEndpoint = {
  * Reads a stored file.
  */
 export function filesGet(args: FilesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, FilesGetError>> {
-  return clientRequest<globalThis.Blob, FilesGetError>(filesGetEndpoint.request(args), filesGetEndpoint.decode, opts);
+  const spec = filesGetEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<globalThis.Blob, FilesGetError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<globalThis.Blob, FilesGetError>(spec, filesGetEndpoint.decode, opts);
 }
 
 /** Every endpoint's descriptor, keyed by its name. */
