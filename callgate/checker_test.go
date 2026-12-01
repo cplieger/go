@@ -217,6 +217,17 @@ func TestReadSource(t *testing.T) {
 		}
 		refusal(t, err, "upstream_held")
 	})
+	inBubble(t, "no_deadline", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		called := false
+		_, answer, err := callgate.ReadSource(t.Context(), 0, b, func(context.Context) (row, bool, error) {
+			called = true
+			return row{}, true, nil
+		})
+		if called || answer != "" || err == nil {
+			t.Errorf("ReadSource with no deadline: read %v, %q, %v; want no read, no answer and an error", called, answer, err)
+		}
+	})
 	inBubble(t, "caller_left", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		ctx, cancel := context.WithCancel(t.Context())

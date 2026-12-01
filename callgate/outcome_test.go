@@ -31,6 +31,7 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"unsure_ok", sendErr, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_refused", sendErr, callgate.Answer{Kind: callgate.Refused, Attributed: true, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_dns", sendErr, callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS, Unsure: true}, callgate.OutcomeUnknown},
+		{"no_kind", sendErr, callgate.Answer{Status: http.StatusConflict}, callgate.OutcomeUnknown},
 	}
 	for _, k := range []callgate.Kind{callgate.OK, callgate.Refused, callgate.Limited, callgate.Deferred} {
 		for _, attributed := range []bool{false, true} {
