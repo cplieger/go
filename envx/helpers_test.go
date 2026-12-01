@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 )
@@ -111,16 +113,17 @@ func writeSecretFile(t *testing.T, dir, name, content string) string {
 }
 
 // fakeOpener is an injected Source.Open over in-memory files, keyed by the
-// KEY_FILE path without its leading "/". It records each name it is asked to
-// open and each Close, and can fail the open, the stat or the read with an
-// error built from the name, as the os package's are.
+// KEY_FILE path, which the tests keep to one component so the path rule
+// accepts it on every platform. It records each name it is asked to open and
+// each Close, and can fail the open, the stat, the read or the close.
 type fakeOpener struct {
-	files   fstest.MapFS
-	openErr func(name string) error
-	statErr func(name string) error
-	readErr func(name string) error
-	names   []string
-	closes  int
+	files    fstest.MapFS
+	openErr  func(name string) error
+	statErr  func(name string) error
+	read     func(name string, p []byte) (int, error) // replaces the file's Read
+	closeErr error
+	names    []string
+	closes   int
 }
 
 func (o *fakeOpener) Open(name string) (fs.File, error) {
@@ -128,14 +131,14 @@ func (o *fakeOpener) Open(name string) (fs.File, error) {
 	if o.openErr != nil {
 		return nil, o.openErr(name)
 	}
-	f, err := o.files.Open(strings.TrimPrefix(name, "/"))
+	f, err := o.files.Open(name)
 	if err != nil {
 		return nil, err
 	}
 	return &fakeFile{File: f, opener: o, name: name}, nil
 }
 
-// fakeFile is a fakeOpener file, failing its stat or read when told to.
+// fakeFile is a fakeOpener file, failing its stat, read or close when told to.
 type fakeFile struct {
 	fs.File
 	opener *fakeOpener
@@ -150,21 +153,48 @@ func (f *fakeFile) Stat() (fs.FileInfo, error) {
 }
 
 func (f *fakeFile) Read(p []byte) (int, error) {
-	if f.opener.readErr != nil {
-		return 0, f.opener.readErr(f.name)
+	if f.opener.read != nil {
+		return f.opener.read(f.name, p)
 	}
 	return f.File.Read(p)
 }
 
 func (f *fakeFile) Close() error {
 	f.opener.closes++
-	return f.File.Close()
+	if err := f.File.Close(); err != nil {
+		return err
+	}
+	return f.opener.closeErr
+}
+
+// permittedCauses are the errors a KEY_FILE failure may wrap besides a
+// syscall.Errno, as ErrSecretFileUnreadable documents: the classes and the
+// standard reasons, none of which carries a path or a file byte.
+var permittedCauses = append(slices.Clone(secretClasses),
+	fs.ErrNotExist, fs.ErrPermission, fs.ErrExist, fs.ErrInvalid, fs.ErrClosed, os.ErrDeadlineExceeded)
+
+// assertPermittedErrorTree fails when an error below err is neither a
+// permitted cause nor a syscall.Errno, since errors.As would hand any other
+// one, and the path or bytes in its fields, to the caller.
+func assertPermittedErrorTree(t *testing.T, err error) {
+	t.Helper()
+	walkErrorTree(err, 0, func(e error, depth int) {
+		if depth == 0 {
+			return
+		}
+		if _, ok := e.(syscall.Errno); ok {
+			return
+		}
+		if !slices.Contains(permittedCauses, e) {
+			t.Errorf("the error tree holds a %T, which errors.As would hand to the caller", e)
+		}
+	})
 }
 
 // assertErrorOmits fails when s appears in any rendering of err: its text, the
 // fmt verbs, a slog text or JSON record, or any error in the tree errors.Is
-// and errors.As search. A *fs.PathError in that tree fails too, because
-// errors.As would hand its Path to the caller.
+// and errors.As search. An error in that tree other than a class or a
+// standard reason fails too (assertPermittedErrorTree).
 func assertErrorOmits(t *testing.T, err error, s string) {
 	t.Helper()
 	if err == nil {
@@ -177,31 +207,30 @@ func assertErrorOmits(t *testing.T, err error, s string) {
 	for _, verb := range []string{"%v", "%+v", "%s", "%q", "%#v"} {
 		outputs = append(outputs, fmt.Sprintf(verb, err))
 	}
-	walkErrorTree(err, func(e error) {
+	walkErrorTree(err, 0, func(e error, _ int) {
 		outputs = append(outputs, e.Error(), fmt.Sprintf("%+v", e), fmt.Sprintf("%#v", e))
-		if pe, ok := e.(*fs.PathError); ok {
-			t.Errorf("the error tree holds a *fs.PathError (Op %q)", pe.Op)
-		}
 	})
 	for _, out := range outputs {
 		if strings.Contains(out, s) {
 			t.Errorf("rendered error %q carries %q", out, s)
 		}
 	}
+	assertPermittedErrorTree(t, err)
 }
 
-// walkErrorTree visits err and every error its Unwrap methods return.
-func walkErrorTree(err error, visit func(error)) {
+// walkErrorTree visits err at depth and every error its Unwrap methods return
+// one level deeper.
+func walkErrorTree(err error, depth int, visit func(e error, depth int)) {
 	if err == nil {
 		return
 	}
-	visit(err)
+	visit(err, depth)
 	switch u := err.(type) {
 	case interface{ Unwrap() error }:
-		walkErrorTree(u.Unwrap(), visit)
+		walkErrorTree(u.Unwrap(), depth+1, visit)
 	case interface{ Unwrap() []error }:
 		for _, e := range u.Unwrap() {
-			walkErrorTree(e, visit)
+			walkErrorTree(e, depth+1, visit)
 		}
 	}
 }

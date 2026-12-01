@@ -2,9 +2,7 @@ package envx
 
 import (
 	"errors"
-	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"regexp"
@@ -224,15 +222,16 @@ func FuzzDuration(f *testing.F) {
 // FuzzSecretPath drives KEY_FILE through an injected Source, so no fuzzed
 // path reaches the filesystem, and checks three invariants for any value: a
 // blank KEY_FILE refuses with ErrBlankSecretFilePath and opens nothing; a
-// rejected path is never opened; and no error carries KEY_FILE's value. The
-// last uses a marker no envx message contains, prefixed to the fuzzed value.
+// rejected path is never opened; and no error carries KEY_FILE's value or an
+// error of the opener's. The last prefixes the fuzzed value with a marker no
+// envx message contains, as a name the path rule accepts on every platform.
 func FuzzSecretPath(f *testing.F) {
-	for _, s := range []string{"", "/run/secrets/token", "/run/secrets/dir", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
+	for _, s := range []string{"", "token", "dir", "/run/secrets/token", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
 		f.Add(s)
 	}
 	files := fstest.MapFS{
-		"run/secrets/token": {Data: []byte("s3cret\n")},
-		"run/secrets/dir/x": {Data: []byte("x")},
+		"token": {Data: []byte("s3cret\n")},
+		"dir/x": {Data: []byte("x")},
 	}
 	resolve := func(path string) (SecretSource, []string, error) {
 		o := &fakeOpener{files: files}
@@ -254,15 +253,9 @@ func FuzzSecretPath(f *testing.F) {
 			t.Errorf("rejected KEY_FILE %q was opened as %q", p, opened)
 		}
 
-		const marker = "/qzxv-"
-		_, _, err = resolve(marker + p)
-		if err != nil {
-			if _, ok := errors.AsType[*fs.PathError](err); ok {
-				t.Errorf("KEY_FILE %q: a *fs.PathError is reachable from %v", marker+p, err)
-			}
-			if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), "qzxv") {
-				t.Errorf("KEY_FILE %q: the error carries the path: %v", marker+p, err)
-			}
+		const marker = "qzxv-"
+		if _, _, err = resolve(marker + p); err != nil {
+			assertErrorOmits(t, err, "qzxv")
 		}
 	})
 }

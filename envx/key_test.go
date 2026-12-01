@@ -21,7 +21,7 @@ func mustPanicWith(t *testing.T, want string, fn func()) {
 	defer func() {
 		r := recover()
 		if r == nil {
-			t.Error("no panic; a malformed key must panic on first use")
+			t.Errorf("no panic, want one with %q", want)
 			return
 		}
 		got, ok := r.(string)
@@ -113,7 +113,7 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 	}
 	for name, get := range getters {
 		for _, k := range []Key{"127.0.0.1:7681", ""} {
-			t.Run(name+"/"+strconv.Quote(string(k)), func(t *testing.T) {
+			t.Run(name+" "+strconv.Quote(string(k)), func(t *testing.T) {
 				rec := captureWarns(t)
 				mustPanicWith(t, wantKeyPanic(k), func() { get(k) })
 				if len(rec.msgs) != 0 {
@@ -130,25 +130,25 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 // String carries the sweep: it is the widest-used getter and the only one with
 // no parse and no Warn, so a non-panic outcome asserts exactly one thing.
 func TestKeyNameGrammar(t *testing.T) {
-	invalid := []Key{
-		" ",
-		"  APP_KEY", // padded: a name is never trimmed into validity
-		"APP_KEY ",
-		":8080",
-		"/run/secrets/token",
-		"6h",
-		"1PORT", // leading digit
-		"APP-KEY",
-		"APP KEY",
-		"APP.KEY",
-		"${APP_KEY}",
-		"APP=1",
-		"🚀",
-		"APP\nKEY",
-		"pas\x00nul",
+	invalid := map[string]Key{
+		"a space":          " ",
+		"leading padding":  "  APP_KEY", // a name is never trimmed into validity
+		"trailing padding": "APP_KEY ",
+		"an address":       ":8080",
+		"a secret path":    "/run/secrets/token",
+		"a duration":       "6h",
+		"a leading digit":  "1PORT",
+		"a hyphen":         "APP-KEY",
+		"an inner space":   "APP KEY",
+		"a dot":            "APP.KEY",
+		"an interpolation": "${APP_KEY}",
+		"an assignment":    "APP=1",
+		"an emoji":         "🚀",
+		"a line break":     "APP\nKEY",
+		"a NUL":            "pas\x00nul",
 	}
-	for _, k := range invalid {
-		t.Run("invalid/"+strconv.Quote(string(k)), func(t *testing.T) {
+	for name, k := range invalid {
+		t.Run("invalid: "+name, func(t *testing.T) {
 			mustPanicWith(t, wantKeyPanic(k), func() { String(k) })
 		})
 	}
@@ -158,7 +158,7 @@ func TestKeyNameGrammar(t *testing.T) {
 		"AZaz_09", // every endpoint of the three character ranges
 	}
 	for _, k := range valid {
-		t.Run("valid/"+strconv.Quote(string(k)), func(t *testing.T) {
+		t.Run("valid "+strconv.Quote(string(k)), func(t *testing.T) {
 			defer func() {
 				if r := recover(); r != nil {
 					t.Errorf("String(%q) panicked on a valid name: %v", k, r)

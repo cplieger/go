@@ -2,7 +2,6 @@ package envx
 
 import (
 	"errors"
-	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -407,33 +406,37 @@ func assertParseReason(t *testing.T, perr *ParseError, reason string) {
 // for a caller that applies its own cap.
 func TestParseError_caps_the_echoed_value(t *testing.T) {
 	long := strings.Repeat("s3cret-", 30)
+	intStrict := func(s Source, k Key) error { _, _, err := s.IntStrict(k); return err }
+	durationStrict := func(s Source, k Key) error { _, _, err := s.DurationStrict(k); return err }
 	for name, tc := range map[string]struct {
 		value string
-		parse func(Key) error
+		parse func(Source, Key) error
 	}{
-		"a long int":                  {value: long, parse: func(k Key) error { _, _, err := IntStrict(k); return err }},
-		"an int out of range":         {value: strings.Repeat("9", 100), parse: func(k Key) error { _, _, err := IntStrict(k); return err }},
-		"a long duration":             {value: "5" + long, parse: func(k Key) error { _, _, err := DurationStrict(k); return err }},
-		"a duration with a long unit": {value: "5" + strings.Repeat("x", 200), parse: func(k Key) error { _, _, err := DurationStrict(k); return err }},
-		"an int with a line break":    {value: "1\n2", parse: func(k Key) error { _, _, err := IntStrict(k); return err }},
-		"a duration of invalid UTF-8": {value: "5\xff", parse: func(k Key) error { _, _, err := DurationStrict(k); return err }},
+		"a long int":                       {value: long, parse: intStrict},
+		"an int out of range":              {value: strings.Repeat("9", 100), parse: intStrict},
+		"a long duration":                  {value: "5" + long, parse: durationStrict},
+		"a duration with a long unit":      {value: "5" + strings.Repeat("x", 200), parse: durationStrict},
+		"an int with a line break":         {value: "1\n2", parse: intStrict},
+		"a duration of invalid UTF-8":      {value: "5\xff", parse: durationStrict},
+		"a long int of invalid UTF-8":      {value: strings.Repeat("\xff", 20), parse: intStrict},
+		"a long duration of invalid UTF-8": {value: "5" + strings.Repeat("\xff", 20), parse: durationStrict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			const key = "ENVX_TEST_PARSE_ECHO"
-			t.Setenv(key, tc.value)
-			// Windows stores the environment as UTF-16, so read back what it kept (syscall/wtf8_windows.go).
-			stored := os.Getenv(key)
-			perr, ok := errors.AsType[*ParseError](tc.parse(key))
+			// An injected source keeps the bytes as written; Windows would store
+			// the process environment as UTF-16 (syscall/wtf8_windows.go).
+			src := Source{Lookup: mapLookup(map[string]string{key: tc.value})}
+			perr, ok := errors.AsType[*ParseError](tc.parse(src, key))
 			if !ok {
 				t.Fatalf("error is not a *ParseError")
 			}
-			if perr.Value != stored {
-				t.Errorf("Value = %q, want the whole value %q", perr.Value, stored)
+			if perr.Value != tc.value {
+				t.Errorf("Value = %q, want the whole value %q", perr.Value, tc.value)
 			}
 			echo, reason := splitParseErrorMessage(t, perr)
-			assertCappedEcho(t, echo, stored)
+			assertCappedEcho(t, echo, tc.value)
 			assertParseReason(t, perr, reason)
-			if len(stored) > 64 && strings.Contains(perr.Error(), stored[:65]) {
+			if len(tc.value) > 64 && strings.Contains(perr.Error(), tc.value[:65]) {
 				t.Errorf("Error() = %q, want at most 64 bytes of the value", perr.Error())
 			}
 		})

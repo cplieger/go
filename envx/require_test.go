@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/masked"
 )
 
 func TestRequire(t *testing.T) {
@@ -41,14 +43,19 @@ func TestRequire(t *testing.T) {
 }
 
 func TestSecret(t *testing.T) {
+	// Each subtest sets or removes the companion variable too, so an inherited
+	// one cannot select a real file whose content a failure would print.
 	t.Run("plain env value", func(t *testing.T) {
 		t.Setenv("ENVX_TEST_SEC", "s3cret")
+		unsetEnv(t, "ENVX_TEST_SEC_FILE")
 		got, err := Secret("ENVX_TEST_SEC")
-		if err != nil || got.Reveal() != "s3cret" {
-			t.Errorf("Secret() = (%q, %v), want (s3cret, nil)", got.Reveal(), err)
+		if err != nil || !got.Equal(masked.NewSecret("s3cret")) {
+			t.Errorf("Secret() = (%d bytes, %v), want (s3cret, nil)", len(got.Reveal()), err)
 		}
 	})
 	t.Run("unset returns MissingError", func(t *testing.T) {
+		unsetEnv(t, "ENVX_TEST_SEC_UNSET")
+		unsetEnv(t, "ENVX_TEST_SEC_UNSET_FILE")
 		_, err := Secret("ENVX_TEST_SEC_UNSET")
 		if _, ok := errors.AsType[*MissingError](err); !ok {
 			t.Fatalf("Secret() error = %v, want *MissingError", err)
@@ -403,7 +410,7 @@ func TestSecret_follows_a_Kubernetes_secret_volume(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	for _, p := range []string{filepath.Join(dir, "token"), filepath.Join(dir, "..data", "token")} {
-		t.Run(filepath.Base(filepath.Dir(p))+"/token", func(t *testing.T) {
+		t.Run("through "+filepath.Base(filepath.Dir(p)), func(t *testing.T) {
 			t.Setenv("ENVX_TEST_SEC", "from-env")
 			t.Setenv("ENVX_TEST_SEC_FILE", p)
 			if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != "first" {
@@ -431,8 +438,12 @@ func TestSecret_relative_KEY_FILE_is_read_from_the_working_directory(t *testing.
 	writeSecretFile(t, dir, "token", "top\n")
 	writeSecretFile(t, filepath.Join(dir, "secrets"), "token", "nested\n")
 	t.Chdir(dir)
-	for path, want := range map[string]string{"token": "top", filepath.Join("secrets", "token"): "nested"} {
-		t.Run(path, func(t *testing.T) {
+	for name, tc := range map[string]struct{ path, want string }{
+		"a name":                   {path: "token", want: "top"},
+		"a name in a subdirectory": {path: filepath.Join("secrets", "token"), want: "nested"},
+	} {
+		path, want := tc.path, tc.want
+		t.Run(name, func(t *testing.T) {
 			t.Setenv("ENVX_TEST_SEC_FILE", path)
 			if v, err := Secret("ENVX_TEST_SEC"); err != nil || v.Reveal() != want {
 				t.Errorf("Secret() = (%q, %v), want (%q, nil)", v.Reveal(), err, want)

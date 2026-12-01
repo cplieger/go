@@ -97,8 +97,8 @@ func resolveIn(t *testing.T, mode string, key Key, c secretCase) resolved {
 	case "injected":
 		o := &fakeOpener{files: fstest.MapFS{}}
 		if c.file != nil {
-			keyFile = present("/run/secrets/token")
-			o.files["run/secrets/token"] = &fstest.MapFile{Data: []byte(*c.file)}
+			keyFile = present("token")
+			o.files["token"] = &fstest.MapFile{Data: []byte(*c.file)}
 		}
 		env := map[string]string{}
 		c.key.addTo(env, key)
@@ -159,7 +159,7 @@ func TestSecretWithSource_resolves_every_KEY_FILE_state(t *testing.T) {
 	}
 	for _, mode := range secretModes {
 		for _, tc := range absentFile {
-			t.Run(mode+"/KEY_FILE absent, "+tc.name, func(t *testing.T) {
+			t.Run(mode+": KEY_FILE absent, "+tc.name, func(t *testing.T) {
 				got := resolveIn(t, mode, key, secretCase{key: tc.key})
 				check(t, got, tc.want, tc.key.ok)
 				if len(got.opened) != 0 {
@@ -169,7 +169,7 @@ func TestSecretWithSource_resolves_every_KEY_FILE_state(t *testing.T) {
 		}
 		for _, tc := range presentFile {
 			for _, k := range absentFile {
-				t.Run(mode+"/"+tc.name+", "+k.name, func(t *testing.T) {
+				t.Run(mode+": "+tc.name+", "+k.name, func(t *testing.T) {
 					c := tc.c
 					c.key = k.key
 					got := resolveIn(t, mode, key, c)
@@ -261,18 +261,18 @@ func TestSecretWithSource_file_channel_returns_the_value_as_written(t *testing.T
 // terminating newline (https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap03.html#tag_03_206),
 // resolves to what KEY holds, a secret that itself ends in a newline included.
 func TestSecretWithSource_channels_agree_on_the_value(t *testing.T) {
-	for _, secret := range []string{
-		"s3cret",
-		" leading",
-		"trailing ",
-		"\ttab-edged\t",
-		"two words",
-		"with\u00a0nbsp",
-		"https://discord.com/api/webhooks/1/tok en",
-		"ends in a newline\n",
-		"ends in a CRLF\r\n",
+	for name, secret := range map[string]string{
+		"plain":            "s3cret",
+		"a leading space":  " leading",
+		"a trailing space": "trailing ",
+		"edge tabs":        "\ttab-edged\t",
+		"an inner space":   "two words",
+		"a no-break space": "with\u00a0nbsp",
+		"a webhook URL":    "https://discord.com/api/webhooks/1/tok en",
+		"a trailing LF":    "ends in a newline\n",
+		"a trailing CRLF":  "ends in a CRLF\r\n",
 	} {
-		t.Run(secret, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			p := writeSecretFile(t, t.TempDir(), "secret", secret+"\n")
 			t.Setenv("ENVX_SWS", secret)
 			t.Setenv("ENVX_SWS_FILE", p)
@@ -388,7 +388,7 @@ func TestSecret_calls_never_log(t *testing.T) {
 	}
 	for state, apply := range secretStates(t) {
 		for name, call := range calls {
-			t.Run(state+"/"+name, func(t *testing.T) {
+			t.Run(state+": "+name, func(t *testing.T) {
 				apply(t, key)
 				rec := captureWarns(t)
 				call(key)
@@ -408,7 +408,7 @@ func TestSecret_missing_names_KEY(t *testing.T) {
 	const key Key = "ENVX_ABSENT"
 	for name, k := range map[string]envVar{"KEY absent": {}, "KEY empty": present("")} {
 		for _, mode := range secretModes {
-			t.Run(mode+"/"+name, func(t *testing.T) {
+			t.Run(mode+": "+name, func(t *testing.T) {
 				got := resolveIn(t, mode, key, secretCase{key: k})
 				miss, ok := errors.AsType[*MissingError](got.err)
 				if !ok {
@@ -432,7 +432,7 @@ func TestSecret_KEY_channel_keeps_every_byte(t *testing.T) {
 	const key Key = "ENVX_RAW"
 	for _, value := range []string{"   ", "\t", " tok ", "tok\n", "\ntok", "tok\r\n"} {
 		for _, mode := range secretModes {
-			t.Run(mode+"/"+strconv.Quote(value), func(t *testing.T) {
+			t.Run(mode+": "+strconv.Quote(value), func(t *testing.T) {
 				got := resolveIn(t, mode, key, secretCase{key: present(value)})
 				if got.err != nil || got.value != value || got.source != SecretSourceEnv {
 					t.Errorf("SecretWithSource = (%q, %q, %v), want (%q, %q, nil)", got.value, got.source, got.err, value, SecretSourceEnv)
@@ -447,6 +447,8 @@ func TestSecret_KEY_channel_keeps_every_byte(t *testing.T) {
 // fails as Secret does, naming KEY_FILE but never its value.
 func TestSecretFilePath(t *testing.T) {
 	const key Key = "ENVX_SFP"
+	abs := filepath.Join(t.TempDir(), "token")
+	native := filepath.FromSlash
 	for name, tc := range map[string]struct {
 		keyFile envVar
 		want    string
@@ -456,15 +458,15 @@ func TestSecretFilePath(t *testing.T) {
 		"unset":                       {},
 		"empty":                       {keyFile: present(""), wantErr: ErrBlankSecretFilePath},
 		"whitespace only":             {keyFile: present(" \t"), wantErr: ErrBlankSecretFilePath},
-		"an absolute path":            {keyFile: present("/run/secrets/token"), want: "/run/secrets/token", wantOK: true},
-		"a relative path":             {keyFile: present("secrets/token"), want: "secrets/token", wantOK: true},
-		"a dotted name is not a ..":   {keyFile: present("/run/secrets/key..v2"), want: "/run/secrets/key..v2", wantOK: true},
-		"a traversal":                 {keyFile: present("/run/secrets/../canary-traversal"), wantErr: ErrSecretFilePathRejected},
-		"an unclean spelling":         {keyFile: present("/run//secrets/canary-unclean"), wantErr: ErrSecretFilePathRejected},
+		"an absolute path":            {keyFile: present(abs), want: abs, wantOK: true},
+		"a relative path":             {keyFile: present(native("secrets/token")), want: native("secrets/token"), wantOK: true},
+		"a dotted name is not a ..":   {keyFile: present(native("secrets/key..v2")), want: native("secrets/key..v2"), wantOK: true},
+		"a traversal":                 {keyFile: present(native("/run/secrets/../canary-traversal")), wantErr: ErrSecretFilePathRejected},
+		"an unclean spelling":         {keyFile: present(native("/run//secrets/canary-unclean")), wantErr: ErrSecretFilePathRejected},
 		"a secret pasted as the path": {keyFile: present("https://discord.com/api/webhooks/1/canary-pasted"), wantErr: ErrSecretFilePathRejected},
 	} {
 		for _, mode := range secretModes {
-			t.Run(mode+"/"+name, func(t *testing.T) {
+			t.Run(mode+": "+name, func(t *testing.T) {
 				t.Setenv(string(key), "from-env")
 				var got string
 				var ok bool

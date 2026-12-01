@@ -5,7 +5,6 @@ import (
 	"context"
 	"log"
 	"log/slog"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -250,10 +249,12 @@ func TestWarnCarriesKey(t *testing.T) {
 }
 
 // assertCappedEcho checks one echo of a rejected value against the 64-byte cap
-// every echo shares: a Go string literal of at most 64 bytes that is the whole
-// value when its quoted form fits, else a prefix of the value with "..." added.
-// The quoting escapes CR and LF, which OWASP's Logging Cheat Sheet asks a log
-// writer to neutralise ("Event collection").
+// every echo shares: a Go string literal of at most 64 bytes, valid UTF-8 as
+// rendered, that is the whole value when its quoted form fits, else a prefix
+// of the value, byte for byte, with "..." added. The quoting escapes CR and LF,
+// which OWASP's Logging Cheat Sheet asks a log writer to neutralise ("Event
+// collection"), and every invalid byte, so the echo is valid UTF-8 whatever
+// the value holds.
 func assertCappedEcho(t *testing.T, echo, value string) {
 	t.Helper()
 	if len(echo) > 64 {
@@ -261,6 +262,9 @@ func assertCappedEcho(t *testing.T, echo, value string) {
 	}
 	if strings.ContainsAny(echo, "\r\n") {
 		t.Errorf("echo %q holds a raw CR or LF", echo)
+	}
+	if !utf8.ValidString(echo) {
+		t.Errorf("echo %q is not valid UTF-8", echo)
 	}
 	unquoted, err := strconv.Unquote(echo)
 	if err != nil {
@@ -273,8 +277,8 @@ func assertCappedEcho(t *testing.T, echo, value string) {
 		return
 	}
 	prefix, cut := strings.CutSuffix(unquoted, "...")
-	if !cut || !strings.HasPrefix(value, prefix) || !utf8.ValidString(prefix) {
-		t.Errorf("echo = %s, want a valid UTF-8 prefix of %q followed by ...", echo, value)
+	if !cut || !strings.HasPrefix(value, prefix) {
+		t.Errorf("echo = %s, want a prefix of %q followed by ...", echo, value)
 	}
 }
 
@@ -285,25 +289,27 @@ func TestWarn_caps_the_echoed_value(t *testing.T) {
 	long := strings.Repeat("s3cret-", 30)
 	for name, tc := range map[string]struct {
 		value string
-		read  func(Key)
+		read  func(Source, Key)
 	}{
-		"a short bool":             {value: "ture", read: func(k Key) { Bool(k, false) }},
-		"a long int":               {value: long, read: func(k Key) { Int(k, 0) }},
-		"a long duration":          {value: "5" + long, read: func(k Key) { Duration(k, 0) }},
-		"padding is trimmed":       {value: "  ture\t", read: func(k Key) { Bool(k, false) }},
-		"an interior line break":   {value: "1\n2", read: func(k Key) { Int(k, 0) }},
-		"a multibyte value":        {value: strings.Repeat("é", 40), read: func(k Key) { Int(k, 0) }},
-		"a value of invalid UTF-8": {value: "\xff\xfe", read: func(k Key) { Int(k, 0) }},
+		"a short bool":                  {value: "ture", read: func(s Source, k Key) { s.Bool(k, false) }},
+		"a long int":                    {value: long, read: func(s Source, k Key) { s.Int(k, 0) }},
+		"a long duration":               {value: "5" + long, read: func(s Source, k Key) { s.Duration(k, 0) }},
+		"padding is trimmed":            {value: "  ture\t", read: func(s Source, k Key) { s.Bool(k, false) }},
+		"an interior line break":        {value: "1\n2", read: func(s Source, k Key) { s.Int(k, 0) }},
+		"a multibyte value":             {value: strings.Repeat("é", 40), read: func(s Source, k Key) { s.Int(k, 0) }},
+		"a value of invalid UTF-8":      {value: "\xff\xfe", read: func(s Source, k Key) { s.Int(k, 0) }},
+		"a long value of invalid UTF-8": {value: strings.Repeat("\xff", 20), read: func(s Source, k Key) { s.Int(k, 0) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := captureWarns(t)
-			t.Setenv("ENVX_TEST_ECHO", tc.value)
-			tc.read("ENVX_TEST_ECHO")
+			// An injected source keeps the bytes as written; Windows would store
+			// the process environment as UTF-16 (syscall/wtf8_windows.go).
+			src := Source{Lookup: mapLookup(map[string]string{"ENVX_TEST_ECHO": tc.value})}
+			tc.read(src, "ENVX_TEST_ECHO")
 			if len(rec.values) != 1 {
 				t.Fatalf("value attrs = %q, want one", rec.values)
 			}
-			// Windows stores the environment as UTF-16, so read back what it kept (syscall/wtf8_windows.go).
-			assertCappedEcho(t, rec.values[0], strings.TrimSpace(os.Getenv("ENVX_TEST_ECHO")))
+			assertCappedEcho(t, rec.values[0], strings.TrimSpace(tc.value))
 		})
 	}
 }

@@ -33,13 +33,13 @@ const (
 )
 
 // SecretWithSource is Secret, also reporting the channel that answered and
-// whether KEY is set, on an error too, so a caller can warn that a KEY it also
-// set was ignored for KEY_FILE:
+// whether KEY is present, empty included, on an error too, so a caller can
+// warn that a KEY it also set was ignored for KEY_FILE:
 //
 //	v, src, keySet, err := envx.SecretWithSource("PFX_PASSWORD")
 //	if src == envx.SecretSourceFile && keySet { /* warn */ }
 //
-// keySet is KEY's presence as os.LookupEnv reports it, an empty value included.
+// Absence is SecretSourceNone with a *MissingError, never a zero value alone.
 func SecretWithSource(key Key) (value masked.Secret, source SecretSource, keySet bool, err error) {
 	return Source{}.SecretWithSource(key)
 }
@@ -49,7 +49,7 @@ func SecretWithSource(key Key) (value masked.Secret, source SecretSource, keySet
 // ("", false, nil). A present KEY_FILE passes the checks Secret applies before
 // it opens a file, or fails with ErrBlankSecretFilePath or
 // ErrSecretFilePathRejected; the error names KEY_FILE, never the path. The
-// file itself is not opened.
+// file itself is not opened, and KEY_FILE is read once.
 func SecretFilePath(key Key) (path string, ok bool, err error) {
 	return Source{}.SecretFilePath(key)
 }
@@ -81,7 +81,7 @@ func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSou
 	// Blankness is judged on the trimmed content; the value keeps every byte
 	// but one trailing line ending.
 	if strings.TrimSpace(content) == "" {
-		return masked.Secret{}, SecretSourceFile, keySet, secretFileError(key, ErrBlankSecretFile, nil, "secret file is blank")
+		return masked.Secret{}, SecretSourceFile, keySet, secretFileError(key, ErrBlankSecretFile, "secret file is blank")
 	}
 	return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, keySet, nil
 }
@@ -97,9 +97,9 @@ func (s Source) SecretFilePath(key Key) (path string, ok bool, err error) {
 	case !ok:
 		return "", false, nil
 	case strings.TrimSpace(path) == "":
-		return "", false, secretFileError(key, ErrBlankSecretFilePath, nil, "secret file path is blank")
+		return "", false, secretFileError(key, ErrBlankSecretFilePath, "secret file path is blank")
 	case !pathinside.IsCanonical(path) || pathinside.HasDotDot(path):
-		return "", false, secretFileError(key, ErrSecretFilePathRejected, nil,
+		return "", false, secretFileError(key, ErrSecretFilePathRejected,
 			`secret file path rejected (must be clean and contain no ".." path component)`)
 	}
 	return path, true, nil

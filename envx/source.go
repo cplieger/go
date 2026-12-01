@@ -11,29 +11,40 @@ import (
 // Source reads environment variables and secret files through an injected
 // environment, so a run(os.Args, os.LookupEnv) test seam keeps every getter
 // and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
-// reads the process environment and opens files through the operating
-// system, and every package-level function is its method, so both forms share
-// every rule.
+// reads the process environment and the operating system's files, and every
+// package-level function is its method. A panic in Lookup, Open or the file
+// Open returns propagates. Their errors are walked as errors.Is walks them, so
+// a typed-nil error panics and a cyclic one never returns, as with errors.Is.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
-	// os.LookupEnv does. nil means os.LookupEnv. A map fits as
+	// os.LookupEnv does; a value with ok false panics. nil means os.LookupEnv.
+	// A secret call reads KEY and KEY_FILE once each before it decides, so
+	// Lookup answers from one stable environment for the call, as the process
+	// does unless the app calls os.Setenv meanwhile. A map fits as
 	// func(k string) (string, bool) { v, ok := m[k]; return v, ok }.
 	Lookup func(string) (string, bool)
 	// Open opens the file KEY_FILE names, once the path has passed
-	// SecretFilePath's checks. nil opens it read-only without blocking on a
-	// FIFO. A failure should hold an *fs.PathError, as os.Open's is: envx
-	// keeps the innermost one's Err and drops the rest. An error with none is
-	// kept whole, so it must not hold the path.
+	// SecretFilePath's checks, and returns a file or an error, as fs.FS.Open
+	// does. nil opens it read-only without blocking on a FIFO. Of an error
+	// from Open or the file, envx keeps only what ErrSecretFileUnreadable
+	// lists, so a path or file bytes in it never reach the caller.
 	Open func(string) (fs.File, error)
 }
 
-// lookup is every Source method's one read path, so none skips key validation.
+// lookup is every Source method's one read path, so none skips key validation
+// or the os.LookupEnv contract, whose ok false comes with an empty value
+// (https://pkg.go.dev/os#LookupEnv): a secret call would otherwise read a
+// KEY_FILE so reported as absent and fall through to KEY.
 func (s Source) lookup(key Key) (string, bool) {
 	key.validate()
 	if s.Lookup == nil {
 		return os.LookupEnv(string(key))
 	}
-	return s.Lookup(string(key))
+	v, ok := s.Lookup(string(key))
+	if !ok && v != "" {
+		panic("envx: Source.Lookup answered " + string(key) + " with a value and ok false; answer ok true for a present variable, as os.LookupEnv does")
+	}
+	return v, ok
 }
 
 // getenv is lookup without presence, for the getters where empty is unset.

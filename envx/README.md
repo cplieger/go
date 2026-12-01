@@ -105,7 +105,7 @@ These are deliberate non-goals:
 ## Moving from v1
 
 - Change every import of `github.com/cplieger/go/envx` to `github.com/cplieger/go/envx/v2`.
-- `Secret` and `SecretWithSource` return a `masked.Secret` from [masked](https://github.com/cplieger/go/tree/main/masked) where they returned a `string`. Hold the `masked.Secret` in your config and call `Reveal()` where the value is sent, such as in a header or a hash. Test for an absent secret with `IsZero()`, and compare two with `Equal`, since `==` on a `masked.Secret` does not compile.
+- `Secret` and `SecretWithSource` return a `masked.Secret` from [masked](https://github.com/cplieger/go/tree/main/masked) where they returned a `string`. Hold the `masked.Secret` in your config and call `Reveal()` where the value is sent, such as in a header or a hash. Handle the error before the value: every error returns the zero `masked.Secret`, a blank `KEY_FILE` included, so an absent secret is a `*MissingError` (with `SecretSourceNone` from `SecretWithSource`), never `IsZero()` alone. Compare two with `Equal`, since `==` on a `masked.Secret` does not compile.
 - `SecretWithSource` returns a fourth value, `keySet`, between the channel and the error. Use it in place of your own check that `KEY` was also set.
 - Replace `envx.Source{Get: f}` with `envx.Source{Lookup: g}`, where `g` is `os.LookupEnv` or a map lookup such as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`.
 - A `KEY_FILE` that is present but empty or only whitespace now fails with `ErrBlankSecretFilePath`, whatever `KEY` holds. Remove every `KEY_FILE` entry your deployment does not use, such as `AUTH_TOKEN_FILE: ${TOKEN_PATH}` with `TOKEN_PATH` unset, which reaches the app as an empty value.

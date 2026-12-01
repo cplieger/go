@@ -1,14 +1,19 @@
 package envx
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
+
+	"github.com/cplieger/go/masked"
 )
 
 // TestSecret_errors_never_carry_the_KEY_FILE_path pins that KEY_FILE's value
@@ -96,75 +101,255 @@ func TestSecret_grown_file_error_carries_no_path(t *testing.T) {
 	assertErrorOmits(t, err, "canary-")
 }
 
-// errFakeIO and errFakeQuota are reasons an injected opener reports.
-var (
-	errFakeIO    = errors.New("fake input/output fault")
-	errFakeQuota = errors.New("fake quota exceeded")
-)
+// errFakeIO is a reason envx does not recognize, so it must not be kept.
+var errFakeIO = errors.New("fake input/output fault")
+
+// canaryFile is the one-component KEY_FILE the injected tests open, which the
+// path rule accepts on every platform.
+const canaryFile = "canary-token"
+
+// injectedSecret resolves ENVX_OS through o, with KEY set so a fall-through
+// to KEY would show, and KEY_FILE naming canaryFile.
+func injectedSecret(o *fakeOpener) (masked.Secret, SecretSource, error) {
+	if o.files == nil {
+		o.files = fstest.MapFS{canaryFile: {Data: []byte("s3cret\n")}}
+	}
+	env := map[string]string{"ENVX_OS": "canary-env-value", "ENVX_OS_FILE": canaryFile}
+	v, src, _, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_OS")
+	return v, src, err
+}
 
 // TestSecret_OS_refusal_names_the_step_and_the_bare_reason pins an OS refusal's
-// error: the step envx ran and the reason, as "open: permission denied", with
-// the reason still matched by errors.Is and the path gone. io/fs asks a failed
-// Open for a *fs.PathError (https://pkg.go.dev/io/fs#FS), so envx keeps that
-// error's Err wherever it sits in the chain; an error with no PathError is
-// kept whole.
+// error: the step envx ran and the reason, as "open: permission denied",
+// matched by errors.Is, with nothing else of the opener's error kept. A
+// *fs.PathError (https://pkg.go.dev/io/fs#PathError) names the path, and any
+// other error can name it in its text or its fields, so envx keeps only the
+// standard reasons and a syscall.Errno, which carry neither.
 func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
-	const name = "/run/secrets/canary-token"
 	pathErr := func(op string, reason error) func(string) error {
 		return func(n string) error { return &fs.PathError{Op: op, Path: n, Err: reason} }
+	}
+	failRead := func(reason error) func(string, []byte) (int, error) {
+		return func(n string, _ []byte) (int, error) { return 0, &fs.PathError{Op: "read", Path: n, Err: reason} }
 	}
 	for caseName, tc := range map[string]struct {
 		opener     fakeOpener
 		step       string
-		reason     error
+		reasons    []error // what errors.Is must match, named in this order
+		alsoIs     []error // what errors.Is must match through a reason, unnamed
+		text       string  // the reason text, when it is not the reasons' own
 		wantCloses int
 	}{
 		"the open is refused": {
 			opener: fakeOpener{openErr: pathErr("open", fs.ErrPermission)},
-			step:   "open", reason: fs.ErrPermission,
+			step:   "open", reasons: []error{fs.ErrPermission},
 		},
-		"the stat fails": {
-			opener: fakeOpener{statErr: pathErr("stat", errFakeIO)},
-			step:   "stat", reason: errFakeIO, wantCloses: 1,
+		"the stat fails with an errno": {
+			opener: fakeOpener{statErr: pathErr("stat", syscall.EIO)},
+			step:   "stat", reasons: []error{syscall.EIO}, wantCloses: 1,
 		},
-		"the read fails": {
-			opener: fakeOpener{readErr: pathErr("read", errFakeIO)},
-			step:   "read", reason: errFakeIO, wantCloses: 1,
+		"the read fails with an errno": {
+			opener: fakeOpener{read: failRead(syscall.EIO)},
+			step:   "read", reasons: []error{syscall.EIO}, wantCloses: 1,
+		},
+		"the close fails": {
+			opener: fakeOpener{closeErr: &fs.PathError{Op: "close", Path: canaryFile, Err: fs.ErrClosed}},
+			step:   "close", reasons: []error{fs.ErrClosed}, wantCloses: 1,
+		},
+		"an errno that matches a standard reason is named once": {
+			opener: fakeOpener{openErr: pathErr("open", syscall.ENOENT)},
+			step:   "open", reasons: []error{syscall.ENOENT}, alsoIs: []error{fs.ErrNotExist},
 		},
 		"a PathError wrapped in an error that names the path": {
 			opener: fakeOpener{openErr: func(n string) error {
 				return fmt.Errorf("vault mount %s: %w", n, &fs.PathError{Op: "open", Path: n, Err: fs.ErrNotExist})
 			}},
-			step: "open", reason: fs.ErrNotExist,
+			step: "open", reasons: []error{fs.ErrNotExist},
 		},
-		"an error with no path": {
-			opener: fakeOpener{openErr: func(string) error { return errFakeQuota }},
-			step:   "open", reason: errFakeQuota,
+		"an error that names the path around a standard reason": {
+			opener: fakeOpener{openErr: func(n string) error { return fmt.Errorf("mount %s: %w", n, fs.ErrPermission) }},
+			step:   "open", reasons: []error{fs.ErrPermission},
+		},
+		"a SyscallError naming the path": {
+			opener: fakeOpener{statErr: func(n string) error {
+				return &fs.PathError{Op: "stat", Path: n, Err: &os.SyscallError{Syscall: n, Err: fs.ErrPermission}}
+			}},
+			step: "stat", reasons: []error{fs.ErrPermission}, wantCloses: 1,
+		},
+		"a LinkError naming the path": {
+			opener: fakeOpener{statErr: func(n string) error {
+				return &os.LinkError{Op: "rename", Old: n, New: n + ".new", Err: fs.ErrPermission}
+			}},
+			step: "stat", reasons: []error{fs.ErrPermission}, wantCloses: 1,
+		},
+		"a joined error keeps the reason of every branch": {
+			opener: fakeOpener{openErr: func(n string) error {
+				return errors.Join(&fs.PathError{Op: "open", Path: n, Err: fs.ErrNotExist}, fs.ErrPermission)
+			}},
+			step: "open", reasons: []error{fs.ErrNotExist, fs.ErrPermission},
+		},
+		"an unrecognized reason is not kept": {
+			opener: fakeOpener{statErr: pathErr("stat", errFakeIO)},
+			step:   "stat", text: "unrecognized reason", wantCloses: 1,
 		},
 		"a PathError with no reason": {
 			opener: fakeOpener{openErr: func(n string) error { return &fs.PathError{Op: "open", Path: n} }},
-			step:   "open", reason: errNoReason,
+			step:   "open", text: "unrecognized reason",
 		},
 	} {
 		t.Run(caseName, func(t *testing.T) {
 			o := tc.opener
-			o.files = fstest.MapFS{"run/secrets/canary-token": {Data: []byte("s3cret\n")}}
-			env := map[string]string{"ENVX_OS": "canary-env-value", "ENVX_OS_FILE": name}
-
-			_, err := Source{Lookup: mapLookup(env), Open: o.Open}.Secret("ENVX_OS")
+			v, src, err := injectedSecret(&o)
 			assertSecretErr(t, err, ErrSecretFileUnreadable)
-			if !errors.Is(err, tc.reason) {
-				t.Errorf("err = %v, want errors.Is %v", err, tc.reason)
+			if src != SecretSourceFile || !v.IsZero() {
+				t.Errorf("(value zero, source) = (%v, %q), want (true, %q)", v.IsZero(), src, SecretSourceFile)
 			}
-			if want := tc.step + ": " + tc.reason.Error(); err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("err = %v, want it to contain %q", err, want)
+			texts := []string{}
+			for _, r := range tc.reasons {
+				if !errors.Is(err, r) {
+					t.Errorf("err = %v, want errors.Is %v", err, r)
+				}
+				texts = append(texts, r.Error())
 			}
-			if err != nil && !strings.Contains(err.Error(), "ENVX_OS_FILE") {
-				t.Errorf("err = %q, want it to name ENVX_OS_FILE", err)
+			for _, r := range tc.alsoIs {
+				if !errors.Is(err, r) {
+					t.Errorf("err = %v, want errors.Is %v", err, r)
+				}
+			}
+			if tc.text != "" {
+				texts = append(texts, tc.text)
+			}
+			want := "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: " + tc.step + ": " + strings.Join(texts, ", ")
+			if err == nil || err.Error() != want {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+			if errors.Is(err, errFakeIO) {
+				t.Errorf("err = %v keeps an unrecognized reason", err)
 			}
 			assertErrorOmits(t, err, "canary-")
 			if o.closes != tc.wantCloses {
 				t.Errorf("closes = %d, want %d: every file opened is closed", o.closes, tc.wantCloses)
+			}
+		})
+	}
+}
+
+// partialReadError is an opener's read error holding the bytes it read in a
+// field and printing them under %+v, as a custom error may.
+type partialReadError struct{ Partial []byte }
+
+func (e *partialReadError) Error() string { return "read failed" }
+
+func (e *partialReadError) Format(f fmt.State, verb rune) {
+	if verb == 'v' && f.Flag('+') {
+		fmt.Fprintf(f, "read failed after %q", e.Partial)
+		return
+	}
+	fmt.Fprint(f, e.Error())
+}
+
+// TestSecret_injected_failure_keeps_no_upstream_error pins that no error an
+// opener or its file returns survives into envx's: not its text, its fields,
+// its Format method, nor its type for errors.As (OWASP Logging Cheat Sheet,
+// "Data to exclude"; CWE-209). A *MissingError under a present KEY_FILE would
+// read as an absent secret, the fall-through a configured KEY_FILE must never
+// take. The file bytes are a canary a message cannot otherwise contain.
+func TestSecret_injected_failure_keeps_no_upstream_error(t *testing.T) {
+	for name, tc := range map[string]struct {
+		opener fakeOpener
+		canary string
+		never  func(error) bool // reports that the upstream error is reachable
+	}{
+		"a MissingError under the PathError": {
+			opener: fakeOpener{openErr: func(n string) error {
+				return &fs.PathError{Op: "open", Path: n, Err: &MissingError{Key: "ENVX_OS"}}
+			}},
+			canary: "canary-",
+			never:  func(err error) bool { _, ok := errors.AsType[*MissingError](err); return ok },
+		},
+		"a hex decoder's error naming a file byte": {
+			opener: fakeOpener{read: func(string, []byte) (int, error) {
+				_, err := hex.DecodeString("#0")
+				return 0, err
+			}},
+			canary: "#",
+			never:  func(err error) bool { _, ok := errors.AsType[hex.InvalidByteError](err); return ok },
+		},
+		"a typed field and a Format method holding the bytes read": {
+			opener: fakeOpener{read: func(string, []byte) (int, error) {
+				return 0, &partialReadError{Partial: []byte("canary-partial")}
+			}},
+			canary: "canary-",
+			never:  func(err error) bool { _, ok := errors.AsType[*partialReadError](err); return ok },
+		},
+		"a partial read then a failure": {
+			opener: fakeOpener{read: func(n string, p []byte) (int, error) {
+				return copy(p, "canary-partial"), &fs.PathError{Op: "read", Path: n, Err: syscall.EIO}
+			}},
+			canary: "canary-",
+			never:  func(err error) bool { _, ok := errors.AsType[*fs.PathError](err); return ok },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := tc.opener
+			v, src, err := injectedSecret(&o)
+			assertSecretErr(t, err, ErrSecretFileUnreadable)
+			if src != SecretSourceFile || !v.IsZero() {
+				t.Errorf("(value zero, source) = (%v, %q), want (true, %q)", v.IsZero(), src, SecretSourceFile)
+			}
+			if tc.never(err) {
+				t.Errorf("err = %v: errors.As reaches the opener's error", err)
+			}
+			assertErrorOmits(t, err, tc.canary)
+		})
+	}
+}
+
+// TestSecret_close_failure_discards_the_content pins the close as part of the
+// read: an opener may only verify the content when the file closes, so a
+// failed close returns no secret, and an earlier failure is the one reported.
+func TestSecret_close_failure_discards_the_content(t *testing.T) {
+	closeErr := &fs.PathError{Op: "close", Path: canaryFile, Err: fs.ErrClosed}
+	for name, tc := range map[string]struct {
+		opener fakeOpener
+		want   string
+	}{
+		"a close failure after a good read": {
+			opener: fakeOpener{closeErr: io.ErrUnexpectedEOF},
+			want:   "close: unrecognized reason",
+		},
+		"a read failure wins over the close failure": {
+			opener: fakeOpener{
+				read: func(n string, _ []byte) (int, error) {
+					return 0, &fs.PathError{Op: "read", Path: n, Err: fs.ErrPermission}
+				},
+				closeErr: closeErr,
+			},
+			want: "read: permission denied",
+		},
+		"a stat failure wins over the close failure": {
+			opener: fakeOpener{
+				statErr:  func(n string) error { return &fs.PathError{Op: "stat", Path: n, Err: fs.ErrPermission} },
+				closeErr: closeErr,
+			},
+			want: "stat: permission denied",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := tc.opener
+			v, src, err := injectedSecret(&o)
+			assertSecretErr(t, err, ErrSecretFileUnreadable)
+			if !v.IsZero() || src != SecretSourceFile {
+				t.Errorf("(value zero, source) = (%v, %q), want (true, %q)", v.IsZero(), src, SecretSourceFile)
+			}
+			if err == nil || !strings.HasSuffix(err.Error(), "secret file could not be read: "+tc.want) {
+				t.Errorf("err = %v, want it to end %q", err, tc.want)
+			}
+			if tc.want != "close: unrecognized reason" && errors.Is(err, fs.ErrClosed) {
+				t.Errorf("err = %v carries the close failure too; the earlier failure is the one reported", err)
+			}
+			if o.closes != 1 {
+				t.Errorf("closes = %d, want 1", o.closes)
 			}
 		})
 	}
@@ -198,16 +383,16 @@ func TestSecret_OS_refusal_from_the_real_filesystem(t *testing.T) {
 // the open, so an opener holding a handle per file never leaks one.
 func TestSecret_injected_Open_closes_every_file_it_opened(t *testing.T) {
 	files := fstest.MapFS{
-		"run/secrets/token": {Data: []byte("s3cret\n")},
-		"run/secrets/blank": {Data: []byte(" \n")},
-		"run/secrets/big":   {Data: make([]byte, maxSecretFileSize+1)},
-		"run/secrets/dir/x": {Data: []byte("x")},
+		"token": {Data: []byte("s3cret\n")},
+		"blank": {Data: []byte(" \n")},
+		"big":   {Data: make([]byte, maxSecretFileSize+1)},
+		"dir/x": {Data: []byte("x")},
 	}
 	for name, want := range map[string]error{
-		"/run/secrets/token": nil,
-		"/run/secrets/blank": ErrBlankSecretFile,
-		"/run/secrets/big":   ErrSecretFileTooLarge,
-		"/run/secrets/dir":   ErrSecretFileUnreadable,
+		"token": nil,
+		"blank": ErrBlankSecretFile,
+		"big":   ErrSecretFileTooLarge,
+		"dir":   ErrSecretFileUnreadable,
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := &fakeOpener{files: files}
