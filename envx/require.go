@@ -140,11 +140,11 @@ func reasonsIn(err error) []error {
 	return reasons
 }
 
-// walkReasons visits err's tree once, in errors.Is order, collecting each
+// walkReasons walks err's tree once, in errors.Is order, collecting each
 // distinct syscall.Errno and which osReasons some node matches. A pointer node
-// reached twice is visited once, since errors.Join lets every layer of an
+// reached twice is unwrapped once, since errors.Join lets every layer of an
 // adapter's error share the one below and errors.Is would walk each path. ok
-// is false once the walk would pass maxReasonNodes visits.
+// is false once the walk would pass maxReasonNodes, which counts every reach.
 func walkReasons(err error) (errnos []error, matched [len(osReasons)]bool, ok bool) {
 	seen := map[error]bool{}
 	stack := []error{err}

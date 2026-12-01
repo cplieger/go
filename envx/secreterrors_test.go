@@ -461,10 +461,11 @@ func (e wideJoin) Unwrap() []error { return e.errs }
 
 // TestSecret_reason_walk_is_bounded pins that keeping a refusal's reasons costs
 // work bounded by the error graph's distinct nodes, never by its paths, and by
-// a fixed node budget: errors.Join (https://pkg.go.dev/errors#Join) lets an
-// adapter put one error under many branches, and errors.Is walks every path, so
-// layers that each join the one below twice double the walk per layer. A graph
-// past the budget keeps no reason and is still unreadable.
+// a fixed budget that counts every reach: errors.Join
+// (https://pkg.go.dev/errors#Join) lets an adapter put one error under many
+// branches, and errors.Is walks every path, so layers that each join the one
+// below twice double the walk per layer. A graph past the budget keeps no
+// reason and is still unreadable.
 func TestSecret_reason_walk_is_bounded(t *testing.T) {
 	const prefix = "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: open: "
 	for _, layers := range []int{1, 4, 16} {
