@@ -32,15 +32,19 @@ type Gate struct {
 	group     *group               // nil outside a group
 	holds     map[string]time.Time // by pool; "" holds the whole service
 	published State
-	// name keys the disable records, the log lines and the observer's
-	// calls: Service, or the key for a gate of a Set.
-	name    string
-	cfg     Config
-	pending []State      // published while mu was held, for the observer
-	creds   []*credState // most recently used first
-	spent   []attemptTime
-	writes  writes
-	slots   slots
+	// name keys the log lines and the observer's calls: Service, or the key
+	// for a gate of a Set.
+	name string
+	// storeName keys the disable records: Service, or Service "/" key in a
+	// Set. Service holds no "/", so a Set gate's never meets a New gate's or
+	// another Service's in a shared store.
+	storeName string
+	cfg       Config
+	pending   []State      // published while mu was held, for the observer
+	creds     []*credState // most recently used first
+	spent     []attemptTime
+	writes    writes
+	slots     slots
 	// cool is the Transient cooldown: its end, its step on the curve, the
 	// failures inside the window and the last one's cause.
 	cool     cooling
@@ -129,13 +133,14 @@ func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once 
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	return build(&cfg, cfg.Service, nil), nil
+	return build(&cfg, cfg.Service, cfg.Service, nil), nil
 }
 
-// build is a gate over a validated cfg, keyed name, in grp when not nil.
-func build(cfg *Config, name string, grp *group) *Gate {
+// build is a gate over a validated cfg, keyed name, its records under
+// storeName, in grp when not nil.
+func build(cfg *Config, name, storeName string, grp *group) *Gate {
 	stop := make(chan struct{})
-	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, group: grp, stop: stop, records: make(chan struct{}, 1), unstored: map[[32]byte]*disableSave{}}
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, storeName: storeName, group: grp, stop: stop, records: make(chan struct{}, 1), unstored: map[[32]byte]*disableSave{}}
 	g.set(cfg)
 	if cfg.WriteCap != nil {
 		g.writeStore = cfg.WriteCap.Store

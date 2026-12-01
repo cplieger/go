@@ -54,6 +54,14 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
 
+### Ready for adoption, and to be reviewed
+
+The gates (`New`, `Config`, `Bind`, `Call`, `Probe`, `Forget`, `State`, `Reconfigure`, the disable store and `Cache`) are ready for adoption. The rest ships in this dev tag to be reviewed in a later one, and is not for adoption before that tag:
+
+- gate sets and group holds: `Set`, `InGroup` and `ScopeGroup`;
+- the caps and reservations: `Wrap`, `WriteCap`, `TimeCap`, `Reserve` and `WithReservation`;
+- writes and open checks: `Act`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, in the root and in `callwire`.
+
 ## Rate limits and refused credentials
 
 Your classifier reads each error as a `Kind`: `OK`, `Refused`, `Limited`, `Transient` or `Deferred`. The gate names no status, so a 403 can mean a refused key on one upstream and a missing permission on another. A refusal attributed to the credential disables it at once, and three in a row otherwise. A success resets the count. Every hold is capped at 24 hours.

@@ -1,6 +1,7 @@
 package callgate_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,7 +66,7 @@ func TestRecordsPerCredential(t *testing.T) {
 		b := refuseIn(t, g, "tok-b")
 		refusedNow(t, a, "tok-a")
 		refusedNow(t, b, "tok-b")
-		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a", "fp:tok-b"}) {
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-a", "fp:tok-b"}) {
 			t.Fatalf("records = %v, want one per refused token", fps)
 		}
 		if err := s.Forget(t.Context(), "user:1", secret("tok-a")); err != nil {
@@ -73,7 +74,7 @@ func TestRecordsPerCredential(t *testing.T) {
 		}
 		runsNow(t, a, "tok-a after Forget")
 		refusedNow(t, b, "tok-b after Forget of tok-a")
-		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-b"}) {
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-b"}) {
 			t.Errorf("records after Forget = %v, want tok-b's only", fps)
 		}
 	})
@@ -103,7 +104,7 @@ func TestRecordsPerCredential(t *testing.T) {
 			t.Errorf("Forget of a credential with no record = %v, want nil", err)
 		}
 		refusedNow(t, a, "tok-a after Forget of another token")
-		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a"}) {
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-a"}) {
 			t.Errorf("records = %v, want tok-a's untouched", fps)
 		}
 	})
@@ -123,7 +124,7 @@ func TestRecordsPerCredential(t *testing.T) {
 		}
 		refusedNow(t, again.Bind(secret("tok-a")), "tok-a after Remove and Add")
 		refusedNow(t, again.Bind(secret("tok-b")), "tok-b after Remove and Add")
-		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a", "fp:tok-b"}) {
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-a", "fp:tok-b"}) {
 			t.Errorf("records = %v, want both kept", fps)
 		}
 	})
@@ -194,7 +195,7 @@ func TestRecordsPerCredential(t *testing.T) {
 		} else if !strings.Contains(err.Error(), callgate.ErrRemoved.Error()) {
 			t.Errorf("Forget on a removed gate = %v, want ErrRemoved", err)
 		}
-		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a"}) {
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-a"}) {
 			t.Errorf("records = %v, want tok-a's kept", fps)
 		}
 	})
@@ -245,6 +246,102 @@ func TestRecordsPerCredential(t *testing.T) {
 		}
 		if n := strings.Count(buf.String(), "level=WARN"); n != 7 {
 			t.Errorf("%d WARN lines, want one per dropped record, 7", n)
+		}
+	})
+}
+
+// refusedFor fails t unless a call on b is refused credential_disabled for
+// service svc.
+func refusedFor(t *testing.T, b *callgate.Binding, svc, what string) {
+	t.Helper()
+	called, err := ran(t, b, callgate.Person)
+	if called {
+		t.Errorf("%s ran", what)
+		return
+	}
+	re, ok := errors.AsType[*callgate.RefusedError](err)
+	if !ok || re.Code != "upstream_credential_disabled" || re.Service != svc {
+		t.Errorf("%s: err = %v, want %s's upstream_credential_disabled", what, err, svc)
+	}
+}
+
+// TestRecordNamespace: one store holds every gate's records, each gate's
+// under its own name, so no gate reads or erases another's: a Set gate's
+// name joins its Service and its key, and a gate built by New has its
+// Service alone, which holds no "/".
+func TestRecordNamespace(t *testing.T) {
+	inBubble(t, "two_sets_share_a_key", func(t *testing.T) {
+		st := newStore()
+		var hub, lab callgate.Set
+		gh, err := hub.Add("user:1", config(st, func(c *callgate.Config) { c.Service = "github" }))
+		if err != nil {
+			t.Fatalf("Add github: %v", err)
+		}
+		gl, err := lab.Add("user:1", config(st, func(c *callgate.Config) { c.Service = "gitlab" }))
+		if err != nil {
+			t.Fatalf("Add gitlab: %v", err)
+		}
+		hubTok := refuseIn(t, gh, "tok")
+		labTok := gl.Bind(secret("tok"))
+		if called, err := ran(t, labTok, callgate.Person); !called || err != nil {
+			t.Errorf("gitlab's user:1 with the token github refused: ran %v, err %v; want it run", called, err)
+		}
+		if err := lab.Forget(t.Context(), "user:1", secret("tok")); err != nil {
+			t.Fatalf("gitlab Forget: %v", err)
+		}
+		refusedFor(t, hubTok, "github", "github's token after gitlab forgot its own")
+		if fps := st.fingerprints("github/user:1"); !slices.Equal(fps, []string{"fp:tok"}) {
+			t.Errorf("github/user:1 records = %v, want github's refusal", fps)
+		}
+		if fps := st.fingerprints("gitlab/user:1"); len(fps) != 0 {
+			t.Errorf("gitlab/user:1 records = %v, want none", fps)
+		}
+		if fps := st.fingerprints(service + "/user:1"); len(fps) != 0 {
+			t.Errorf("records under the bare key = %v, want none", fps)
+		}
+	})
+	inBubble(t, "new_service_equals_set_key", func(t *testing.T) {
+		st := newStore()
+		alone := newGate(t, st)
+		var s callgate.Set
+		inSet, err := s.Add(service, config(st))
+		if err != nil {
+			t.Fatalf("Add(%q): %v", service, err)
+		}
+		aloneTok := refuseIn(t, alone, "tok-a")
+		setTok := refuseIn(t, inSet, "tok-b")
+		runsNow(t, inSet.Bind(secret("tok-a")), "the Set gate with the token the New gate refused")
+		runsNow(t, alone.Bind(secret("tok-b")), "the New gate with the token the Set gate refused")
+		if err := s.Forget(t.Context(), service, secret("tok-a")); err != nil {
+			t.Fatalf("Set Forget: %v", err)
+		}
+		if err := alone.Forget(t.Context(), secret("tok-b")); err != nil {
+			t.Fatalf("Gate Forget: %v", err)
+		}
+		refusedNow(t, aloneTok, "the New gate's token after the Set gate forgot it")
+		refusedNow(t, setTok, "the Set gate's token after the New gate forgot it")
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("%s records = %v, want the New gate's", service, fps)
+		}
+		if fps := st.fingerprints(service + "/" + service); !slices.Equal(fps, []string{"fp:tok-b"}) {
+			t.Errorf("%s/%s records = %v, want the Set gate's", service, service, fps)
+		}
+	})
+	inBubble(t, "set_cap_spares_new_gate", func(t *testing.T) {
+		st := newStore()
+		alone := newGate(t, st)
+		aloneTok := refuseIn(t, alone, "tok-alone")
+		var s callgate.Set
+		inSet, err := s.Add(service, config(st))
+		if err != nil {
+			t.Fatalf("Add(%q): %v", service, err)
+		}
+		for i := range 65 {
+			refuseIn(t, inSet, fmt.Sprintf("tok-%d", i))
+		}
+		refusedNow(t, aloneTok, "the New gate's token after the Set gate passed its cap")
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-alone"}) {
+			t.Errorf("%s records = %v, want the New gate's alone", service, fps)
 		}
 	})
 }

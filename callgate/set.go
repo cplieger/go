@@ -14,9 +14,9 @@ import (
 
 // Set is the gates a process adds and removes while it runs, one per key:
 // what owns the budget the gate paces, such as "installation:<id>" or
-// "user:<id>". The key is the gate's name: its disable records and its
-// observer's calls carry it, while Service stays the wire's name. Its zero
-// value is ready.
+// "user:<id>". The key names the gate to its observer and log lines, its
+// disable records are kept under Service "/" key, and Service stays the
+// wire's name. Its zero value is ready.
 type Set struct {
 	gates  map[string]*Gate
 	groups map[string]*group
@@ -83,7 +83,7 @@ func (s *Set) Add(key string, cfg Config, opts ...AddOption) (*Gate, error) { //
 	if o.grouped {
 		grp = s.group(o.group)
 	}
-	g := build(&cfg, key, grp)
+	g := build(&cfg, key, cfg.Service+"/"+key, grp)
 	if grp != nil {
 		grp.join(g)
 	}

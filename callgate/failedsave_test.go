@@ -268,7 +268,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		if err := <-forgot; !errors.Is(err, callgate.ErrRemoved) {
 			t.Errorf("Forget waiting while its gate was removed = %v, want ErrRemoved", err)
 		}
-		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:key-a"}) {
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:key-a"}) {
 			t.Errorf("records = %v, want the write in flight kept", fps)
 		}
 	})
@@ -291,7 +291,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		set.Close()
 		close(bs.release)
 		synctest.Wait()
-		if rec, found := st.named("user:1"); !found || rec.Fingerprint != "fp:key-a" {
+		if rec, found := st.named(service + "/user:1"); !found || rec.Fingerprint != "fp:key-a" {
 			t.Errorf("record %+v found %v after Close, want the write in flight kept", rec, found)
 		}
 		time.Sleep(5 * time.Minute)
