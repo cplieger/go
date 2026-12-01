@@ -128,8 +128,8 @@ func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, given map
 		if len(vs) > 0 {
 			given[f.name] = vs
 		}
-		if code, message := a.textValue(hv, ep, inHeader, &f, vs); code != "" {
-			c.add(f.name, refusalCode(f.typ, code), message)
+		if refused := a.textValue(hv, ep, inHeader, &f, vs); refused != nil {
+			c.addField(refusalAt(f.typ, f.name, refused))
 		}
 	}
 	return hv.Interface(), given, c.out

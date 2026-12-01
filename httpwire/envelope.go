@@ -44,8 +44,9 @@ type Envelope struct {
 // in the code grammar; reason at most 64 bytes, fields at most 100 entries,
 // upstream.message at most 512 bytes, other strings at most 4 KiB;
 // retry_after_ms an integer from 0 to 2^53 - 1, upstream.status one from 100
-// to 599; detail a JSON object, kept undecoded. A member present as null
-// breaks its rule, an unknown one is ignored, and a repeated one is refused.
+// to 599; a field's range by FieldRange's rules; detail a JSON object, kept
+// undecoded. A null member breaks its rule, an unknown one is ignored, and a
+// repeated one is refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
 	if f := strictJSON(body); f != nil {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %s at %q", f.Message, f.Path)
@@ -114,24 +115,67 @@ func decodeFields(raw json.RawMessage) ([]FieldError, error) {
 	}
 	out := make([]FieldError, len(items))
 	for i, item := range items {
-		obj, err := decodeObject(item)
-		if err != nil {
-			return nil, fmt.Errorf("[%d]: %w", i, err)
-		}
-		var errs []error
-		for _, m := range []struct {
-			dst  *string
-			name string
-		}{{&out[i].Path, "path"}, {&out[i].Code, "code"}, {&out[i].Message, "message"}} {
-			if *m.dst, err = stringMember(obj, m.name, maxEnvelopeString); err != nil {
-				errs = append(errs, fmt.Errorf("[%d].%s: %w", i, m.name, err))
-			}
-		}
-		if len(errs) > 0 {
-			return nil, errors.Join(errs...)
+		var err error
+		if out[i], err = decodeField(item, i); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// decodeField reads fields entry i.
+func decodeField(item json.RawMessage, i int) (FieldError, error) {
+	obj, err := decodeObject(item)
+	if err != nil {
+		return FieldError{}, fmt.Errorf("[%d]: %w", i, err)
+	}
+	var f FieldError
+	var errs []error
+	for _, m := range []struct {
+		dst  *string
+		name string
+	}{{&f.Path, "path"}, {&f.Code, "code"}, {&f.Message, "message"}} {
+		if *m.dst, err = stringMember(obj, m.name, maxEnvelopeString); err != nil {
+			errs = append(errs, fmt.Errorf("[%d].%s: %w", i, m.name, err))
+		}
+	}
+	if raw, ok := obj["range"]; ok {
+		if f.Range, err = decodeRange(raw, f.Code); err != nil {
+			errs = append(errs, fmt.Errorf("[%d].range: %w", i, err))
+		}
+	}
+	return f, errors.Join(errs...)
+}
+
+// decodeRange reads a field error's range by rangeProblem's rules.
+func decodeRange(raw json.RawMessage, code string) (*FieldRange, error) {
+	obj, err := decodeObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	of, err := stringMember(obj, "of", maxEnvelopeString)
+	if err != nil {
+		return nil, fmt.Errorf("of: %w", err)
+	}
+	r := &FieldRange{Of: RangeUnit(of)}
+	for _, b := range []struct {
+		dst  **int64
+		name string
+	}{{&r.Min, "min"}, {&r.Max, "max"}} {
+		v, ok := obj[b.name]
+		if !ok {
+			continue
+		}
+		n, err := decodeInteger(v, -maxSafeInteger, maxSafeInteger)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", b.name, err)
+		}
+		*b.dst = &n
+	}
+	if problem := rangeProblem(code, r); problem != "" {
+		return nil, errors.New(problem)
+	}
+	return r, nil
 }
 
 func decodeUpstream(raw json.RawMessage) (*Upstream, error) {

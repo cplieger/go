@@ -29,7 +29,7 @@ Every refusal is one JSON object, decoded by the same rules in Go (`DecodeEnvelo
 | `remediation` | required, at most 4 KiB |
 | `request_id` | required: this request's id, except that a replayed answer keeps the first request's |
 | `reason` | optional, the same grammar as `code`, at most 64 bytes |
-| `fields` | optional, at most 100 entries of `path`, `code` and `message` |
+| `fields` | optional, at most 100 entries of `path`, `code`, `message` and, only on code `range`, `range`: `of` (`value`, `characters`, `bytes` or `items`) with optional `min` and `max`, integers within ±(2^53 - 1) and `min` at most `max` |
 | `retry_after_ms` | optional, an integer from 0 to 2^53 - 1; `idempotency_in_flight` always carries it |
 | `upstream` | optional: `service` in the same grammar, `status` from 100 to 599, `message` at most 512 bytes |
 

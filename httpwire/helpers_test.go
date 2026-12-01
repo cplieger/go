@@ -14,7 +14,7 @@ func envelopeEqual(a, b httpwire.Envelope) bool {
 	}
 	return a.Code == b.Code && a.Message == b.Message && a.Remediation == b.Remediation &&
 		a.Reason == b.Reason && a.RequestID == b.RequestID && a.RetryAfterMS == b.RetryAfterMS &&
-		slices.Equal(a.Fields, b.Fields) && sameDetail(a.Detail, b.Detail)
+		slices.EqualFunc(a.Fields, b.Fields, fieldEqual) && sameDetail(a.Detail, b.Detail)
 }
 
 // sameDetail reports whether a and b are both absent or one JSON value.
@@ -24,4 +24,17 @@ func sameDetail(a, b json.RawMessage) bool {
 	}
 	var x, y any
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+// fieldEqual compares two field errors by value, their ranges included.
+func fieldEqual(a, b httpwire.FieldError) bool {
+	if (a.Range == nil) != (b.Range == nil) || a.Range != nil && !rangeEqual(*a.Range, *b.Range) {
+		return false
+	}
+	return a.Path == b.Path && a.Code == b.Code && a.Message == b.Message
+}
+
+func rangeEqual(a, b httpwire.FieldRange) bool {
+	same := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
+	return a.Of == b.Of && same(a.Min, b.Min) && same(a.Max, b.Max)
 }

@@ -70,8 +70,12 @@ type Upstream struct {
 
 // FieldError names one refused part of a request: Path is the JSON path
 // ("items[1].key") or the query key, Code the field code.
+//
+//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type FieldError struct {
 	Path    string `json:"path"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Range is set only on a FieldCodeRange refusal.
+	Range *FieldRange `json:"range,omitempty"`
 }

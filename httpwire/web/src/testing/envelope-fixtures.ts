@@ -21,6 +21,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
+    name: "catalog-field-range",
+    body: '{"code":"bad_body","message":"Fix the marked fields.","remediation":"Fix the request body as the fields describe, then resend it.","fields":[{"path":"tags","code":"range","message":"1 to 8 items","range":{"min":1,"max":8,"of":"items"}}],"request_id":"req-1"}\n',
+    valid: true,
+  },
+  {
     name: "catalog-internal-error",
     body: '{"code":"internal_error","message":"internal error","remediation":"Retry the request; if it fails again, report its request id.","request_id":"req-1"}\n',
     valid: true,
@@ -123,6 +128,56 @@ export const ENVELOPE_FIXTURES: readonly {
   {
     name: "refused-field-path-over-cap",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééa","code":"required","message":"x"}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-bound-null",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"max":null,"of":"value"}}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-bound-string",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"max":"8","of":"value"}}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-fraction",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"max":8.5,"of":"value"}}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-min-over-max",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"min":9,"max":8,"of":"items"}}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-missing-unit",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"max":8}}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-not-object",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":[1,8]}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-null",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":null}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-on-required",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"a","code":"required","message":"x","range":{"max":8,"of":"items"}}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-unknown-unit",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"max":8,"of":"lines"}}]}',
+    valid: false,
+  },
+  {
+    name: "refused-field-range-unsafe-bound",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"max":9007199254740992,"of":"value"}}]}',
     valid: false,
   },
   {
@@ -333,6 +388,26 @@ export const ENVELOPE_FIXTURES: readonly {
   {
     name: "valid-empty-strings",
     body: '{"code":"not_found","message":"","remediation":"","request_id":""}',
+    valid: true,
+  },
+  {
+    name: "valid-field-range-both",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"min":1,"max":8,"of":"items"}}]}',
+    valid: true,
+  },
+  {
+    name: "valid-field-range-equal",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"min":4,"max":4,"of":"characters"}}]}',
+    valid: true,
+  },
+  {
+    name: "valid-field-range-min-only",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"min":-9007199254740991,"of":"value"}}]}',
+    valid: true,
+  },
+  {
+    name: "valid-field-range-no-bounds",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","fields":[{"path":"n","code":"range","message":"x","range":{"of":"bytes"}}]}',
     valid: true,
   },
   {

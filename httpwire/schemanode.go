@@ -347,18 +347,6 @@ func (p *parser) members(n *node, m map[string]any, at string) {
 	}
 }
 
-// The field codes of the one field-code map, shared by the decode, the
-// schema check and an answer's contract check.
-const (
-	codeMalformed = "malformed"
-	codeRequired  = "required"
-	codeUnknown   = "unknown"
-	codeEnum      = "enum"
-	codeUnion     = "union"
-	codeRange     = "range"
-	codePattern   = "pattern"
-)
-
 // checker collects one FieldError per failing path, the first rule met.
 type checker struct {
 	seen map[string]bool
@@ -366,14 +354,22 @@ type checker struct {
 }
 
 func (c *checker) add(path, code, message string) {
-	if c.seen[path] {
+	c.addField(FieldError{Path: path, Code: code, Message: message})
+}
+
+func (c *checker) addRange(path, message string, r *FieldRange) {
+	c.addField(FieldError{Path: path, Code: FieldCodeRange, Message: message, Range: r})
+}
+
+func (c *checker) addField(f FieldError) {
+	if c.seen[f.Path] {
 		return
 	}
 	if c.seen == nil {
 		c.seen = map[string]bool{}
 	}
-	c.seen[path] = true
-	c.out = append(c.out, FieldError{Path: path, Code: code, Message: message})
+	c.seen[f.Path] = true
+	c.out = append(c.out, f)
 }
 
 func memberPath(parent, name string) string {
@@ -392,7 +388,7 @@ func (c *checker) check(n *node, v any, path string, others map[string]bool) {
 		return
 	case v == nil:
 		if !n.admitsNull() {
-			c.add(path, codeRequired, "null is not allowed here")
+			c.add(path, FieldCodeRequired, "null is not allowed here")
 		}
 		return
 	case n.inner != nil:
@@ -406,7 +402,7 @@ func (c *checker) check(n *node, v any, path string, others map[string]bool) {
 		return
 	}
 	if n.hasConst && !jsonEqual(v, n.constant) || n.hasEnum && !slices.ContainsFunc(n.enum, func(e any) bool { return jsonEqual(v, e) }) {
-		c.add(path, codeEnum, "not one of the allowed values")
+		c.add(path, FieldCodeEnum, "not one of the allowed values")
 		return
 	}
 	switch v := v.(type) {
@@ -472,7 +468,7 @@ func (c *checker) checkType(n *node, v any, path string) bool {
 			names = append(names, name)
 		}
 	}
-	c.add(path, codeMalformed, "expected "+strings.Join(names, " or "))
+	c.add(path, FieldCodeMalformed, "expected "+strings.Join(names, " or "))
 	return false
 }
 
@@ -480,14 +476,26 @@ func (c *checker) checkString(n *node, s, path string) {
 	runes := len([]rune(s))
 	switch {
 	case n.minLength >= 0 && runes < n.minLength:
-		c.add(path, codeRange, "at least "+strconv.Itoa(n.minLength)+" characters")
+		c.addRange(path, "at least "+strconv.Itoa(n.minLength)+" characters", counts(n.minLength, n.maxLength, RangeCharacters))
 	case n.maxLength >= 0 && runes > n.maxLength:
-		c.add(path, codeRange, "at most "+strconv.Itoa(n.maxLength)+" characters")
+		c.addRange(path, "at most "+strconv.Itoa(n.maxLength)+" characters", counts(n.minLength, n.maxLength, RangeCharacters))
 	case n.maxBytes >= 0 && len(s) > n.maxBytes:
-		c.add(path, codeRange, "at most "+strconv.Itoa(n.maxBytes)+" bytes of UTF-8")
+		c.addRange(path, "at most "+strconv.Itoa(n.maxBytes)+" bytes of UTF-8", span(0, int64(n.maxBytes), RangeBytes))
 	case n.pattern != nil && !n.pattern.MatchString(s):
-		c.add(path, codePattern, "does not match its wire pattern")
+		c.add(path, FieldCodePattern, "does not match its wire pattern")
 	}
+}
+
+// counts is a schema's length or item bounds as a range; -1 is absent.
+func counts(lo, hi int, of RangeUnit) *FieldRange {
+	r := &FieldRange{Of: of}
+	if lo >= 0 {
+		r.Min = new(int64(lo))
+	}
+	if hi >= 0 {
+		r.Max = new(int64(hi))
+	}
+	return r
 }
 
 // exactNumber is num's exact value: an integer through int64 or uint64, and
@@ -519,22 +527,43 @@ func (c *checker) checkNumber(n *node, num json.Number, path string) {
 	r, isInt, ok := exactNumber(num)
 	switch {
 	case integerOnly && !isInt:
-		c.add(path, codeRange, "outside the 64-bit integer range")
+		c.add(path, FieldCodeRange, "outside the 64-bit integer range")
 	case !ok:
-		c.add(path, codeRange, "outside the float64 range")
+		c.add(path, FieldCodeRange, "outside the float64 range")
 	case n.min != nil && r.Cmp(n.min) < 0:
-		c.add(path, codeRange, "at least "+n.min.RatString())
+		c.addRange(path, "at least "+n.min.RatString(), valueBounds(n))
 	case n.max != nil && r.Cmp(n.max) > 0:
-		c.add(path, codeRange, "at most "+n.max.RatString())
+		c.addRange(path, "at most "+n.max.RatString(), valueBounds(n))
 	}
+}
+
+// valueBounds is n's minimum and maximum as a range, each left out unless a
+// safe integer; nil when neither is.
+func valueBounds(n *node) *FieldRange {
+	r := &FieldRange{Of: RangeValue}
+	r.Min, r.Max = safeBound(n.min), safeBound(n.max)
+	if r.Min == nil && r.Max == nil {
+		return nil
+	}
+	return r
+}
+
+func safeBound(b *big.Rat) *int64 {
+	if b == nil || !b.IsInt() || !b.Num().IsInt64() {
+		return nil
+	}
+	if v := b.Num().Int64(); v >= -maxSafeInteger && v <= maxSafeInteger {
+		return &v
+	}
+	return nil
 }
 
 func (c *checker) checkArray(n *node, list []any, path string) {
 	switch {
 	case n.minItems >= 0 && len(list) < n.minItems:
-		c.add(path, codeRange, "at least "+strconv.Itoa(n.minItems)+" items")
+		c.addRange(path, "at least "+strconv.Itoa(n.minItems)+" items", counts(n.minItems, n.maxItems, RangeItems))
 	case n.maxItems >= 0 && len(list) > n.maxItems:
-		c.add(path, codeRange, "at most "+strconv.Itoa(n.maxItems)+" items")
+		c.addRange(path, "at most "+strconv.Itoa(n.maxItems)+" items", counts(n.minItems, n.maxItems, RangeItems))
 	}
 	if n.items == nil {
 		return
@@ -547,22 +576,22 @@ func (c *checker) checkArray(n *node, list []any, path string) {
 func (c *checker) checkObject(n *node, m map[string]any, path string, others map[string]bool) {
 	for _, name := range n.required {
 		if _, ok := m[name]; !ok {
-			c.add(memberPath(path, name), codeRequired, "required")
+			c.add(memberPath(path, name), FieldCodeRequired, "required")
 		}
 	}
 	for _, k := range sortedKeys(m) {
 		at := memberPath(path, k)
 		switch s, declared := n.props[k]; {
 		case n.keys != nil && !keyMatches(n.keys, k):
-			c.add(at, codePattern, "the key does not match its wire pattern")
+			c.add(at, FieldCodePattern, "the key does not match its wire pattern")
 		case declared:
 			c.check(s, m[k], at, nil)
 		case n.addl != nil:
 			c.check(n.addl, m[k], at, nil)
 		case n.closed && others[k]:
-			c.add(at, codeUnion, "belongs to another case of the union")
+			c.add(at, FieldCodeUnion, "belongs to another case of the union")
 		case n.closed:
-			c.add(at, codeUnknown, "unknown field")
+			c.add(at, FieldCodeUnknown, "unknown field")
 		}
 	}
 }
@@ -576,16 +605,16 @@ func keyMatches(keys *node, k string) bool {
 func (c *checker) checkUnion(u *union, v any, path string) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		c.add(path, codeMalformed, "expected object")
+		c.add(path, FieldCodeMalformed, "expected object")
 		return
 	}
 	at := memberPath(path, u.tag)
 	tag, isString := m[u.tag].(string)
 	switch cs := u.cases[tag]; {
 	case !isString:
-		c.add(at, codeUnion, "needs the union tag as a string")
+		c.add(at, FieldCodeUnion, "needs the union tag as a string")
 	case cs == nil:
-		c.add(at, codeUnion, "names no case of the union")
+		c.add(at, FieldCodeUnion, "names no case of the union")
 	default:
 		c.check(cs, v, path, u.names)
 	}
@@ -625,7 +654,7 @@ func numberEqual(a, b json.Number) bool {
 func (s *Schema) CheckBody(operation string, status int, body []byte) []FieldError {
 	n, required, refusal := s.bodySchema(operation, status, body)
 	if refusal != "" {
-		return []FieldError{{Path: "", Code: codeUnknown, Message: refusal}}
+		return []FieldError{{Path: "", Code: FieldCodeUnknown, Message: refusal}}
 	}
 	if n == nil {
 		return nil
@@ -634,10 +663,10 @@ func (s *Schema) CheckBody(operation string, status int, body []byte) []FieldErr
 	var c checker
 	switch {
 	case empty && required:
-		c.add("", codeRequired, "a JSON body is required")
+		c.add("", FieldCodeRequired, "a JSON body is required")
 	case empty:
 	case !ok:
-		c.add("", codeMalformed, "not one JSON value")
+		c.add("", FieldCodeMalformed, "not one JSON value")
 	default:
 		c.check(n, v, "", nil)
 	}
@@ -681,11 +710,11 @@ func (s *Schema) CheckParam(operation, in, name string, value any) *FieldError {
 		n = s.ops[operation].params[paramKeyOf(in, name)].schema
 	}
 	if n == nil {
-		return &FieldError{Path: name, Code: codeUnknown, Message: "not a declared " + in + " parameter"}
+		return &FieldError{Path: name, Code: FieldCodeUnknown, Message: "not a declared " + in + " parameter"}
 	}
 	v, ok := paramJSON(value)
 	if !ok {
-		return &FieldError{Path: name, Code: codeMalformed, Message: "a parameter value is a string, int64, uint64 or bool"}
+		return &FieldError{Path: name, Code: FieldCodeMalformed, Message: "a parameter value is a string, int64, uint64 or bool"}
 	}
 	var c checker
 	c.check(n, v, name, nil)

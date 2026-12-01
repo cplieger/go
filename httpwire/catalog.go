@@ -274,7 +274,7 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 	}
 	env.Message = boundText(e.Message)
 	env.Reason = reasonOf(r, e)
-	env.Fields = boundFields(e.Fields)
+	env.Fields = boundFields(r, e.Fields)
 	if e.RetryAfter > 0 {
 		env.RetryAfterMS = ceilDiv(e.RetryAfter, time.Millisecond)
 	}
@@ -315,7 +315,7 @@ func reasonOf(r *http.Request, e *Error) string {
 	return ""
 }
 
-func boundFields(fields []FieldError) []FieldError {
+func boundFields(r *http.Request, fields []FieldError) []FieldError {
 	if len(fields) == 0 {
 		return nil
 	}
@@ -323,6 +323,15 @@ func boundFields(fields []FieldError) []FieldError {
 	for i := range out {
 		f := fields[i]
 		out[i] = FieldError{Path: boundText(f.Path), Code: boundText(f.Code), Message: boundText(f.Message)}
+		if f.Range == nil {
+			continue
+		}
+		if problem := rangeProblem(f.Code, f.Range); problem != "" {
+			logError(r, "httpwire: a field range breaks the wire rules, left out", "path", out[i].Path, "problem", textsafe.SanitizeSingleLineBounded(problem, maxReason))
+			continue
+		}
+		rng := *f.Range
+		out[i].Range = &rng
 	}
 	return out
 }
