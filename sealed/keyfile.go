@@ -29,15 +29,17 @@ var errClosed = fmt.Errorf("sealed: %w", fs.ErrClosed)
 var errNoPath = fmt.Errorf("sealed: key file path: %w", filesafe.ErrEmptyPath)
 
 // The seams over filesafe, so a test reaches answers an unprivileged
-// process cannot make: another user's lock file, a mode the filesystem did
-// not store, a removed file or directory between two steps, a write not
-// durable or held while Close runs, a failed parent sync or lookup.
+// process cannot make: another user's lock file or unreadable key file, a
+// mode the filesystem did not store, a removed file or directory between
+// two steps, a write not durable or held while Close runs, a failed parent
+// sync, lookup or open.
 var (
-	acquireLease     = filesafe.AcquireLease
-	checkPrivateDir  = filesafe.CheckPrivateDir
-	ensurePrivateDir = filesafe.EnsurePrivateDir
-	leaseCovers      = (*filesafe.Lease).Covers
-	writeFile        = filesafe.WriteFile
+	acquireLease        = filesafe.AcquireLease
+	checkPrivateDir     = filesafe.CheckPrivateDir
+	ensurePrivateDir    = filesafe.EnsurePrivateDir
+	leaseCovers         = (*filesafe.Lease).Covers
+	openRegularNoFollow = filesafe.OpenRegularNoFollow
+	writeFile           = filesafe.WriteFile
 )
 
 // refusals are filesafe's verdicts that another user could read or replace
@@ -156,7 +158,10 @@ func unlessGone(path string, err, mapped error) error {
 // then at most maxKeyFileLen bytes of that descriptor, parsed. A missing
 // file is an error matching fs.ErrNotExist.
 func readKeyFile(ctx context.Context, path string) (*ring, error) {
-	f, fi, err := filesafe.OpenRegularNoFollow(path)
+	f, fi, err := openRegularNoFollow(path)
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, unreadableErr(path, err)
+	}
 	if err != nil {
 		return nil, pathErr(path, err)
 	}
@@ -290,6 +295,20 @@ func (f *KeyFile) create(ctx context.Context) error {
 	if f.src.load() != nil {
 		return fmt.Errorf("%w: %s", ErrKeyExists, f.path)
 	}
+	if err := f.prepareCreate(ctx); err != nil {
+		return f.unlessClosing(err)
+	}
+	rk, err := newRingKey(randomKey())
+	if err != nil {
+		return fmt.Errorf("sealed: %w", err)
+	}
+	return f.write(ctx, &ring{keys: [2]ringKey{rk}, n: 1})
+}
+
+// prepareCreate is create's steps before its write: the key directory, a
+// lease that covers the path, and nothing at the path but f's uninstalled
+// write.
+func (f *KeyFile) prepareCreate(ctx context.Context) error {
 	dir := filepath.Dir(f.path)
 	_, derr := ensurePrivateDir(dir)
 	if f.src.lease != nil {
@@ -318,14 +337,7 @@ func (f *KeyFile) create(ctx context.Context) error {
 		}
 		f.src.lease = lease
 	}
-	if err := f.checkAbsent(ctx); err != nil {
-		return err
-	}
-	rk, err := newRingKey(randomKey())
-	if err != nil {
-		return fmt.Errorf("sealed: %w", err)
-	}
-	return f.write(ctx, &ring{keys: [2]ringKey{rk}, n: 1})
+	return f.checkAbsent(ctx)
 }
 
 // takeLease waits for the lease on f's lock file under a context of its
@@ -376,9 +388,17 @@ func (f *KeyFile) checkAbsent(ctx context.Context) error {
 		// Nothing shows a file is there: the read's own error answers.
 		return err
 	}
+	if !otherAtPath(err) {
+		return err
+	}
 	f.pending = KeyIDs{}
 	return fmt.Errorf("%w: %w", ErrKeyExists, err)
 }
+
+// otherAtPath reports whether err, the read sequence's refusal of what is
+// at a key path, shows a file no KeyFile wrote there; a read that could not
+// tell, such as a done ctx or an I/O error, shows nothing.
+func otherAtPath(_ error) bool { return true }
 
 // Rotate makes a new random key current and keeps the current key as the
 // previous one, which still opens values with current false, so the caller
@@ -435,11 +455,14 @@ func (f *KeyFile) rewrite(ctx context.Context, next func(*ring) (*ring, error)) 
 		return ErrNoKey
 	}
 	if err := f.checkUnchanged(ctx, installed); err != nil {
-		return err
+		return f.unlessClosing(err)
 	}
 	r, err := next(installed)
 	if r == nil {
-		return err
+		if err == nil {
+			err = f.uninstalledErr()
+		}
+		return f.unlessClosing(err)
 	}
 	return f.write(ctx, r)
 }
@@ -500,6 +523,16 @@ func (f *KeyFile) dropLease() {
 	f.src.lease = nil
 	f.pending = KeyIDs{}
 }
+
+// uninstalledErr is the answer of a Rotate or Retire that has nothing to
+// write: ErrNotDurable while the path may hold f's uninstalled write, which
+// a restart would adopt, else nil.
+func (f *KeyFile) uninstalledErr() error { return nil }
+
+// unlessClosing is the answer of a write that stopped before its
+// WriteFile: fs.ErrClosed once Close has begun, whatever the step found,
+// else err.
+func (f *KeyFile) unlessClosing(err error) error { return err }
 
 // closingBegun reports whether Close has begun on f.
 func (f *KeyFile) closingBegun() bool {

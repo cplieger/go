@@ -35,3 +35,11 @@ func ownerModeErr(path string, fi fs.FileInfo) error {
 	}
 	return nil
 }
+
+// unreadableErr maps err, a refused open of the key file at path matching
+// fs.ErrPermission. Another user's file is ErrUnsafeKeyFile wrapping
+// filesafe.ErrNotOwned and err, as when the open succeeds; the error of a
+// file this user owns, or of a path it cannot look up, stays err.
+func unreadableErr(path string, err error) error {
+	return pathErr(path, err)
+}

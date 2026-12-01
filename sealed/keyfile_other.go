@@ -10,3 +10,6 @@ const platformRefusal = "this system has no flock(2) for the key file's lease"
 
 // ownerModeErr is never reached: OpenKeyFile refuses this system first.
 func ownerModeErr(path string, _ fs.FileInfo) error { return unsupportedErr(path) }
+
+// unreadableErr is never reached: OpenKeyFile refuses this system first.
+func unreadableErr(path string, _ error) error { return unsupportedErr(path) }
