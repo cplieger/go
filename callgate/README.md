@@ -46,7 +46,8 @@ The package examples on pkg.go.dev show the common cases, and `go test` keeps th
 
 - `New` builds a service's gate from its `Config`, and `Bind` binds a credential to it.
 - `Binding.Call` runs a call through the gate, and `Probe` is the connection test.
-- `State` is what the service's row shows, and `CodeSpecs` the codes its refusals answer.
+- `State` is what the service's row shows, and a `*RefusedError` names the refusal's `Code` and when it ends.
+- The `callwire` package maps those onto `httpwire`: `Refusal` builds a refusal's error envelope, `CodeSpecs` declares the codes for `Catalog.AddOwned`, and `ReadSource` answers one source of an open check. The root package links neither `httpwire` nor `httpserver`.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
 

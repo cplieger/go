@@ -63,7 +63,7 @@ func (g *Gate) admitProbe() error {
 	g.mu.Lock()
 	defer g.unlock()
 	if until := g.holds[""]; until.After(time.Now()) {
-		return g.refuse("upstream_held", until)
+		return g.refuse(CodeHeld, until)
 	}
 	return nil
 }

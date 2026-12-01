@@ -5,8 +5,6 @@ import (
 	"errors"
 	"sync"
 	"time"
-
-	"github.com/cplieger/go/httpwire"
 )
 
 // Checker runs one check per key, which concurrent callers join, so a page
@@ -121,34 +119,30 @@ func (c *Checker[K, R]) forget(key K, run *checkRun[R]) {
 
 // ReadSource reads one source of an open check as a Person call through b,
 // the read itself bounded by deadline, so a read past it is learned as
-// Transient while the wait for a slot is bounded by ctx. A found item
-// answers CheckUpdated with its row, which the app's comparison turns into
-// CheckSame when nothing changed; not found answers CheckGone; a failed read
-// or a gate refusal answers CheckError with the error. When ctx ended it
-// answers no CheckAnswer and ctx's error, as for a deadline not above 0.
-func ReadSource[T any](ctx context.Context, deadline time.Duration, b *Binding, read func(context.Context) (T, bool, error)) (T, httpwire.CheckAnswer, error) {
+// Transient while the wait for a slot is bounded by ctx. It answers the row
+// and whether the item was found, or the read's error or the gate's refusal;
+// when ctx ended it answers ctx's error, and a deadline not above 0 is an
+// error with no read. callwire.ReadSource turns the answer into the open
+// check's wire answer.
+func ReadSource[T any](ctx context.Context, deadline time.Duration, b *Binding, read func(context.Context) (T, bool, error)) (row T, found bool, err error) {
 	var zero T
 	if deadline <= 0 {
-		return zero, "", errNoDeadline
+		return zero, false, errNoDeadline
 	}
-	var (
-		row   T
-		found bool
-	)
-	err := b.Call(ctx, Person, func(ctx context.Context) error {
+	err = b.Call(ctx, Person, func(ctx context.Context) error {
 		rctx, cancel := context.WithTimeout(ctx, deadline)
 		defer cancel()
-		var err error
-		row, found, err = read(rctx)
-		return err
+		var rerr error
+		row, found, rerr = read(rctx)
+		return rerr
 	})
 	switch {
 	case ctx.Err() != nil:
-		return zero, "", ctx.Err()
+		return zero, false, ctx.Err()
 	case err != nil:
-		return zero, httpwire.CheckError, err
+		return zero, false, err
 	case !found:
-		return zero, httpwire.CheckGone, nil
+		return zero, false, nil
 	}
-	return row, httpwire.CheckUpdated, nil
+	return row, true, nil
 }

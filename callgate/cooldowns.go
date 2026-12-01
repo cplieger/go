@@ -26,7 +26,7 @@ func NewCooldowns(d map[string]time.Duration) *Cooldowns {
 }
 
 // Check answers nil when (action, item) may run now, else a
-// *RefusedError{Code: "cooldown_active"} whose Until is the key's deadline.
+// *RefusedError{Code: CodeCooldownActive} whose Until is the key's deadline.
 func (c *Cooldowns) Check(action, item string) error {
 	k := cooldownKey{action, item}
 	c.mu.Lock()
@@ -39,7 +39,7 @@ func (c *Cooldowns) Check(action, item string) error {
 		delete(c.until, k)
 		return nil
 	}
-	return &RefusedError{Code: "cooldown_active", Until: until}
+	return &RefusedError{Code: CodeCooldownActive, Until: until}
 }
 
 // Start starts (action, item)'s cooldown when o is OutcomeOK or

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpclient"
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -98,27 +97,27 @@ func (b *Binding) admit(ctx context.Context, c Class) (Config, error) {
 	}
 	now := time.Now()
 	if cred.disabled {
-		return Config{}, g.refuse("upstream_credential_disabled", time.Time{})
+		return Config{}, g.refuse(CodeCredentialDisabled, time.Time{})
 	}
 	if until := g.holds[""]; until.After(now) {
-		return Config{}, g.refuse("upstream_held", until)
+		return Config{}, g.refuse(CodeHeld, until)
 	}
 	if cred.authUntil.After(now) {
-		return Config{}, g.refuse("upstream_credential_wait", cred.authUntil)
+		return Config{}, g.refuse(CodeCredentialWait, cred.authUntil)
 	}
 	if c == Background {
 		if g.cool.until.After(now) {
-			return Config{}, g.refuse("upstream_cooling", g.cool.until)
+			return Config{}, g.refuse(CodeCooling, g.cool.until)
 		}
 		if until, capped := g.paced(now); capped {
-			return Config{}, g.refuse("upstream_paced", until)
+			return Config{}, g.refuse(CodePaced, until)
 		}
 	}
 	return g.cfg, nil
 }
 
 // refuse is the gate's refusal of code until until; g.mu is held.
-func (g *Gate) refuse(code httpserver.ErrorCode, until time.Time) error {
+func (g *Gate) refuse(code Code, until time.Time) error {
 	return &RefusedError{Code: code, Service: g.cfg.Service, Until: until}
 }
 
@@ -129,7 +128,7 @@ func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Se
 	rec, found, err := g.cfg.Disables.Disable(ctx, svc)
 	if err != nil {
 		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be read", "service", svc, "err", err)
-		return g.refuse("upstream_credential_wait", time.Now().Add(busyWait))
+		return g.refuse(CodeCredentialWait, time.Now().Add(busyWait))
 	}
 	if !found {
 		c.checked = true
@@ -138,7 +137,7 @@ func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Se
 	match, err := g.cfg.Disables.Verify(ctx, rec.Fingerprint, credential)
 	if err != nil {
 		g.logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable record", "service", svc, "err", err)
-		return g.refuse("upstream_credential_wait", time.Now().Add(busyWait))
+		return g.refuse(CodeCredentialWait, time.Now().Add(busyWait))
 	}
 	switch {
 	case match:
@@ -178,7 +177,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (s
 	a := cfg.answer(err)
 	switch a.Kind {
 	case Deferred:
-		return "deferred", a, &RefusedError{Code: "upstream_reserve", Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
+		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
 	case Limited:
 		// The upstream's limit is the service's, so a released binding's
 		// answer still holds it.

@@ -12,9 +12,6 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/httpclient"
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
-	"github.com/cplieger/go/httpwire"
 )
 
 func TestStateShowsWorst(t *testing.T) {
@@ -186,55 +183,4 @@ func TestDeferredAnswersReserve(t *testing.T) {
 		}).Bind(secret("key-a"))
 		refusedUntil(t, b.Call(t.Context(), callgate.Background, returns(wrapped())), "upstream_reserve", time.Time{})
 	})
-}
-
-func TestCodeSpecs(t *testing.T) {
-	specs := callgate.CodeSpecs()
-	want := map[httpserver.ErrorCode]int{
-		"upstream_held":                http.StatusServiceUnavailable,
-		"upstream_cooling":             http.StatusServiceUnavailable,
-		"upstream_credential_wait":     http.StatusServiceUnavailable,
-		"upstream_credential_disabled": http.StatusServiceUnavailable,
-		"upstream_reserve":             http.StatusTooManyRequests,
-		"upstream_paced":               http.StatusTooManyRequests,
-		"write_cap_reached":            http.StatusTooManyRequests,
-		"cooldown_active":              http.StatusTooManyRequests,
-	}
-	if len(specs) != len(want) {
-		t.Errorf("CodeSpecs holds %d codes, want %d: %v", len(specs), len(want), specs)
-	}
-	for code, status := range want {
-		s, ok := specs[code]
-		if !ok {
-			t.Errorf("CodeSpecs lacks %s", code)
-			continue
-		}
-		if s.Status != status || !s.NoEffect || s.Remediation == "" {
-			t.Errorf("%s = %+v, want status %d, NoEffect and a remediation", code, s, status)
-		}
-	}
-	// store_unavailable is the first wave's own code and write_unreserved
-	// never reaches the wire: the source writes both, CodeSpecs declares
-	// neither.
-	for _, code := range []httpserver.ErrorCode{"store_unavailable", "write_unreserved"} {
-		if _, ok := specs[code]; ok {
-			t.Errorf("CodeSpecs declares %s", code)
-		}
-		specs[code] = httpserver.CodeSpec{}
-	}
-	httpservertest.CheckCodeSpecs(t, ".", specs)
-	specs["upstream_held"] = httpserver.CodeSpec{Status: 1}
-	if again := callgate.CodeSpecs(); again["upstream_held"].Status != http.StatusServiceUnavailable {
-		t.Error("CodeSpecs returned its own map, not a copy")
-	}
-}
-
-func TestCodeSpecsAddOwned(t *testing.T) {
-	c := httpwire.NewCatalog()
-	if err := c.AddOwned(callgate.CodeSpecs()); err != nil {
-		t.Errorf("AddOwned(CodeSpecs()) onto a new catalog: %v", err)
-	}
-	if err := c.AddOwned(callgate.CodeSpecs()); err != nil {
-		t.Errorf("a second AddOwned(CodeSpecs()): %v", err)
-	}
 }

@@ -57,9 +57,9 @@ func (g *Gate) Reserve(ctx context.Context, n int) (*Reservation, error) {
 	until, fits, err := w.room(ctx, wc, now, held, n)
 	switch {
 	case err != nil:
-		return nil, &RefusedError{Code: "store_unavailable", Service: svc, Err: err}
+		return nil, &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: err}
 	case !fits:
-		return nil, &RefusedError{Code: "write_cap_reached", Service: svc, Until: until}
+		return nil, &RefusedError{Code: CodeWriteCapReached, Service: svc, Until: until}
 	}
 	r := &Reservation{g: g, done: ctx.Done(), units: n}
 	r.deadline, _ = ctx.Deadline()
@@ -207,10 +207,10 @@ func (g *Gate) turnOver(r *http.Request, wc *WriteCap, svc string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if res == nil || res.g != g || !res.live(time.Now()) {
-		return &RefusedError{Code: "write_unreserved", Service: svc}
+		return &RefusedError{Code: CodeWriteUnreserved, Service: svc}
 	}
 	if err := wc.Store.AddWrite(ctx, time.Now()); err != nil {
-		return &RefusedError{Code: "store_unavailable", Service: svc, Err: err}
+		return &RefusedError{Code: CodeStoreUnavailable, Service: svc, Err: err}
 	}
 	res.units--
 	return nil
