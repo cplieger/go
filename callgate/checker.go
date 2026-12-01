@@ -44,7 +44,7 @@ func NewChecker[K comparable, R any](check func(ctx context.Context, key K) (R, 
 	unseen := func(ctx context.Context, key K, p *coalesce.PanicError) {
 		o.logger.ErrorContext(ctx, "callgate: a check panicked after every caller left", "key", key, "panic", p.Value, "stack", string(p.Stack))
 	}
-	return &Checker[K, R]{check: check, runs: coalesce.New[K, R](unseen)}
+	return &Checker[K, R]{check: check, runs: coalesce.New[K, R](unseen, nil)}
 }
 
 // Check joins a running check of key or starts one, and answers its result.

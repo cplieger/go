@@ -82,20 +82,22 @@ func NewCache[T any](found func(T) bool, opts ...CacheOption) *Cache[T] {
 	unseen := func(ctx context.Context, key string, p *coalesce.PanicError) {
 		o.logger.ErrorContext(ctx, "callgate: a cache fetch panicked after every caller left", "key", key, "panic", p.Value, "stack", string(p.Stack))
 	}
-	return &Cache[T]{found: found, entries: map[string]*entry[T]{}, flights: coalesce.New[string, T](unseen), opts: o}
+	c := &Cache[T]{found: found, entries: map[string]*entry[T]{}, opts: o}
+	c.flights = coalesce.New[string, T](unseen, c.set)
+	return c
 }
 
 // NonEmpty is NewCache's found for a slice: a hit holds at least one element.
 func NonEmpty[E any](s []E) bool { return len(s) > 0 }
 
-// GetOrFetch returns key's live value, else fn's, kept when fn succeeds.
-// Concurrent calls for one key share one fn on the first caller's context
-// values; a caller whose ctx ends first gets ctx's error, fn's context ends
-// at Close or once every waiting caller left, and a later call starts afresh.
-// A caller missing the kept value just as a fetch of its key ends may start
-// one more fetch after it. After Close it answers an error and starts nothing.
-// A panic in fn re-panics in every caller still waiting, with fn's panic value
-// and stack, and with none left it is logged.
+// GetOrFetch returns key's live value, else fn's, kept when fn succeeds
+// while a caller still waits on it, so a fetch every caller left never
+// overwrites a newer one's value. Concurrent calls for one key share one fn
+// on the first caller's context values; a caller whose ctx ends first gets
+// ctx's error, and fn's context ends at Close or once every caller left. A
+// caller missing the kept value as a fetch ends may start one more. After
+// Close it answers an error and starts nothing. A panic in fn re-panics in
+// every caller still waiting, with its value and stack, else it is logged.
 func (c *Cache[T]) GetOrFetch(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
 	c.mu.Lock()
 	if c.closed {
@@ -108,13 +110,7 @@ func (c *Cache[T]) GetOrFetch(ctx context.Context, key string, fn func(context.C
 		return v, nil
 	}
 	c.mu.Unlock()
-	return c.flights.Do(ctx, key, func(ctx context.Context) (T, error) {
-		v, err := fn(ctx)
-		if err == nil {
-			c.set(key, v)
-		}
-		return v, err
-	})
+	return c.flights.Do(ctx, key, fn)
 }
 
 // Close ends every fetch in flight, including one every caller has left,
@@ -140,7 +136,8 @@ func (c *Cache[T]) live(key string) (T, bool) {
 }
 
 // set keeps value, first dropping every expired entry and then the least
-// recently used ones while a new key would pass the entry bound.
+// recently used ones while a new key would pass the entry bound. The flights
+// group calls it under its own lock, so it must not call the group.
 func (c *Cache[T]) set(key string, value T) {
 	now := time.Now()
 	ttl := c.opts.emptyTTL
