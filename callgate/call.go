@@ -64,7 +64,7 @@ func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) err
 	}
 	if c != Held {
 		if err := b.g.slots.acquire(ctx, c == Person || ctx.Value(priorityKey) != nil); err != nil {
-			return callEnd{result: resultCanceled}, err
+			return callEnd{result: resultCanceled}, b.g.stopped(err)
 		}
 		defer b.g.slots.release()
 	}
@@ -87,6 +87,9 @@ func (b *Binding) admit(ctx context.Context, c Class) (Config, error) {
 		return Config{}, ErrReleased
 	}
 	g := b.g
+	if err := g.left(); err != nil {
+		return Config{}, err
+	}
 	g.mu.Lock()
 	defer g.unlock()
 	cred := g.credential(b.key)
@@ -99,7 +102,7 @@ func (b *Binding) admit(ctx context.Context, c Class) (Config, error) {
 	if cred.disabled {
 		return Config{}, g.refuse(CodeCredentialDisabled, time.Time{})
 	}
-	if until := g.holds[""]; until.After(now) {
+	if until := g.wholeHold(now); until.After(now) {
 		return Config{}, g.refuse(CodeHeld, until)
 	}
 	if cred.authUntil.After(now) {
@@ -124,10 +127,10 @@ func (g *Gate) refuse(code Code, until time.Time) error {
 // firstCall compares the credential's first call with the stored record. A
 // nil error admits the call to the remaining rules; g.mu is held.
 func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Secret) error {
-	svc := g.cfg.Service
-	rec, found, err := g.cfg.Disables.Disable(ctx, svc)
+	name := g.name
+	rec, found, err := g.cfg.Disables.Disable(ctx, name)
 	if err != nil {
-		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be read", "service", svc, "err", err)
+		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be read", "gate", name, "err", err)
 		return g.refuse(CodeCredentialWait, time.Now().Add(busyWait))
 	}
 	if !found {
@@ -136,7 +139,7 @@ func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Se
 	}
 	match, err := g.cfg.Disables.Verify(ctx, rec.Fingerprint, credential)
 	if err != nil {
-		g.logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable record", "service", svc, "err", err)
+		g.logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable record", "gate", name, "err", err)
 		return g.refuse(CodeCredentialWait, time.Now().Add(busyWait))
 	}
 	switch {
@@ -144,8 +147,8 @@ func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Se
 		g.setDisabled(&c.key, rec.Reason)
 	case c.key == g.latest:
 		// The person replaced the refused credential.
-		if err := g.cfg.Disables.DeleteDisable(ctx, svc); err != nil {
-			g.logger.ErrorContext(ctx, "callgate: a replaced credential's disable record could not be deleted", "service", svc, "err", err)
+		if err := g.cfg.Disables.DeleteDisable(ctx, name); err != nil {
+			g.logger.ErrorContext(ctx, "callgate: a replaced credential's disable record could not be deleted", "gate", name, "err", err)
 			return nil
 		}
 		g.setDisabled(nil, "")
@@ -161,7 +164,7 @@ func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Se
 func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (string, Answer, error) {
 	switch {
 	case err == nil:
-		if !b.released.Load() {
+		if b.live() {
 			g.mu.Lock()
 			g.succeeded(b.key)
 			g.unlock()
@@ -185,15 +188,15 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (s
 		g.hold(cfg, a)
 		g.unlock()
 	case Refused, Transient:
-		if !b.released.Load() {
-			g.mu.Lock()
+		g.mu.Lock()
+		if b.live() {
 			if a.Kind == Transient {
 				g.transient(a)
 			} else if !b.credential.IsZero() {
 				g.refused(ctx, b, a)
 			}
-			g.unlock()
 		}
+		g.unlock()
 	}
 	return kindResult(a.Kind), a, err
 }
@@ -249,7 +252,26 @@ func (g *Gate) observeCall(c Class, result string, took time.Duration) {
 	g.mu.Lock()
 	svc, observe := g.cfg.Service, g.cfg.Observer.Call
 	g.mu.Unlock()
-	if observe != nil {
+	if observe == nil {
+		return
+	}
+	g.obs.RLock()
+	defer g.obs.RUnlock()
+	if !g.silent {
 		observe(svc, c, result, took)
 	}
+}
+
+// live reports whether b's answers still teach its gate: b is not released
+// and the gate is in its Set. Read under g.mu, so a gate leaving its Set
+// meets no record written after its own delete.
+func (b *Binding) live() bool { return !b.released.Load() && b.g.left() == nil }
+
+// stopped is err from a wait, ErrRemoved or ErrClosed when the gate left its
+// Set during it.
+func (g *Gate) stopped(err error) error {
+	if errors.Is(err, errLeft) {
+		return g.left()
+	}
+	return err
 }

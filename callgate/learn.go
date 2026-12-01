@@ -88,6 +88,15 @@ func (g *Gate) succeeded(key [32]byte) {
 // held.
 func (g *Gate) hold(cfg *Config, a Answer) {
 	now := time.Now()
+	if a.Scope == ScopeGroup {
+		if g.group != nil {
+			g.group.hold(a, now)
+			g.groupMoved = true
+			g.publish(now)
+			return
+		}
+		a.Pool = ""
+	}
 	var end time.Time
 	switch {
 	case a.RetryAfter > 0:
@@ -128,9 +137,11 @@ func (g *Gate) latestHold(now time.Time) (pool string, until time.Time) {
 // service's, the pool's own, and for an attempt naming no pool any pool's,
 // since the gate cannot tell it draws elsewhere.
 func (g *Gate) heldFor(pool string, now time.Time) (time.Time, bool) {
-	until := g.holds[""]
+	until := g.wholeHold(now)
 	if pool == "" {
-		_, until = g.latestHold(now)
+		if _, u := g.latestHold(now); u.After(until) {
+			until = u
+		}
 	} else if u := g.holds[pool]; u.After(until) {
 		until = u
 	}
@@ -190,13 +201,13 @@ func refusalReason(what string, a Answer) string {
 func (g *Gate) disable(ctx context.Context, b *Binding, c *credState, reason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	svc := g.cfg.Service
+	name := g.name
 	fp, err := g.cfg.Disables.Hash(ctx, b.credential)
 	if err == nil {
-		err = g.cfg.Disables.PutDisable(ctx, Record{At: time.Now(), Service: svc, Fingerprint: fp, Reason: reason})
+		err = g.cfg.Disables.PutDisable(ctx, Record{At: time.Now(), Gate: name, Fingerprint: fp, Reason: reason})
 	}
 	if err != nil {
-		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written", "service", svc, "err", err)
+		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written", "gate", name, "err", err)
 		return
 	}
 	g.setDisabled(&c.key, reason)

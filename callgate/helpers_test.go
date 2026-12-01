@@ -42,13 +42,13 @@ func (s *store) fault(field *error, err error) {
 	*field = err
 }
 
-func (s *store) Disable(_ context.Context, svc string) (callgate.Record, bool, error) {
+func (s *store) Disable(_ context.Context, gate string) (callgate.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.readErr != nil {
 		return callgate.Record{}, false, s.readErr
 	}
-	r, ok := s.recs[svc]
+	r, ok := s.recs[gate]
 	return r, ok, nil
 }
 
@@ -58,17 +58,17 @@ func (s *store) PutDisable(_ context.Context, r callgate.Record) error {
 	if s.putErr != nil {
 		return s.putErr
 	}
-	s.recs[r.Service] = r
+	s.recs[r.Gate] = r
 	return nil
 }
 
-func (s *store) DeleteDisable(_ context.Context, svc string) error {
+func (s *store) DeleteDisable(_ context.Context, gate string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.putErr != nil {
 		return s.putErr
 	}
-	delete(s.recs, svc)
+	delete(s.recs, gate)
 	return nil
 }
 
@@ -92,9 +92,14 @@ func (s *store) Verify(_ context.Context, fp string, c masked.Secret) (bool, err
 
 func (s *store) record(t *testing.T) (callgate.Record, bool) {
 	t.Helper()
+	return s.named(service)
+}
+
+// named is the record kept under the gate name gate.
+func (s *store) named(gate string) (callgate.Record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.recs[service]
+	r, ok := s.recs[gate]
 	return r, ok
 }
 

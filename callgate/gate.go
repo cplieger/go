@@ -16,24 +16,38 @@ import (
 // for the process.
 type Gate struct {
 	// lastStart is the latest Background start, which Spacing counts from.
-	lastStart     time.Time
-	holds         map[string]time.Time // by pool; "" holds the whole service
-	logger        *slog.Logger
+	lastStart time.Time
+	stopErr   error
+	holds     map[string]time.Time // by pool; "" holds the whole service
+	logger    *slog.Logger
+	ends      *time.Timer // fires at published.Until, which is a change too
+	group     *group      // nil outside a group
+	// stop closes when the gate leaves its Set, after stopErr is set.
+	stop          chan struct{}
 	published     State
 	disableReason string // the stored record's Reason while one is mirrored
-	cfg           Config
-	pending       []State     // published while mu was held, for the observer
-	ends          *time.Timer // fires at published.Until, which is a change too
-	spent         []attemptTime
-	creds         []*credState // most recently used first
-	slots         slots
-	writes        writes
+	// name keys the disable record and the log lines: Service, or
+	// Service/key for a gate of a Set.
+	name    string
+	cfg     Config
+	pending []State      // published while mu was held, for the observer
+	creds   []*credState // most recently used first
+	spent   []attemptTime
+	writes  writes
+	slots   slots
 	// cool is the Transient cooldown: its end, its step on the curve, the
 	// failures inside the window and the last one's cause.
 	cool     cooling
 	holdStep int // the whole-service curve's step
-	mu       sync.Mutex
-	latest   [32]byte // the newest binding's credential key
+	// obs is read-held while an observer runs, so leaving the Set waits
+	// for it and silent then holds every later call back.
+	obs    sync.RWMutex
+	mu     sync.Mutex
+	latest [32]byte // the newest binding's credential key
+	silent bool
+	// groupMoved is this gate's learning moving its group's hold, which
+	// unlock tells the other members.
+	groupMoved bool
 }
 
 // credState is one credential's memory; disabled mirrors a stored record
@@ -84,6 +98,8 @@ type State struct {
 	Health Health
 	Code   StateCode
 	Reason string
+	// Group names the group whose hold this is, empty for the gate's own.
+	Group string
 }
 
 const (
@@ -101,10 +117,16 @@ func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once 
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight}}
-	g.set(&cfg)
+	return build(&cfg, cfg.Service, nil), nil
+}
+
+// build is a gate over a validated cfg, keyed name, in grp when not nil.
+func build(cfg *Config, name string, grp *group) *Gate {
+	stop := make(chan struct{})
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, group: grp, stop: stop}
+	g.set(cfg)
 	g.published = State{Health: HealthOK}
-	return g, nil
+	return g
 }
 
 func (g *Gate) set(cfg *Config) {
@@ -218,7 +240,12 @@ func (g *Gate) stateAt(now time.Time) State {
 	case latest != nil && latest.authUntil.After(now):
 		return State{Health: HealthDegraded, Code: StateCredentialWait, Until: latest.authUntil, Reason: "the credential was refused; retrying after a wait"}
 	}
-	if pool, until := g.latestHold(now); !until.IsZero() {
+	pool, until := g.latestHold(now)
+	if gu := g.groupHold(now); !gu.IsZero() && !gu.Before(until) {
+		name := g.group.name
+		return State{Health: HealthDegraded, Code: StateHeld, Until: gu, Reason: "rate limited across group " + name, Group: name}
+	}
+	if !until.IsZero() {
 		if pool == "" {
 			return State{Health: HealthDegraded, Code: StateSlowed, Until: until, Reason: "rate limited"}
 		}
@@ -234,7 +261,7 @@ func (g *Gate) stateAt(now time.Time) State {
 // and unlock delivers it.
 func (g *Gate) publish(now time.Time) {
 	s := g.stateAt(now)
-	if old := g.published; s.Health == old.Health && s.Code == old.Code && s.Reason == old.Reason && s.Until.Equal(old.Until) {
+	if old := g.published; s.Health == old.Health && s.Code == old.Code && s.Reason == old.Reason && s.Group == old.Group && s.Until.Equal(old.Until) {
 		return
 	}
 	g.published = s
@@ -245,13 +272,14 @@ func (g *Gate) publish(now time.Time) {
 }
 
 // armEnd republishes the state after d, when the published state's Until
-// passes with no call to notice it; d not above 0 is no end. g.mu is held.
+// passes with no call to notice it; d not above 0, or a gate out of its
+// Set, is no end. g.mu is held.
 func (g *Gate) armEnd(d time.Duration) {
 	if g.ends != nil {
 		g.ends.Stop()
 		g.ends = nil
 	}
-	if d <= 0 {
+	if d <= 0 || g.left() != nil {
 		return
 	}
 	g.ends = time.AfterFunc(d, func() {
@@ -262,15 +290,40 @@ func (g *Gate) armEnd(d time.Duration) {
 }
 
 // unlock releases g.mu, then hands the observer each state published under
-// it, so the observer may call back into the gate.
+// it, so the observer may call back into the gate, and tells the group a
+// hold this gate's learning started.
 func (g *Gate) unlock() {
-	pending, svc, observe := g.pending, g.cfg.Service, g.cfg.Observer.State
-	g.pending = nil
+	pending, svc, observe, moved := g.pending, g.cfg.Service, g.cfg.Observer.State, g.groupMoved
+	g.pending, g.groupMoved = nil, false
 	g.mu.Unlock()
-	if observe == nil {
-		return
+	if observe != nil && len(pending) > 0 {
+		g.obs.RLock()
+		if !g.silent {
+			for _, s := range pending {
+				observe(svc, s)
+			}
+		}
+		g.obs.RUnlock()
 	}
-	for _, s := range pending {
-		observe(svc, s)
+	if moved {
+		g.group.tell(g)
 	}
+}
+
+// groupHold is the end of g's group's running hold, zero when none runs.
+func (g *Gate) groupHold(now time.Time) time.Time {
+	if g.group == nil {
+		return time.Time{}
+	}
+	return g.group.heldUntil(now)
+}
+
+// wholeHold is the end of the hold that refuses every call: the service's
+// own or its group's, whichever is later.
+func (g *Gate) wholeHold(now time.Time) time.Time {
+	until := g.holds[""]
+	if gu := g.groupHold(now); gu.After(until) {
+		until = gu
+	}
+	return until
 }

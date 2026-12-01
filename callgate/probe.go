@@ -24,7 +24,7 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		err = g.slots.acquire(ctx, true)
 		if err != nil {
 			result = resultCanceled
-			return false, err
+			return false, g.stopped(err)
 		}
 		defer g.slots.release()
 		err = g.admitProbe()
@@ -60,9 +60,13 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 }
 
 func (g *Gate) admitProbe() error {
+	if err := g.left(); err != nil {
+		return err
+	}
 	g.mu.Lock()
 	defer g.unlock()
-	if until := g.holds[""]; until.After(time.Now()) {
+	now := time.Now()
+	if until := g.wholeHold(now); until.After(now) {
 		return g.refuse(CodeHeld, until)
 	}
 	return nil
@@ -88,8 +92,8 @@ func (g *Gate) clearRecord(ctx context.Context, credential masked.Secret) (bool,
 	if credential.IsZero() {
 		return false, nil
 	}
-	svc := g.cfg.Service
-	rec, found, err := g.cfg.Disables.Disable(ctx, svc)
+	name := g.name
+	rec, found, err := g.cfg.Disables.Disable(ctx, name)
 	if err != nil || !found {
 		return false, err
 	}
@@ -97,7 +101,7 @@ func (g *Gate) clearRecord(ctx context.Context, credential masked.Secret) (bool,
 	if err != nil || !match {
 		return false, err
 	}
-	if err := g.cfg.Disables.DeleteDisable(ctx, svc); err != nil {
+	if err := g.cfg.Disables.DeleteDisable(ctx, name); err != nil {
 		return false, err
 	}
 	g.setDisabled(nil, "")

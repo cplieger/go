@@ -48,7 +48,22 @@ type Answer struct {
 	Attributed bool
 	// Unsure is the client saying the call may have run whatever its status.
 	Unsure bool
+	// Scope is, for Limited, how far the hold reaches.
+	Scope Scope
 }
+
+// Scope is how far a Limited answer's hold reaches.
+type Scope uint8
+
+// The scopes.
+const (
+	// ScopeGate holds this gate alone: the answer's pool, or its whole
+	// service.
+	ScopeGate Scope = iota
+	// ScopeGroup holds every gate of this gate's group (see InGroup),
+	// whatever Pool reads. A gate in no group holds its whole service.
+	ScopeGroup
+)
 
 // Class is who a call is for, which decides its place in the slots and the
 // rules that refuse it.

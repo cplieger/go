@@ -304,7 +304,7 @@ func TestRefusalLadder(t *testing.T) {
 		time.Sleep(30 * time.Minute)
 		_ = b.Call(t.Context(), callgate.Background, returns(refused()))
 		rec, found := st.record(t)
-		if !found || rec.Fingerprint != "fp:key-a" || rec.Service != service || !rec.At.Equal(time.Now()) {
+		if !found || rec.Fingerprint != "fp:key-a" || rec.Gate != service || !rec.At.Equal(time.Now()) {
 			t.Errorf("record = %+v, %v; want key-a's fingerprint, the service and now", rec, found)
 		}
 		called, err := ran(t, b, callgate.Person)
