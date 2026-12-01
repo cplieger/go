@@ -746,15 +746,6 @@
         "x-access": {
           "class": "session"
         },
-        "x-events-access": {
-          "job_done": {
-            "class": "key",
-            "scope": "read"
-          },
-          "note_changed": {
-            "class": "session"
-          }
-        },
         "x-feed": {
           "version": 1
         }
@@ -2524,8 +2515,7 @@
         "summary": "Recent notes",
         "x-access": {
           "class": "session"
-        },
-        "x-personal": true
+        }
       }
     },
     "/api/notes/{id}": {

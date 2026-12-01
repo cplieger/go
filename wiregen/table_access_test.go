@@ -156,27 +156,41 @@ func TestPersonOnlyExtension(t *testing.T) {
 	})
 }
 
-func TestPersonalAndShownOnce(t *testing.T) {
+func TestShownOnce(t *testing.T) {
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
 	for _, c := range []struct {
-		row, member string
-		want        bool
+		row  string
+		want bool
 	}{
-		{"notes.recent", "x-personal", true},
-		{"keys.rotate", "x-shown-once", true},
-		{"notes.recent", "x-shown-once", false},
-		{"keys.rotate", "x-personal", false},
-		{"notes.read", "x-personal", false},
-		{"notes.read", "x-shown-once", false},
+		{"keys.rotate", true},
+		{"notes.recent", false},
+		{"notes.read", false},
 	} {
-		t.Run(c.row+" "+c.member, func(t *testing.T) {
-			v, ok := operationOf(doc, rowNamed(t, d, c.row))[c.member]
+		t.Run(c.row, func(t *testing.T) {
+			v, ok := operationOf(doc, rowNamed(t, d, c.row))["x-shown-once"]
 			switch {
 			case c.want && v != true:
-				t.Errorf("%s = %v, want true", c.member, v)
+				t.Errorf("x-shown-once = %v, want true", v)
 			case !c.want && ok:
-				t.Errorf("%s = %v, want absent", c.member, v)
+				t.Errorf("x-shown-once = %v, want absent", v)
+			}
+		})
+	}
+}
+
+// TestNoReaderOnlyExtensions pins that a Personal row and a stream's event
+// Readers add no member to the document: no consumer reads them.
+func TestNoReaderOnlyExtensions(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	for _, c := range []struct{ row, member string }{
+		{"notes.recent", "x-personal"},
+		{"events.stream", "x-events-access"},
+	} {
+		t.Run(c.row+" "+c.member, func(t *testing.T) {
+			if v, ok := operationOf(doc, rowNamed(t, d, c.row))[c.member]; ok {
+				t.Errorf("%s carries %s %v", c.row, c.member, v)
 			}
 		})
 	}
@@ -200,18 +214,6 @@ func TestReasonsExtension(t *testing.T) {
 	}
 	if strings.Contains(client, "NotesReadReasons") {
 		t.Error("the client writes a reasons interface for a row with no Reasons")
-	}
-}
-
-func TestEventReadersExtension(t *testing.T) {
-	d := derivedTable(t)
-	doc := tableDoc(t, d)
-	want := `{"job_done":{"class":"key","scope":"read"},"note_changed":{"class":"session"}}`
-	if got := jsonOf(t, operationOf(doc, rowNamed(t, d, "events.stream"))["x-events-access"]); got != want {
-		t.Errorf("x-events-access = %s, want %s (heartbeat has no Readers)", got, want)
-	}
-	if v, ok := operationOf(doc, rowNamed(t, d, "notes.read"))["x-events-access"]; ok {
-		t.Errorf("notes.read carries x-events-access %v", v)
 	}
 }
 

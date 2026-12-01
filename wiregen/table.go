@@ -282,9 +282,6 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 	if row.Access.PersonOnly || len(row.PersonActions) > 0 {
 		ext["x-person-only"] = map[string]any{"actions": append([]string{}, row.PersonActions...), kwDescription: personOnlyText}
 	}
-	if row.Personal {
-		ext["x-personal"] = true
-	}
 	if row.ShownOnce {
 		ext["x-shown-once"] = true
 	}
@@ -301,15 +298,6 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 			reasons[string(code)] = r
 		}
 		ext["x-reasons"] = reasons
-	}
-	readers := map[string]any{}
-	for _, ev := range row.Events {
-		if ev.Readers != (httpwire.Access{}) {
-			readers[ev.Name] = accessValue(ev.Readers)
-		}
-	}
-	if len(readers) > 0 {
-		ext["x-events-access"] = readers
 	}
 	return ext
 }
