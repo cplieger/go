@@ -29,7 +29,9 @@ type Result struct {
 }
 
 // OutcomeOf decides whether a write that answered err, classified a, ran:
-// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused, then an
+// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused (Act
+// answers OutcomeUnknown instead when Wrap sent an attempt of the action
+// before refusing its retry), then an
 // Unsure answer OutcomeUnknown, an answer that refused OutcomeRefused, and
 // a Transient answer by its attribution or cause. It needs no Binding, so a
 // write that crosses no gate builds its own Answer. An answer of no Kind is
@@ -83,6 +85,9 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		return Result{Outcome: OutcomeOK}
 	case !end.ran:
 		return Result{Outcome: OutcomeRefused, Err: err}
+	case end.sent && end.answer.Unsure:
+		// A retry refused after a sent attempt: that attempt may have run.
+		return Result{Outcome: OutcomeUnknown, Answer: end.answer, Err: err}
 	}
 	return Result{Outcome: OutcomeOf(err, end.answer), Answer: end.answer, Err: err}
 }

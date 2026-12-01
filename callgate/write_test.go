@@ -588,3 +588,54 @@ func TestReleaseKeepsOtherReservations(t *testing.T) {
 		}
 	})
 }
+
+// sentThenRefused is a gate whose keyed write is answered 503 once and whose
+// retry finds its one reserved unit spent, with the action's fn.
+func sentThenRefused(t *testing.T) (*callgate.Gate, *callgate.Binding, *callgate.Reservation, func(context.Context) error) {
+	t.Helper()
+	first := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	})
+	g := newGate(t, newStore(), githubWrites(&writeStore{}))
+	retry := httpclient.NewRetryRoundTripper(g.Wrap(first), httpclient.TransportConfig{MaxAttempts: 3, BaseDelay: time.Second})
+	r, err := g.Reserve(t.Context(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/", http.NoBody)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Idempotency-Key", "k1")
+		resp, err := retry.RoundTrip(req)
+		if err != nil {
+			return err
+		}
+		return resp.Body.Close()
+	}
+	return g, g.Bind(secret("key-a")), r, fn
+}
+
+// TestRefusedRetryAfterSentWrite: a write sent once and then refused on its
+// retry may have run, and its first answer still teaches the gate.
+func TestRefusedRetryAfterSentWrite(t *testing.T) {
+	inBubble(t, "act_is_unknown", func(t *testing.T) {
+		_, b, r, fn := sentThenRefused(t)
+		res := b.Act(callgate.WithReservation(t.Context(), r), callgate.Person, fn)
+		if res.Outcome != callgate.OutcomeUnknown {
+			t.Errorf("Act = %+v, want OutcomeUnknown for a write sent before its retry was refused", res)
+		}
+		refusal(t, res.Err, "write_unreserved")
+	})
+	inBubble(t, "call_learns_the_send", func(t *testing.T) {
+		_, b, r, fn := sentThenRefused(t)
+		for range 4 {
+			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
+		}
+		_ = b.Call(callgate.WithReservation(t.Context(), r), callgate.Person, fn)
+		if called, err := ran(t, b, callgate.Background); called {
+			t.Errorf("Background after four transients and a sent write refused on retry: ran, err %v; want upstream_cooling", err)
+		}
+	})
+}

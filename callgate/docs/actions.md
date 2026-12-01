@@ -10,14 +10,14 @@ Admission and the waits before the send (a trial read, the spacing, a slot) foll
 
 `fn` must send at most one attempt, because the gate cannot see a retry inside it. callgate adds no `Idempotency-Key` header to a write, so the retrying transport of [httpclient](https://github.com/cplieger/go/tree/main/httpclient), which retries a `POST` or another unsafe method only when it carries that header or the client sets `RetryNonIdempotent`, sends the write once. An action's client never sets `RetryNonIdempotent`.
 
-callgate adds no retry loop of its own: outbound retries belong to httpclient, and a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. A write that `Wrap` counts toward the write cap is refused `write_unreserved` and sent nowhere when a retry finds its reservation spent, as [The write cap and the time cap](write-cap.md) describes.
+callgate adds no retry loop of its own: outbound retries belong to httpclient, and a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. A write that `Wrap` counts toward the write cap is refused `write_unreserved` and sent nowhere when a retry finds its reservation spent, as [The write cap and the time cap](write-cap.md) describes. The attempt sent before that retry may have run, so the call learns it as a `Transient` answer and `Act` answers `OutcomeUnknown`.
 
 ## The outcome
 
 `OutcomeOf(err, answer)` decides, in this order:
 
 1. A nil error is `OutcomeOK`.
-2. A `*RefusedError` from the gate anywhere in the error is `OutcomeRefused`, because admission refuses before anything is sent.
+2. A `*RefusedError` from the gate anywhere in the error is `OutcomeRefused`, because admission refuses before anything is sent. `Act` answers `OutcomeUnknown` instead when `Wrap` sent an attempt of the action and then refused its retry: a retrying client sends again only after a retryable answer, which may follow a write that ran.
 3. An `Unsure` answer is `OutcomeUnknown`. The app's classifier sets `Unsure` when its client says the call may have run whatever its status, such as a merge the upstream accepted with no verdict yet.
 4. `Refused`, `Limited`, `Deferred`, or `OK` with an error, is `OutcomeRefused`: the upstream answered and refused, or the client held the call and sent nothing.
 5. `Transient` with a status is `OutcomeRefused` when the answer is `Attributed` to the upstream itself, else `OutcomeUnknown`. A reverse proxy's 502 or 504 after it forwarded the request looks the same as the upstream's own, so only an attributed status shows the write did not run.

@@ -3,6 +3,7 @@ package callgate
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/go/httpclient"
@@ -21,7 +22,14 @@ const (
 	classKey ctxKey = iota + 1
 	priorityKey
 	reservationKey
+	sentKey
 )
+
+// attempts counts the attempts g's Wrap sent inside one call.
+type attempts struct {
+	g *Gate
+	n atomic.Int32
+}
 
 // classOf is the class of the call ctx runs under, 0 outside any call.
 func classOf(ctx context.Context) Class {
@@ -44,12 +52,13 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 }
 
 // callEnd is how one call ended: its Observer result, fn's time, the answer
-// learned from fn's error, and whether fn ran.
+// learned from fn's error, whether fn ran and whether Wrap sent an attempt.
 type callEnd struct {
 	result string
 	answer Answer
 	took   time.Duration
 	ran    bool
+	sent   bool
 }
 
 // run admits, waits and runs fn on ctx. With detach, fn and its learning
@@ -90,10 +99,11 @@ func (b *Binding) run(ctx context.Context, c Class, detach bool, fn func(context
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
+	sent := &attempts{g: b.g}
 	start := time.Now()
-	err = fn(context.WithValue(ctx, classKey, c))
-	end = callEnd{took: time.Since(start), ran: true}
-	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err)
+	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, sent))
+	end = callEnd{took: time.Since(start), ran: true, sent: sent.n.Load() > 0}
+	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, end.sent)
 	return end, err
 }
 
@@ -172,8 +182,9 @@ func (g *Gate) refuse(code Code, until time.Time) error {
 
 // learn turns fn's error into the call's result, its answer and at most one
 // transition. A fn cut by ctx's end teaches nothing, and its answer is a
-// Transient one, since what it sent may have run.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (string, Answer, error) {
+// Transient one, since what it sent may have run. sent is whether Wrap sent
+// an attempt of the call.
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, sent bool) (string, Answer, error) {
 	switch {
 	case err == nil:
 		if b.live() {
@@ -185,11 +196,18 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (s
 	case ctx.Err() != nil:
 		return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
 	}
-	if re, ok := errors.AsType[*RefusedError](err); ok {
-		// Wrap refused an attempt: nothing was sent.
+	var a Answer
+	switch re, ok := errors.AsType[*RefusedError](err); {
+	case ok && !sent:
+		// Wrap refused the call's first attempt: nothing was sent.
 		return string(re.Code), Answer{}, err
+	case ok:
+		// Wrap refused a retry, which follows only a retryable answer, so
+		// the attempt sent before it failed that way and may have run.
+		a = Answer{Kind: Transient, Unsure: true}
+	default:
+		a = cfg.answer(err)
 	}
-	a := cfg.answer(err)
 	switch a.Kind {
 	case Deferred:
 		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}

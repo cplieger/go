@@ -45,6 +45,9 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
+	if n, _ := r.Context().Value(sentKey).(*attempts); n != nil && n.g == g {
+		n.n.Add(1)
+	}
 	start := time.Now()
 	resp, err := t.next.RoundTrip(r)
 	if err != nil {
