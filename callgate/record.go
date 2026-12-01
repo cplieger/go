@@ -121,19 +121,19 @@ func (g *Gate) put(ctx context.Context, st DisableStore, logger *slog.Logger, s 
 	if err != nil {
 		return err
 	}
-	recs, err := st.Disables(ctx, g.name)
+	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
 		return err
 	}
 	now := time.Now()
 	byAge := slices.SortedFunc(slices.Values(recs), func(a, b Record) int { return a.At.Compare(b.At) })
 	for _, r := range byAge[:max(0, len(byAge)-maxRecords+1)] {
-		if err := st.DeleteDisable(ctx, g.name, r.Fingerprint); err != nil {
+		if err := st.DeleteDisable(ctx, g.storeName, r.Fingerprint); err != nil {
 			return err
 		}
 		logger.WarnContext(ctx, "callgate: past 64 disable records the oldest was dropped, and its credential is no longer refused", "gate", g.name, "age", now.Sub(r.At))
 	}
-	return st.PutDisable(ctx, g.name, Record{At: now, Fingerprint: fp, Reason: s.reason})
+	return st.PutDisable(ctx, g.storeName, Record{At: now, Fingerprint: fp, Reason: s.reason})
 }
 
 // saved applies the end of s's write: a stored record is mirrored, a failed
@@ -182,7 +182,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	if checked {
 		return nil
 	}
-	recs, err := st.Disables(ctx, g.name)
+	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
 		logger.ErrorContext(ctx, "callgate: the credential's disable records could not be read", "gate", g.name, "err", err)
 		return g.busy()
@@ -296,7 +296,7 @@ func (g *Gate) deleteNaming(ctx context.Context, st DisableStore, credential mas
 	if credential.IsZero() {
 		return false, nil
 	}
-	recs, err := st.Disables(ctx, g.name)
+	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
 		return false, err
 	}
@@ -305,7 +305,7 @@ func (g *Gate) deleteNaming(ctx context.Context, st DisableStore, credential mas
 		return false, err
 	}
 	for _, r := range found {
-		if err := st.DeleteDisable(ctx, g.name, r.Fingerprint); err != nil {
+		if err := st.DeleteDisable(ctx, g.storeName, r.Fingerprint); err != nil {
 			return false, err
 		}
 	}

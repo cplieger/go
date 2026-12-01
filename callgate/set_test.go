@@ -468,9 +468,9 @@ func TestSetGatesIsolated(t *testing.T) {
 			t.Errorf("State = %+v, want disabled", st)
 		}
 		runs(t, two, b2)
-		rec, ok := st.named("user:1")
+		rec, ok := st.named(service + "/user:1")
 		if !ok || rec.Fingerprint != "fp:key-user:1" {
-			t.Errorf("record = %+v, %v; want user:1's record under its gate name", rec, ok)
+			t.Errorf("record = %+v, %v; want user:1's record under its Service and key", rec, ok)
 		}
 		if _, ok := st.named(service); ok {
 			t.Error("a Set gate wrote its record under its Service alone")
@@ -561,7 +561,7 @@ func TestRemove(t *testing.T) {
 		_, b := add(t, &s, st, "user:1", nil)
 		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		s.Remove("user:1")
-		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:key-user:1"}) {
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:key-user:1"}) {
 			t.Errorf("records after Remove = %v, want the refused key's kept", fps)
 		}
 		_, again := add(t, &s, st, "user:1", nil)
@@ -618,7 +618,7 @@ func TestRemove(t *testing.T) {
 		s.Remove("user:1")
 		close(release)
 		<-running
-		if rec, ok := st.named("user:1"); ok {
+		if rec, ok := st.named(service + "/user:1"); ok {
 			t.Errorf("a refusal after Remove wrote %+v", rec)
 		}
 	})
@@ -661,7 +661,7 @@ func TestClose(t *testing.T) {
 		if called, err := ran(t, b, callgate.Person); called || !errors.Is(err, callgate.ErrClosed) {
 			t.Errorf("a call after Close: ran %v, err %v; want ErrClosed", called, err)
 		}
-		if _, ok := st.named("user:2"); !ok {
+		if _, ok := st.named(service + "/user:2"); !ok {
 			t.Error("Close deleted a record, which must outlive the process")
 		}
 		if g, err := s.Add("user:3", config(st)); !errors.Is(err, callgate.ErrClosed) || g != nil {

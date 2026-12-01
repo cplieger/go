@@ -6,7 +6,7 @@ This page describes the order in which a gate admits a call, what it learns from
 
 A service is one upstream with its own limits: one subtitle site, one Sonarr instance, one Prowlarr indexer, one GitHub connection. The app builds one `Gate` per service with `New` and keeps it for the process, so a settings save that rebuilds the app's clients keeps the gate's state. A credential is bound with `Bind`, which makes it the newest binding. The gate keeps state for at most 4 credentials, dropping the least recently used, and a call under an old credential never changes the newest one's state.
 
-Two gates can share a credential. Each keeps its own state and its own disable records, keyed by the gate's name, so each disables the credential only on its own answers.
+Two gates can share a credential. Each keeps its own state and its own disable records under its store name, so each disables the credential only on its own answers. A gate built by `New` keeps its records under its `Service`, so give two such gates over one store two Services; [Records in a shared store](sets-and-groups.md#records-in-a-shared-store) has the names.
 
 ## The classes
 

@@ -6,7 +6,18 @@ This page describes `Set`, which keeps one gate per account a process connects w
 
 A `Set` is keyed by what owns the budget a gate paces, such as `installation:<id>`, `user:<id>`, `app:<id>`, `account:<id>` or `unauthenticated`. A key is 1 to 128 bytes of lowercase ASCII letters, digits, `_`, `:` and `/`. Tokens acting for one GitHub user share one primary budget, so they are credentials of one gate `user:<id>`, never a gate per token.
 
-The key is the gate's name. Its disable records and its observer's calls carry the key, and the app's metrics label should too. `Config.Service` stays the name on the wire, one `Service` for every gate of the set.
+The key is the gate's name. Its observer's calls and log lines carry the key, and the app's metrics label should too. `Config.Service` stays the name on the wire, one `Service` for every gate of the set.
+
+## Records in a shared store
+
+A gate's disable records are kept under its store name. A gate built by `New` uses its `Service`, such as `github`. A gate of a `Set` uses its `Service`, a `/` and its key, such as `github/user:1`. A `Service` holds no `/`, so one store can serve every gate of every Service:
+
+- Two Sets of different Services that share a key, `user:1` on `github` and on `gitlab`, keep apart records.
+- A gate built by `New` never meets a Set gate, even when its `Service` equals the Set's key.
+- Two gates built by `New` with one `Service` share one store name, so they read and erase each other's records. Give each its own `Service`, or add them to a `Set` under their own keys.
+- Two Sets of one `Service` that share a key share its records, since they count against one budget owner.
+
+The 64-record cap counts each store name apart, so a Set gate that forgets nothing never drops another gate's records.
 
 Each gate is isolated: its own state, its own refusal count per credential and its own records. A limit or a refused credential on one account holds only that account's calls. An app with fixed gates adds them once at start, or builds them with `New`. The zero `Set` is ready to use.
 
@@ -53,7 +64,7 @@ Any class may take the trial, so a gate whose callers are only people, or only `
 
 ## Bounds
 
-- A key or group name of at most 128 bytes.
+- A key or group name of 1 to 128 bytes of lowercase ASCII letters, digits, `_`, `:` and `/`.
 - Corroboration inside one minute.
 - A group backoff from 1 minute to 1 hour, started over after an hour with no group hold.
 - Every hold, the group's included, cut to 24 hours, with a WARN log line naming the gate.
