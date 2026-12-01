@@ -2,12 +2,29 @@ package callgate
 
 import (
 	"errors"
-	"maps"
-	"net/http"
 	"time"
+)
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpwire"
+// Code is a refusal's code, in the wire code grammar; callwire.CodeSpecs
+// declares every one an app's handler answers.
+type Code string
+
+// The codes a RefusedError carries.
+const (
+	CodeHeld               Code = "upstream_held"
+	CodeCooling            Code = "upstream_cooling"
+	CodeCredentialWait     Code = "upstream_credential_wait"     //nolint:gosec // G101: a wire code naming no secret
+	CodeCredentialDisabled Code = "upstream_credential_disabled" //nolint:gosec // G101: a wire code naming no secret
+	CodeReserve            Code = "upstream_reserve"
+	CodePaced              Code = "upstream_paced"
+	CodeWriteCapReached    Code = "write_cap_reached"
+	CodeCooldownActive     Code = "cooldown_active"
+	// CodeStoreUnavailable is the write cap's store failing; the app's
+	// catalog already declares it as the server's own code.
+	CodeStoreUnavailable Code = "store_unavailable"
+	// CodeWriteUnreserved is a write sent under no live reservation of this
+	// gate: a fault in the app's code, never an answer for its client.
+	CodeWriteUnreserved Code = "write_unreserved"
 )
 
 // RefusedError is the gate refusing a call or an attempt; nothing was sent.
@@ -17,7 +34,7 @@ type RefusedError struct {
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable.
 	Err     error
-	Code    httpserver.ErrorCode
+	Code    Code
 	Service string
 }
 
@@ -38,21 +55,6 @@ func (e *RefusedError) Error() string {
 
 func (e *RefusedError) Unwrap() error { return e.Err }
 
-// Wire is the refusal's envelope as of now, for the app's handler: its
-// RetryAfter is Until − now rounded up to the whole millisecond, so a client
-// never retries early, and never below zero; Upstream names Service, and is
-// nil when Service is empty.
-func (e *RefusedError) Wire(now time.Time) *httpwire.Error {
-	w := &httpwire.Error{Code: e.Code}
-	if d := e.Until.Sub(now); d > 0 {
-		w.RetryAfter = (d + time.Millisecond - 1).Truncate(time.Millisecond)
-	}
-	if e.Service != "" {
-		w.Upstream = &httpwire.Upstream{Service: e.Service}
-	}
-	return w
-}
-
 var (
 	// ErrReleased answers a call on a released binding.
 	ErrReleased = errors.New("callgate: the binding was released")
@@ -61,23 +63,3 @@ var (
 
 	errClass = errors.New("callgate: the class is not Person, Background or Held")
 )
-
-// codeSpecs holds the codes the gate's refusals answer. store_unavailable is
-// the server's own code and write_unreserved never reaches the wire, so
-// neither is declared here.
-var codeSpecs = map[httpserver.ErrorCode]httpserver.CodeSpec{
-	"upstream_held":                {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream asked for a pause."},
-	"upstream_cooling":             {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream has been failing to answer."},
-	"upstream_credential_wait":     {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay, or fix the credential and test the connection."},
-	"upstream_credential_disabled": {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Test the connection, or enter a new credential."},
-	"upstream_reserve":             {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream's request budget is at its reserve."},
-	"upstream_paced":               {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream's response-time allowance is spent."},
-	"write_cap_reached":            {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Wait for the Retry-After delay: the write cap is reached."},
-	"cooldown_active":              {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Wait for the Retry-After delay before running this action on this item again."},
-}
-
-// CodeSpecs returns the codes the gate's refusals answer, for
-// Catalog.AddOwned. The map is the caller's own copy.
-func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
-	return maps.Clone(codeSpecs)
-}

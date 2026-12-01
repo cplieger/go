@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/httpclient"
-	"github.com/cplieger/go/httpwire"
 )
 
 func TestCheckerJoinsOneCheck(t *testing.T) {
@@ -154,89 +153,89 @@ func TestReadSource(t *testing.T) {
 	type row struct{ Title string }
 	inBubble(t, "found", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
-		got, answer, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
+		got, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			return row{Title: "Show"}, true, nil
 		})
-		if err != nil || answer != httpwire.CheckUpdated || got.Title != "Show" {
-			t.Errorf("ReadSource of a found item = %+v, %q, %v; want the row as updated for the app to compare", got, answer, err)
+		if err != nil || !found || got.Title != "Show" {
+			t.Errorf("ReadSource of a found item = %+v, %v, %v; want the row found", got, found, err)
 		}
 	})
 	inBubble(t, "gone", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
-		got, answer, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
+		got, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			return row{Title: "stale"}, false, nil
 		})
-		if err != nil || answer != httpwire.CheckGone || got != (row{}) {
-			t.Errorf("ReadSource of a missing item = %+v, %q, %v; want gone and no row", got, answer, err)
+		if err != nil || found || got != (row{}) {
+			t.Errorf("ReadSource of a missing item = %+v, %v, %v; want not found and no row", got, found, err)
 		}
 	})
 	inBubble(t, "error", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		fail := okErr(500)
-		_, answer, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
-			return row{}, false, fail
+		got, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
+			return row{Title: "partial"}, true, fail
 		})
-		if answer != httpwire.CheckError || !errors.Is(err, fail) {
-			t.Errorf("ReadSource of a failing read = %q, %v; want error with the read's error", answer, err)
+		if found || got != (row{}) || !errors.Is(err, fail) {
+			t.Errorf("ReadSource of a failing read = %+v, %v, %v; want no row and the read's error", got, found, err)
 		}
 	})
 	inBubble(t, "deadline", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		start := time.Now()
-		_, answer, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(ctx context.Context) (row, bool, error) {
+		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(ctx context.Context) (row, bool, error) {
 			<-ctx.Done()
 			return row{}, false, ctx.Err()
 		})
 		if took := time.Since(start); took != 10*time.Second {
 			t.Errorf("the read ran %v, want its 10s deadline", took)
 		}
-		if answer != httpwire.CheckError || !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("a read past its deadline = %q, %v; want error with the deadline", answer, err)
+		if found || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a read past its deadline = %v, %v; want the deadline's error", found, err)
 		}
 	})
 	inBubble(t, "person_through_cooldown", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		cool(t, b)
-		_, answer, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
+		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			return row{Title: "Show"}, true, nil
 		})
-		if err != nil || answer != httpwire.CheckUpdated {
-			t.Errorf("ReadSource during a cooldown = %q, %v; want it read as a Person call", answer, err)
+		if err != nil || !found {
+			t.Errorf("ReadSource during a cooldown = %v, %v; want it read as a Person call", found, err)
 		}
 	})
 	inBubble(t, "gate_refusal", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
 		called := false
-		_, answer, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
+		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(context.Context) (row, bool, error) {
 			called = true
 			return row{}, true, nil
 		})
-		if called || answer != httpwire.CheckError {
-			t.Errorf("ReadSource during a hold: read %v, answer %q", called, answer)
+		if called || found {
+			t.Errorf("ReadSource during a hold: read %v, found %v", called, found)
 		}
-		refusal(t, err, "upstream_held")
+		refusal(t, err, callgate.CodeHeld)
 	})
 	inBubble(t, "no_deadline", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		called := false
-		_, answer, err := callgate.ReadSource(t.Context(), 0, b, func(context.Context) (row, bool, error) {
+		_, found, err := callgate.ReadSource(t.Context(), 0, b, func(context.Context) (row, bool, error) {
 			called = true
 			return row{}, true, nil
 		})
-		if called || answer != "" || err == nil {
-			t.Errorf("ReadSource with no deadline: read %v, %q, %v; want no read, no answer and an error", called, answer, err)
+		if called || found || err == nil {
+			t.Errorf("ReadSource with no deadline: read %v, %v, %v; want no read and an error", called, found, err)
 		}
 	})
 	inBubble(t, "caller_left", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))
 		ctx, cancel := context.WithCancel(t.Context())
-		_, answer, err := callgate.ReadSource(ctx, 10*time.Second, b, func(context.Context) (row, bool, error) {
+		_, found, err := callgate.ReadSource(ctx, 10*time.Second, b, func(context.Context) (row, bool, error) {
 			cancel()
-			return row{}, false, transient(httpclient.CauseReset)
+			return row{}, true, transient(httpclient.CauseReset)
 		})
-		if answer != "" || !errors.Is(err, context.Canceled) {
-			t.Errorf("ReadSource whose caller left = %q, %v; want no answer and the context's error", answer, err)
+		if found || !errors.Is(err, context.Canceled) {
+			t.Errorf("ReadSource whose caller left = %v, %v; want the context's error", found, err)
 		}
 	})
 }

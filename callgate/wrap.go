@@ -55,11 +55,11 @@ func (g *Gate) admitAttempt(r *http.Request, pool string) error {
 	defer g.unlock()
 	now := time.Now()
 	if until, held := g.heldFor(pool, now); held {
-		return g.refuse("upstream_held", until)
+		return g.refuse(CodeHeld, until)
 	}
 	if classOf(r.Context()) == Background {
 		if until, capped := g.poolPaced(now, pool); capped {
-			return g.refuse("upstream_paced", until)
+			return g.refuse(CodePaced, until)
 		}
 	}
 	return nil
