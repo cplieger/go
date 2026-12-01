@@ -723,8 +723,7 @@ func TestDeadsetEdges_RepairsAnEmptyDocument(t *testing.T) {
 	}
 }
 
-// Generate reads back whatever it wrote, a document past deadset's 1 MiB cap
-// (deadset-spec contract/config.schema.json x-max-bytes) included.
+// Generate reads back a large document it wrote and leaves it unchanged.
 func TestDeadsetEdges_ReadsBackALargeDocument(t *testing.T) {
 	root, pkg := edgesProject(t, `{"name": "app"}`)
 	long := strings.Repeat("x", 1<<20)
@@ -741,8 +740,8 @@ func TestDeadsetEdges_ReadsBackALargeDocument(t *testing.T) {
 // symbol-ref.md "The TypeScript scope" spells the package and the path in
 // the scope; a byte neither may hold raw is percent-encoded with uppercase
 // hex (RFC 3986 section 2.1): in the package, any outside TS_PACKAGE's
-// letters, digits, '.', '_' and '-', a scoped name keeping '@' and '/'; in
-// the path, whitespace, '#', which ends the scope, and '%' itself.
+// letters, digits, '.', '_' and '-', a scoped name keeping '@' and '/'. The
+// path's set is TestDeadsetRefForm's.
 func TestDeadsetEdges_PercentEncodesTheScope(t *testing.T) {
 	for name, tc := range map[string]struct{ manifest, tsDir, want string }{
 		"a space in the path":        {`{"name": "app"}`, "my wire", "ts://app/src/my%20wire/types.gen.ts#User"},
