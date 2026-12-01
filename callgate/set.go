@@ -123,8 +123,8 @@ func (s *Set) Get(key string) (*Gate, bool) {
 // Remove takes key's gate out of s: every call waiting for a slot or its
 // spacing answers ErrRemoved, every later call does too, and its group's
 // hold stays on the rest of the group. Its disable records stay, so the key
-// added again still refuses its refused credentials; an app forgets them
-// with Forget before Remove. Calls already running finish, and a refusal
+// added again still refuses its refused credentials; an app forgets them one
+// by one with ForgetRecord. Calls already running finish, and a refusal
 // they meet writes no record. Once Remove returns, the gate's Observer is
 // never called again, so the app may delete the gate's series; Remove waits
 // for an observer call in progress, so an Observer must not call it.
@@ -141,12 +141,14 @@ func (s *Set) Remove(key string) {
 	}
 }
 
-// Forget is Gate.Forget on key's gate. A key s does not hold is an error,
-// since its records are out of reach.
+// Forget is Gate.Forget on key's gate, which deletes credential's records
+// and clears what the live gate remembers of it. A key s does not hold is an
+// error: a removed key, or one not added since a restart, is forgotten with
+// ForgetRecord.
 func (s *Set) Forget(ctx context.Context, key string, credential masked.Secret) error {
 	g, ok := s.Get(key)
 	if !ok {
-		return fmt.Errorf("callgate: Set holds no gate for %q", key)
+		return fmt.Errorf("callgate: Set holds no gate for %q; forget its records with ForgetRecord", key)
 	}
 	return g.Forget(ctx, credential)
 }

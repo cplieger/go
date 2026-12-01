@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/masked"
 )
 
 // warnLine is the first WARN line of logs holding want, empty when none.
@@ -427,4 +428,129 @@ func TestRecordsMeetingStoreCalls(t *testing.T) {
 		}
 		refusedNow(t, g.Bind(secret("tok-a")), "tok-a bound again")
 	})
+}
+
+// noMatch is a Hasher whose fingerprints match no credential.
+type noMatch struct{}
+
+func (noMatch) Hash(context.Context, masked.Secret) (string, error) { return "", nil }
+
+func (noMatch) Verify(context.Context, string, masked.Secret) (bool, error) { return false, nil }
+
+// TestForgetRecord: a removed or never-added key's record is forgotten
+// through the store and its Hasher, with no gate.
+func TestForgetRecord(t *testing.T) {
+	inBubble(t, "after_remove", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		refuseIn(t, g, "tok-a")
+		s.Remove("user:1")
+		if err := callgate.ForgetRecord(t.Context(), st, st, service, "user:1", secret("tok-a")); err != nil {
+			t.Fatalf("ForgetRecord: %v", err)
+		}
+		if fps := st.fingerprints(service + "/user:1"); len(fps) != 0 {
+			t.Errorf("records after ForgetRecord = %v, want none", fps)
+		}
+		again, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add again: %v", err)
+		}
+		runsNow(t, again.Bind(secret("tok-a")), "the forgotten token on the key added again")
+	})
+	inBubble(t, "after_restart", func(t *testing.T) {
+		st := newStore()
+		var before callgate.Set
+		g, err := before.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		refuseIn(t, g, "tok-a")
+		before.Close()
+		var after callgate.Set
+		if err := callgate.ForgetRecord(t.Context(), st, st, service, "user:1", secret("tok-a")); err != nil {
+			t.Fatalf("ForgetRecord on a key the new Set never held: %v", err)
+		}
+		if fps := st.fingerprints(service + "/user:1"); len(fps) != 0 {
+			t.Errorf("records after ForgetRecord = %v, want none", fps)
+		}
+		g, err = after.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add after the restart: %v", err)
+		}
+		runsNow(t, g.Bind(secret("tok-a")), "the forgotten token after the restart")
+	})
+	inBubble(t, "sibling_stays", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		refuseIn(t, g, "tok-a")
+		refuseIn(t, g, "tok-b")
+		s.Remove("user:1")
+		if err := callgate.ForgetRecord(t.Context(), st, st, service, "user:1", secret("tok-a")); err != nil {
+			t.Fatalf("ForgetRecord: %v", err)
+		}
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-b"}) {
+			t.Errorf("records after ForgetRecord of tok-a = %v, want tok-b's", fps)
+		}
+		again, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add again: %v", err)
+		}
+		runsNow(t, again.Bind(secret("tok-a")), "tok-a after ForgetRecord")
+		refusedNow(t, again.Bind(secret("tok-b")), "tok-b after ForgetRecord of tok-a")
+	})
+	inBubble(t, "matches_through_the_hasher", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		refuseIn(t, g, "tok-a")
+		s.Remove("user:1")
+		if err := callgate.ForgetRecord(t.Context(), st, noMatch{}, service, "user:1", secret("tok-a")); err != nil {
+			t.Fatalf("ForgetRecord: %v", err)
+		}
+		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records after a ForgetRecord whose hasher matches nothing = %v, want tok-a's kept", fps)
+		}
+	})
+	inBubble(t, "store_error", func(t *testing.T) {
+		st := newStore()
+		st.fault(&st.readErr, errBusy)
+		if err := callgate.ForgetRecord(t.Context(), st, st, service, "user:1", secret("tok-a")); !errors.Is(err, errBusy) {
+			t.Errorf("ForgetRecord with an unreadable store = %v, want the store's error", err)
+		}
+	})
+	inBubble(t, "no_record_is_nil", func(t *testing.T) {
+		st := newStore()
+		if err := callgate.ForgetRecord(t.Context(), st, st, service, "user:1", secret("tok-a")); err != nil {
+			t.Errorf("ForgetRecord with no record = %v, want nil", err)
+		}
+	})
+	for _, bad := range []struct{ name, service, key string }{
+		{"service_with_slash", "git/hub", "user:1"},
+		{"service_empty", "", "user:1"},
+		{"key_empty", service, ""},
+		{"key_upper", service, "User:1"},
+		{"key_too_long", service, strings.Repeat("a", 129)},
+	} {
+		inBubble(t, bad.name, func(t *testing.T) {
+			st := newStore()
+			st.recs[bad.service+"/"+bad.key] = []callgate.Record{{Fingerprint: "fp:tok-a"}}
+			if err := callgate.ForgetRecord(t.Context(), st, st, bad.service, bad.key, secret("tok-a")); err == nil {
+				t.Errorf("ForgetRecord(%q, %q) = nil, want a grammar error", bad.service, bad.key)
+			}
+			if len(st.fingerprints(bad.service+"/"+bad.key)) != 1 {
+				t.Error("a refused ForgetRecord deleted a record")
+			}
+		})
+	}
 }

@@ -47,7 +47,7 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 
 - Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
 - Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read.
-- Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, and `InGroup` for one App's gates.
+- Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, `Cooldowns`, and the write cap's `Reserve` and `WithReservation`.
 - Reads: `Cache` and its options, `Checker` and `ReadSource` for an item's open check.
 - Errors: `*RefusedError` with its `Code` and `Until`, `ErrReleased`, `ErrRemoved`, `ErrClosed` and `ErrActionClass`.
@@ -59,7 +59,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 The gates (`New`, `Config`, `Bind`, `Call`, `Probe`, `Forget`, `State`, `Reconfigure`, the disable store and `Cache`) are ready for adoption. The rest is to be reviewed in a later dev tag, and is not for adoption before that tag:
 
-- gate sets and group holds: `Set`, `InGroup` and `ScopeGroup`;
+- gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
 - the caps and reservations: `Wrap`, `WriteCap`, `TimeCap`, `Reserve` and `WithReservation`;
 - writes and open checks: `Act`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, in the root and in `callwire`.
 

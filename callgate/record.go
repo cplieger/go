@@ -293,19 +293,46 @@ func (g *Gate) clearMemory(key [32]byte) bool {
 // deleteNaming deletes every stored record naming credential, reporting
 // whether one went; the records lock is held.
 func (g *Gate) deleteNaming(ctx context.Context, st DisableStore, credential masked.Secret) (bool, error) {
+	return deleteStored(ctx, st, st, g.storeName, credential)
+}
+
+// ForgetRecord deletes credential's stored disable records under the store
+// name of key's gate in a Set of service, Service "/" key, with no gate: for
+// a key the Set no longer holds, or one no Set of this process has added,
+// such as an account removed before a restart. hasher is the store's Hasher,
+// which matches each record's fingerprint to credential. service is in the
+// code grammar and key in the Set key grammar; a credential with no record
+// is a nil no-op. A key a Set holds is forgotten with Set.Forget, which also
+// clears what its live gate remembers.
+func ForgetRecord(ctx context.Context, store DisableStore, hasher Hasher, service, key string, credential masked.Secret) error {
+	if !isCode(service) {
+		return fmt.Errorf("callgate: ForgetRecord service %q is not one or more lowercase letters, digits and underscores", service)
+	}
+	if !isSetKey(key) {
+		return fmt.Errorf("callgate: ForgetRecord key %q is not 1 to %d bytes of lowercase letters, digits, underscores, colons and slashes", key, maxKey)
+	}
+	if _, err := deleteStored(ctx, store, hasher, service+"/"+key, credential); err != nil {
+		return fmt.Errorf("callgate: the credential's disable records could not be forgotten: %w", err)
+	}
+	return nil
+}
+
+// deleteStored deletes every record under name whose fingerprint h matches
+// to credential, reporting whether one went.
+func deleteStored(ctx context.Context, st DisableStore, h Hasher, name string, credential masked.Secret) (bool, error) {
 	if credential.IsZero() {
 		return false, nil
 	}
-	recs, err := st.Disables(ctx, g.storeName)
+	recs, err := st.Disables(ctx, name)
 	if err != nil {
 		return false, err
 	}
-	found, err := naming(ctx, st, recs, credential)
+	found, err := naming(ctx, h, recs, credential)
 	if err != nil {
 		return false, err
 	}
 	for _, r := range found {
-		if err := st.DeleteDisable(ctx, g.storeName, r.Fingerprint); err != nil {
+		if err := st.DeleteDisable(ctx, name, r.Fingerprint); err != nil {
 			return false, err
 		}
 	}
