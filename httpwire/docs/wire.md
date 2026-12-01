@@ -32,6 +32,7 @@ Every refusal is one JSON object, decoded by the same rules in Go (`DecodeEnvelo
 | `fields` | optional, at most 100 entries of `path`, `code`, `message` and, only on code `range`, `range`: `of` (`value`, `characters`, `bytes` or `items`) with optional `min` and `max`, integers within ±(2^53 - 1) and `min` at most `max` |
 | `retry_after_ms` | optional, an integer from 0 to 2^53 - 1; `idempotency_in_flight` always carries it |
 | `upstream` | optional: `service` in the same grammar, `status` from 100 to 599, `message` at most 512 bytes |
+| `detail` | optional, the code's typed detail: a JSON object with at most 100 members per object and 100 items per array, nested at most 8 deep (the detail itself is 1), at most 4 KiB as RFC 8785 encodes it, and every string, member names included, one line of at most 512 bytes |
 
 A member present as `null` breaks its rule, and an unknown member is ignored. `internal_error` carries the message `internal error` and nothing else. `upstream.message` is another service's text: no code or remediation depends on it.
 
@@ -71,12 +72,12 @@ Each entry names its `source` once, and its `answer` decides which other members
 
 | `answer` | Meaning | Members |
 | --- | --- | --- |
-| `same` | found, and the stored item already matches it | `stored: false`, and no `row`, `not_stored`, `code` or `upstream` |
+| `same` | found, and the stored item already matches it | `stored: false`, and no `row`, `not_stored`, `code`, `upstream` or `detail` |
 | `updated` | found, and the item changed | `row` (as stored when `stored`, else as the source answered it), and exactly one of `stored: true` and `not_stored` |
 | `gone` | the source no longer has the item | exactly one of `stored: true` and `not_stored`, and no `row` |
-| `error` | the read failed | `code` in the envelope's code grammar, `upstream` when the source answered (held to the envelope's `upstream` rules), `stored: false`, and no `row` or `not_stored` |
+| `error` | the read failed | `code` in the envelope's code grammar, `upstream` when the source answered (held to the envelope's `upstream` rules), any `detail` (held to the envelope's `detail` rules), `stored: false`, and no `row` or `not_stored` |
 
-`not_stored` is `superseded` when the stored item moved while the check read, and `store_unwritable` when the store refused the write. Only `error` carries `code` or `upstream`. A stored answer, and only a stored one, carries `position`: the change feed's `Feed-Position` value right after the write, in printable ASCII of at most 4,096 bytes, so a tab marks seen no further than the write it read, a `gone` answer included. The server never writes an answer that breaks these rules (it answers `internal_error` instead), and the TypeScript `checkChecked` refuses one.
+`not_stored` is `superseded` when the stored item moved while the check read, and `store_unwritable` when the store refused the write. Only `error` carries `code`, `upstream` or `detail`. A stored answer, and only a stored one, carries `position`: the change feed's `Feed-Position` value right after the write, in printable ASCII of at most 4,096 bytes, so a tab marks seen no further than the write it read, a `gone` answer included. The server never writes an answer that breaks these rules (it answers `internal_error` instead), and the TypeScript `checkChecked` refuses one.
 
 ## The document
 

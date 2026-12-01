@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -33,7 +34,49 @@ type failDetail struct{}
 
 func (failDetail) MarshalJSON() ([]byte, error) { return nil, errors.New("no encoding") }
 
-func detailCatalog(t *testing.T) *httpwire.Catalog {
+// rawDetail encodes as its raw text, so a test writes any detail shape.
+type rawDetail struct{ raw string }
+
+func (d rawDetail) MarshalJSON() ([]byte, error) { return []byte(d.raw), nil }
+
+// detailOfSize is a detail object of exactly n bytes, its strings at most
+// 500 bytes; n is at least 9.
+func detailOfSize(n int) string {
+	var parts []string
+	size := len("{}")
+	for i := 0; size < n; i++ {
+		name := fmt.Sprintf("m%d", i)
+		over := len(name) + len(`"":""`)
+		if i > 0 {
+			over++
+		}
+		v := min(n-size-over, 500)
+		parts = append(parts, quoted(name)+":"+quoted(strings.Repeat("x", v)))
+		size += over + v
+	}
+	return "{" + strings.Join(parts, ",") + "}"
+}
+
+// detailMembers is a detail object of n members.
+func detailMembers(n int) string {
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = fmt.Sprintf(`"m%d":0`, i)
+	}
+	return "{" + strings.Join(parts, ",") + "}"
+}
+
+// detailItems is a detail object holding one array of n items.
+func detailItems(n int) string {
+	return `{"a":[` + strings.Repeat("0,", n)[:max(2*n-1, 0)] + `]}`
+}
+
+// detailDepth is a detail object nested to depth d, the object itself 1.
+func detailDepth(d int) string {
+	return strings.Repeat(`{"a":`, d-1) + "{}" + strings.Repeat("}", d-1)
+}
+
+func detailCatalog(t testing.TB) *httpwire.Catalog {
 	t.Helper()
 	c := httpwire.NewCatalog()
 	for code, spec := range map[httpserver.ErrorCode]httpserver.CodeSpec{
@@ -41,6 +84,7 @@ func detailCatalog(t *testing.T) *httpwire.Catalog {
 		"arr_refused": {Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."},
 		"arr_listed":  {Status: http.StatusConflict, Remediation: "Retry."},
 		"arr_failing": {Status: http.StatusConflict, Remediation: "Retry."},
+		"arr_raw":     {Status: http.StatusConflict, Remediation: "Retry."},
 	} {
 		if err := c.Add(code, spec); err != nil {
 			t.Fatal(err)
@@ -50,6 +94,7 @@ func detailCatalog(t *testing.T) *httpwire.Catalog {
 		httpwire.SetDetail[queueDetail](c, "arr_queued"),
 		httpwire.SetDetail[listDetail](c, "arr_listed"),
 		httpwire.SetDetail[failDetail](c, "arr_failing"),
+		httpwire.SetDetail[rawDetail](c, "arr_raw"),
 	} {
 		if err != nil {
 			t.Fatalf("SetDetail: %v", err)
@@ -157,6 +202,79 @@ func TestWriteErrorDetail(t *testing.T) {
 			}
 			if line := buf.String(); !strings.Contains(line, "level=ERROR") || !strings.Contains(line, string(tc.code)) {
 				t.Errorf("log = %q; want an ERROR line naming %s", line, tc.code)
+			}
+		})
+	}
+}
+
+// TestDetailCleaned holds a written detail's strings, member names
+// included, to one line of at most 512 bytes, as upstream.message is: each
+// unsafe rune becomes a space and an over-long string ends in "…" within
+// the 512 (textsafe.SanitizeSingleLineCapped).
+func TestDetailCleaned(t *testing.T) {
+	c := detailCatalog(t)
+	for _, tc := range []struct{ name, raw, want string }{
+		{"line_break_and_bell", `{"msg":"a\nb\u0007"}`, `{"msg":"a b "}`},
+		{"member_name", `{"m\u2028":"x","n\r":["y\u202e"]}`, `{"m ":"x","n ":["y "]}`},
+		{"nested", `{"a":{"b":[{"c":"d\te"}]}}`, `{"a":{"b":[{"c":"d e"}]}}`},
+		{"over_512_bytes", `{"msg":"` + strings.Repeat("a", 600) + `"}`, `{"msg":"` + strings.Repeat("a", 509) + `…"}`},
+		{"numbers_and_literals_kept", `{"n":1.5e3,"t":true,"z":null}`, `{"n":1.5e3,"t":true,"z":null}`},
+		{"queue_detail", "", `{"queue":"son arr","position":3}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var detail any = rawDetail{raw: tc.raw}
+			code := httpserver.ErrorCode("arr_raw")
+			if tc.raw == "" {
+				detail, code = queueDetail{Queue: "son\narr", Position: 3}, "arr_queued"
+			}
+			rec, env := writeOne(t, c, requestWithID(t, "req-1"), &httpwire.Error{Code: code, Message: "x", Detail: detail})
+			if rec.Code != http.StatusConflict || !jsonSame(t, env.Detail, []byte(tc.want)) {
+				t.Errorf("= %d detail %s; want 409 %s", rec.Code, env.Detail, tc.want)
+			}
+		})
+	}
+}
+
+// TestDetailBounds answers internal_error, logged, for a detail over 4 KiB
+// as encoded, 100 members of one object, 100 items of one array or depth 8,
+// or one whose cleaned names collide; each bound itself is written.
+// It swaps slog's default, so it is not parallel.
+func TestDetailBounds(t *testing.T) {
+	c := detailCatalog(t)
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	for _, tc := range []struct {
+		name, raw string
+		ok        bool
+	}{
+		{"at_4096_bytes", detailOfSize(4096), true},
+		{"over_4096_bytes", detailOfSize(4097), false},
+		{"5000_bytes", detailOfSize(5000), false},
+		{"spaced_counts_as_encoded", strings.ReplaceAll(detailOfSize(4096), ",", ", "), true},
+		{"100_members", detailMembers(100), true},
+		{"101_members", detailMembers(101), false},
+		{"100_items", detailItems(100), true},
+		{"101_items", detailItems(101), false},
+		{"depth_8", detailDepth(8), true},
+		{"depth_9", detailDepth(9), false},
+		{"names_collide_once_cleaned", `{"a\n":1,"a\r":2}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf.Reset()
+			rec, env := writeOne(t, c, requestWithID(t, "req-1"), &httpwire.Error{Code: "arr_raw", Message: "x", Detail: rawDetail{raw: tc.raw}})
+			if tc.ok {
+				if rec.Code != http.StatusConflict || !jsonSame(t, env.Detail, []byte(tc.raw)) {
+					t.Errorf("= %d %s; want 409 with the detail as given", rec.Code, env.Code)
+				}
+				return
+			}
+			if rec.Code != http.StatusInternalServerError || env.Code != "internal_error" || len(env.Detail) != 0 {
+				t.Errorf("= %d %s detail %d bytes; want 500 internal_error and no detail", rec.Code, env.Code, len(env.Detail))
+			}
+			if line := buf.String(); !strings.Contains(line, "level=ERROR") || !strings.Contains(line, "arr_raw") {
+				t.Errorf("log = %q; want an ERROR line naming arr_raw", line)
 			}
 		})
 	}

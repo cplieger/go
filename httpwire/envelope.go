@@ -38,15 +38,14 @@ type Envelope struct {
 	RequestID string          `json:"request_id"`
 }
 
-// DecodeEnvelope decodes an error body by the rules the TypeScript
-// decodeEnvelope holds too: a JSON object of UTF-8 text; code, message,
-// remediation and request_id present strings; code, reason and upstream.service
-// in the code grammar; reason at most 64 bytes, fields at most 100 entries,
-// upstream.message at most 512 bytes, other strings at most 4 KiB;
-// retry_after_ms an integer from 0 to 2^53 - 1, upstream.status one from 100
-// to 599; a field's range by FieldRange's rules; detail a JSON object, kept
-// undecoded. A null member breaks its rule, an unknown one is ignored, and a
-// repeated one is refused.
+// DecodeEnvelope decodes an error body by the TypeScript decodeEnvelope's
+// rules: a JSON object of UTF-8 text; code, message, remediation and
+// request_id present strings; code, reason and upstream.service in the code
+// grammar; reason at most 64 bytes, fields 100 entries, upstream.message 512
+// bytes, other strings 4 KiB; retry_after_ms an integer from 0 to 2^53 - 1,
+// upstream.status one from 100 to 599; a range by FieldRange's rules; detail
+// an object within Error.Detail's bounds, its strings one line, undecoded. A
+// null member breaks its rule, an unknown one is ignored, a repeat refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
 	if f := strictJSON(body); f != nil {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %s at %q", f.Message, f.Path)
@@ -91,9 +90,10 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		note("upstream", err)
 	}
 	if raw, ok := top["detail"]; ok {
-		_, err = decodeObject(raw)
+		if _, problem := boundDetail(raw, true); problem != "" {
+			note("detail", errors.New(problem))
+		}
 		env.Detail = raw
-		note("detail", err)
 	}
 	if len(errs) > 0 {
 		return Envelope{}, errors.Join(errs...)

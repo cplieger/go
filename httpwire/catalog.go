@@ -263,7 +263,7 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 	}
 	detail, problem := c.encodeDetail(e)
 	if problem != "" {
-		logError(r, "httpwire: an error's detail breaks its code's detail type, answered internal_error", "code", e.Code, "problem", problem)
+		logError(r, "httpwire: an error's detail breaks its code's detail type or the detail bounds, answered internal_error", "code", e.Code, "problem", problem)
 		spec, _ = c.Lookup(codeInternal)
 		e = &Error{Code: codeInternal}
 	}
@@ -283,8 +283,8 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 	return env, spec.Status
 }
 
-// encodeDetail answers e's detail as a JSON object, or why it breaks the
-// type SetDetail declared for e's code.
+// encodeDetail answers e's detail as a JSON object within boundDetail's
+// bounds, or why it breaks them or the type SetDetail declared for e's code.
 func (c *Catalog) encodeDetail(e *Error) (detail json.RawMessage, problem string) {
 	if e.Detail == nil {
 		return nil, ""
@@ -298,13 +298,10 @@ func (c *Catalog) encodeDetail(e *Error) (detail json.RawMessage, problem string
 		return nil, fmt.Sprintf("the detail is a %s, not the code's %s", got, want)
 	}
 	b, err := json.Marshal(e.Detail)
-	switch {
-	case err != nil:
+	if err != nil {
 		return nil, "the detail does not encode: " + err.Error()
-	case b[0] != '{':
-		return nil, "the detail does not encode as a JSON object"
 	}
-	return b, ""
+	return boundDetail(b, false)
 }
 
 func reasonOf(r *http.Request, e *Error) string {

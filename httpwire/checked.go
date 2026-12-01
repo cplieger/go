@@ -2,7 +2,6 @@ package httpwire
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -61,7 +60,7 @@ type SourceCheck[T any] struct {
 	// the write it read.
 	Position string `json:"position,omitempty"`
 	// Detail is the error's typed detail, held to the type SetDetail
-	// declared for Code.
+	// declared for Code and written as Error.Detail is.
 	Detail json.RawMessage `json:"detail,omitempty"`
 	Stored bool            `json:"stored"`
 }
@@ -82,7 +81,10 @@ func (c Checked[T]) bound(cat *Catalog, dropped func(source, service string)) (o
 	b := Checked[T]{Sources: make([]SourceCheck[T], len(c.Sources))}
 	seen := make(map[string]bool, len(c.Sources))
 	for i, s := range c.Sources {
-		if problem = cmp.Or(s.problem(), s.detailProblem(cat)); problem != "" {
+		if problem = s.problem(); problem == "" {
+			s.Detail, problem = s.boundedDetail(cat)
+		}
+		if problem != "" {
 			return nil, fmt.Sprintf("source %d (%q): %s", i, s.Source, problem)
 		}
 		if seen[s.Source] {
@@ -171,33 +173,34 @@ func (s *SourceCheck[T]) errorProblem() string {
 	return ""
 }
 
-// detailProblem holds an error answer's detail to the type SetDetail
+// boundedDetail answers an error answer's detail cleaned and bounded as
+// Error.Detail is, or why it breaks those bounds or the type SetDetail
 // declared for its code: one JSON object that decodes as that type and
 // encodes back to the same value, so no member is unknown, missing or
 // differently spelt.
-func (s *SourceCheck[T]) detailProblem(c *Catalog) string {
+func (s *SourceCheck[T]) boundedDetail(c *Catalog) (detail json.RawMessage, problem string) {
 	if len(s.Detail) == 0 {
-		return ""
+		return nil, ""
 	}
 	t, ok := c.Detail(s.Code)
 	if !ok {
-		return fmt.Sprintf("an error answer carries a detail, and code %q declares no detail type", s.Code)
+		return nil, fmt.Sprintf("an error answer carries a detail, and code %q declares no detail type", s.Code)
 	}
-	in, ok := decodeJSON(s.Detail)
-	if _, obj := in.(map[string]any); !ok || !obj {
-		return "an error answer's detail is not one JSON object"
+	if detail, problem = boundDetail(s.Detail, false); problem != "" {
+		return nil, "an error answer's detail: " + problem
 	}
+	in, _ := decodeJSON(detail)
 	v := reflect.New(t)
-	dec := json.NewDecoder(bytes.NewReader(s.Detail))
+	dec := json.NewDecoder(bytes.NewReader(detail))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v.Interface()); err != nil {
-		return fmt.Sprintf("an error answer's detail does not decode as %s: %v", t, err)
+		return nil, fmt.Sprintf("an error answer's detail does not decode as %s: %v", t, err)
 	}
 	b, err := json.Marshal(v.Elem().Interface())
 	if out, _ := decodeJSON(b); err != nil || !jsonEqual(in, out) {
-		return fmt.Sprintf("an error answer's detail is not a %s member for member", t)
+		return nil, fmt.Sprintf("an error answer's detail is not a %s member for member", t)
 	}
-	return ""
+	return detail, ""
 }
 
 // checkedIndex answers the index of the Checked[T] that t is or embeds,
