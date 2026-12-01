@@ -232,6 +232,11 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, id string, a ans
 	switch {
 	case declared && r.Method != http.MethodHead:
 		c.success(ep, st, resp, a)
+		if ep.List && st == wirelink.Primary(ep) {
+			if p := wirelink.PageProblem(r, a.rec.Body.Bytes()); p != "" {
+				a.fail("the page breaks a page rule: %s", p)
+			}
+		}
 	case declared:
 	case st >= 200 && st < 300, ep.Kind == httpwire.Redirect && st >= 300 && st < 400:
 		a.fail("success status %d is not declared; the row declares %v", st, sortedKeys(statuses))

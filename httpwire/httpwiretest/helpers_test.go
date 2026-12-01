@@ -155,20 +155,21 @@ const goodProbe = `{"name":"p","state":"on","tags":["x"],"shape":{"kind":"circle
 
 func fixtureScripts() map[string]script {
 	return map[string]script{
-		"GET /api/probe":           {body: goodProbe},
-		"GET /api/probe?escaped":   {body: `{"name":"<b>&</b>","state":"off","tags":["<",">"],"shape":{"kind":"square","side":2}}`},
-		"GET /api/probe?dated":     {body: strings.Replace(goodProbe, `"name"`, `"at":"2026-11-15T10:00:00.5+01:00","name"`, 1)},
-		"GET /api/probe/thing":     {body: goodProbe},
-		"GET /api/probe/a%2Fb":     {body: goodProbe},
-		"GET /api/probe?missing":   {refuse: "probe_missing"},
-		"POST /api/probe":          {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
-		"POST /api/probe?again":    {status: http.StatusOK, body: goodProbe},
-		"DELETE /api/probe":        {status: http.StatusNoContent, noJSONC: true},
-		"GET /api/probe/file":      {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
-		"GET /api/probe/away":      {status: http.StatusFound, header: map[string]string{"Location": "/elsewhere"}, noJSONC: true},
-		"HEAD /api/probe":          {},
-		"HEAD /api/probe?missing":  {status: http.StatusNotFound},
-		"GET /api/probe?forbidden": {refuse: "auth_required"},
+		"GET /api/probe":              {body: goodProbe},
+		"GET /api/probe?escaped":      {body: `{"name":"<b>&</b>","state":"off","tags":["<",">"],"shape":{"kind":"square","side":2}}`},
+		"GET /api/probe?dated":        {body: strings.Replace(goodProbe, `"name"`, `"at":"2026-11-15T10:00:00.5+01:00","name"`, 1)},
+		"GET /api/probe/thing":        {body: goodProbe},
+		"GET /api/probe/a%2Fb":        {body: goodProbe},
+		"GET /api/probe?missing":      {refuse: "probe_missing"},
+		"POST /api/probe":             {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
+		"POST /api/probe?again":       {status: http.StatusOK, body: goodProbe},
+		"DELETE /api/probe":           {status: http.StatusNoContent, noJSONC: true},
+		"GET /api/probe/file":         {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
+		"GET /api/probe/away":         {status: http.StatusFound, header: map[string]string{"Location": "/elsewhere"}, noJSONC: true},
+		"HEAD /api/probe":             {},
+		"HEAD /api/probe?missing":     {status: http.StatusNotFound},
+		"GET /api/probe?forbidden":    {refuse: "auth_required"},
+		"GET /api/probe/list?limit=2": {body: `{"items":[{"id":"a1","owner":"alice"},{"id":"a2","owner":"alice"}],"next_cursor":"n","offset":0,"total":6}`},
 		// Imitates a mount's replay: the refusal keeps the first request's id
 		// while the header is this request's.
 		"POST /api/keyed/run?replay": {refuse: "probe_missing", keptID: "first-id"},
@@ -244,13 +245,15 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	paway.Kind = httpwire.Redirect
 	pitem := row("probe.item", http.MethodGet, "/probe/{name}", "Read a named probe", public)
 	pitem.Params, pitem.Response = reflect.TypeFor[probeParams](), reflect.TypeFor[probe]()
+	plist := row("probe.list", http.MethodGet, "/probe/list", "List the probe's jobs", public)
+	plist.Query, plist.Response, plist.List = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true
 	return &httpwire.Table{
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
 		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},
 		Mounts: []httpwire.Mount{
-			{Handler: f, Rows: []httpwire.Endpoint{pget, pmake, pdrop, pfile, paway, pitem}},
+			{Handler: f, Rows: []httpwire.Endpoint{pget, pmake, pdrop, pfile, paway, pitem, plist}},
 			{Handler: f, Rows: []httpwire.Endpoint{krun}},
 		},
 	}

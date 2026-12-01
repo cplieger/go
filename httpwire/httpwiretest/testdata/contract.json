@@ -414,6 +414,46 @@
         "summary": "Read the probe file"
       }
     },
+    "/api/probe/list": {
+      "get": {
+        "description": "List the probe's jobs.",
+        "operationId": "probe.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "x-max-bytes": 1416
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobPage"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List the probe's jobs"
+      }
+    },
     "/api/probe/{name}": {
       "get": {
         "description": "Read a named probe.",

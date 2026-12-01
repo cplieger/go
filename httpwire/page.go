@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -42,8 +43,9 @@ type Page struct {
 // List is a List row's Response, or embedded in it beside the app's own
 // fields. The binder writes a nil Items as [] and answers internal_error,
 // writing nothing, unless 0 <= Offset <= Total <= 999,999,999,999,999,
-// Offset+len(Items) <= Total, PrevCursor is absent exactly when Offset is
-// 0, and NextCursor is absent exactly when the page ends at Total.
+// Offset+len(Items) <= Total, len(Items) <= the request's Limit, PrevCursor
+// is absent exactly when Offset is 0, NextCursor is absent exactly when the
+// page ends at Total, and a page naming a NextCursor holds an item.
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type List[T any] struct {
@@ -334,7 +336,7 @@ func answerIndex(t reflect.Type, is func(reflect.Type) bool) ([]int, bool) {
 
 type listFacts struct {
 	offset, total int64
-	items         int
+	items, limit  int
 	next, prev    bool
 }
 
@@ -351,13 +353,17 @@ func (f listFacts) problem() string {
 		return "prev_cursor is not present exactly when offset is past 0"
 	case f.next == (f.offset+int64(f.items) == f.total):
 		return "next_cursor is not present exactly when the page ends before total"
+	case f.items > f.limit:
+		return fmt.Sprintf("the page holds %d items, over the request's limit of %d", f.items, f.limit)
+	case f.items == 0 && f.next:
+		return "the page holds no items but names a next page"
 	}
 	return ""
 }
 
-// checkedPage answers a List row's answer with a nil Items as [], or the
-// page rule it breaks.
-func checkedPage(body any) (page any, problem string) {
+// checkedPage answers a List row's answer to a request for limit items
+// with a nil Items as [], or the page rule it breaks.
+func checkedPage(body any, limit int) (page any, problem string) {
 	v := reflect.ValueOf(body)
 	idx, ok := listIndex(v.Type())
 	if !ok {
@@ -367,13 +373,35 @@ func checkedPage(body any) (page any, problem string) {
 	out.Set(v)
 	l := out.FieldByIndex(idx)
 	p, _ := reflect.TypeAssert[pageAnswer](l)
-	if problem = p.facts().problem(); problem != "" {
+	facts := p.facts()
+	facts.limit = limit
+	if problem = facts.problem(); problem != "" {
 		return nil, problem
 	}
 	if items := l.FieldByName("Items"); items.IsNil() {
 		items.Set(reflect.MakeSlice(items.Type(), 0, 0))
 	}
 	return out.Interface(), ""
+}
+
+// pageProblem is checkedPage's rule over an encoded answer to r, whose
+// List members sit at the top level whether the answer is or embeds one.
+func pageProblem(r *http.Request, body []byte) string {
+	var l List[json.RawMessage]
+	if json.Unmarshal(body, &l) != nil {
+		return ""
+	}
+	limit := defaultLimit
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return ""
+		}
+		limit = n
+	}
+	f := l.facts()
+	f.limit = limit
+	return f.problem()
 }
 
 // openPage reads a List request's Page from d's query and opens its

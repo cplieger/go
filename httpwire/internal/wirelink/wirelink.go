@@ -25,6 +25,9 @@ var (
 	// Stub answers an httpwire.Binding New accepts for any *httpwire.Endpoint
 	// of its table, whose handler answers internal_error.
 	Stub func(ep any) any
+	// PageProblem answers the page rule a List row's success body breaks
+	// for r's limit, or "" when it keeps them or does not decode as a page.
+	PageProblem func(r *http.Request, body []byte) string
 	// RequestID answers the request id an *httpwire.API answers r under, and
 	// r carrying it, so serving the returned request answers that id.
 	RequestID func(r *http.Request) (out *http.Request, id string)

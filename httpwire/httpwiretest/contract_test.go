@@ -2,6 +2,7 @@ package httpwiretest_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +45,18 @@ func passingCases(t testing.TB) []httpwiretest.Case {
 		{Row: "jobs.get", Request: request(t, http.MethodGet, "/api/jobs/zz", alice)},
 		{Row: "jobs.get", Request: request(t, http.MethodHead, "/api/jobs/a1", alice)},
 		{Row: "jobs.csv", Request: request(t, http.MethodGet, "/api/jobs.csv", alice)},
+		{Row: "probe.list", Request: request(t, http.MethodGet, "/api/probe/list?limit=2", "")},
 	}
+}
+
+// page is a first page of n jobs out of total, extra appended to its
+// members.
+func page(n, total int, extra string) string {
+	items := make([]string, n)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"id":"j%d","owner":"alice"}`, i)
+	}
+	return fmt.Sprintf(`{"items":[%s],"offset":0,"total":%d%s}`, strings.Join(items, ","), total, extra)
 }
 
 func TestContractPassesAnswersInsideTheirShapes(t *testing.T) {
@@ -113,6 +125,22 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		"a redirect with no Location": {
 			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",
 			s: script{status: http.StatusFound, noJSONC: true}, want: []string{"Location"},
+		},
+		"a page over its limit": {
+			key: "GET /api/probe/list?limit=2", row: "probe.list", check: "/api/probe/list?limit=2",
+			s: script{body: page(3, 6, `,"next_cursor":"n"`)}, want: []string{"3 items", "limit of 2"},
+		},
+		"a page over the default limit": {
+			key: "GET /api/probe/list", row: "probe.list", check: "/api/probe/list",
+			s: script{body: page(51, 60, `,"next_cursor":"n"`)}, want: []string{"51 items", "limit of 50"},
+		},
+		"an empty page naming a next page": {
+			key: "GET /api/probe/list?limit=2", row: "probe.list", check: "/api/probe/list?limit=2",
+			s: script{body: page(0, 6, `,"next_cursor":"n"`)}, want: []string{"no items", "next page"},
+		},
+		"a page breaking its cursor rule": {
+			key: "GET /api/probe/list?limit=2", row: "probe.list", check: "/api/probe/list?limit=2",
+			s: script{body: page(2, 6, "")}, want: []string{"next_cursor"},
 		},
 		"an extra success status's body off its schema": {
 			key: "POST /api/probe", row: "probe.make", check: "/api/probe",

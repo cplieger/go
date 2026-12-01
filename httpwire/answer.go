@@ -13,10 +13,10 @@ import (
 	"github.com/cplieger/go/textsafe"
 )
 
-// writeAnswer writes a JSON row's success; code zero is the row's primary
-// status. The body is encoded before the status is sent, so a body that
-// cannot encode still answers internal_error.
-func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, code int, body any) {
+// writeAnswer writes a JSON row's success to the request d decodes; code
+// zero is the row's primary status. The body is encoded before the status
+// is sent, so a body that cannot encode still answers internal_error.
+func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, code int, body any) {
 	if code == 0 {
 		code = primaryStatus(ep)
 	}
@@ -32,7 +32,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 	}
 	if ep.List {
 		var problem string
-		if body, problem = checkedPage(body); problem != "" {
+		if body, problem = checkedPage(body, d.limit); problem != "" {
 			a.log().ErrorContext(r.Context(), "httpwire: a List row answered an inconsistent page", "row", ep.Name, "problem", problem)
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 			return

@@ -22,4 +22,5 @@ func init() {
 		return stubBinding(ep)
 	}
 	wirelink.RequestID = requestIDOf
+	wirelink.PageProblem = pageProblem
 }

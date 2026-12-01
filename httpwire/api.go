@@ -298,7 +298,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 			a.writeError(w, r, ep, err)
 			return
 		}
-		a.writeAnswer(w, r, ep, code, answer)
+		a.writeAnswer(w, r, ep, d, code, answer)
 	}
 	if ep.Keyed {
 		a.keyed(w, r, ep, d, run)

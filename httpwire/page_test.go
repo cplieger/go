@@ -521,6 +521,83 @@ func TestListAnswerChecksRefuseInconsistentPage(t *testing.T) {
 	})
 }
 
+// pageItems answers n entries keyed 1 to n.
+func pageItems(n int) []entry {
+	out := make([]entry, n)
+	for i := range out {
+		out[i] = entry{Key: uint64(i + 1)}
+	}
+	return out
+}
+
+// TestPageAboveLimit holds a page to the limit the request asked for, 50
+// when it named none: a limit is a maximum (Google AIP-158, page size).
+func TestPageAboveLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		items        int
+		want         int
+	}{
+		{"3 items for limit=2", "/api/items?limit=2", 3, http.StatusInternalServerError},
+		{"2 items for limit=2", "/api/items?limit=2", 2, http.StatusOK},
+		{"51 items for no limit", "/api/items", 51, http.StatusInternalServerError},
+		{"50 items for no limit", "/api/items", 50, http.StatusOK},
+		{"201 items for limit=200", "/api/items?limit=200", 201, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &logSink{}
+			s := newPageStore(t, 0, httpwire.WithLogger(slog.New(sink)))
+			s.answer = func(listCall) (httpwire.List[entry], error) {
+				return httpwire.List[entry]{Items: pageItems(tc.items), Total: 300, NextCursor: "n"}, nil
+			}
+			rec := s.get(tc.target, sessionA)
+			if rec.Code != tc.want {
+				t.Fatalf("answered %d %q, want %d", rec.Code, rec.Body, tc.want)
+			}
+			if tc.want == http.StatusOK {
+				return
+			}
+			if env := envelopeOf(t, rec); env.Code != "internal_error" {
+				t.Errorf("code %q, want internal_error", env.Code)
+			}
+			if !sink.has("ERROR", "row=items.list", "limit") {
+				t.Errorf("no ERROR line naming the row and the limit: %q", sink.all())
+			}
+		})
+	}
+}
+
+// TestNoProgressPage refuses a page before the end that holds no items,
+// which a client following next_cursor would read forever.
+func TestNoProgressPage(t *testing.T) {
+	for name, page := range map[string]httpwire.List[entry]{
+		"an empty first page with a next cursor": {Offset: 0, Total: 5, NextCursor: "n"},
+		"an empty middle page":                   {Offset: 2, Total: 5, PrevCursor: "p", NextCursor: "n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sink := &logSink{}
+			s := newPageStore(t, 0, httpwire.WithLogger(slog.New(sink)))
+			s.answer = func(listCall) (httpwire.List[entry], error) { return page, nil }
+			rec := s.get("/api/items?limit=2", sessionA)
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+				t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+			}
+			if !sink.has("ERROR", "row=items.list", "no items") {
+				t.Errorf("no ERROR line naming the row and the empty page: %q", sink.all())
+			}
+		})
+	}
+	t.Run("an empty last page", func(t *testing.T) {
+		s := newPageStore(t, 0)
+		s.answer = func(listCall) (httpwire.List[entry], error) {
+			return httpwire.List[entry]{Offset: 5, Total: 5, PrevCursor: "p"}, nil
+		}
+		if rec := s.get("/api/items?limit=2", sessionA); rec.Code != http.StatusOK {
+			t.Errorf("answered %d %q, want 200: a page at the end may hold nothing", rec.Code, rec.Body)
+		}
+	})
+}
+
 func TestListTotalOverSafeBoundIsInternalError(t *testing.T) {
 	sink := &logSink{}
 	s := newPageStore(t, 0, httpwire.WithLogger(slog.New(sink)))
