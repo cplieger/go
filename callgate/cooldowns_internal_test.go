@@ -21,6 +21,16 @@ func TestCooldownEntryGoneAfterDeadline(t *testing.T) {
 	})
 }
 
+func TestCooldownStartKeepsNothingUncounted(t *testing.T) {
+	c := NewCooldowns(map[string]time.Duration{"rescan": 2 * time.Minute, "off": 0})
+	c.Start("off", "item-1", OutcomeOK)
+	c.Start("unknown", "item-1", OutcomeOK)
+	c.Start("rescan", "item-1", Outcome(0))
+	if len(c.until) != 0 {
+		t.Errorf("entries after Starts with no cooldown = %v, want none", c.until)
+	}
+}
+
 func TestCooldownStartDropsExpiredKeys(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := NewCooldowns(map[string]time.Duration{"rescan": 2 * time.Minute})

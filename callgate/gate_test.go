@@ -65,6 +65,13 @@ func TestNewRefusesBadConfig(t *testing.T) {
 			t.Errorf("New refused a valid Config: %v", err)
 		}
 	})
+	t.Run("service_grammar_bounds", func(t *testing.T) {
+		for _, svc := range []string{"a", "z", "0", "9", "_"} {
+			if _, err := callgate.New(config(st, func(c *callgate.Config) { c.Service = svc })); err != nil {
+				t.Errorf("New refused Service %q: %v", svc, err)
+			}
+		}
+	})
 }
 
 func TestAdmissionOrder(t *testing.T) {
@@ -273,6 +280,18 @@ func TestFirstCallReadsRecord(t *testing.T) {
 			t.Error("the record outlived the new key's first call")
 		}
 	})
+	inBubble(t, "new_key_delete_logs_nothing", func(t *testing.T) {
+		st := newStore()
+		disable(t, newGate(t, st).Bind(secret("key-a")))
+		logs, buf := logTo()
+		g := newGate(t, st, logs)
+		if called, err := ran(t, g.Bind(secret("key-b")), callgate.Person); !called || err != nil {
+			t.Errorf("a new key's first call: ran %v, err %v; want it run", called, err)
+		}
+		if strings.Contains(buf.String(), "level=ERROR") {
+			t.Errorf("a record deleted as asked logged an error:\n%s", buf.String())
+		}
+	})
 	inBubble(t, "no_credential", func(t *testing.T) {
 		g := newGate(t, newStore())
 		if called, err := ran(t, g.Bind(masked.Secret{}), callgate.Background); !called || err != nil {
@@ -348,6 +367,48 @@ func TestRefusalLadder(t *testing.T) {
 		}
 		if strings.Contains(rec.Reason, "key-a") || strings.Contains(rec.Reason, "header") || len(rec.Reason) > 256 {
 			t.Errorf("reason %q carries the upstream's text or passes 256 bytes", rec.Reason)
+		}
+	})
+}
+
+// hangingStore is a store whose PutDisable waits for its context to end and
+// records when and why it ended.
+type hangingStore struct {
+	*store
+	ended time.Time
+	why   error
+}
+
+func (h *hangingStore) PutDisable(ctx context.Context, _ callgate.Record) error {
+	<-ctx.Done()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.ended, h.why = time.Now(), ctx.Err()
+	return ctx.Err()
+}
+
+// TestRecordWriteBounded: a record write gets 10 seconds, kept when the
+// caller leaves during it.
+func TestRecordWriteBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := &hangingStore{store: newStore()}
+		g, err := callgate.New(config(st.store, func(c *callgate.Config) { c.Disables = st }))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		b := g.Bind(secret("key-a"))
+		ctx, cancel := context.WithCancel(t.Context())
+		start := time.Now()
+		_ = b.Call(ctx, callgate.Background, func(context.Context) error {
+			time.AfterFunc(time.Second, cancel)
+			return attributedRefused()
+		})
+		cancel()
+		st.mu.Lock()
+		ended, why := st.ended, st.why
+		st.mu.Unlock()
+		if got := ended.Sub(start); got != 10*time.Second || !errors.Is(why, context.DeadlineExceeded) {
+			t.Errorf("the record write ended after %v with %v, want 10s and its own deadline", got, why)
 		}
 	})
 }

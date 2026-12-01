@@ -70,6 +70,24 @@ func TestTransientCooldown(t *testing.T) {
 			t.Errorf("State = %+v, want unreachable naming the DNS cause", s)
 		}
 	})
+	for cause, want := range map[httpclient.Cause]string{
+		httpclient.CauseRefused:  "refused the connection",
+		httpclient.CauseTLS:      "failed the TLS handshake",
+		httpclient.CauseReset:    "reset the connection",
+		httpclient.CauseTooLarge: "sent a body over the limit",
+		httpclient.CauseUnknown:  service + " failed",
+	} {
+		inBubble(t, "reason_"+strings.ReplaceAll(want, " ", "_"), func(t *testing.T) {
+			g := newGate(t, newStore())
+			b := g.Bind(secret("key-a"))
+			for range 5 {
+				_ = b.Call(t.Context(), callgate.Person, returns(transient(cause)))
+			}
+			if s := g.State(); s.Code != callgate.StateUnreachable || !strings.Contains(s.Reason, want) {
+				t.Errorf("State = %+v, want unreachable with a reason containing %q", s, want)
+			}
+		})
+	}
 	inBubble(t, "reason_names_status", func(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(secret("key-a"))

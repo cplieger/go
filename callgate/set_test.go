@@ -442,7 +442,7 @@ func TestSetAdd(t *testing.T) {
 	})
 	t.Run("grammar_accepted", func(t *testing.T) {
 		var s callgate.Set
-		for _, key := range []string{"user:1", "org/repo:2", "a_b9", long} {
+		for _, key := range []string{"user:1", "org/repo:2", "a_b9", "z0", long} {
 			g, err := s.Add(key, config(newStore()), callgate.InGroup("app:12/b_2"))
 			if err != nil {
 				t.Errorf("Add(%q): %v", key, err)

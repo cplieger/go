@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -426,3 +427,27 @@ type closeBody struct{ closed bool }
 
 func (*closeBody) Read([]byte) (int, error) { return 0, io.EOF }
 func (c *closeBody) Close() error           { c.closed = true; return nil }
+
+// TestWholeHoldNamedOverPoolHold: a service hold and a pool hold ending at
+// one instant read as the whole service slowed, since the service's hold
+// refuses every call.
+func TestWholeHoldNamedOverPoolHold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, b, _, _ := pooled(t)
+		start := time.Now()
+		answer := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, a := range []callgate.Answer{{Pool: "search", RetryAfter: time.Hour}, {RetryAfter: time.Hour}} {
+			wg.Go(func() {
+				_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { <-answer; return limited(a) })
+			})
+		}
+		synctest.Wait()
+		close(answer)
+		wg.Wait()
+		stateIs(t, g, callgate.StateSlowed, start.Add(time.Hour))
+		if s := g.State(); s.Reason != "rate limited" {
+			t.Errorf("State reason = %q, want the service's own %q", s.Reason, "rate limited")
+		}
+	})
+}

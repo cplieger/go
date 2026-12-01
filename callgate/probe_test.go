@@ -3,6 +3,8 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -198,5 +200,32 @@ func TestProbePassEndsCooldown(t *testing.T) {
 		if d := waitOf(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_cooling"); d != time.Minute {
 			t.Errorf("the next cooldown is %v, want 1m", d)
 		}
+	})
+}
+
+// TestProbeWaitsForSlot: a Probe is a Person call and takes a slot, so it
+// waits while both are held.
+func TestProbeWaitsForSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		var wg sync.WaitGroup
+		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
+		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
+		var called atomic.Bool
+		wg.Go(func() {
+			_, _ = g.Probe(t.Context(), secret("key-a"), func(context.Context) error { called.Store(true); return nil })
+		})
+		synctest.Wait()
+		if called.Load() {
+			t.Error("Probe ran past two held slots")
+		}
+		free1()
+		synctest.Wait()
+		if !called.Load() {
+			t.Error("Probe did not run once a slot was freed")
+		}
+		free2()
+		wg.Wait()
 	})
 }
