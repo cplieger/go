@@ -1,0 +1,55 @@
+# Writes and their outcome
+
+This page describes how an app sends a write through the gate, decides whether a failed write may have run, settles it with a re-read and keeps a cooldown per item, for anyone wiring an action such as a grab, a merge or a rescan.
+
+## Act sends a write once
+
+`Binding.Act(ctx, class, fn)` runs `fn`, one write, as a call of that class, and answers a `Result` with its `Outcome`. Admission, the slots and learning are those of `Call`. The class is the caller's: `Person` for a person's press, `Background` for a write the app's own loop sends, which is spaced, stopped at the time cap and refused while the service cools down. `Held` is no action class: `Act` answers `OutcomeRefused` with `ErrActionClass` and runs nothing.
+
+`fn` runs on the caller's context values without its cancellation, so a person who closes the tab never turns a sent write into an unknown one. When the caller's context has a deadline, `fn` still ends at it, and a write cut there is `OutcomeUnknown`.
+
+`fn` must send at most one attempt, because the gate cannot see a retry inside it. callgate adds no `Idempotency-Key` header to a write, so the retrying transport of [httpclient](https://github.com/cplieger/go/tree/main/httpclient), which retries a `POST` or another unsafe method only when it carries that header or the client sets `RetryNonIdempotent`, sends the write once. An action's client never sets `RetryNonIdempotent`.
+
+callgate adds no retry loop of its own: outbound retries belong to httpclient, and a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. A write that `Wrap` counts toward the write cap is refused `write_unreserved` and sent nowhere when a retry finds its reservation spent, as [The write cap and the time cap](write-cap.md) describes.
+
+## The outcome
+
+`OutcomeOf(err, answer)` decides, in this order:
+
+1. A nil error is `OutcomeOK`.
+2. A `*RefusedError` from the gate anywhere in the error is `OutcomeRefused`, because admission refuses before anything is sent.
+3. An `Unsure` answer is `OutcomeUnknown`. The app's classifier sets `Unsure` when its client says the call may have run whatever its status, such as a merge the upstream accepted with no verdict yet.
+4. `Refused`, `Limited`, `Deferred`, or `OK` with an error, is `OutcomeRefused`: the upstream answered and refused, or the client held the call and sent nothing.
+5. `Transient` with a status is `OutcomeRefused` when the answer is `Attributed` to the upstream itself, else `OutcomeUnknown`. A reverse proxy's 502 or 504 after it forwarded the request looks the same as the upstream's own, so only an attributed status shows the write did not run.
+6. `Transient` with no status is `OutcomeRefused` for `httpclient.CauseDNS`, `CauseRefused` and `CauseTLS`, each of which fails before a request byte is written, and `OutcomeUnknown` for every other cause. A dial timeout is therefore `OutcomeUnknown`, which may cost a cooldown for a write that was not sent and never offers a second send of one that may have been.
+
+An answer of no `Kind` is `OutcomeUnknown`. `OutcomeOf` needs no `Binding`, so a write that crosses no gate, such as a container start over a host channel, builds its own `Answer`, for example `{Kind: Transient, Unsure: true}` when no reply came.
+
+## The re-read decides
+
+`Settle(ctx, result, reread)` runs `reread` only when the outcome is `OutcomeUnknown`:
+
+- `done` true answers `OutcomeOK`.
+- `done` false keeps `OutcomeUnknown`, because an accepted write can still land later.
+- An error keeps `OutcomeUnknown`, with the re-read's error joined to the action's.
+
+`Settle` never answers `OutcomeRefused`: only an answer can show a write did not run. An upstream re-read runs through the same binding at the action's class, and a local re-read, such as reading a file back, passes no gate. `Settle` needs no `Binding` either.
+
+The app may map one of its own refusals to `OutcomeUnknown` before `Settle` when the refusal can be the action's own earlier effect. A resent file write that answers `stale_version` may have found the file changed by its own first attempt, so the re-read compares the file with what the write meant to leave.
+
+An action with no re-read, such as a rescan an upstream runs on its own queue, passes no `reread` and answers `OutcomeUnknown` as it is. The app answers an unknown outcome with httpwire's `outcome_unknown` code, which a keyed row's replay store keeps, so a resend with the same `Idempotency-Key` from the page never sends a second write.
+
+## The cooldown per action and item
+
+`NewCooldowns(map[string]time.Duration{"rescan": 2 * time.Minute, "search": 10 * time.Minute})` builds one map of deadlines under one lock. A key is an (action, item) pair, so a rescan never delays a search of the same item. An action the map does not name, or names with no duration above 0, has no cooldown.
+
+- `Check(action, item)` answers nil, or a `*RefusedError` with `CodeCooldownActive` and `Until` the key's deadline, with no upstream call. An entry is deleted by the first `Check` after its deadline.
+- `Start(action, item, outcome)` starts the key's cooldown on `OutcomeOK` and `OutcomeUnknown`, never on `OutcomeRefused`, so a refused write can be fixed and sent again at once.
+
+The app calls `Check` and `Start` under the item's lock, the same lock it takes to act on the item, so a second request cannot pass `Check` before the first sets its deadline. The cooldowns live in memory and a restart forgets them, which is safe while the app's replay store and its check against the stored item still stand.
+
+## Bounds
+
+- One attempt per action.
+- The action within the caller's deadline.
+- One cooldown entry per live (action, item) key, removed after its deadline.

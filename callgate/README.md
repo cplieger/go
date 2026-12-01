@@ -2,20 +2,21 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/callgate.svg)](https://pkg.go.dev/github.com/cplieger/go/callgate) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=callgate%2Fgo.mod)](https://github.com/cplieger/go/blob/main/callgate/go.mod)
 
-callgate gives your Go app one gate per upstream service, which every call to that service passes: it waits out the service's rate limits, stops sending a credential the service refused, caps your writes and tells you whether a failed write may have run.
+callgate gives your Go app one gate per upstream service, which every call to that service passes. The gate waits out rate limits, stops sending a refused credential and tells you whether a failed write may have run.
 
-It replaces the backoff, pause and retry rules each client otherwise writes for itself. It is licensed under Apache-2.0.
+It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient) and [masked](https://github.com/cplieger/go/tree/main/masked) modules and is licensed under Apache-2.0.
 
 ## Why use it
 
-callgate is built for Go services that call APIs they do not run, such as a forge, an indexer or a subtitle site, from a person's press and from their own background loops.
+callgate is built for Go services that call APIs they do not run, such as a forge, an indexer or a subtitle site, from a person's press and from their own loops.
 
-- A rate-limit answer holds the pool it names, or the whole service, until the end the answer states, else on a curve from one minute to fifteen, never longer than 24 hours.
-- A credential the service refuses is disabled durably, at once when your client attributes the refusal to it, else after three refusals in a row, and comes back through a passing connection test or a new credential.
-- A person's call is served first and passes the cooldowns and pacing your background calls meet.
-- A write that fails tells you whether it may have run, so you never send a merge or a grab twice.
+- A rate-limit answer holds the pool it names, or the whole service, until the end the answer states, else on a curve from one to fifteen minutes.
+- A refused credential is disabled durably and comes back through a passing connection test or a new credential.
+- A person's call goes first and passes the cooldowns and pacing your background calls meet.
+- A failed write tells you whether it may have run, so you never send a merge or a grab twice.
+- A write cap and a response-time cap keep you under an upstream's content and CPU limits.
 
-Consider your HTTP client's own retries if you call one upstream from one place and never write to it.
+Consider the [httpcache](https://github.com/cplieger/go/tree/main/httpcache) module if your upstream answers `304 Not Modified`, because callgate's `Cache` keeps values for a fixed time and never revalidates.
 
 ## Install
 
@@ -28,8 +29,8 @@ go get github.com/cplieger/go/callgate@latest
 ```go
 gate, err := callgate.New(callgate.Config{
     Service:  "sonarr",
-    Classify: classify,
-    Disables: store,
+    Classify: classify, // reads your client's errors as callgate.Answer values
+    Disables: store,    // keeps the refused-credential record across restarts
 })
 if err != nil {
     return err
@@ -40,16 +41,45 @@ err = b.Call(ctx, callgate.Person, func(ctx context.Context) error {
 })
 ```
 
-The package examples on pkg.go.dev show the common cases, and `go test` keeps them true.
+The package examples on pkg.go.dev show a held service, a write's outcome, the per-item cooldown and the wire answer of a refusal, and `go test` keeps them true.
 
 ## API
 
-- `New` builds a service's gate from its `Config`, and `Bind` binds a credential to it.
-- `Binding.Call` runs a call through the gate, and `Probe` is the connection test.
-- `State` is what the service's row shows, and a `*RefusedError` names the refusal's `Code` and when it ends.
-- The `callwire` package maps those onto `httpwire`: `Refusal` builds a refusal's error envelope, `CodeSpecs` declares the codes for `Catalog.AddOwned`, and `ReadSource` answers one source of an open check. The root package links neither `httpwire` nor `httpserver`.
+- Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `State`, `Reconfigure`, and `Wrap` for each attempt.
+- Gate sets: `Set` with `Add`, `Get`, `Remove` and `Close`, and `InGroup` for one App's gates.
+- Writes: `Binding.Act`, `OutcomeOf`, `Settle`, `Cooldowns`, and the write cap's `Reserve` and `WithReservation`.
+- Reads: `Cache` and its options, `Checker` and `ReadSource` for an item's open check.
+- Errors: `*RefusedError` with its `Code` and `Until`, `ErrReleased`, `ErrRemoved`, `ErrClosed` and `ErrActionClass`.
+- The `callwire` package: `Refusal` builds a refusal's httpwire error, `CodeSpecs` declares the codes, `ReadSource` answers an open check's source.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
+
+## Rate limits and refused credentials
+
+Your classifier reads each error as a `Kind`: `OK`, `Refused`, `Limited`, `Transient` or `Deferred`. The gate names no status, so a 403 can mean a refused key on one upstream and a missing permission on another. A refusal attributed to the credential disables it at once, and three in a row otherwise. A success resets the count. Every hold is capped at 24 hours.
+
+[How the gate admits and learns](docs/admission-and-learning.md) has the full order, and [Classifying GitHub answers](docs/github.md) gives the GitHub table.
+
+## Writes are sent once
+
+`Act` runs your write once and answers `OutcomeOK`, `OutcomeRefused` or `OutcomeUnknown`. callgate adds no `Idempotency-Key` header, so httpclient's retrying transport, which retries an unsafe method only with that header, never sends the write again. callgate adds no retry loop either. `Settle` re-reads an unknown write to learn whether it landed.
+
+[Writes and their outcome](docs/actions.md) covers the outcome rules and the cooldowns.
+
+## Unsupported by design
+
+callgate has no retry loop, status table, budget reserve, counter shared across gates, persisted holds, metrics of its own or HTTP revalidation cache. [Unsupported by design](docs/non-goals.md) gives the reason for each and what to use instead.
+
+## Documentation
+
+- [How the gate admits and learns](docs/admission-and-learning.md): admission, learning, holds, state.
+- [Classifying GitHub answers](docs/github.md): the GitHub classifier table.
+- [Gate sets and group holds](docs/sets-and-groups.md): gates added per account.
+- [Writes and their outcome](docs/actions.md): `Act`, `Settle`, cooldowns.
+- [The write cap and the time cap](docs/write-cap.md): reservations, response time.
+- [The cache and open checks](docs/cache-and-open-checks.md): `Cache`, `Checker`.
+- [Refusal codes on the wire](docs/codes.md): codes and `callwire`.
+- [Unsupported by design](docs/non-goals.md): what is left out.
 
 ## Contributing
 
