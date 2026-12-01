@@ -236,8 +236,10 @@ func (g *Gate) credential(key [32]byte) *credState {
 
 // lookup returns key's state without creating or touching it.
 func (g *Gate) lookup(key [32]byte) *credState {
-	if i := slices.IndexFunc(g.creds, func(c *credState) bool { return c.key == key }); i >= 0 {
-		return g.creds[i]
+	for _, c := range g.creds {
+		if c.key == key {
+			return c
+		}
 	}
 	return nil
 }

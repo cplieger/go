@@ -99,6 +99,21 @@ func TestCacheBound(t *testing.T) {
 			}
 		})
 	})
+	t.Run("hit_is_newest", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := NewCache(NonEmpty[int], WithMaxEntries(2))
+			fetch(t, c, "a", []int{1})
+			fetch(t, c, "b", []int{2})
+			fetch(t, c, "a", nil)
+			fetch(t, c, "c", []int{3})
+			if _, called := fetch(t, c, "a", []int{1}); called {
+				t.Error("the key hit after b was dropped before b")
+			}
+			if _, called := fetch(t, c, "b", []int{2}); !called {
+				t.Error("b, used before a's hit, was kept")
+			}
+		})
+	})
 }
 
 // TestGetOrFetchNilInterface: an interface-typed cache answers a nil value

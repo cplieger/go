@@ -137,6 +137,26 @@ func TestStoresMustBePointers(t *testing.T) {
 	}
 }
 
+// TestReconfigureAddsWriteCap: a gate built with no WriteCap takes the first
+// one Reconfigure gives, and from then refuses another store.
+func TestReconfigureAddsWriteCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newStore()
+		withCap := func(w *writeStore) func(*callgate.Config) {
+			return func(c *callgate.Config) {
+				c.WriteCap = &callgate.WriteCap{Store: w, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
+			}
+		}
+		g := newGate(t, st)
+		if err := g.Reconfigure(config(st, withCap(&writeStore{}))); err != nil {
+			t.Fatalf("Reconfigure adding a WriteCap: %v", err)
+		}
+		if err := g.Reconfigure(config(st, withCap(&writeStore{}))); err == nil || !strings.Contains(err.Error(), "WriteCap.Store") {
+			t.Errorf("Reconfigure to a second store = %v, want a refusal naming WriteCap.Store", err)
+		}
+	})
+}
+
 func TestReconfigureKeepsWriteStoreAcrossNoCap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st, ws, other := newStore(), &writeStore{}, &writeStore{}

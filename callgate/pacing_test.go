@@ -3,6 +3,8 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -143,6 +145,35 @@ func TestSlotWaitCancelled(t *testing.T) {
 	})
 }
 
+// TestSlotWaitCancelledFirstInLine: the waiter at the head of the queue
+// that leaves takes its place with it, so the next freed slot reaches a
+// live caller.
+func TestSlotWaitCancelledFirstInLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		var wg sync.WaitGroup
+		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
+		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
+		ctx, cancel := context.WithCancel(t.Context())
+		wg.Go(func() { _ = b.Call(ctx, callgate.Person, returns(nil)) })
+		synctest.Wait()
+		var later atomic.Bool
+		wg.Go(func() {
+			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { later.Store(true); return nil })
+		})
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		free1()
+		synctest.Wait()
+		if !later.Load() {
+			t.Error("a freed slot went to the waiter that left, not the live one behind it")
+		}
+		free2()
+		wg.Wait()
+	})
+}
+
 func TestSpacingPacesBackground(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 5 * time.Second }).Bind(secret("key-a"))
@@ -256,6 +287,37 @@ func TestTimeCap(t *testing.T) {
 		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil))
 		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_paced")
 	})
+	inBubble(t, "body_time_counts_to_its_end", func(t *testing.T) {
+		g := newGate(t, newStore(), timeCap)
+		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: &partsBody{parts: []string{"o", "k"}, gap: 31 * time.Second}, Request: r}, nil
+		}))
+		b := g.Bind(secret("key-a"))
+		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil))
+		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_paced")
+	})
+	inBubble(t, "at_cap_until_below", func(t *testing.T) {
+		// Cap 15 s: after a 10 s and a 15 s attempt the sum is 25 s, and the
+		// first leaving drops it to 15 s, still at the cap, so the window
+		// frees only when the second leaves.
+		u := &upstream{took: 10 * time.Second}
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 15 * time.Second}
+		})
+		rt := g.Wrap(u)
+		b := g.Bind(secret("key-a"))
+		start := time.Now()
+		if err := b.Call(t.Context(), callgate.Background, attempt(rt, "", nil)); err != nil {
+			t.Fatalf("the first attempt: %v", err)
+		}
+		u.mu.Lock()
+		u.took = 15 * time.Second
+		u.mu.Unlock()
+		if err := b.Call(t.Context(), callgate.Background, attempt(rt, "", nil)); err != nil {
+			t.Fatalf("the second attempt, under the cap: %v", err)
+		}
+		refusedUntil(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_paced", start.Add(25*time.Second+time.Minute))
+	})
 	inBubble(t, "person_attempts_count", func(t *testing.T) {
 		g := newGate(t, newStore(), timeCap)
 		rt := g.Wrap(&upstream{took: 10 * time.Second})
@@ -290,3 +352,24 @@ func TestHeldOutsidePacing(t *testing.T) {
 		}
 	})
 }
+
+// partsBody delivers its parts one Read each, waiting gap before every part
+// after the first.
+type partsBody struct {
+	parts []string
+	gap   time.Duration
+	read  int
+}
+
+func (p *partsBody) Read(b []byte) (int, error) {
+	if p.read == len(p.parts) {
+		return 0, io.EOF
+	}
+	if p.read > 0 {
+		time.Sleep(p.gap)
+	}
+	p.read++
+	return copy(b, p.parts[p.read-1]), nil
+}
+
+func (*partsBody) Close() error { return nil }
