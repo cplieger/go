@@ -2,8 +2,8 @@ package envx
 
 import (
 	"errors"
+	"reflect"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -23,8 +23,11 @@ type ParseError struct {
 }
 
 // Error implements the error interface: the key, the value quoted and capped
-// at 64 bytes, then the parse error's reason without the value it repeats.
-// An empty Value or a nil Err leaves its part out.
+// at 64 bytes, then a fixed reason for Err, never Err's own text: "invalid
+// syntax" or "value out of range" for strconv.ErrSyntax or strconv.ErrRange,
+// one invalid-duration reason for a time.ParseDuration error, and
+// "unrecognized reason" for any other cause. An empty Value or a nil Err
+// leaves its part out.
 func (e *ParseError) Error() string {
 	msg := "environment variable " + string(e.Key) + ": malformed value"
 	if e.Value != "" {
@@ -39,22 +42,30 @@ func (e *ParseError) Error() string {
 // Unwrap answers the underlying parse error.
 func (e *ParseError) Unwrap() error { return e.Err }
 
-// parseReason is err's text without the input it quotes: a *strconv.NumError
-// as its Error method writes it minus the "parsing" part
-// (https://pkg.go.dev/strconv#NumError), or for any other error, such as
-// time.ParseDuration's, the text before its first quoted part.
+// durationErrorType is the type of time.ParseDuration's error, which time does
+// not export (https://go.dev/src/time/format.go), so errors.As can find it
+// only through a reflect-built target.
+var durationErrorType = reflect.TypeOf(func() error {
+	_, err := time.ParseDuration("x")
+	return err
+}())
+
+// parseReason is the fixed reason ParseError.Error gives for err, found with
+// errors.Is and errors.As. It never formats err: a parser's text repeats the
+// whole input (https://pkg.go.dev/strconv#NumError), and the cause of a
+// ParseError a caller builds can hold anything.
 func parseReason(err error) string {
-	if err == nil {
+	switch {
+	case err == nil:
 		return ""
+	case errors.Is(err, strconv.ErrSyntax):
+		return strconv.ErrSyntax.Error()
+	case errors.Is(err, strconv.ErrRange):
+		return strconv.ErrRange.Error()
+	case errors.As(err, reflect.New(durationErrorType).Interface()):
+		return "invalid duration (want a form such as 30s or 1h30m)"
 	}
-	if ne, ok := errors.AsType[*strconv.NumError](err); ok {
-		return "strconv." + ne.Func + ": " + ne.Err.Error()
-	}
-	msg := err.Error()
-	if i := strings.IndexByte(msg, '"'); i >= 0 {
-		msg = strings.TrimSpace(msg[:i])
-	}
-	return msg
+	return "unrecognized reason"
 }
 
 // BoolStrict returns the boolean value of the environment variable key with

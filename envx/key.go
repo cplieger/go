@@ -31,10 +31,13 @@ func (k Key) validate() {
 // least 5) the quote of the longest prefix of s that fits with "..." before the
 // closing quote. It cuts s and quotes again, never the quoted form, because a
 // byte cut there can split an escape or a rune and leave invalid UTF-8 in a
-// panic message that reaches a log store.
+// panic message that reaches a log store. Each byte of s quotes to at least
+// one, so it examines at most the first limit bytes, however long s is.
 func quoteCapped(s string, limit int) string {
-	if quoted := strconv.Quote(s); len(quoted) <= limit {
-		return quoted
+	if len(s) <= limit {
+		if quoted := strconv.Quote(s); len(quoted) <= limit {
+			return quoted
+		}
 	}
 	// The truncated form is len(ellipsis) bytes longer than Quote(prefix).
 	const ellipsis = "..."

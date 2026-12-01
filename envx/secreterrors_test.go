@@ -8,10 +8,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/cplieger/go/masked"
 )
@@ -104,6 +106,26 @@ func TestSecret_grown_file_error_carries_no_path(t *testing.T) {
 // errFakeIO is a reason envx does not recognize, so it must not be kept.
 var errFakeIO = errors.New("fake input/output fault")
 
+// errnoFixture and errnoFixture2 are numeric errnos no platform's Errno.Is
+// matches to a standard reason, so on every GOOS the sanitizer keeps exactly
+// the Errno. A named errno is no portable fixture: on Plan 9 syscall.EIO is a
+// syscall.ErrorString, whose text the sanitizer drops
+// (https://go.dev/src/syscall/errors_plan9.go).
+const (
+	errnoFixture  = syscall.Errno(0x7e57)
+	errnoFixture2 = syscall.Errno(0x7e58)
+)
+
+// enoentKept is what envx keeps of syscall.ENOENT: the Errno, or on Plan 9,
+// where ENOENT is a syscall.ErrorString, the fs.ErrNotExist its Is method
+// matches (https://go.dev/src/syscall/syscall_plan9.go).
+func enoentKept() []error {
+	if runtime.GOOS == "plan9" {
+		return []error{fs.ErrNotExist}
+	}
+	return []error{syscall.ENOENT}
+}
+
 // canaryFile is the one-component KEY_FILE the injected tests open, which the
 // path rule accepts on every platform.
 const canaryFile = "canary-token"
@@ -145,12 +167,12 @@ func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
 			step:   "open", reasons: []error{fs.ErrPermission},
 		},
 		"the stat fails with an errno": {
-			opener: fakeOpener{statErr: pathErr("stat", syscall.EIO)},
-			step:   "stat", reasons: []error{syscall.EIO}, wantCloses: 1,
+			opener: fakeOpener{statErr: pathErr("stat", errnoFixture)},
+			step:   "stat", reasons: []error{errnoFixture}, wantCloses: 1,
 		},
 		"the read fails with an errno": {
-			opener: fakeOpener{read: failRead(syscall.EIO)},
-			step:   "read", reasons: []error{syscall.EIO}, wantCloses: 1,
+			opener: fakeOpener{read: failRead(errnoFixture)},
+			step:   "read", reasons: []error{errnoFixture}, wantCloses: 1,
 		},
 		"the close fails": {
 			opener: fakeOpener{closeErr: &fs.PathError{Op: "close", Path: canaryFile, Err: fs.ErrClosed}},
@@ -158,7 +180,13 @@ func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
 		},
 		"an errno that matches a standard reason is named once": {
 			opener: fakeOpener{openErr: pathErr("open", syscall.ENOENT)},
-			step:   "open", reasons: []error{syscall.ENOENT}, alsoIs: []error{fs.ErrNotExist},
+			step:   "open", reasons: enoentKept(), alsoIs: []error{fs.ErrNotExist},
+		},
+		"a joined error keeps every distinct errno": {
+			opener: fakeOpener{openErr: func(n string) error {
+				return errors.Join(&fs.PathError{Op: "open", Path: n, Err: errnoFixture}, errnoFixture2, errnoFixture)
+			}},
+			step: "open", reasons: []error{errnoFixture, errnoFixture2},
 		},
 		"a PathError wrapped in an error that names the path": {
 			opener: fakeOpener{openErr: func(n string) error {
@@ -366,14 +394,11 @@ func TestSecret_close_failure_discards_the_content(t *testing.T) {
 }
 
 // TestSecret_OS_refusal_from_the_real_filesystem checks the same shape against
-// the operating system's own reason for an absent file, read from os.Open.
+// the operating system's own refusal of an absent file. Only the step and
+// fs.ErrNotExist are portable: the reason text is the platform's, and on Plan 9
+// the error os.Open wraps is a string that can name the file, which envx drops.
 func TestSecret_OS_refusal_from_the_real_filesystem(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "canary-absent")
-	_, osErr := os.Open(p)
-	pe, ok := errors.AsType[*fs.PathError](osErr)
-	if !ok {
-		t.Fatalf("os.Open = %v, want a *fs.PathError to read the reason from", osErr)
-	}
 	t.Setenv("ENVX_OS", "from-env")
 	t.Setenv("ENVX_OS_FILE", p)
 
@@ -382,10 +407,128 @@ func TestSecret_OS_refusal_from_the_real_filesystem(t *testing.T) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("err = %v, want errors.Is fs.ErrNotExist", err)
 	}
-	if want := "open: " + pe.Err.Error(); err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("err = %v, want it to contain %q", err, want)
+	const prefix = "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: open: "
+	if err == nil || !strings.HasPrefix(err.Error(), prefix) || strings.HasSuffix(err.Error(), "unrecognized reason") {
+		t.Errorf("err = %v, want %q then the platform's reason", err, prefix)
 	}
 	assertErrorOmits(t, err, "canary-")
+}
+
+// countingError counts the times its Unwrap runs, standing for one node of an
+// adapter's error graph however many paths reach it.
+type countingError struct {
+	unwraps *int
+	err     error
+}
+
+func (e *countingError) Error() string { return "counted" }
+
+func (e *countingError) Unwrap() error {
+	*e.unwraps++
+	return e.err
+}
+
+// valueJoin is a joined error held by value, so it has no identity to remember:
+// every path to a copy reaches a node of its own.
+type valueJoin struct{ errs [2]error }
+
+func (e valueJoin) Error() string { return "value join" }
+
+func (e valueJoin) Unwrap() []error { return e.errs[:] }
+
+// selfJoin joins an errno and itself, a cycle errors.Is never leaves.
+type selfJoin struct{}
+
+func (e *selfJoin) Error() string { return "self join" }
+
+func (e *selfJoin) Unwrap() []error { return []error{errnoFixture, e} }
+
+// freshChain unwraps to a new error each time, an endless chain with no node
+// reached twice.
+type freshChain struct{ n int }
+
+func (e *freshChain) Error() string { return "fresh" }
+
+func (e *freshChain) Unwrap() error { return &freshChain{n: e.n + 1} }
+
+// TestSecret_reason_walk_is_bounded pins that keeping a refusal's reasons costs
+// work bounded by the error graph's distinct nodes, never by its paths, and by
+// a fixed node budget: errors.Join (https://pkg.go.dev/errors#Join) lets an
+// adapter put one error under many branches, and errors.Is walks every path, so
+// layers that each join the one below twice double the walk per layer. A graph
+// past the budget keeps no reason and is still unreadable.
+func TestSecret_reason_walk_is_bounded(t *testing.T) {
+	const prefix = "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: open: "
+	for _, layers := range []int{1, 4, 16} {
+		t.Run(fmt.Sprintf("%d layers over one shared error", layers), func(t *testing.T) {
+			unwraps := 0
+			var graph error = &countingError{unwraps: &unwraps, err: &fs.PathError{Op: "open", Path: canaryFile, Err: errnoFixture}}
+			for range layers {
+				graph = errors.Join(graph, graph)
+			}
+			o := fakeOpener{openErr: func(string) error { return graph }}
+			_, _, err := injectedSecret(&o)
+			assertSecretErr(t, err, ErrSecretFileUnreadable)
+			if want := prefix + errnoFixture.Error(); err == nil || err.Error() != want {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+			if unwraps != 1 {
+				t.Errorf("the shared error was unwrapped %d times under %d layers, want once", unwraps, layers)
+			}
+			assertErrorOmits(t, err, "canary-")
+		})
+	}
+
+	chain := func(nodes int) error {
+		var e error = errnoFixture
+		for range nodes - 1 {
+			e = fmt.Errorf("canary-wrap: %w", e)
+		}
+		return e
+	}
+	tree := func(depth int) error {
+		var e error = errnoFixture
+		for range depth {
+			e = valueJoin{errs: [2]error{e, e}}
+		}
+		return e
+	}
+	for name, tc := range map[string]struct {
+		graph error
+		kept  bool
+	}{
+		"a chain of exactly the budget keeps its reason": {graph: chain(maxReasonNodes), kept: true},
+		"a cycle of pointer errors keeps its reason":     {graph: &selfJoin{}, kept: true},
+		"a chain one past the budget keeps none":         {graph: chain(maxReasonNodes + 1)},
+		"value joins with a million paths keep none":     {graph: tree(20)},
+		"an endless chain of fresh errors keeps none":    {graph: &freshChain{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan error, 1)
+			go func() {
+				o := fakeOpener{openErr: func(string) error { return tc.graph }}
+				_, _, err := injectedSecret(&o)
+				done <- err
+			}()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the reason walk did not end")
+			}
+			assertSecretErr(t, err, ErrSecretFileUnreadable)
+			want := prefix + "unrecognized reason"
+			if tc.kept {
+				want = prefix + errnoFixture.Error()
+			}
+			if err == nil || err.Error() != want {
+				t.Errorf("err = %v, want %q", err, want)
+			}
+			if errors.Is(err, errnoFixture) != tc.kept {
+				t.Errorf("errors.Is(err, errno) = %v, want %v", !tc.kept, tc.kept)
+			}
+		})
+	}
 }
 
 // TestSecret_injected_Open_closes_every_file_it_opened pins that every file a

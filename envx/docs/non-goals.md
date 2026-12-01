@@ -20,7 +20,7 @@ A helper such as `WithPrefix("APP_")` saves a few characters per call and makes 
 
 ## Panic on a missing variable
 
-envx has no `MustX` variants. `Require` returns an error, so startup can report every missing variable at once instead of stopping at the first. A value never causes a panic. The one panic in the package is the key name check below.
+envx has no `MustX` variants. `Require` returns an error, so startup can report every missing variable at once instead of stopping at the first. A value never causes a panic. The one panic of envx's own is the key name check below; an injected `Source` whose `Lookup` breaks `os.LookupEnv`'s contract panics too.
 
 ## Accepting malformed key names
 

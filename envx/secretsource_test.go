@@ -213,6 +213,15 @@ func TestSecret_agrees_with_SecretWithSource(t *testing.T) {
 				if (gotErr == nil) != (wantErr == nil) || gotErr != nil && gotErr.Error() != wantErr.Error() {
 					t.Errorf("%s err = %v, SecretWithSource err = %v; they must agree", name, gotErr, wantErr)
 				}
+				for _, target := range permittedCauses {
+					if errors.Is(gotErr, target) != errors.Is(wantErr, target) {
+						t.Errorf("%s err = %v, SecretWithSource err = %v; they disagree on errors.Is %v", name, gotErr, wantErr, target)
+					}
+				}
+				_, gotMissing := errors.AsType[*MissingError](gotErr)
+				if _, wantMissing := errors.AsType[*MissingError](wantErr); gotMissing != wantMissing {
+					t.Errorf("%s err = %v, SecretWithSource err = %v; they disagree on errors.As *MissingError", name, gotErr, wantErr)
+				}
 			}
 		})
 	}
@@ -289,6 +298,32 @@ func TestSecretWithSource_channels_agree_on_the_value(t *testing.T) {
 
 			if !fromFile.Equal(fromEnv) {
 				t.Errorf("file channel = %q, env channel = %q; the same secret must resolve identically", fromFile.Reveal(), fromEnv.Reveal())
+			}
+		})
+	}
+}
+
+// TestSecretWithSource_trailing_CR_is_kept_by_two_spellings pins how a secret
+// that ends in a lone CR is written to a file. A POSIX LF after it makes the
+// file end in CRLF, one line ending, which is cut whole; written with no line
+// ending, or with a CRLF after it, the file answers what KEY holds.
+func TestSecretWithSource_trailing_CR_is_kept_by_two_spellings(t *testing.T) {
+	const secret = "ends in a CR\r"
+	for name, content := range map[string]string{
+		"no line ending":  secret,
+		"a CRLF after it": secret + "\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ENVX_SWS", secret)
+			t.Setenv("ENVX_SWS_FILE", writeSecretFile(t, t.TempDir(), "secret", content))
+			fromFile, src, _, err := SecretWithSource("ENVX_SWS")
+			if err != nil || src != SecretSourceFile {
+				t.Fatalf("file channel = (%q, %q, %v), want (_, %q, nil)", fromFile.Reveal(), src, err, SecretSourceFile)
+			}
+			unsetEnv(t, "ENVX_SWS_FILE")
+			fromEnv, _, _, err := SecretWithSource("ENVX_SWS")
+			if err != nil || !fromFile.Equal(fromEnv) || fromFile.Reveal() != secret {
+				t.Errorf("file channel = %q, env channel = (%q, %v), want both %q", fromFile.Reveal(), fromEnv.Reveal(), err, secret)
 			}
 		})
 	}

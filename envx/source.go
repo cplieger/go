@@ -13,9 +13,9 @@ import (
 // and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
 // reads the process environment and the operating system's files, and every
 // package-level function is its method. A panic in Lookup, Open or the file
-// Open returns propagates. Their errors are walked as errors.Is walks them, so
-// a typed-nil error whose Is or Unwrap method dereferences it, such as a nil
-// *fs.PathError, panics, and a cyclic one never returns, as with errors.Is.
+// Open returns propagates, as does one in an Is or Unwrap method of their
+// errors, such as a nil *fs.PathError's; [ErrSecretFileUnreadable] says what
+// envx keeps of those errors.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
 	// os.LookupEnv does; a value with ok false panics. nil means os.LookupEnv.
@@ -28,7 +28,9 @@ type Source struct {
 	// SecretFilePath's checks, and returns a file or an error, as fs.FS.Open
 	// does. nil opens it read-only without blocking on a FIFO. Of an error
 	// from Open or the file, envx keeps only what ErrSecretFileUnreadable
-	// lists, so a path or file bytes in it never reach the caller.
+	// lists, so no path or file byte in its text, fields or type reaches the
+	// caller. A syscall.Errno is kept as its value, so Open must return only
+	// genuine reason codes, never one derived from the path or the content.
 	Open func(string) (fs.File, error)
 }
 

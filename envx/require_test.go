@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -43,8 +44,12 @@ func TestRequire(t *testing.T) {
 }
 
 func TestSecret(t *testing.T) {
-	// Each subtest sets or removes the companion variable too, so an inherited
-	// one cannot select a real file whose content a failure would print.
+	// Each subtest sets or removes the companion variable, so an inherited one
+	// cannot select a real file whose content a failure would print. This one
+	// selects a file no subtest expects, so a subtest that leaves it fails.
+	conflict := writeSecretFile(t, t.TempDir(), "conflict", "conflicting\n")
+	t.Setenv("ENVX_TEST_SEC_FILE", conflict)
+	t.Setenv("ENVX_TEST_SEC_UNSET_FILE", conflict)
 	t.Run("plain env value", func(t *testing.T) {
 		t.Setenv("ENVX_TEST_SEC", "s3cret")
 		unsetEnv(t, "ENVX_TEST_SEC_FILE")
@@ -386,7 +391,7 @@ func TestSecret_non_regular_file_is_refused_at_once(t *testing.T) {
 // TestSecret_follows_a_Kubernetes_secret_volume shows the layout the kubelet's
 // AtomicWriter writes (https://github.com/kubernetes/kubernetes/blob/master/pkg/volume/util/atomic_writer.go):
 // each key is a symlink through ..data to a timestamped directory, and an
-// update swaps ..data with a rename. Secret follows the links, judges
+// update swaps ..data with a rename, or on Windows a new link. Secret follows the links, judges
 // "..data" as a name rather than a traversal, and reads the file again on
 // every call, so the swap is seen at the next call.
 func TestSecret_follows_a_Kubernetes_secret_volume(t *testing.T) {
@@ -397,11 +402,24 @@ func TestSecret_follows_a_Kubernetes_secret_volume(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeSecretFile(t, filepath.Join(dir, stamp), "token", content)
+		link := filepath.Join(dir, "..data")
+		if runtime.GOOS == "windows" {
+			// MoveFileEx refuses to replace a directory, a directory link
+			// included (https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw),
+			// so the swap is a remove and a new link between completed reads.
+			if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(stamp, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			return
+		}
 		tmp := filepath.Join(dir, "..data_tmp")
 		if err := os.Symlink(stamp, tmp); err != nil {
 			t.Skipf("symlinks unavailable: %v", err)
 		}
-		if err := os.Rename(tmp, filepath.Join(dir, "..data")); err != nil {
+		if err := os.Rename(tmp, link); err != nil {
 			t.Fatal(err)
 		}
 	}

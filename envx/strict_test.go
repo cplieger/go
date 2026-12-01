@@ -2,6 +2,7 @@ package envx
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -380,24 +381,56 @@ func splitParseErrorMessage(t *testing.T, perr *ParseError) (echo, reason string
 	return echo, reason
 }
 
-// assertParseReason checks the reason against the parse error, which must not
-// repeat the value: a *strconv.NumError's is its Error text without the
-// "parsing" part, built from Func and Err, the fields that hold no input
-// (https://pkg.go.dev/strconv#NumError); time.ParseDuration's error is
-// unexported, so its reason is only checked for its package prefix.
+// durationReason is the fixed reason a ParseError gives for a
+// time.ParseDuration failure, whose own text quotes the whole input.
+const durationReason = "invalid duration (want a form such as 30s or 1h30m)"
+
+// assertParseReason checks the reason envx gives for its parser's failure: the
+// text of the strconv sentinel a *strconv.NumError wraps
+// (https://pkg.go.dev/strconv#pkg-variables) or the fixed duration reason,
+// never the parser's own text, which repeats the value.
 func assertParseReason(t *testing.T, perr *ParseError, reason string) {
 	t.Helper()
+	want := durationReason
 	if ne, ok := errors.AsType[*strconv.NumError](perr); ok {
-		if want := "strconv." + ne.Func + ": " + ne.Err.Error(); reason != want {
-			t.Errorf("reason = %q, want %q", reason, want)
-		}
-		return
+		want = ne.Err.Error()
 	}
-	if !strings.HasPrefix(reason, "time: ") {
-		t.Errorf("reason = %q, want time.ParseDuration's reason", reason)
+	if reason != want {
+		t.Errorf("reason = %q, want %q", reason, want)
 	}
-	if len(perr.Value) > 8 && strings.Contains(reason, perr.Value) {
-		t.Errorf("reason = %q repeats the value", reason)
+}
+
+// TestParseError_renders_no_text_of_its_cause pins that Error never prints its
+// cause's own text: a parser's repeats the value (https://pkg.go.dev/strconv#NumError,
+// and time.ParseDuration's quotes its input), and the cause of a ParseError a
+// caller builds can hold anything. A recognised parser failure, found with
+// errors.Is or errors.As through any wrapping, gives a fixed reason, and any
+// other cause the generic one (OWASP Logging Cheat Sheet, "Data to exclude").
+// Value and Unwrap still answer the whole value and the cause.
+func TestParseError_renders_no_text_of_its_cause(t *testing.T) {
+	value := strings.Repeat("v", 100)
+	_, durationErr := time.ParseDuration(value)
+	for name, tc := range map[string]struct {
+		err    error
+		reason string
+	}{
+		"a cause whose text is the value": {err: errors.New(value), reason: "unrecognized reason"},
+		"a syntax error":                  {err: &strconv.NumError{Func: "canary-func", Num: value, Err: strconv.ErrSyntax}, reason: "invalid syntax"},
+		"a range error":                   {err: &strconv.NumError{Func: "canary-func", Num: value, Err: strconv.ErrRange}, reason: "value out of range"},
+		"a wrapped syntax error":          {err: fmt.Errorf("canary-wrap %s: %w", value, strconv.ErrSyntax), reason: "invalid syntax"},
+		"a duration parse failure":        {err: durationErr, reason: durationReason},
+		"a wrapped duration failure":      {err: fmt.Errorf("canary-wrap %s: %w", value, durationErr), reason: durationReason},
+	} {
+		t.Run(name, func(t *testing.T) {
+			perr := &ParseError{Key: "APP_PORT", Value: value, Err: tc.err}
+			want := `environment variable APP_PORT: malformed value "` + value[:59] + `...": ` + tc.reason
+			if got := perr.Error(); got != want {
+				t.Errorf("Error() = %q, want %q", got, want)
+			}
+			if perr.Unwrap() != tc.err || perr.Value != value {
+				t.Error("Unwrap or Value changed; they answer the cause and the whole value")
+			}
+		})
 	}
 }
 

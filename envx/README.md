@@ -10,10 +10,10 @@ It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise w
 
 envx is built for Go services in containers, configured by compose or Kubernetes through variables and mounted secret files.
 
-- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable.
+- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and quoting the value, capped at 64 bytes, so a short value is logged whole.
 - A key name no variable can have, such as `APP LISTEN`, panics on first read. Otherwise the getter would return its default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` reads `KEY_FILE` before `KEY`, refuses a blank `KEY_FILE`, caps the file at 1 MiB and returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Its errors name the variable, never the file path.
+- `Secret` takes the file `KEY_FILE` names over `KEY` when both are set, refuses a blank `KEY_FILE`, caps the file at 1 MiB and returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Its errors name the variable, never the file path.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
 
@@ -80,10 +80,10 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 ## Behavior contract
 
 - Every getter treats an empty variable as unset. Use `os.LookupEnv` when the difference matters. The one exception is `KEY_FILE`: present but blank, it fails rather than fall through to `KEY`.
-- A value never causes a panic or an exit. The one panic is a malformed key name, which comes from the code.
+- A value never causes a panic or an exit. The one panic of its own is a malformed key name, which comes from the code. An injected `Source` adds one: a `Lookup` that answers a value with `ok` false panics, and envx recovers no panic from `Lookup` or `Open`.
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.
-- `Secret` returns `KEY` as set, and a file's content with at most one trailing line ending removed.
+- `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file, and a present `KEY_FILE` wins. It returns `KEY` as set, and a file's content with at most one trailing line ending removed.
 - A secret error names the variable, never the file path or the value.
 - envx keeps no state, starts no goroutines and reads the environment only when a getter is called.
 
@@ -111,6 +111,8 @@ These are deliberate non-goals:
 - A `KEY_FILE` that is present but empty or only whitespace now fails with `ErrBlankSecretFilePath`, whatever `KEY` holds. Remove every `KEY_FILE` entry your deployment does not use, such as `AUTH_TOKEN_FILE: ${TOKEN_PATH}` with `TOKEN_PATH` unset, which reaches the app as an empty value.
 - `IsBlankSecretFilePath` is removed. Delete the call, since the secret calls now refuse a blank `KEY_FILE` themselves.
 - Secret errors no longer carry the `KEY_FILE` path, and `errors.As` no longer finds an `*fs.PathError` in them. Match the operating system's reason with `errors.Is(err, fs.ErrNotExist)` or `errors.Is(err, fs.ErrPermission)`, and delete any code that strips the path from the message.
+- The `value` attribute of the `Bool`, `Int` and `Duration` warning is now the value quoted as a Go string and capped at 64 bytes, where it was the raw value. Update a log query or alert that matches the raw value.
+- `ParseError.Error()` now reads `environment variable APP_PORT: malformed value "80a": invalid syntax`, where it was `environment variable APP_PORT: strconv.Atoi: parsing "80a": invalid syntax`: the value quoted and capped at 64 bytes, then a fixed reason, never the parser's text. Read `Value` and `Err` instead of parsing the message.
 
 Everything else carries over from v1.1.0 unchanged.
 

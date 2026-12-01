@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -239,6 +240,12 @@ func FuzzSecretPath(f *testing.F) {
 		_, src, _, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
 		return src, o.names, err
 	}
+	// The marker must name a file the path rule accepts on every platform, or the
+	// marked resolve below stops before the open and checks no opener error.
+	const marker = "qzxv-"
+	if _, opened, _ := resolve(marker + "token"); !slices.Equal(opened, []string{marker + "token"}) {
+		f.Fatalf("the marked KEY_FILE opened %q, want %q: the path rule refused the marker", opened, marker+"token")
+	}
 	f.Fuzz(func(t *testing.T, p string) {
 		src, opened, err := resolve(p)
 		if src != SecretSourceFile {
@@ -253,7 +260,6 @@ func FuzzSecretPath(f *testing.F) {
 			t.Errorf("rejected KEY_FILE %q was opened as %q", p, opened)
 		}
 
-		const marker = "qzxv-"
 		if _, _, err = resolve(marker + p); err != nil {
 			assertErrorOmits(t, err, "qzxv")
 		}
