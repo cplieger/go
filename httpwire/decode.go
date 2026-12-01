@@ -1,10 +1,12 @@
 package httpwire
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -258,6 +260,9 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 // row's request schema. The decoder's own error stays in a DEBUG line,
 // since its text names Go types.
 func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Error) {
+	if f := strictJSON(b); f != nil {
+		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: []FieldError{*f}}
+	}
 	v := reflect.New(ep.Request)
 	err := json.Unmarshal(b, v.Interface())
 	w := boundWalk{refusals: map[string]string{}}
@@ -282,6 +287,49 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: w.out}
 	}
 	return v.Elem().Interface(), nil
+}
+
+// strictJSON refuses what encoding/json reads leniently: a repeated member
+// name (RFC 8259 section 4), which it settles by the last value, and invalid
+// UTF-8 or an unpaired surrogate escape (sections 8.1, 8.2), which it reads as
+// U+FFFD. It answers nil for any other syntax fault, the decoders' to refuse.
+func strictJSON(b []byte) *FieldError {
+	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	err := readTokens(dec)
+	se, ok := errors.AsType[*jsontext.SyntacticError](err)
+	if !ok || readTokens(jsontext.NewDecoder(bytes.NewReader(b),
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))) != io.EOF {
+		return nil
+	}
+	message := "not UTF-8 text"
+	if errors.Is(err, jsontext.ErrDuplicateName) {
+		message = "a member named twice"
+	}
+	return &FieldError{Path: pointerPath(dec, se.JSONPointer), Code: codeMalformed, Message: message}
+}
+
+// readTokens reads dec to its first error, io.EOF after the last value.
+func readTokens(dec *jsontext.Decoder) error {
+	for {
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+	}
+}
+
+// pointerPath converts p, a JSON Pointer into dec's open values, to the
+// field-path form: /items/1/key is items[1].key.
+func pointerPath(dec *jsontext.Decoder, p jsontext.Pointer) string {
+	path, level := "", 1
+	for tok := range p.Tokens() {
+		if kind, _ := dec.StackIndex(level); kind == '[' {
+			path += "[" + tok + "]"
+		} else {
+			path = memberPath(path, tok)
+		}
+		level++
+	}
+	return path
 }
 
 // jsonErrorPath is where encoding/json's refusal points, in the field-path

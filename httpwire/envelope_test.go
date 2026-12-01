@@ -234,6 +234,8 @@ func handCases() map[string]envelopeFixture {
 		"refused-code-null":                   envelopeBody(member{"code", `null`}),
 		"refused-message-not-string":          envelopeBody(member{"message", `5`}),
 		"refused-message-null":                envelopeBody(member{"message", `null`}),
+		"refused-message-lone-surrogate":      envelopeBody(member{"message", `"a\ud800"`}),
+		"refused-unknown-member-surrogate":    envelopeBody(member{"extra", `{"\udc00":1}`}),
 		"refused-string-over-cap":             envelopeBody(member{"message", quoted(at4KiB + "a")}),
 		"refused-request-id-over-cap":         envelopeBody(member{"request_id", quoted(strings.Repeat("r", 4097))}),
 		"refused-reason-null":                 envelopeBody(member{"reason", `null`}),

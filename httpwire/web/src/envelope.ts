@@ -60,7 +60,6 @@ export function isObject(v: unknown): v is Members {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-// A lone surrogate encodes as U+FFFD's three bytes, as Go's decoder reads the same escape.
 function str(o: Members, name: string, limit: number): string | undefined {
   if (!Object.hasOwn(o, name)) {
     return undefined;
@@ -120,16 +119,43 @@ export function decodeUpstream(v: unknown): ErrorEnvelope["upstream"] {
   return status === undefined ? undefined : { service, status, message };
 }
 
+// wellFormed reports whether every string and member name under v is well-formed UTF-16, as
+// Go's DecodeEnvelope requires of the body's bytes (RFC 8259 section 8.2). It walks with its
+// own stack, since JSON.parse admits nesting deep enough to overflow a recursive walk.
+function wellFormed(v: unknown): boolean {
+  const stack: unknown[] = [v];
+  while (stack.length > 0) {
+    const x = stack.pop();
+    if (typeof x === "string") {
+      if (!x.isWellFormed()) {
+        return false;
+      }
+    } else if (Array.isArray(x)) {
+      for (const item of x as readonly unknown[]) {
+        stack.push(item);
+      }
+    } else if (isObject(x)) {
+      for (const [k, item] of Object.entries(x)) {
+        if (!k.isWellFormed()) {
+          return false;
+        }
+        stack.push(item);
+      }
+    }
+  }
+  return true;
+}
+
 /**
- * Decodes an error body by the rules the Go DecodeEnvelope holds: code, message,
- * remediation and request_id present and strings; code, reason and upstream.service in
- * the code grammar; reason at most 64 bytes, fields at most 100 entries, upstream.message
- * at most 512 bytes and every other string at most 4 KiB; retry_after_ms an integer from
- * 0 to 2^53 - 1 and upstream.status one from 100 to 599. A member present with any other
- * value, null and undefined included, answers undefined; an unknown member is dropped.
+ * Decodes an error body by the rules the Go DecodeEnvelope holds: every string well-formed
+ * UTF-16; code, message, remediation and request_id present and strings; code, reason and
+ * upstream.service in the code grammar; reason at most 64 bytes, fields at most 100 entries,
+ * upstream.message at most 512 bytes and every other string at most 4 KiB; retry_after_ms an
+ * integer from 0 to 2^53 - 1 and upstream.status one from 100 to 599. A member present with
+ * any other value, null and undefined included, answers undefined; an unknown member is dropped.
  */
 export function decodeEnvelope(v: unknown): ErrorEnvelope | undefined {
-  if (!isObject(v)) {
+  if (!isObject(v) || !wellFormed(v)) {
     return undefined;
   }
   const c = code(v, "code", MAX_STRING);

@@ -55,6 +55,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "notes": {
+            "additionalProperties": {
+              "type": "string",
+              "x-max-bytes": 8
+            },
+            "type": "object"
+          },
           "slots": {
             "additionalProperties": {
               "type": "string",

@@ -117,9 +117,13 @@ describe("decodeEnvelope", () => {
     ).toBeUndefined();
   });
 
-  it("counts a lone surrogate as the three bytes of U+FFFD", () => {
-    expect(decodeEnvelope({ ...minimal, message: "\ud800".repeat(1365) + "a" })).toBeDefined();
-    expect(decodeEnvelope({ ...minimal, message: "\ud800".repeat(1366) })).toBeUndefined();
+  // RFC 8259 section 8.2: an unpaired surrogate is no Unicode text, and Go's DecodeEnvelope refuses it.
+  it("refuses a lone surrogate anywhere in the body", () => {
+    expect(decodeEnvelope({ ...minimal, message: "a\ud800" })).toBeUndefined();
+    expect(decodeEnvelope({ ...minimal, remediation: "\udc00b" })).toBeUndefined();
+    expect(decodeEnvelope({ ...minimal, extra: { "\udc00": 1 } })).toBeUndefined();
+    expect(decodeEnvelope({ ...minimal, extra: [["\ud800"]] })).toBeUndefined();
+    expect(decodeEnvelope({ ...minimal, message: "\ud83d\ude00" })).toBeDefined();
   });
 
   it("refuses an undefined member as a present one that breaks its rule", () => {

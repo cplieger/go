@@ -39,14 +39,17 @@ type Envelope struct {
 }
 
 // DecodeEnvelope decodes an error body by the rules the TypeScript
-// decodeEnvelope holds too: code, message, remediation and request_id
-// present and strings; code, reason and upstream.service in the code grammar;
-// reason at most 64 bytes, fields at most 100 entries, upstream.message at
-// most 512 bytes and every other string at most 4 KiB; retry_after_ms an
-// integer from 0 to 2^53 - 1, upstream.status one from 100 to 599, and
-// detail a JSON object, kept undecoded for the code's own decoder. A member
-// present as null breaks its rule, and an unknown member is ignored.
+// decodeEnvelope holds too: a JSON object of UTF-8 text; code, message,
+// remediation and request_id present strings; code, reason and upstream.service
+// in the code grammar; reason at most 64 bytes, fields at most 100 entries,
+// upstream.message at most 512 bytes, other strings at most 4 KiB;
+// retry_after_ms an integer from 0 to 2^53 - 1, upstream.status one from 100
+// to 599; detail a JSON object, kept undecoded. A member present as null
+// breaks its rule, an unknown one is ignored, and a repeated one is refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
+	if f := strictJSON(body); f != nil {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: %s at %q", f.Message, f.Path)
+	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(body, &top); err != nil {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %w", err)

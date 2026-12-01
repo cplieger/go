@@ -38,7 +38,7 @@ A path value outside its type or schema answers `not_found`, because it names no
 
 A row whose body the binder decodes takes only `application/json`, matched case-insensitively, with any parameters and a charset of `utf-8` if one is given. A missing, unparsable or other media type answers `unsupported_media_type` (415) before the body is read and before any idempotency key is claimed. A `Raw` row with no `Request` reads its own body, held to the row's `MaxBody`, so it takes any media type. A handler that reads past the cap before it starts its answer has that answer replaced by `body_too_large`, with the header the row started with: the handler's headers are undone and the app's middleware's kept.
 
-A JSON body is one JSON value no larger than the row's `MaxBody` (the table's, 64 KiB by default), else `body_too_large`. It is checked against the document's schema, which admits no member the type does not declare, and against the bound methods of its field types, and every failing path is listed in `fields`.
+A JSON body is one JSON value no larger than the row's `MaxBody` (the table's, 64 KiB by default), else `body_too_large`. It names no member twice and holds only UTF-8 text, with no unpaired surrogate escape; either fault answers `bad_body` with one `malformed` field at its path, before any other check. It is checked against the document's schema, which admits no member the type does not declare, and against the bound methods of its field types, and every failing path is listed in `fields`.
 
 ## Mounted handlers
 

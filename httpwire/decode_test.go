@@ -80,17 +80,18 @@ type (
 		Type   string `json:"type"`
 	}
 	itemBody struct {
-		Slots  map[int64]label `json:"slots,omitempty"`
-		Shape  shape           `json:"shape"`
-		Name   label           `json:"name"`
-		Kind   itemKind        `json:"kind"`
-		Keys   keyList         `json:"keys,omitempty"`
-		Tags   tags            `json:"tags"`
-		N      itemNum         `json:"n"`
-		Copies int64           `json:"copies,string"`
-		Size   bigNum          `json:"size"`
-		Even   parity          `json:"even,omitempty"`
-		Small  int8            `json:"small,omitempty"`
+		Slots  map[int64]label  `json:"slots,omitempty"`
+		Notes  map[string]label `json:"notes,omitempty"`
+		Shape  shape            `json:"shape"`
+		Name   label            `json:"name"`
+		Kind   itemKind         `json:"kind"`
+		Keys   keyList          `json:"keys,omitempty"`
+		Tags   tags             `json:"tags"`
+		N      itemNum          `json:"n"`
+		Copies int64            `json:"copies,string"`
+		Size   bigNum           `json:"size"`
+		Even   parity           `json:"even,omitempty"`
+		Small  int8             `json:"small,omitempty"`
 	}
 )
 
@@ -406,6 +407,58 @@ func TestDecodeBody(t *testing.T) {
 			}
 			if got := fieldCodes(httpwire.Envelope{Fields: s.CheckBody("items.put", 0, []byte(tc.body))}); !slices.Equal(got, tc.want) {
 				t.Errorf("CheckBody on the same bytes = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// RFC 8259 section 4 leaves a repeated member name's meaning to the reader, and
+// jsontext compares names after unescaping, so "\u006e" repeats "n".
+func TestRepeatedMembers(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"a struct member twice":        {strings.Replace(validItem, `"shape":{"type":"circle","radius":2}`, `"shape":{"type":"circle","radius":2},"shape":{}`, 1), "shape=malformed"},
+		"a scalar member twice":        {strings.Replace(validItem, `"n":1`, `"n":1,"n":2`, 1), "n=malformed"},
+		"a name repeated as an escape": {strings.Replace(validItem, `"n":1`, `"n":1,"\u006e":2`, 1), "n=malformed"},
+		"a map key twice":              {withItem(t, "slots", `{"1":"a","\u0031":"b"}`), "slots.1=malformed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDecodeAPI(t, decodeDoc(t))
+			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
+			env := envelopeOf(t, rec)
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
+				t.Errorf("answer %d %s %v, want 400 bad_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
+			}
+			if d.ran() {
+				t.Errorf("the handler ran with %+v", *d.body)
+			}
+		})
+	}
+	t.Run("map keys distinct only by letter case both arrive", func(t *testing.T) {
+		d := newDecodeAPI(t, decodeDoc(t))
+		rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "notes", `{"K":"a","k":"b"}`))
+		if rec.Code != http.StatusNoContent || d.body == nil || d.body.Notes["K"] != "a" || d.body.Notes["k"] != "b" {
+			t.Errorf("answer %d %q, notes %v", rec.Code, rec.Body.String(), d.body)
+		}
+	})
+}
+
+// RFC 8259 section 8.1 requires UTF-8 and section 8.2 leaves an unpaired
+// surrogate escape's meaning to the reader: both are refused, not replaced.
+func TestBodyUTF8(t *testing.T) {
+	for name, body := range map[string]string{
+		"a byte that is not UTF-8":     withItem(t, "name", "\"a\xffb\""),
+		"a lone surrogate escape":      withItem(t, "name", `"\ud800"`),
+		"a surrogate in a member name": strings.Replace(validItem, "{", `{"\udc00":1,`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDecodeAPI(t, decodeDoc(t))
+			rec := serve(d.api, http.MethodPost, "/api/items", body)
+			env := envelopeOf(t, rec)
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || len(env.Fields) != 1 || env.Fields[0].Code != "malformed" {
+				t.Errorf("answer %d %s %v, want 400 bad_body with one malformed field", rec.Code, env.Code, fieldCodes(env))
+			}
+			if d.ran() {
+				t.Errorf("the handler ran with %+v", *d.body)
 			}
 		})
 	}
