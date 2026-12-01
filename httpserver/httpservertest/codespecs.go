@@ -43,11 +43,24 @@ var rootWriters = map[string]bool{"WriteError": true, "NewErrorResponse": true}
 // a func value, or set in an ErrorCode field of any struct literal, or
 // listed in an ErrorCode slice or array a struct field holds; another
 // package's functions do not write, and neither does a map key.
+//
+// It also fails t for each call that writes a constant code with a constant
+// status other than the code's CodeSpec Status, since a code is answered
+// with one status. The status is the argument for the callee's int
+// parameter right before its ErrorCode parameter, as in WriteError's
+// (w, r, status, code, msg); a callee shaped otherwise, a status that is not
+// a constant, and a code set in a struct literal are not status-checked.
 func CheckCodeSpecs(t testing.TB, dir string, specs map[httpserver.ErrorCode]httpserver.CodeSpec) {
 	t.Helper()
-	written, err := writtenCodes(t.Context(), dir)
+	scan, err := scanCodes(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("CheckCodeSpecs: %v", err)
+	}
+	written := scan.written
+	for _, w := range scan.statuses {
+		if spec, ok := specs[w.code]; ok && spec.Status != w.status {
+			t.Errorf("%s writes code %q with status %d, but its CodeSpec Status is %d", w.at, w.code, w.status, spec.Status)
+		}
 	}
 	for _, code := range slices.Sorted(maps.Keys(written)) {
 		if _, ok := specs[code]; !ok {
@@ -63,15 +76,33 @@ func CheckCodeSpecs(t testing.TB, dir string, specs map[httpserver.ErrorCode]htt
 
 // codeScan holds one type-checked package and the codes found in it so far.
 type codeScan struct {
-	fset    *token.FileSet
-	info    *types.Info
-	pkg     *types.Package
-	written map[httpserver.ErrorCode]string
+	fset     *token.FileSet
+	info     *types.Info
+	pkg      *types.Package
+	written  map[httpserver.ErrorCode]string
+	statuses []statusWrite
+}
+
+// statusWrite is one call writing a constant code with a constant status.
+type statusWrite struct {
+	code   httpserver.ErrorCode
+	at     string
+	status int
 }
 
 // writtenCodes type-checks the package in dir and returns each code its
 // non-test files write with the position of its first occurrence.
 func writtenCodes(ctx context.Context, dir string) (map[httpserver.ErrorCode]string, error) {
+	s, err := scanCodes(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return s.written, nil
+}
+
+// scanCodes type-checks the package in dir and records the codes its
+// non-test files write and the constant statuses they write them with.
+func scanCodes(ctx context.Context, dir string) (*codeScan, error) {
 	listed, err := listPackage(ctx, dir)
 	if err != nil {
 		return nil, err
@@ -99,7 +130,7 @@ func writtenCodes(ctx context.Context, dir string) (map[httpserver.ErrorCode]str
 	for _, f := range files {
 		ast.Inspect(f, s.visit)
 	}
-	return s.written, nil
+	return s, nil
 }
 
 // listedPackage is what go list reports of one package.
@@ -185,7 +216,7 @@ func (s *codeScan) visit(n ast.Node) bool {
 }
 
 // collectCall records each constant passed as an ErrorCode argument of call
-// when its callee writes codes.
+// when its callee writes codes, and the constant status passed beside it.
 func (s *codeScan) collectCall(call *ast.CallExpr) {
 	if tv := s.info.Types[call.Fun]; tv.IsType() || tv.IsBuiltin() || !s.writer(call.Fun) {
 		return
@@ -194,25 +225,55 @@ func (s *codeScan) collectCall(call *ast.CallExpr) {
 	if !ok {
 		return
 	}
-	params := sig.Params()
 	for i, arg := range call.Args {
-		var param types.Type
-		switch last := params.Len() - 1; {
-		case sig.Variadic() && i >= last && !call.Ellipsis.IsValid():
-			slice, ok := params.At(last).Type().(*types.Slice)
-			if !ok {
-				continue
-			}
-			param = slice.Elem()
-		case i <= last:
-			param = params.At(i).Type()
-		default:
+		param, packed := paramOf(sig, i, call.Ellipsis.IsValid())
+		if !isErrorCode(param) {
 			continue
 		}
-		if isErrorCode(param) {
-			s.record(arg)
+		s.record(arg)
+		if !packed && i > 0 && isInt(sig.Params().At(i-1).Type()) {
+			s.recordStatus(call.Args[i-1], arg)
 		}
 	}
+}
+
+// paramOf is the type argument i of a call through sig takes, nil past the
+// parameters, and whether it is packed into a variadic slice.
+func paramOf(sig *types.Signature, i int, spread bool) (types.Type, bool) {
+	params := sig.Params()
+	last := params.Len() - 1
+	switch {
+	case sig.Variadic() && i >= last && !spread:
+		if slice, ok := params.At(last).Type().(*types.Slice); ok {
+			return slice.Elem(), true
+		}
+		return nil, true
+	case i <= last:
+		return params.At(i).Type(), sig.Variadic() && i == last
+	}
+	return nil, false
+}
+
+// isInt reports whether t's underlying type is int.
+func isInt(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Kind() == types.Int
+}
+
+// recordStatus keeps the status a call writes the code e names with, when
+// both are constants.
+func (s *codeScan) recordStatus(status, e ast.Expr) {
+	sv, cv := s.info.Types[status].Value, s.info.Types[e].Value
+	if sv == nil || cv == nil || sv.Kind() != constant.Int || cv.Kind() != constant.String {
+		return
+	}
+	n, exact := constant.Int64Val(sv)
+	if !exact {
+		return
+	}
+	s.statuses = append(s.statuses, statusWrite{
+		code: httpserver.ErrorCode(constant.StringVal(cv)), status: int(n), at: s.fset.Position(e.Pos()).String(),
+	})
 }
 
 // writer reports whether a call through fun writes the codes it is given: a

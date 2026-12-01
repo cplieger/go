@@ -189,7 +189,7 @@ var malformedCodeWarn warnOnce
 // where it fires once before serving starts and cannot be reached by traffic;
 // an error code arrives per call and has no construction step to guard.
 func checkedErrorCode(code ErrorCode) ErrorCode {
-	if validErrorCode(code) {
+	if code.Valid() {
 		return code
 	}
 	malformedCodeWarn.warn("httpserver: malformed error code replaced in the error envelope; a code is a machine token [a-z0-9_], and a sentence belongs in the message",
@@ -197,13 +197,16 @@ func checkedErrorCode(code ErrorCode) ErrorCode {
 	return InvalidErrorCode
 }
 
-// validErrorCode reports whether code matches ErrorCode's grammar.
-func validErrorCode(code ErrorCode) bool {
-	if code == "" {
+// Valid reports whether c is in the code grammar: one or more lowercase
+// ASCII letters, digits and underscores, as in host_not_allowed. A library
+// that checks a code it is given before using it calls Valid instead of
+// keeping its own copy of the grammar.
+func (c ErrorCode) Valid() bool {
+	if c == "" {
 		return false
 	}
-	for i := range len(code) {
-		switch c := code[i]; {
+	for i := range len(c) {
+		switch c := c[i]; {
 		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '_':
 		default:
 			return false

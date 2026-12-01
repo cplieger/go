@@ -10,8 +10,6 @@ import (
 	"path"
 	"strconv"
 	"strings"
-
-	"github.com/cplieger/go/httpserver/v2/internal/httpfield"
 )
 
 // SPAConfig configures SPA.
@@ -317,7 +315,7 @@ func (f *spaFile) serve(w http.ResponseWriter, r *http.Request, status int, errs
 		if f.gz.body != nil && acceptsGzip(r) {
 			body, etag, gzipped = f.gz.body, gzipETag(f.etag), true
 		}
-		if httpfield.IfMatchFails(r.Header, etag) {
+		if IfMatchFails(r.Header, etag) {
 			refuse(errs, w, r, http.StatusPreconditionFailed, "precondition_failed", "the file does not match If-Match")
 			return
 		}
@@ -328,7 +326,7 @@ func (f *spaFile) serve(w http.ResponseWriter, r *http.Request, status int, errs
 	if status == http.StatusOK {
 		h.Set("ETag", etag)
 		h.Add("Vary", "Accept-Encoding")
-		if httpfield.IfNoneMatch(r.Header, etag) {
+		if IfNoneMatch(r.Header, etag) {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
