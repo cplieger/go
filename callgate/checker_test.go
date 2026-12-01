@@ -1,8 +1,12 @@
 package callgate_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -191,6 +195,91 @@ func TestCheckerDetachedFromCaller(t *testing.T) {
 		}
 	})
 }
+
+// checkRecovering answers what one Check caller saw, the text of a
+// re-raised panic included.
+func checkRecovering(ctx context.Context, c *callgate.Checker[string, string]) (panicked string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			panicked = fmt.Sprint(r)
+		}
+	}()
+	_, err = c.Check(ctx, "entry-1")
+	return "", err
+}
+
+func TestCheckerPanicReachesEveryWaiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var runs atomic.Int32
+		release := make(chan struct{})
+		c := callgate.NewChecker(func(ctx context.Context, key string) (string, error) {
+			if runs.Add(1) > 1 {
+				return "fresh", nil
+			}
+			<-release
+			panic("source parse failed")
+		})
+		panics := make([]string, 2)
+		var wg sync.WaitGroup
+		for i := range panics {
+			wg.Go(func() { panics[i], _ = checkRecovering(t.Context(), c) })
+		}
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+		for i, p := range panics {
+			if !strings.Contains(p, "source parse failed") || !strings.Contains(p, "TestCheckerPanicReachesEveryWaiter") {
+				t.Errorf("caller %d re-panicked with %q; want the check's panic value and stack", i, p)
+			}
+		}
+		if v, err := c.Check(t.Context(), "entry-1"); err != nil || v != "fresh" {
+			t.Errorf("a call after a panicking check = %q, %v; want a fresh check", v, err)
+		}
+	})
+}
+
+// TestCheckerUnseenPanicLogged: a check that panics after every caller left
+// is logged on the checker's logger, and the process lives on.
+func TestCheckerUnseenPanicLogged(t *testing.T) {
+	var logs bytes.Buffer
+	var mu sync.Mutex
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		l := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return logs.Write(p)
+		}), nil))
+		c := callgate.NewChecker(func(ctx context.Context, key string) (string, error) {
+			<-release
+			panic("source parse failed")
+		}, callgate.WithCheckerLogger(l))
+		ctx, leave := context.WithCancel(t.Context())
+		var err error
+		var wg sync.WaitGroup
+		wg.Go(func() { _, err = checkRecovering(ctx, c) })
+		synctest.Wait()
+		leave()
+		wg.Wait()
+		close(release)
+		synctest.Wait()
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the leaving caller got %v, want its context's error", err)
+		}
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	got := logs.String()
+	for _, want := range []string{"level=ERROR", "after every caller left", "key=entry-1", `panic="source parse failed"`, "TestCheckerUnseenPanicLogged"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log %q lacks %q", got, want)
+		}
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func TestReadSource(t *testing.T) {
 	type row struct{ Title string }

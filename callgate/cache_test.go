@@ -15,6 +15,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/cplieger/go/callgate/internal/coalesce"
 )
 
 // fetch is GetOrFetch of v for key, reporting whether fn ran.
@@ -151,8 +153,8 @@ func callRecovering(ctx context.Context, c *Cache[[]int], fn func(context.Contex
 			return
 		}
 		o.panicked = r
-		if p, ok := r.(*panicError); ok {
-			o.panicked, o.stack = p.value, p.stack
+		if p, ok := r.(*coalesce.PanicError); ok {
+			o.panicked, o.stack = p.Value, p.Stack
 		}
 	}()
 	o.got, o.err = c.GetOrFetch(ctx, "k", fn)
@@ -191,8 +193,8 @@ func (b *lockedBuffer) String() string {
 // TestFlightLifecycle: two callers share one fetch, the first optionally
 // leaving before it ends, or both leaving before an fn that ignores its
 // context panics. Each caller sees the fetch's end its own way, a panic no
-// caller saw is logged, no flight stays listed, and a later call fetches
-// again unless a value was kept.
+// caller saw is logged, and a later call fetches again unless a value was
+// kept.
 func TestFlightLifecycle(t *testing.T) {
 	boom := errors.New("boom")
 	const panicValue = "fetch failed"
@@ -216,7 +218,7 @@ func TestFlightLifecycle(t *testing.T) {
 		{
 			name:  "goexit",
 			fn:    func(context.Context) ([]int, error) { runtime.Goexit(); return nil, nil },
-			first: outcome{err: errFetchExited}, second: outcome{err: errFetchExited},
+			first: outcome{err: coalesce.ErrExited}, second: outcome{err: coalesce.ErrExited},
 		},
 		{
 			name: "cancel_while_another_waits", fn: succeed, cancelFirst: true,
@@ -292,32 +294,11 @@ func TestFlightLifecycle(t *testing.T) {
 				if n := runs.Load(); n != 1 {
 					t.Errorf("fn ran %d times, want 1", n)
 				}
-				if n := len(c.flights); n != 0 {
-					t.Errorf("%d flights still listed after the fetch ended", n)
-				}
 				if _, called := fetch(t, c, "k", []int{2}); called == tc.kept {
 					t.Errorf("a later call fetched again = %v; want %v", called, !tc.kept)
 				}
 			})
 		})
-	}
-}
-
-// TestCallerTakesEndedFetch: a caller whose ctx ends as the fetch finishes
-// takes the fetch's result, since finish counted it as still waiting. Both
-// select arms are ready, so the rounds cover the ctx arm.
-func TestCallerTakesEndedFetch(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	for range 64 {
-		c := NewCache(NonEmpty[int])
-		f := &flight[[]int]{done: make(chan struct{}), cancel: func() {}, value: []int{3}}
-		close(f.done)
-		c.flights["k"] = f
-		got, err := c.GetOrFetch(ctx, "k", func(context.Context) ([]int, error) { return nil, nil })
-		if err != nil || !slices.Equal(got, []int{3}) {
-			t.Fatalf("GetOrFetch on an ended fetch = %v, %v; want [3], nil", got, err)
-		}
 	}
 }
 
@@ -357,10 +338,12 @@ func TestGetOrFetchLastCallerEndsFetch(t *testing.T) {
 
 // TestCloseJoinsFetches: Close ends every fetch goroutine, the one its
 // caller still waits on and the one every caller left, and returns only once
-// both have returned; a call after Close starts none.
+// both have returned; a call after Close, of a kept key too, answers an
+// error and starts none.
 func TestCloseJoinsFetches(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := NewCache(NonEmpty[int])
+		fetch(t, c, "kept", []int{1})
 		var exited atomic.Int32
 		windDown := func(d time.Duration) func(context.Context) ([]int, error) {
 			return func(ctx context.Context) ([]int, error) {
@@ -392,6 +375,9 @@ func TestCloseJoinsFetches(t *testing.T) {
 		called := false
 		if _, err := c.GetOrFetch(t.Context(), "after", func(context.Context) ([]int, error) { called = true; return nil, nil }); !errors.Is(err, errCacheClosed) || called {
 			t.Errorf("GetOrFetch after Close: %v, fetched %v; want errCacheClosed and no fetch", err, called)
+		}
+		if got, err := c.GetOrFetch(t.Context(), "kept", func(context.Context) ([]int, error) { return nil, nil }); !errors.Is(err, errCacheClosed) || got != nil {
+			t.Errorf("GetOrFetch of a kept key after Close = %v, %v; want errCacheClosed and no value", got, err)
 		}
 		if err := c.Close(t.Context()); err != nil {
 			t.Errorf("a second Close: %v", err)
