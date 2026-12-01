@@ -24,11 +24,16 @@ const (
 	typeInteger
 )
 
-const typeNameNull = "null"
+const (
+	typeNameNull    = "null"
+	typeNameBoolean = "boolean"
+	typeNameString  = "string"
+	typeNameInteger = "integer"
+)
 
 var typeNames = map[string]jsonType{
-	typeNameNull: typeNull, "boolean": typeBoolean, "object": typeObject, "array": typeArray,
-	"number": typeNumber, "string": typeString, "integer": typeInteger,
+	typeNameNull: typeNull, typeNameBoolean: typeBoolean, "object": typeObject, "array": typeArray,
+	"number": typeNumber, typeNameString: typeString, typeNameInteger: typeInteger,
 }
 
 // node is one parsed schema. Exactly one of ref, inner and union is set on a
@@ -463,7 +468,7 @@ func (c *checker) checkType(n *node, v any, path string) bool {
 		return true
 	}
 	var names []string
-	for _, name := range []string{"string", "integer", "number", "boolean", "object", "array", typeNameNull} {
+	for _, name := range []string{typeNameString, typeNameInteger, "number", typeNameBoolean, "object", "array", typeNameNull} {
 		if n.types&typeNames[name] != 0 {
 			names = append(names, name)
 		}

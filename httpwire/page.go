@@ -311,10 +311,7 @@ type pageAnswer interface {
 // listIndex answers the index of the List[T] that t is or embeds, empty
 // when t is one.
 func listIndex(t reflect.Type) ([]int, bool) {
-	return answerIndex(t, func(t reflect.Type) bool {
-		p, ok := methodOf[pageAnswer](t)
-		return ok && p.listType() == t
-	})
+	return answerIndex(t, isListAnswer)
 }
 
 // answerIndex answers the index of the field of t that is, by is, the

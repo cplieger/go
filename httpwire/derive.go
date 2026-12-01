@@ -74,6 +74,7 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 		c.row(r, names)
 	}
 	c.patterns(refs)
+	c.feedRow(refs)
 	d.Window = cmp.Or(d.Window, defaultWindow)
 	for _, r := range refs {
 		if r.ep.Keyed && r.ep.Window == 0 {
@@ -274,6 +275,27 @@ func (c *tableChecker) feed() {
 			c.fail("kind %q names source %q, which is not in Sources", k.Name, k.Source)
 		}
 		c.kinds[k.Name] = true
+	}
+}
+
+// feedRow refuses a Feed mark anywhere but on one Stream row of a table
+// with Sources.
+func (c *tableChecker) feedRow(refs []rowRef) {
+	var feed *Endpoint
+	for _, r := range refs {
+		ep := r.ep
+		switch {
+		case !ep.Feed:
+			continue
+		case ep.Kind != Stream:
+			c.fail("row %q: only a Stream row is the Feed", ep.Name)
+		case len(c.t.Sources) == 0:
+			c.fail("row %q: Feed is set on a table with no Sources", ep.Name)
+		}
+		if feed != nil {
+			c.fail("more than one row is the Feed: %q and %q", feed.Name, ep.Name)
+		}
+		feed = ep
 	}
 }
 

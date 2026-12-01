@@ -757,3 +757,58 @@ func TestCheckHeaders(t *testing.T) {
 		}
 	})
 }
+
+// TestHeaderFields: one description per Headers field, its schema read
+// from the value type's own bound methods (testdata/openapi/headers.json
+// writes the same keywords), and CheckHeaders's refusals.
+func TestHeaderFields(t *testing.T) {
+	got, err := httpwire.HeaderFields(reflect.TypeFor[agentHeaders](), "Fixture-Version")
+	if err != nil {
+		t.Fatalf("HeaderFields: %v", err)
+	}
+	want := []struct {
+		name     string
+		required bool
+		schema   string
+	}{
+		{"Grelot-As", false, `{"type":"string","x-max-bytes":4}`},
+		{"Grelot-Session", true, `{"type":"string","x-max-bytes":8}`},
+		{"Grelot-Self", false, `{"type":"string","x-max-bytes":1}`},
+		{"X-Env", false, `{"type":"string","x-max-bytes":4}`},
+		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},
+		{"X-Count", false, `{"minimum":0,"type":"integer"}`},
+		{"X-Fast", false, `{"type":"boolean"}`},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("HeaderFields = %+v, want %d fields", got, len(want))
+	}
+	for i, w := range want {
+		schema, err := json.Marshal(got[i].Schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[i].Name != w.name || got[i].Required != w.required || string(schema) != w.schema {
+			t.Errorf("field %d = %s required %v %s, want %s required %v %s", i, got[i].Name, got[i].Required, schema, w.name, w.required, w.schema)
+		}
+	}
+
+	type refused struct {
+		Key     sessionToken `header:"Idempotency-Key"`
+		Floor   sessionToken `header:"fixture-version"`
+		Session sessionToken `header:"Grelot-Session"`
+	}
+	typ := reflect.TypeFor[refused]()
+	fields, err := httpwire.HeaderFields(typ, "Fixture-Version")
+	check := httpwire.CheckHeaders(typ, "Fixture-Version")
+	switch {
+	case err == nil || check == nil || err.Error() != check.Error():
+		t.Fatalf("HeaderFields error = %v, want CheckHeaders's %v", err, check)
+	case fields != nil:
+		t.Errorf("HeaderFields answered %+v beside its error", fields)
+	case !strings.Contains(err.Error(), `"Idempotency-Key"`) || !strings.Contains(err.Error(), `"Fixture-Version"`):
+		t.Errorf("HeaderFields error %q does not name both refused headers", err)
+	}
+	if _, err := httpwire.HeaderFields(nil, ""); err == nil {
+		t.Error("HeaderFields of a nil type answered no error")
+	}
+}

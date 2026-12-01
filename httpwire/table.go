@@ -81,6 +81,9 @@ type Endpoint struct {
 	// Every other answer of the API is no-store.
 	Cacheable bool
 	List      bool // a list read: takes Page, answers List[T]
+	// Feed marks the one Stream row serving the table's change feed, on a
+	// table with Sources.
+	Feed bool
 	// Personal marks a read whose rows differ per principal within one shape;
 	// it names a kind only in a OnePerson table.
 	Personal bool
@@ -223,3 +226,8 @@ const (
 	PersonSecretRetarget  = "secret_retarget"
 	PersonAccountsArchive = "accounts_archive"
 )
+
+// PersonOnlyDescription is the reach of every person-only action, one
+// sentence a generated document writes beside each.
+const PersonOnlyDescription = "Reachable only by a person's own session, stepped up where the row requires recent authentication, " +
+	"or by the owner's admin principal; never by an API key."

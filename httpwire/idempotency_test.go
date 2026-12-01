@@ -877,3 +877,22 @@ func TestMaxAnswerIsTheLargestBodyKept(t *testing.T) {
 		}
 	})
 }
+
+// TestIdempotencyKeyBounds holds the exported key bounds to docs/wire.md's
+// "1 to 255" characters and to what the binder takes.
+func TestIdempotencyKeyBounds(t *testing.T) {
+	if httpwire.IdempotencyKeyMin != 1 || httpwire.IdempotencyKeyMax != 255 {
+		t.Fatalf("key bounds = %d to %d, want 1 to 255", httpwire.IdempotencyKeyMin, httpwire.IdempotencyKeyMax)
+	}
+	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	want := map[int]int{
+		0: http.StatusBadRequest, httpwire.IdempotencyKeyMin: http.StatusOK,
+		httpwire.IdempotencyKeyMax: http.StatusOK, httpwire.IdempotencyKeyMax + 1: http.StatusBadRequest,
+	}
+	for n, want := range want {
+		rec := kf.quickJob(`"` + strings.Repeat("k", n) + `"`)
+		if rec.Code != want {
+			t.Errorf("a %d-character key answered %d, want %d", n, rec.Code, want)
+		}
+	}
+}

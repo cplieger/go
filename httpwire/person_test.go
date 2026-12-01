@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v2"
@@ -163,5 +164,22 @@ func TestRequirePersonOutsideARequestIsInternalError(t *testing.T) {
 	}
 	if !sink.has("ERROR", "RequirePerson") {
 		t.Errorf("no ERROR line: %q", sink.all())
+	}
+}
+
+// TestPersonOnlyDescriptionGeneric holds the shared reach sentence to one
+// line naming no deployment or app, since every app's document carries it.
+func TestPersonOnlyDescriptionGeneric(t *testing.T) {
+	d := httpwire.PersonOnlyDescription
+	if d == "" || strings.ContainsAny(d, "\r\n") || strings.Count(d, ".") != 1 || !strings.HasSuffix(d, ".") {
+		t.Fatalf("PersonOnlyDescription = %q, want one sentence on one line", d)
+	}
+	for _, word := range []string{"fleet", "access", "grelot", "marotte", "manade", "subflux", "seadex", "knell", "animap", "plex", "homelab", "socket"} {
+		if strings.Contains(strings.ToLower(d), word) {
+			t.Errorf("PersonOnlyDescription names %q: %q", word, d)
+		}
+	}
+	if !strings.Contains(d, "never by an API key") {
+		t.Errorf("PersonOnlyDescription = %q, want it to say no API key reaches the row", d)
 	}
 }

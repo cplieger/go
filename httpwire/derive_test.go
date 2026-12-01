@@ -875,3 +875,59 @@ func TestFloorHeaderCollision(t *testing.T) {
 		"the conditional header": {func(tb *httpwire.Table) { tb.ClientHeader = "If-None-Match" }, []string{`ClientHeader "If-None-Match"`, "owns"}},
 	})
 }
+
+// TestFeedMarker: Feed marks the one Stream GET row serving a table's
+// change feed, so a generator reads the mark and never a row name.
+func TestFeedMarker(t *testing.T) {
+	feedRow := func(name, path string) httpwire.Endpoint {
+		return httpwire.Endpoint{
+			Name: name, Method: http.MethodGet, Path: path, Summary: "Stream", Description: "Streams changes.",
+			Kind: httpwire.Stream, Access: session, Feed: true, Events: []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[changed]()}},
+		}
+	}
+	t.Run("one marked Stream is accepted", func(t *testing.T) {
+		tb := fixtureTable(t)
+		row(tb, "live.stream").Feed = true
+		if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+			t.Fatalf("Derive: %v", err)
+		}
+	})
+	t.Run("a Stream named events.stream without the mark is not the feed", func(t *testing.T) {
+		tb := fixtureTable(t)
+		row(tb, "live.stream").Name = "events.stream"
+		got, err := httpwire.Derive(tb, guardCodes)
+		if err != nil {
+			t.Fatalf("Derive: %v", err)
+		}
+		if row(got, "events.stream").Feed {
+			t.Error("Derive marked events.stream as the feed")
+		}
+	})
+	for name, tc := range map[string]struct {
+		edit func(*httpwire.Table)
+		want string
+	}{
+		"two marked rows": {func(tb *httpwire.Table) {
+			row(tb, "live.stream").Feed = true
+			tb.Endpoints = append(tb.Endpoints, feedRow("events.stream", "/events"))
+		}, "more than one row is the Feed"},
+		"a marked row without Sources": {func(tb *httpwire.Table) {
+			row(tb, "live.stream").Feed = true
+			tb.Sources, tb.Kinds = nil, nil
+			for i := range tb.Endpoints {
+				tb.Endpoints[i].Changes = nil
+			}
+			tb.Mounts[0].Rows[0].Changes = nil
+		}, "Feed is set on a table with no Sources"},
+		"a marked JSON row": {func(tb *httpwire.Table) { row(tb, "jobs.list").Feed = true }, "only a Stream row is the Feed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.edit(tb)
+			_, err := httpwire.Derive(tb, guardCodes)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Derive = %v, want an error naming %q", err, tc.want)
+			}
+		})
+	}
+}

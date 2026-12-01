@@ -134,3 +134,46 @@ func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, given map
 	}
 	return hv.Interface(), given, c.out
 }
+
+// HeaderField describes one field of a Headers type as a header parameter.
+type HeaderField struct {
+	Schema   map[string]any
+	Name     string
+	Required bool
+}
+
+// HeaderFields answers t's fields as header parameters, or CheckHeaders's
+// error for t and clientHeader.
+func HeaderFields(t reflect.Type, clientHeader string) ([]HeaderField, error) {
+	if err := CheckHeaders(t, clientHeader); err != nil {
+		return nil, err
+	}
+	fields, _ := headerFields(t, clientHeader, true)
+	out := make([]HeaderField, 0, len(fields))
+	for i := range fields {
+		f := &fields[i]
+		out = append(out, HeaderField{Name: f.name, Required: !f.optional, Schema: textSchema(f.typ)})
+	}
+	return out, nil
+}
+
+// textSchema is the JSON Schema of a value of t, one of inBinderSet's
+// types, holding the bounds parseText checks.
+func textSchema(t reflect.Type) map[string]any {
+	s := map[string]any{}
+	switch {
+	case isTextType(t) || t.Kind() == reflect.String:
+		s["type"] = typeNameString
+	case t.Kind() == reflect.Bool:
+		s["type"] = typeNameBoolean
+	case t.Kind() == reflect.Uint64:
+		s["type"], s["minimum"] = typeNameInteger, int64(0)
+	default:
+		lo, hi := rangeOf(t)
+		s["type"], s["minimum"], s["maximum"] = typeNameInteger, lo, hi
+	}
+	if m, ok := methodOf[maxBytes](t); ok {
+		s["x-max-bytes"] = m.MaxBytes()
+	}
+	return s
+}

@@ -142,9 +142,15 @@ type idemCall struct {
 	fp  [32]byte
 }
 
+// The length bounds of an Idempotency-Key, in characters inside its RFC 9651
+// String, the quotes and escapes not counted.
+const (
+	IdempotencyKeyMin = 1
+	IdempotencyKeyMax = 255
+)
+
 const (
 	headerIdempotencyKey = "Idempotency-Key"
-	maxIdempotencyKey    = 255
 	// maxEntries is the in-memory store's full mark for kept answers and
 	// runs; past it each credential gets a share, and twice it is the ceiling.
 	maxEntries = 10_000
@@ -202,7 +208,7 @@ func idempotencyKeyOf(r *http.Request, ep *Endpoint) (string, *Error) {
 		return "", &Error{Code: codeKeyRequired, Message: "this endpoint needs an Idempotency-Key"}
 	}
 	if len(vs) == 1 {
-		if key, ok := parseSFString(strings.Trim(vs[0], " \t")); ok && key != "" && len(key) <= maxIdempotencyKey {
+		if key, ok := parseSFString(strings.Trim(vs[0], " \t")); ok && key != "" && len(key) <= IdempotencyKeyMax {
 			return key, nil
 		}
 	}
