@@ -70,7 +70,7 @@ Each way a present `KEY_FILE` can be unusable has its own error value, matched w
 
 `Open` replaces the opener the secret calls use, such as with a test's in-memory files; a nil `Open` opens the file read-only without waiting. It returns a file or an error, as `fs.FS.Open` does. A `Source` with a `Lookup` never reads the process environment, and one with an `Open` never opens a file any other way.
 
-envx recovers no panic from `Lookup`, `Open` or the file `Open` returned, so a panic there reaches the caller. envx walks their errors as `errors.Is` does, so a typed nil pointer error panics when its methods dereference it, such as a nil `*fs.PathError`, and one whose chain loops back on itself never returns, as with `errors.Is`.
+envx recovers no panic from `Lookup`, `Open` or the file `Open` returned, so a panic there reaches the caller. envx walks their errors as `errors.Is` does, so a typed nil pointer error panics when its `Is` or `Unwrap` method dereferences it, such as a nil `*fs.PathError`, and one whose chain loops back on itself never returns, as with `errors.Is`.
 
 The zero `Source` reads the process environment and opens files through the operating system, and the package-level functions are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
 

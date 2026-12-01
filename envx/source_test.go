@@ -487,7 +487,7 @@ func TestSource_Lookup_breaking_the_LookupEnv_contract_panics(t *testing.T) {
 // documents: envx recovers no panic from Lookup, Open or the file Open
 // returned, and an Open breaking fs.FS.Open's contract
 // (https://pkg.go.dev/io/fs#FS) with a nil file and a nil error, or with a
-// nil *fs.PathError, whose methods dereference it, panics rather than answers.
+// nil *fs.PathError, whose Unwrap dereferences it, panics rather than answers.
 func TestSource_callback_failures_propagate(t *testing.T) {
 	env := mapLookup(map[string]string{"ENVX_CB_FILE": "token"})
 	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}

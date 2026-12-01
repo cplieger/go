@@ -196,6 +196,10 @@ func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
 			opener: fakeOpener{openErr: func(n string) error { return &fs.PathError{Op: "open", Path: n} }},
 			step:   "open", text: "unrecognized reason",
 		},
+		"a typed nil whose only method, Error, dereferences it": {
+			opener: fakeOpener{openErr: func(string) error { var e *fieldError; return e }},
+			step:   "open", text: "unrecognized reason",
+		},
 	} {
 		t.Run(caseName, func(t *testing.T) {
 			o := tc.opener
@@ -233,6 +237,12 @@ func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
 		})
 	}
 }
+
+// fieldError's Error reads a field, so a nil *fieldError is the typed-nil error
+// of https://go.dev/doc/faq#nil_error; it has no Is and no Unwrap.
+type fieldError struct{ msg string }
+
+func (e *fieldError) Error() string { return e.msg }
 
 // partialReadError is an opener's read error holding the bytes it read in a
 // field and printing them under %+v, as a custom error may.
