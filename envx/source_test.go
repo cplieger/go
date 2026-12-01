@@ -15,8 +15,8 @@ import (
 
 // TestSourceAgreesWithPackageGetters pins the documented identity: the zero
 // Source, an explicit Source over os.LookupEnv, and the package-level getters
-// are the same getters. Every family is compared on every input class —
-// unset, empty, whitespace-only, valid, malformed — so the delegation cannot
+// are the same getters. Every family is compared on every input class
+// (unset, empty, whitespace-only, valid, malformed), so the delegation cannot
 // silently fork policy (trim rules, empty-equals-unset, error text) between
 // the package level and the injected form.
 func TestSourceAgreesWithPackageGetters(t *testing.T) {
@@ -143,7 +143,7 @@ func assertTripleAgrees[T comparable](t *testing.T, fn string, got, want triple[
 // TestSourceReadsThroughTheInjectedGetter pins the seam Source exists for
 // (the lookup-parameterised main, run(os.Args, os.LookupEnv)): every family
 // resolves through the injected function and never through the process
-// environment, with the package semantics intact — empty equals unset, the
+// environment, with the package semantics intact: empty equals unset, the
 // parsers trim, the tolerant family warns through slog's default logger
 // naming the key, and the strict family stays silent and value-safe.
 func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
@@ -197,7 +197,7 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 	}
 
 	// Strict family: silent, and *ParseError carries the TRIMMED injected
-	// value — the same contract as over the process environment.
+	// value, the same contract as over the process environment.
 	_, ok, err := src.IntStrict("FAKE_BAD_INT")
 	if ok || err == nil {
 		t.Fatalf("IntStrict = (_, %v, %v), want a strict error", ok, err)

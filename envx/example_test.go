@@ -2,6 +2,7 @@ package envx_test
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -53,4 +54,19 @@ func ExampleSource() {
 	retries, interval := run(func(name string) (string, bool) { v, ok := fake[name]; return v, ok })
 	fmt.Println(retries, interval)
 	// Output: 5 6h0m0s
+}
+
+func ExampleSource_Secret() {
+	// Compose writes AUTH_TOKEN_FILE="" for an unset ${TOKEN_PATH}. The secret
+	// calls refuse it rather than read AUTH_TOKEN, so a broken mount cannot
+	// start the app on a fallback.
+	fake := map[string]string{"AUTH_TOKEN": "fallback", "AUTH_TOKEN_FILE": ""}
+	env := envx.Source{Lookup: func(name string) (string, bool) { v, ok := fake[name]; return v, ok }}
+
+	_, err := env.Secret("AUTH_TOKEN")
+	fmt.Println(errors.Is(err, envx.ErrBlankSecretFilePath))
+	fmt.Println(err)
+	// Output:
+	// true
+	// secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file path is blank
 }

@@ -14,7 +14,7 @@ func wantKeyPanic(k Key) string {
 }
 
 // mustPanicWith asserts fn panics with exactly the wanted message. The exact
-// match matters: the message IS the diagnostic contract — it must name the
+// match matters: the message IS the diagnostic contract, so it must name the
 // offending string.
 func mustPanicWith(t *testing.T, want string, fn func()) {
 	t.Helper()
@@ -37,7 +37,7 @@ func mustPanicWith(t *testing.T, want string, fn func()) {
 }
 
 // TestMalformedKeyPanicMessage pins the diagnostic for a key that is not a
-// variable name — a typo, or a dynamically built name that came out wrong.
+// variable name: a typo, or a dynamically built name that came out wrong.
 // Without the panic such a key reads as permanently unset and the caller gets
 // its default forever, which is the silent failure the validation exists to
 // convert into a deterministic one.
@@ -81,8 +81,8 @@ func TestStringTakesNoFallback(t *testing.T) {
 }
 
 // TestMalformedKeyPanicsInEveryGetter sweeps the panic across the whole
-// getter surface — the fallback-taking family, the strict family, the
-// require/secret family, and every Source method — for the two swap shapes
+// getter surface (the fallback-taking family, the strict family, the
+// require/secret family, and every Source method) for the two swap shapes
 // every getter can receive (a non-name value and the empty string). No getter
 // may read anything, log anything, or fall back on a malformed key.
 func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
@@ -126,7 +126,7 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 
 // TestKeyNameGrammar pins the boundary of the name rule
 // ([A-Za-z_][A-Za-z0-9_]*) on the shapes a mistyped or mis-built key actually
-// takes — addresses, paths, durations, flags — plus the grammar's own edges.
+// takes (addresses, paths, durations, flags) plus the grammar's own edges.
 // String carries the sweep: it is the widest-used getter and the only one with
 // no parse and no Warn, so a non-panic outcome asserts exactly one thing.
 func TestKeyNameGrammar(t *testing.T) {

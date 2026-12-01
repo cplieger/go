@@ -1,14 +1,18 @@
 package envx
 
 import (
+	"errors"
+	"strconv"
+	"strings"
 	"time"
 )
 
 // ParseError reports a malformed value from IntStrict or DurationStrict. Value
-// is the trimmed string the parser rejected, so a caller can quote it without a
-// second, untrimmed read. BoolStrict never returns one, because its value must
-// not be echoed; for Int and Duration the wrapped parse error already carries
-// the value. errors.As reaches *strconv.NumError through Err.
+// is the whole trimmed string the parser rejected, so a caller can quote it
+// without a second, untrimmed read; Error prints it capped at 64 bytes, and a
+// caller that prints Value caps it too. BoolStrict never returns one, because
+// its value must not be echoed. errors.As reaches *strconv.NumError through
+// Err, whose own text repeats the whole value.
 type ParseError struct {
 	// Err is the underlying strconv or time parse error.
 	Err error
@@ -18,17 +22,40 @@ type ParseError struct {
 	Value string
 }
 
-// Error implements the error interface: the key, then the parse error, or
-// "malformed value" when Err is nil.
+// Error implements the error interface: the key, the value quoted and capped
+// at 64 bytes, then the parse error's reason without the value it repeats.
+// An empty Value or a nil Err leaves its part out.
 func (e *ParseError) Error() string {
-	if e.Err == nil {
-		return "environment variable " + string(e.Key) + ": malformed value"
+	msg := "environment variable " + string(e.Key) + ": malformed value"
+	if e.Value != "" {
+		msg += " " + quoteCapped(e.Value, valueEchoMax)
 	}
-	return "environment variable " + string(e.Key) + ": " + e.Err.Error()
+	if reason := parseReason(e.Err); reason != "" {
+		msg += ": " + reason
+	}
+	return msg
 }
 
 // Unwrap answers the underlying parse error.
 func (e *ParseError) Unwrap() error { return e.Err }
+
+// parseReason is err's text without the input it quotes: a *strconv.NumError
+// as its Error method writes it minus the "parsing" part
+// (https://pkg.go.dev/strconv#NumError), or for any other error, such as
+// time.ParseDuration's, the text before its first quoted part.
+func parseReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if ne, ok := errors.AsType[*strconv.NumError](err); ok {
+		return "strconv." + ne.Func + ": " + ne.Err.Error()
+	}
+	msg := err.Error()
+	if i := strings.IndexByte(msg, '"'); i >= 0 {
+		msg = strings.TrimSpace(msg[:i])
+	}
+	return msg
+}
 
 // BoolStrict returns the boolean value of the environment variable key with
 // Bool's spellings, leaving a malformed value to the caller instead of logging:

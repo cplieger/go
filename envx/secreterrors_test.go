@@ -141,6 +141,10 @@ func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
 			opener: fakeOpener{openErr: func(string) error { return errFakeQuota }},
 			step:   "open", reason: errFakeQuota,
 		},
+		"a PathError with no reason": {
+			opener: fakeOpener{openErr: func(n string) error { return &fs.PathError{Op: "open", Path: n} }},
+			step:   "open", reason: errNoReason,
+		},
 	} {
 		t.Run(caseName, func(t *testing.T) {
 			o := tc.opener

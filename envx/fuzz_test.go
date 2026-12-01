@@ -100,7 +100,7 @@ func FuzzKeyValidation(f *testing.F) {
 			if err != nil {
 				t.Fatalf("echoed name %q is not a Go quoted string: %v; the cap split an escape", echoed, err)
 			}
-			// Under the cap the message names the key EXACTLY — the contract a
+			// Under the cap the message names the key EXACTLY, the contract a
 			// caller reads to find the offending literal.
 			if full := strconv.Quote(s); len(full) <= keyEchoMax {
 				if echoed != full {
@@ -123,7 +123,7 @@ func FuzzKeyValidation(f *testing.F) {
 }
 
 // FuzzBool asserts Bool never panics on arbitrary env values and always
-// returns one of {true, false, fallback-consistent} — i.e. a recognized
+// returns one of {true, false, fallback-consistent}, i.e. a recognized
 // spelling decides, anything else yields the fallback.
 func FuzzBool(f *testing.F) {
 	silenceWarns(f)
@@ -268,7 +268,7 @@ func FuzzSecretPath(f *testing.F) {
 }
 
 // FuzzIntStrict pins the strict/tolerant consistency contract: for any value,
-// IntStrict and Int agree on what parses — a valid strict result is exactly
+// IntStrict and Int agree on what parses: a valid strict result is exactly
 // the value Int returns, a strict error is exactly the case Int falls back
 // on, and the three-state return is internally consistent.
 func FuzzIntStrict(f *testing.F) {

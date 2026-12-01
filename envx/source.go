@@ -10,23 +10,20 @@ import (
 
 // Source reads environment variables and secret files through an injected
 // environment, so a run(os.Args, os.LookupEnv) test seam keeps every getter
-// and the secret calls:
-//
-//	env := envx.Source{Lookup: lookupenv}
-//
-// The zero Source reads the process environment and opens files through the
-// operating system, and every package-level function is its method, so both
-// forms share every rule.
+// and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
+// reads the process environment and opens files through the operating
+// system, and every package-level function is its method, so both forms share
+// every rule.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
 	// os.LookupEnv does. nil means os.LookupEnv. A map fits as
 	// func(k string) (string, bool) { v, ok := m[k]; return v, ok }.
 	Lookup func(string) (string, bool)
-	// Open opens the file KEY_FILE names, once the path has passed Secret's
-	// checks. nil opens it read-only without blocking on a FIFO. A failure
-	// should be an *fs.PathError, as os.Open's is: envx keeps its Err and
-	// drops its Path. Any other error is kept whole, so it must not hold the
-	// path.
+	// Open opens the file KEY_FILE names, once the path has passed
+	// SecretFilePath's checks. nil opens it read-only without blocking on a
+	// FIFO. A failure should hold an *fs.PathError, as os.Open's is: envx
+	// keeps the innermost one's Err and drops the rest. An error with none is
+	// kept whole, so it must not hold the path.
 	Open func(string) (fs.File, error)
 }
 

@@ -125,8 +125,8 @@ func TestSecret(t *testing.T) {
 // log (a device is refused before any read, as not a regular file), so
 // a real secret whose length lands exactly on it is content rather than an
 // overrun, and a gate that refused it would reject the largest file the limit
-// was written to allow. Both gates see that same length — the pre-read stat and
-// the post-read re-check that catches a file growing underneath the read — so
+// was written to allow. Both gates see that same length (the pre-read stat and
+// the post-read re-check that catches a file growing underneath the read), so
 // the value arriving whole is what says neither one is off by a byte.
 func TestSecret_file_exactly_at_the_size_limit_is_read_whole(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "atlimit")
@@ -249,7 +249,7 @@ func TestSecret_secret_file_path_rule(t *testing.T) {
 
 	// Two shapes are refused: a ".." COMPONENT, and an unclean spelling whether or not
 	// it traverses. The last four resolve to realFile, so they pin that the rule judges
-	// the spelling and not the destination — and that a refused pointer never falls
+	// the spelling and not the destination, and that a refused pointer never falls
 	// through to the plain KEY.
 	for name, path := range map[string]string{
 		"the traversal itself":                       "..",

@@ -25,7 +25,7 @@ The grammar is narrower than what an operating system accepts, on purpose. A typ
 
 ## Malformed values
 
-A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`. The warning carries the `key`, the trimmed `value`, the expected `kind` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. The warning names the value because a config value is not a secret. `Secret` never goes through this warning.
+A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`. The warning carries the `key`, the trimmed `value`, the expected `kind` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. The warning names the value because a config value is not a secret, but quotes it as a Go string and caps it at 64 bytes, so a long value or a secret wired to the wrong key does not reach the log whole and a line break in it cannot start a new log line. `Secret` never goes through this warning.
 
 The strict getters hand the result to the caller and never log:
 
@@ -37,7 +37,7 @@ The strict getters hand the result to the caller and never log:
 
 Read `ok`, not the value, to tell a variable set to `false` from one that is not set.
 
-- `IntStrict` and `DurationStrict` return a `*ParseError` carrying the `Key`, the parser's `Err` and the trimmed `Value` it rejected. A caller can quote the rejected input without a second `os.Getenv`, which would return it untrimmed. `Unwrap` keeps `*strconv.NumError` reachable with `errors.As`.
+- `IntStrict` and `DurationStrict` return a `*ParseError` carrying the `Key`, the parser's `Err` and the whole trimmed `Value` it rejected. A caller can quote the rejected input without a second `os.Getenv`, which would return it untrimmed. The message quotes the value capped at 64 bytes, as the warning does, then gives the parser's reason without the value, as in `environment variable APP_PORT: malformed value "80a": strconv.Atoi: invalid syntax`. A caller that prints `Value` caps it too, and the text of `Err` repeats the whole value. `Unwrap` keeps `*strconv.NumError` reachable with `errors.As`.
 - `BoolStrict` returns an error that names the key and the accepted spellings, never the value. Use it for a key an operator could wire to a secret by mistake, because the `Bool` warning carries the raw value. It does not return a `*ParseError`, because that type carries the value.
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values. Only the policy for a malformed value differs.
 
@@ -47,25 +47,28 @@ Read `ok`, not the value, to tell a variable set to `false` from one that is not
 
 ## Secrets
 
-`Secret` follows the Docker secrets convention. When `KEY_FILE` is set and not empty, it reads the file that variable names. Otherwise it returns `KEY`, or a `*MissingError` when `KEY` is unset or empty too.
+`Secret` follows the Docker secrets convention. When `KEY_FILE` is present in the environment, even empty, it reads the file that variable names and ignores `KEY`. Otherwise it returns `KEY`, or a `*MissingError` when `KEY` is unset or empty too.
 
 The value comes back as a [`masked.Secret`](https://github.com/cplieger/go/tree/main/masked), never a `string`, so no `fmt` verb, `slog` handler or `encoding/json` shows it. Hold the `masked.Secret` and call `Reveal()` only where the value is sent, such as in an `Authorization` header. Every error path returns the zero `Secret`, whose `IsZero()` is true.
 
+- A `KEY_FILE` that is present but empty or only whitespace returns `ErrBlankSecretFilePath`, whatever `KEY` holds, and no file is opened. Compose writes an empty value for an unset variable it interpolates, so `AUTH_TOKEN_FILE: ${TOKEN_PATH}` with `TOKEN_PATH` unset reaches the app as a blank `AUTH_TOKEN_FILE`. Reading `KEY` instead would start the app on a value the operator did not choose, or with no secret at all where a missing one means an open endpoint.
 - The file is opened once, without waiting, then checked and read through that handle, so replacing the path cannot redirect the read. Only a regular file is read: a FIFO, a directory or a device is refused at once as unreadable, so a FIFO with no writer cannot hang startup. Symlinks are followed, so a Kubernetes secret's link reaches its file. The read is capped at 1 MiB. A file that grows past the cap during the read is refused rather than cut short.
 - The path must already be clean and must have no `..` component, a rule from [pathinside](https://github.com/cplieger/go/tree/main/pathinside). Two dots inside a name, as in `/run/secrets/key..v2`, are allowed.
-- `KEY` comes back exactly as set. The file's content comes back with at most one trailing line ending, `\n` or `\r\n`, removed, because an editor or `kubectl create secret --from-file` adds one. Edge spaces, tabs, non-breaking spaces and a second trailing newline are part of the secret and stay. A caller that checks a credential as written gets the same answer from either channel.
+- `KEY` comes back exactly as set. The file's content comes back with at most one trailing line ending, `\n` or `\r\n`, removed, because `echo` or an editor writes one after the value. Edge spaces, tabs, non-breaking spaces and a second trailing newline are part of the secret and stay, so a secret that itself ends in a newline is written to the file with a second one. A caller that checks a credential as written gets the same answer from either channel.
 - A file whose content is empty or only whitespace returns `ErrBlankSecretFile`, because that is a broken mount rather than a secret. A caller's allow-empty policy can then treat a blank file and a blank `KEY` alike.
-- The secret value never appears in an error or a log line. Errors carry the key. A rejected path, an unreadable file and a blank file also carry the file path; the two size failures do not.
+- Errors name the key and `KEY_FILE`, never the file path or the secret value. That holds for `Error()`, every `fmt` verb, `slog` output and every error `errors.Unwrap` or `errors.As` reaches. An operator can set `KEY_FILE` to the secret itself by mistake, and a path in the error would then put the secret in the log. For a refused open, stat or read, the message names the step and the operating system's bare reason, as in `secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file could not be read: open: permission denied`.
 
-Each way a file can be unusable has its own error value, matched with `errors.Is`: `ErrSecretFilePathRejected`, `ErrSecretFileTooLarge`, `ErrSecretFileGrew`, `ErrSecretFileUnreadable` and `ErrBlankSecretFile`. A caller can report why the file failed without matching error text and without echoing the path. That matters when `KEY_FILE` was set to the secret itself by mistake. `ErrSecretFileUnreadable` keeps an `*os.PathError` reachable with `errors.As`: the operating system's for a refused open, stat or read, and one whose error reads `not a regular file (mode ...)` for a FIFO, a directory or a device.
+Each way a present `KEY_FILE` can be unusable has its own error value, matched with `errors.Is`: `ErrBlankSecretFilePath`, `ErrSecretFilePathRejected`, `ErrSecretFileTooLarge`, `ErrSecretFileGrew`, `ErrSecretFileUnreadable` and `ErrBlankSecretFile`. A caller can report why the file failed without matching error text. `ErrSecretFileUnreadable` keeps the operating system's reason reachable with `errors.Is`, such as `fs.ErrNotExist` or `fs.ErrPermission`. The `*fs.PathError` that carried the path is not kept, so `errors.As` finds none. For a FIFO, a directory or a device the message reads `not a regular file (mode ...)`.
 
-`SecretWithSource` also returns the channel that answered: `SecretSourceFile`, `SecretSourceEnv` or `SecretSourceNone`. It reports the channel on the error paths too, so a caller can warn that a `KEY` it also set was ignored in favor of `KEY_FILE`.
+`SecretWithSource` also returns the channel that answered, `SecretSourceFile`, `SecretSourceEnv` or `SecretSourceNone`, and `keySet`, which is true when `KEY` is present in the environment, as `os.LookupEnv` reports it, even when empty. It reports both on the error paths too, so a caller can warn that a `KEY` it also set was ignored in favor of `KEY_FILE` without reading the environment again.
 
-A `KEY_FILE` that is present but blank names no file. An empty one falls through to `KEY` as if it were unset, and a whitespace-only one is opened and fails. `IsBlankSecretFilePath` reports both shapes without changing how the secret resolves, so a caller can refuse a broken secret pointer. That matters most for an optional secret, where falling through to an unset `KEY` can leave a gate open.
+`SecretFilePath` returns the path `KEY_FILE` names, for an app that reads the file itself, such as on every use to follow a rotated secret. It applies the blank and path checks above with the same errors, opens nothing, and returns `("", false, nil)` when `KEY_FILE` is absent.
 
 ## Injected environment
 
-`Source{Get: getenv}` carries `String`, `Require`, `Bool`, `Int`, `Duration` and the three strict getters as methods over the function you inject, such as the `getenv` of a `run(os.Args, os.Getenv)` main. `os.Getenv` fits `Get` as it is. The zero `Source` reads the process environment, and the package-level getters are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks. The secret calls are not on `Source`, because they also read files.
+`Source{Lookup: lookupenv}` carries every getter, the strict getters, `Require` and the secret calls as methods over the lookup you inject, such as the `lookupenv` of a `run(os.Args, os.LookupEnv)` main. `os.LookupEnv` fits `Lookup` as it is, and a map fits as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`. `Lookup` reports presence, which the secret calls need to tell an absent `KEY_FILE` from a blank one. `Open` replaces the opener the secret calls use, such as with a test's in-memory files; a nil `Open` opens the file read-only without waiting. A `Source` with a `Lookup` never reads the process environment, and one with an `Open` never opens a file any other way.
+
+The zero `Source` reads the process environment and opens files through the operating system, and the package-level functions are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
 
 ## State
 

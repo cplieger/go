@@ -78,8 +78,8 @@ func TestBoolStrict(t *testing.T) {
 }
 
 // TestBoolStrictNeverLogs is the reason BoolStrict exists: the caller owns the
-// diagnostic because the value may be sensitive, so the malformed path — the
-// one path where the tolerant Bool logs, and logs the raw value — must emit
+// diagnostic because the value may be sensitive, so the malformed path (the
+// one path where the tolerant Bool logs, and logs the value) must emit
 // nothing at all through the default logger, at any level.
 func TestBoolStrictNeverLogs(t *testing.T) {
 	const secretish = "hunter2-not-a-boolean"
@@ -161,7 +161,7 @@ func TestBoolAndBoolStrictAgree(t *testing.T) {
 }
 
 // TestBoolAndBoolStrictAgreeOnMalformed is the other half of the shared
-// parser: what one layer rejects, the other rejects too — Bool falls back
+// parser: what one layer rejects, the other rejects too. Bool falls back
 // (with its Warn), BoolStrict errors.
 func TestBoolAndBoolStrictAgreeOnMalformed(t *testing.T) {
 	for _, value := range []string{"ture", "2", "-1", "t", "f", "enabled", "🚀"} {
@@ -292,7 +292,7 @@ func TestStrictErrorContract(t *testing.T) {
 // consumers' second environment read: the error carries the value the parser
 // actually saw, TRIMMED. os.Getenv would return " 5x " where the parse failed
 // on "5x", so a caller quoting the raw variable could name a string the parser
-// never parsed. The trimming is the load-bearing half — an untrimmed Value
+// never parsed. The trimming is the load-bearing half: an untrimmed Value
 // would reintroduce exactly the mismatch this replaced.
 func TestParseErrorCarriesTheTrimmedValue(t *testing.T) {
 	for _, tc := range []struct {
@@ -382,13 +382,14 @@ func splitParseErrorMessage(t *testing.T, perr *ParseError) (echo, reason string
 }
 
 // assertParseReason checks the reason against the parse error, which must not
-// repeat the value: a *strconv.NumError's is its Func and Err, the fields that
-// hold no input (https://pkg.go.dev/strconv#NumError); time.ParseDuration's
-// error is unexported, so its reason is only checked for its package prefix.
+// repeat the value: a *strconv.NumError's is its Error text without the
+// "parsing" part, built from Func and Err, the fields that hold no input
+// (https://pkg.go.dev/strconv#NumError); time.ParseDuration's error is
+// unexported, so its reason is only checked for its package prefix.
 func assertParseReason(t *testing.T, perr *ParseError, reason string) {
 	t.Helper()
 	if ne, ok := errors.AsType[*strconv.NumError](perr); ok {
-		if want := ne.Func + ": " + ne.Err.Error(); reason != want {
+		if want := "strconv." + ne.Func + ": " + ne.Err.Error(); reason != want {
 			t.Errorf("reason = %q, want %q", reason, want)
 		}
 		return
