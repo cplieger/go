@@ -416,6 +416,37 @@ func TestWriteError(t *testing.T) {
 	})
 }
 
+func TestRequestIDGenerator(t *testing.T) {
+	rec := httptest.NewRecorder()
+	httpwire.NewCatalog().WriteError(rec, nil, &httpwire.Error{Code: "not_found"})
+	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := env.RequestID
+	if !httpserver.ValidRequestID(id) || len(id) != len(httpserver.NewRequestID()) || strings.Trim(id, "0123456789abcdef") != "" {
+		t.Errorf("fresh request id %q, want one httpserver.NewRequestID writes", id)
+	}
+}
+
+// TestWriteErrorUsesLogger swaps slog's default, so it is not parallel.
+func TestWriteErrorUsesLogger(t *testing.T) {
+	api, sink := errorAPI(t, &httpwire.Error{Code: "job_missing", Message: "gone", Reason: "Not A Code"})
+	def := &logSink{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(def))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	if rec := serve(api, http.MethodGet, "/api/jobs/abc", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("answered %d %s, want 404", rec.Code, rec.Body)
+	}
+	if !sink.has("ERROR", "Not A Code") {
+		t.Errorf("WithLogger's handler heard %v, want the reason's wiring-bug line", sink.all())
+	}
+	if lines := def.all(); len(lines) != 0 {
+		t.Errorf("slog's default heard %v, want nothing", lines)
+	}
+}
+
 // TestWriteErrorWiringBugsLogToDefault swaps slog's default, so it is not
 // parallel.
 func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {

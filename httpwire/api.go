@@ -106,6 +106,9 @@ type route struct {
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerWireVersion, a.version)
 	r = withRequestID(w, r)
+	if a.logger != nil {
+		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
+	}
 	h, _ := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && rt.mount {
 		w.Header().Set("Cache-Control", "no-store")

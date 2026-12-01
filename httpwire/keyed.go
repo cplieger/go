@@ -38,6 +38,7 @@ type keyedRuns struct {
 type claim struct {
 	done chan struct{}
 	kept *KeptAnswer
+	end  time.Time // the run's row deadline, under keyedRuns.mu
 	fp   [32]byte
 }
 
@@ -106,6 +107,21 @@ func (s *keyedRuns) release(k IdempotencyKey, c *claim, kept *KeptAnswer) {
 	}
 	s.mu.Unlock()
 	close(c.done)
+}
+
+func (s *keyedRuns) setEnd(c *claim, end time.Time) {
+	s.mu.Lock()
+	c.end = end
+	s.mu.Unlock()
+}
+
+// untilEnd is the wait before c's run reaches its row deadline, at least
+// 1 ms, so every idempotency_in_flight carries retry_after_ms.
+func (s *keyedRuns) untilEnd(c *claim) time.Duration {
+	s.mu.Lock()
+	end := c.end
+	s.mu.Unlock()
+	return max(time.Until(end), time.Millisecond)
 }
 
 func (s *keyedRuns) event(row string, o IdempotencyOutcome) {
@@ -187,7 +203,7 @@ func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]
 			a.replay(w, r, ep, fp, c.kept, true)
 		case <-ctx.Done():
 			if r.Context().Err() == nil {
-				a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: 5 * time.Second})
+				a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: a.idem.untilEnd(c)})
 			}
 		}
 	})).ServeHTTP(w, r)
@@ -203,6 +219,8 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 	defer func() { a.idem.release(k, c, kept) }()
 	ctx, cancel := rowDeadline(r)
 	defer cancel()
+	end, _ := ctx.Deadline()
+	a.idem.setEnd(c, end)
 	rec := &keepWriter{ResponseWriter: w, limit: a.idem.lim.maxAnswer}
 	run(rec, r.WithContext(context.WithValue(ctx, idemCallKey{}, &idemCall{key: k, fp: c.fp})))
 	ans, keep := a.keptAnswer(ep, rec, ctx.Err() != nil)

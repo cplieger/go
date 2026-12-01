@@ -82,8 +82,8 @@ func TestJoinWaiterPastItsDeadlineAnswersInFlight(t *testing.T) {
 		release, first := blockedClaimant(t, kf)
 		start := time.Now()
 		rec := kf.quickJob(`"j"`)
-		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_in_flight" || rec.Header().Get("Retry-After") != "5" {
-			t.Errorf("waiter answered %d %s Retry-After %q, want 409 idempotency_in_flight with Retry-After 5", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_in_flight" || envelopeOf(t, rec).RetryAfterMS != 1 || rec.Header().Get("Retry-After") != "1" {
+			t.Errorf("waiter answered %d %s Retry-After %q, want 409 idempotency_in_flight with retry_after_ms 1, the floor once the first run's deadline has passed", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 		}
 		if waited := time.Since(start); waited != 2*time.Minute {
 			t.Errorf("the waiter waited %v, want the 2 minute row deadline", waited)
@@ -91,6 +91,32 @@ func TestJoinWaiterPastItsDeadlineAnswersInFlight(t *testing.T) {
 		close(release)
 		if got := first(); got.Code != http.StatusOK || kf.runsOf("jobs.quick") != 1 {
 			t.Errorf("claimant answered %d after %d runs", got.Code, kf.runsOf("jobs.quick"))
+		}
+	})
+}
+
+func TestInFlightCarriesRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		release := make(chan struct{})
+		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			<-release
+			return jobAnswer{ID: "one"}, nil
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+		defer cancel()
+		first := httptest.NewRecorder()
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			kf.api.ServeHTTP(first, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, `"j"`).WithContext(ctx))
+		})
+		defer wg.Wait()
+		defer close(release)
+		time.Sleep(20 * time.Second)
+		// The waiter's 2 minute row deadline ends at 140 s, the first run's at 240 s.
+		rec := kf.quickJob(`"j"`)
+		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_in_flight" || envelopeOf(t, rec).RetryAfterMS != 100_000 || rec.Header().Get("Retry-After") != "100" {
+			t.Errorf("waiter answered %d %s Retry-After %q, want idempotency_in_flight with retry_after_ms 100000", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 		}
 	})
 }

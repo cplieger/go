@@ -113,8 +113,9 @@ func WithFeed(f interface {
 	return func(o *options) { o.feed = f }
 }
 
-// WithLogger names where the binder's lines go. Without it, each line goes
-// to slog.Default() as it is when the line is written.
+// WithLogger names where the binder's lines go, Catalog.WriteError's for a
+// request this API serves included. Without it, each line goes to
+// slog.Default() as it is when the line is written.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *options) { o.logger = l }
 }

@@ -3,7 +3,6 @@ package httpwire
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -229,13 +228,13 @@ func checkLine(s string) error {
 }
 
 // WriteError answers e as the error envelope at its code's catalog status,
-// keeping the caller's headers but Content-Type, X-Request-Id,
-// Cache-Control (no-store) and, when e carries a wait, Retry-After. The
-// body always decodes with DecodeEnvelope: text is capped to its bounds,
-// and internal_error carries only the message "internal error". A code
-// missing from the catalog or a detail not of its SetDetail type answers
-// internal_error, and a reason or upstream service outside the grammar is
-// left out, each logged at ERROR; r may be nil.
+// keeping the caller's headers but Content-Type, X-Request-Id, Cache-Control
+// (no-store) and, when e carries a wait, Retry-After. The body always decodes
+// with DecodeEnvelope: text is capped to its bounds, and internal_error
+// carries only "internal error". A code missing from the catalog or a detail
+// not of its SetDetail type answers internal_error, and a reason or upstream
+// service outside the grammar is left out, each logged at ERROR through the
+// serving API's WithLogger logger, else slog.Default(); r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)
@@ -375,7 +374,7 @@ func requestID(r *http.Request, h http.Header) string {
 	if id := h.Get(httpserver.HeaderRequestID); httpserver.ValidRequestID(id) {
 		return id
 	}
-	return rand.Text()
+	return httpserver.NewRequestID()
 }
 
 // boundText makes s valid UTF-8 of at most the envelope's string bound. The
@@ -396,12 +395,20 @@ func ceilDiv(d, unit time.Duration) int64 {
 	return int64(n)
 }
 
-// logError writes a wiring bug's line to slog's default logger as it is when
-// the line is written.
+type loggerKey struct{}
+
+// logError writes a wiring bug's line to the WithLogger logger of the API
+// serving r, else to slog's default logger as it is when the line is
+// written. The logger rides r's context because one Catalog may serve
+// several APIs, each with its own logger.
 func logError(r *http.Request, msg string, args ...any) {
 	ctx := context.Background()
 	if r != nil {
 		ctx = r.Context()
 	}
-	slog.Default().ErrorContext(ctx, msg, args...)
+	l, _ := ctx.Value(loggerKey{}).(*slog.Logger)
+	if l == nil {
+		l = slog.Default()
+	}
+	l.ErrorContext(ctx, msg, args...)
 }

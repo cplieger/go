@@ -4,7 +4,7 @@
 
 httpwire declares your Go app's JSON API once, as a table of rows, and binds typed handlers to it, with a matching TypeScript package that decodes the same wire in the browser.
 
-The Go module depends on this repository's [httpserver](https://github.com/cplieger/go/tree/main/httpserver) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe), which use only the standard library. Both halves are licensed under Apache-2.0.
+The Go module depends on this repository's [httpserver](https://github.com/cplieger/go/tree/main/httpserver), [sealed](https://github.com/cplieger/go/tree/main/sealed) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules, and on their own dependencies as `go.mod` lists them. Both halves are licensed under Apache-2.0.
 
 ## Why use it
 
