@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpclient"
-	"github.com/cplieger/go/masked"
 )
 
 // The results Observer.Call reports beside a refusal's code.
@@ -91,7 +90,10 @@ func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) err
 // runs under and, when take is set, the trials it runs.
 func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, trials, error) {
 	for {
-		cfg, wait, run, err := b.admitOnce(ctx, c, take)
+		if err := b.checkRecord(ctx); err != nil {
+			return Config{}, trials{}, err
+		}
+		cfg, wait, run, err := b.admitOnce(c, take)
 		if err != nil || wait == nil {
 			return cfg, run, err
 		}
@@ -101,7 +103,7 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, trials
 	}
 }
 
-func (b *Binding) admitOnce(ctx context.Context, c Class, take bool) (Config, <-chan struct{}, trials, error) {
+func (b *Binding) admitOnce(c Class, take bool) (Config, <-chan struct{}, trials, error) {
 	if b.released.Load() {
 		return Config{}, nil, trials{}, ErrReleased
 	}
@@ -112,15 +114,10 @@ func (b *Binding) admitOnce(ctx context.Context, c Class, take bool) (Config, <-
 	g.mu.Lock()
 	defer g.unlock()
 	cred := g.credential(b.key)
-	if !cred.checked && !b.credential.IsZero() {
-		if err := g.firstCall(ctx, cred, b.credential); err != nil {
-			return Config{}, nil, trials{}, err
-		}
+	if wait, err := b.credentialAdmits(cred); wait != nil || err != nil {
+		return Config{}, wait, trials{}, err
 	}
 	now := time.Now()
-	if cred.disabled {
-		return Config{}, nil, trials{}, g.refuse(CodeCredentialDisabled, time.Time{})
-	}
 	if until := g.wholeHold(now); until.After(now) {
 		return Config{}, nil, trials{}, g.refuse(CodeHeld, until)
 	}
@@ -142,43 +139,28 @@ func (b *Binding) admitOnce(ctx context.Context, c Class, take bool) (Config, <-
 	return g.cfg, nil, run, nil
 }
 
+// credentialAdmits refuses a disabled credential, stored or not, and asks
+// for the record check again when cred was evicted since it ran; g.mu is
+// held.
+func (b *Binding) credentialAdmits(cred *credState) (<-chan struct{}, error) {
+	g := b.g
+	if !cred.checked && !b.credential.IsZero() {
+		return recheck, nil
+	}
+	if s := g.unstored; s != nil && s.key != b.key && b.key == g.latest {
+		// The person replaced the refused credential.
+		g.dropSave()
+		g.publish(time.Now())
+	}
+	if cred.disabled || g.unstored != nil && g.unstored.key == b.key {
+		return nil, g.refuse(CodeCredentialDisabled, time.Time{})
+	}
+	return nil, nil
+}
+
 // refuse is the gate's refusal of code until until; g.mu is held.
 func (g *Gate) refuse(code Code, until time.Time) error {
 	return &RefusedError{Code: code, Service: g.cfg.Service, Until: until}
-}
-
-// firstCall compares the credential's first call with the stored record. A
-// nil error admits the call to the remaining rules; g.mu is held.
-func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Secret) error {
-	name := g.name
-	rec, found, err := g.cfg.Disables.Disable(ctx, name)
-	if err != nil {
-		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be read", "gate", name, "err", err)
-		return g.refuse(CodeCredentialWait, time.Now().Add(busyWait))
-	}
-	if !found {
-		c.checked = true
-		return nil
-	}
-	match, err := g.cfg.Disables.Verify(ctx, rec.Fingerprint, credential)
-	if err != nil {
-		g.logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable record", "gate", name, "err", err)
-		return g.refuse(CodeCredentialWait, time.Now().Add(busyWait))
-	}
-	switch {
-	case match:
-		g.setDisabled(&c.key, rec.Reason)
-	case c.key == g.latest:
-		// The person replaced the refused credential.
-		if err := g.cfg.Disables.DeleteDisable(ctx, name); err != nil {
-			g.logger.ErrorContext(ctx, "callgate: a replaced credential's disable record could not be deleted", "gate", name, "err", err)
-			return nil
-		}
-		g.setDisabled(nil, "")
-	}
-	c.checked = true
-	g.publish(time.Now())
-	return nil
 }
 
 // learn turns fn's error into the call's result, its answer and at most one
@@ -211,15 +193,19 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (s
 		g.hold(cfg, a)
 		g.unlock()
 	case Refused, Transient:
+		var s *disableSave
 		g.mu.Lock()
 		if b.live() {
 			if a.Kind == Transient {
 				g.transient(a)
 			} else if !b.credential.IsZero() {
-				g.refused(ctx, b, a)
+				s = g.refused(b, a)
 			}
 		}
 		g.unlock()
+		if s != nil {
+			g.save(ctx, s)
+		}
 	}
 	return kindResult(a.Kind), a, err
 }

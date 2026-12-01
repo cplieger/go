@@ -29,6 +29,7 @@ type store struct {
 	readErr error
 	putErr  error
 	hashErr error
+	puts    int // PutDisable calls, failed ones included
 	mu      sync.Mutex
 }
 
@@ -55,6 +56,7 @@ func (s *store) Disable(_ context.Context, gate string) (callgate.Record, bool, 
 func (s *store) PutDisable(_ context.Context, r callgate.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.puts++
 	if s.putErr != nil {
 		return s.putErr
 	}
@@ -93,6 +95,13 @@ func (s *store) Verify(_ context.Context, fp string, c masked.Secret) (bool, err
 func (s *store) record(t *testing.T) (callgate.Record, bool) {
 	t.Helper()
 	return s.named(service)
+}
+
+// putCalls is how many times PutDisable ran.
+func (s *store) putCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.puts
 }
 
 // named is the record kept under the gate name gate.

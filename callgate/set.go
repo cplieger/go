@@ -168,18 +168,26 @@ func (g *Gate) leave(ctx context.Context, err error, deleteRecord bool) error {
 	g.silent = true
 	g.obs.Unlock()
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.stopErr = err
 	close(g.stop)
 	g.armEnd(0)
 	g.pending = nil
+	st, name := g.cfg.Disables, g.name
+	g.mu.Unlock()
 	if !deleteRecord {
 		return nil
 	}
-	if derr := g.cfg.Disables.DeleteDisable(ctx, g.name); derr != nil {
+	// Under the records lock, so a save in flight lands before the delete.
+	if err := g.lockRecords(ctx); err != nil {
+		return fmt.Errorf("callgate: the removed gate's disable record could not be deleted: %w", err)
+	}
+	defer g.unlockRecords()
+	if derr := st.DeleteDisable(ctx, name); derr != nil {
 		return fmt.Errorf("callgate: the removed gate's disable record could not be deleted: %w", derr)
 	}
+	g.mu.Lock()
 	g.setDisabled(nil, "")
+	g.mu.Unlock()
 	return nil
 }
 

@@ -40,7 +40,7 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	switch {
 	case err == nil:
 		result = resultOK
-		return g.probePassed(ctx, credential)
+		return g.clearRecord(ctx, &cfg, credential)
 	case ctx.Err() != nil:
 		result = resultCanceled
 		return false, ctx.Err()
@@ -70,40 +70,4 @@ func (g *Gate) admitProbe() error {
 		return g.refuse(CodeHeld, until)
 	}
 	return nil
-}
-
-func (g *Gate) probePassed(ctx context.Context, credential masked.Secret) (bool, error) {
-	g.mu.Lock()
-	defer g.unlock()
-	cleared, err := g.clearRecord(ctx, credential)
-	if err != nil {
-		return false, err
-	}
-	if c := g.lookup(credential.Key()); c != nil {
-		c.authUntil = time.Time{}
-	}
-	g.succeeded(credential.Key())
-	return cleared, nil
-}
-
-// clearRecord deletes the stored record when it names credential; g.mu is
-// held.
-func (g *Gate) clearRecord(ctx context.Context, credential masked.Secret) (bool, error) {
-	if credential.IsZero() {
-		return false, nil
-	}
-	name := g.name
-	rec, found, err := g.cfg.Disables.Disable(ctx, name)
-	if err != nil || !found {
-		return false, err
-	}
-	match, err := g.cfg.Disables.Verify(ctx, rec.Fingerprint, credential)
-	if err != nil || !match {
-		return false, err
-	}
-	if err := g.cfg.Disables.DeleteDisable(ctx, name); err != nil {
-		return false, err
-	}
-	g.setDisabled(nil, "")
-	return true, nil
 }

@@ -24,6 +24,8 @@ type Gate struct {
 	writeStore WriteStore
 	// stop closes when the gate leaves its Set, after stopErr is set.
 	stop          chan struct{}
+	records       chan struct{} // the records lock: see lockRecords
+	unstored      *disableSave  // a refusal kept off until its record is stored
 	logger        *slog.Logger
 	ends          *time.Timer          // fires at published.Until, which is a change too
 	group         *group               // nil outside a group
@@ -129,7 +131,7 @@ func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once 
 // build is a gate over a validated cfg, keyed name, in grp when not nil.
 func build(cfg *Config, name string, grp *group) *Gate {
 	stop := make(chan struct{})
-	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, group: grp, stop: stop}
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, group: grp, stop: stop, records: make(chan struct{}, 1)}
 	g.set(cfg)
 	if cfg.WriteCap != nil {
 		g.writeStore = cfg.WriteCap.Store
@@ -254,7 +256,13 @@ func (g *Gate) setDisabled(key *[32]byte, reason string) {
 
 func (g *Gate) stateAt(now time.Time) State {
 	latest := g.lookup(g.latest)
-	switch {
+	switch s := g.unstored; {
+	case s != nil && s.key == g.latest:
+		reason := "the credential was " + s.reason
+		if s.failed {
+			reason += " (not stored)"
+		}
+		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: reason}
 	case latest != nil && latest.disabled:
 		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: "the credential was " + g.disableReason}
 	case g.cool.until.After(now):
