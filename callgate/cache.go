@@ -88,14 +88,14 @@ func NewCache[T any](found func(T) bool, opts ...CacheOption) *Cache[T] {
 // NonEmpty is NewCache's found for a slice: a hit holds at least one element.
 func NonEmpty[E any](s []E) bool { return len(s) > 0 }
 
-// GetOrFetch returns key's live value, else fn's, which it keeps when fn
-// succeeds; an error is never kept. Concurrent calls for one key share one fn,
-// run with the first caller's context values. A caller whose ctx ends first
-// gets ctx's error while the others keep waiting; fn's context ends at Close
-// or when every caller waiting on it has left, a later call then starting
-// afresh. After Close it answers an error and starts nothing. A panic in fn
-// is kept nowhere: every caller still waiting re-panics with an error
-// carrying fn's panic value and stack, and with none left it is logged.
+// GetOrFetch returns key's live value, else fn's, kept when fn succeeds.
+// Concurrent calls for one key share one fn on the first caller's context
+// values; a caller whose ctx ends first gets ctx's error, fn's context ends
+// at Close or once every waiting caller left, and a later call starts afresh.
+// A caller missing the kept value just as a fetch of its key ends may start
+// one more fetch after it. After Close it answers an error and starts nothing.
+// A panic in fn re-panics in every caller still waiting, with fn's panic value
+// and stack, and with none left it is logged.
 func (c *Cache[T]) GetOrFetch(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
 	c.mu.Lock()
 	if c.closed {

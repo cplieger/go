@@ -26,7 +26,7 @@ list, err := titles.GetOrFetch(ctx, id, func(ctx context.Context) ([]Title, erro
 })
 ```
 
-`NewCache(found, opts...)` builds a cache, where `found` tells a hit from an empty answer. `NonEmpty` is that function for a slice. `GetOrFetch(ctx, key, fn)` returns the key's live value, else runs `fn` and keeps its value when it succeeds. An error is never kept. A fetch that calls an upstream runs through its gate like any call, so the cache saves calls and never bypasses a rule.
+`NewCache(found, opts...)` builds a cache, where `found` tells a hit from an empty answer. `NonEmpty` is that function for a slice. `GetOrFetch(ctx, key, fn)` returns the key's live value, else runs `fn` and keeps its value when it succeeds. An error is never kept. A caller that misses the kept value just as a fetch of its key ends may start one more fetch after it, since it was not waiting while that fetch ran. A fetch that calls an upstream runs through its gate like any call, so the cache saves calls and never bypasses a rule.
 
 The options, where a value not above 0, or a nil logger, keeps the default:
 
