@@ -130,7 +130,8 @@ type WriteWindow struct {
 }
 
 // DisableStore keeps one refused-credential record per gate, keyed by the
-// gate's name: its Service, or its key in a Set.
+// gate's name: its Service, or its key in a Set. The gate calls it one call
+// at a time and never under its state lock; it must not call the gate.
 type DisableStore interface {
 	Disable(ctx context.Context, gate string) (Record, bool, error)
 	PutDisable(ctx context.Context, r Record) error

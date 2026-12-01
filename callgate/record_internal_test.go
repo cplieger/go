@@ -1,0 +1,33 @@
+package callgate
+
+import (
+	"context"
+	"testing"
+
+	"github.com/cplieger/go/masked"
+)
+
+type noRecords struct{}
+
+func (noRecords) Disable(context.Context, string) (Record, bool, error) { return Record{}, false, nil }
+func (noRecords) PutDisable(context.Context, Record) error              { return nil }
+func (noRecords) DeleteDisable(context.Context, string) error           { return nil }
+func (noRecords) Hash(context.Context, masked.Secret) (string, error)   { return "", nil }
+func (noRecords) Verify(context.Context, string, masked.Secret) (bool, error) {
+	return false, nil
+}
+
+// TestUncheckedCredentialNeverAdmitted: a credential whose memory was evicted
+// after its record check is checked again before it is sent, so a disabled
+// key never runs on lost memory.
+func TestUncheckedCredentialNeverAdmitted(t *testing.T) {
+	g, err := New(Config{Service: "svc", Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	b := g.Bind(masked.NewSecret("key-a"))
+	_, wait, _, err := b.admitOnce(Person, false)
+	if wait == nil || err != nil {
+		t.Errorf("admitOnce of an unchecked credential = wait %v, err %v; want a wait to check its record", wait, err)
+	}
+}

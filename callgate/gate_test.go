@@ -517,40 +517,6 @@ func TestGateRefusalNeverClassified(t *testing.T) {
 	})
 }
 
-func TestRecordWriteFailureLeavesMemory(t *testing.T) {
-	for name, fault := range map[string]func(*store){
-		"put_fails":  func(s *store) { s.fault(&s.putErr, errBusy) },
-		"hash_fails": func(s *store) { s.fault(&s.hashErr, errBusy) },
-	} {
-		inBubble(t, name, func(t *testing.T) {
-			st := newStore()
-			logs, buf := logTo()
-			g := newGate(t, st, logs)
-			b := g.Bind(secret("key-a"))
-			_ = b.Call(t.Context(), callgate.Person, returns(nil))
-			fault(st)
-			err := b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-			if e, ok := errors.AsType[*upErr](err); !ok || e.a.Kind != callgate.Refused {
-				t.Errorf("the call returned %v, want its own refusal", err)
-			}
-			if !strings.Contains(buf.String(), "level=ERROR") {
-				t.Errorf("no ERROR logged; logs: %q", buf.String())
-			}
-			if s := g.State(); s.Health == callgate.HealthDisabled {
-				t.Errorf("State %+v after a failed record write", s)
-			}
-			st.fault(&st.putErr, nil)
-			st.fault(&st.hashErr, nil)
-			if _, found := st.record(t); found {
-				t.Error("a record exists after its write failed")
-			}
-			if called, err := ran(t, b, callgate.Background); !called || err != nil {
-				t.Errorf("after the failed write: ran %v, err %v; want memory as it was", called, err)
-			}
-		})
-	}
-}
-
 func TestCancelledCallsTeachNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())

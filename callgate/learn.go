@@ -1,7 +1,6 @@
 package callgate
 
 import (
-	"context"
 	"log/slog"
 	"maps"
 	"slices"
@@ -23,9 +22,6 @@ const (
 	// coolThreshold Transient failures inside coolWindow start a cooldown.
 	coolThreshold = 5
 	coolWindow    = 10 * time.Minute
-	// recordTimeout bounds a disable record's write, which outlives a caller
-	// that walks away: the refusal it records already happened.
-	recordTimeout = 10 * time.Second
 )
 
 // authCooldowns[n-1] is the wait after the nth unattributed refusal.
@@ -192,24 +188,27 @@ func (g *Gate) transient(a Answer) {
 	g.publish(now)
 }
 
-// refused is a Refused answer for a live binding's credential; g.mu is
-// held. Only the newest credential is ever disabled, so a call under an old
-// one never writes over the newest one's record.
-func (g *Gate) refused(ctx context.Context, b *Binding, a Answer) {
+// refused is a Refused answer for a live binding's credential, returning
+// the save a disable needs; g.mu is held. Only the newest credential is
+// ever disabled, so a call under an old one never writes over the newest
+// one's record.
+func (g *Gate) refused(b *Binding, a Answer) *disableSave {
 	c := g.credential(b.key)
 	now := time.Now()
 	n := c.failures + 1
+	var s *disableSave
 	switch {
 	case b.key != g.latest && (a.Attributed || n >= maxAuthFailures):
 		c.failures, c.authUntil = maxAuthFailures-1, now.Add(authCooldowns[maxAuthFailures-2])
 	case a.Attributed:
-		g.disable(ctx, b, c, refusalReason("refused", a))
+		s = g.disable(b, c, refusalReason("refused", a))
 	case n < maxAuthFailures:
 		c.failures, c.authUntil = n, now.Add(authCooldowns[n-1])
 	default:
-		g.disable(ctx, b, c, refusalReason("refused "+strconv.Itoa(maxAuthFailures)+" times", a))
+		s = g.disable(b, c, refusalReason("refused "+strconv.Itoa(maxAuthFailures)+" times", a))
 	}
 	g.publish(now)
+	return s
 }
 
 // refusalReason is a record's Reason, built from the answer's status alone:
@@ -219,23 +218,4 @@ func refusalReason(what string, a Answer) string {
 		what += ": answered " + strconv.Itoa(a.Status)
 	}
 	return what
-}
-
-// disable writes c's record and mirrors it; a write that fails is logged
-// and changes nothing. g.mu is held across the write, so no other
-// transition interleaves.
-func (g *Gate) disable(ctx context.Context, b *Binding, c *credState, reason string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
-	defer cancel()
-	name := g.name
-	fp, err := g.cfg.Disables.Hash(ctx, b.credential)
-	if err == nil {
-		err = g.cfg.Disables.PutDisable(ctx, Record{At: time.Now(), Gate: name, Fingerprint: fp, Reason: reason})
-	}
-	if err != nil {
-		g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written", "gate", name, "err", err)
-		return
-	}
-	g.setDisabled(&c.key, reason)
-	c.failures, c.authUntil, c.checked = 0, time.Time{}, true
 }

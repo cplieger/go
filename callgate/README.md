@@ -11,7 +11,7 @@ It replaces the backoff, pause and disable rules each client otherwise writes fo
 callgate is built for Go services that call APIs they do not run, such as a forge, an indexer or a subtitle site, from a person's press and from their own loops.
 
 - A rate-limit answer holds the pool it names, or the whole service, until the end the answer states, else on a curve from one to fifteen minutes.
-- A refused credential is disabled durably and comes back through a passing connection test or a new credential.
+- A refused credential is disabled at once and durably, kept off in memory while its record cannot be saved, and comes back through a passing connection test or a new credential.
 - A person's call goes first and passes the cooldowns and pacing your background calls meet.
 - A failed write tells you whether it may have run, so you never send a merge or a grab twice.
 - A write cap and a response-time cap keep you under an upstream's content and CPU limits.

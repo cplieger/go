@@ -45,7 +45,9 @@ The app's `Classify` reads every error a call returns and answers an `Answer`. A
 
 A call whose context ended learns nothing and answers the context's error. A call that ran past its own deadline under a live context is `Transient`.
 
-A disable writes a `Record` with the credential's fingerprint from the store's `Hasher`, never the credential, and a reason built from the answer's status alone. The write runs for up to 10 seconds even when the caller has left. A write that fails is logged on `Config.Logger` and changes nothing. The record holds until a passing `Probe` of that credential, or until a new credential is bound.
+A disable writes a `Record` with the credential's fingerprint from the store's `Hasher`, never the credential, and a reason built from the answer's status alone. The credential is refused at once, before its record is stored. The write runs for up to 10 seconds even when the caller has left. A write that fails is logged at ERROR on `Config.Logger`, `State()` adds "(not stored)" to its reason, and the write is retried once a minute until it lands. The refusal is kept apart from the four credentials the gate remembers, so evicting the credential never sends it again. A restart before a write lands loses it, and the log line says so. A stored or unstored refusal holds until a passing `Probe` of that credential, or until a new credential is bound.
+
+Every store call runs under the gate's records lock, never its state lock, so a slow store delays only the calls waiting on a record, and `State()` answers meanwhile. A store must not call the gate.
 
 ## Holds
 
@@ -81,7 +83,8 @@ The app owns its metrics and log lines, so callgate imports no metrics library.
 ## Bounds
 
 - 4 credentials per service.
-- A 5-second refusal while the record cannot be read, and a record write of up to 10 seconds.
+- A 5-second refusal while the record cannot be read.
+- A detached record write of up to 10 seconds, retried once a minute while it fails.
 - Two slots per service.
 - A hold of at most 24 hours.
 - The curve from 1 to 15 minutes.
