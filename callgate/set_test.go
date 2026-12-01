@@ -63,14 +63,14 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 	inBubble(t, "group_and_none_outside", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		a, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		a, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		c, bc := add(t, &s, st, "broker:1", nil)
-		d, bd := add(t, &s, st, "user:3", nil, callgate.InGroup("gitlab"))
+		d, bd := add(t, &s, st, "user:3", nil, callgate.InGroup("app:2"))
 		start := time.Now()
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{Pool: "core", RetryAfter: 2 * time.Minute, Status: http.StatusForbidden})))
-		groupHeld(t, a, ba, "github", start.Add(2*time.Minute))
-		groupHeld(t, b, bb, "github", start.Add(2*time.Minute))
+		groupHeld(t, a, ba, "app:1", start.Add(2*time.Minute))
+		groupHeld(t, b, bb, "app:1", start.Add(2*time.Minute))
 		runs(t, c, bc)
 		runs(t, d, bd)
 		time.Sleep(2 * time.Minute)
@@ -80,26 +80,26 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 	inBubble(t, "stated_reset", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		reset := time.Now().Add(20 * time.Minute)
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{Reset: reset})))
-		groupHeld(t, b, bb, "github", reset)
+		groupHeld(t, b, bb, "app:1", reset)
 	})
 	inBubble(t, "capped_at_a_day", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		start := time.Now()
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 10 * 24 * time.Hour})))
-		groupHeld(t, b, bb, "github", start.Add(24*time.Hour))
+		groupHeld(t, b, bb, "app:1", start.Add(24*time.Hour))
 	})
 	inBubble(t, "probe_refused", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		b, _ := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		b, _ := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		start := time.Now()
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: time.Minute})))
 		called := false
@@ -112,8 +112,8 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 	inBubble(t, "attempts_refused", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		b, err := s.Add("user:2", config(st, func(c *callgate.Config) { c.PoolOf = poolOf }), callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		b, err := s.Add("user:2", config(st, func(c *callgate.Config) { c.PoolOf = poolOf }), callgate.InGroup("app:1"))
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
@@ -162,7 +162,7 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 	inBubble(t, "added_while_held", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
 		start := time.Now()
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 5 * time.Minute})))
 		var (
@@ -180,15 +180,15 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 				heard = append(heard, s)
 				mu.Unlock()
 			}
-		}), callgate.InGroup("github"))
+		}), callgate.InGroup("app:1"))
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-		if h := heardNow(); len(h) != 1 || h[0].Group != "github" || !h[0].Until.Equal(start.Add(5*time.Minute)) {
+		if h := heardNow(); len(h) != 1 || h[0].Group != "app:1" || !h[0].Until.Equal(start.Add(5*time.Minute)) {
 			t.Errorf("the added gate's observer heard %+v before any Bind, want the group's running hold", h)
 		}
 		be := e.Bind(secret("key-user:9"))
-		groupHeld(t, e, be, "github", start.Add(5*time.Minute))
+		groupHeld(t, e, be, "app:1", start.Add(5*time.Minute))
 		time.Sleep(5 * time.Minute)
 		synctest.Wait()
 		if h := heardNow(); len(h) != 2 || h[1].Health != callgate.HealthOK {
@@ -202,14 +202,14 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 			got []callgate.State
 		)
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
 		add(t, &s, st, "user:2", []func(*callgate.Config){func(c *callgate.Config) {
 			c.Observer.State = func(_ string, s callgate.State) {
 				mu.Lock()
 				got = append(got, s)
 				mu.Unlock()
 			}
-		}}, callgate.InGroup("github"))
+		}}, callgate.InGroup("app:1"))
 		start := time.Now()
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 3 * time.Minute})))
 		time.Sleep(3 * time.Minute)
@@ -219,8 +219,8 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 		if len(got) != 2 {
 			t.Fatalf("Observer.State heard %+v, want the group's hold and its end", got)
 		}
-		if h := got[0]; h.Code != callgate.StateHeld || h.Group != "github" || !h.Until.Equal(start.Add(3*time.Minute)) {
-			t.Errorf("first state %+v, want held by group github until the answer's end", h)
+		if h := got[0]; h.Code != callgate.StateHeld || h.Group != "app:1" || !h.Until.Equal(start.Add(3*time.Minute)) {
+			t.Errorf("first state %+v, want held by group app:1 until the answer's end", h)
 		}
 		if e := got[1]; e.Health != callgate.HealthOK || e.Group != "" {
 			t.Errorf("second state %+v, want ok", e)
@@ -240,8 +240,8 @@ func TestGroupBackoff(t *testing.T) {
 	inBubble(t, "doubles_within_the_hour", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		for i, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour} {
 			if got := holdOf(t, ba, bb); got != want {
 				t.Errorf("repeat %d held %v, want %v", i+1, got, want)
@@ -256,8 +256,8 @@ func TestGroupBackoff(t *testing.T) {
 	inBubble(t, "resets_after_an_hour", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		for i, step := range []struct {
 			want, quiet time.Duration
 		}{
@@ -272,11 +272,33 @@ func TestGroupBackoff(t *testing.T) {
 			time.Sleep(step.want + step.quiet)
 		}
 	})
+	inBubble(t, "running_hold_not_stepped", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
+		release := make(chan struct{})
+		late := blocked(t, bb, callgate.Held, release, groupLimit(callgate.Answer{}))
+		synctest.Wait()
+		start := time.Now()
+		if got := holdOf(t, ba, bb); got != time.Minute {
+			t.Errorf("first held %v, want 1m", got)
+		}
+		time.Sleep(30 * time.Second)
+		close(release)
+		<-late
+		_, err := ran(t, bb, callgate.Person)
+		refusedUntil(t, err, "upstream_held", start.Add(time.Minute))
+		time.Sleep(30 * time.Second)
+		if got := holdOf(t, ba, bb); got != 2*time.Minute {
+			t.Errorf("the next fresh hold %v, want 2m: a limit met during a hold is no fresh one", got)
+		}
+	})
 	inBubble(t, "stated_end_keeps_the_step", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		_, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		if got := holdOf(t, ba, bb); got != time.Minute {
 			t.Errorf("first held %v, want 1m", got)
 		}
@@ -293,8 +315,8 @@ func TestRemoveKeepsGroupHold(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		start := time.Now()
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 10 * time.Minute})))
 		if err := s.Remove(t.Context(), "user:1"); err != nil {
@@ -303,9 +325,9 @@ func TestRemoveKeepsGroupHold(t *testing.T) {
 		if g, ok := s.Get("user:1"); ok || g != nil {
 			t.Errorf("Get after Remove = %v, %v; want none", g, ok)
 		}
-		groupHeld(t, b, bb, "github", start.Add(10*time.Minute))
-		a2, ba2 := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		groupHeld(t, a2, ba2, "github", start.Add(10*time.Minute))
+		groupHeld(t, b, bb, "app:1", start.Add(10*time.Minute))
+		a2, ba2 := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		groupHeld(t, a2, ba2, "app:1", start.Add(10*time.Minute))
 		time.Sleep(10 * time.Minute)
 		runs(t, b, bb)
 		runs(t, a2, ba2)
@@ -316,11 +338,11 @@ func TestPrimaryLimitHoldsOneGate(t *testing.T) {
 	inBubble(t, "pool", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		one, err := s.Add("user:1", config(st, func(c *callgate.Config) { c.PoolOf = poolOf }), callgate.InGroup("github"))
+		one, err := s.Add("user:1", config(st, func(c *callgate.Config) { c.PoolOf = poolOf }), callgate.InGroup("app:1"))
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-		two, err := s.Add("user:2", config(st, func(c *callgate.Config) { c.PoolOf = poolOf }), callgate.InGroup("github"))
+		two, err := s.Add("user:2", config(st, func(c *callgate.Config) { c.PoolOf = poolOf }), callgate.InGroup("app:1"))
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
@@ -343,8 +365,8 @@ func TestPrimaryLimitHoldsOneGate(t *testing.T) {
 	inBubble(t, "whole_service", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		one, b1 := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		two, b2 := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		one, b1 := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		two, b2 := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		start := time.Now()
 		_ = b1.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
 		stateIs(t, one, callgate.StateSlowed, start.Add(time.Minute))
@@ -358,7 +380,7 @@ func setWith(t *testing.T, keys ...string) *callgate.Set {
 	t.Helper()
 	s := &callgate.Set{}
 	for _, key := range keys {
-		if _, err := s.Add(key, config(newStore()), callgate.InGroup("github")); err != nil {
+		if _, err := s.Add(key, config(newStore()), callgate.InGroup("app:1")); err != nil {
 			t.Fatalf("Add(%q): %v", key, err)
 		}
 	}
@@ -372,13 +394,13 @@ func TestSetAdd(t *testing.T) {
 		key   string
 		group string
 	}{
-		"empty_key":      {key: ""},
-		"key_uppercase":  {key: "User:1"},
-		"key_space":      {key: "user 1"},
-		"key_too_long":   {key: long + "k"},
-		"group_space":    {key: "user:1", group: "git hub"},
-		"group_colon":    {key: "user:1", group: "git:hub"},
-		"config_invalid": {key: "user:1", mod: func(c *callgate.Config) { c.Classify = nil }},
+		"empty_key":       {key: ""},
+		"key_uppercase":   {key: "User:1"},
+		"key_space":       {key: "user 1"},
+		"key_too_long":    {key: long + "k"},
+		"group_space":     {key: "user:1", group: "git hub"},
+		"group_uppercase": {key: "user:1", group: "App:1"},
+		"config_invalid":  {key: "user:1", mod: func(c *callgate.Config) { c.Classify = nil }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := setWith(t, "ok:0")
@@ -421,7 +443,7 @@ func TestSetAdd(t *testing.T) {
 	t.Run("grammar_accepted", func(t *testing.T) {
 		var s callgate.Set
 		for _, key := range []string{"user:1", "org/repo:2", "a_b9", long} {
-			g, err := s.Add(key, config(newStore()), callgate.InGroup("git_hub2"))
+			g, err := s.Add(key, config(newStore()), callgate.InGroup("app:12/b_2"))
 			if err != nil {
 				t.Errorf("Add(%q): %v", key, err)
 				continue
@@ -440,15 +462,15 @@ func TestSetGatesIsolated(t *testing.T) {
 	inBubble(t, "record_per_gate", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		one, b1 := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		two, b2 := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		one, b1 := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		two, b2 := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		_ = b1.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		if st := one.State(); st.Health != callgate.HealthDisabled {
 			t.Errorf("State = %+v, want disabled", st)
 		}
 		runs(t, two, b2)
-		rec, ok := st.named(service + "/user:1")
-		if !ok || rec.Gate != service+"/user:1" || rec.Fingerprint != "fp:key-user:1" {
+		rec, ok := st.named("user:1")
+		if !ok || rec.Gate != "user:1" || rec.Fingerprint != "fp:key-user:1" {
 			t.Errorf("record = %+v, %v; want user:1's record under its gate name", rec, ok)
 		}
 		if _, ok := st.named(service); ok {
@@ -472,8 +494,8 @@ func TestSetGatesIsolated(t *testing.T) {
 	inBubble(t, "cooldown_per_gate", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, b1 := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		two, b2 := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, b1 := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		two, b2 := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		cool(t, b1)
 		if _, err := ran(t, b1, callgate.Background); err == nil {
 			t.Error("a Background call ran during its gate's cooldown")
@@ -543,16 +565,16 @@ func TestRemove(t *testing.T) {
 		_, bo := add(t, &s, st, "user:2", nil)
 		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		_ = bo.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		if _, ok := st.named(service + "/user:1"); !ok {
+		if _, ok := st.named("user:1"); !ok {
 			t.Fatal("no record before Remove")
 		}
 		if err := s.Remove(t.Context(), "user:1"); err != nil {
 			t.Fatalf("Remove: %v", err)
 		}
-		if rec, ok := st.named(service + "/user:1"); ok {
+		if rec, ok := st.named("user:1"); ok {
 			t.Errorf("record %+v kept after Remove", rec)
 		}
-		if _, ok := st.named(service + "/user:2"); !ok {
+		if _, ok := st.named("user:2"); !ok {
 			t.Error("Remove deleted another gate's record")
 		}
 	})
@@ -625,15 +647,15 @@ func TestRemove(t *testing.T) {
 		}
 		close(release)
 		<-running
-		if rec, ok := st.named(service + "/user:1"); ok {
+		if rec, ok := st.named("user:1"); ok {
 			t.Errorf("a refusal after Remove wrote %+v", rec)
 		}
 	})
 	inBubble(t, "running_group_limit_holds_the_group", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
-		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("github"))
-		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("github"))
+		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
+		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		release := make(chan struct{})
 		running := blocked(t, ba, callgate.Person, release, groupLimit(callgate.Answer{RetryAfter: time.Minute}))
 		synctest.Wait()
@@ -643,7 +665,7 @@ func TestRemove(t *testing.T) {
 		start := time.Now()
 		close(release)
 		<-running
-		groupHeld(t, b, bb, "github", start.Add(time.Minute))
+		groupHeld(t, b, bb, "app:1", start.Add(time.Minute))
 	})
 }
 
@@ -670,7 +692,7 @@ func TestClose(t *testing.T) {
 		if called, err := ran(t, b, callgate.Person); called || !errors.Is(err, callgate.ErrClosed) {
 			t.Errorf("a call after Close: ran %v, err %v; want ErrClosed", called, err)
 		}
-		if _, ok := st.named(service + "/user:2"); !ok {
+		if _, ok := st.named("user:2"); !ok {
 			t.Error("Close deleted a record, which must outlive the process")
 		}
 		if g, err := s.Add("user:3", config(st)); !errors.Is(err, callgate.ErrClosed) || g != nil {
@@ -681,6 +703,173 @@ func TestClose(t *testing.T) {
 		}
 		if err := s.Remove(t.Context(), "user:1"); err != nil {
 			t.Errorf("Remove after Close = %v, want nil", err)
+		}
+	})
+}
+
+// secondary is a limit on the whole gate with no stated end, a secondary
+// limit as a GitHub classifier answers it.
+func secondary() error {
+	return limited(callgate.Answer{Status: http.StatusForbidden})
+}
+
+func TestSecondaryHoldsItsGateOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		one, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		two, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		start := time.Now()
+		_ = b1.Call(t.Context(), callgate.Background, returns(secondary()))
+		_, err := ran(t, b1, callgate.Person)
+		refusedUntil(t, err, "upstream_held", start.Add(time.Minute))
+		stateIs(t, one, callgate.StateSlowed, start.Add(time.Minute))
+		if st := one.State(); st.Group != "" {
+			t.Errorf("State = %+v, want the gate's own hold", st)
+		}
+		runs(t, two, b2)
+	})
+}
+
+func TestCorroboratedSecondaryHoldsGroup(t *testing.T) {
+	inBubble(t, "two_members_inside_a_minute", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		one, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		two, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		three, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(secondary()))
+		time.Sleep(59 * time.Second)
+		start := time.Now()
+		_ = b2.Call(t.Context(), callgate.Background, returns(secondary()))
+		groupHeld(t, three, b3, "app:1", start.Add(time.Minute))
+		groupHeld(t, one, b1, "app:1", start.Add(time.Minute))
+		groupHeld(t, two, b2, "app:1", start.Add(time.Minute))
+	})
+	inBubble(t, "a_minute_apart", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		three, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(secondary()))
+		time.Sleep(time.Minute)
+		_ = b2.Call(t.Context(), callgate.Background, returns(secondary()))
+		runs(t, three, b3)
+	})
+	inBubble(t, "stated_end", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		three, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 2 * time.Minute})))
+		time.Sleep(10 * time.Second)
+		start := time.Now()
+		_ = b2.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 5 * time.Minute})))
+		groupHeld(t, three, b3, "app:1", start.Add(5*time.Minute))
+	})
+	inBubble(t, "pool_limits_never_corroborate", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		three, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
+		reset := time.Now().Add(20 * time.Minute)
+		_ = b1.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: reset})))
+		_ = b2.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: reset})))
+		runs(t, three, b3)
+	})
+	inBubble(t, "removed_member_never_corroborates", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		three, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(secondary()))
+		if err := s.Remove(t.Context(), "installation:1"); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		_ = b2.Call(t.Context(), callgate.Background, returns(secondary()))
+		runs(t, three, b3)
+	})
+}
+
+func TestBurstCountsOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		two, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		release := make(chan struct{})
+		burst := make([]<-chan error, 3)
+		for i := range burst {
+			burst[i] = blocked(t, b1, callgate.Held, release, secondary())
+		}
+		synctest.Wait()
+		start := time.Now()
+		close(release)
+		for _, ch := range burst {
+			<-ch
+		}
+		runs(t, two, b2)
+		_, err := ran(t, b1, callgate.Person)
+		refusedUntil(t, err, "upstream_held", start.Add(time.Minute))
+	})
+}
+
+func TestUserGateNeverHeldByAppGroup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		user, bu := add(t, &s, st, "user:7", nil)
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		three, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
+		_ = bu.Call(t.Context(), callgate.Background, returns(secondary()))
+		_ = b1.Call(t.Context(), callgate.Background, returns(secondary()))
+		runs(t, three, b3)
+		time.Sleep(time.Minute)
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(secondary()))
+		start := time.Now()
+		_ = b2.Call(t.Context(), callgate.Background, returns(secondary()))
+		groupHeld(t, three, b3, "app:1", start.Add(time.Minute))
+		runs(t, user, bu)
+	})
+}
+
+func TestStatedEndHoldsExactly(t *testing.T) {
+	inBubble(t, "gate", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		for i := range 3 {
+			start := time.Now()
+			_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 90 * time.Second})))
+			_, err := ran(t, b, callgate.Person)
+			refusedUntil(t, err, "upstream_held", start.Add(90*time.Second))
+			time.Sleep(90*time.Second - time.Nanosecond)
+			if _, err := ran(t, b, callgate.Person); err == nil {
+				t.Errorf("repeat %d: a call ran before the stated end", i+1)
+			}
+			time.Sleep(time.Nanosecond)
+			if called, err := ran(t, b, callgate.Person); !called || err != nil {
+				t.Errorf("repeat %d at the stated end: ran %v, err %v", i+1, called, err)
+			}
+		}
+	})
+	inBubble(t, "group", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		two, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		for i := range 2 {
+			reset := time.Now().Add(7 * time.Minute)
+			_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{Reset: reset})))
+			groupHeld(t, two, b2, "app:1", reset)
+			time.Sleep(7 * time.Minute)
+			if called, err := ran(t, b2, callgate.Person); !called || err != nil {
+				t.Errorf("repeat %d at the stated end: ran %v, err %v", i+1, called, err)
+			}
 		}
 	})
 }

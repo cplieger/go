@@ -2,6 +2,7 @@ package callgate_test
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +107,81 @@ func TestReconfigureLeavesCallInFlight(t *testing.T) {
 		_ = other.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		if called, err := ran(t, other, callgate.Person); !called || err != nil {
 			t.Errorf("a call after Reconfigure: ran %v, err %v; want the new classifier's OK", called, err)
+		}
+	})
+}
+
+// valueStore and valueWrites are stores held by value: two copies are equal
+// yet a live gate could not tell one from the other.
+type valueStore struct{ *store }
+
+type valueWrites struct{ *writeStore }
+
+func TestStoresMustBePointers(t *testing.T) {
+	window := []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}
+	for name, mod := range map[string]func(*callgate.Config){
+		"disables": func(c *callgate.Config) { c.Disables = valueStore{newStore()} },
+		"write_store": func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: valueWrites{&writeStore{}}, Windows: window}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if g, err := callgate.New(config(newStore(), mod)); err == nil || g != nil || !strings.Contains(err.Error(), "pointer") {
+				t.Errorf("New built a gate: %t, err %v; want a refusal asking for a pointer", g != nil, err)
+			}
+			g := newGate(t, newStore())
+			if err := g.Reconfigure(config(newStore(), mod)); err == nil {
+				t.Error("Reconfigure took a store held by value")
+			}
+		})
+	}
+}
+
+func TestReconfigureKeepsWriteStoreAcrossNoCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, ws, other := newStore(), &writeStore{}, &writeStore{}
+		withCap := func(w *writeStore) func(*callgate.Config) {
+			return func(c *callgate.Config) {
+				c.WriteCap = &callgate.WriteCap{Store: w, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
+			}
+		}
+		g := newGate(t, st, withCap(ws))
+		if err := g.Reconfigure(config(st)); err != nil {
+			t.Fatalf("Reconfigure with no WriteCap: %v", err)
+		}
+		if err := g.Reconfigure(config(st, withCap(other))); err == nil || !strings.Contains(err.Error(), "WriteCap.Store") {
+			t.Errorf("Reconfigure to another store after a step with no WriteCap = %v, want a refusal naming WriteCap.Store", err)
+		}
+		if err := g.Reconfigure(config(st, withCap(ws))); err != nil {
+			t.Errorf("Reconfigure back to the first store: %v", err)
+		}
+	})
+}
+
+func TestReservationCountsOnItsCap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st, ws := newStore(), &writeStore{}
+		u := &upstream{}
+		g := newGate(t, st, func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
+		})
+		b, rt := g.Bind(secret("key-a")), g.Wrap(u)
+		r, err := g.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("Reserve: %v", err)
+		}
+		defer r.Release()
+		if err := g.Reconfigure(config(st)); err != nil {
+			t.Fatalf("Reconfigure with no WriteCap: %v", err)
+		}
+		err = b.Call(callgate.WithReservation(t.Context(), r), callgate.Person, func(ctx context.Context) error {
+			return send(ctx, rt, http.MethodPost, "", nil)
+		})
+		if err != nil {
+			t.Fatalf("a write under the reservation: %v", err)
+		}
+		if got := ws.writes(); len(got) != 1 {
+			t.Errorf("the store counted %d writes, want the one sent under its reservation", len(got))
 		}
 	})
 }

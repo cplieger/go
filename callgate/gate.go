@@ -15,19 +15,23 @@ import (
 // Gate is one service's admission and learning; an app keeps one per service
 // for the process.
 type Gate struct {
+	trial trial // owed after the gate's own curve hold
 	// lastStart is the latest Background start, which Spacing counts from.
 	lastStart time.Time
 	stopErr   error
-	holds     map[string]time.Time // by pool; "" holds the whole service
-	logger    *slog.Logger
-	ends      *time.Timer // fires at published.Until, which is a change too
-	group     *group      // nil outside a group
+	// writeStore is the first WriteCap.Store the gate ran with, kept
+	// through a Config with no WriteCap, so its count is never swapped.
+	writeStore WriteStore
 	// stop closes when the gate leaves its Set, after stopErr is set.
 	stop          chan struct{}
+	logger        *slog.Logger
+	ends          *time.Timer          // fires at published.Until, which is a change too
+	group         *group               // nil outside a group
+	holds         map[string]time.Time // by pool; "" holds the whole service
 	published     State
 	disableReason string // the stored record's Reason while one is mirrored
-	// name keys the disable record and the log lines: Service, or
-	// Service/key for a gate of a Set.
+	// name keys the disable record, the log lines and the observer's
+	// calls: Service, or the key for a gate of a Set.
 	name    string
 	cfg     Config
 	pending []State      // published while mu was held, for the observer
@@ -125,6 +129,9 @@ func build(cfg *Config, name string, grp *group) *Gate {
 	stop := make(chan struct{})
 	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, group: grp, stop: stop}
 	g.set(cfg)
+	if cfg.WriteCap != nil {
+		g.writeStore = cfg.WriteCap.Store
+	}
 	g.published = State{Health: HealthOK}
 	return g
 }
@@ -140,8 +147,9 @@ func (g *Gate) set(cfg *Config) {
 // Reconfigure replaces the gate's Config, validated as New validates it, or
 // refuses it and keeps the old one. A call already admitted keeps the Config
 // it was admitted under; the next start reads the new one. Service,
-// Disables, and WriteCap.Store while both Configs carry a WriteCap cannot
-// change on a live gate, and a Config changing one is refused naming it.
+// Disables and the WriteCap.Store the gate first ran with cannot change on a
+// live gate, a Config with no WriteCap between included, and a Config
+// changing one is refused naming it.
 func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: New's Config, read once, and a value keeps the caller's config unshared
 	if err := cfg.validate(); err != nil {
 		return err
@@ -153,22 +161,32 @@ func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: N
 		return errors.New("callgate: Reconfigure cannot change Service on a live gate")
 	case !same(cfg.Disables, old.Disables):
 		return errors.New("callgate: Reconfigure cannot change Disables on a live gate")
-	case cfg.WriteCap != nil && old.WriteCap != nil && !same(cfg.WriteCap.Store, old.WriteCap.Store):
+	case cfg.WriteCap != nil && g.writeStore != nil && !same(cfg.WriteCap.Store, g.writeStore):
 		return errors.New("callgate: Reconfigure cannot change WriteCap.Store on a live gate")
+	}
+	if cfg.WriteCap != nil && g.writeStore == nil {
+		g.writeStore = cfg.WriteCap.Store
 	}
 	g.set(&cfg)
 	g.publish(time.Now())
 	return nil
 }
 
-// same reports whether a and b are one store. A store whose type cannot be
-// compared is never the same, so it cannot be swapped in unnoticed.
+// same reports whether a and b are one store, by pointer identity: two
+// stores holding equal values are still two stores.
 func same(a, b any) bool {
-	ta := reflect.TypeOf(a)
-	if ta != reflect.TypeOf(b) || ta == nil || !ta.Comparable() {
-		return false
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	return identifiable(va) && identifiable(vb) && va.Type() == vb.Type() && va.Pointer() == vb.Pointer()
+}
+
+// identifiable reports whether v is a non-nil value of a kind with an
+// identity, so same can tell it from a copy.
+func identifiable(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		return !v.IsNil()
 	}
-	return a == b
+	return false
 }
 
 // Bind binds credential, the zero Secret for a service with none, and makes
@@ -293,14 +311,14 @@ func (g *Gate) armEnd(d time.Duration) {
 // it, so the observer may call back into the gate, and tells the group a
 // hold this gate's learning started.
 func (g *Gate) unlock() {
-	pending, svc, observe, moved := g.pending, g.cfg.Service, g.cfg.Observer.State, g.groupMoved
+	pending, name, observe, moved := g.pending, g.name, g.cfg.Observer.State, g.groupMoved
 	g.pending, g.groupMoved = nil, false
 	g.mu.Unlock()
 	if observe != nil && len(pending) > 0 {
 		g.obs.RLock()
 		if !g.silent {
 			for _, s := range pending {
-				observe(svc, s)
+				observe(name, s)
 			}
 		}
 		g.obs.RUnlock()

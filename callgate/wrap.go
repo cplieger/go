@@ -10,9 +10,10 @@ import (
 // pool, or naming no pool while any pool is held, is refused upstream_held;
 // a Background attempt on a pool at its TimeCap.PoolCap is refused
 // upstream_paced; a write the WriteCap counts is committed to its store and
-// drawn from the context's Reservation before it is sent (see Reserve). A
-// refused attempt is sent nowhere. Every attempt sent adds its response
-// time, from the request to its body's end, to the time cap's window.
+// drawn from the context's Reservation before it is sent (see Reserve),
+// counted under the WriteCap that Reservation was taken from. A refused
+// attempt is sent nowhere. Every attempt sent adds its response time, from
+// the request to its body's end, to the time cap's window.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
@@ -30,8 +31,13 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		pool = cfg.PoolOf(r)
 	}
 	err := g.admitAttempt(r, pool)
-	if err == nil && cfg.WriteCap != nil && mutates(cfg.WriteCap, r) {
-		err = g.turnOver(r, cfg.WriteCap, cfg.Service)
+	wc := cfg.WriteCap
+	res, _ := r.Context().Value(reservationKey).(*Reservation)
+	if res != nil && res.g == g {
+		wc = res.wc
+	}
+	if err == nil && wc != nil && mutates(wc, r) {
+		err = g.turnOver(r, res, wc, cfg.Service)
 	}
 	if err != nil {
 		if r.Body != nil {
