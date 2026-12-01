@@ -564,3 +564,27 @@ func TestWriteCapFailingCommitKeepsUnit(t *testing.T) {
 		}
 	})
 }
+
+func TestReleaseKeepsOtherReservations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, _, _, _ := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		first, err := g.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := g.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second.Release()
+		first.Release()
+		third, err := g.Reserve(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("the unit Release gave back: %v", err)
+		}
+		defer third.Release()
+		if _, err := g.Reserve(t.Context(), 1); err == nil {
+			t.Error("a unit was taken while two reservations hold the window's 2: Release dropped another reservation")
+		}
+	})
+}
