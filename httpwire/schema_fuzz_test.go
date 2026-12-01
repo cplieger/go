@@ -78,6 +78,10 @@ func FuzzParseSchema_acceptedDocumentsCheck(f *testing.F) {
 	f.Add(schemaDoc(`{"Root":{"$ref":"#/components/schemas/B"},"B":{"$ref":"#/components/schemas/Root"}}`), `{}`)
 	f.Add(schemaDoc(`{"Root":{"type":"object","properties":{"a":{"anyOf":[{"$ref":"#/components/schemas/Root"},{"type":"null"}]}}}}`), `{"a":{"a":null}}`)
 	f.Add(schemaDoc(`{"Root":{"oneOf":[{"$ref":"#/components/schemas/A"}],"discriminator":{"propertyName":"k","mapping":{"a":"#/components/schemas/A"}}},"A":{"type":"object","properties":{"k":{"const":"a"}}}}`), `{"k":"a"}`)
+	f.Add(schemaDoc(`{"Root":{"oneOf":[{"$ref":"#/components/schemas/E"},{"$ref":"#/components/schemas/F"}],"discriminator":{"propertyName":"code","mapping":{"a":"#/components/schemas/E","b":"#/components/schemas/F"}}},`+
+		`"E":{"type":"object","additionalProperties":true,"properties":{"code":{"enum":["a"],"type":"string"}}},`+
+		`"F":{"type":"object","additionalProperties":{"type":"integer"},"properties":{"code":{"const":"b"},"detail":{"type":"object","properties":{"n":{"type":"integer"}}}}}}`),
+		`{"code":"b","detail":{"n":"x"},"more":"y"}`)
 	f.Add(`{"openapi":"3.1.0","security":[{"cert":[]}],"components":{"securitySchemes":{"cert":{"type":"mutualTLS"},`+
 		`"sid":{"type":"apiKey","in":"cookie","name":"sid"}}},"paths":{"/a":{"post":{"operationId":"op","security":[{},{"sid":["admin"]}],`+
 		`"responses":{"204":{"description":"No Content"}}}}}}`, `{}`)

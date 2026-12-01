@@ -7,11 +7,11 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 `httpwiretest.Contract(t, api, cases)` serves each `Case` through the API and fails the test, naming the row, on any answer outside the row's shapes in the document the API was built with:
 
 - a success status the row does not declare;
-- a body that does not decode strictly into the status's `Response` type, or breaks its schema;
+- a body that does not decode into the status's `Response` type, or breaks its schema; a member the type lacks is the schema's to refuse, since an answer is open where the document says so;
 - a `Raw` answer of a media type outside the row's `ContentTypes`;
 - on a `List` row, a page that breaks a rule of [the wire's pages](wire.md#pages), holds more items than the request's `limit` (50 when absent), or names a `next_cursor` with no items;
 - on a `Conditional` row, a 200 with no `ETag` or one that is no entity-tag, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304, and a 304 whose request's `If-None-Match` does not match, by weak comparison, the `ETag` the request answers without it, and a 304 missing or changing the `ETag`, `Cache-Control`, `Vary` or `Expires` that 200 sends; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
-- an error that is not an envelope of a code in the row's union, at the catalog's status;
+- an error that is not an envelope of a code in the row's union, at the catalog's status, or that breaks the document's schema for its status (its code enum, its code's detail);
 - a refusal whose `request_id` is missing or not a valid request id;
 - an answer without this API's `Wire-Version`, or whose `X-Request-Id` is not this request's id: the id in the request's context, else its valid inbound `X-Request-Id`, else one Contract gives it.
 - an answer without `Cache-Control`, or a refusal whose `Cache-Control` is not `no-store`.

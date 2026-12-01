@@ -407,7 +407,7 @@ func (c *checker) success(ep *httpwire.Endpoint, status int, resp reflect.Type, 
 		}
 	default:
 		if mediaIs(a, mediaJSON, "the row declares") {
-			strict(a, body, resp)
+			decodes(a, body, resp)
 			for _, fe := range c.schema.CheckBody(ep.Name, status, body) {
 				a.fail("the body breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
 			}
@@ -442,11 +442,11 @@ func mediaIs(a answer, want, whose string) bool {
 	return true
 }
 
-// strict decodes body into a new value of rt, refusing a member rt lacks;
-// the schema check refuses data after the value.
-func strict(a answer, body []byte, rt reflect.Type) {
+// decodes fails a body that does not decode into a new value of rt. A
+// member rt lacks is the document's to judge, since an answer is open; the
+// schema check refuses data after the value.
+func decodes(a answer, body []byte, rt reflect.Type) {
 	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(reflect.New(rt).Interface()); err != nil {
 		a.fail("the body does not decode into %s: %v", rt, err)
 		return
@@ -470,6 +470,9 @@ func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 	}
 	if !httpserver.ValidRequestID(env.RequestID) {
 		a.fail("request_id %q is not a valid request id", env.RequestID)
+	}
+	for _, fe := range c.schema.CheckBody(ep.Name, a.rec.Code, a.rec.Body.Bytes()) {
+		a.fail("the envelope breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
 	}
 }
 
