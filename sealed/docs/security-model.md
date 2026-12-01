@@ -9,19 +9,22 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - A failed open answers `ErrInvalid` with no detail. The value may have been malformed, too long, changed, sealed for another purpose or under a key the `Sealer` does not hold. `ErrExpired` comes only after a value authenticates, so a forged value never reads as expired.
 - The expiry is inside the ciphertext, so a client holding a cookie or a cursor cannot read when it was made. No value carries a key id, so the values a client holds do not link to a key.
 - The key file is refused when another user could read or replace it, and it is written at 0600 in a private directory.
-- Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. Derived keys and ciphers exist only within one call.
+- Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. No field holds a derived key or a cipher. Each call copies the key it uses and derives its keys into new memory, which the module never zeroes, so those bytes stay in memory until the garbage collector reuses it.
 - A key-file error names the path and the line number, never a key, a line's text or a purpose.
 - Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it.
 
 ## What it assumes
 
 - Only the app's user and root can read the key file and its directory. Anyone who runs as that user, or as root, or reads the app's memory holds the keys.
+- The owner and the mode bits say who else can reach them. The module does not read ACLs, so an ACL that lets another user read the key file or enter its directory, as macOS and ZFS NFSv4 datasets allow, is not refused.
+- A backup of the key file is kept as safe as the file itself, since it holds the same keys.
 - The clock is right. `Seal` and `Open` read `time.Now` themselves. Setting the clock back by an hour lengthens every live value's life by an hour, as it does for any expiring cookie.
 - One process on one host holds the key file, as [The key file](key-file.md) describes.
 
 ## Limits
 
 - Seal at most 2^32 values of one purpose under one key. Each seal draws a fresh random 96-bit nonce, and NIST SP 800-38D §8.3 allows at most 2^32 seals per key with random nonces. Past that, a repeated nonce reveals the XOR of two payloads and that purpose's authentication key. RFC 5116 §5.1.1 states that forgeries under that key are then trivial.
+- The count runs over the key's whole life. Seals before and after a restart count together, as do seals by a process that ran from a restored copy of the key file.
 - Each purpose has a key of its own, so the count is per purpose. One purpose sealed 100 times a second without pause reaches 2^32 in about 16 months. A purpose that could reach the count carries a variable part, or moves to a new key first. For the key file's `Sealer` that is `Rotate`. For a sealer built over a `Subkey` it is a new `Subkey`, since a rotation does not reset it.
 - A `Subkey`, and a sealer `New` builds over it, keep the old key after `Rotate` and `Retire` until the caller takes a new `Subkey`. After a leaked key, rotate, then rebuild what holds a `Subkey` or restart.
 - AES-GCM is not key-committing. Someone who holds two keys can make one value that opens under both, which matters only to someone who already holds the keys.

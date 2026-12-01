@@ -43,13 +43,13 @@ var ErrRotationPending = errors.New("sealed: previous key not retired")
 var ErrKeyFileChanged = errors.New("sealed: key file changed")
 
 // ErrNotDurable is the answer of Create, Rotate and Retire when filesafe
-// could not report a write durable. When the new file reached the path,
-// nothing is installed: the KeyFile keeps its keys and the lease, every
-// file a crash can leave holds the key its Sealer seals under, and a retry
-// through it writes a new file; fix the disk and reboot before the app
-// restarts, since the next OpenKeyFile adopts what is at the path. A Create
-// that could not sync the key directory wrote no file and took no lease; one
-// held for an earlier such file stays while its lock file is at the path.
+// could not report their write durable, and of a Retire that finds such a
+// write of Rotate's at the path. Nothing is installed: the KeyFile keeps its
+// keys and the lease, every file a crash can leave holds the key its Sealer
+// seals under, and retrying the call that wrote writes a new file. Fix the
+// disk and reboot before a restart, which adopts the file. A Create that
+// could not sync the key directory wrote no file and took no lease; one held
+// for an earlier such file stays while its lock file is there.
 var ErrNotDurable = errors.New("sealed: key file write not durable")
 
 // ErrKeyFileInUse is the answer of OpenKeyFile and Create when another

@@ -72,7 +72,7 @@ Both kinds are written as base64url, RFC 4648 §5, without the padding of §3.2 
 4. For the current key, then the previous key, derive the GCM key and open N, C and T with A = `0x01`. The first key that authenticates wins, and `current` reports whether it was the current key. In Go this is `aead.Open(nil, nil, raw[1:], []byte{0x01})` on `cipher.NewGCMWithRandomNonce`, which reads N from the front of `raw[1:]` and panics on a non-empty nonce argument.
 5. Refuse the value when no key authenticates it (`ErrInvalid`), and refuse an expiring value whose expiry is at or before now (`ErrExpired`).
 
-Every refusal of steps 1 to 4 is `ErrInvalid`, with no detail and with `current` false. A caller learns only that the value did not authenticate, as libsodium's single `-1` tells its caller.
+Every refusal of steps 1 to 4 is `ErrInvalid`, with no detail and with `current` false. A caller learns only that the value did not authenticate, as libsodium's single `-1` tells its caller. The one other answer comes from a build that cannot make step 4's cipher, which only `GOEXPERIMENT=boringcrypto` gives. Each call there answers an error naming that cause, as [the security model](security-model.md#gos-crypto-modes) says.
 
 ## Key derivations
 

@@ -87,7 +87,8 @@ func ExampleKeyFile_Rotate() {
 		log.Fatal(err)
 	}
 
-	// The housekeeper seals again every value that opens with current false.
+	// The housekeeper seals again every stored value that opens with current
+	// false.
 	for i, v := range store {
 		token, current, err := s.OpenAtRest(tokenPurpose, v)
 		if err != nil {

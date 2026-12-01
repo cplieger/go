@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sealed.svg)](https://pkg.go.dev/github.com/cplieger/go/sealed) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=sealed%2Fgo.mod)](https://github.com/cplieger/go/blob/main/sealed/go.mod)
 
-sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM, with key rotation that tells you which values to seal again.
+sealed keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM, with key rotation that tells you which stored values to seal again.
 
 It replaces the key file and the AES-GCM code each app would otherwise write for itself. It uses the standard library and two modules of this repository, [filesafe](https://github.com/cplieger/go/tree/main/filesafe) and [masked](https://github.com/cplieger/go/tree/main/masked), and is licensed under Apache-2.0.
 
@@ -11,7 +11,7 @@ It replaces the key file and the AES-GCM code each app would otherwise write for
 sealed is built for Go services that keep secrets in a store or hand out cookies and page cursors, and that must rotate their key without losing either.
 
 - One key file per app, written atomically at 0600 in a private directory, and refused when another user could read or replace it.
-- A rotation keeps the previous key for opening, and every open reports `current`, false for a value you should seal again.
+- A rotation keeps the previous key for opening, and every open reports `current`, false for a stored value you should seal again.
 - Each value is bound to a purpose you name, so it never opens for another purpose or as the other kind of value.
 - Expiring values fit in a cookie, and stored values take up to 64 KiB.
 - A missing key file is an answer, `ErrNoKey`, so your app can show that state instead of failing to start.
@@ -55,8 +55,9 @@ func rotateKeys(ctx context.Context, keys *sealed.KeyFile) error {
 	if err := keys.Rotate(ctx); err != nil {
 		return err // ErrRotationPending: retire the previous key first
 	}
-	// Seal again every value that opens with current == false, take a new
-	// Subkey, then call keys.Retire(ctx) behind a person's step.
+	// Back up the key file, seal again every stored value that opens with
+	// current == false, let the expiring values expire, take a new Subkey,
+	// then call keys.Retire(ctx) behind a person's step.
 	return nil
 }
 ```
@@ -75,11 +76,11 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## The key file
 
-Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory, one level, at 0700, and needs its parent to be readable by the app's user. An open never makes a directory or a file.
+Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory, one level, at 0700, and needs its parent to be readable by the app's user. An open never makes the key file or a directory.
 
 Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added, at 0600 and never removes it. Leave it in place at that mode, since a lock file group or other can open is refused. One process holds the key file at a time, from `OpenKeyFile` to `Close`, and a second one waits until its context ends, then gets `ErrKeyFileInUse`. So `Rotate` and `Retire` run in the serving process. Close the `KeyFile` last at shutdown.
 
-Back up the key file by copying it, and restore it only while the app is stopped. Losing it loses every value sealed under it, the secrets in an export included.
+Copy the key file to a protected backup after every `Create`, `Rotate` and `Retire`, and keep each copy while an archive needs its keys. Restore one only while the app is stopped. Losing every copy of a key loses every value sealed under it, exports included.
 
 A key-file write the filesystem does not report durable installs nothing and answers `ErrNotDurable`. Fix the disk and reboot the host before the app starts again, or retry once the cause is fixed. The key file needs a writable filesystem on one host. Windows, AIX and Solaris refuse a key file, and `New` and `NewEphemeral` work there too. [The key file](docs/key-file.md) covers the lease, rotation, every error, and the filesystems and systems that work.
 
@@ -113,6 +114,7 @@ These are deliberate non-goals.
 - [The key file](docs/key-file.md) covers where to put it, the lease, rotation, durability and every error.
 - [Formats](docs/format.md) gives the key file and both kinds of value byte by byte, with test vectors.
 - [Security model](docs/security-model.md) covers what the module protects, what it assumes and its limits.
+- [Upgrading](docs/migrating.md) lists what each release changed in its answers and what to do before taking it.
 
 ## Credits
 

@@ -579,6 +579,37 @@ func TestUnsafeKeyFile(t *testing.T) {
 	})
 }
 
+// TestSymlinkedAncestor pins docs/key-file.md "Where to put it": only the
+// key directory itself must not be a symlink. A symlink above it resolves,
+// since O_NOFOLLOW refuses a symlink only in the final component (open(2)),
+// so Create, Rotate and a reopen all reach the directory it points into.
+func TestSymlinkedAncestor(t *testing.T) {
+	dir := privateDir(t)
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "keys", "sealing.key")
+	f := createKeyFile(t, path)
+	if err := f.Rotate(t.Context()); err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+	ids := f.Sealer().KeyIDs()
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := lineIDs(readKeyLines(t, filepath.Join(target, "keys", "sealing.key"))); got != ids {
+		t.Errorf("the file in the target directory holds %+v, want %+v", got, ids)
+	}
+	if got := openKeyFile(t, path).Sealer().KeyIDs(); got != ids {
+		t.Errorf("reopened KeyIDs = %+v, want %+v", got, ids)
+	}
+}
+
 // statInfo is a FileInfo whose Sys is st, the fstat(2) answer ownerModeErr
 // reads.
 type statInfo struct {

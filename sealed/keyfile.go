@@ -413,13 +413,13 @@ func otherAtPath(err error) bool {
 }
 
 // Rotate makes a new random key current and keeps the current key as the
-// previous one, which still opens values with current false, so the caller
-// seals each again, then calls Retire. The Sealer f handed out seals under
-// the new key once Rotate returns, so an app keeps it; only a Subkey, a copy
-// that keeps the old key, is taken again. It answers ErrNoKey when f holds
-// no key; it checks the key directory (ErrUnsafeKeyFile) and the file
-// (ErrKeyFileChanged) before it answers ErrRotationPending while a previous
-// key is held, and ErrNotDurable as its doc says.
+// previous one, which opens values with current false: seal each stored
+// value again and let each expiring one expire (Sealer.Open), then call
+// Retire. The Sealer f handed out seals under the new key once Rotate
+// returns; only a Subkey, a copy that keeps the old key, is taken again. It
+// answers ErrNoKey when f holds no key; it checks the key directory
+// (ErrUnsafeKeyFile) and the file (ErrKeyFileChanged) before it answers
+// ErrRotationPending while a previous key is held, and ErrNotDurable.
 func (f *KeyFile) Rotate(ctx context.Context) error {
 	return f.rewrite(ctx, func(r *ring) (*ring, error) {
 		if r.n == 2 {
@@ -433,14 +433,14 @@ func (f *KeyFile) Rotate(ctx context.Context) error {
 	})
 }
 
-// Retire removes the previous key from the file and from f, so f's Sealer
-// no longer opens what was sealed under it; a Subkey of that key taken
-// earlier is a copy Retire cannot reach, so rebuild what holds it, or
-// restart. It is never automatic: call it once every such value is sealed
-// again. With no previous key it writes nothing and answers nil, unless the
-// file changed (ErrKeyFileChanged) or holds a Rotate's write f did not
-// install (ErrNotDurable), which a restart would adopt: retry the Rotate.
-// Its errors are Rotate's, less ErrRotationPending.
+// Retire removes the previous key from the file and from f, so f's Sealer no
+// longer opens what was sealed under it, though a Subkey taken earlier keeps
+// it: rebuild what holds one, or restart. Nothing calls it for you: call it
+// once every stored value under that key is sealed again and every expiring
+// one has expired. With no previous key it writes nothing and answers nil,
+// unless the file changed (ErrKeyFileChanged) or holds a Rotate's write f
+// did not install (ErrNotDurable), which a restart would adopt: retry the
+// Rotate. Its errors are Rotate's, less ErrRotationPending.
 func (f *KeyFile) Retire(ctx context.Context) error {
 	return f.rewrite(ctx, func(r *ring) (*ring, error) {
 		if r.n == 1 {
