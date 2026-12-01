@@ -15,21 +15,7 @@ import (
 // the operator did configure.
 var ErrBlankSecretFile = errors.New("envx: secret file is blank")
 
-// IsBlankSecretFilePath reports whether KEY_FILE is present but empty or
-// whitespace only, and so names no file. It changes nothing: an empty KEY_FILE
-// still falls through to KEY and a whitespace-only one still fails to open. Ask
-// before resolving an optional secret, where falling through to an unset KEY
-// can leave a gate open:
-//
-//	if envx.IsBlankSecretFilePath("BEAT_TOKEN") { /* refuse to start */ }
-func IsBlankSecretFilePath(key Key) bool {
-	key.validate()
-	path, ok := os.LookupEnv(string(secretFileKey(key)))
-	return ok && strings.TrimSpace(path) == ""
-}
-
-// secretFileKey names key's companion path variable, for the resolver and
-// IsBlankSecretFilePath alike.
+// secretFileKey names key's companion path variable.
 func secretFileKey(key Key) Key {
 	return key + "_FILE"
 }
@@ -47,33 +33,62 @@ const (
 	SecretSourceFile SecretSource = "file"
 )
 
-// SecretWithSource is Secret, also reporting the channel that answered, on the
-// error paths too. KEY_FILE wins when it is not empty, so a caller can warn that
-// a KEY it also set was ignored:
+// SecretWithSource is Secret, also reporting the channel that answered and
+// whether KEY is set, on the error paths too. KEY_FILE wins when it is set, so
+// a caller can warn that a KEY it also set was ignored:
 //
-//	v, src, err := envx.SecretWithSource("PFX_PASSWORD")
-//	if src == envx.SecretSourceFile && os.Getenv("PFX_PASSWORD") != "" { /* warn */ }
-func SecretWithSource(key Key) (value masked.Secret, source SecretSource, err error) {
+//	v, src, keySet, err := envx.SecretWithSource("PFX_PASSWORD")
+//	if src == envx.SecretSourceFile && keySet { /* warn */ }
+//
+// keySet means KEY is present in the environment, as os.LookupEnv reports it,
+// even when its value is empty.
+func SecretWithSource(key Key) (value masked.Secret, source SecretSource, keySet bool, err error) {
+	return Source{}.SecretWithSource(key)
+}
+
+// SecretFilePath returns the path KEY_FILE names, for a caller that reads the
+// file itself, such as on every use to follow a rotated secret. Unset is
+// ("", false, nil). A present KEY_FILE passes the checks Secret applies before
+// it opens a file, and fails with ErrBlankSecretFilePath or
+// ErrSecretFilePathRejected; the error names KEY_FILE, never the path. The file
+// itself is not opened.
+func SecretFilePath(key Key) (path string, ok bool, err error) {
+	return Source{}.SecretFilePath(key)
+}
+
+// Secret is the package-level [Secret] over s.
+func (s Source) Secret(key Key) (masked.Secret, error) {
+	v, _, _, err := s.SecretWithSource(key)
+	return v, err
+}
+
+// SecretWithSource is the package-level [SecretWithSource] over s.
+func (s Source) SecretWithSource(key Key) (value masked.Secret, source SecretSource, keySet bool, err error) {
 	key.validate()
 	if path := os.Getenv(string(secretFileKey(key))); path != "" {
 		data, readErr := readSecretFile(path)
 		if readErr != nil {
-			return masked.Secret{}, SecretSourceFile, fmt.Errorf("read secret file for %s: %w", key, readErr)
+			return masked.Secret{}, SecretSourceFile, false, fmt.Errorf("read secret file for %s: %w", key, readErr)
 		}
 		content := string(data)
 		// Blankness is judged on the trimmed content; the value keeps every byte
 		// but one trailing line ending.
 		if strings.TrimSpace(content) == "" {
-			// A blank file cannot be diagnosed without its path.
-			return masked.Secret{}, SecretSourceFile, fmt.Errorf("%w for %s: %s", ErrBlankSecretFile, key, path)
+			return masked.Secret{}, SecretSourceFile, false, fmt.Errorf("%w for %s: %s", ErrBlankSecretFile, key, path)
 		}
-		return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, nil
+		return masked.NewSecret(trimTrailingLineEnding(content)), SecretSourceFile, false, nil
 	}
 	v, reqErr := Require(key)
 	if reqErr != nil {
-		return masked.Secret{}, SecretSourceNone, reqErr
+		return masked.Secret{}, SecretSourceNone, false, reqErr
 	}
-	return masked.NewSecret(v), SecretSourceEnv, nil
+	return masked.NewSecret(v), SecretSourceEnv, false, nil
+}
+
+// SecretFilePath is the package-level [SecretFilePath] over s.
+func (s Source) SecretFilePath(key Key) (path string, ok bool, err error) {
+	key.validate()
+	return "", false, nil
 }
 
 // trimTrailingLineEnding removes at most one trailing "\n" or "\r\n", the one

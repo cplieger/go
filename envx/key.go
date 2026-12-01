@@ -15,6 +15,10 @@ type Key string
 // can be long or carry a value fragment.
 const keyEchoMax = 64
 
+// valueEchoMax bounds the value a malformed-value Warn or a ParseError message
+// echoes, since a value can be long or be a secret wired to the wrong key.
+const valueEchoMax = 64
+
 // validate panics when k is not a variable name. Every getter calls it before
 // reading anything, so a malformed key fails at its first use.
 func (k Key) validate() {

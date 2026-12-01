@@ -2,23 +2,32 @@ package envx
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 	"time"
 )
 
-// Source reads environment variables through an injected getter, so a
-// run(os.Args, os.Getenv) test seam keeps the typed getters:
+// Source reads environment variables and secret files through an injected
+// environment, so a run(os.Args, os.LookupEnv) test seam keeps the typed
+// getters and the secret calls:
 //
-//	env := envx.Source{Get: getenv}
+//	env := envx.Source{Lookup: lookupenv}
 //
-// The zero Source reads the process environment, and the package-level getters,
-// strict getters and Require are its methods, so both forms share every rule.
-// The secret calls are package-level only, because they also read files.
+// The zero Source reads the process environment and opens files through the
+// operating system, and every package-level function is its method, so both
+// forms share every rule.
 type Source struct {
+	// Lookup returns the named variable's value and whether it is present, as
+	// os.LookupEnv does. It takes precedence over Get, because only Lookup can
+	// tell an unset variable from an empty one.
+	Lookup func(string) (string, bool)
 	// Get returns the named variable's value, empty when unset, as os.Getenv
-	// does. nil means os.Getenv.
+	// does. It is read only when Lookup is nil.
 	Get func(string) string
+	// Open opens a secret file for reading, as os.Open does. nil opens it
+	// without blocking on a FIFO.
+	Open func(string) (fs.File, error)
 }
 
 // getenv is every Source method's one read path, so none skips key validation.
@@ -28,6 +37,12 @@ func (s Source) getenv(key Key) string {
 		return os.Getenv(string(key))
 	}
 	return s.Get(string(key))
+}
+
+// lookup is getenv with presence, for the secret calls.
+func (s Source) lookup(key Key) (string, bool) {
+	v := s.getenv(key)
+	return v, v != ""
 }
 
 // String is the package-level [String] over s.

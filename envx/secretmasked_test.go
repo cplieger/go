@@ -18,7 +18,7 @@ func TestSecretAnswersMasked(t *testing.T) {
 	getters := map[string]func(Key) (masked.Secret, error){
 		"Secret": Secret,
 		"SecretWithSource": func(k Key) (masked.Secret, error) {
-			v, _, err := SecretWithSource(k)
+			v, _, _, err := SecretWithSource(k)
 			return v, err
 		},
 	}

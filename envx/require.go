@@ -43,6 +43,9 @@ const maxSecretFileSize = 1 << 20
 // matching text or echoing the path, which holds the secret itself when
 // KEY_FILE was set to the value by mistake.
 var (
+	// ErrBlankSecretFilePath means KEY_FILE was present but empty or
+	// whitespace only, whatever KEY holds.
+	ErrBlankSecretFilePath = errors.New("envx: secret file path is blank")
 	// ErrSecretFilePathRejected means KEY_FILE was not clean or had a ".."
 	// component.
 	ErrSecretFilePathRejected = errors.New("envx: secret file path rejected")
@@ -93,8 +96,7 @@ func unreadableSecretFile(cause error) error {
 // blank file, never the file's content. Secret is SecretWithSource without the
 // channel.
 func Secret(key Key) (masked.Secret, error) {
-	v, _, err := SecretWithSource(key)
-	return v, err
+	return Source{}.Secret(key)
 }
 
 // secretStatHook, when set by a test, runs after the Stat and before the size
