@@ -14,6 +14,7 @@ import (
 // makes one, and its owner may end it with Close.
 type Group[K comparable, V any] struct {
 	orphan  func(ctx context.Context, key K, p *PanicError)
+	publish func(key K, v V)
 	runs    map[K]*run[V]
 	idle    chan struct{} // made by a Close that waits; closed when running reaches 0
 	mu      sync.Mutex
@@ -49,9 +50,13 @@ var (
 )
 
 // New makes a group; orphan, which must not be nil, gets a panic no caller
-// was left to see, after the run's callers were answered.
-func New[K comparable, V any](orphan func(ctx context.Context, key K, p *PanicError)) *Group[K, V] {
-	return &Group[K, V]{orphan: orphan, runs: map[K]*run[V]{}}
+// was left to see, after the run's callers were answered. publish, when not
+// nil, gets the value of a run whose fn returned a nil error while the run
+// was still key's listed one, so a run every caller left publishes nothing
+// and never overwrites a newer run's value. It is called under the group's
+// lock before any caller is answered, and must not call the group.
+func New[K comparable, V any](orphan func(ctx context.Context, key K, p *PanicError), publish func(key K, v V)) *Group[K, V] {
+	return &Group[K, V]{orphan: orphan, publish: publish, runs: map[K]*run[V]{}}
 }
 
 // Do joins key's running fn or starts one, and answers its result. fn runs
@@ -129,12 +134,15 @@ func (g *Group[K, V]) run(ctx context.Context, key K, r *run[V], fn func(context
 	returned = true
 }
 
-// finish answers r's callers, hands a panic none of them saw to the orphan
-// hook outside the lock, and only then uncounts the goroutine, so a Close
-// that returned saw every hook call end.
+// finish publishes a listed run's value, answers r's callers, hands a panic
+// none of them saw to the orphan hook outside the lock, and only then
+// uncounts the goroutine, so a Close that returned saw every hook call end.
 func (g *Group[K, V]) finish(ctx context.Context, key K, r *run[V], v V, err error, p *PanicError) {
 	r.cancel()
 	g.mu.Lock()
+	if g.runs[key] == r && err == nil && p == nil && g.publish != nil {
+		g.publish(key, v)
+	}
 	g.forget(key, r)
 	r.value, r.err, r.panicked = v, err, p
 	close(r.done)

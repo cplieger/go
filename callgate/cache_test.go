@@ -351,6 +351,62 @@ func TestGetOrFetchLastCallerEndsFetch(t *testing.T) {
 	})
 }
 
+// TestOlderFetchNeverOverwritesNewer: fetch A's only caller leaves, fetch
+// B starts and ends, and A, which ignores its context, ends after it; the
+// cache keeps B's value.
+func TestOlderFetchNeverOverwritesNewer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewCache(NonEmpty[int])
+		releaseA, releaseB := make(chan struct{}), make(chan struct{})
+		left, leave := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_, _ = c.GetOrFetch(left, "k", func(context.Context) ([]int, error) { <-releaseA; return []int{1}, nil })
+		})
+		synctest.Wait()
+		leave()
+		synctest.Wait()
+		var b []int
+		wg.Go(func() {
+			b, _ = c.GetOrFetch(t.Context(), "k", func(context.Context) ([]int, error) { <-releaseB; return []int{2}, nil })
+		})
+		synctest.Wait()
+		close(releaseB)
+		synctest.Wait()
+		close(releaseA)
+		wg.Wait()
+		synctest.Wait()
+		if !slices.Equal(b, []int{2}) {
+			t.Errorf("fetch B's caller got %v, want [2]", b)
+		}
+		if got, called := fetch(t, c, "k", []int{3}); called || !slices.Equal(got, []int{2}) {
+			t.Errorf("after A ended last: %v, fetched %v; want B's kept [2]", got, called)
+		}
+	})
+}
+
+// TestLeftFetchKeepsNothing: a fetch every caller left keeps no value when
+// it ends, so the next call fetches.
+func TestLeftFetchKeepsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewCache(NonEmpty[int])
+		release := make(chan struct{})
+		left, leave := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_, _ = c.GetOrFetch(left, "k", func(context.Context) ([]int, error) { <-release; return []int{1}, nil })
+		})
+		synctest.Wait()
+		leave()
+		close(release)
+		wg.Wait()
+		synctest.Wait()
+		if got, called := fetch(t, c, "k", []int{2}); !called || !slices.Equal(got, []int{2}) {
+			t.Errorf("after a left fetch ended: %v, fetched %v; want a fetch of its own, [2]", got, called)
+		}
+	})
+}
+
 // TestCloseJoinsFetches: Close ends every fetch goroutine, the one its
 // caller still waits on and the one every caller left, and returns only once
 // both have returned; a call after Close, of a kept key too, answers an

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,7 +38,7 @@ func newGroup(o *orphans) *Group[string, int] {
 	if o == nil {
 		o = &orphans{}
 	}
-	return New[string, int](o.hook)
+	return New[string, int](o.hook, nil)
 }
 
 // result is what one Do caller saw; panicked is the *PanicError it re-raised.
@@ -250,6 +252,74 @@ func TestDoKeepsNothing(t *testing.T) {
 			})
 		})
 	}
+}
+
+// published records what a group hands its publish hook.
+type published struct {
+	got []string
+	mu  sync.Mutex
+}
+
+func (p *published) hook(key string, v int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, key+"="+strconv.Itoa(v))
+}
+
+func (p *published) list() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.got)
+}
+
+// TestDoPublishesListedRuns: only a run that returned a nil error while it
+// was still its key's listed run is published, and before its caller is
+// answered.
+func TestDoPublishesListedRuns(t *testing.T) {
+	boom := errors.New("boom")
+	t.Run("value", func(t *testing.T) {
+		pub := &published{}
+		g := New[string, int]((&orphans{}).hook, pub.hook)
+		_, _ = g.Do(t.Context(), "k", func(context.Context) (int, error) { return 1, nil })
+		if seen := pub.list(); !slices.Equal(seen, []string{"k=1"}) {
+			t.Errorf("published %v when Do returned; want [k=1]", seen)
+		}
+	})
+	t.Run("error_or_panic", func(t *testing.T) {
+		pub := &published{}
+		g := New[string, int]((&orphans{}).hook, pub.hook)
+		_, _ = g.Do(t.Context(), "k", func(context.Context) (int, error) { return 1, boom })
+		_ = doRecovering(t.Context(), g, "k", func(context.Context) (int, error) { panic("p") })
+		if got := pub.list(); len(got) != 0 {
+			t.Errorf("published %v; want nothing for an error or a panic", got)
+		}
+	})
+	t.Run("left_then_replaced", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			pub := &published{}
+			g := New[string, int]((&orphans{}).hook, pub.hook)
+			releaseA, releaseB := make(chan struct{}), make(chan struct{})
+			left, leave := context.WithCancel(t.Context())
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				_ = doRecovering(left, g, "k", func(context.Context) (int, error) { <-releaseA; return 1, nil })
+			})
+			synctest.Wait()
+			leave()
+			synctest.Wait()
+			wg.Go(func() {
+				_ = doRecovering(t.Context(), g, "k", func(context.Context) (int, error) { <-releaseB; return 2, nil })
+			})
+			synctest.Wait()
+			close(releaseB)
+			synctest.Wait()
+			close(releaseA)
+			wg.Wait()
+			if got := pub.list(); !slices.Equal(got, []string{"k=2"}) {
+				t.Errorf("published %v; want only the listed run's [k=2]", got)
+			}
+		})
+	})
 }
 
 func TestDoErrorReachesEveryWaiter(t *testing.T) {
@@ -470,7 +540,7 @@ func TestCloseWaitsForOrphanHook(t *testing.T) {
 		g := New[string, int](func(context.Context, string, *PanicError) {
 			time.Sleep(time.Second)
 			hooked.Store(true)
-		})
+		}, nil)
 		ctx, leave := context.WithCancel(t.Context())
 		var wg sync.WaitGroup
 		wg.Go(func() {
