@@ -27,6 +27,7 @@ const (
 	inPath      = "path"
 	inQuery     = "query"
 	inHeader    = "header"
+	inCookie    = "cookie"
 	partParams  = "Params"
 	partQuery   = "Query"
 	partHeaders = "Headers"

@@ -19,7 +19,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := httpwire.Access{Class: httpwire.Session}
+	session := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
 	row := func(name, method, path, summary string, codes ...httpserver.ErrorCode) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: session, Codes: codes}
 	}
@@ -29,7 +29,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	if err := c.Add("auth_required", httpserver.CodeSpec{Status: http.StatusUnauthorized, Remediation: "Sign in."}); err != nil {
 		t.Fatal(err)
 	}
-	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{
+	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}}, Endpoints: []httpwire.Endpoint{
 		row("act.unkeyed", http.MethodPost, "/act", "Act unkeyed", "outcome_unknown"),
 		keyed,
 		row("act.plain", http.MethodPost, "/act/plain", "Act plainly"),

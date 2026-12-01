@@ -46,7 +46,8 @@ func (personGuard) Person(ctx context.Context) error {
 func personTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "archive.export", Method: http.MethodPost, Path: "/archive", Summary: "Export an archive", Description: "Export an archive.",
@@ -58,7 +59,7 @@ func personTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate a key", Description: "Rotate a key.",
-				Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true}, PersonActions: []string{httpwire.PersonKeyRotate},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true}, PersonActions: []string{httpwire.PersonKeyRotate},
 			},
 		},
 	}

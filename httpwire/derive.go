@@ -67,6 +67,7 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 	}
 	c := &tableChecker{t: d, guard: guardCodes, owners: map[*Owner]bool{}}
 	c.table()
+	c.offered = c.schemes()
 	c.feed()
 	refs := c.rowRefs()
 	names := c.names(refs)
@@ -181,6 +182,7 @@ func cloneTable(t *Table) *Table {
 	d.Sources = slices.Clone(t.Sources)
 	d.Kinds = slices.Clone(t.Kinds)
 	d.Mounts = slices.Clone(t.Mounts)
+	d.Schemes = slices.Clone(t.Schemes)
 	for i := range d.Mounts {
 		d.Mounts[i].Rows = cloneRows(t.Mounts[i].Rows)
 	}
@@ -192,6 +194,7 @@ func cloneRows(rows []Endpoint) []Endpoint {
 	for i := range out {
 		ep := &out[i]
 		ep.Successes = slices.Clone(ep.Successes)
+		ep.Access.Schemes = slices.Clone(ep.Access.Schemes)
 		ep.Codes = slices.Clone(ep.Codes)
 		ep.Owners = slices.Clone(ep.Owners)
 		ep.Changes = slices.Clone(ep.Changes)
@@ -219,7 +222,9 @@ type tableChecker struct {
 	guard  func(Access) []httpserver.ErrorCode
 	owners map[*Owner]bool
 	kinds  map[string]bool
-	errs   []error
+	// offered are the table's scheme names.
+	offered map[string]bool
+	errs    []error
 }
 
 func (c *tableChecker) fail(format string, args ...any) {
@@ -341,6 +346,7 @@ func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
 	}
+	c.rowSchemes(ep.Access, at)
 	c.keyed(ep, at, names)
 	if ep.Held && ep.Kind != JSON {
 		c.fail("%s: a Held row is a JSON row", at)
@@ -779,7 +785,10 @@ func (c *tableChecker) events(ep *Endpoint, at string) {
 		if e.Data == nil || e.Data == noneType {
 			c.fail("%s: no Data type", ev)
 		}
-		if e.Readers != (Access{}) {
+		if len(e.Readers.Schemes) > 0 {
+			c.fail("%s: Readers: Schemes are set only on a row's Access, which admits the stream", ev)
+		}
+		if !reflect.ValueOf(e.Readers).IsZero() {
 			for _, p := range accessProblems(e.Readers) {
 				c.fail("%s: Readers: %s", ev, p)
 			}

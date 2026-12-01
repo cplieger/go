@@ -1,4 +1,17 @@
 {
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
+    }
+  },
   "info": {
     "title": "outcome fixture",
     "version": "1"
@@ -14,6 +27,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read the act"
       },
       "post": {
@@ -24,6 +42,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act unkeyed"
       }
     },
@@ -46,6 +69,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act keyed",
         "x-idempotency": {
           "concurrent": "join",
@@ -64,6 +92,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act plainly"
       }
     },
@@ -76,6 +109,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act through the mount"
       }
     }

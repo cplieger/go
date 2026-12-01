@@ -49,6 +49,17 @@
         "required": ["kind"],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -71,6 +82,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Export"
       }
     },
@@ -93,6 +109,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "key": ["admin"]
+          }
+        ],
         "summary": "List keys"
       },
       "post": {
@@ -120,6 +141,11 @@
             "description": "Created"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Create a key"
       }
     },
@@ -142,6 +168,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Wait"
       }
     },
@@ -174,6 +205,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List jobs"
       },
       "post": {
@@ -211,6 +247,14 @@
             "description": "Accepted"
           }
         },
+        "security": [
+          {
+            "session": ["operate"]
+          },
+          {
+            "key": ["operate"]
+          }
+        ],
         "summary": "Start a job",
         "x-idempotency": {
           "concurrent": "join",
@@ -248,6 +292,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read a job"
       }
     },
@@ -280,6 +329,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Save sign-in"
       }
     },
@@ -316,6 +370,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Stream"
       }
     }

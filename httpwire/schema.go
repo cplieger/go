@@ -18,6 +18,11 @@ import (
 // of each operation, by operationId. A nil *Schema declares no operation.
 type Schema struct {
 	ops map[string]*operation
+	// schemes are components.securitySchemes by name.
+	schemes map[string]docScheme
+	// security is the document's own requirements, which an operation
+	// without its own inherits.
+	security []requirement
 }
 
 type operation struct {
@@ -28,6 +33,10 @@ type operation struct {
 	idempotency any
 	method      string
 	path        string
+	security    []requirement
+	// ownSecurity says the operation declares security, so it does not
+	// inherit the document's.
+	ownSecurity bool
 }
 
 // paramKey names a parameter; a header's name is canonical, since header
@@ -77,7 +86,7 @@ func ParseSchema(doc []byte) (*Schema, error) {
 	if !ok {
 		return nil, errors.New("httpwire: ParseSchema: the document is not one JSON value")
 	}
-	p := &parser{components: map[string]*node{}, ops: map[string]*operation{}}
+	p := &parser{components: map[string]*node{}, ops: map[string]*operation{}, schemes: map[string]docScheme{}}
 	p.document(root)
 	if len(p.errs) == 0 {
 		p.resolve()
@@ -88,7 +97,7 @@ func ParseSchema(doc []byte) (*Schema, error) {
 	if err := errors.Join(p.errs...); err != nil {
 		return nil, err
 	}
-	return &Schema{ops: p.ops}, nil
+	return &Schema{ops: p.ops, schemes: p.schemes, security: p.security}, nil
 }
 
 // decodeJSON reads b as exactly one JSON value, numbers kept as their text.
@@ -116,6 +125,8 @@ func decodeBody(b []byte) (v any, empty, ok bool) {
 type parser struct {
 	components map[string]*node
 	ops        map[string]*operation
+	schemes    map[string]docScheme
+	security   []requirement
 	refs       []*node
 	unions     []*union
 	errs       []error
@@ -161,6 +172,9 @@ func (p *parser) document(root any) {
 	if c, has := m["components"]; has {
 		p.componentSchemas(c)
 	}
+	if v, has := m["security"]; has {
+		p.security = p.requirements(v, "/security")
+	}
 	paths, ok := m["paths"].(map[string]any)
 	if !ok {
 		p.fail("/paths", "not an object")
@@ -175,6 +189,9 @@ func (p *parser) componentSchemas(v any) {
 	m, ok := p.object(v, "/components", false, "schemas", "securitySchemes")
 	if !ok {
 		return
+	}
+	if v, has := m["securitySchemes"]; has {
+		p.securitySchemes(v)
 	}
 	raw, ok := m["schemas"]
 	if !ok {
@@ -224,10 +241,94 @@ func (p *parser) operation(path, method string, v any, at string) {
 	if v, ok := m["requestBody"]; ok {
 		op.request = p.requestBody(v, pointer(at, "requestBody"))
 	}
+	if v, ok := m["security"]; ok {
+		op.security, op.ownSecurity = p.requirements(v, pointer(at, "security")), true
+	}
 	p.responses(op, m["responses"], pointer(at, "responses"))
 }
 
-var paramPlaces = []string{inPath, inQuery, inHeader, "cookie"}
+var schemeTypes = []string{typeAPIKey, typeHTTP, typeMutualTLS}
+
+// securitySchemes reads the scheme types wiregen writes: an apiKey in a
+// cookie or a header, an http scheme, and mutualTLS.
+func (p *parser) securitySchemes(v any) {
+	const at = "/components/securitySchemes"
+	m, ok := v.(map[string]any)
+	if !ok {
+		p.fail(at, "not an object")
+		return
+	}
+	for _, name := range sortedKeys(m) {
+		sat := pointer(at, name)
+		s, ok := p.object(m[name], sat, true, "type", "description", "name", "in", "scheme", "bearerFormat")
+		if !ok {
+			continue
+		}
+		var d docScheme
+		d.typ, _ = s["type"].(string)
+		d.in, _ = s["in"].(string)
+		d.name, _ = s["name"].(string)
+		d.scheme, _ = s["scheme"].(string)
+		switch {
+		case !slices.Contains(schemeTypes, d.typ):
+			p.fail(sat, "type %q is not apiKey, http or mutualTLS", d.typ)
+		case d.typ == typeAPIKey && (d.name == "" || d.in != inCookie && d.in != inHeader):
+			p.fail(sat, "an apiKey names the cookie or header it travels in")
+		case d.typ == typeHTTP && d.scheme == "":
+			p.fail(sat, "an http scheme names its scheme")
+		}
+		p.schemes[name] = d
+	}
+}
+
+// requirements reads a security requirement list; each name must be a
+// declared scheme (OpenAPI 3.1 section 4.8.30). components is read first,
+// so the schemes are known.
+func (p *parser) requirements(v any, at string) []requirement {
+	list, ok := v.([]any)
+	if !ok {
+		p.fail(at, "not an array")
+		return nil
+	}
+	out := make([]requirement, 0, len(list))
+	for i, e := range list {
+		rat := pointer(at, strconv.Itoa(i))
+		m, ok := e.(map[string]any)
+		if !ok {
+			p.fail(rat, "not an object")
+			continue
+		}
+		r := requirement{}
+		for _, name := range sortedKeys(m) {
+			if _, ok := p.schemes[name]; !ok {
+				p.fail(rat, "names security scheme %q, which components.securitySchemes does not declare", name)
+			}
+			r[name] = p.scopes(m[name], pointer(rat, name))
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *parser) scopes(v any, at string) []string {
+	list, ok := v.([]any)
+	if !ok {
+		p.fail(at, "not an array")
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, e := range list {
+		s, ok := e.(string)
+		if !ok {
+			p.fail(at, "a scope is not a string")
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+var paramPlaces = []string{inPath, inQuery, inHeader, inCookie}
 
 func (p *parser) parameters(op *operation, v any, at string) {
 	list, ok := v.([]any)

@@ -64,7 +64,8 @@ func keyedTable(t testing.TB) *httpwire.Table {
 	}
 	jobCodes := []httpserver.ErrorCode{"queue_full", "outcome_unknown"}
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: c,
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: c,
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "users.read", Method: http.MethodGet, Path: "/users", Summary: "Read the users", Description: "Read the users.",

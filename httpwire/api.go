@@ -656,6 +656,7 @@ func (c *newChecker) document() *Schema {
 		c.fail("WithSchema: %w", err)
 		return nil
 	}
+	c.schemes(s)
 	names := map[string]bool{}
 	for _, r := range (&tableChecker{t: c.t}).rowRefs() {
 		ep := r.ep
@@ -667,6 +668,7 @@ func (c *newChecker) document() *Schema {
 		case op.method != ep.Method || op.path != c.t.Prefix+ep.Path:
 			c.fail("row %q is %s, but the document's operation is %s %s", ep.Name, pattern(c.t.Prefix, ep), op.method, op.path)
 		default:
+			c.security(ep, op, s)
 			c.idempotencyPolicy(ep, op)
 			c.rawContent(ep, op)
 			c.conditionalParts(ep, op)

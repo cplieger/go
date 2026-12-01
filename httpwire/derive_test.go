@@ -99,14 +99,21 @@ func guardCodes(a httpwire.Access) []httpserver.ErrorCode {
 }
 
 var (
-	session = httpwire.Access{Class: httpwire.Session}
+	session = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
 	public  = httpwire.Access{Class: httpwire.Public}
 )
+
+// fixtureSchemes are a session cookie and an API key as a bearer token, the
+// schemes every fixture table with a row that is not Public offers.
+func fixtureSchemes() []httpwire.Scheme {
+	return []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}}
+}
 
 // fixtureTable holds one row per feature and a mount; Derive accepts it.
 func fixtureTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
+		Schemes:      fixtureSchemes(),
 		Prefix:       "/api",
 		Catalog:      fixtureCatalog(t),
 		ClientHeader: "Fixture-Version",
@@ -125,13 +132,13 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"},
+				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"},
 				Keyed: true, Window: 24 * time.Hour, MaxKept: 1000, Result: "jobs.list",
 				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
 			},
 			{
 				Name: "settings.save", Method: http.MethodPatch, Path: "/settings", Summary: "Save sign-in", Description: "Saves the sign-in methods.",
-				Request: reflect.TypeFor[otherBody](), Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true},
+				Request: reflect.TypeFor[otherBody](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true},
 				PersonActions: []string{httpwire.PersonSignInMethods}, IfMatch: true,
 			},
 			{
@@ -156,7 +163,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			Rows: []httpwire.Endpoint{
 				{
 					Name: "auth.keys", Method: http.MethodGet, Path: "/auth/keys", Summary: "List keys", Description: "Lists the API keys.",
-					Response: reflect.TypeFor[[]job](), Access: httpwire.Access{Class: httpwire.Key, Scope: "admin"},
+					Response: reflect.TypeFor[[]job](), Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "admin"},
 					Codes: []httpserver.ErrorCode{"auth_required", "auth_forbidden"}, Changes: []string{"keys"},
 				},
 				{
@@ -549,14 +556,14 @@ func TestDeriveRefusesAccess(t *testing.T) {
 		"zero class":               {with("jobs.list", httpwire.Access{}), []string{`row "jobs.list"`, "Class"}},
 		"unknown class":            {with("jobs.list", httpwire.Access{Class: 9}), []string{`row "jobs.list"`, "Class"}},
 		"scope on public":          {with("auth.sso", httpwire.Access{Class: httpwire.Public, Scope: "read"}), []string{`row "auth.sso"`, "Scope"}},
-		"scope on session":         {with("jobs.list", httpwire.Access{Class: httpwire.Session, Scope: "read"}), []string{`row "jobs.list"`, "Scope"}},
+		"scope on session":         {with("jobs.list", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Scope: "read"}), []string{`row "jobs.list"`, "Scope"}},
 		"the class after Scoped":   {with("jobs.list", httpwire.Access{Class: httpwire.Scoped + 1}), []string{`row "jobs.list"`, "not Public, Session, Key or Scoped"}},
-		"scoped with no scope":     {with("jobs.start", httpwire.Access{Class: httpwire.Scoped}), []string{`row "jobs.start"`, "Scope"}},
-		"scope outside grammar":    {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Scope: "Read All"}), []string{`row "jobs.start"`, "Scope"}},
+		"scoped with no scope":     {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}}), []string{`row "jobs.start"`, "Scope"}},
+		"scope outside grammar":    {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "Read All"}), []string{`row "jobs.start"`, "Scope"}},
 		"passive on public":        {with("auth.sso", httpwire.Access{Class: httpwire.Public, Passive: true}), []string{`row "auth.sso"`, "Passive"}},
 		"HTTPS on public":          {with("auth.sso", httpwire.Access{Class: httpwire.Public, HTTPS: true}), []string{`row "auth.sso"`, "HTTPS"}},
 		"recent auth on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, RecentAuth: true}), []string{`row "auth.sso"`, "RecentAuth"}},
-		"person only on key":       {with("jobs.start", httpwire.Access{Class: httpwire.Key, PersonOnly: true}), []string{`row "jobs.start"`, "PersonOnly"}},
+		"person only on key":       {with("jobs.start", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, PersonOnly: true}), []string{`row "jobs.start"`, "PersonOnly"}},
 		"person only on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, PersonOnly: true}), []string{`row "auth.sso"`, "PersonOnly"}},
 		"mount row access":         {with("auth.keys", httpwire.Access{}), []string{`row "auth.keys"`, "Class"}},
 		"event readers malformed":  {edit("live.stream", func(e *httpwire.Endpoint) { e.Events[0].Readers = httpwire.Access{Class: httpwire.Public, Scope: "x"} }), []string{`row "live.stream"`, `event "changed"`, "Scope"}},
@@ -566,11 +573,11 @@ func TestDeriveRefusesAccess(t *testing.T) {
 
 func TestDeriveAcceptsAccessForms(t *testing.T) {
 	tb := fixtureTable(t)
-	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1", Access: httpwire.Access{Class: httpwire.Key}})(tb)
-	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2", Access: httpwire.Access{Class: httpwire.Key, Scope: "read"}})(tb)
-	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p", Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, Scope: "admin"}})(tb)
-	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Scope: "admin", RecentAuth: true, HTTPS: true}})(tb)
-	addRow(httpwire.Endpoint{Name: "session.passive", Method: http.MethodGet, Path: "/r", Access: httpwire.Access{Class: httpwire.Session, Passive: true}})(tb)
+	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}})(tb)
+	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read"}})(tb)
+	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}})(tb)
+	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true, HTTPS: true}})(tb)
+	addRow(httpwire.Endpoint{Name: "session.passive", Method: http.MethodGet, Path: "/r", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Passive: true}})(tb)
 	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read"}
 	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
 		t.Errorf("Derive = %v, want nil", err)

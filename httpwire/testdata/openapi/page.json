@@ -79,6 +79,17 @@
         "required": ["items", "offset", "total"],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -142,6 +153,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List a group's items"
       }
     },
@@ -161,6 +177,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Seal a handle"
       }
     },
@@ -210,6 +231,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List items"
       }
     },
@@ -259,6 +285,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List archived items"
       }
     },
@@ -326,6 +357,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List a scope's items"
       }
     },

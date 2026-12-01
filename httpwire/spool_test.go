@@ -21,7 +21,8 @@ const spoolMax = 64
 func spoolTable(t testing.TB) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{{
 			Name: "archive.import", Method: http.MethodPost, Path: "/import", Summary: "Import an archive", Description: "Import an archive.",
 			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: session, Keyed: true, MaxBody: spoolMax,

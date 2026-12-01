@@ -1,4 +1,17 @@
 {
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
+    }
+  },
   "info": {
     "title": "headers fixture",
     "version": "1"
@@ -198,6 +211,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act as the agent",
         "x-idempotency": {
           "concurrent": "join",

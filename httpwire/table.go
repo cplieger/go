@@ -126,7 +126,10 @@ type Access struct {
 	// Scope is the key scope: required on Scoped, optional on Key and on a
 	// PersonOnly Session row, refused on every other class.
 	Scope string
-	Class Class
+	// Schemes are the Table's Schemes this row accepts, any one admitting a
+	// request: none on a Public row, at least one on any other.
+	Schemes []string
+	Class   Class
 	// RecentAuth asks a session to have authenticated recently (a step-up).
 	RecentAuth bool
 	// PersonOnly refuses every API key whatever its scopes; valid only on a
@@ -179,6 +182,8 @@ type Table struct {
 	Kinds []FeedKind
 	// Mounts are rows served and guarded by a handler outside the binder.
 	Mounts []Mount
+	// Schemes are the ways the table's listener authenticates a request.
+	Schemes []Scheme
 	// MaxBody is the request body cap; zero is 64 KiB.
 	MaxBody int
 	// Window is how long a Keyed row with no Window of its own keeps an
@@ -189,6 +194,34 @@ type Table struct {
 	// name kinds.
 	OnePerson bool
 }
+
+// Scheme is one way a listener authenticates a request, by the name rows
+// accept it under and the document's components key it.
+type Scheme struct {
+	// Name is in the code grammar, unique in the table.
+	Name string
+	// Param is the cookie or header an API key travels in: set on
+	// SchemeAPIKeyCookie and SchemeAPIKeyHeader only.
+	Param string
+	Kind  SchemeKind
+}
+
+// SchemeKind is how a Scheme carries its credential. The zero SchemeKind
+// is refused.
+type SchemeKind uint8
+
+// The scheme kinds, each an OpenAPI 3.1 security scheme type (section
+// 4.8.27) but SchemeNone.
+const (
+	SchemeAPIKeyCookie SchemeKind = iota + 1 // apiKey in a cookie
+	SchemeAPIKeyHeader                       // apiKey in a header
+	SchemeBearer                             // http bearer (RFC 6750)
+	SchemeMutualTLS                          // a client certificate
+	// SchemeNone is an admission OpenAPI has no type for, a socket peer or
+	// a token in the body: a row accepting it alone requires no scheme in
+	// the document.
+	SchemeNone
+)
 
 // Mount is a handler serving its own rows: they are in the table for the
 // client generator, the document and the unions, and the handler decodes and

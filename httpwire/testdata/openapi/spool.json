@@ -1,4 +1,17 @@
 {
+  "components": {
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
+    }
+  },
   "info": {
     "title": "spool fixture",
     "version": "1"
@@ -19,6 +32,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Import an archive",
         "x-idempotency": {
           "concurrent": "join",

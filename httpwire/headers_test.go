@@ -76,7 +76,8 @@ func headerTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	h := reflect.TypeFor[agentHeaders]()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "agents.get", Method: http.MethodGet, Path: "/agents", Summary: "Read the agent", Description: "Reads the calling agent.",

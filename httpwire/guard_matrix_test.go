@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync"
@@ -113,7 +114,7 @@ func TestGuardMatrix(t *testing.T) {
 		t.Errorf("the guard wrapped %d rows, want the table's %d own rows", len(g.wrapped), len(own))
 	}
 	for name, a := range own {
-		if got, ok := g.wrapped[name]; !ok || got != a {
+		if got, ok := g.wrapped[name]; !ok || !reflect.DeepEqual(got, a) {
 			t.Errorf("row %s wrapped with %+v (wrapped %v), want its own %+v", name, got, ok, a)
 		}
 	}

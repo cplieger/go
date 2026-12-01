@@ -85,7 +85,8 @@ func pageTable(t testing.TB) *httpwire.Table {
 	scopedRow := listRow("items.scoped", "/items/scoped", "List a scope's items", session, reflect.TypeFor[httpwire.List[entry]]())
 	scopedRow.Headers = reflect.TypeFor[scopeHeaders]()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			listRow("items.list", "/items", "List items", session, reflect.TypeFor[httpwire.List[entry]]()),
 			listRow("items.archived", "/items/archived", "List archived items", session, reflect.TypeFor[archivedPage]()),

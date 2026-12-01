@@ -210,7 +210,7 @@ func newFixture(t testing.TB, personal bool) *fixture {
 }
 
 func (f *fixture) table(personal bool) *httpwire.Table {
-	session := httpwire.Access{Class: httpwire.Session}
+	session := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
 	public := httpwire.Access{Class: httpwire.Public}
 	row := func(name, method, path, summary string, a httpwire.Access) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: a}
@@ -249,6 +249,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	plist.Query, plist.Response, plist.List = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true
 	return &httpwire.Table{
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
+		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}},
 		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},

@@ -59,6 +59,17 @@
         "required": ["name", "created"],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -81,6 +92,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read a file"
       }
     },
@@ -103,6 +119,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read the jobs"
       },
       "post": {
@@ -130,6 +151,11 @@
             "description": "Accepted"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Start a job",
         "x-idempotency": {
           "concurrent": "join",
@@ -166,6 +192,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Run a quick job",
         "x-idempotency": {
           "concurrent": "join",
@@ -221,6 +252,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Retry a job",
         "x-idempotency": {
           "concurrent": "join",
@@ -259,6 +295,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Save the note",
         "x-idempotency": {
           "concurrent": "join",
@@ -277,6 +318,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Touch the note"
       }
     },
@@ -299,6 +345,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read the users"
       },
       "post": {
@@ -336,6 +387,11 @@
             "description": "Created"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Register a user",
         "x-idempotency": {
           "concurrent": "join",
