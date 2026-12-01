@@ -4,15 +4,19 @@
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
+export type AnswerShape =
+  | { readonly body: "none" }
+  | { readonly body: "json" }
+  | { readonly body: "bytes"; readonly types: readonly string[] };
+
 export interface EndpointSpec {
   readonly method: HttpMethod;
   readonly path: string;
-  readonly raw?: true;
-  readonly body?: unknown;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: { readonly kind: "json"; readonly value: unknown };
+  readonly answers: Readonly<Record<number, AnswerShape>>;
   readonly ifNoneMatch?: string;
   readonly codes: readonly string[];
-  readonly write: boolean;
 }
 
 export interface ErrorEnvelope {
@@ -95,7 +99,8 @@ export function clientRequest<T, E extends string>(
     return Promise.resolve(notModified(headers));
   }
   if (answer.status >= 200 && answer.status < 300) {
-    const body = spec.raw ? new Blob([String(answer.body)], { type: "image/jpeg" }) : answer.body;
+    const shape = spec.answers[answer.status];
+    const body = shape?.body === "bytes" ? new Blob([String(answer.body)], { type: shape.types[0] ?? "" }) : answer.body;
     try {
       return Promise.resolve({ ok: true, status: answer.status, data: decode(body, answer.status), headers });
     } catch {

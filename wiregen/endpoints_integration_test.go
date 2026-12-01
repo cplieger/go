@@ -3,7 +3,9 @@
 package wiregen_test
 
 import (
+	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -80,7 +82,7 @@ log("startJob.409", await startJob({ body: { item: "a" } }));
 
 respondWith(() => ({ status: 204 }));
 log("deleteItem", await deleteItem({ id: "x" }));
-log("deleteItem.write", last().write);
+log("deleteItem.spec", last());
 log("adminUsers.spec", (await adminUsers({ key: 7 }), last().path));
 
 respondWith(() => ({ status: 200, body: "jpeg" }));
@@ -197,25 +199,25 @@ func TestClientAgainstTransport(t *testing.T) {
 	out := runTS(t, clientRegistry(), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
 	want := strings.Join([]string{
 		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
-		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","codes":["item_unknown","internal_error"],"write":false}`,
+		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"]}`,
 		`getItem.opts {"timeoutMs":5000}`,
 		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
-		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","codes":["internal_error"],"write":false}`,
+		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","answers":{"200":{"body":"json"}},"codes":["internal_error"]}`,
 		`listItems.bare "/api/items"`,
 		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
 		`listHolders.spec "/api/holders?path=a%2Fb&path=c&kind=movie&kind=series"`,
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
-		`startJob.spec {"method":"POST","path":"/api/jobs","body":{"item":"a"},"headers":{"Idempotency-Key":"k"},"codes":["job_capacity","internal_error"],"write":true}`,
+		`startJob.spec {"method":"POST","path":"/api/jobs","headers":{"Idempotency-Key":"k"},"body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"]}`,
 		`startJob.nokey {}`,
 		`startJob.codes ["job_capacity","internal_error"]`,
 		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
 		`startJob.409 {"ok":false,"failure":"decode","status":409,"envelope":{"code":"not_listed","message":"no"},"headers":{}}`,
 		`deleteItem {"ok":true,"status":204,"headers":{}}`,
-		`deleteItem.write true`,
+		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","answers":{"204":{"body":"none"}},"codes":["internal_error"]}`,
 		`adminUsers.spec "/api/users?key=7"`,
 		`poster ["image/jpeg","jpeg"]`,
-		`poster.spec {"method":"GET","path":"/api/items/r1/poster","raw":true,"codes":["internal_error"],"write":false}`,
+		`poster.spec {"method":"GET","path":"/api/items/r1/poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}},"codes":["internal_error"]}`,
 		`register.201 {"ok":true,"status":201,"data":{"id":"j1"},"headers":{}}`,
 		`register.200 {"ok":true,"status":200,"data":{"id":"j1"},"headers":{}}`,
 		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{}}`,
@@ -225,8 +227,8 @@ func TestClientAgainstTransport(t *testing.T) {
 		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
 		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
-		`events.spec {"method":"GET","path":"/api/events","codes":[],"write":false}`,
-		`oidc.spec {"method":"GET","path":"/api/oidc/callback","codes":[],"write":false}`,
+		`events.spec {"method":"GET","path":"/api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":[]}`,
+		`oidc.spec {"method":"GET","path":"/api/oidc/callback","answers":{"302":{"body":"none"}},"codes":[]}`,
 		`rows [["getItem",[200]],["listItems",[200]],["startJob",[202]],["deleteItem",[204]],["adminUsers",[200]],["poster",[200]],` +
 			`["users.register",[201,200]],["waitEvents",[200,204]],["thumbnail",[200,204]],["events.stream",[200]],["oidcCallback",[302]],["listHolders",[200]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
@@ -266,8 +268,8 @@ void listHolders({ kind: ["film"] });
 		{"transport without codes", importing(""), "codes", func(ts string) string {
 			return strings.Replace(ts, "  readonly codes: readonly string[];\n", "", 1)
 		}},
-		{"transport without the write flag", importing(""), "write", func(ts string) string {
-			return strings.Replace(ts, "  readonly write: boolean;\n", "", 1)
+		{"transport without answers", importing(""), "answers", func(ts string) string {
+			return strings.Replace(ts, "  readonly answers: Readonly<Record<number, AnswerShape>>;\n", "", 1)
 		}},
 		{"transport without clientRequest", importing(""), "clientRequest", func(ts string) string {
 			return strings.Replace(ts, "export function clientRequest<", "export function clientRequestV3<", 1)
@@ -304,6 +306,82 @@ if (r.ok) {
 				transport = tc.transport(transport)
 			}
 			tscFails(t, clientRegistry(), map[string]string{"api-client.ts": transport, "main.ts": tc.main}, tc.want)
+		})
+	}
+}
+
+const specShapeMain = `import {
+  archiveExportEndpoint, authSsoEndpoint, coversGetEndpoint, eventsStreamEndpoint, filesGetEndpoint, jobsStartEndpoint,
+  keysRotateEndpoint, notesListEndpoint, notesReadEndpoint, notesRecentEndpoint, notesRemoveEndpoint, notesSaveEndpoint,
+  usersRegisterEndpoint,
+} from "./client.gen.js";
+
+console.log(JSON.stringify({
+  "notes.list": notesListEndpoint.request({ limit: 2 }),
+  "notes.read": notesReadEndpoint.request({ id: "n/1" }),
+  "notes.save": notesSaveEndpoint.request({ id: "n1", body: { text: "t" }, ifMatch: "0000000000000000.1" }),
+  "notes.remove": notesRemoveEndpoint.request({ id: "n1" }),
+  "notes.recent": notesRecentEndpoint.request(),
+  "jobs.start": jobsStartEndpoint.request({ body: { kind: "x" }, idempotencyKey: "k1" }),
+  "users.register": usersRegisterEndpoint.request({ body: { name: "n" } }),
+  "archive.export": archiveExportEndpoint.request(),
+  "covers.get": coversGetEndpoint.request({ id: "c1", ifNoneMatch: "\"v1\"" }),
+  "auth.sso": authSsoEndpoint.request(),
+  "events.stream": eventsStreamEndpoint.request(),
+  "keys.rotate": keysRotateEndpoint.request(),
+  "files.get": filesGetEndpoint.request({ name: "a.txt" }),
+}));
+`
+
+// TestEndpointSpecShape holds each fixture row's request() to the
+// client contract's EndpointSpec (draft 2): exactly method, path, headers
+// when any, a body only on a JSON-request row, answers per declared status
+// from its kind and media types, ifNoneMatch when given, and codes.
+func TestEndpointSpecShape(t *testing.T) {
+	d := derivedTable(t)
+	r := tableRegistry(t, d)
+	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
+	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": specShapeMain})
+	var got map[string]map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("node output %q: %v", out, err)
+	}
+	codes := map[string][]any{}
+	for _, ep := range tableRows(d) {
+		for _, c := range ep.Errors {
+			codes[ep.Name] = append(codes[ep.Name], string(c))
+		}
+	}
+	json200 := `{"200": {"body": "json"}}`
+	bytes200 := func(types string) string { return `{"200": {"body": "bytes", "types": ` + types + `}}` }
+	want := map[string]string{
+		"notes.list":     `{"method": "GET", "path": "/api/notes?limit=2", "answers": ` + json200 + `}`,
+		"notes.read":     `{"method": "GET", "path": "/api/notes/n%2F1", "answers": ` + json200 + `}`,
+		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `}`,
+		"notes.remove":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
+		"notes.recent":   `{"method": "GET", "path": "/api/notes/recent", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,
+		"jobs.start":     `{"method": "POST", "path": "/api/jobs", "headers": {"Idempotency-Key": "\"k1\""}, "body": {"kind": "json", "value": {"kind": "x"}}, "answers": {"202": {"body": "json"}}}`,
+		"users.register": `{"method": "POST", "path": "/api/users", "body": {"kind": "json", "value": {"name": "n"}}, "answers": {"201": {"body": "json"}, "200": {"body": "json"}}}`,
+		"archive.export": `{"method": "GET", "path": "/api/archive", "answers": ` + bytes200(`["application/zip", "application/gzip"]`) + `}`,
+		"covers.get":     `{"method": "GET", "path": "/api/covers/c1", "answers": ` + bytes200(`["image/jpeg", "image/png"]`) + `, "ifNoneMatch": "\"v1\""}`,
+		"auth.sso":       `{"method": "GET", "path": "/api/auth/sso", "answers": {"303": {"body": "none"}}}`,
+		"events.stream":  `{"method": "GET", "path": "/api/events", "answers": ` + bytes200(`["text/event-stream"]`) + `}`,
+		"keys.rotate":    `{"method": "POST", "path": "/api/keys/rotate", "answers": ` + json200 + `}`,
+		"files.get":      `{"method": "GET", "path": "/api/files/a.txt", "answers": ` + bytes200(`["application/octet-stream"]`) + `}`,
+	}
+	for name, spec := range want {
+		t.Run(name, func(t *testing.T) {
+			var w map[string]any
+			if err := json.Unmarshal([]byte(spec), &w); err != nil {
+				t.Fatal(err)
+			}
+			w["codes"] = codes[name]
+			if w["codes"] == nil {
+				w["codes"] = []any{}
+			}
+			if !reflect.DeepEqual(got[name], w) {
+				t.Errorf("spec = %v\nwant   %v", got[name], w)
+			}
 		})
 	}
 }

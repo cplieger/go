@@ -395,8 +395,10 @@ func validateKind(e *Endpoint) error {
 	return nil
 }
 
-// validateContentTypes refuses a content type that is no media type, and
-// one media type listed twice, compared as mime.ParseMediaType lowers it.
+// validateContentTypes refuses a content type that is no media type, one
+// carrying parameters, and one media type listed twice, compared as
+// mime.ParseMediaType lowers it. The transport matches an answer by type
+// and subtype alone, so a parameter would never be checked.
 func validateContentTypes(e *Endpoint) error {
 	seen := map[string]bool{}
 	for _, ct := range e.ContentTypes {
@@ -405,6 +407,9 @@ func validateContentTypes(e *Endpoint) error {
 		m, _, err := mime.ParseMediaType(ct)
 		if typ, sub, ok := strings.Cut(m, "/"); err != nil || !ok || typ == "" || sub == "" {
 			return fmt.Errorf("wiregen: endpoint %s content type %q is not a media type", e.Name, ct)
+		}
+		if strings.Contains(ct, ";") {
+			return fmt.Errorf("wiregen: endpoint %s content type %q carries parameters; list it as %s", e.Name, ct, m)
 		}
 		if seen[m] {
 			return fmt.Errorf("wiregen: endpoint %s lists content type %s twice", e.Name, ct)
@@ -1119,13 +1124,6 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	if e.windowMs > 0 {
 		w.WriteString("  idempotencyWindowMs: " + strconv.FormatInt(e.windowMs, 10) + ",\n")
 	}
-	if e.Kind == KindRaw {
-		quoted := make([]string, len(e.ContentTypes))
-		for i, ct := range e.ContentTypes {
-			quoted[i] = "\"" + tsStringLiteral(ct) + "\""
-		}
-		w.WriteString("  contentTypes: [" + strings.Join(quoted, ", ") + "],\n")
-	}
 	spec := "EndpointSpec"
 	if args.formatted() {
 		spec += " | undefined"
@@ -1281,22 +1279,48 @@ func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpoi
 	w.WriteString("    return {\n")
 	w.WriteString("      method: \"" + e.Method + "\",\n")
 	w.WriteString("      path: " + pathExpr(e.Path, args, st) + ",\n")
-	if e.Kind == KindRaw {
-		w.WriteString("      raw: true,\n")
-	}
-	if args.body != "" {
-		w.WriteString("      body: args.body,\n")
-	}
 	if sendsHeaders {
 		w.WriteString("      headers,\n")
 	}
+	if args.body != "" {
+		w.WriteString("      body: { kind: \"json\", value: args.body },\n")
+	}
+	w.WriteString("      answers: " + answersLiteral(e) + ",\n")
 	if args.conditional {
 		// The member is absent, not undefined, when the page holds no copy.
 		w.WriteString("      ...(args." + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + ": args." + argIfNoneMatch + " }),\n")
 	}
 	w.WriteString("      codes: " + codes + ",\n")
-	w.WriteString("      write: " + strconv.FormatBool(e.Method != http.MethodGet) + ",\n")
 	w.WriteString("    };\n")
+}
+
+// answersLiteral renders the spec's answers: each success status and the
+// body the document declares at it, the shape the transport reads it by.
+func answersLiteral(e *Endpoint) string {
+	successes := e.successes()
+	parts := make([]string, len(successes))
+	for i, s := range successes {
+		shape := `{ body: "none" }`
+		switch {
+		case e.Kind == KindRaw && i == 0:
+			shape = bytesAnswer(e.ContentTypes)
+		case e.Kind == KindEventStream && i == 0:
+			shape = bytesAnswer([]string{"text/event-stream"})
+		case e.Kind == KindJSON && s.Response != (Type{}):
+			shape = `{ body: "json" }`
+		}
+		parts[i] = strconv.Itoa(s.Status) + ": " + shape
+	}
+	return "{ " + strings.Join(parts, ", ") + " }"
+}
+
+// bytesAnswer renders a bytes answer of the given media types.
+func bytesAnswer(types []string) string {
+	quoted := make([]string, len(types))
+	for i, ct := range types {
+		quoted[i] = "\"" + tsStringLiteral(ct) + "\""
+	}
+	return `{ body: "bytes", types: [` + strings.Join(quoted, ", ") + `] }`
 }
 
 // formatterImports are the httpwire header formatters the client of

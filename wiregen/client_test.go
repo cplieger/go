@@ -100,33 +100,6 @@ for (const [label, decode, v, status] of tries) {
 	}
 }
 
-// TestWriteFlag: request() marks every method but GET as a write, the
-// requests the transport sends Wire-Version on.
-func TestWriteFlag(t *testing.T) {
-	r := newEndpointRegistry(
-		get("readX", "/api/x"),
-		wiregen.Endpoint{Name: "createX", Method: "POST", Path: "/api/x", Kind: wiregen.KindJSON},
-		wiregen.Endpoint{Name: "putX", Method: "PUT", Path: "/api/x", Kind: wiregen.KindJSON},
-		wiregen.Endpoint{Name: "patchX", Method: "PATCH", Path: "/api/x", Kind: wiregen.KindJSON},
-		wiregen.Endpoint{Name: "deleteX", Method: "DELETE", Path: "/api/x", Kind: wiregen.KindJSON},
-		wiregen.Endpoint{Name: "feedX", Method: "GET", Path: "/api/x/feed", Kind: wiregen.KindEventStream},
-		wiregen.Endpoint{Name: "goX", Method: "GET", Path: "/api/x/go", Kind: wiregen.KindRedirect},
-	)
-	main := `import * as c from "./client.gen.ts";
-for (const d of [c.readXEndpoint, c.createXEndpoint, c.putXEndpoint, c.patchXEndpoint, c.deleteXEndpoint, c.feedXEndpoint, c.goXEndpoint]) {
-  const spec = d.request();
-  console.log(spec.method + " " + spec.path + " " + JSON.stringify(spec.write));
-}
-`
-	want := []string{
-		"GET /api/x false", "POST /api/x true", "PUT /api/x true", "PATCH /api/x true", "DELETE /api/x true",
-		"GET /api/x/feed false", "GET /api/x/go false",
-	}
-	if got := runClient(t, r, main); !slices.Equal(got, want) {
-		t.Errorf("write flags:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
 // TestEndpointsExport: ENDPOINTS holds one entry per endpoint keyed by its
 // name, in registry order, each with the name, method, path template,
 // decode, error codes and success statuses, the primary first: the shape

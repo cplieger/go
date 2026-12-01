@@ -330,8 +330,11 @@ func TestKindsEmit(t *testing.T) {
 			"    if (status !== 204) {\n      throw new globalThis.TypeError(`$: expected status 204, got ${status}`);\n    }\n" +
 			"    return undefined;\n  },\n",
 		"globalThis.Promise<ClientResult<undefined, DeleteItemError>>",
-		"  statuses: [200],\n  contentTypes: [\"text/vtt\"],\n",
-		"      raw: true,\n",
+		"      answers: { 200: { body: \"bytes\", types: [\"text/vtt\"] } },\n",
+		"      answers: { 204: { body: \"none\" } },\n",
+		"      answers: { 200: { body: \"json\" } },\n",
+		"      answers: { 200: { body: \"bytes\", types: [\"text/event-stream\"] } },\n",
+		"      answers: { 302: { body: \"none\" } },\n",
 		"    return decodeBlob(v);\n",
 		"function decodeBlob(v: unknown): globalThis.Blob {",
 		"globalThis.Promise<ClientResult<globalThis.Blob, RenderError>>",
@@ -347,7 +350,7 @@ func TestKindsEmit(t *testing.T) {
 			t.Errorf("client missing %q:\n%s", want, out)
 		}
 	}
-	for _, unwanted := range []string{"function stream(", "function callback(", "PATH_", "ApiResult"} {
+	for _, unwanted := range []string{"function stream(", "function callback(", "PATH_", "ApiResult", "contentTypes", "raw:", "write:"} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("client emits %q:\n%s", unwanted, out)
 		}

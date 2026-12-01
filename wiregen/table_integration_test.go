@@ -90,10 +90,10 @@ log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob 
 	out := runHTTPWireTS(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main})
 	want := strings.Join([]string{
 		`given {"ok":true,"status":304,"notModified":true,"headers":{}}`,
-		`given.spec {"method":"GET","path":"/api/covers/a","raw":true,"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"write":false}`,
+		`given.spec {"method":"GET","path":"/api/covers/a","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `}`,
 		`given.narrowed 304`,
 		`omitted {"ok":false,"failure":"decode","status":304,"headers":{}}`,
-		`omitted.spec {"method":"GET","path":"/api/covers/a","raw":true,"codes":` + string(codes) + `,"write":false}`,
+		`omitted.spec {"method":"GET","path":"/api/covers/a","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `}`,
 		`fresh true`,
 		"",
 	}, "\n")

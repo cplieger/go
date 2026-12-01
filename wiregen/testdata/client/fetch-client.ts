@@ -7,15 +7,19 @@ import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
+export type AnswerShape =
+  | { readonly body: "none" }
+  | { readonly body: "json" }
+  | { readonly body: "bytes"; readonly types: readonly string[] };
+
 export interface EndpointSpec {
   readonly method: HttpMethod;
   readonly path: string;
-  readonly raw?: true;
-  readonly body?: unknown;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: { readonly kind: "json"; readonly value: unknown };
+  readonly answers: Readonly<Record<number, AnswerShape>>;
   readonly ifNoneMatch?: string;
   readonly codes: readonly string[];
-  readonly write: boolean;
 }
 
 export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode";
@@ -80,9 +84,9 @@ export async function clientRequest<T, E extends string>(
   const init: RequestInit = { method: spec.method, headers };
   if (spec.body !== undefined) {
     headers["Content-Type"] = "application/json";
-    init.body = JSON.stringify(spec.body);
+    init.body = JSON.stringify(spec.body.value);
   }
-  if (spec.write) {
+  if (spec.method !== "GET") {
     headers["Wire-Version"] = wireVersion;
   }
   if (spec.ifNoneMatch !== undefined) {
@@ -103,7 +107,7 @@ export async function clientRequest<T, E extends string>(
   const text = await res.text();
   if (res.ok) {
     try {
-      const v = spec.raw ? new Blob([text]) : text === "" ? undefined : parse(text);
+      const v = spec.answers[res.status]?.body === "bytes" ? new Blob([text]) : text === "" ? undefined : parse(text);
       return { ok: true, status: res.status, data: decode(v, res.status), headers: res.headers };
     } catch {
       return { ok: false, failure: "decode", status: res.status, headers: res.headers };

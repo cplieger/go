@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 )
 
@@ -27,9 +28,9 @@ func TestRawContentTypes(t *testing.T) {
 			t.Errorf("200 content = %v, want %v", got, want)
 		}
 	})
-	t.Run("the descriptor lists every type", func(t *testing.T) {
-		if client := mustGen(t, r.clientFile); !strings.Contains(client, `  contentTypes: ["image/png", "image/jpeg"],`+"\n") {
-			t.Errorf("the descriptor lists no contentTypes [image/png, image/jpeg]:\n%s", client)
+	t.Run("the spec's answer lists every type", func(t *testing.T) {
+		if client := mustGen(t, r.clientFile); !strings.Contains(client, `      answers: { 200: { body: "bytes", types: ["image/png", "image/jpeg"] } },`+"\n") {
+			t.Errorf("the spec's 200 answer lists no types [image/png, image/jpeg]:\n%s", client)
 		}
 	})
 }
@@ -46,6 +47,24 @@ func TestRawContentTypesRefused(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			requireGenerateError(t, newEndpointRegistry(rawEndpoint(c.types...)), c.want)
+		})
+	}
+}
+
+// The transport compares a media type by type and subtype alone, so a
+// declared type carrying parameters is refused (client contract draft 2,
+// "types entries carry no parameters").
+func TestContentTypeParametersRefused(t *testing.T) {
+	for _, ct := range []string{"text/plain; charset=utf-8", "text/plain;"} {
+		t.Run(ct, func(t *testing.T) {
+			d := derivedTable(t, func(tbl *httpwire.Table) {
+				for i := range tbl.Endpoints {
+					if tbl.Endpoints[i].Name == "archive.export" {
+						tbl.Endpoints[i].ContentTypes = []string{"application/zip", ct}
+					}
+				}
+			})
+			requireGenerateError(t, tableRegistry(t, d), `endpoint archive.export content type "`+ct+`" carries parameters`)
 		})
 	}
 }

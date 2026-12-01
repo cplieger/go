@@ -59,8 +59,8 @@ export const notesListEndpoint = {
     return {
       method: "GET",
       path: "/api/notes" + qs([["label", args.label], ["cursor", args.cursor], ["limit", args.limit]]),
+      answers: { 200: { body: "json" } },
       codes: notesListCodes,
-      write: false,
     };
   },
   decode: (v: unknown, status: number): List_Note => {
@@ -103,8 +103,8 @@ export const notesReadEndpoint = {
     return {
       method: "GET",
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+      answers: { 200: { body: "json" } },
       codes: notesReadCodes,
-      write: false,
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -161,10 +161,10 @@ export const notesSaveEndpoint = {
     return {
       method: "PUT",
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
-      body: args.body,
       headers,
+      body: { kind: "json", value: args.body },
+      answers: { 200: { body: "json" } },
       codes: notesSaveCodes,
-      write: true,
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -211,8 +211,8 @@ export const notesRemoveEndpoint = {
     return {
       method: "DELETE",
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+      answers: { 204: { body: "none" } },
       codes: notesRemoveCodes,
-      write: true,
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -251,8 +251,8 @@ export const notesRecentEndpoint = {
     return {
       method: "GET",
       path: "/api/notes/recent",
+      answers: { 200: { body: "json" }, 204: { body: "none" } },
       codes: notesRecentCodes,
-      write: false,
     };
   },
   decode: (v: unknown, status: number): Note[] | undefined => {
@@ -308,10 +308,10 @@ export const jobsStartEndpoint = {
     return {
       method: "POST",
       path: "/api/jobs",
-      body: args.body,
       headers,
+      body: { kind: "json", value: args.body },
+      answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
-      write: true,
     };
   },
   decode: (v: unknown, status: number): Job => {
@@ -367,10 +367,10 @@ export const jobsImportEndpoint = {
     return {
       method: "POST",
       path: "/api/jobs/import",
-      body: args.body,
       headers,
+      body: { kind: "json", value: args.body },
+      answers: { 202: { body: "json" } },
       codes: jobsImportCodes,
-      write: true,
     };
   },
   decode: (v: unknown, status: number): Job => {
@@ -426,10 +426,10 @@ export const notesImportEndpoint = {
     return {
       method: "POST",
       path: "/api/notes/import",
-      body: args.body,
       headers,
+      body: { kind: "json", value: args.body },
+      answers: { 200: { body: "json" } },
       codes: notesImportCodes,
-      write: true,
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -476,9 +476,9 @@ export const usersRegisterEndpoint = {
     return {
       method: "POST",
       path: "/api/users",
-      body: args.body,
+      body: { kind: "json", value: args.body },
+      answers: { 201: { body: "json" }, 200: { body: "json" } },
       codes: usersRegisterCodes,
-      write: true,
     };
   },
   decode: (v: unknown, status: number): User => {
@@ -517,14 +517,12 @@ export const archiveExportEndpoint = {
   path: "/api/archive",
   codes: archiveExportCodes,
   statuses: [200],
-  contentTypes: ["application/zip", "application/gzip"],
   request(): EndpointSpec {
     return {
       method: "GET",
       path: "/api/archive",
-      raw: true,
+      answers: { 200: { body: "bytes", types: ["application/zip", "application/gzip"] } },
       codes: archiveExportCodes,
-      write: false,
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -565,15 +563,13 @@ export const coversGetEndpoint = {
   path: "/api/covers/{id}",
   codes: coversGetCodes,
   statuses: [200],
-  contentTypes: ["image/jpeg", "image/png"],
   request(args: CoversGetArgs): EndpointSpec {
     return {
       method: "GET",
       path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
-      raw: true,
+      answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
       ...(args.ifNoneMatch === undefined ? {} : { ifNoneMatch: args.ifNoneMatch }),
       codes: coversGetCodes,
-      write: false,
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -612,8 +608,8 @@ export const authSsoEndpoint = {
     return {
       method: "GET",
       path: "/api/auth/sso",
+      answers: { 303: { body: "none" } },
       codes: authSsoCodes,
-      write: false,
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -643,8 +639,8 @@ export const eventsStreamEndpoint = {
     return {
       method: "GET",
       path: "/api/events",
+      answers: { 200: { body: "bytes", types: ["text/event-stream"] } },
       codes: eventsStreamCodes,
-      write: false,
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -674,8 +670,8 @@ export const keysRotateEndpoint = {
     return {
       method: "POST",
       path: "/api/keys/rotate",
+      answers: { 200: { body: "json" } },
       codes: keysRotateCodes,
-      write: true,
     };
   },
   decode: (v: unknown, status: number): KeySecret => {
@@ -714,14 +710,12 @@ export const filesGetEndpoint = {
   path: "/api/files/{name}",
   codes: filesGetCodes,
   statuses: [200],
-  contentTypes: ["application/octet-stream"],
   request(args: FilesGetArgs): EndpointSpec {
     return {
       method: "GET",
       path: `/api/files/${globalThis.encodeURIComponent(globalThis.String(args.name))}`,
-      raw: true,
+      answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
-      write: false,
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
