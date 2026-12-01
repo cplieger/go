@@ -65,10 +65,11 @@ var fixtureCodes = []httpserver.ErrorCode{
 }
 
 func TestWrittenCodesFindsEachWriterShape(t *testing.T) {
-	got, err := writtenCodes(t.Context(), fixtureDir)
+	scan, err := scanCodes(t.Context(), fixtureDir)
 	if err != nil {
-		t.Fatalf("writtenCodes: %v", err)
+		t.Fatalf("scanCodes: %v", err)
 	}
+	got := scan.written
 	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, fixtureCodes) {
 		t.Errorf("written codes = %q, want %q", keys, fixtureCodes)
 	}

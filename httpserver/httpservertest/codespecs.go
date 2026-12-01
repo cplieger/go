@@ -90,18 +90,9 @@ type statusWrite struct {
 	status int
 }
 
-// writtenCodes type-checks the package in dir and returns each code its
-// non-test files write with the position of its first occurrence.
-func writtenCodes(ctx context.Context, dir string) (map[httpserver.ErrorCode]string, error) {
-	s, err := scanCodes(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
-	return s.written, nil
-}
-
-// scanCodes type-checks the package in dir and records the codes its
-// non-test files write and the constant statuses they write them with.
+// scanCodes type-checks the package in dir and records each code its
+// non-test files write, with the position of its first occurrence, and the
+// constant statuses they write codes with.
 func scanCodes(ctx context.Context, dir string) (*codeScan, error) {
 	listed, err := listPackage(ctx, dir)
 	if err != nil {
