@@ -49,7 +49,25 @@ Each file, the OpenAPI documents included, is then staged with [filesafe](https:
 
 ## Checking the committed files
 
-Commit every generated file, the OpenAPI document included, and have CI regenerate them into a temporary tree and compare the result byte for byte with the committed files, failing on any difference or on a file one side lacks. An app built on httpwire needs the check: its server embeds the committed document and hands it to `httpwire.New` with `WithSchema`, which validates every request against it and derives the wire version from its bytes. A stale document stops the server at start when its operations no longer match the rows, and otherwise checks requests against old schemas under a wire version the regenerated client does not hold. Point `WithTSDir`, `WithOpenAPIFiles` and, when used, `WithDeadsetEdgesFile` into the temporary tree; [Writing into another tree](#writing-into-another-tree) covers what to copy there for the edges file.
+Commit every generated file, the OpenAPI document included, and have CI call `Registry.Check` with the registry and options the generator passes to `Generate`, failing on any drift it lists. An app built on httpwire needs the check: its server embeds the committed document and hands it to `httpwire.New` with `WithSchema`, which validates every request against it and derives the wire version from its bytes. A stale document stops the server at start when its operations no longer match the rows, and otherwise checks requests against old schemas under a wire version the regenerated client does not hold.
+
+```go
+drift, err := r.Check(ctx, opts...)
+if err != nil {
+    t.Fatal(err)
+}
+for _, d := range drift {
+    t.Errorf("%s; regenerate and commit", d) // web/src/wire/client.gen.ts: stale
+}
+```
+
+`Check` renders in memory, writes nothing, and lists each drift sorted by file, then kind:
+
+- `DriftStale`: a file `Generate` writes holds other bytes. The deadset edges file is compared by its edges under `wiregen/` alone, so its `description`, its hand-written edges and its layout may differ, and a copy of it in another tree checks as the original.
+- `DriftMissing`: a file `Generate` writes does not exist, the whole TS directory included.
+- `DriftExtra`: a file below the TS directory that `Generate` does not write opens with the run's header comment, such as the client file left behind after the table lost its last client row, or an output renamed with `WithClientFile`.
+
+`Check` returns an error for whatever `Generate` refuses, and for an output path that holds something other than a regular file. A TS file is named by its path under the `WithTSDir` directory as given, and any other by its path with symlinks resolved. A file a generator never commits, such as the decoders beside a types-only contract, is listed missing and is the caller's to skip.
 
 Run `Generate` once per table, each run with its own TS directory and document: a product table and a host table give two documents and two `WIRE_VERSION`s, and each server is handed its own.
 
@@ -125,54 +143,12 @@ Generate refuses, naming each identifier, an edge under `wiregen/` without that 
 
 wiregen writes every edge its output needs, spelled as deadset-spec's reference grammar spells it, and does not hold the file to what a given deadset release accepts. A deadset release that predates the grammar's support for them refuses a side holding a quoted member with a space or a percent-encoded scope, and every release refuses a file larger than 1 MiB. wiregen reads back any file it wrote, whatever its size.
 
-The file is written with the other outputs, edge identifiers and the members of wiregen's own edges sorted, a hand-written edge's members in the order written, two-space indents and a trailing newline. Commit it, and check in CI that regenerating leaves it unchanged, so a stale edge fails before deadset reports it.
+The file is written with the other outputs, edge identifiers and the members of wiregen's own edges sorted, a hand-written edge's members in the order written, two-space indents and a trailing newline. Commit it, and check it in CI with the other files ([Checking the committed files](#checking-the-committed-files)), so a stale edge fails before deadset reports it.
 
 ### Writing into another tree
 
 Only the Go packages whose files lie below the target root get edges, wherever wiregen generates. The TypeScript side is scoped from the output tree, the directory holding the edges file, which by default is the target root. `WithDeadsetEdgesFile(path)` moves the edges file, and with it the output tree: the TS directory must lie below the file's directory, the `package.json` walk stops there, and the existing file read for hand-written edges is the one at `path`.
 
-Generating into another tree that holds the same `package.json` files, `description` and hand-written edges therefore writes what generating in place writes. So a CI check can regenerate into a temporary directory and compare the result with the committed files. The comparison must cover every committed generated file, `deadset-edges.json` included, so a file the temporary directory lacks fails the check, as `diff -r` does. Copy into it each `package.json` that lies between the edges file and the TS directory, since it names the TypeScript side's package.
-
-Do not copy the committed edges file. Generate merges into the file at the path, so a copy already holds the committed generated edges, and the comparison still passes when the edges are no longer written. With no hand-written edges and wiregen's default `description`, copy nothing, so Generate writes the whole file. A missing edges write then leaves no edges file, which that comparison fails.
-
-Otherwise, seed the temporary file with the committed file's `description` and its edges outside `wiregen/`. Generate replaces each `wiregen/` edge whose `because` is `"generated by wiregen"` and refuses any other. So in a committed file it accepted, dropping the `wiregen/` edges leaves exactly the hand-written ones. Keep their bytes as written, as `jsontext.PreserveRawStrings` does below, since Generate writes them back as read and the comparison is byte for byte.
-
-```go
-// tmp holds a copy of web/package.json; repoRoot is the directory deadset
-// analyses. Skip seedHandEdges only when the committed file has no edge
-// outside wiregen/ and wiregen's default description. An omitted
-// description is not the default.
-if err := seedHandEdges(filepath.Join(repoRoot, "deadset-edges.json"), filepath.Join(tmp, "deadset-edges.json")); err != nil {
-    return err
-}
-err := r.Generate(ctx,
-    wiregen.WithTSDir(filepath.Join(tmp, "web", "src", "wire")),
-    wiregen.WithDeadsetEdges(repoRoot),
-    wiregen.WithDeadsetEdgesFile(filepath.Join(tmp, "deadset-edges.json")))
-
-// seedHandEdges writes the edges document at committed to seed without the
-// edges under wiregen/. json is encoding/json/v2.
-func seedHandEdges(committed, seed string) error {
-    data, err := os.ReadFile(committed)
-    if err != nil {
-        return err
-    }
-    var doc struct {
-        Description jsontext.Value            `json:"description,omitzero"`
-        Edges       map[string]jsontext.Value `json:"edges"`
-    }
-    if err := json.Unmarshal(data, &doc); err != nil {
-        return err
-    }
-    maps.DeleteFunc(doc.Edges, func(id string, _ jsontext.Value) bool {
-        return strings.HasPrefix(id, "wiregen/")
-    })
-    out, err := json.Marshal(doc, jsontext.PreserveRawStrings(true))
-    if err != nil {
-        return err
-    }
-    return os.WriteFile(seed, out, 0o644)
-}
-```
+Generating into another tree that holds the same `package.json` files, `description` and hand-written edges therefore writes what generating in place writes.
 
 The path is relative to the working directory, and its directory is resolved as the operating system opens it. A path whose last element is empty, `.` or `..` names no file and is refused, and so is `WithDeadsetEdgesFile` without `WithDeadsetEdges`.

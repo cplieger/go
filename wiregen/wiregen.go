@@ -356,7 +356,10 @@ type generator struct {
 	// Table, when every stream lists every event.
 	streamEvents map[string][]Event
 	documentOnly map[string]bool
-	files        []genFile // every output, content unrendered
+	// edges are the generated edges the edges file holds, which Check
+	// compares; set by renderDeadsetEdges.
+	edges map[string]edge
+	files []genFile // every output, content unrendered
 	// wireVersion is the hash of the document this run writes, which the
 	// client holds; buildGenFiles sets it before rendering any file.
 	wireVersion string

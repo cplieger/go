@@ -56,6 +56,7 @@ func (g *generator) renderDeadsetEdges(engine *astEngine, files []genFile) (stri
 	// The check is on the edges, not the registered packages: an embedded
 	// struct's field is keyed by the package declaring it.
 	edges := g.generatedEdges(engine, sc)
+	g.edges = edges
 	if pkgs := g.registeredPackages(); len(edges) == 0 && len(pkgs) > 0 {
 		return "", fmt.Errorf("wiregen: the deadset target root %s holds none of the Go packages wiregen pairs, so the edges file would hold no edge; registered: %s; pass the directory deadset analyses, which holds them", sc.root, strings.Join(pkgs, ", "))
 	}
