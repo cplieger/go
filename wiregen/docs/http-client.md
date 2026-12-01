@@ -37,7 +37,7 @@ type Success struct {
 
 type ErrorRef struct {
     Extensions map[string]any // OpenAPI x- members of the code's entry
-    Code       string         // lower snake case
+    Code       string         // errcode.Code's grammar: a-z, 0-9, _
     Status     int            // 400 to 599
 }
 
@@ -150,7 +150,7 @@ The table is validated before any file is written, and each failure is a named e
 - a success status that does not fit the kind.
 - an extra success whose status is zero, does not fit the kind, repeats the primary's or another extra's, has a body its status or kind cannot carry or lacks one its status needs, or sets `Array` without a `Response`. Each error names the endpoint, the status and the fix.
 - a header whose name is not an RFC 9110 token, whose `Arg` is not an identifier, or whose byte bounds are inverted, or a header or `Arg` declared twice.
-- an error code that is not lower snake case, is listed twice, has a status outside 400 to 599, or differs from another endpoint's listing, or an extension key that does not start with `x-`.
+- an error code outside `errcode.Code`'s grammar (one or more of `a-z`, `0-9` and `_`, so `2fa_required` is a code), is listed twice, has a status outside 400 to 599, or differs from another endpoint's listing, or an extension key that does not start with `x-`.
 
 ## Transport module
 

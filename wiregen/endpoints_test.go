@@ -137,7 +137,7 @@ func TestEndpointHeadersValidated(t *testing.T) {
 	}
 }
 
-// TestEndpointErrorsValidated: a code is lower snake case, listed once per
+// TestEndpointErrorsValidated: a code is in errcode.Code's grammar, listed once per
 // endpoint, has a 4xx or 5xx status, x- extensions, and the same status and
 // extensions on every endpoint listing it.
 func TestEndpointErrorsValidated(t *testing.T) {
@@ -157,9 +157,10 @@ func TestEndpointErrorsValidated(t *testing.T) {
 		eps     []wiregen.Endpoint
 		wantErr string
 	}{
-		{"upper case code", withErrors([]wiregen.ErrorRef{ref("Not_Found", 404)}), `"Not_Found", which must be lower snake case`},
-		{"code with a quote", withErrors([]wiregen.ErrorRef{ref(`a"b`, 404)}), "lower snake case"},
-		{"empty code", withErrors([]wiregen.ErrorRef{ref("", 404)}), "lower snake case"},
+		{"upper case code", withErrors([]wiregen.ErrorRef{ref("Not_Found", 404)}), `"Not_Found", which must be one or more of a-z, 0-9 and _`},
+		{"hyphenated code", withErrors([]wiregen.ErrorRef{ref("not-found", 404)}), `"not-found", which must be one or more of a-z, 0-9 and _`},
+		{"code with a quote", withErrors([]wiregen.ErrorRef{ref(`a"b`, 404)}), "one or more of a-z, 0-9 and _"},
+		{"empty code", withErrors([]wiregen.ErrorRef{ref("", 404)}), "one or more of a-z, 0-9 and _"},
 		{"listed twice", withErrors([]wiregen.ErrorRef{ref("gone", 410), ref("gone", 410)}), "lists error gone twice"},
 		{"success status", withErrors([]wiregen.ErrorRef{ref("gone", 200)}), "status 200, outside 400 to 599"},
 		{"status over 599", withErrors([]wiregen.ErrorRef{ref("gone", 600)}), "status 600"},
@@ -176,6 +177,16 @@ func TestEndpointErrorsValidated(t *testing.T) {
 		})
 	}
 
+	// errcode.Code's grammar puts no rule on the first byte, so httpserver
+	// writes these codes and the generator must accept them.
+	for _, code := range []string{"2fa_required", "9lives", "_leading_underscore", "a"} {
+		t.Run("accepts "+code, func(t *testing.T) {
+			r := newEndpointRegistry(withErrors([]wiregen.ErrorRef{ref(code, 403)})...)
+			if err := r.generate(t.Context(), t.TempDir()); err != nil {
+				t.Errorf("Generate() = %v, want nil", err)
+			}
+		})
+	}
 	t.Run("nil and empty extensions agree", func(t *testing.T) {
 		r := newEndpointRegistry(withErrors(
 			[]wiregen.ErrorRef{{Code: "gone", Status: 410}},
