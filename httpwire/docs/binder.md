@@ -34,7 +34,7 @@ A row's `Headers` is a struct of the request headers its handler reads, each fie
 10. Decoding: the path, the query, the headers, the body's media type, the body, `If-Match`, `Idempotency-Key` and the cursor.
 11. The idempotency lookup on a `Keyed` row, then the handler.
 
-A path value outside its type or schema answers `not_found`, because it names no resource. A query value answers `bad_query`, a header `bad_header` and a body `bad_body`, each with `fields` naming the refused paths.
+A path value outside its type or schema answers `not_found`, because it names no resource; so does a value that is empty, `.` or `..` once unescaped (`/api/notes/%2E%2E`), since RFC 3986 section 5.2.4 removes dot segments. A query value answers `bad_query`, a header `bad_header` and a body `bad_body`, each with `fields` naming the refused paths.
 
 A row whose body the binder decodes takes only `application/json`, matched case-insensitively, with any parameters and a charset of `utf-8` if one is given. A missing, unparsable or other media type answers `unsupported_media_type` (415) before the body is read and before any idempotency key is claimed. A `Raw` row with no `Request` reads its own body, held to the row's `MaxBody`, so it takes any media type. A handler that reads past the cap before it starts its answer has that answer replaced by `body_too_large`, with the header the row started with: the handler's headers are undone and the app's middleware's kept.
 

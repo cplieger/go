@@ -378,7 +378,14 @@ func (a *API) decodeText(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 	d := &decoded{}
 	wildcards, _ := pathWildcards(ep.Path)
 	for _, w := range wildcards {
-		d.sent.path = append(d.sent.path, r.PathValue(w))
+		v := r.PathValue(w)
+		// ServeMux cleans a literal dot segment but matches an escaped one
+		// (%2E%2E) as the value; RFC 3986 section 5.2.4 removes it, so it
+		// names no resource.
+		if v == "" || v == "." || v == ".." {
+			return nil, &Error{Code: codeNotFound, Message: "no resource matches the path"}
+		}
+		d.sent.path = append(d.sent.path, v)
 	}
 	if ep.Params != nil {
 		v, ok := a.decodePath(r, ep)

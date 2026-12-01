@@ -107,6 +107,38 @@ func TestRoutingReachesEachKindOfRow(t *testing.T) {
 	}
 }
 
+// RFC 3986 section 5.2.4 removes "." and ".." segments, so a path value
+// that is one of them, or empty, names no resource of its row.
+func TestDotSegmentPathValue(t *testing.T) {
+	c := newCase(t)
+	reached := 0
+	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+		reached++
+		return job{}, nil
+	})
+	api := c.mustBuild(t)
+	for name, path := range map[string]string{
+		"an escaped dot-dot": "/api/jobs/%2E%2E",
+		"an escaped dot":     "/api/jobs/%2E",
+		"a dot":              "/api/jobs/.",
+		"a dot-dot":          "/api/jobs/..",
+		"an empty value":     "/api/jobs/",
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := serve(api, http.MethodGet, path, "")
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("status = %d, want 404", rec.Code)
+			}
+			if env := envelopeOf(t, rec); env.Code != "not_found" {
+				t.Errorf("code = %q, want not_found", env.Code)
+			}
+		})
+	}
+	if reached != 0 {
+		t.Errorf("the handler ran %d times for a dot segment or empty path value", reached)
+	}
+}
+
 func TestRoutingAMatchedWildcardIsTheRow(t *testing.T) {
 	c := newCase(t)
 	var got string
