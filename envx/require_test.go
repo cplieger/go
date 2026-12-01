@@ -66,16 +66,17 @@ func TestSecret(t *testing.T) {
 			t.Errorf("Secret() = (%q, %v), want the file content minus its line ending", got.Reveal(), err)
 		}
 	})
-	t.Run("missing file is an error naming key and path, not the value", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "nope")
+	t.Run("missing file is an error naming KEY_FILE, never its path", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "canary-nope")
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
 		_, err := Secret("ENVX_TEST_SEC")
 		if err == nil {
 			t.Fatal("Secret() = nil error for missing file")
 		}
-		if !strings.Contains(err.Error(), "ENVX_TEST_SEC") {
-			t.Errorf("error should name the key: %v", err)
+		if !strings.Contains(err.Error(), "ENVX_TEST_SEC_FILE") {
+			t.Errorf("error should name ENVX_TEST_SEC_FILE: %v", err)
 		}
+		assertErrorOmits(t, err, "canary-nope")
 	})
 	t.Run("empty file is an error", func(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "empty")
@@ -107,18 +108,15 @@ func TestSecret(t *testing.T) {
 			t.Errorf("error should mention the size bound: %v", err)
 		}
 	})
-	t.Run("secret value never in error text", func(t *testing.T) {
-		// The empty-file and missing-file errors carry key + path only. This
-		// guards the redaction contract for the paths that do error.
-		p := filepath.Join(t.TempDir(), "empty2")
+	t.Run("an empty file's error carries neither the value nor the path", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "canary-empty")
 		if err := os.WriteFile(p, []byte(""), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		t.Setenv("ENVX_TEST_SEC", "canary-value")
 		t.Setenv("ENVX_TEST_SEC_FILE", p)
 		_, err := Secret("ENVX_TEST_SEC")
-		if err == nil || !strings.Contains(err.Error(), p) {
-			t.Errorf("error should carry the file path for diagnosis: %v", err)
-		}
+		assertErrorOmits(t, err, "canary-")
 	})
 }
 
@@ -153,10 +151,8 @@ func TestSecret_file_exactly_at_the_size_limit_is_read_whole(t *testing.T) {
 
 // TestSecret_failure_classes_are_nameable pins the reason the class sentinels exist: a
 // caller must be able to say WHY a secret file was unusable without matching this
-// package's error text and without echoing the operator-supplied path, which is the one
-// thing that must not reach a log (a KEY_FILE misconfigured to hold the secret ITSELF is
-// the failure mode). Each case also pins the message the class rides alongside, and that
-// the classes do not overlap.
+// package's error text. Each case also pins the message the class rides alongside, and
+// that the classes do not overlap.
 func TestSecret_failure_classes_are_nameable(t *testing.T) {
 	dir := t.TempDir()
 	big := filepath.Join(dir, "big")
@@ -169,14 +165,6 @@ func TestSecret_failure_classes_are_nameable(t *testing.T) {
 	}
 	unclean := "/run/secrets/../token"
 
-	allClasses := []error{
-		ErrSecretFilePathRejected,
-		ErrSecretFileTooLarge,
-		ErrSecretFileGrew,
-		ErrSecretFileUnreadable,
-		ErrBlankSecretFile,
-	}
-
 	for name, tc := range map[string]struct {
 		path string
 		want error
@@ -185,7 +173,7 @@ func TestSecret_failure_classes_are_nameable(t *testing.T) {
 		"an unclean path is a policy rejection": {
 			path: unclean,
 			want: ErrSecretFilePathRejected,
-			text: `secret file path rejected (must be clean and contain no ".." path component): ` + unclean,
+			text: `secret file path rejected (must be clean and contain no ".." path component)`,
 		},
 		"an oversized file is its own class": {
 			path: big,
@@ -209,14 +197,7 @@ func TestSecret_failure_classes_are_nameable(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Secret() = %q, nil; want an error", v)
 			}
-			if !errors.Is(err, tc.want) {
-				t.Errorf("Secret() = %v, want errors.Is %v", err, tc.want)
-			}
-			for _, other := range allClasses {
-				if other != tc.want && errors.Is(err, other) {
-					t.Errorf("Secret() = %v also matches %v; the classes must not overlap", err, other)
-				}
-			}
+			assertSecretErr(t, err, tc.want)
 			if tc.text != "" && !strings.Contains(err.Error(), tc.text) {
 				t.Errorf("Secret() = %q, want it to still contain %q verbatim", err, tc.text)
 			}
@@ -320,35 +301,6 @@ func assertDottedNamesAreRead(t *testing.T, dir string, names ...string) {
 	}
 }
 
-// TestSecret_OS_failure_keeps_the_PathError pins the half of the OS-failure class the
-// sentinel cannot carry: consumers key on *os.PathError to report the syscall and its
-// reason in their own words, so classifying the failure must not hide the cause. The
-// message is asserted for exact equality because the class was added without rewriting
-// any existing text.
-func TestSecret_OS_failure_keeps_the_PathError(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "nope")
-	t.Setenv("ENVX_TEST_SEC", "from-env")
-	t.Setenv("ENVX_TEST_SEC_FILE", p)
-
-	_, err := Secret("ENVX_TEST_SEC")
-	if err == nil {
-		t.Fatal("Secret() = nil error for an absent file")
-	}
-	pathErr, ok := errors.AsType[*os.PathError](err)
-	if !ok {
-		t.Fatalf("Secret() = %v, want a reachable *os.PathError", err)
-	}
-	if !errors.Is(pathErr.Err, fs.ErrNotExist) {
-		t.Errorf("PathError.Err = %v, want fs.ErrNotExist", pathErr.Err)
-	}
-	if pathErr.Path != p {
-		t.Errorf("PathError.Path = %q, want %q", pathErr.Path, p)
-	}
-	if want := "read secret file for ENVX_TEST_SEC: " + pathErr.Error(); err.Error() != want {
-		t.Errorf("Secret() = %q, want %q: classifying the failure must not alter the message", err, want)
-	}
-}
-
 // TestSecret_stream_longer_than_its_stat_size is the grew-during-read class: a regular
 // file under the limit at Stat that a writer grows past it before the read. The size
 // gate passes, and the bounded read then returns more than the limit, exactly the
@@ -411,11 +363,11 @@ func TestSecret_non_regular_file_is_refused_at_once(t *testing.T) {
 				if err != nil && !strings.Contains(err.Error(), "not a regular file") {
 					t.Errorf("Secret(%s) = %v, want the not-a-regular-file reason", name, err)
 				}
-				if err != nil && !strings.Contains(err.Error(), path) {
-					t.Errorf("Secret(%s) = %v, want the message to name %s, as an OS refusal's does", name, err, path)
+				if err != nil && strings.Contains(err.Error(), path) {
+					t.Errorf("Secret(%s) = %v, want the message to omit %s", name, err, path)
 				}
-				if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != path {
-					t.Errorf("Secret(%s) = %v, want a *fs.PathError naming %s, as every unreadable-file failure carries", name, err, path)
+				if _, ok := errors.AsType[*fs.PathError](err); ok {
+					t.Errorf("Secret(%s) = %v, want no *fs.PathError reachable: its Path is KEY_FILE's value", name, err)
 				}
 			case <-time.After(10 * time.Second):
 				t.Fatalf("Secret(%s) blocked", name)

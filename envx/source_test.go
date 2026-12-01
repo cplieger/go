@@ -3,9 +3,11 @@ package envx
 import (
 	"cmp"
 	"errors"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -173,17 +175,153 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 
 // Source.Require must behave exactly as the package-level Require, through an
 // injected lookup: an app's run(args, lookupenv) seam requires its mandatory
-// variables through the same Source it reads everything else from.
+// variables through the same Source it reads everything else from. Require's
+// documented rule treats absent and empty alike, and does not trim.
 func TestSourceRequire(t *testing.T) {
-	env := map[string]string{"AUTH_TOKEN": "tok"}
+	env := map[string]string{"AUTH_TOKEN": "tok", "EMPTY": "", "SPACES": "  "}
 	src := Source{Lookup: mapLookup(env)}
-	got, err := src.Require("AUTH_TOKEN")
-	if err != nil || got != "tok" {
-		t.Errorf(`Source.Require("AUTH_TOKEN") = (%q, %v), want ("tok", nil)`, got, err)
+	for key, want := range map[Key]string{"AUTH_TOKEN": "tok", "SPACES": "  "} {
+		got, err := src.Require(key)
+		if err != nil || got != want {
+			t.Errorf("Source.Require(%q) = (%q, %v), want (%q, nil)", key, got, err, want)
+		}
 	}
-	_, err = src.Require("ABSENT")
-	miss, ok := errors.AsType[*MissingError](err)
-	if !ok || miss.Key != "ABSENT" {
-		t.Errorf(`Source.Require("ABSENT") error = %v, want *MissingError{Key: "ABSENT"}`, err)
+	for _, key := range []Key{"ABSENT", "EMPTY"} {
+		_, err := src.Require(key)
+		miss, ok := errors.AsType[*MissingError](err)
+		if !ok || miss.Key != key {
+			t.Errorf("Source.Require(%q) error = %v, want *MissingError{Key: %q}", key, err, key)
+		}
 	}
+}
+
+// sourceAnswers is every Source call's answer for the isolation test's keys.
+type sourceAnswers struct {
+	str        string
+	secret     string
+	secretPath string
+	source     SecretSource
+	dur        time.Duration
+	num        int
+	boolean    bool
+	boolOK     bool
+	numOK      bool
+	durOK      bool
+	required   bool
+	keySet     bool
+	pathOK     bool
+}
+
+// readEverything calls every Source method once. An error other than the
+// *MissingError of an absent value fails the test.
+func readEverything(t *testing.T, src Source) sourceAnswers {
+	t.Helper()
+	var a sourceAnswers
+	a.str = src.String("ISO_STR")
+	strict := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Errorf("strict getter err = %v, want nil", err)
+		}
+	}
+	var err error
+	a.boolean, a.boolOK, err = src.BoolStrict("ISO_BOOL")
+	strict(err)
+	a.num, a.numOK, err = src.IntStrict("ISO_INT")
+	strict(err)
+	a.dur, a.durOK, err = src.DurationStrict("ISO_DUR")
+	strict(err)
+	if got := src.Bool("ISO_BOOL", false); got != a.boolean {
+		t.Errorf("Bool = %v, BoolStrict = %v", got, a.boolean)
+	}
+	if got := src.Int("ISO_INT", 0); got != a.num {
+		t.Errorf("Int = %d, IntStrict = %d", got, a.num)
+	}
+	if got := src.Duration("ISO_DUR", 0); got != a.dur {
+		t.Errorf("Duration = %v, DurationStrict = %v", got, a.dur)
+	}
+	_, err = src.Require("ISO_STR")
+	a.required = err == nil
+	v, source, keySet, err := src.SecretWithSource("ISO_SEC")
+	if _, missing := errors.AsType[*MissingError](err); err != nil && !missing {
+		t.Errorf("SecretWithSource err = %v, want nil or *MissingError", err)
+	}
+	a.secret, a.source, a.keySet = v.Reveal(), source, keySet
+	a.secretPath, a.pathOK, err = src.SecretFilePath("ISO_SEC")
+	if err != nil {
+		t.Errorf("SecretFilePath err = %v, want nil", err)
+	}
+	return a
+}
+
+// TestSource_injected_environment_never_reads_the_process ports caarlos0/env
+// v11.3.1's TestEnvBleed (https://github.com/caarlos0/env/pull/353), the fix
+// for a custom environment merged with the process one: the process holds a
+// value for every key, and an injected Source must answer from its own
+// environment alone, through every getter and the secret calls, and open
+// files through its own Open alone.
+func TestSource_injected_environment_never_reads_the_process(t *testing.T) {
+	procFile := writeSecretFile(t, t.TempDir(), "proc-secret", "from-process-file\n")
+	t.Setenv("ISO_STR", "process")
+	t.Setenv("ISO_BOOL", "true")
+	t.Setenv("ISO_INT", "101")
+	t.Setenv("ISO_DUR", "101s")
+	t.Setenv("ISO_SEC", "from-process")
+	t.Setenv("ISO_SEC_FILE", procFile)
+	absent := sourceAnswers{source: SecretSourceNone}
+
+	t.Run("the zero Source reads the process", func(t *testing.T) {
+		want := sourceAnswers{
+			str: "process", boolean: true, boolOK: true, num: 101, numOK: true, dur: 101 * time.Second, durOK: true,
+			required: true, secret: "from-process-file", source: SecretSourceFile, keySet: true, secretPath: procFile, pathOK: true,
+		}
+		if got := readEverything(t, Source{}); got != want {
+			t.Errorf("Source{} = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("an empty injected environment answers absent", func(t *testing.T) {
+		o := &fakeOpener{}
+		if got := readEverything(t, Source{Lookup: mapLookup(map[string]string{}), Open: o.Open}); got != absent {
+			t.Errorf("Source{empty} = %+v, want %+v", got, absent)
+		}
+		if len(o.names) != 0 {
+			t.Errorf("opened %q with no KEY_FILE in the injected environment", o.names)
+		}
+	})
+
+	t.Run("injected values win over the process", func(t *testing.T) {
+		o := &fakeOpener{files: fstest.MapFS{"run/secrets/iso": {Data: []byte("from-injected-file\n")}}}
+		env := map[string]string{
+			"ISO_STR": "202", "ISO_BOOL": "false", "ISO_INT": "202", "ISO_DUR": "202s",
+			"ISO_SEC": "from-injected", "ISO_SEC_FILE": "/run/secrets/iso",
+		}
+		want := sourceAnswers{
+			str: "202", boolean: false, boolOK: true, num: 202, numOK: true, dur: 202 * time.Second, durOK: true,
+			required: true, secret: "from-injected-file", source: SecretSourceFile, keySet: true,
+			secretPath: "/run/secrets/iso", pathOK: true,
+		}
+		if got := readEverything(t, Source{Lookup: mapLookup(env), Open: o.Open}); got != want {
+			t.Errorf("Source{injected} = %+v, want %+v", got, want)
+		}
+		if len(o.names) != 1 || o.names[0] != "/run/secrets/iso" {
+			t.Errorf("opened %q, want only /run/secrets/iso", o.names)
+		}
+	})
+
+	t.Run("an injected environment without these keys answers absent", func(t *testing.T) {
+		if got := readEverything(t, Source{Lookup: mapLookup(map[string]string{"BAR": "202"})}); got != absent {
+			t.Errorf("Source{BAR only} = %+v, want %+v", got, absent)
+		}
+	})
+
+	t.Run("an injected Open never falls back to the filesystem", func(t *testing.T) {
+		o := &fakeOpener{files: fstest.MapFS{}}
+		src := Source{Lookup: mapLookup(map[string]string{"ISO_SEC_FILE": procFile}), Open: o.Open}
+		v, err := src.Secret("ISO_SEC")
+		assertSecretErr(t, err, ErrSecretFileUnreadable)
+		if !errors.Is(err, fs.ErrNotExist) || !v.IsZero() {
+			t.Errorf("Secret = (%q, %v), want the injected opener's fs.ErrNotExist, not the real file", v.Reveal(), err)
+		}
+	})
 }

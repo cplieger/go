@@ -2,6 +2,7 @@ package envx
 
 import (
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -323,11 +324,9 @@ func TestParseErrorCarriesTheTrimmedValue(t *testing.T) {
 			if perr.Err == nil {
 				t.Error("Err is nil; the underlying parse error must survive for errors.As")
 			}
-			// The message is what every strict variant has always returned;
-			// only the type is new, so no consumer's assertion may shift.
-			if want := "environment variable " + key + ": " + perr.Err.Error(); err.Error() != want {
-				t.Errorf("Error() = %q, want %q", err.Error(), want)
-			}
+			echo, reason := splitParseErrorMessage(t, perr)
+			assertCappedEcho(t, echo, tc.want)
+			assertParseReason(t, perr, reason)
 		})
 	}
 }
@@ -358,5 +357,84 @@ func TestParseError_nil_Err_does_not_panic(t *testing.T) {
 	t.Parallel()
 	if got, want := (&ParseError{Key: "APP_PORT"}).Error(), "environment variable APP_PORT: malformed value"; got != want {
 		t.Errorf("ParseError{Key: APP_PORT}.Error() = %q, want %q", got, want)
+	}
+}
+
+// splitParseErrorMessage reads a ParseError message as its documented shape,
+// `environment variable KEY: malformed value "VALUE": REASON`, and returns the
+// quoted echo and the reason.
+func splitParseErrorMessage(t *testing.T, perr *ParseError) (echo, reason string) {
+	t.Helper()
+	msg := perr.Error()
+	rest, ok := strings.CutPrefix(msg, "environment variable "+string(perr.Key)+": malformed value ")
+	if !ok {
+		t.Fatalf("Error() = %q, want it to open with the key and \"malformed value\"", msg)
+	}
+	echo, err := strconv.QuotedPrefix(rest)
+	if err != nil {
+		t.Fatalf("Error() = %q, want the value as a Go string literal: %v", msg, err)
+	}
+	reason, ok = strings.CutPrefix(rest[len(echo):], ": ")
+	if !ok || reason == "" {
+		t.Fatalf("Error() = %q, want \": REASON\" after the value", msg)
+	}
+	return echo, reason
+}
+
+// assertParseReason checks the reason against the parse error, which must not
+// repeat the value: a *strconv.NumError's is its Func and Err, the fields that
+// hold no input (https://pkg.go.dev/strconv#NumError); time.ParseDuration's
+// error is unexported, so its reason is only checked for its package prefix.
+func assertParseReason(t *testing.T, perr *ParseError, reason string) {
+	t.Helper()
+	if ne, ok := errors.AsType[*strconv.NumError](perr); ok {
+		if want := ne.Func + ": " + ne.Err.Error(); reason != want {
+			t.Errorf("reason = %q, want %q", reason, want)
+		}
+		return
+	}
+	if !strings.HasPrefix(reason, "time: ") {
+		t.Errorf("reason = %q, want time.ParseDuration's reason", reason)
+	}
+	if len(perr.Value) > 8 && strings.Contains(reason, perr.Value) {
+		t.Errorf("reason = %q repeats the value", reason)
+	}
+}
+
+// TestParseError_caps_the_echoed_value pins that a ParseError prints at most
+// 64 bytes of the value, as the tolerant Warn does, while Value keeps it whole
+// for a caller that applies its own cap.
+func TestParseError_caps_the_echoed_value(t *testing.T) {
+	long := strings.Repeat("s3cret-", 30)
+	for name, tc := range map[string]struct {
+		value string
+		parse func(Key) error
+	}{
+		"a long int":                  {value: long, parse: func(k Key) error { _, _, err := IntStrict(k); return err }},
+		"an int out of range":         {value: strings.Repeat("9", 100), parse: func(k Key) error { _, _, err := IntStrict(k); return err }},
+		"a long duration":             {value: "5" + long, parse: func(k Key) error { _, _, err := DurationStrict(k); return err }},
+		"a duration with a long unit": {value: "5" + strings.Repeat("x", 200), parse: func(k Key) error { _, _, err := DurationStrict(k); return err }},
+		"an int with a line break":    {value: "1\n2", parse: func(k Key) error { _, _, err := IntStrict(k); return err }},
+		"a duration of invalid UTF-8": {value: "5\xff", parse: func(k Key) error { _, _, err := DurationStrict(k); return err }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const key = "ENVX_TEST_PARSE_ECHO"
+			t.Setenv(key, tc.value)
+			// Windows stores the environment as UTF-16, so read back what it kept (syscall/wtf8_windows.go).
+			stored := os.Getenv(key)
+			perr, ok := errors.AsType[*ParseError](tc.parse(key))
+			if !ok {
+				t.Fatalf("error is not a *ParseError")
+			}
+			if perr.Value != stored {
+				t.Errorf("Value = %q, want the whole value %q", perr.Value, stored)
+			}
+			echo, reason := splitParseErrorMessage(t, perr)
+			assertCappedEcho(t, echo, stored)
+			assertParseReason(t, perr, reason)
+			if len(stored) > 64 && strings.Contains(perr.Error(), stored[:65]) {
+				t.Errorf("Error() = %q, want at most 64 bytes of the value", perr.Error())
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // TestSecretWithSource_reports_the_channel pins the whole point of this function: a
@@ -14,10 +15,7 @@ import (
 // silently ignored.
 func TestSecretWithSource_reports_the_channel(t *testing.T) {
 	t.Run("file wins over env and is reported as such", func(t *testing.T) {
-		p := filepath.Join(t.TempDir(), "secret")
-		if err := os.WriteFile(p, []byte("from-file\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		p := writeSecretFile(t, t.TempDir(), "secret", "from-file\n")
 		t.Setenv("ENVX_SWS", "from-env")
 		t.Setenv("ENVX_SWS_FILE", p)
 
@@ -35,7 +33,7 @@ func TestSecretWithSource_reports_the_channel(t *testing.T) {
 
 	t.Run("env is reported when no file is configured", func(t *testing.T) {
 		t.Setenv("ENVX_SWS", "from-env")
-		t.Setenv("ENVX_SWS_FILE", "")
+		unsetEnv(t, "ENVX_SWS_FILE")
 
 		v, src, _, err := SecretWithSource("ENVX_SWS")
 		if err != nil {
@@ -47,8 +45,8 @@ func TestSecretWithSource_reports_the_channel(t *testing.T) {
 	})
 
 	t.Run("neither channel set reports SecretSourceNone with MissingError", func(t *testing.T) {
-		t.Setenv("ENVX_SWS", "")
-		t.Setenv("ENVX_SWS_FILE", "")
+		unsetEnv(t, "ENVX_SWS")
+		unsetEnv(t, "ENVX_SWS_FILE")
 
 		_, src, _, err := SecretWithSource("ENVX_SWS")
 		if _, ok := errors.AsType[*MissingError](err); !ok {
@@ -58,6 +56,165 @@ func TestSecretWithSource_reports_the_channel(t *testing.T) {
 			t.Errorf("source = %q, want %q", src, SecretSourceNone)
 		}
 	})
+}
+
+// secretCase is one KEY and KEY_FILE configuration. When file is set, KEY_FILE
+// names a file holding *file and keyFile is not read.
+type secretCase struct {
+	key, keyFile envVar
+	file         *string
+}
+
+// resolved is one SecretWithSource answer and the names the opener was asked
+// to open, which only the injected mode records.
+type resolved struct {
+	err    error
+	value  string
+	source SecretSource
+	opened []string
+	keySet bool
+}
+
+// secretModes are the two environments every resolution rule must hold in:
+// the process, through the package-level call, and an injected Source.
+var secretModes = []string{"process", "injected"}
+
+// resolveIn runs SecretWithSource for c in mode.
+func resolveIn(t *testing.T, mode string, key Key, c secretCase) resolved {
+	t.Helper()
+	keyFile := c.keyFile
+	var r resolved
+	switch mode {
+	case "process":
+		if c.file != nil {
+			keyFile = present(writeSecretFile(t, t.TempDir(), "secret", *c.file))
+		}
+		c.key.apply(t, key)
+		keyFile.apply(t, secretFileKey(key))
+		v, src, keySet, err := SecretWithSource(key)
+		r = resolved{value: v.Reveal(), source: src, keySet: keySet, err: err}
+	case "injected":
+		o := &fakeOpener{files: fstest.MapFS{}}
+		if c.file != nil {
+			keyFile = present("/run/secrets/token")
+			o.files["run/secrets/token"] = &fstest.MapFile{Data: []byte(*c.file)}
+		}
+		env := map[string]string{}
+		c.key.addTo(env, key)
+		keyFile.addTo(env, secretFileKey(key))
+		v, src, keySet, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource(key)
+		r = resolved{value: v.Reveal(), source: src, keySet: keySet, err: err, opened: o.names}
+	default:
+		t.Fatalf("unknown mode %q", mode)
+	}
+	return r
+}
+
+// TestSecretWithSource_resolves_every_KEY_FILE_state pins KEY_FILE's states as
+// os.LookupEnv reports them (https://pkg.go.dev/os#LookupEnv). Absent selects
+// KEY. Present selects the file channel whatever KEY holds, so a blank one,
+// which Compose writes for an unset variable it interpolates
+// (https://github.com/compose-spec/compose-spec/blob/main/12-interpolation.md),
+// fails closed and opens nothing. keySet is KEY's presence, empty included.
+func TestSecretWithSource_resolves_every_KEY_FILE_state(t *testing.T) {
+	const key Key = "ENVX_STATE"
+	type want struct {
+		err    error
+		value  string
+		source SecretSource
+	}
+	content := func(s string) *string { return &s }
+	absentFile := []struct {
+		name string
+		key  envVar
+		want want
+	}{
+		{name: "KEY absent", want: want{source: SecretSourceNone, err: errMissing}},
+		{name: "KEY empty", key: present(""), want: want{source: SecretSourceNone, err: errMissing}},
+		{name: "KEY set", key: present("from-env"), want: want{value: "from-env", source: SecretSourceEnv}},
+	}
+	blankPath := want{source: SecretSourceFile, err: ErrBlankSecretFilePath}
+	presentFile := []struct {
+		name string
+		c    secretCase
+		want want
+	}{
+		{name: "KEY_FILE empty", c: secretCase{keyFile: present("")}, want: blankPath},
+		{name: "KEY_FILE a space", c: secretCase{keyFile: present(" ")}, want: blankPath},
+		{name: "KEY_FILE spaces", c: secretCase{keyFile: present("   ")}, want: blankPath},
+		{name: "KEY_FILE a tab and a newline", c: secretCase{keyFile: present("\t\n")}, want: blankPath},
+		{name: "KEY_FILE a no-break space", c: secretCase{keyFile: present("\u00a0")}, want: blankPath},
+		{name: "KEY_FILE names a secret", c: secretCase{file: content("from-file\n")}, want: want{value: "from-file", source: SecretSourceFile}},
+		{name: "KEY_FILE names an empty file", c: secretCase{file: content("")}, want: want{source: SecretSourceFile, err: ErrBlankSecretFile}},
+		{name: "KEY_FILE names a whitespace file", c: secretCase{file: content(" \n\t")}, want: want{source: SecretSourceFile, err: ErrBlankSecretFile}},
+	}
+	check := func(t *testing.T, got resolved, w want, keySet bool) {
+		t.Helper()
+		assertSecretErr(t, got.err, w.err)
+		if got.value != w.value || got.source != w.source || got.keySet != keySet {
+			t.Errorf("SecretWithSource = (%q, %q, keySet %v), want (%q, %q, keySet %v)",
+				got.value, got.source, got.keySet, w.value, w.source, keySet)
+		}
+	}
+	for _, mode := range secretModes {
+		for _, tc := range absentFile {
+			t.Run(mode+"/KEY_FILE absent, "+tc.name, func(t *testing.T) {
+				got := resolveIn(t, mode, key, secretCase{key: tc.key})
+				check(t, got, tc.want, tc.key.ok)
+				if len(got.opened) != 0 {
+					t.Errorf("opened %q with KEY_FILE absent", got.opened)
+				}
+			})
+		}
+		for _, tc := range presentFile {
+			for _, k := range absentFile {
+				t.Run(mode+"/"+tc.name+", "+k.name, func(t *testing.T) {
+					c := tc.c
+					c.key = k.key
+					got := resolveIn(t, mode, key, c)
+					check(t, got, tc.want, k.key.ok)
+					if errors.Is(tc.want.err, ErrBlankSecretFilePath) && len(got.opened) != 0 {
+						t.Errorf("opened %q for a blank KEY_FILE, want nothing opened", got.opened)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestSecret_agrees_with_SecretWithSource pins that Secret answers the value and
+// error SecretWithSource does, on a Source and at package level.
+func TestSecret_agrees_with_SecretWithSource(t *testing.T) {
+	p := writeSecretFile(t, t.TempDir(), "secret", "shared\n")
+	for _, tc := range []struct {
+		name      string
+		key, file envVar
+	}{
+		{"file channel", present("ignored"), present(p)},
+		{"env channel", present("plain"), envVar{}},
+		{"neither", envVar{}, envVar{}},
+		{"blank KEY_FILE", present("plain"), present("")},
+		{"unreadable file", present("ignored"), present(filepath.Join(t.TempDir(), "nope"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.key.apply(t, "ENVX_SWS")
+			tc.file.apply(t, "ENVX_SWS_FILE")
+
+			wantV, _, _, wantErr := SecretWithSource("ENVX_SWS")
+			for name, got := range map[string]func() (string, error){
+				"Secret":          func() (string, error) { v, err := Secret("ENVX_SWS"); return v.Reveal(), err },
+				"Source{}.Secret": func() (string, error) { v, err := Source{}.Secret("ENVX_SWS"); return v.Reveal(), err },
+			} {
+				gotV, gotErr := got()
+				if gotV != wantV.Reveal() {
+					t.Errorf("%s = %q, SecretWithSource = %q; they must agree", name, gotV, wantV.Reveal())
+				}
+				if (gotErr == nil) != (wantErr == nil) || gotErr != nil && gotErr.Error() != wantErr.Error() {
+					t.Errorf("%s err = %v, SecretWithSource err = %v; they must agree", name, gotErr, wantErr)
+				}
+			}
+		})
+	}
 }
 
 // The file channel answers the value as written, minus one trailing line ending, so it agrees with KEY.
@@ -80,10 +237,7 @@ func TestSecretWithSource_file_channel_returns_the_value_as_written(t *testing.T
 		"interior whitespace is untouched":        {content: "two words\n", want: "two words"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := filepath.Join(t.TempDir(), "secret")
-			if err := os.WriteFile(p, []byte(tc.content), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			p := writeSecretFile(t, t.TempDir(), "secret", tc.content)
 			t.Setenv("ENVX_SWS", "")
 			t.Setenv("ENVX_SWS_FILE", p)
 
@@ -101,10 +255,10 @@ func TestSecretWithSource_file_channel_returns_the_value_as_written(t *testing.T
 	}
 }
 
-// TestSecretWithSource_channels_agree_on_the_value is the property the trim rule exists
-// to protect: for a secret an operator could write into either channel, both channels
-// must resolve to the SAME string. A caller that validates the credential (rejecting edge
-// whitespace, say) must not get a different verdict per delivery mechanism.
+// TestSecretWithSource_channels_agree_on_the_value is the property the trim rule
+// exists to protect: a secret written to a file as one POSIX line, its bytes and a
+// terminating newline (https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap03.html#tag_03_206),
+// resolves to what KEY holds, a secret that itself ends in a newline included.
 func TestSecretWithSource_channels_agree_on_the_value(t *testing.T) {
 	for _, secret := range []string{
 		"s3cret",
@@ -114,13 +268,11 @@ func TestSecretWithSource_channels_agree_on_the_value(t *testing.T) {
 		"two words",
 		"with\u00a0nbsp",
 		"https://discord.com/api/webhooks/1/tok en",
+		"ends in a newline\n",
+		"ends in a CRLF\r\n",
 	} {
 		t.Run(secret, func(t *testing.T) {
-			// The file channel: the secret plus the line ending a file inevitably gains.
-			p := filepath.Join(t.TempDir(), "secret")
-			if err := os.WriteFile(p, []byte(secret+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			p := writeSecretFile(t, t.TempDir(), "secret", secret+"\n")
 			t.Setenv("ENVX_SWS", secret)
 			t.Setenv("ENVX_SWS_FILE", p)
 			fromFile, src, _, err := SecretWithSource("ENVX_SWS")
@@ -128,7 +280,7 @@ func TestSecretWithSource_channels_agree_on_the_value(t *testing.T) {
 				t.Fatalf("file channel = (%q, %q, %v), want (_, %q, nil)", fromFile, src, err, SecretSourceFile)
 			}
 
-			t.Setenv("ENVX_SWS_FILE", "")
+			unsetEnv(t, "ENVX_SWS_FILE")
 			fromEnv, src, _, err := SecretWithSource("ENVX_SWS")
 			if err != nil || src != SecretSourceEnv {
 				t.Fatalf("env channel = (%q, %q, %v), want (_, %q, nil)", fromEnv, src, err, SecretSourceEnv)
@@ -146,22 +298,12 @@ func TestSecretWithSource_channels_agree_on_the_value(t *testing.T) {
 // "the file you mounted is blank" is distinguishable from "the file is unusable" WITHOUT
 // matching this package's error text.
 func TestSecretWithSource_blank_file_is_a_distinct_sentinel(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "blank")
-	if err := os.WriteFile(p, []byte("  \n\t"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	p := writeSecretFile(t, t.TempDir(), "blank", "  \n\t")
 	t.Setenv("ENVX_SWS", "")
 	t.Setenv("ENVX_SWS_FILE", p)
 
 	_, src, _, err := SecretWithSource("ENVX_SWS")
-	if !errors.Is(err, ErrBlankSecretFile) {
-		t.Fatalf("SecretWithSource(blank file) = %v, want ErrBlankSecretFile", err)
-	}
-	// Not a MissingError: the operator DID configure a file, and collapsing the two
-	// would hide a broken secret mount behind a caller's default for absence.
-	if _, ok := errors.AsType[*MissingError](err); ok {
-		t.Error("blank file reported as *MissingError; a configured-but-blank file is not an absent one")
-	}
+	assertSecretErr(t, err, ErrBlankSecretFile)
 	if src != SecretSourceFile {
 		t.Errorf("source = %q, want %q even on the error path", src, SecretSourceFile)
 	}
@@ -174,67 +316,104 @@ func TestSecretWithSource_unreadable_file_keeps_the_channel(t *testing.T) {
 	t.Setenv("ENVX_SWS", "from-env")
 	t.Setenv("ENVX_SWS_FILE", filepath.Join(t.TempDir(), "does-not-exist"))
 
-	v, src, _, err := SecretWithSource("ENVX_SWS")
+	v, src, keySet, err := SecretWithSource("ENVX_SWS")
 	if err == nil {
 		t.Fatalf("SecretWithSource(missing file) = %q, nil; want an error rather than the env fallback", v)
 	}
 	if !v.IsZero() {
 		t.Errorf("value = %q, want empty: an unusable file must never fall back to the env value", v)
 	}
-	if src != SecretSourceFile {
-		t.Errorf("source = %q, want %q", src, SecretSourceFile)
+	if src != SecretSourceFile || !keySet {
+		t.Errorf("(source, keySet) = (%q, %v), want (%q, true)", src, keySet, SecretSourceFile)
 	}
 }
 
-// TestSecretWithSource_never_leaks_the_value pins this package's standing rule against
-// the new error path: errors carry the key and the path, never the secret.
+// TestSecretWithSource_never_leaks_the_value pins the standing rule on every
+// file error: errors name KEY_FILE, never KEY's value or the file path.
 func TestSecretWithSource_never_leaks_the_value(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "blank")
-	if err := os.WriteFile(p, []byte("   "), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	p := writeSecretFile(t, t.TempDir(), "canary-blank", "   ")
 	const sentinel = "sentinel-secret-value"
 	t.Setenv("ENVX_SWS", sentinel)
 	t.Setenv("ENVX_SWS_FILE", p)
 
 	_, _, _, err := SecretWithSource("ENVX_SWS")
-	if err == nil {
-		t.Fatal("want an error for a blank file")
-	}
-	if strings.Contains(err.Error(), sentinel) {
-		t.Errorf("error %q leaked the secret value", err)
-	}
-	if !strings.Contains(err.Error(), "ENVX_SWS") || !strings.Contains(err.Error(), p) {
-		t.Errorf("error %q must name the key and the path so the mount is diagnosable", err)
+	assertErrorOmits(t, err, sentinel)
+	assertErrorOmits(t, err, "canary-blank")
+	if !strings.Contains(err.Error(), "ENVX_SWS_FILE") {
+		t.Errorf("error %q must name ENVX_SWS_FILE so the operator knows which variable to fix", err)
 	}
 }
 
-// TestSecret_delegates_to_SecretWithSource pins that the two cannot drift: Secret is a
-// thin wrapper, so every resolution rule and every error is shared by construction.
-func TestSecret_delegates_to_SecretWithSource(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(p, []byte("shared\n"), 0o600); err != nil {
+// TestSecretFilePath answers the path KEY_FILE names after the checks Secret
+// makes before it opens a file, and opens nothing. A blank or rejected value
+// fails as Secret does, naming KEY_FILE but never its value.
+func TestSecretFilePath(t *testing.T) {
+	const key Key = "ENVX_SFP"
+	for name, tc := range map[string]struct {
+		keyFile envVar
+		want    string
+		wantOK  bool
+		wantErr error
+	}{
+		"unset":                       {},
+		"empty":                       {keyFile: present(""), wantErr: ErrBlankSecretFilePath},
+		"whitespace only":             {keyFile: present(" \t"), wantErr: ErrBlankSecretFilePath},
+		"an absolute path":            {keyFile: present("/run/secrets/token"), want: "/run/secrets/token", wantOK: true},
+		"a relative path":             {keyFile: present("secrets/token"), want: "secrets/token", wantOK: true},
+		"a dotted name is not a ..":   {keyFile: present("/run/secrets/key..v2"), want: "/run/secrets/key..v2", wantOK: true},
+		"a traversal":                 {keyFile: present("/run/secrets/../canary-traversal"), wantErr: ErrSecretFilePathRejected},
+		"an unclean spelling":         {keyFile: present("/run//secrets/canary-unclean"), wantErr: ErrSecretFilePathRejected},
+		"a secret pasted as the path": {keyFile: present("https://discord.com/api/webhooks/1/canary-pasted"), wantErr: ErrSecretFilePathRejected},
+	} {
+		for _, mode := range secretModes {
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				t.Setenv(string(key), "from-env")
+				var got string
+				var ok bool
+				var err error
+				o := &fakeOpener{}
+				if mode == "process" {
+					tc.keyFile.apply(t, secretFileKey(key))
+					got, ok, err = SecretFilePath(key)
+				} else {
+					env := map[string]string{string(key): "from-env"}
+					tc.keyFile.addTo(env, secretFileKey(key))
+					got, ok, err = Source{Lookup: mapLookup(env), Open: o.Open}.SecretFilePath(key)
+				}
+				if got != tc.want || ok != tc.wantOK {
+					t.Errorf("SecretFilePath = (%q, %v), want (%q, %v)", got, ok, tc.want, tc.wantOK)
+				}
+				assertSecretErr(t, err, tc.wantErr)
+				if err != nil {
+					assertErrorOmits(t, err, "canary-")
+					assertErrorOmits(t, err, "from-env")
+					if !strings.Contains(err.Error(), "ENVX_SFP_FILE") {
+						t.Errorf("err = %q, want it to name ENVX_SFP_FILE", err)
+					}
+				}
+				if len(o.names) != 0 {
+					t.Errorf("SecretFilePath opened %q, want nothing opened", o.names)
+				}
+			})
+		}
+	}
+}
+
+// TestSecretFilePath_agrees_with_Secret pins that the path SecretFilePath
+// accepts is the one Secret reads, so an app that reopens it gets the secret.
+func TestSecretFilePath_agrees_with_Secret(t *testing.T) {
+	p := writeSecretFile(t, t.TempDir(), "token", "s3cret\n")
+	t.Setenv("ENVX_SFP_FILE", p)
+	path, ok, err := SecretFilePath("ENVX_SFP")
+	if err != nil || !ok || path != p {
+		t.Fatalf("SecretFilePath = (%q, %v, %v), want (%q, true, nil)", path, ok, err, p)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ name, env, file string }{
-		{"file channel", "ignored", p},
-		{"env channel", "plain", ""},
-		{"neither", "", ""},
-		{"unreadable file", "ignored", filepath.Join(t.TempDir(), "nope")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("ENVX_SWS", tc.env)
-			t.Setenv("ENVX_SWS_FILE", tc.file)
-
-			wantV, _, _, wantErr := SecretWithSource("ENVX_SWS")
-			gotV, gotErr := Secret("ENVX_SWS")
-
-			if gotV.Reveal() != wantV.Reveal() {
-				t.Errorf("Secret = %q, SecretWithSource = %q; they must agree", gotV.Reveal(), wantV.Reveal())
-			}
-			if (gotErr == nil) != (wantErr == nil) {
-				t.Errorf("Secret err = %v, SecretWithSource err = %v; they must agree", gotErr, wantErr)
-			}
-		})
+	v, err := Secret("ENVX_SFP")
+	if err != nil || v.Reveal() != strings.TrimSuffix(string(data), "\n") {
+		t.Errorf("Secret = (%q, %v), want the content of the path SecretFilePath answered", v.Reveal(), err)
 	}
 }

@@ -5,18 +5,22 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // recorder is a minimal slog.Handler capturing messages + attrs so tests can
 // assert on the Warn diagnostics without an external dependency.
 type recorder struct {
-	mu   sync.Mutex
-	msgs []string
-	keys []string // the "key" attr of each record
+	mu     sync.Mutex
+	msgs   []string
+	keys   []string // the "key" attr of each record
+	values []string // the "value" attr of each record
 }
 
 func (*recorder) Enabled(context.Context, slog.Level) bool { return true }
@@ -26,8 +30,11 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 	defer r.mu.Unlock()
 	r.msgs = append(r.msgs, rec.Message)
 	rec.Attrs(func(a slog.Attr) bool {
-		if a.Key == "key" {
+		switch a.Key {
+		case "key":
 			r.keys = append(r.keys, a.Value.String())
+		case "value":
+			r.values = append(r.values, a.Value.String())
 		}
 		return true
 	})
@@ -239,5 +246,64 @@ func TestWarnCarriesKey(t *testing.T) {
 	Bool("ENVX_TEST_KEYATTR", false)
 	if len(rec.keys) != 1 || rec.keys[0] != "ENVX_TEST_KEYATTR" {
 		t.Errorf("warn key attrs = %v, want [ENVX_TEST_KEYATTR]", rec.keys)
+	}
+}
+
+// assertCappedEcho checks one echo of a rejected value against the 64-byte cap
+// every echo shares: a Go string literal of at most 64 bytes that is the whole
+// value when its quoted form fits, else a prefix of the value with "..." added.
+// The quoting escapes CR and LF, which OWASP's Logging Cheat Sheet asks a log
+// writer to neutralise ("Event collection").
+func assertCappedEcho(t *testing.T, echo, value string) {
+	t.Helper()
+	if len(echo) > 64 {
+		t.Errorf("echo is %d bytes, want at most 64: %s", len(echo), echo)
+	}
+	if strings.ContainsAny(echo, "\r\n") {
+		t.Errorf("echo %q holds a raw CR or LF", echo)
+	}
+	unquoted, err := strconv.Unquote(echo)
+	if err != nil {
+		t.Fatalf("echo %s is not a Go string literal: %v", echo, err)
+	}
+	if len(strconv.Quote(value)) <= 64 {
+		if unquoted != value {
+			t.Errorf("echo = %s, want the whole value %q", echo, value)
+		}
+		return
+	}
+	prefix, cut := strings.CutSuffix(unquoted, "...")
+	if !cut || !strings.HasPrefix(value, prefix) || !utf8.ValidString(prefix) {
+		t.Errorf("echo = %s, want a valid UTF-8 prefix of %q followed by ...", echo, value)
+	}
+}
+
+// TestWarn_caps_the_echoed_value pins the tolerant getters' Warn: the trimmed
+// value is echoed so a typo can be fixed, but capped, since a long value or a
+// secret wired to the wrong key would otherwise reach the log whole.
+func TestWarn_caps_the_echoed_value(t *testing.T) {
+	long := strings.Repeat("s3cret-", 30)
+	for name, tc := range map[string]struct {
+		value string
+		read  func(Key)
+	}{
+		"a short bool":             {value: "ture", read: func(k Key) { Bool(k, false) }},
+		"a long int":               {value: long, read: func(k Key) { Int(k, 0) }},
+		"a long duration":          {value: "5" + long, read: func(k Key) { Duration(k, 0) }},
+		"padding is trimmed":       {value: "  ture\t", read: func(k Key) { Bool(k, false) }},
+		"an interior line break":   {value: "1\n2", read: func(k Key) { Int(k, 0) }},
+		"a multibyte value":        {value: strings.Repeat("é", 40), read: func(k Key) { Int(k, 0) }},
+		"a value of invalid UTF-8": {value: "\xff\xfe", read: func(k Key) { Int(k, 0) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := captureWarns(t)
+			t.Setenv("ENVX_TEST_ECHO", tc.value)
+			tc.read("ENVX_TEST_ECHO")
+			if len(rec.values) != 1 {
+				t.Fatalf("value attrs = %q, want one", rec.values)
+			}
+			// Windows stores the environment as UTF-16, so read back what it kept (syscall/wtf8_windows.go).
+			assertCappedEcho(t, rec.values[0], strings.TrimSpace(os.Getenv("ENVX_TEST_ECHO")))
+		})
 	}
 }

@@ -2,13 +2,16 @@ package envx
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode/utf8"
 )
@@ -218,24 +221,48 @@ func FuzzDuration(f *testing.F) {
 	})
 }
 
-// FuzzSecretPath asserts the KEY_FILE path guard never panics and never opens
-// a traversal path, and pins the blank-pointer invariant: a blank KEY_FILE
-// never delivers a secret from the file channel.
+// FuzzSecretPath drives KEY_FILE through an injected Source, so no fuzzed
+// path reaches the filesystem, and checks three invariants for any value: a
+// blank KEY_FILE refuses with ErrBlankSecretFilePath and opens nothing; a
+// rejected path is never opened; and no error carries KEY_FILE's value. The
+// last uses a marker no envx message contains, prefixed to the fuzzed value.
 func FuzzSecretPath(f *testing.F) {
-	silenceWarns(f)
-	for _, s := range []string{"", "/run/secrets/token", "../etc/passwd", "a/../../b", "/dev/null", " ", "   ", "\t\n"} {
+	for _, s := range []string{"", "/run/secrets/token", "/run/secrets/dir", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
 		f.Add(s)
 	}
+	files := fstest.MapFS{
+		"run/secrets/token": {Data: []byte("s3cret\n")},
+		"run/secrets/dir/x": {Data: []byte("x")},
+	}
+	resolve := func(path string) (SecretSource, []string, error) {
+		o := &fakeOpener{files: files}
+		env := map[string]string{"ENVX_FUZZ_SEC": "from-env", "ENVX_FUZZ_SEC_FILE": path}
+		_, src, _, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
+		return src, o.names, err
+	}
 	f.Fuzz(func(t *testing.T, p string) {
-		if p == "" || strings.ContainsRune(p, 0) {
-			// setenv rejects NUL; the empty pointer selects no file channel at all
-			// and is pinned by the table tests instead.
-			t.Skip()
+		src, opened, err := resolve(p)
+		if src != SecretSourceFile {
+			t.Errorf("source = %q for a present KEY_FILE %q, want %q", src, p, SecretSourceFile)
 		}
-		t.Setenv("ENVX_FUZZ_SEC_FILE", p)
-		v, src, _, err := SecretWithSource("ENVX_FUZZ_SEC")
-		if strings.TrimSpace(p) == "" && src == SecretSourceFile && err == nil {
-			t.Errorf("blank pointer %q delivered a secret from the file channel (value length %d)", p, len(v.Reveal()))
+		if strings.TrimSpace(p) == "" {
+			if !errors.Is(err, ErrBlankSecretFilePath) || len(opened) != 0 {
+				t.Errorf("blank KEY_FILE %q: err = %v, opened %q; want ErrBlankSecretFilePath and nothing opened", p, err, opened)
+			}
+		}
+		if errors.Is(err, ErrSecretFilePathRejected) && len(opened) != 0 {
+			t.Errorf("rejected KEY_FILE %q was opened as %q", p, opened)
+		}
+
+		const marker = "/qzxv-"
+		_, _, err = resolve(marker + p)
+		if err != nil {
+			if _, ok := errors.AsType[*fs.PathError](err); ok {
+				t.Errorf("KEY_FILE %q: a *fs.PathError is reachable from %v", marker+p, err)
+			}
+			if strings.Contains(fmt.Sprintf("%v %+v %#v", err, err, err), "qzxv") {
+				t.Errorf("KEY_FILE %q: the error carries the path: %v", marker+p, err)
+			}
 		}
 	})
 }
