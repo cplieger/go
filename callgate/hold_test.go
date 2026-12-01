@@ -424,5 +424,5 @@ func TestRefusedAttemptClosesBody(t *testing.T) {
 
 type closeBody struct{ closed bool }
 
-func (c *closeBody) Read([]byte) (int, error) { return 0, io.EOF }
-func (c *closeBody) Close() error             { c.closed = true; return nil }
+func (*closeBody) Read([]byte) (int, error) { return 0, io.EOF }
+func (c *closeBody) Close() error           { c.closed = true; return nil }
