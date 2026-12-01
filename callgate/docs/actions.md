@@ -8,16 +8,20 @@ This page describes how an app sends a write through the gate, decides whether a
 
 Admission and the waits before the send (a trial read, the spacing, a slot) follow the caller's context, so a write queued from a tab the person closed is never sent: `Act` answers `OutcomeRefused` with the context's error. Once the send starts, `fn` runs on the caller's context values without its cancellation, so a person who closes the tab then never turns a sent write into an unknown one. When the caller's context has a deadline, `fn` still ends at it, and a write cut there is `OutcomeUnknown`.
 
-`fn` must send at most one attempt, because the gate cannot see a retry inside it. callgate adds no `Idempotency-Key` header to a write, so the retrying transport of [httpclient](https://github.com/cplieger/go/tree/main/httpclient), which retries a `POST` or another unsafe method only when it carries that header or the client sets `RetryNonIdempotent`, sends the write once. An action's client never sets `RetryNonIdempotent`.
+`fn` must send at most one write, because the gate cannot tell a retry of it from a second write. `Wrap` tells a write by `WriteCap.Mutates`, else by a method other than `GET` or `HEAD`, and reads may come before and after it. callgate adds no `Idempotency-Key` header to a write, so the retrying transport of [httpclient](https://github.com/cplieger/go/tree/main/httpclient), which retries a `POST` or another unsafe method only when it carries that header or the client sets `RetryNonIdempotent`, sends the write once. An action's client never sets `RetryNonIdempotent`.
 
-callgate adds no retry loop of its own: outbound retries belong to httpclient, and a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. A write that `Wrap` counts toward the write cap is refused `write_unreserved` and sent nowhere when a retry finds its reservation spent, as [The write cap and the time cap](write-cap.md) describes. The attempt sent before that retry may have run, so the call learns it as a `Transient` answer and `Act` answers `OutcomeUnknown`.
+callgate adds no retry loop of its own: outbound retries belong to httpclient, and a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. A write that `Wrap` counts toward the write cap is refused `write_unreserved` and sent nowhere when a retry finds its reservation spent, as [The write cap and the time cap](write-cap.md) describes.
+
+Each attempt teaches from its own answer, never from a later refusal. When `Wrap` refuses an attempt after one it sent got no answer (a cut connection, a timeout), the call learns that attempt as a `Transient` answer, because it may have run. A refusal after an answered attempt, of any status, teaches nothing: the answer already taught what it said.
+
+When another attempt reaches `Wrap` after the write, refused or sent, the write's own answer decides `Act`'s outcome: a 2xx is `OutcomeOK`, a status httpclient retries other than 429 is `OutcomeUnknown`, any other status is `OutcomeRefused`, and no answer is decided by its cause as rule 6 below decides it. When `Wrap` sent only reads, nothing was written, and `Act` answers `OutcomeRefused`.
 
 ## The outcome
 
 `OutcomeOf(err, answer)` decides, in this order:
 
 1. A nil error is `OutcomeOK`.
-2. A `*RefusedError` from the gate anywhere in the error is `OutcomeRefused`, because admission refuses before anything is sent. `Act` answers `OutcomeUnknown` instead when `Wrap` sent an attempt of the action and then refused its retry: a retrying client sends again only after a retryable answer, which may follow a write that ran.
+2. A `*RefusedError` from the gate anywhere in the error is `OutcomeRefused`, because admission refuses before anything is sent.
 3. An `Unsure` answer is `OutcomeUnknown`. The app's classifier sets `Unsure` when its client says the call may have run whatever its status, such as a merge the upstream accepted with no verdict yet.
 4. `Refused`, `Limited`, `Deferred`, or `OK` with an error, is `OutcomeRefused`: the upstream answered and refused, or the client held the call and sent nothing.
 5. `Transient` with a status is `OutcomeRefused` when the answer is `Attributed` to the upstream itself, else `OutcomeUnknown`. A reverse proxy's 502 or 504 after it forwarded the request looks the same as the upstream's own, so only an attributed status shows the write did not run.
@@ -50,6 +54,6 @@ The app calls `Check` and `Start` under the item's lock, the same lock it takes 
 
 ## Bounds
 
-- One attempt per action.
+- One write per action.
 - The action within the caller's deadline.
 - One cooldown entry per live (action, item) key, removed after its deadline.

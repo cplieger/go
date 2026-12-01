@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -462,5 +464,79 @@ func TestCooldownRules(t *testing.T) {
 		if err := c.Check("grab", "item-1"); err != nil {
 			t.Errorf("an action with no duration cooled down: %v", err)
 		}
+	})
+}
+
+// TestActWriteThenRefusedRead: the write Act sends decides its outcome, and
+// a read refused after it changes nothing.
+func TestActWriteThenRefusedRead(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		write roundTripFunc
+		want  callgate.Outcome
+	}{
+		{"accepted", status(http.StatusOK), callgate.OutcomeOK},
+		{"conflict", status(http.StatusConflict), callgate.OutcomeRefused},
+		{"rate_limited", status(http.StatusTooManyRequests), callgate.OutcomeRefused},
+		{"unavailable", status(http.StatusServiceUnavailable), callgate.OutcomeUnknown},
+		{"cut", cut, callgate.OutcomeUnknown},
+		{"no_dial", func(*http.Request) (*http.Response, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		}, callgate.OutcomeRefused},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = poolOf })
+			b := g.Bind(secret("key-a"))
+			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodPost {
+					return tc.write(r)
+				}
+				return status(http.StatusOK)(r)
+			}))
+			_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(20 * time.Minute)})))
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				_ = send(ctx, rt, http.MethodPost, "graphql", nil)
+				return send(ctx, rt, http.MethodGet, "core", nil)
+			})
+			if res.Outcome != tc.want {
+				t.Errorf("Act = %+v, want outcome %d", res, tc.want)
+			}
+			if tc.want == callgate.OutcomeOK && res.Err != nil {
+				t.Errorf("Act = %+v, want no error for an accepted write", res)
+			}
+			if s := g.State(); s.Code == callgate.StateUnreachable {
+				t.Errorf("State = %+v, want no cooldown from one action", s)
+			}
+		})
+	}
+}
+
+// TestActReadsOnly: an action whose fn sent only reads through Wrap wrote
+// nothing, whatever those reads met.
+func TestActReadsOnly(t *testing.T) {
+	inBubble(t, "read_cut", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		rt := g.Wrap(roundTripFunc(cut))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return send(ctx, rt, http.MethodGet, "", nil)
+		})
+		if res.Outcome != callgate.OutcomeRefused || res.Err == nil {
+			t.Errorf("Act = %+v, want OutcomeRefused for a cut read and no write", res)
+		}
+	})
+	inBubble(t, "read_cut_then_held", func(t *testing.T) {
+		g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = poolOf })
+		b := g.Bind(secret("key-a"))
+		rt := g.Wrap(roundTripFunc(cut))
+		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(20 * time.Minute)})))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			_ = send(ctx, rt, http.MethodGet, "graphql", nil)
+			return send(ctx, rt, http.MethodPost, "core", nil)
+		})
+		if res.Outcome != callgate.OutcomeRefused {
+			t.Errorf("Act = %+v, want OutcomeRefused: the write was refused before it was sent", res)
+		}
+		refusal(t, res.Err, "upstream_held")
 	})
 }

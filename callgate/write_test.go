@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -589,13 +591,10 @@ func TestReleaseKeepsOtherReservations(t *testing.T) {
 	})
 }
 
-// sentThenRefused is a gate whose keyed write is answered 503 once and whose
-// retry finds its one reserved unit spent, with the action's fn.
-func sentThenRefused(t *testing.T) (*callgate.Gate, *callgate.Binding, *callgate.Reservation, func(context.Context) error) {
+// sentThenRefused is a gate whose keyed write is answered by first once and
+// whose retry finds its one reserved unit spent, with the action's fn.
+func sentThenRefused(t *testing.T, first roundTripFunc) (*callgate.Binding, *callgate.Reservation, func(context.Context) error) {
 	t.Helper()
-	first := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
-	})
 	g := newGate(t, newStore(), githubWrites(&writeStore{}))
 	retry := httpclient.NewRetryRoundTripper(g.Wrap(first), httpclient.TransportConfig{MaxAttempts: 3, BaseDelay: time.Second})
 	r, err := g.Reserve(t.Context(), 1)
@@ -614,28 +613,50 @@ func sentThenRefused(t *testing.T) (*callgate.Gate, *callgate.Binding, *callgate
 		}
 		return resp.Body.Close()
 	}
-	return g, g.Bind(secret("key-a")), r, fn
+	return g.Bind(secret("key-a")), r, fn
+}
+
+// cut is an attempt the connection reset before any answer.
+func cut(*http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+}
+
+// status is an attempt answered code.
+func status(code int) roundTripFunc {
+	return func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+	}
 }
 
 // TestRefusedRetryAfterSentWrite: a write sent once and then refused on its
-// retry may have run, and its first answer still teaches the gate.
+// retry may have run. The gate learns a Transient answer only from an
+// attempt that got no answer, never from its own refusal.
 func TestRefusedRetryAfterSentWrite(t *testing.T) {
-	inBubble(t, "act_is_unknown", func(t *testing.T) {
-		_, b, r, fn := sentThenRefused(t)
-		res := b.Act(callgate.WithReservation(t.Context(), r), callgate.Person, fn)
-		if res.Outcome != callgate.OutcomeUnknown {
-			t.Errorf("Act = %+v, want OutcomeUnknown for a write sent before its retry was refused", res)
-		}
-		refusal(t, res.Err, "write_unreserved")
-	})
-	inBubble(t, "call_learns_the_send", func(t *testing.T) {
-		_, b, r, fn := sentThenRefused(t)
-		for range 4 {
-			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
-		}
-		_ = b.Call(callgate.WithReservation(t.Context(), r), callgate.Person, fn)
-		if called, err := ran(t, b, callgate.Background); called {
-			t.Errorf("Background after four transients and a sent write refused on retry: ran, err %v; want upstream_cooling", err)
-		}
-	})
+	for _, tc := range []struct {
+		name   string
+		first  roundTripFunc
+		cooled bool
+	}{
+		{"cut", cut, true},
+		{"answered_503", status(http.StatusServiceUnavailable), false},
+	} {
+		inBubble(t, tc.name+"/act_is_unknown", func(t *testing.T) {
+			b, r, fn := sentThenRefused(t, tc.first)
+			res := b.Act(callgate.WithReservation(t.Context(), r), callgate.Person, fn)
+			if res.Outcome != callgate.OutcomeUnknown {
+				t.Errorf("Act = %+v, want OutcomeUnknown for a write sent before its retry was refused", res)
+			}
+			refusal(t, res.Err, "write_unreserved")
+		})
+		inBubble(t, tc.name+"/call_learns", func(t *testing.T) {
+			b, r, fn := sentThenRefused(t, tc.first)
+			for range 4 {
+				_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
+			}
+			_ = b.Call(callgate.WithReservation(t.Context(), r), callgate.Person, fn)
+			if called, err := ran(t, b, callgate.Background); called == tc.cooled {
+				t.Errorf("Background after four transients and a sent write refused on retry: ran %v, err %v; want cooled %v", called, err, tc.cooled)
+			}
+		})
+	}
 }

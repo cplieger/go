@@ -51,7 +51,7 @@ A `Reservation` counts its writes on the `WriteCap` it was taken from, whatever 
 3. An attempt `Mutates` marks is committed to the store with `AddWrite` and drawn from the context's reservation, under the gate's write lock, and only then sent. A commit that fails sends nothing, keeps the unit and answers `store_unavailable`. A check made at any moment sees each write as reserved or counted, never as neither, and a restart inside the window keeps the count.
 4. A marked attempt with no reservation in its context, or one released, ended, taken from another gate or with no unit left, is refused `write_unreserved` and sent nowhere. This is a fault in the app's code, never an answer for its client. The spent case is a keyed write a retrying client sends again, which would otherwise let writes pass `Limit`.
 
-Every refusal from `Wrap` is a `*RefusedError`, which a call's classifier never sees: the call answers it as it is.
+Every refusal from `Wrap` is a `*RefusedError`, which a call's classifier never sees: the call answers it as it is. It teaches the gate nothing, unless the attempt sent before it got no answer, which the call learns as a `Transient` answer.
 
 ## The time cap
 

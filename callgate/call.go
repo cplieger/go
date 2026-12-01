@@ -3,7 +3,8 @@ package callgate
 import (
 	"context"
 	"errors"
-	"sync/atomic"
+	"net/http"
+	"sync"
 	"time"
 
 	"github.com/cplieger/go/httpclient"
@@ -25,10 +26,69 @@ const (
 	sentKey
 )
 
-// attempts counts the attempts g's Wrap sent inside one call.
+// attempts is what g's Wrap saw of one call's attempts.
 type attempts struct {
-	g *Gate
-	n atomic.Int32
+	g  *Gate
+	tr trail
+	mu sync.Mutex
+}
+
+// trail is the attempts of a call: the last one sent, the last write sent,
+// and whether another attempt came to Wrap after that write.
+type trail struct {
+	last, write sent
+	afterWrite  bool
+}
+
+// sent is one attempt Wrap sent and whether, as a write, it ran: answered
+// tells a response from no answer, whose cause is kept.
+type sent struct {
+	cause    httpclient.Cause
+	outcome  Outcome
+	ok       bool
+	answered bool
+}
+
+// arrive marks an attempt come to Wrap, refused or not.
+func (n *attempts) arrive() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.tr.afterWrite = n.tr.write.ok
+}
+
+// answered records an attempt sent, a write when write is set, and the
+// response or error it met. A 2xx ran, a status httpclient retries other
+// than 429 may have, any other status did not, and no answer is told by its
+// cause as OutcomeOf tells it.
+func (n *attempts) answered(write bool, resp *http.Response, err error) {
+	a := sent{ok: true, outcome: OutcomeRefused}
+	if err != nil {
+		a.cause = httpclient.CauseOf(err)
+		if !unsent(a.cause) {
+			a.outcome = OutcomeUnknown
+		}
+	} else {
+		a.answered = true
+		se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
+		switch {
+		case !failed:
+			a.outcome = OutcomeOK
+		case se.IsTransient():
+			a.outcome = OutcomeUnknown
+		}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.tr.last = a
+	if write {
+		n.tr.write, n.tr.afterWrite = a, false
+	}
+}
+
+func (n *attempts) trail() trail {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.tr
 }
 
 // classOf is the class of the call ctx runs under, 0 outside any call.
@@ -52,13 +112,13 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 }
 
 // callEnd is how one call ended: its Observer result, fn's time, the answer
-// learned from fn's error, whether fn ran and whether Wrap sent an attempt.
+// learned from fn's error, whether fn ran and what Wrap saw of it.
 type callEnd struct {
 	result string
 	answer Answer
 	took   time.Duration
+	trail  trail
 	ran    bool
-	sent   bool
 }
 
 // run admits, waits and runs fn on ctx. With detach, fn and its learning
@@ -99,11 +159,11 @@ func (b *Binding) run(ctx context.Context, c Class, detach bool, fn func(context
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
-	sent := &attempts{g: b.g}
+	seen := &attempts{g: b.g}
 	start := time.Now()
-	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, sent))
-	end = callEnd{took: time.Since(start), ran: true, sent: sent.n.Load() > 0}
-	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, end.sent)
+	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
+	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
+	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, end.trail.last)
 	return end, err
 }
 
@@ -182,9 +242,9 @@ func (g *Gate) refuse(code Code, until time.Time) error {
 
 // learn turns fn's error into the call's result, its answer and at most one
 // transition. A fn cut by ctx's end teaches nothing, and its answer is a
-// Transient one, since what it sent may have run. sent is whether Wrap sent
-// an attempt of the call.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, sent bool) (string, Answer, error) {
+// Transient one, since what it sent may have run. last is the attempt Wrap
+// sent last in the call.
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last sent) (string, Answer, error) {
 	switch {
 	case err == nil:
 		if b.live() {
@@ -198,13 +258,14 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, se
 	}
 	var a Answer
 	switch re, ok := errors.AsType[*RefusedError](err); {
-	case ok && !sent:
-		// Wrap refused the call's first attempt: nothing was sent.
+	case ok && (!last.ok || last.answered):
+		// Wrap's own refusal, after no attempt or an answered one, teaches
+		// nothing.
 		return string(re.Code), Answer{}, err
 	case ok:
-		// Wrap refused a retry, which follows only a retryable answer, so
-		// the attempt sent before it failed that way and may have run.
-		a = Answer{Kind: Transient, Unsure: true}
+		// The attempt sent before Wrap's refusal got no answer and may have
+		// run.
+		a = Answer{Kind: Transient, Unsure: true, Cause: last.cause}
 	default:
 		a = cfg.answer(err)
 	}

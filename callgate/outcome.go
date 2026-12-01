@@ -29,11 +29,9 @@ type Result struct {
 }
 
 // OutcomeOf decides whether a write that answered err, classified a, ran:
-// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused (Act
-// answers OutcomeUnknown instead when Wrap sent an attempt of the action
-// before refusing its retry), then an
-// Unsure answer OutcomeUnknown, an answer that refused OutcomeRefused, and
-// a Transient answer by its attribution or cause. It needs no Binding, so a
+// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused, then an
+// Unsure answer OutcomeUnknown, an answer that refused OutcomeRefused, and a
+// Transient answer by its attribution or cause. It needs no Binding, so a
 // write that crosses no gate builds its own Answer. An answer of no Kind is
 // OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
@@ -57,13 +55,20 @@ func OutcomeOf(err error, a Answer) Outcome {
 			}
 			return OutcomeUnknown
 		}
-		// These fail before a request byte is written.
-		switch a.Cause {
-		case httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS:
+		if unsent(a.Cause) {
 			return OutcomeRefused
 		}
 	}
 	return OutcomeUnknown
+}
+
+// unsent reports a cause that fails before a request byte is written.
+func unsent(c httpclient.Cause) bool {
+	switch c {
+	case httpclient.CauseDNS, httpclient.CauseRefused, httpclient.CauseTLS:
+		return true
+	}
+	return false
 }
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
@@ -72,24 +77,37 @@ func OutcomeOf(err error, a Answer) Outcome {
 // nothing (OutcomeRefused with ctx's error); fn runs on ctx's values and
 // deadline without its cancel, so a caller who leaves after the send never
 // makes it unknown, and a fn cut by the deadline is OutcomeUnknown. fn must
-// send at most one attempt: the gate cannot see a retry inside it. Held
-// answers OutcomeRefused with ErrActionClass and runs nothing.
+// send at most one write: the gate cannot tell a retry of it from a second
+// one. Wrap tells a write by WriteCap.Mutates, else by a method other than
+// GET or HEAD. When an attempt reaches Wrap after the write, refused or
+// sent, the write's own answer decides: a 2xx OutcomeOK, a retryable status
+// other than 429 OutcomeUnknown, any other status OutcomeRefused, and no
+// answer by its cause as OutcomeOf decides. When Wrap sent only reads,
+// nothing was written: OutcomeRefused. Held answers OutcomeRefused with
+// ErrActionClass and runs nothing.
 func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) error) Result {
 	if c == Held {
 		return Result{Outcome: OutcomeRefused, Err: ErrActionClass}
 	}
 	end, err := b.run(ctx, c, true, fn)
 	b.g.observeCall(c, end.result, end.took)
-	switch {
+	var o Outcome
+	switch tr := end.trail; {
 	case err == nil:
 		return Result{Outcome: OutcomeOK}
 	case !end.ran:
 		return Result{Outcome: OutcomeRefused, Err: err}
-	case end.sent && end.answer.Unsure:
-		// A retry refused after a sent attempt: that attempt may have run.
-		return Result{Outcome: OutcomeUnknown, Answer: end.answer, Err: err}
+	case tr.write.ok && tr.afterWrite:
+		o = tr.write.outcome
+	case tr.last.ok && !tr.write.ok:
+		o = OutcomeRefused
+	default:
+		o = OutcomeOf(err, end.answer)
 	}
-	return Result{Outcome: OutcomeOf(err, end.answer), Answer: end.answer, Err: err}
+	if o == OutcomeOK {
+		return Result{Outcome: OutcomeOK}
+	}
+	return Result{Outcome: o, Answer: end.answer, Err: err}
 }
 
 // sendContext is ctx's values and deadline without its cancel.

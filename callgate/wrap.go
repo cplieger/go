@@ -30,13 +30,21 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if cfg.PoolOf != nil {
 		pool = cfg.PoolOf(r)
 	}
+	seen, _ := r.Context().Value(sentKey).(*attempts)
+	if seen != nil && seen.g != g {
+		seen = nil
+	}
+	if seen != nil {
+		seen.arrive()
+	}
 	err := g.admitAttempt(r, pool)
 	wc := cfg.WriteCap
 	res, _ := r.Context().Value(reservationKey).(*Reservation)
 	if res != nil && res.g == g {
 		wc = res.wc
 	}
-	if err == nil && wc != nil && mutates(wc, r) {
+	write := mutates(wc, r)
+	if err == nil && wc != nil && write {
 		err = g.turnOver(r, res, wc, cfg.Service)
 	}
 	if err != nil {
@@ -45,11 +53,11 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
-	if n, _ := r.Context().Value(sentKey).(*attempts); n != nil && n.g == g {
-		n.n.Add(1)
-	}
 	start := time.Now()
 	resp, err := t.next.RoundTrip(r)
+	if seen != nil {
+		seen.answered(write, resp, err)
+	}
 	if err != nil {
 		g.count(pool, start)
 		return nil, err

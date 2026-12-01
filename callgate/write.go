@@ -218,10 +218,10 @@ func (g *Gate) turnOver(r *http.Request, res *Reservation, wc *WriteCap, svc str
 	return nil
 }
 
-// mutates reports whether the write cap counts r: WriteCap.Mutates when
-// set, else every method but GET and HEAD.
+// mutates reports whether r is a write: WriteCap.Mutates when set, else
+// every method but GET and HEAD.
 func mutates(wc *WriteCap, r *http.Request) bool {
-	if wc.Mutates != nil {
+	if wc != nil && wc.Mutates != nil {
 		return wc.Mutates(r)
 	}
 	switch r.Method {

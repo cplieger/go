@@ -451,3 +451,28 @@ func TestWholeHoldNamedOverPoolHold(t *testing.T) {
 		}
 	})
 }
+
+// TestHeldReadAfterAnsweredRead: a Call that reads a free pool and is then
+// refused on a held one learns nothing from the refusal, so five such calls
+// leave Background running.
+func TestHeldReadAfterAnsweredRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, b, rt, _ := pooled(t)
+		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(20 * time.Minute)})))
+		two := func(ctx context.Context) error {
+			if err := send(ctx, rt, http.MethodGet, "graphql", nil); err != nil {
+				return err
+			}
+			return send(ctx, rt, http.MethodGet, "core", nil)
+		}
+		for range 5 {
+			refusal(t, b.Call(t.Context(), callgate.Person, two), "upstream_held")
+		}
+		if s := g.State(); s.Code == callgate.StateUnreachable {
+			t.Errorf("State = %+v after five answered reads, want no cooldown", s)
+		}
+		if called, err := ran(t, b, callgate.Background); !called {
+			t.Errorf("Background after five Calls refused upstream_held on their second read: err %v; want it run", err)
+		}
+	})
+}
