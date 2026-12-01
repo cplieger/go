@@ -65,6 +65,44 @@ func TestOutcomeOfTable(t *testing.T) {
 	}
 }
 
+// TestOutcomeOfCommandTable is an arr command's table: each row is the
+// Answer an arr client's classifier hands for one failure, and a command
+// may have run on a 2xx it could not attribute, on a retryable status the
+// arr did not attribute, and on every cause after the request was written.
+func TestOutcomeOfCommandTable(t *testing.T) {
+	sendErr := errors.New("command failed")
+	rows := []struct {
+		name string
+		a    callgate.Answer
+		want callgate.Outcome
+	}{
+		{"2xx_not_attributed", callgate.Answer{Kind: callgate.OK, Status: http.StatusCreated, Unsure: true}, callgate.OutcomeUnknown},
+		{"502_not_attributed", callgate.Answer{Kind: callgate.Transient, Status: http.StatusBadGateway}, callgate.OutcomeUnknown},
+		{"503_not_attributed", callgate.Answer{Kind: callgate.Transient, Status: http.StatusServiceUnavailable}, callgate.OutcomeUnknown},
+		{"503_attributed", callgate.Answer{Kind: callgate.Transient, Status: http.StatusServiceUnavailable, Attributed: true}, callgate.OutcomeRefused},
+		{"500_under_another_version", callgate.Answer{Kind: callgate.Transient, Status: http.StatusInternalServerError, Attributed: true}, callgate.OutcomeRefused},
+		{"send_check_refused", callgate.Answer{Kind: callgate.OK}, callgate.OutcomeRefused},
+		{"400_not_attributed", callgate.Answer{Kind: callgate.OK, Status: http.StatusBadRequest}, callgate.OutcomeRefused},
+		{"404_not_attributed", callgate.Answer{Kind: callgate.OK, Status: http.StatusNotFound}, callgate.OutcomeRefused},
+		{"401", callgate.Answer{Kind: callgate.Refused, Status: http.StatusUnauthorized}, callgate.OutcomeRefused},
+		{"403", callgate.Answer{Kind: callgate.OK, Status: http.StatusForbidden}, callgate.OutcomeRefused},
+		{"dns_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS}, callgate.OutcomeRefused},
+		{"refused_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseRefused}, callgate.OutcomeRefused},
+		{"tls_not_sent", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTLS}, callgate.OutcomeRefused},
+		{"timeout_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTimeout}, callgate.OutcomeUnknown},
+		{"reset_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseReset}, callgate.OutcomeUnknown},
+		{"unknown_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseUnknown}, callgate.OutcomeUnknown},
+		{"too_large_may_have_run", callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseTooLarge}, callgate.OutcomeUnknown},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			if got := callgate.OutcomeOf(sendErr, r.a); got != r.want {
+				t.Errorf("OutcomeOf(%+v) = %d, want %d", r.a, got, r.want)
+			}
+		})
+	}
+}
+
 func TestActCompletesAfterCallerCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())

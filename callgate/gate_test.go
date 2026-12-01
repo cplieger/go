@@ -408,6 +408,52 @@ func TestOKWithErrorTeachesNothing(t *testing.T) {
 			t.Error("401, 404, 401, 401 left the credential enabled")
 		}
 	})
+	inBubble(t, "four_transients_and_ok_do_not_cool", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		for range 4 {
+			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
+		}
+		_ = b.Call(t.Context(), callgate.Person, returns(okErr(http.StatusNotFound)))
+		if called, err := ran(t, b, callgate.Background); !called || err != nil {
+			t.Errorf("after four transients and an OK error: ran %v, err %v; want no cooldown", called, err)
+		}
+	})
+}
+
+// TestGateRefusalNeverClassified: an attempt Wrap refused sent nothing, so
+// its error is the gate's own refusal and never reaches Classify.
+func TestGateRefusalNeverClassified(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var classified int
+		var mu sync.Mutex
+		g, b, rt, u := pooled(t, func(c *callgate.Config) {
+			c.Classify = func(err error) callgate.Answer {
+				mu.Lock()
+				classified++
+				mu.Unlock()
+				return classify(err)
+			}
+		})
+		_ = sendOn(t, b, rt, "search")
+		_ = b.Call(t.Context(), callgate.Person, attempt(rt, "search", limited(callgate.Answer{Pool: "search", RetryAfter: time.Hour})))
+		mu.Lock()
+		before := classified
+		mu.Unlock()
+		for range 5 {
+			refusal(t, b.Call(t.Context(), callgate.Background, attempt(rt, "search", nil)), callgate.CodeHeld)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if classified != before {
+			t.Errorf("Classify read %d refused attempts, want none", classified-before)
+		}
+		if s := g.State(); s.Code != callgate.StateHeld {
+			t.Errorf("State after refused attempts = %+v, want held, never cooling", s)
+		}
+		if n := len(u.sends()); n != 2 {
+			t.Errorf("the upstream saw %d attempts, want the 2 sent before the hold", n)
+		}
+	})
 }
 
 func TestRecordWriteFailureLeavesMemory(t *testing.T) {
@@ -544,6 +590,20 @@ func TestReleasedBindingRefusesAndIgnores(t *testing.T) {
 		})
 		_, err := ran(t, g.Bind(secret("key-b")), callgate.Person)
 		refusedUntil(t, err, "upstream_held", start.Add(2*time.Minute))
+	})
+	inBubble(t, "limited_pool_learned", func(t *testing.T) {
+		u := &upstream{}
+		g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = poolOf })
+		rt := g.Wrap(u)
+		old := g.Bind(secret("key-a"))
+		start := time.Now()
+		_ = old.Call(t.Context(), callgate.Person, func(context.Context) error {
+			old.Release()
+			return limited(callgate.Answer{Pool: "search", RetryAfter: 2 * time.Minute})
+		})
+		b := g.Bind(secret("key-b"))
+		heldOn(t, b, rt, u, "search", start.Add(2*time.Minute))
+		runsOn(t, b, rt, u, "download")
 	})
 }
 
