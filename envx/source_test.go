@@ -10,7 +10,7 @@ import (
 )
 
 // TestSourceAgreesWithPackageGetters pins the documented identity: the zero
-// Source, an explicit Source over os.Getenv, and the package-level getters
+// Source, an explicit Source over os.LookupEnv, and the package-level getters
 // are the same getters. Every family is compared on every input class —
 // unset, empty, whitespace-only, valid, malformed — so the delegation cannot
 // silently fork policy (trim rules, empty-equals-unset, error text) between
@@ -33,8 +33,8 @@ func TestSourceAgreesWithPackageGetters(t *testing.T) {
 		{name: "malformed everywhere", set: true, val: "junk"},
 	}
 	sources := map[string]Source{
-		"zero value":         {},
-		"explicit os.Getenv": {Get: os.Getenv},
+		"zero value":            {},
+		"explicit os.LookupEnv": {Lookup: os.LookupEnv},
 	}
 	const key = "ENVX_TEST_SOURCE_PARITY"
 	for _, tc := range inputs {
@@ -91,7 +91,7 @@ func assertTripleAgrees[T comparable](t *testing.T, fn string, got, want triple[
 }
 
 // TestSourceReadsThroughTheInjectedGetter pins the seam Source exists for
-// (the getter-parameterised main, run(os.Args, os.Getenv)): every family
+// (the lookup-parameterised main, run(os.Args, os.LookupEnv)): every family
 // resolves through the injected function and never through the process
 // environment, with the package semantics intact — empty equals unset, the
 // parsers trim, the tolerant family warns through slog's default logger
@@ -106,7 +106,7 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 		"FAKE_BAD_INT":  " 5x ",
 		"FAKE_BAD_BOOL": "ture",
 	}
-	src := Source{Get: func(name string) string { return env[name] }}
+	src := Source{Lookup: mapLookup(env)}
 
 	// The process environment holds a conflicting value: reading it instead
 	// of the fake would be a visible wrong answer, not a silent coincidence.
@@ -172,11 +172,11 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 }
 
 // Source.Require must behave exactly as the package-level Require, through an
-// injected getter: pg-autodump's run(args, getenv) seam requires its one
-// mandatory secret through the same Source it reads everything else from.
+// injected lookup: an app's run(args, lookupenv) seam requires its mandatory
+// variables through the same Source it reads everything else from.
 func TestSourceRequire(t *testing.T) {
 	env := map[string]string{"AUTH_TOKEN": "tok"}
-	src := Source{Get: func(k string) string { return env[k] }}
+	src := Source{Lookup: mapLookup(env)}
 	got, err := src.Require("AUTH_TOKEN")
 	if err != nil || got != "tok" {
 		t.Errorf(`Source.Require("AUTH_TOKEN") = (%q, %v), want ("tok", nil)`, got, err)

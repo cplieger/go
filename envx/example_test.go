@@ -41,16 +41,16 @@ func ExampleRequire() {
 
 func ExampleSource() {
 	// The testable-main shape: main hands run its real environment
-	// (run(os.Args, os.Getenv)), tests hand it a fake. Source adopts the
-	// injected getter without giving that seam up; the zero Source reads the
+	// (run(os.Args, os.LookupEnv)), tests hand it a fake. Source adopts the
+	// injected lookup without giving that seam up; the zero Source reads the
 	// process environment.
-	run := func(getenv func(string) string) (int, time.Duration) {
-		env := envx.Source{Get: getenv}
+	run := func(lookupenv func(string) (string, bool)) (int, time.Duration) {
+		env := envx.Source{Lookup: lookupenv}
 		return env.Int("APP_RETRIES", 3), env.Duration("APP_INTERVAL", 6*time.Hour)
 	}
 
 	fake := map[string]string{"APP_RETRIES": "5"}
-	retries, interval := run(func(name string) string { return fake[name] })
+	retries, interval := run(func(name string) (string, bool) { v, ok := fake[name]; return v, ok })
 	fmt.Println(retries, interval)
 	// Output: 5 6h0m0s
 }

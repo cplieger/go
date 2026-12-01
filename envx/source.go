@@ -9,8 +9,8 @@ import (
 )
 
 // Source reads environment variables and secret files through an injected
-// environment, so a run(os.Args, os.LookupEnv) test seam keeps the typed
-// getters and the secret calls:
+// environment, so a run(os.Args, os.LookupEnv) test seam keeps every getter
+// and the secret calls:
 //
 //	env := envx.Source{Lookup: lookupenv}
 //
@@ -19,30 +19,30 @@ import (
 // forms share every rule.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
-	// os.LookupEnv does. It takes precedence over Get, because only Lookup can
-	// tell an unset variable from an empty one.
+	// os.LookupEnv does. nil means os.LookupEnv. A map fits as
+	// func(k string) (string, bool) { v, ok := m[k]; return v, ok }.
 	Lookup func(string) (string, bool)
-	// Get returns the named variable's value, empty when unset, as os.Getenv
-	// does. It is read only when Lookup is nil.
-	Get func(string) string
-	// Open opens a secret file for reading, as os.Open does. nil opens it
-	// without blocking on a FIFO.
+	// Open opens the file KEY_FILE names, once the path has passed Secret's
+	// checks. nil opens it read-only without blocking on a FIFO. A failure
+	// should be an *fs.PathError, as os.Open's is: envx keeps its Err and
+	// drops its Path. Any other error is kept whole, so it must not hold the
+	// path.
 	Open func(string) (fs.File, error)
 }
 
-// getenv is every Source method's one read path, so none skips key validation.
-func (s Source) getenv(key Key) string {
+// lookup is every Source method's one read path, so none skips key validation.
+func (s Source) lookup(key Key) (string, bool) {
 	key.validate()
-	if s.Get == nil {
-		return os.Getenv(string(key))
+	if s.Lookup == nil {
+		return os.LookupEnv(string(key))
 	}
-	return s.Get(string(key))
+	return s.Lookup(string(key))
 }
 
-// lookup is getenv with presence, for the secret calls.
-func (s Source) lookup(key Key) (string, bool) {
-	v := s.getenv(key)
-	return v, v != ""
+// getenv is lookup without presence, for the getters where empty is unset.
+func (s Source) getenv(key Key) string {
+	v, _ := s.lookup(key)
+	return v
 }
 
 // String is the package-level [String] over s.
