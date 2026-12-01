@@ -149,6 +149,31 @@ func TestDownloadQuotaHoldsOnlyDownload(t *testing.T) {
 	})
 }
 
+// TestHoldOutlivesSuccess: a success ends no hold, since the upstream named
+// the hold's end; it only resets the curve the next hold starts from.
+func TestHoldOutlivesSuccess(t *testing.T) {
+	inBubble(t, "pool", func(t *testing.T) {
+		_, b, rt, u := pooled(t)
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "search", RetryAfter: time.Hour})))
+		runsOn(t, b, rt, u, "download")
+		_ = b.Call(t.Context(), callgate.Person, returns(nil))
+		heldOn(t, b, rt, u, "search", start.Add(time.Hour))
+		time.Sleep(time.Hour)
+		runsOn(t, b, rt, u, "search")
+	})
+	inBubble(t, "service", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Person, func(context.Context) error {
+			_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Hour})))
+			return nil
+		})
+		_, err := ran(t, b, callgate.Person)
+		refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Hour))
+	})
+}
+
 func TestPoolHoldWithoutPoolOfHoldsService(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())

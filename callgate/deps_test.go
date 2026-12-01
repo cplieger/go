@@ -1,7 +1,12 @@
 package callgate_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -20,5 +25,43 @@ func TestRootLinksNoWireModule(t *testing.T) {
 				t.Errorf("the callgate package depends on %s", dep)
 			}
 		}
+	}
+}
+
+// TestRootNamesNoStatus keeps every HTTP status out of the gate's own
+// source: which answer means which Kind is the app's classifier table, so
+// the gate decides from the Answer alone.
+func TestRootNamesNoStatus(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked++
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.BasicLit:
+				if v, err := strconv.Atoi(x.Value); x.Kind == token.INT && err == nil && v >= 100 && v <= 599 {
+					t.Errorf("%s: the literal %s reads as an HTTP status", fset.Position(x.Pos()), x.Value)
+				}
+			case *ast.SelectorExpr:
+				if pkg, ok := x.X.(*ast.Ident); ok && pkg.Name == "http" && strings.HasPrefix(x.Sel.Name, "Status") {
+					t.Errorf("%s: names http.%s", fset.Position(x.Pos()), x.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
+	if checked == 0 {
+		t.Fatal("no non-test source found; the walk checked nothing")
 	}
 }

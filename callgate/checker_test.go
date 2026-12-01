@@ -47,6 +47,49 @@ func TestCheckerJoinsOneCheck(t *testing.T) {
 	})
 }
 
+func TestCheckerErrorReachesEveryWaiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fail := errors.New("source unreachable")
+		var runs atomic.Int32
+		release := make(chan struct{})
+		c := callgate.NewChecker(func(ctx context.Context, key int) (string, error) {
+			if runs.Add(1) > 1 {
+				return "fresh", nil
+			}
+			<-release
+			return "", fail
+		})
+		errs := make([]error, 3)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() { _, errs[i] = c.Check(t.Context(), 7) })
+		}
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+		for i, err := range errs {
+			if !errors.Is(err, fail) {
+				t.Errorf("caller %d got %v, want the check's error", i, err)
+			}
+		}
+		if v, err := c.Check(t.Context(), 7); err != nil || v != "fresh" {
+			t.Errorf("a call after a failed check = %q, %v; want a fresh check, the error kept nowhere", v, err)
+		}
+	})
+}
+
+func TestCheckerAfterEndStartsAfresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var runs atomic.Int32
+		c := callgate.NewChecker(func(ctx context.Context, key int) (int32, error) { return runs.Add(1), nil })
+		for want := range int32(2) {
+			if v, err := c.Check(t.Context(), 7); err != nil || v != want+1 {
+				t.Errorf("call %d = %d, %v; want check %d", want+1, v, err, want+1)
+			}
+		}
+	})
+}
+
 func TestCheckerKeysApart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var runs atomic.Int32
@@ -191,6 +234,21 @@ func TestReadSource(t *testing.T) {
 		}
 		if found || !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("a read past its deadline = %v, %v; want the deadline's error", found, err)
+		}
+	})
+	inBubble(t, "late_error", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		late := attributedRefused()
+		_, found, err := callgate.ReadSource(t.Context(), 10*time.Second, b, func(ctx context.Context) (row, bool, error) {
+			<-ctx.Done()
+			return row{}, false, late
+		})
+		if found || !errors.Is(err, late) {
+			t.Errorf("a read answering past its deadline = %v, %v; want its own error", found, err)
+		}
+		if s := g.State(); s.Code != callgate.StateCredentialDisabled {
+			t.Errorf("State = %+v; a refusal after the deadline was not learned as a refusal", s)
 		}
 	})
 	inBubble(t, "person_through_cooldown", func(t *testing.T) {

@@ -256,4 +256,37 @@ func TestTimeCap(t *testing.T) {
 		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil))
 		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_paced")
 	})
+	inBubble(t, "person_attempts_count", func(t *testing.T) {
+		g := newGate(t, newStore(), timeCap)
+		rt := g.Wrap(&upstream{took: 10 * time.Second})
+		b := g.Bind(secret("key-a"))
+		for range 3 {
+			if err := b.Call(t.Context(), callgate.Person, attempt(rt, "core", nil)); err != nil {
+				t.Fatalf("a Person attempt: %v", err)
+			}
+		}
+		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), "upstream_paced")
+	})
+}
+
+// TestHeldOutsidePacing: a long poll the upstream holds open is spaced by
+// nothing the gate counts, so neither the spacing nor the time cap delays it.
+func TestHeldOutsidePacing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.Spacing = time.Minute
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 30 * time.Second}
+		})
+		rt := g.Wrap(&upstream{took: 31 * time.Second})
+		b := g.Bind(secret("key-a"))
+		_ = b.Call(t.Context(), callgate.Background, attempt(rt, "", nil))
+		refusal(t, b.Call(t.Context(), callgate.Background, returns(nil)), callgate.CodePaced)
+		start := time.Now()
+		if called, err := ran(t, b, callgate.Held); !called || err != nil {
+			t.Errorf("Held at the time cap: ran %v, err %v; want it run", called, err)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Errorf("Held waited %v behind the spacing, want none", waited)
+		}
+	})
 }
