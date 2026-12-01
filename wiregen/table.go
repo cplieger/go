@@ -155,12 +155,9 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 	if !ok {
 		return Endpoint{}, fmt.Errorf("wiregen: row %s has Kind %d, which httpwire does not define", row.Name, row.Kind)
 	}
-	// httpwire.New refuses a document missing these rows' parameters or 304.
-	switch {
-	case row.Headers != nil:
+	// httpwire.New refuses a document missing these rows' parameters.
+	if row.Headers != nil {
 		return Endpoint{}, fmt.Errorf("wiregen: row %s declares Headers, which this wiregen cannot write yet", row.Name)
-	case row.Conditional:
-		return Endpoint{}, fmt.Errorf("wiregen: row %s is Conditional, which this wiregen cannot write yet", row.Name)
 	}
 	e := Endpoint{
 		Name: row.Name, Method: row.Method, Path: t.Prefix + row.Path, ContentTypes: row.ContentTypes,
@@ -174,6 +171,7 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		keyed:       row.Keyed,
 		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
+		conditional: row.Conditional,
 	}
 	if row.Name == feedRow && len(t.Sources) > 0 {
 		e.Extensions["x-feed"] = map[string]any{"version": feedwire.Version}
@@ -321,11 +319,12 @@ func policyValue(p *httpwire.IdempotencyPolicy) map[string]any {
 
 // ownHeaders are the request headers the binder reads or the transport
 // sends itself.
-var ownHeaders = []string{headerIdempotencyKey, headerIfMatch, headerWireVersion}
+var ownHeaders = []string{headerIdempotencyKey, headerIfMatch, headerIfNoneMatch, headerWireVersion}
 
 const (
 	headerIdempotencyKey = "Idempotency-Key"
 	headerIfMatch        = "If-Match"
+	headerIfNoneMatch    = "If-None-Match"
 	headerWireVersion    = "Wire-Version"
 	// maxIdempotencyKey is the longest key httpwire takes (its
 	// idempotencyKeyOf): the header holds it as an RFC 9651 String, two
@@ -345,8 +344,9 @@ type wireHeader struct {
 }
 
 // rowHeaders are row's header parameters: the Idempotency-Key a Keyed row
-// takes, the If-Match an IfMatch row takes, the Wire-Version a write may
-// carry and t's client floor header.
+// takes, the If-Match an IfMatch row takes, the If-None-Match a Conditional
+// row may carry, the Wire-Version a write may carry and t's client floor
+// header.
 func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint) []wireHeader {
 	printable := func(lo, hi int) map[string]any {
 		return map[string]any{kwType: schemaString, "minLength": lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
@@ -357,6 +357,9 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint) []wireHeader {
 	}
 	if row.IfMatch {
 		hs = append(hs, wireHeader{name: headerIfMatch, required: true, schema: map[string]any{kwType: schemaString}})
+	}
+	if row.Conditional {
+		hs = append(hs, wireHeader{name: headerIfNoneMatch, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
 	}
 	if row.Method != http.MethodGet {
 		hs = append(hs, wireHeader{name: headerWireVersion, schema: printable(wireVersionLen, wireVersionLen)})

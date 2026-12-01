@@ -10,6 +10,7 @@ export interface EndpointSpec {
   readonly raw?: true;
   readonly body?: unknown;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly ifNoneMatch?: string;
   readonly codes: readonly string[];
   readonly write: boolean;
 }
@@ -40,6 +41,20 @@ export type ClientResult<T, E extends string> =
     };
 
 export type Decoder<T> = (v: unknown, status: number) => T;
+
+// A conditional row's generated function widens its result by this arm, so
+// ClientResult leaves it out and every other row's result stays narrow.
+interface NotModified {
+  readonly ok: true;
+  readonly status: 304;
+  readonly notModified: true;
+  readonly headers: Headers;
+}
+
+function notModified<T, E extends string>(headers: Headers): ClientResult<T, E> {
+  const arm: NotModified = { ok: true, status: 304, notModified: true, headers };
+  return arm as unknown as ClientResult<T, E>;
+}
 
 export interface RequestOpts {
   readonly signal?: AbortSignal;
@@ -76,6 +91,9 @@ export function clientRequest<T, E extends string>(
   recordedOpts.push(opts);
   const answer = responder(spec);
   const headers = new Headers();
+  if (answer.status === 304 && spec.ifNoneMatch !== undefined) {
+    return Promise.resolve(notModified(headers));
+  }
   if (answer.status >= 200 && answer.status < 300) {
     const body = spec.raw ? new Blob([String(answer.body)], { type: "image/jpeg" }) : answer.body;
     try {

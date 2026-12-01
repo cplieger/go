@@ -244,7 +244,8 @@ func TestTableRowsOneToOne(t *testing.T) {
 			got := map[int]bool{}
 			for key, resp := range obj(op["responses"]) {
 				status, _ := strconv.Atoi(key)
-				if status >= 400 {
+				// TestConditionalRow holds a Conditional row's 304.
+				if status >= 400 || (ep.Conditional && status == http.StatusNotModified) {
 					continue
 				}
 				got[status] = true
@@ -621,8 +622,8 @@ type traceHeaders struct {
 }
 
 // httpwire.New refuses a document that leaves out a row's Headers
-// parameters or a Conditional row's 304 and If-None-Match, so Generate must
-// refuse what it cannot write rather than write a document New rejects.
+// parameters, so Generate must refuse what it cannot write rather than
+// write a document New rejects.
 func TestUnsupportedRowsRefused(t *testing.T) {
 	for _, c := range []struct {
 		edit func(*httpwire.Table)
@@ -632,9 +633,6 @@ func TestUnsupportedRowsRefused(t *testing.T) {
 		{name: "Headers", want: "row notes.read declares Headers", edit: func(tbl *httpwire.Table) {
 			tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.read" })].Headers = reflect.TypeFor[traceHeaders]()
 		}},
-		{name: "Conditional", want: "row archive.export is Conditional", edit: func(tbl *httpwire.Table) {
-			tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "archive.export" })].Conditional = true
-		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := tableRegistry(t, derivedTable(t, c.edit))
@@ -643,6 +641,41 @@ func TestUnsupportedRowsRefused(t *testing.T) {
 				t.Errorf("Generate = %v, want an error naming %q", err, c.want)
 			}
 		})
+	}
+}
+
+// httpwire.New holds a Conditional row's operation to a bodiless 304 and an
+// optional If-None-Match header parameter, and any other row's to neither
+// (its conditionalParts); the header's schema is the printable-ASCII one
+// every header parameter takes.
+func TestConditionalRow(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	conditional := 0
+	for _, ep := range tableRows(d) {
+		op := operationOf(doc, &ep)
+		got304, has304 := obj(op["responses"])["304"]
+		inm := headerParam(op, "If-None-Match")
+		if !ep.Conditional {
+			if has304 || inm != nil {
+				t.Errorf("%s is not Conditional, but has 304 %v and If-None-Match %v", ep.Name, got304, inm)
+			}
+			continue
+		}
+		conditional++
+		if want := map[string]any{"description": "Not Modified"}; !reflect.DeepEqual(got304, want) {
+			t.Errorf("%s 304 = %v, want %v", ep.Name, got304, want)
+		}
+		want := map[string]any{
+			"name": "If-None-Match", "in": "header", "required": false,
+			"schema": map[string]any{"type": "string", "pattern": httpwire.PatternHeader},
+		}
+		if !reflect.DeepEqual(inm, want) {
+			t.Errorf("%s If-None-Match = %v, want %v", ep.Name, inm, want)
+		}
+	}
+	if conditional == 0 {
+		t.Fatal("the fixture table has no Conditional row")
 	}
 }
 

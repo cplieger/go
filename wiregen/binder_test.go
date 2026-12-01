@@ -61,6 +61,7 @@ func productBindings() []httpwire.Binding {
 		stub[none, none, table.NoteBody, table.Note]("notes.import"),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
 		httpwire.BindRaw("archive.export", http.NotFoundHandler()),
+		httpwire.BindRaw("covers.get", http.NotFoundHandler()),
 		httpwire.BindRaw("auth.sso", http.NotFoundHandler()),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 		stub[none, none, none, table.KeySecret]("keys.rotate"),
@@ -172,6 +173,19 @@ func TestDocumentStartsBinder(t *testing.T) {
 			name: "a query list sent as one value", method: http.MethodGet, path: "/api/notes",
 			edit: func(op map[string]any) { paramOf(t, op, "query", "label")["explode"] = false },
 			want: "style form and explode true",
+		},
+		{
+			name: "a conditional row's 304 dropped", method: http.MethodGet, path: "/api/covers/{id}",
+			edit: func(op map[string]any) { delete(obj(op["responses"]), "304") },
+			want: `row "covers.get" is Conditional, but the document's operation declares no 304`,
+		},
+		{
+			name: "a conditional row's If-None-Match dropped", method: http.MethodGet, path: "/api/covers/{id}",
+			edit: func(op map[string]any) {
+				params, _ := op["parameters"].([]any)
+				op["parameters"] = slices.DeleteFunc(params, func(p any) bool { return obj(p)["name"] == "If-None-Match" })
+			},
+			want: `row "covers.get" is Conditional, but the document's operation takes no If-None-Match header`,
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {

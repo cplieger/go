@@ -188,6 +188,10 @@ func Table() *httpwire.Table {
 				Kind: httpwire.Raw, ContentTypes: []string{"application/zip", "application/gzip"}, Access: session,
 			},
 			{
+				Name: "covers.get", Method: http.MethodGet, Path: "/covers/{id}", Summary: "Read a cover", Description: "Reads a note's cover image, or answers that the held one is current.",
+				Params: reflect.TypeFor[NoteParams](), Kind: httpwire.Raw, ContentTypes: []string{"image/jpeg", "image/png"}, Conditional: true, Access: session,
+			},
+			{
 				Name: "auth.sso", Method: http.MethodGet, Path: "/auth/sso", Summary: "Sign in elsewhere", Description: "Redirects to the identity provider.",
 				Kind: httpwire.Redirect, Status: http.StatusSeeOther, Access: httpwire.Access{Class: httpwire.Public},
 			},

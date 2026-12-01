@@ -3,6 +3,7 @@
 package wiregen_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func TestTableClientAgainstTransport(t *testing.T) {
 		`rows [["notes.list","notes.list",[200]],["notes.read","notes.read",[200]],["notes.save","notes.save",[200]],` +
 			`["notes.remove","notes.remove",[204]],["notes.recent","notes.recent",[200,204]],["jobs.start","jobs.start",[202]],` +
 			`["jobs.import","jobs.import",[202]],["notes.import","notes.import",[200]],` +
-			`["users.register","users.register",[201,200]],["archive.export","archive.export",[200]],["auth.sso","auth.sso",[303]],` +
+			`["users.register","users.register",[201,200]],["archive.export","archive.export",[200]],["covers.get","covers.get",[200]],["auth.sso","auth.sso",[303]],` +
 			`["events.stream","events.stream",[200]],["keys.rotate","keys.rotate",[200]],["files.get","files.get",[200]]]`,
 		`register {"ok":true,"status":201,"data":{"id":"u1","name":"n"},"headers":{}}`,
 		`list {"ok":true,"status":200,"data":{"items":[{"id":"a","text":"t","tag":"0000000000000000.1"}],"offset":0,"total":1},"headers":{}}`,
@@ -48,6 +49,74 @@ func TestTableClientAgainstTransport(t *testing.T) {
 	if out != want {
 		t.Errorf("node output:\n%s\nwant:\n%s", out, want)
 	}
+}
+
+// A conditional row's function takes an optional ifNoneMatch, which its
+// spec carries only when given, and its result type holds the 304 arm the
+// transport answers for it (client-contract rule 4); a row that is not
+// conditional takes no ifNoneMatch and its result has no such arm.
+func TestConditionalClient(t *testing.T) {
+	newReg := func() *testRegistry {
+		r := tableRegistry(t, derivedTable(t))
+		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
+		return r
+	}
+	main := `import { recorded, respondWith } from "./api-client.js";
+import { coversGet } from "./client.gen.js";
+
+const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
+const last = () => recorded[recorded.length - 1];
+
+respondWith(() => ({ status: 304 }));
+const held = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
+log("given", held);
+log("given.spec", last());
+if (held.ok && "notModified" in held) {
+  const status: 304 = held.status;
+  log("given.narrowed", status);
+}
+log("omitted", await coversGet({ id: "a" }));
+log("omitted.spec", last());
+respondWith(() => ({ status: 200, body: "jpeg" }));
+const fresh = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
+log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob : fresh);
+`
+	var codes []byte
+	for _, ep := range tableRows(derivedTable(t)) {
+		if ep.Name == "covers.get" {
+			codes, _ = json.Marshal(ep.Errors)
+		}
+	}
+	out := runHTTPWireTS(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main})
+	want := strings.Join([]string{
+		`given {"ok":true,"status":304,"notModified":true,"headers":{}}`,
+		`given.spec {"method":"GET","path":"/api/covers/a","raw":true,"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"write":false}`,
+		`given.narrowed 304`,
+		`omitted {"ok":false,"failure":"decode","status":304,"headers":{}}`,
+		`omitted.spec {"method":"GET","path":"/api/covers/a","raw":true,"codes":` + string(codes) + `,"write":false}`,
+		`fresh true`,
+		"",
+	}, "\n")
+	if out != want {
+		t.Errorf("node output:\n%s\nwant:\n%s", out, want)
+	}
+	t.Run("no ifNoneMatch on another row", func(t *testing.T) {
+		tscRefuses(t, httpwireProject(t, newReg(), map[string]string{
+			"api-client.ts": transportTS(t),
+			"main.ts": `import { filesGet } from "./client.gen.js";
+export const r = filesGet({ name: "a", ifNoneMatch: "x" });
+`,
+		}), "ifNoneMatch")
+	})
+	t.Run("no 304 arm on another row", func(t *testing.T) {
+		tscRefuses(t, httpwireProject(t, newReg(), map[string]string{
+			"api-client.ts": transportTS(t),
+			"main.ts": `import { filesGet } from "./client.gen.js";
+const r = await filesGet({ name: "a" });
+export const n: true | undefined = r.ok ? r.notModified : undefined;
+`,
+		}), "notModified")
+	})
 }
 
 // An open reason set's type takes a listed reason and any other string, and

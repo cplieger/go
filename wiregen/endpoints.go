@@ -125,16 +125,17 @@ type Endpoint struct {
 	// 200, and a KindRedirect's are redirects.
 	Successes []Success
 	// A table row's: the reasons each code carries, the header parameters
-	// its fields give it, and whether the function takes an idempotency key
-	// or an If-Match tag.
+	// its fields give it, and whether the function takes an idempotency key,
+	// an If-Match tag or an If-None-Match validator.
 	reasons     map[string]httpwire.ReasonSet
 	wireHeaders []wireHeader
 	// windowMs is a Keyed row's idempotency window, which its descriptor
 	// carries for a client resending with one key; zero on any other.
-	windowMs int64
-	Kind     Kind
-	keyed    bool
-	ifMatch  bool
+	windowMs    int64
+	Kind        Kind
+	keyed       bool
+	ifMatch     bool
+	conditional bool
 }
 
 // SecurityRequirement is one OpenAPI Security Requirement Object
@@ -818,22 +819,24 @@ type argField struct {
 // endpointArgs is the arguments object of one endpoint: its path params, its
 // query fields, its body and its header arguments, in that order.
 type endpointArgs struct {
-	body    string // the body's TS type; "" when the endpoint takes none
-	params  []argField
-	query   []argField
-	headers []Header
-	keyed   bool // takes idempotencyKey, the raw key
-	ifMatch bool // takes ifMatch, the tag a read answered
+	body        string // the body's TS type; "" when the endpoint takes none
+	params      []argField
+	query       []argField
+	headers     []Header
+	keyed       bool // takes idempotencyKey, the raw key
+	ifMatch     bool // takes ifMatch, the tag a read answered
+	conditional bool // takes an optional ifNoneMatch, the validator a page holds
 }
 
 // The argument names of a Keyed row's key and an IfMatch row's tag.
 const (
 	argIdempotencyKey = "idempotencyKey"
 	argIfMatch        = "ifMatch"
+	argIfNoneMatch    = "ifNoneMatch"
 )
 
 func (a *endpointArgs) empty() bool {
-	return len(a.params)+len(a.query)+len(a.headers) == 0 && a.body == "" && !a.keyed && !a.ifMatch
+	return len(a.params)+len(a.query)+len(a.headers) == 0 && a.body == "" && !a.keyed && !a.ifMatch && !a.conditional
 }
 
 // formatted reports whether request() formats a header that may refuse
@@ -878,7 +881,7 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 // resolveArgs builds e's arguments object from its loaded Params and Query,
 // refusing two arguments of one name.
 func (g *generator) resolveArgs(e *Endpoint, engine *astEngine) (*endpointArgs, error) {
-	args := &endpointArgs{headers: e.Headers, keyed: e.keyed, ifMatch: e.ifMatch}
+	args := &endpointArgs{headers: e.Headers, keyed: e.keyed, ifMatch: e.ifMatch, conditional: e.conditional}
 	var err error
 	if e.Params != (Type{}) {
 		if args.params, err = paramsFields(e, engine); err != nil {
@@ -890,35 +893,48 @@ func (g *generator) resolveArgs(e *Endpoint, engine *astEngine) (*endpointArgs, 
 			return nil, err
 		}
 	}
-	type member struct{ name, role string }
-	var members []member
-	for _, f := range args.params {
-		members = append(members, member{f.name, roleParams})
-	}
-	for _, f := range args.query {
-		members = append(members, member{f.name, roleQuery})
-	}
 	if e.Request != (Type{}) {
 		args.body = g.tsName(e.Request.Name)
-		members = append(members, member{"body", "Request"})
-	}
-	if e.keyed {
-		members = append(members, member{argIdempotencyKey, "the Idempotency-Key"})
-	}
-	if e.ifMatch {
-		members = append(members, member{argIfMatch, "the If-Match tag"})
-	}
-	for _, h := range e.Headers {
-		members = append(members, member{h.Arg, "header " + h.Name})
 	}
 	used := map[string]string{}
-	for _, m := range members {
+	for _, m := range args.members() {
 		if prev, dup := used[m.name]; dup {
 			return nil, fmt.Errorf("wiregen: endpoint %s has argument %s from both %s and %s", e.Name, m.name, prev, m.role)
 		}
 		used[m.name] = m.role
 	}
 	return args, nil
+}
+
+// argMember is one argument name and the part of its endpoint it comes from.
+type argMember struct{ name, role string }
+
+// members lists every argument of a, each with the part of its endpoint it
+// comes from.
+func (a *endpointArgs) members() []argMember {
+	var members []argMember
+	for _, f := range a.params {
+		members = append(members, argMember{f.name, roleParams})
+	}
+	for _, f := range a.query {
+		members = append(members, argMember{f.name, roleQuery})
+	}
+	if a.body != "" {
+		members = append(members, argMember{"body", "Request"})
+	}
+	if a.keyed {
+		members = append(members, argMember{argIdempotencyKey, "the Idempotency-Key"})
+	}
+	if a.ifMatch {
+		members = append(members, argMember{argIfMatch, "the If-Match tag"})
+	}
+	if a.conditional {
+		members = append(members, argMember{argIfNoneMatch, "the If-None-Match validator"})
+	}
+	for _, h := range a.headers {
+		members = append(members, argMember{h.Arg, "header " + h.Name})
+	}
+	return members
 }
 
 // paramsFields returns e's Params fields, which must be required and name
@@ -1136,7 +1152,11 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	if sig != "" {
 		sig += ", "
 	}
-	w.WriteString("export function " + fn + "(" + sig + "opts?: ClientOpts): globalThis.Promise<ClientResult<" + result + ", " + errType + ">> {\n")
+	returns := "ClientResult<" + result + ", " + errType + ">"
+	if e.conditional {
+		returns += " | " + notModifiedArm
+	}
+	w.WriteString("export function " + fn + "(" + sig + "opts?: ClientOpts): globalThis.Promise<" + returns + "> {\n")
 	if !args.formatted() {
 		w.WriteString("  return clientRequest<" + result + ", " + errType + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 		w.WriteString("}\n\n")
@@ -1149,6 +1169,10 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	w.WriteString("  return clientRequest<" + result + ", " + errType + ">(spec, " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
 }
+
+// notModifiedArm is the result a transport answers a conditional row's 304
+// with; ClientResult leaves it out so no other row's result holds it.
+const notModifiedArm = "{ readonly ok: true; readonly status: 304; readonly notModified: true; readonly headers: globalThis.Headers }"
 
 // emitReasons writes the reasons each code of e's union may carry, in the
 // union's order; an open set also takes any other string.
@@ -1216,6 +1240,9 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 	if args.ifMatch {
 		member(jsDoc("", "The tag a read of the row answered, sent as If-Match."), argIfMatch, tsString, false)
 	}
+	if args.conditional {
+		member(jsDoc("", "The ETag of the copy held, sent as If-None-Match; a 304 answers notModified."), argIfNoneMatch, tsString, true)
+	}
 	for _, h := range args.headers {
 		member(jsDoc("", h.Description), h.Arg, tsString, !h.Required)
 	}
@@ -1262,6 +1289,10 @@ func emitRequestBody(w *strings.Builder, e *Endpoint, codes string, args *endpoi
 	}
 	if sendsHeaders {
 		w.WriteString("      headers,\n")
+	}
+	if args.conditional {
+		// The member is absent, not undefined, when the page holds no copy.
+		w.WriteString("      ...(args." + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + ": args." + argIfNoneMatch + " }),\n")
 	}
 	w.WriteString("      codes: " + codes + ",\n")
 	w.WriteString("      write: " + strconv.FormatBool(e.Method != http.MethodGet) + ",\n")

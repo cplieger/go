@@ -13,6 +13,7 @@ export interface EndpointSpec {
   readonly raw?: true;
   readonly body?: unknown;
   readonly headers?: Readonly<Record<string, string>>;
+  readonly ifNoneMatch?: string;
   readonly codes: readonly string[];
   readonly write: boolean;
 }
@@ -38,6 +39,20 @@ export type ClientResult<T, E extends string> =
     };
 
 export type Decoder<T> = (v: unknown, status: number) => T;
+
+// A conditional row's generated function widens its result by this arm, so
+// ClientResult leaves it out and every other row's result stays narrow.
+interface NotModified {
+  readonly ok: true;
+  readonly status: 304;
+  readonly notModified: true;
+  readonly headers: Headers;
+}
+
+function notModified<T, E extends string>(headers: Headers): ClientResult<T, E> {
+  const arm: NotModified = { ok: true, status: 304, notModified: true, headers };
+  return arm as unknown as ClientResult<T, E>;
+}
 
 let send: typeof fetch = globalThis.fetch;
 let wireVersion = "";
@@ -70,6 +85,9 @@ export async function clientRequest<T, E extends string>(
   if (spec.write) {
     headers["Wire-Version"] = wireVersion;
   }
+  if (spec.ifNoneMatch !== undefined) {
+    headers["If-None-Match"] = spec.ifNoneMatch;
+  }
   if (opts?.signal !== undefined) {
     init.signal = opts.signal;
   }
@@ -78,6 +96,9 @@ export async function clientRequest<T, E extends string>(
     res = await send(new URL(spec.path, "http://fixture.test"), init);
   } catch {
     return { ok: false, failure: "network", status: 0 };
+  }
+  if (res.status === 304 && spec.ifNoneMatch !== undefined) {
+    return notModified(res.headers);
   }
   const text = await res.text();
   if (res.ok) {

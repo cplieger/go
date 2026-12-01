@@ -651,6 +651,9 @@ func (b *docBuilder) operation(e *Endpoint) map[string]any {
 	for i, s := range e.successes() {
 		responses[strconv.Itoa(s.Status)] = b.successResponse(e, s, i == 0)
 	}
+	if e.conditional {
+		responses[strconv.Itoa(http.StatusNotModified)] = map[string]any{kwDescription: http.StatusText(http.StatusNotModified)}
+	}
 	maps.Copy(responses, b.errorResponses(e))
 	op["responses"] = responses
 	op["security"] = securityValue(e.Security)

@@ -244,7 +244,7 @@ func TestClientFloorHeader(t *testing.T) {
 			}
 		}
 	})
-	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH"} {
+	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH", "if-none-match"} {
 		t.Run("a ClientHeader of "+h, func(t *testing.T) {
 			r := tableRegistry(t, derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = h }))
 			_, err := r.openapiFile(t.Context())

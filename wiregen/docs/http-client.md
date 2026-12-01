@@ -169,9 +169,11 @@ A `Registry.Table` row's fields give its operation, its arguments and its descri
 - `x-person-only` `{"actions": [...], "description"}` on a `PersonOnly` row or one listing `PersonActions`; `x-shown-once: true` on a `ShownOnce` row.
 - `x-reasons` `{"<code>": {"listed": [...], "open"?: true}}` from `Reasons`, and in the client `export interface NotesSaveReasons { readonly <code>: "a" | "b"; }`, an open set's type ending `| (string & {})`, so it takes any string while an editor still offers the listed ones.
 - `x-client-floor`, the table's `ClientHeader`, at the document root.
-- header parameters: `Idempotency-Key`, required on a `Keyed` row, 3 to 512 printable bytes (an RFC 9651 String around a key of 1 to 255 characters); `If-Match`, required on an `IfMatch` row, a string; `Wire-Version`, optional on every write, 16 printable bytes; and the `ClientHeader`, optional on every row, mount rows included.
+- header parameters: `Idempotency-Key`, required on a `Keyed` row, 3 to 512 printable bytes (an RFC 9651 String around a key of 1 to 255 characters); `If-Match`, required on an `IfMatch` row, a string; `If-None-Match`, optional on a `Conditional` row, printable ASCII; `Wire-Version`, optional on every write, 16 printable bytes; and the `ClientHeader`, optional on every row, mount rows included.
 
 A `Keyed` row's function takes `idempotencyKey`, the raw key, and an `IfMatch` row's takes `ifMatch`, the tag a read answered. `request()` formats each with `idempotencyKeyHeader` or `ifMatchHeader` from `@cplieger/httpwire`, imported only when a row uses it, and answers `undefined` when the formatter refuses the value; the function then returns `{ok: false, failure: "invalid", status: 0}` and sends nothing. `Wire-Version` is the transport's and the client floor header a script's, so neither is an argument.
+
+A `Conditional` row (a `Raw` GET whose 200 carries an `ETag`) also answers a bodiless `304` in the document. Its function takes an optional `ifNoneMatch`, the `ETag` of the copy the page holds, which `request()` puts in the spec's `ifNoneMatch` only when given. Its result type is `ClientResult<…>` widened by `{ok: true; status: 304; notModified: true; headers}`, the arm the transport answers a 304 with; no other row's result holds it.
 
 ## A table's client constants
 
@@ -196,18 +198,18 @@ The table is validated before any file is written, and each failure is a named e
 - a `Request` on a GET, `ContentTypes` anywhere but a raw endpoint or none on one, a content type that is no media type or is listed twice, an event-stream or redirect endpoint that is not a GET, or a redirect with headers.
 - a success after the first with no status, a status listed twice, a status that does not fit the kind or its place (an event stream's first success other than 200), a body its status or kind cannot carry or none where its status needs one, or `Array` without a `Response`. Each error names the endpoint, the status and the fix.
 - a header whose name is not an RFC 9110 token, whose `Arg` is not an identifier, or whose byte bounds are inverted, or a header or `Arg` declared twice.
-- a `Table` beside `Endpoints`, `Events` or `ErrorEnvelope`, without `WithOpenAPIFiles`, underived (a row with no `Errors`, or no `Catalog`), with a code its catalog lacks, with an event name of two data types, without the `session` and `key` security schemes, or with a `ClientHeader` naming `Idempotency-Key`, `If-Match` or `Wire-Version`.
+- a `Table` beside `Endpoints`, `Events` or `ErrorEnvelope`, without `WithOpenAPIFiles`, underived (a row with no `Errors`, or no `Catalog`), with a code its catalog lacks, with an event name of two data types, without the `session` and `key` security schemes, or with a `ClientHeader` naming `Idempotency-Key`, `If-Match`, `If-None-Match` or `Wire-Version`, or with a row declaring `Headers`, whose header parameters wiregen does not write yet.
 - an error code that is not lower snake case, is listed twice, has a status outside 400 to 599, or differs from another endpoint's listing, or an extension key that does not start with `x-`.
 
 ## Transport module
 
 The generated client calls `@cplieger/reactive/fetch`, which implements this contract; `WithTransportImport` names another module. Any module the client imports must export:
 
-- `type EndpointSpec = {method, path, raw?: true, body?, headers?, codes: readonly string[], write: boolean}`.
+- `type EndpointSpec = {method, path, raw?: true, body?, headers?, ifNoneMatch?: string, codes: readonly string[], write: boolean}`.
 - `type ClientResult<T, E extends string>`: on success `{ok: true, status, data: T, headers}`; on an error envelope whose code is in `spec.codes`, `{ok: false, failure: "http", status, code: E, envelope, headers}`; otherwise `{ok: false, failure, status, envelope?, headers?}`, where `failure` is `network`, `timeout`, `cancelled`, `invalid` or `decode`.
 - `clientRequest<T, E extends string>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal; timeoutMs?: number}): Promise<ClientResult<T, E>>`.
 
-`clientRequest` sends the request, adds `Wire-Version` when `spec.write` is set, and decodes a 2xx body with `decode(body, response.status)`, where `body` is a `Blob` for a raw endpoint and `undefined` for no body. A `decode` that throws, which includes an undeclared status, is a `decode` failure, and so is an error body that is no envelope or whose code `spec.codes` does not list. A failure is returned, never thrown. A module exporting only `EndpointSpec` is enough when the table has no `KindJSON` or `KindRaw` endpoint.
+`clientRequest` sends the request, adds `Wire-Version` when `spec.write` is set, and decodes a 2xx body with `decode(body, response.status)`, where `body` is a `Blob` for a raw endpoint and `undefined` for no body. A `decode` that throws, which includes an undeclared status, is a `decode` failure, and so is an error body that is no envelope or whose code `spec.codes` does not list. A spec carrying `ifNoneMatch` is sent with it as `If-None-Match`, and a 304 to it answers `{ok: true, status: 304, notModified: true, headers}` before any success check or body read; a 304 to any other spec is a `decode` failure. A failure is returned, never thrown. A module exporting only `EndpointSpec` is enough when the table has no `KindJSON` or `KindRaw` endpoint.
 
 ## The OpenAPI document
 

@@ -544,6 +544,55 @@ export function archiveExport(opts?: ClientOpts): globalThis.Promise<ClientResul
   return clientRequest<globalThis.Blob, ArchiveExportError>(archiveExportEndpoint.request(), archiveExportEndpoint.decode, opts);
 }
 
+export interface CoversGetArgs {
+  readonly id: string;
+  /** The ETag of the copy held, sent as If-None-Match; a 304 answers notModified. */
+  readonly ifNoneMatch?: string;
+}
+
+const coversGetCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+
+export type CoversGetError = (typeof coversGetCodes)[number];
+
+/**
+ * Read a cover
+ *
+ * Reads a note's cover image, or answers that the held one is current.
+ */
+export const coversGetEndpoint = {
+  name: "covers.get",
+  method: "GET",
+  path: "/api/covers/{id}",
+  codes: coversGetCodes,
+  statuses: [200],
+  contentTypes: ["image/jpeg", "image/png"],
+  request(args: CoversGetArgs): EndpointSpec {
+    return {
+      method: "GET",
+      path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+      raw: true,
+      ...(args.ifNoneMatch === undefined ? {} : { ifNoneMatch: args.ifNoneMatch }),
+      codes: coversGetCodes,
+      write: false,
+    };
+  },
+  decode: (v: unknown, status: number): globalThis.Blob => {
+    if (status !== 200) {
+      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+    }
+    return decodeBlob(v);
+  },
+} as const;
+
+/**
+ * Read a cover
+ *
+ * Reads a note's cover image, or answers that the held one is current.
+ */
+export function coversGet(args: CoversGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError> | { readonly ok: true; readonly status: 304; readonly notModified: true; readonly headers: globalThis.Headers }> {
+  return clientRequest<globalThis.Blob, CoversGetError>(coversGetEndpoint.request(args), coversGetEndpoint.decode, opts);
+}
+
 const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
 
 export type AuthSsoError = (typeof authSsoCodes)[number];
@@ -704,6 +753,7 @@ export const ENDPOINTS = {
   "notes.import": notesImportEndpoint,
   "users.register": usersRegisterEndpoint,
   "archive.export": archiveExportEndpoint,
+  "covers.get": coversGetEndpoint,
   "auth.sso": authSsoEndpoint,
   "events.stream": eventsStreamEndpoint,
   "keys.rotate": keysRotateEndpoint,
@@ -760,7 +810,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "dfae4fcc81a40269";
+export const WIRE_VERSION = "99803c0a0ff81940";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;
