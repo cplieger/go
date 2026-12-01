@@ -227,6 +227,24 @@ func TestCreate(t *testing.T) {
 			checkNoKey(t, f.Sealer())
 		})
 	}
+	// With no record of its own write, whatever is at the path is not this
+	// KeyFile's, so a read that cannot tell what it is still answers
+	// ErrKeyExists, as the Create godoc says of any file at the path.
+	t.Run("a file at the path its read cannot open", func(t *testing.T) {
+		path := filepath.Join(privateDir(t), "sealing.key")
+		f := openKeyless(t, path)
+		writeKeyFile(t, filepath.Dir(path), text, 0o600)
+		stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+			return nil, nil, openRefused(p, syscall.EIO)
+		})
+		before := statePath(t, path)
+		checkErr(t, f.Create(t.Context()), path, []error{ErrKeyExists, syscall.EIO}, nil)
+		checkUnchanged(t, path, before)
+		if f.src.lease != nil {
+			t.Error("the KeyFile holds the lease")
+		}
+		checkNoLease(t, path)
+	})
 }
 
 // TestCreateConcurrent checks that one KeyFile holds a key file at a time
@@ -745,32 +763,89 @@ func TestNotDurable(t *testing.T) {
 			t.Errorf("the previous key's value = %v, %v; want it open, not current", cur, err)
 		}
 		*on = false
+		// The KeyFile still holds the previous key, so Rotate's answer is
+		// ErrRotationPending, whose advice, Retire, is the retry.
+		before := statePath(t, path)
+		if err := f.Rotate(t.Context()); !errors.Is(err, ErrRotationPending) || errors.Is(err, ErrNotDurable) {
+			t.Errorf("Rotate over the uninstalled Retire = %v, want ErrRotationPending alone", err)
+		}
+		checkUnchanged(t, path, before)
 		if err := f.Retire(t.Context()); err != nil {
 			t.Fatalf("Retire once durable: %v", err)
 		}
 		checkSeals(t, f.Sealer(), KeyIDs{Current: ids.Current})
 	})
-	t.Run("another key file over the uninstalled write", func(t *testing.T) {
-		path := filepath.Join(privateDir(t), "sealing.key")
-		f := openKeyless(t, path)
-		on := notDurable(t)
-		if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Fatalf("Create = %v, want ErrNotDurable", err)
-		}
-		*on = false
-		if _, err := filesafe.WriteFile(t.Context(), path, []byte(keyFileText(t, "one key")), filesafe.WithMode(0o600)); err != nil {
-			t.Fatalf("WriteFile: %v", err)
-		}
-		before := statePath(t, path)
-		if err := f.Create(t.Context()); !errors.Is(err, ErrKeyExists) {
-			t.Errorf("Create = %v, want ErrKeyExists", err)
-		}
-		checkUnchanged(t, path, before)
-		if f.src.lease != nil {
-			t.Error("the KeyFile holds the lease after ErrKeyExists")
-		}
-		checkNoLease(t, path)
-	})
+	// The record names the one file f wrote, so a file shown to be another
+	// drops it and the lease (the Create and ErrKeyExists godocs): a key
+	// file holding other keys, a file this release does not read, or one
+	// another user could read or replace, a final symlink and a directory
+	// included (open(2) O_NOFOLLOW: ELOOP). A later Create never writes
+	// over it.
+	for _, tc := range []struct {
+		name  string
+		place func(t *testing.T, path string)
+		is    []error
+	}{
+		{"another key file", func(t *testing.T, path string) {
+			if _, err := filesafe.WriteFile(t.Context(), path, []byte(keyFileText(t, "one key")), filesafe.WithMode(0o600)); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+		}, nil},
+		{"a file this release does not read", func(t *testing.T, path string) {
+			writeKeyFile(t, filepath.Dir(path), "", 0o600)
+		}, []error{ErrKeyFileFormat}},
+		{"a file open to group", func(t *testing.T, path string) {
+			writeKeyFile(t, filepath.Dir(path), keyFileText(t, "one key"), 0o640)
+		}, []error{ErrUnsafeKeyFile}},
+		{"a symlink", func(t *testing.T, path string) {
+			target := filepath.Join(t.TempDir(), "elsewhere.key")
+			if err := os.WriteFile(target, []byte(keyFileText(t, "one key")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+		}, []error{ErrUnsafeKeyFile, filesafe.ErrSymlinkTarget}},
+		{"a directory", func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotRegular}},
+		{"another user's file it cannot read", func(t *testing.T, _ string) {
+			stubGeteuid(t, os.Geteuid()+1)
+			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+				return nil, nil, openRefused(p, syscall.EACCES)
+			})
+		}, []error{ErrUnsafeKeyFile, fs.ErrPermission}},
+	} {
+		t.Run(tc.name+" over the uninstalled write", func(t *testing.T) {
+			path := filepath.Join(privateDir(t), "sealing.key")
+			f := openKeyless(t, path)
+			on := notDurable(t)
+			if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("Create = %v, want ErrNotDurable", err)
+			}
+			*on = false
+			tc.place(t, path)
+			before := statePath(t, path)
+			is := append([]error{ErrKeyExists}, tc.is...)
+			checkErr(t, f.Create(t.Context()), path, is, nil)
+			checkUnchanged(t, path, before)
+			if f.src.lease != nil {
+				t.Error("the KeyFile holds the lease after ErrKeyExists")
+			}
+			checkNoLease(t, path)
+			checkErr(t, f.Create(t.Context()), path, is, nil)
+			checkUnchanged(t, path, before)
+			checkNoKey(t, f.Sealer())
+		})
+	}
 	t.Run("adopted after Close", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := openKeyless(t, path)
@@ -807,6 +882,19 @@ func TestNotDurable(t *testing.T) {
 				return filesafe.OpenRegularNoFollow(p)
 			})
 			return t.Context(), syscall.EIO
+		}},
+		// This user's own file, refused (open(2) EACCES), shows no other
+		// owner: the refusal is the open's, as TestUnsafeKeyFile pins.
+		{"a refused open of its own file", func(t *testing.T) (context.Context, error) {
+			failing := true
+			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+				if failing {
+					failing = false
+					return nil, nil, openRefused(p, syscall.EACCES)
+				}
+				return filesafe.OpenRegularNoFollow(p)
+			})
+			return t.Context(), fs.ErrPermission
 		}},
 	} {
 		t.Run("Create retried with "+tc.name, func(t *testing.T) {
