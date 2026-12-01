@@ -114,9 +114,11 @@ const (
 )
 
 // New builds a gate. It refuses a Config with no Classify, Disables or
-// Service, a Service outside the code grammar, a TimeCap with no Window, and
-// a WriteCap with no Store, no window or a window whose Limit or Window is
-// not above 0.
+// Service, a Service outside the code grammar, a Disables or WriteCap.Store
+// that is not a pointer, map, channel or func (a live gate tells its store
+// from a copy by identity), a TimeCap with no Window, a negative Cap or a
+// PoolCap value not above 0, and a WriteCap with no Store, no window or a
+// window whose Limit or Window is not above 0.
 func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	if err := cfg.validate(); err != nil {
 		return nil, err

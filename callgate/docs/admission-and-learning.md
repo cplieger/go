@@ -1,0 +1,89 @@
+# How the gate admits and learns
+
+This page describes the order in which a gate admits a call, what it learns from each answer and what its state shows, for anyone wiring a gate into a client or a page.
+
+## One gate per service
+
+A service is one upstream with its own limits: one subtitle site, one Sonarr instance, one Prowlarr indexer, one GitHub connection. The app builds one `Gate` per service with `New` and keeps it for the process, so a settings save that rebuilds the app's clients keeps the gate's state. A credential is bound with `Bind`, which makes it the newest binding. The gate keeps state for at most 4 credentials, dropping the least recently used, and a call under an old credential never changes the newest one's state.
+
+Two gates can share a credential. Each keeps its own state and its own disable record, keyed by the gate's name, so each disables the credential only on its own answers.
+
+## The classes
+
+- `Person` is a person's press, search, test or write. It goes first in line, is never spaced, and passes a cooldown and the time cap.
+- `Background` is a poller, a drainer or a sweep. It is spaced by `Config.Spacing`, stopped at the time cap and refused while the service cools down.
+- `Held` is a long poll the upstream holds open. It takes no slot and is still refused by a hold.
+
+`WithPriority(ctx)` serves a `Background` call in `Person` order. A person's Refresh is such a call: it is served before automatic calls and still meets the time cap and a cooldown.
+
+## Admission
+
+`Call` admits a call before its function runs, and again after the wait for a slot, because a hold may have started meanwhile. In order:
+
+1. A released binding answers `ErrReleased`, a gate removed from its `Set` answers `ErrRemoved`, and a gate of a closed `Set` answers `ErrClosed`.
+2. The credential's first call reads the stored disable record. A record that matches the credential disables it. A record naming another credential is deleted when this credential is the newest bound, because the person replaced the refused one. A record that cannot be read or checked refuses the call with `upstream_credential_wait` for 5 seconds, so a disabled key is never sent on a guess.
+3. A disabled credential answers `upstream_credential_disabled`.
+4. A hold of the whole service answers `upstream_held` for every class. A pool hold refuses no call here, because a call names no pool before it sends. `Wrap` refuses each attempt on a held pool instead.
+5. A credential in its refusal wait answers `upstream_credential_wait`.
+6. A `Background` call meets the cooldown (`upstream_cooling`) and the time cap (`upstream_paced`).
+7. After a hold with no stated end, the first call runs alone as a trial and the rest wait for its answer (below).
+8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls in order, each waiting `Spacing` after the previous `Background` start.
+
+Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. Nothing was sent.
+
+## Learning
+
+The app's `Classify` reads every error a call returns and answers an `Answer`. A nil error is a success and never reaches `Classify`. Each `Kind` is a meaning: which status means which kind is the app's table for its upstream, and the gate names no status.
+
+- A success resets the credential's refusal count, ends a cooldown and sets both curves back to one minute.
+- `OK` with an error is a refusal of this request alone, such as a missing permission or a permanent 4xx. It changes no state: it neither resets the count nor ends a cooldown.
+- `Refused` and `Attributed` disables the credential at once.
+- When a `Refused` answer is not attributed, the first and second refusals start waits of 5 and 30 minutes, every class refused meanwhile, and the third in a row disables. Only a success resets the count, so 401, 404, 401, 401, with the 404 classified `OK`, disables at the third 401. An older credential is never disabled: a refusal that would disable it starts the 30-minute wait instead.
+- `Limited` holds the pool it names, or the whole service (below). It never counts toward a disable, and it is learned even on a released binding, because the limit is the service's.
+- Five `Transient` answers within ten minutes start a cooldown for `Background` calls, one minute doubling per repeat to 15 minutes. A `Person` call still goes. The state names the last cause, such as "does not resolve", "timed out" or "answered 503".
+- `Deferred` is the app's own client holding the call at its reserve and sending nothing. It changes no state, and `Call` answers it as `upstream_reserve` with `Until` the reset `Config.Budget` reports for the answer's pool.
+
+A call whose context ended learns nothing and answers the context's error. A call that ran past its own deadline under a live context is `Transient`.
+
+A disable writes a `Record` with the credential's fingerprint from the store's `Hasher`, never the credential, and a reason built from the answer's status alone. The write runs for up to 10 seconds even when the caller has left. A write that fails is logged on `Config.Logger` and changes nothing. The record holds until a passing `Probe` of that credential, or until a new credential is bound.
+
+## Holds
+
+- A pool hold comes from an answer whose `Pool` is set and whose end is stated, `RetryAfter` or else a `Reset` later than now. The gate holds that pool until the end, and other pools continue. `State()` reads `held`. With `Config.PoolOf` nil the gate cannot tell which attempts draw on the pool, so the answer holds the whole service.
+- A whole-service hold comes from an answer whose `Pool` is empty, or set with no stated end. The gate holds every pool until `RetryAfter`, else `Reset`, else on the curve: one minute doubling per repeat to 15 minutes. `State()` reads `slowed`.
+- A stated end is honoured exactly. The answers of one burst that meet a running curve hold add nothing, so concurrent calls never step the curve twice.
+- Every hold is cut to 24 hours, and the cut is logged at WARN naming the gate.
+- After a curve hold ends, the first call of any class runs alone and every other call waits for its answer. An answer that is no limit releases the gate, and a limit holds it again on the next step. A call that got no answer hands the trial to the next one. A stated end owes no trial.
+
+`Wrap(next)` is the per-attempt round tripper. An attempt whose `PoolOf` names a held pool, or names no pool while any pool is held, is refused `upstream_held` and sent nowhere.
+
+## The connection test
+
+`Probe(ctx, credential, fn)` runs `fn` as a `Person` call in the slots. A disable, a credential wait or a cooldown never refuses it, but a whole-service hold does. Of its failures it learns only a `Limited` answer. A pass is a success: it resets the credential's count, ends its wait and a cooldown, and deletes a stored record naming the credential, answering `cleared` true. So the person's Test button is how a disabled key comes back.
+
+## State and the observer
+
+`State()` answers what the service's row shows: a `Health` of `ok`, `degraded` or `disabled`, a `Code`, `Until`, a `Reason` and, for a group's hold, `Group`. The worst state shows: a disabled credential, then a cooldown, the credential's wait, the latest hold and the time cap. The codes are `held`, `slowed`, `unreachable`, `credential_wait`, `credential_disabled` and `paced`, and an app uses them as its condition codes.
+
+`Config.Observer` has two functions, either of which may be nil, and both run with no gate lock held:
+
+- `Call` fires once per call with the gate's name, the class, the result and the time the call ran after admission. The result is `ok`, `refused`, `limited`, `transient`, `deferred`, `released`, `canceled`, `error`, or the refusal's code.
+- `State` fires when the state changes. A state's `Until` passing is a change, so an open page hears a hold or a wait end with no call made.
+
+The app owns its metrics and log lines, so callgate imports no metrics library.
+
+## Changing the settings
+
+`Reconfigure(cfg)` replaces the gate's `Config`, validated as `New` validates it, or refuses it and keeps the old one. A call already admitted keeps the `Config` it was admitted under, and the next start reads the new one, so a `Spacing` change paces the next `Background` start at the new gap. `Service`, `Disables` and the `WriteCap.Store` the gate first ran with cannot change on a live gate, through a `Config` with no `WriteCap` too, and a `Config` changing one is refused naming the field.
+
+`New` refuses a `Disables` or `WriteCap.Store` that is not a pointer, map, channel or func, because the gate tells its store from a copy by identity, and two equal values are two stores.
+
+## Bounds
+
+- 4 credentials per service.
+- A 5-second refusal while the record cannot be read, and a record write of up to 10 seconds.
+- Two slots per service.
+- A hold of at most 24 hours.
+- The curve from 1 to 15 minutes.
+- Refusal waits of 5 and 30 minutes, then the disable.
+- A cooldown after 5 transient failures in 10 minutes.

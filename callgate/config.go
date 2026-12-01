@@ -54,7 +54,7 @@ func (c *Config) validate() error {
 	case c.Disables == nil:
 		return errors.New("callgate: Config.Disables is required")
 	case !identifiable(reflect.ValueOf(c.Disables)):
-		return errors.New("callgate: Config.Disables must be a pointer, so a live gate can tell its store from a copy")
+		return errors.New("callgate: Config.Disables must be a pointer, map, channel or func, so a live gate can tell its store from a copy")
 	case !isCode(c.Service):
 		return fmt.Errorf("callgate: Config.Service %q is not one or more lowercase letters, digits and underscores", c.Service)
 	}
@@ -198,7 +198,7 @@ func (w *WriteCap) validate() error {
 	case w.Store == nil:
 		return errors.New("callgate: Config.WriteCap.Store is required")
 	case !identifiable(reflect.ValueOf(w.Store)):
-		return errors.New("callgate: Config.WriteCap.Store must be a pointer, so a live gate can tell its store from a copy")
+		return errors.New("callgate: Config.WriteCap.Store must be a pointer, map, channel or func, so a live gate can tell its store from a copy")
 	case len(w.Windows) == 0:
 		return errors.New("callgate: Config.WriteCap needs a window")
 	}
