@@ -23,16 +23,16 @@ type Gate struct {
 	// through a Config with no WriteCap, so its count is never swapped.
 	writeStore WriteStore
 	// stop closes when the gate leaves its Set, after stopErr is set.
-	stop          chan struct{}
-	records       chan struct{} // the records lock: see lockRecords
-	unstored      *disableSave  // a refusal kept off until its record is stored
-	logger        *slog.Logger
-	ends          *time.Timer          // fires at published.Until, which is a change too
-	group         *group               // nil outside a group
-	holds         map[string]time.Time // by pool; "" holds the whole service
-	published     State
-	disableReason string // the stored record's Reason while one is mirrored
-	// name keys the disable record, the log lines and the observer's
+	stop    chan struct{}
+	records chan struct{} // the records lock: see lockRecords
+	// unstored is each refusal kept off until its record is stored.
+	unstored  map[[32]byte]*disableSave
+	logger    *slog.Logger
+	ends      *time.Timer          // fires at published.Until, which is a change too
+	group     *group               // nil outside a group
+	holds     map[string]time.Time // by pool; "" holds the whole service
+	published State
+	// name keys the disable records, the log lines and the observer's
 	// calls: Service, or the key for a gate of a Set.
 	name    string
 	cfg     Config
@@ -57,12 +57,13 @@ type Gate struct {
 }
 
 // credState is one credential's memory; disabled mirrors a stored record
-// whose fingerprint matches it.
+// whose fingerprint matches it, and reason is that record's Reason.
 type credState struct {
 	authUntil time.Time
+	reason    string
 	failures  int
 	key       [32]byte
-	checked   bool // the first call compared it with the stored record
+	checked   bool // the first call compared it with the stored records
 	disabled  bool
 }
 
@@ -110,6 +111,9 @@ type State struct {
 
 const (
 	maxCredentials = 4 // per service; the least recently used goes first
+	// maxRecords bounds a gate's records, stored or unstored, so an app
+	// that forgets no credential still keeps a bounded store.
+	maxRecords = 64
 	// busyWait refuses a credential's first call while its record cannot be
 	// read or checked, so a disabled key is never sent on a guess.
 	busyWait = 5 * time.Second
@@ -131,7 +135,7 @@ func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once 
 // build is a gate over a validated cfg, keyed name, in grp when not nil.
 func build(cfg *Config, name string, grp *group) *Gate {
 	stop := make(chan struct{})
-	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, group: grp, stop: stop, records: make(chan struct{}, 1)}
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, group: grp, stop: stop, records: make(chan struct{}, 1), unstored: map[[32]byte]*disableSave{}}
 	g.set(cfg)
 	if cfg.WriteCap != nil {
 		g.writeStore = cfg.WriteCap.Store
@@ -246,25 +250,25 @@ func (g *Gate) lookup(key [32]byte) *credState {
 	return nil
 }
 
-// setDisabled makes the mirror match a record naming key, or no record.
-func (g *Gate) setDisabled(key *[32]byte, reason string) {
-	for _, c := range g.creds {
-		c.disabled = key != nil && c.key == *key
+// setDisabled makes key's mirror match a stored record with reason, or
+// none when off.
+func (g *Gate) setDisabled(key [32]byte, on bool, reason string) {
+	if c := g.lookup(key); c != nil {
+		c.disabled, c.reason = on, reason
 	}
-	g.disableReason = reason
 }
 
 func (g *Gate) stateAt(now time.Time) State {
 	latest := g.lookup(g.latest)
-	switch s := g.unstored; {
-	case s != nil && s.key == g.latest:
+	switch s := g.unstored[g.latest]; {
+	case s != nil:
 		reason := "the credential was " + s.reason
 		if s.failed {
 			reason += " (not stored)"
 		}
 		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: reason}
 	case latest != nil && latest.disabled:
-		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: "the credential was " + g.disableReason}
+		return State{Health: HealthDisabled, Code: StateCredentialDisabled, Reason: "the credential was " + latest.reason}
 	case g.cool.until.After(now):
 		return State{Health: HealthDegraded, Code: StateUnreachable, Until: g.cool.until, Reason: g.cool.reason(g.cfg.Service)}
 	case latest != nil && latest.authUntil.After(now):

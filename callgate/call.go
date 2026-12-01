@@ -147,12 +147,7 @@ func (b *Binding) credentialAdmits(cred *credState) (<-chan struct{}, error) {
 	if !cred.checked && !b.credential.IsZero() {
 		return recheck, nil
 	}
-	if s := g.unstored; s != nil && s.key != b.key && b.key == g.latest {
-		// The person replaced the refused credential.
-		g.dropSave()
-		g.publish(time.Now())
-	}
-	if cred.disabled || g.unstored != nil && g.unstored.key == b.key {
+	if cred.disabled || g.unstored[b.key] != nil {
 		return nil, g.refuse(CodeCredentialDisabled, time.Time{})
 	}
 	return nil, nil

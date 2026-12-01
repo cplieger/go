@@ -220,9 +220,7 @@ func TestHalfOpenRead(t *testing.T) {
 		got := make(chan error, 1)
 		go func() { got <- b.Call(t.Context(), callgate.Person, returns(nil)) }()
 		synctest.Wait()
-		if err := s.Remove(t.Context(), "installation:1"); err != nil {
-			t.Fatalf("Remove: %v", err)
-		}
+		s.Remove("installation:1")
 		if err := <-got; !errors.Is(err, callgate.ErrRemoved) {
 			t.Errorf("a waiter at Remove answered %v, want ErrRemoved", err)
 		}

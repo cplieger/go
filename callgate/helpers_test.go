@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ var errBusy = errors.New("store busy")
 // store is an in-memory DisableStore whose hasher fingerprints a credential
 // as "fp:" and its text. Each fault field fails its calls while set.
 type store struct {
-	recs    map[string]callgate.Record
+	recs    map[string][]callgate.Record
 	readErr error
 	putErr  error
 	hashErr error
@@ -35,7 +36,7 @@ type store struct {
 
 var _ callgate.DisableStore = (*store)(nil)
 
-func newStore() *store { return &store{recs: map[string]callgate.Record{}} }
+func newStore() *store { return &store{recs: map[string][]callgate.Record{}} }
 
 func (s *store) fault(field *error, err error) {
 	s.mu.Lock()
@@ -43,34 +44,36 @@ func (s *store) fault(field *error, err error) {
 	*field = err
 }
 
-func (s *store) Disable(_ context.Context, gate string) (callgate.Record, bool, error) {
+func (s *store) Disables(_ context.Context, gate string) ([]callgate.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.readErr != nil {
-		return callgate.Record{}, false, s.readErr
+		return nil, s.readErr
 	}
-	r, ok := s.recs[gate]
-	return r, ok, nil
+	return slices.Clone(s.recs[gate]), nil
 }
 
-func (s *store) PutDisable(_ context.Context, r callgate.Record) error {
+func (s *store) PutDisable(_ context.Context, gate string, r callgate.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.puts++
 	if s.putErr != nil {
 		return s.putErr
 	}
-	s.recs[r.Gate] = r
+	s.recs[gate] = append(s.recs[gate], r)
 	return nil
 }
 
-func (s *store) DeleteDisable(_ context.Context, gate string) error {
+func (s *store) DeleteDisable(_ context.Context, gate, fingerprint string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.putErr != nil {
 		return s.putErr
 	}
-	delete(s.recs, gate)
+	s.recs[gate] = slices.DeleteFunc(s.recs[gate], func(r callgate.Record) bool { return r.Fingerprint == fingerprint })
+	if len(s.recs[gate]) == 0 {
+		delete(s.recs, gate)
+	}
 	return nil
 }
 
@@ -104,12 +107,26 @@ func (s *store) putCalls() int {
 	return s.puts
 }
 
-// named is the record kept under the gate name gate.
+// named is the newest record kept under the gate name gate.
 func (s *store) named(gate string) (callgate.Record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.recs[gate]
-	return r, ok
+	recs := s.recs[gate]
+	if len(recs) == 0 {
+		return callgate.Record{}, false
+	}
+	return recs[len(recs)-1], true
+}
+
+// fingerprints lists the fingerprints of gate's records, oldest first.
+func (s *store) fingerprints(gate string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var fps []string
+	for _, r := range s.recs[gate] {
+		fps = append(fps, r.Fingerprint)
+	}
+	return fps
 }
 
 // upErr is an upstream's error that the test classifier reads as its Answer.

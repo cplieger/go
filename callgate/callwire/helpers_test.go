@@ -3,6 +3,7 @@ package callwire_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 
@@ -15,30 +16,29 @@ const service = "opensubtitles"
 // store is an in-memory DisableStore whose hasher fingerprints a credential
 // as its text.
 type store struct {
-	recs map[string]callgate.Record
+	recs map[string][]callgate.Record
 	mu   sync.Mutex
 }
 
 var _ callgate.DisableStore = (*store)(nil)
 
-func (s *store) Disable(_ context.Context, gate string) (callgate.Record, bool, error) {
+func (s *store) Disables(_ context.Context, gate string) ([]callgate.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.recs[gate]
-	return r, ok, nil
+	return slices.Clone(s.recs[gate]), nil
 }
 
-func (s *store) PutDisable(_ context.Context, r callgate.Record) error {
+func (s *store) PutDisable(_ context.Context, gate string, r callgate.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recs[r.Gate] = r
+	s.recs[gate] = append(s.recs[gate], r)
 	return nil
 }
 
-func (s *store) DeleteDisable(_ context.Context, gate string) error {
+func (s *store) DeleteDisable(_ context.Context, gate, fingerprint string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.recs, gate)
+	s.recs[gate] = slices.DeleteFunc(s.recs[gate], func(r callgate.Record) bool { return r.Fingerprint == fingerprint })
 	return nil
 }
 
@@ -67,7 +67,7 @@ func returns(err error) func(context.Context) error {
 // bind is a binding on a new gate for service.
 func bind(t *testing.T) *callgate.Binding {
 	t.Helper()
-	g, err := callgate.New(callgate.Config{Service: service, Classify: classify, Disables: &store{recs: map[string]callgate.Record{}}})
+	g, err := callgate.New(callgate.Config{Service: service, Classify: classify, Disables: &store{recs: map[string][]callgate.Record{}}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

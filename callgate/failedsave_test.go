@@ -3,6 +3,8 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -82,7 +84,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 			t.Errorf("%d writes after two minutes, want 3", n)
 		}
 		rec, found := st.record(t)
-		if !found || rec.Fingerprint != "fp:key-a" || rec.Gate != service {
+		if !found || rec.Fingerprint != "fp:key-a" {
 			t.Fatalf("record %+v found %v after the store came back, want key-a's", rec, found)
 		}
 		if s := g.State(); s.Health != callgate.HealthDisabled || strings.Contains(s.Reason, "not stored") {
@@ -153,7 +155,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		_, err := ran(t, b, callgate.Person)
 		refusal(t, err, "upstream_credential_disabled")
 	})
-	inBubble(t, "replaced_key_clears_it", func(t *testing.T) {
+	inBubble(t, "replaced_key_keeps_it", func(t *testing.T) {
 		st := newStore()
 		g, b := refuseUnsaved(t, st, &st.putErr)
 		st.fault(&st.putErr, nil)
@@ -164,13 +166,15 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		if called, err := ran(t, next, callgate.Background); !called || err != nil {
 			t.Errorf("the new key: ran %v, err %v", called, err)
 		}
-		time.Sleep(5 * time.Minute)
-		synctest.Wait()
-		if _, found := st.record(t); found {
-			t.Error("the replaced key's record was written after the replacement")
+		if called, err := ran(t, b, callgate.Background); called {
+			t.Error("the refused key ran once a new key was bound")
+		} else {
+			refusal(t, err, "upstream_credential_disabled")
 		}
-		if called, err := ran(t, b, callgate.Background); !called || err != nil {
-			t.Errorf("the replaced key after its replacement: ran %v, err %v; want it no longer held off", called, err)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:key-a"}) {
+			t.Errorf("records after the retry = %v, want the refused key's", fps)
 		}
 	})
 	inBubble(t, "probe_during_write_clears_it", func(t *testing.T) {
@@ -202,12 +206,52 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 			t.Errorf("after the Probe: ran %v, err %v", called, err)
 		}
 	})
-	inBubble(t, "replaced_during_write_is_undone", func(t *testing.T) {
+	inBubble(t, "forget_clears_it", func(t *testing.T) {
+		st := newStore()
+		g, b := refuseUnsaved(t, st, &st.putErr)
+		if err := g.Forget(t.Context(), secret("key-a")); err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		if called, err := ran(t, b, callgate.Background); !called || err != nil {
+			t.Errorf("after Forget: ran %v, err %v", called, err)
+		}
+		st.fault(&st.putErr, nil)
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		if n := st.putCalls(); n != 1 {
+			t.Errorf("%d writes after Forget, want the first only", n)
+		}
+	})
+	inBubble(t, "cap_drops_oldest_unstored", func(t *testing.T) {
+		st := newStore()
+		logs, buf := logTo()
+		g := newGate(t, st, logs)
+		st.fault(&st.putErr, errBusy)
+		bs := make([]*callgate.Binding, 65)
+		for i := range bs {
+			bs[i] = g.Bind(secret(fmt.Sprintf("tok-%d", i)))
+			_ = bs[i].Call(t.Context(), callgate.Person, returns(attributedRefused()))
+			time.Sleep(time.Minute)
+		}
+		if called, err := ran(t, bs[0], callgate.Person); !called || err != nil {
+			t.Errorf("the oldest unstored refusal past 64: ran %v, err %v; want it dropped", called, err)
+		}
+		if called, _ := ran(t, bs[1], callgate.Person); called {
+			t.Error("the second oldest unstored refusal ran; want 64 kept")
+		}
+		line := warnLine(buf.String(), "gate="+service)
+		if !strings.Contains(line, "age=1h4m0s") || strings.Contains(line, "tok-0") {
+			t.Errorf("WARN line %q, want the gate and the age 1h4m0s, never the credential", line)
+		}
+	})
+	inBubble(t, "forget_waiting_when_removed", func(t *testing.T) {
 		st := newStore()
 		bs := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
-		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bs })
-		next := g.Bind(secret("key-b"))
-		_ = next.Call(t.Context(), callgate.Person, returns(nil))
+		var set callgate.Set
+		g, err := set.Add("user:1", config(st, func(c *callgate.Config) { c.Disables = bs }))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
 		b := g.Bind(secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		st.fault(&st.putErr, errBusy)
@@ -216,17 +260,16 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		bs.block.Store(true)
 		time.Sleep(time.Minute)
 		<-bs.entered
-		next = g.Bind(secret("key-b"))
-		if called, err := ran(t, next, callgate.Background); !called || err != nil {
-			t.Errorf("the replacement key during the write: ran %v, err %v", called, err)
-		}
-		close(bs.release)
+		forgot := make(chan error, 1)
+		go func() { forgot <- g.Forget(t.Context(), secret("key-a")) }()
 		synctest.Wait()
-		if _, found := st.record(t); found {
-			t.Error("the replaced key's write, ended after its replacement, left its record")
+		set.Remove("user:1")
+		close(bs.release)
+		if err := <-forgot; !errors.Is(err, callgate.ErrRemoved) {
+			t.Errorf("Forget waiting while its gate was removed = %v, want ErrRemoved", err)
 		}
-		if s := g.State(); s.Health != callgate.HealthOK {
-			t.Errorf("State %+v after the replacement, want ok", s)
+		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:key-a"}) {
+			t.Errorf("records = %v, want the write in flight kept", fps)
 		}
 	})
 	inBubble(t, "close_keeps_a_write_in_flight", func(t *testing.T) {
@@ -312,10 +355,10 @@ type blockingPut struct {
 	block   atomic.Bool
 }
 
-func (b *blockingPut) PutDisable(ctx context.Context, r callgate.Record) error {
+func (b *blockingPut) PutDisable(ctx context.Context, gate string, r callgate.Record) error {
 	if b.block.Load() {
 		b.entered <- struct{}{}
 		<-b.release
 	}
-	return b.store.PutDisable(ctx, r)
+	return b.store.PutDisable(ctx, gate, r)
 }

@@ -129,13 +129,17 @@ type WriteWindow struct {
 	Window time.Duration
 }
 
-// DisableStore keeps one refused-credential record per gate, keyed by the
-// gate's name: its Service, or its key in a Set. The gate calls it one call
-// at a time and never under its state lock; it must not call the gate.
+// DisableStore keeps a gate's refused-credential records, one per refused
+// credential, under the gate's name: its Service, or its key in a Set. The
+// gate calls it one call at a time and never under its state lock; it must
+// not call the gate.
 type DisableStore interface {
-	Disable(ctx context.Context, gate string) (Record, bool, error)
-	PutDisable(ctx context.Context, r Record) error
-	DeleteDisable(ctx context.Context, gate string) error
+	// Disables returns gate's records, none when it has none.
+	Disables(ctx context.Context, gate string) ([]Record, error)
+	// PutDisable adds r to gate's records.
+	PutDisable(ctx context.Context, gate string, r Record) error
+	// DeleteDisable deletes gate's records with fingerprint.
+	DeleteDisable(ctx context.Context, gate, fingerprint string) error
 	Hasher
 }
 
@@ -148,9 +152,7 @@ type Hasher interface {
 
 // Record is a disabled credential: its fingerprint, never the credential.
 type Record struct {
-	At time.Time
-	// Gate is the name of the gate whose credential it disabled.
-	Gate        string
+	At          time.Time
 	Fingerprint string
 	Reason      string
 }

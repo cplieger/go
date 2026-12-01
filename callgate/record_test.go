@@ -1,0 +1,250 @@
+package callgate_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/cplieger/go/callgate"
+)
+
+// warnLine is the first WARN line of logs holding want, empty when none.
+func warnLine(logs, want string) string {
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, want) {
+			return line
+		}
+	}
+	return ""
+}
+
+// refuseIn binds credential on g, sees one success and lets an attributed
+// refusal disable it.
+func refuseIn(t *testing.T, g *callgate.Gate, credential string) *callgate.Binding {
+	t.Helper()
+	b := g.Bind(secret(credential))
+	_ = b.Call(t.Context(), callgate.Person, returns(nil))
+	_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+	return b
+}
+
+// refusedNow fails t unless a call on b is refused credential_disabled.
+func refusedNow(t *testing.T, b *callgate.Binding, what string) {
+	t.Helper()
+	called, err := ran(t, b, callgate.Person)
+	if called {
+		t.Errorf("%s ran", what)
+		return
+	}
+	refusal(t, err, "upstream_credential_disabled")
+}
+
+// runsNow fails t unless a call on b runs.
+func runsNow(t *testing.T, b *callgate.Binding, what string) {
+	t.Helper()
+	if called, err := ran(t, b, callgate.Person); !called || err != nil {
+		t.Errorf("%s: ran %v, err %v; want it run", what, called, err)
+	}
+}
+
+// TestRecordsPerCredential: a refusal belongs to its credential, so a gate
+// keeps one record per refused credential, a sibling never clears it, and
+// only a passing Probe of that credential or Forget does.
+func TestRecordsPerCredential(t *testing.T) {
+	inBubble(t, "two_tokens_forget_one", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		a := refuseIn(t, g, "tok-a")
+		b := refuseIn(t, g, "tok-b")
+		refusedNow(t, a, "tok-a")
+		refusedNow(t, b, "tok-b")
+		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a", "fp:tok-b"}) {
+			t.Fatalf("records = %v, want one per refused token", fps)
+		}
+		if err := s.Forget(t.Context(), "user:1", secret("tok-a")); err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		runsNow(t, a, "tok-a after Forget")
+		refusedNow(t, b, "tok-b after Forget of tok-a")
+		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-b"}) {
+			t.Errorf("records after Forget = %v, want tok-b's only", fps)
+		}
+	})
+	inBubble(t, "new_token_keeps_old_record", func(t *testing.T) {
+		st := newStore()
+		g := newGate(t, st)
+		a := refuseIn(t, g, "tok-a")
+		next := g.Bind(secret("tok-b"))
+		runsNow(t, next, "the new token")
+		if s := g.State(); s.Health != callgate.HealthOK {
+			t.Errorf("State = %+v, want the newest token's: ok", s)
+		}
+		refusedNow(t, a, "the old token once a new one ran")
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records = %v, want tok-a's kept", fps)
+		}
+	})
+	inBubble(t, "forget_without_record", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		a := refuseIn(t, g, "tok-a")
+		if err := s.Forget(t.Context(), "user:1", secret("tok-x")); err != nil {
+			t.Errorf("Forget of a credential with no record = %v, want nil", err)
+		}
+		refusedNow(t, a, "tok-a after Forget of another token")
+		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records = %v, want tok-a's untouched", fps)
+		}
+	})
+	inBubble(t, "remove_then_add_keeps_both", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		refuseIn(t, g, "tok-a")
+		refuseIn(t, g, "tok-b")
+		s.Remove("user:1")
+		again, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add again: %v", err)
+		}
+		refusedNow(t, again.Bind(secret("tok-a")), "tok-a after Remove and Add")
+		refusedNow(t, again.Bind(secret("tok-b")), "tok-b after Remove and Add")
+		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a", "fp:tok-b"}) {
+			t.Errorf("records = %v, want both kept", fps)
+		}
+	})
+	inBubble(t, "second_refusal_during_save", func(t *testing.T) {
+		st := newStore()
+		bs := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
+		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bs })
+		b := g.Bind(secret("tok-a"))
+		_ = b.Call(t.Context(), callgate.Person, returns(nil))
+		release := make(chan struct{})
+		second := blocked(t, b, callgate.Person, release, attributedRefused())
+		bs.block.Store(true)
+		now := make(chan struct{})
+		close(now)
+		first := blocked(t, b, callgate.Person, now, attributedRefused())
+		<-bs.entered
+		bs.block.Store(false)
+		close(release)
+		synctest.Wait()
+		close(bs.release)
+		<-first
+		<-second
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records = %v, want one for the one credential", fps)
+		}
+	})
+	inBubble(t, "old_token_attributed", func(t *testing.T) {
+		st := newStore()
+		g := newGate(t, st)
+		old := g.Bind(secret("tok-a"))
+		_ = old.Call(t.Context(), callgate.Person, returns(nil))
+		newest := g.Bind(secret("tok-b"))
+		_ = old.Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		refusedNow(t, old, "the old token after an attributed refusal")
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records = %v, want the old token's own", fps)
+		}
+		runsNow(t, newest, "the newest token")
+	})
+	inBubble(t, "forget_unknown_key", func(t *testing.T) {
+		var s callgate.Set
+		if err := s.Forget(t.Context(), "user:9", secret("tok-a")); err == nil {
+			t.Error("Forget on a key the Set does not hold = nil, want an error")
+		}
+	})
+	inBubble(t, "forget_read_fails", func(t *testing.T) {
+		st := newStore()
+		g := newGate(t, st)
+		a := refuseIn(t, g, "tok-a")
+		st.fault(&st.readErr, errBusy)
+		if err := g.Forget(t.Context(), secret("tok-a")); err == nil || !strings.Contains(err.Error(), errBusy.Error()) {
+			t.Errorf("Forget with an unreadable store = %v, want the store's error", err)
+		}
+		st.fault(&st.readErr, nil)
+		refusedNow(t, a, "tok-a after a Forget that failed")
+	})
+	inBubble(t, "removed_handle_cannot_forget", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		old, err := s.Add("user:1", config(st))
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		refuseIn(t, old, "tok-a")
+		s.Remove("user:1")
+		if err := old.Forget(t.Context(), secret("tok-a")); err == nil {
+			t.Error("Forget on a removed gate = nil, want ErrRemoved")
+		} else if !strings.Contains(err.Error(), callgate.ErrRemoved.Error()) {
+			t.Errorf("Forget on a removed gate = %v, want ErrRemoved", err)
+		}
+		if fps := st.fingerprints("user:1"); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records = %v, want tok-a's kept", fps)
+		}
+	})
+	inBubble(t, "gate_forget_after_rotation", func(t *testing.T) {
+		st := newStore()
+		g := newGate(t, st)
+		refuseIn(t, g, "tok-a")
+		g.Bind(secret("tok-b"))
+		if err := g.Forget(t.Context(), secret("tok-a")); err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		if fps := st.fingerprints(service); len(fps) != 0 {
+			t.Errorf("records after Forget = %v, want none", fps)
+		}
+		runsNow(t, newGate(t, st).Bind(secret("tok-a")), "the forgotten token after a restart")
+	})
+	inBubble(t, "cap_drops_oldest", func(t *testing.T) {
+		st := newStore()
+		logs, buf := logTo()
+		g := newGate(t, st, logs)
+		var bs []*callgate.Binding
+		for i := range 65 {
+			bs = append(bs, refuseIn(t, g, fmt.Sprintf("tok-%d", i)))
+			time.Sleep(time.Minute)
+		}
+		fps := st.fingerprints(service)
+		if len(fps) != 64 || fps[0] != "fp:tok-1" || fps[63] != "fp:tok-64" {
+			t.Errorf("records = %d from %v, want 64 from fp:tok-1 to fp:tok-64", len(fps), fps[:min(len(fps), 2)])
+		}
+		line := warnLine(buf.String(), "gate="+service)
+		if !strings.Contains(line, "age=1h4m0s") || strings.Contains(line, "tok-0") {
+			t.Errorf("WARN line %q, want the gate and the dropped record's age 1h4m0s, never its fingerprint", line)
+		}
+		runsNow(t, bs[0], "tok-0 once its record was dropped")
+		refusedNow(t, bs[64], "tok-64")
+	})
+	inBubble(t, "store_over_cap_trimmed", func(t *testing.T) {
+		st := newStore()
+		for i := range 70 {
+			st.recs[service] = append(st.recs[service], callgate.Record{At: time.Now().Add(time.Duration(i-70) * time.Minute), Fingerprint: fmt.Sprintf("fp:old-%d", i)})
+		}
+		logs, buf := logTo()
+		g := newGate(t, st, logs)
+		refuseIn(t, g, "tok-a")
+		fps := st.fingerprints(service)
+		if len(fps) != 64 || fps[0] != "fp:old-7" || fps[63] != "fp:tok-a" {
+			t.Errorf("records = %d from %v, want 64 from fp:old-7 to fp:tok-a", len(fps), fps[:min(len(fps), 2)])
+		}
+		if n := strings.Count(buf.String(), "level=WARN"); n != 7 {
+			t.Errorf("%d WARN lines, want one per dropped record, 7", n)
+		}
+	})
+}
