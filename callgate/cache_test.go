@@ -465,6 +465,19 @@ func TestCacheOptions(t *testing.T) {
 	})
 }
 
+func TestCacheOptionsNotAboveZeroKeepDefaults(t *testing.T) {
+	want := cacheOptions{logger: slog.Default(), maxEntries: defaultMaxEntries, hitTTL: defaultHitTTL, emptyTTL: defaultEmptyTTL}
+	for _, n := range []int{0, -1} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			d := time.Duration(n)
+			c := NewCache(NonEmpty[int], WithMaxEntries(n), WithHitTTL(d), WithEmptyTTL(d), WithCacheLogger(nil))
+			if c.opts != want {
+				t.Errorf("options = %+v, want the defaults %+v", c.opts, want)
+			}
+		})
+	}
+}
+
 func TestCacheNonEmpty(t *testing.T) {
 	if NonEmpty[int](nil) || NonEmpty([]int{}) || !NonEmpty([]int{0}) {
 		t.Error("NonEmpty is not true exactly for a slice with an element")

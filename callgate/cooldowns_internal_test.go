@@ -20,3 +20,15 @@ func TestCooldownEntryGoneAfterDeadline(t *testing.T) {
 		}
 	})
 }
+
+func TestCooldownStartDropsExpiredKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewCooldowns(map[string]time.Duration{"rescan": 2 * time.Minute})
+		c.Start("rescan", "item-1", OutcomeOK)
+		time.Sleep(2 * time.Minute)
+		c.Start("rescan", "item-2", OutcomeOK)
+		if _, kept := c.until[cooldownKey{"rescan", "item-1"}]; kept || len(c.until) != 1 {
+			t.Errorf("entries after a later Start = %v, want only item-2's", c.until)
+		}
+	})
+}

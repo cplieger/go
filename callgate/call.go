@@ -37,39 +37,48 @@ func classOf(ctx context.Context) Class {
 // Deferred answer comes back as an upstream_reserve *RefusedError wrapping
 // fn's error; every other error comes back as fn returned it.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
-	result, took, err := b.run(ctx, c, fn)
-	b.g.observeCall(c, result, took)
+	end, err := b.run(ctx, c, fn)
+	b.g.observeCall(c, end.result, end.took)
 	return err
 }
 
-func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) error) (string, time.Duration, error) {
+// callEnd is how one call ended: its Observer result, fn's time, the answer
+// learned from fn's error, and whether fn ran.
+type callEnd struct {
+	result string
+	answer Answer
+	took   time.Duration
+	ran    bool
+}
+
+func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) error) (callEnd, error) {
 	if c < Person || c > Held {
-		return resultError, 0, errClass
+		return callEnd{result: resultError}, errClass
 	}
 	if _, err := b.admit(ctx, c); err != nil {
-		return refusalResult(err), 0, err
+		return callEnd{result: refusalResult(err)}, err
 	}
 	if c == Background {
 		if err := b.g.pace(ctx); err != nil {
-			return resultCanceled, 0, err
+			return callEnd{result: resultCanceled}, err
 		}
 	}
 	if c != Held {
 		if err := b.g.slots.acquire(ctx, c == Person || ctx.Value(priorityKey) != nil); err != nil {
-			return resultCanceled, 0, err
+			return callEnd{result: resultCanceled}, err
 		}
 		defer b.g.slots.release()
 	}
 	// The waits may have outlived a hold or a release made meanwhile.
 	cfg, err := b.admit(ctx, c)
 	if err != nil {
-		return refusalResult(err), 0, err
+		return callEnd{result: refusalResult(err)}, err
 	}
 	start := time.Now()
 	err = fn(context.WithValue(ctx, classKey, c))
-	took := time.Since(start)
-	result, err := b.g.learn(ctx, b, &cfg, err)
-	return result, took, err
+	end := callEnd{took: time.Since(start), ran: true}
+	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err)
+	return end, err
 }
 
 // admit is the admission rules, the first-call record check included. It
@@ -147,8 +156,10 @@ func (g *Gate) firstCall(ctx context.Context, c *credState, credential masked.Se
 	return nil
 }
 
-// learn turns fn's error into the call's result and at most one transition.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (string, error) {
+// learn turns fn's error into the call's result, its answer and at most one
+// transition. A fn cut by ctx's end teaches nothing, and its answer is a
+// Transient one, since what it sent may have run.
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (string, Answer, error) {
 	switch {
 	case err == nil:
 		if !b.released.Load() {
@@ -156,18 +167,18 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (s
 			g.succeeded(b.key)
 			g.unlock()
 		}
-		return resultOK, nil
+		return resultOK, Answer{}, nil
 	case ctx.Err() != nil:
-		return resultCanceled, ctx.Err()
+		return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
 	}
 	if re, ok := errors.AsType[*RefusedError](err); ok {
 		// Wrap refused an attempt: nothing was sent.
-		return string(re.Code), err
+		return string(re.Code), Answer{}, err
 	}
 	a := cfg.answer(err)
 	switch a.Kind {
 	case Deferred:
-		return "deferred", &RefusedError{Code: "upstream_reserve", Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
+		return "deferred", a, &RefusedError{Code: "upstream_reserve", Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
 	case Limited:
 		// The upstream's limit is the service's, so a released binding's
 		// answer still holds it.
@@ -185,7 +196,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error) (s
 			g.unlock()
 		}
 	}
-	return kindResult(a.Kind), err
+	return kindResult(a.Kind), a, err
 }
 
 // answer classifies err. An error past fn's own deadline under a live caller

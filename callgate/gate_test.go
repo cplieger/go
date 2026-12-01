@@ -184,6 +184,7 @@ func TestAdmissionOrder(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(secret("key-a"))
 		release := make(chan struct{})
+		limitedDone := make(chan struct{})
 		var wg sync.WaitGroup
 		start := time.Now()
 		wg.Go(func() {
@@ -191,9 +192,12 @@ func TestAdmissionOrder(t *testing.T) {
 				<-release
 				return limited(callgate.Answer{RetryAfter: 3 * time.Minute})
 			})
+			close(limitedDone)
 		})
+		// The second slot frees only after the hold is learned, so the
+		// waiter's slot is the limited call's.
 		wg.Go(func() {
-			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { <-release; return nil })
+			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { <-limitedDone; return nil })
 		})
 		synctest.Wait()
 		var called bool
