@@ -399,4 +399,4 @@ func (s *sleepyReader) Read(p []byte) (int, error) {
 	return copy(p, "ok"), nil
 }
 
-func (s *sleepyReader) Close() error { return nil }
+func (*sleepyReader) Close() error { return nil }

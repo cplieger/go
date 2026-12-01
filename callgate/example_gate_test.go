@@ -43,7 +43,7 @@ func (s *memStore) DeleteDisable(_ context.Context, gate string) error {
 	return nil
 }
 
-func (s *memStore) Hash(_ context.Context, c masked.Secret) (string, error) {
+func (*memStore) Hash(_ context.Context, c masked.Secret) (string, error) {
 	sum := sha256.Sum256([]byte(c.Reveal()))
 	return hex.EncodeToString(sum[:]), nil
 }
