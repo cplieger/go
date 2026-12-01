@@ -451,6 +451,14 @@ func (e *freshChain) Error() string { return "fresh" }
 
 func (e *freshChain) Unwrap() error { return &freshChain{n: e.n + 1} }
 
+// wideJoin is a value error whose Unwrap returns one shared slice holding the
+// error itself, so each time a walk reaches it, it offers every entry again.
+type wideJoin struct{ errs []error }
+
+func (e wideJoin) Error() string { return "wide join" }
+
+func (e wideJoin) Unwrap() []error { return e.errs }
+
 // TestSecret_reason_walk_is_bounded pins that keeping a refusal's reasons costs
 // work bounded by the error graph's distinct nodes, never by its paths, and by
 // a fixed node budget: errors.Join (https://pkg.go.dev/errors#Join) lets an
@@ -529,6 +537,30 @@ func TestSecret_reason_walk_is_bounded(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("a value error offering a wide slice of itself keeps the stack bounded", func(t *testing.T) {
+		errs := make([]error, 1<<16)
+		wide := wideJoin{errs: errs}
+		errs[0] = errnoFixture
+		for i := 1; i < len(errs); i++ {
+			errs[i] = wide
+		}
+		var err error
+		walk := func() {
+			o := fakeOpener{openErr: func(string) error { return wide }}
+			_, _, err = injectedSecret(&o)
+		}
+		if got := bytesAllocatedPerCall(walk); got > 64<<10 {
+			t.Errorf("a call allocated %d bytes, want at most %d", got, 64<<10)
+		}
+		assertSecretErr(t, err, ErrSecretFileUnreadable)
+		if want := prefix + "unrecognized reason"; err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+		if errors.Is(err, errnoFixture) {
+			t.Error("errors.Is(err, errno) = true, want false")
+		}
+	})
 }
 
 // TestSecret_injected_Open_closes_every_file_it_opened pins that every file a

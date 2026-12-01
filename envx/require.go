@@ -58,11 +58,12 @@ var (
 	ErrSecretFileGrew = errors.New("envx: secret file grew past the size limit during read")
 	// ErrSecretFileUnreadable means the open, stat, read or close failed, or
 	// the path named a FIFO, a directory or a device. Of the failed call's
-	// own error, envx keeps only each syscall.Errno in it, whose value
-	// errors.As and the message show, and each of fs.ErrNotExist,
-	// fs.ErrPermission, fs.ErrExist, fs.ErrInvalid, fs.ErrClosed and
-	// os.ErrDeadlineExceeded it matches, for errors.Is; its text, fields and
-	// other types are dropped, and an error of over 128 nodes keeps nothing.
+	// error, envx keeps only each syscall.Errno in it, whose value errors.As
+	// and the message show, and each of fs.ErrNotExist, fs.ErrPermission,
+	// fs.ErrExist, fs.ErrInvalid, fs.ErrClosed and os.ErrDeadlineExceeded it
+	// matches, for errors.Is, dropping its text, fields and other types. An
+	// error whose walk reaches over 128 errors, counting a repeated or nil one
+	// each time, keeps nothing.
 	ErrSecretFileUnreadable = errors.New("envx: secret file could not be read")
 )
 
@@ -161,8 +162,10 @@ func walkReasons(err error) (errnos []error, matched [len(osReasons)]bool, ok bo
 			errnos = append(errnos, errno)
 		}
 		children := unwrapped(e)
-		// Every entry on the stack costs a visit, so more than the budget has
-		// left is exhaustion already, and stacking them is wasted work.
+		// The stack never holds more entries than the visits left, however wide
+		// an Unwrap() []error or however often an unmemoized value error is
+		// reached; the loop-head check alone would let it grow by that width
+		// at every visit.
 		if len(stack)+len(children) > maxReasonNodes-visits-1 {
 			return nil, matched, false
 		}
