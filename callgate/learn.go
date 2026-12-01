@@ -2,6 +2,7 @@ package callgate
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -73,54 +74,79 @@ func (c *cooling) reason(service string) string {
 }
 
 // succeeded is a success under key: the upstream answered, so the
-// credential's count, the cooldown and both curves start over; g.mu is held.
+// credential's count, the cooldown and both curves start over, and the gate
+// owes no trial read; g.mu is held.
 func (g *Gate) succeeded(key [32]byte) {
 	if c := g.lookup(key); c != nil {
 		c.failures = 0
 	}
 	g.cool.until, g.cool.step = time.Time{}, 0
 	g.holdStep = 0
+	g.trial.after = time.Time{}
 	g.publish(time.Now())
 }
 
 // hold is a Limited answer: it holds the pool the answer names until the end
-// it states, else the whole service until that end or on the curve; g.mu is
-// held.
+// it states, else the whole gate until that end or on the curve. A ScopeGroup
+// answer holds the gate's group instead, and a secondary (no Pool) that
+// another member drew inside the minute holds the group too; g.mu is held.
 func (g *Gate) hold(cfg *Config, a Answer) {
 	now := time.Now()
-	if a.Scope == ScopeGroup {
-		if g.group != nil {
-			g.group.hold(a, now)
-			g.groupMoved = true
-			g.publish(now)
-			return
-		}
-		a.Pool = ""
+	if a.Scope == ScopeGroup && g.group != nil {
+		g.group.hold(a, now, g.logger, g.name)
+		g.groupMoved = true
+		g.publish(now)
+		return
 	}
-	var end time.Time
-	switch {
-	case a.RetryAfter > 0:
-		end = now.Add(a.RetryAfter)
-	case a.Reset.After(now):
-		end = a.Reset
-	}
+	secondary := a.Pool == "" || a.Scope == ScopeGroup
 	pool := a.Pool
-	if end.IsZero() {
+	if secondary {
+		pool = ""
+	}
+	end, stated := statedEnd(a, now)
+	switch {
+	case !stated && g.holds[""].After(now):
+		// A burst's later answers meet the hold its first one started.
+	case !stated:
 		pool, end = "", now.Add(curve(g.holdStep))
 		g.holdStep++
+		g.trial.after = end
 	}
 	if cfg.PoolOf == nil {
 		// No attempt names a pool, so only a whole-service hold refuses.
 		pool = ""
 	}
-	if limit := now.Add(maxHold); end.After(limit) {
-		end = limit
-	}
+	end = capHold(end, now, g.logger, g.name)
 	maps.DeleteFunc(g.holds, func(_ string, u time.Time) bool { return !u.After(now) })
 	if end.After(g.holds[pool]) {
 		g.holds[pool] = end
 	}
+	if secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil && g.group.corroborate(g, a, now, g.logger) {
+		g.groupMoved = true
+	}
 	g.publish(now)
+}
+
+// statedEnd is the end a Limited answer states: its RetryAfter, else its
+// Reset when later than now.
+func statedEnd(a Answer, now time.Time) (time.Time, bool) {
+	switch {
+	case a.RetryAfter > 0:
+		return now.Add(a.RetryAfter), true
+	case a.Reset.After(now):
+		return a.Reset, true
+	}
+	return time.Time{}, false
+}
+
+// capHold cuts end to maxHold from now, logging the cut, since an end that
+// far out is more likely a misread answer than a real limit.
+func capHold(end, now time.Time, logger *slog.Logger, gate string) time.Time {
+	if limit := now.Add(maxHold); end.After(limit) {
+		logger.Warn("callgate: a hold past 24 hours was cut to 24 hours", "gate", gate, "until", end)
+		return limit
+	}
+	return end
 }
 
 // latestHold is the running hold that ends last, zero when none runs.

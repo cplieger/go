@@ -15,8 +15,11 @@ import (
 type Reservation struct {
 	deadline time.Time // Reserve's context deadline, zero when none
 	g        *Gate
-	done     <-chan struct{}
-	units    int // guarded by g.writes.mu
+	// wc is the write cap r was taken under: its writes count against its
+	// Store and its Mutates whatever the gate's Config reads by then.
+	wc    *WriteCap
+	done  <-chan struct{}
+	units int // guarded by g.writes.mu
 }
 
 // writes is the write cap's running reservations. Its lock is not the
@@ -61,7 +64,7 @@ func (g *Gate) Reserve(ctx context.Context, n int) (*Reservation, error) {
 	case !fits:
 		return nil, &RefusedError{Code: CodeWriteCapReached, Service: svc, Until: until}
 	}
-	r := &Reservation{g: g, done: ctx.Done(), units: n}
+	r := &Reservation{g: g, wc: wc, done: ctx.Done(), units: n}
 	r.deadline, _ = ctx.Deadline()
 	w.held = append(w.held, r)
 	return r, nil
@@ -200,9 +203,8 @@ func (w *writes) fitAt(ctx context.Context, store WriteStore, win WriteWindow, n
 // turnOver commits a write attempt to the store and draws one unit from its
 // context's reservation, under the write lock and before the attempt is
 // sent.
-func (g *Gate) turnOver(r *http.Request, wc *WriteCap, svc string) error {
+func (g *Gate) turnOver(r *http.Request, res *Reservation, wc *WriteCap, svc string) error {
 	ctx := r.Context()
-	res, _ := ctx.Value(reservationKey).(*Reservation)
 	w := &g.writes
 	w.mu.Lock()
 	defer w.mu.Unlock()

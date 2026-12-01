@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"time"
 
@@ -52,6 +53,8 @@ func (c *Config) validate() error {
 		return errors.New("callgate: Config.Classify is required")
 	case c.Disables == nil:
 		return errors.New("callgate: Config.Disables is required")
+	case !identifiable(reflect.ValueOf(c.Disables)):
+		return errors.New("callgate: Config.Disables must be a pointer, so a live gate can tell its store from a copy")
 	case !isCode(c.Service):
 		return fmt.Errorf("callgate: Config.Service %q is not one or more lowercase letters, digits and underscores", c.Service)
 	}
@@ -127,8 +130,7 @@ type WriteWindow struct {
 }
 
 // DisableStore keeps one refused-credential record per gate, keyed by the
-// gate's name: its Service, or for a gate of a Set its Service, "/" and its
-// key.
+// gate's name: its Service, or its key in a Set.
 type DisableStore interface {
 	Disable(ctx context.Context, gate string) (Record, bool, error)
 	PutDisable(ctx context.Context, r Record) error
@@ -162,15 +164,16 @@ type WriteStore interface {
 }
 
 // Observer is the app's view of the gate's calls and state; either func may
-// be nil. Both run with no gate lock held.
+// be nil. Both run with no gate lock held, and gate is the gate's name: its
+// Service, or its key in a Set.
 type Observer struct {
 	// Call fires once per call with its class, its result (ok, refused,
 	// limited, transient, deferred, released, canceled, error, or the
 	// refusal's code) and the time it ran after admission.
-	Call func(service string, c Class, result string, took time.Duration)
+	Call func(gate string, c Class, result string, took time.Duration)
 	// State fires when the gate's State changes, its Until passing included,
 	// so a page hears a hold or a wait end with no call made.
-	State func(service string, s State)
+	State func(gate string, s State)
 }
 
 func (t *TimeCap) validate() error {
@@ -194,6 +197,8 @@ func (w *WriteCap) validate() error {
 		return nil
 	case w.Store == nil:
 		return errors.New("callgate: Config.WriteCap.Store is required")
+	case !identifiable(reflect.ValueOf(w.Store)):
+		return errors.New("callgate: Config.WriteCap.Store must be a pointer, so a live gate can tell its store from a copy")
 	case len(w.Windows) == 0:
 		return errors.New("callgate: Config.WriteCap needs a window")
 	}

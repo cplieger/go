@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"sync"
 	"time"
 )
 
 // Set is the gates a process adds and removes while it runs, one per key:
-// an account or a credential the app connects, keyed by what owns the budget
-// the gate paces. Each gate keeps its own state and its own disable record,
-// under the name Service + "/" + key. Its zero value is ready.
+// what owns the budget the gate paces, such as "installation:<id>" or
+// "user:<id>". The key is the gate's name: its disable record and its
+// observer's calls carry it, while Service stays the wire's name. Its zero
+// value is ready.
 type Set struct {
 	gates  map[string]*Gate
 	groups map[string]*group
@@ -27,8 +30,10 @@ type addOptions struct {
 	grouped bool
 }
 
-// InGroup puts the gate in the group name, in the code grammar. A Limited
-// answer with ScopeGroup on any of its gates holds them all.
+// InGroup puts the gate in the group name, in a key's grammar: the actor
+// its members act for, such as "app:<app_id>". The group holds every member
+// on a ScopeGroup answer, or when two members draw a secondary limit inside
+// one minute.
 func InGroup(name string) AddOption {
 	return func(o *addOptions) { o.group, o.grouped = name, true }
 }
@@ -57,8 +62,8 @@ func (s *Set) Add(key string, cfg Config, opts ...AddOption) (*Gate, error) { //
 	if !isSetKey(key) {
 		return nil, fmt.Errorf("callgate: Set key %q is not 1 to %d bytes of lowercase letters, digits, underscores, colons and slashes", key, maxKey)
 	}
-	if o.grouped && !isCode(o.group) {
-		return nil, fmt.Errorf("callgate: group %q is not one or more lowercase letters, digits and underscores", o.group)
+	if o.grouped && !isSetKey(o.group) {
+		return nil, fmt.Errorf("callgate: group %q is not 1 to %d bytes of lowercase letters, digits, underscores, colons and slashes", o.group, maxKey)
 	}
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -76,7 +81,7 @@ func (s *Set) Add(key string, cfg Config, opts ...AddOption) (*Gate, error) { //
 	if o.grouped {
 		grp = s.group(o.group)
 	}
-	g := build(&cfg, cfg.Service+"/"+key, grp)
+	g := build(&cfg, key, grp)
 	if grp != nil {
 		grp.join(g)
 	}
@@ -99,7 +104,7 @@ func (s *Set) group(name string) *group {
 	}
 	grp := s.groups[name]
 	if grp == nil {
-		grp = &group{name: name, members: map[*Gate]struct{}{}}
+		grp = &group{name: name, members: map[*Gate]struct{}{}, seen: map[*Gate]time.Time{}}
 		s.groups[name] = grp
 	}
 	return grp
@@ -203,20 +208,26 @@ func isSetKey(s string) bool {
 }
 
 const (
-	// groupFirst and groupMax bound a group's backoff for a limit with no
-	// stated end, doubling per repeat; a repeat more than groupQuiet after
-	// the last backoff ended starts it over.
+	// groupFirst and groupMax bound a group's backoff for a hold with no
+	// stated end, doubling per fresh hold; a hold more than groupQuiet after
+	// the last one ended starts it over.
 	groupFirst = time.Minute
 	groupMax   = time.Hour
 	groupQuiet = time.Hour
+	// corroboration is how close two members' secondary limits must come for
+	// the group to hold: GitHub names no owner for a secondary limit, so one
+	// member's limit shows nothing about the others.
+	corroboration = time.Minute
 )
 
-// group is gates that one ScopeGroup answer holds together. Its lock is
-// taken under a gate's, never the other way round.
+// group is gates that act for one actor. Its lock is taken under a gate's,
+// never the other way round.
 type group struct {
 	until   time.Time // the group's hold
-	lastEnd time.Time // the end of the latest hold on the backoff
+	lastEnd time.Time // the end of the latest group hold
 	members map[*Gate]struct{}
+	seen    map[*Gate]time.Time // each member's latest secondary limit
+	trial   trial
 	name    string
 	step    int
 	mu      sync.Mutex
@@ -231,34 +242,56 @@ func (gr *group) join(g *Gate) {
 func (gr *group) leave(g *Gate) {
 	gr.mu.Lock()
 	delete(gr.members, g)
+	delete(gr.seen, g)
 	gr.mu.Unlock()
 }
 
-// hold is a ScopeGroup answer: the group holds until RetryAfter, else the
-// answer's Reset, else on its backoff, at most maxHold. A success never
-// resets the backoff: only a quiet hour does.
-func (gr *group) hold(a Answer, now time.Time) {
+// corroborate records g's secondary limit and holds the group when another
+// member drew one inside the minute, so one gate's burst never holds it.
+func (gr *group) corroborate(g *Gate, a Answer, now time.Time, logger *slog.Logger) bool {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
-	var end time.Time
-	switch {
-	case a.RetryAfter > 0:
-		end = now.Add(a.RetryAfter)
-	case a.Reset.After(now):
-		end = a.Reset
-	default:
+	maps.DeleteFunc(gr.seen, func(_ *Gate, at time.Time) bool { return now.Sub(at) >= corroboration })
+	other := false
+	for m := range gr.seen {
+		other = other || m != g
+	}
+	gr.seen[g] = now
+	if other {
+		gr.holdLocked(a, now, logger, g.name)
+	}
+	return other
+}
+
+// hold is a ScopeGroup answer on member gate.
+func (gr *group) hold(a Answer, now time.Time, logger *slog.Logger, gate string) {
+	gr.mu.Lock()
+	defer gr.mu.Unlock()
+	gr.holdLocked(a, now, logger, gate)
+}
+
+// holdLocked holds the group until the answer's stated end, else on its
+// backoff, which steps only on a fresh hold after the last one ended and
+// never on a success; gr.mu is held.
+func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate string) {
+	end, stated := statedEnd(a, now)
+	if !stated {
+		if gr.until.After(now) {
+			return
+		}
 		if !gr.lastEnd.IsZero() && now.Sub(gr.lastEnd) >= groupQuiet {
 			gr.step = 0
 		}
 		end = now.Add(min(groupFirst<<min(gr.step, 6), groupMax))
 		gr.step++
-		gr.lastEnd = end
+		gr.trial.after = end
 	}
-	if limit := now.Add(maxHold); end.After(limit) {
-		end = limit
-	}
+	end = capHold(end, now, logger, gate)
 	if end.After(gr.until) {
 		gr.until = end
+	}
+	if end.After(gr.lastEnd) {
+		gr.lastEnd = end
 	}
 }
 

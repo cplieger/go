@@ -34,7 +34,10 @@ func classOf(ctx context.Context) Class {
 // refusal, with fn never run, is ErrReleased or a *RefusedError. When ctx
 // ended and fn failed, Call returns ctx's error and learns nothing. A
 // Deferred answer comes back as an upstream_reserve *RefusedError wrapping
-// fn's error; every other error comes back as fn returned it.
+// fn's error; every other error comes back as fn returned it. Once a hold
+// with no stated end has passed, the first call runs alone and the rest
+// wait for its answer: an answer that is no limit releases them, a limit
+// holds again on the next step.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
 	end, err := b.run(ctx, c, fn)
 	b.g.observeCall(c, end.result, end.took)
@@ -54,7 +57,7 @@ func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) err
 	if c < Person || c > Held {
 		return callEnd{result: resultError}, errClass
 	}
-	if _, err := b.admit(ctx, c); err != nil {
+	if _, _, err := b.admit(ctx, c, false); err != nil {
 		return callEnd{result: refusalResult(err)}, err
 	}
 	if c == Background {
@@ -69,54 +72,74 @@ func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) err
 		defer b.g.slots.release()
 	}
 	// The waits may have outlived a hold or a release made meanwhile.
-	cfg, err := b.admit(ctx, c)
+	cfg, run, err := b.admit(ctx, c, true)
 	if err != nil {
 		return callEnd{result: refusalResult(err)}, err
 	}
+	var end callEnd
+	// Deferred, so a fn that panics still hands its trial on.
+	defer func() { b.g.endTrials(run, end.answer, end.result == resultOK) }()
 	start := time.Now()
 	err = fn(context.WithValue(ctx, classKey, c))
-	end := callEnd{took: time.Since(start), ran: true}
+	end = callEnd{took: time.Since(start), ran: true}
 	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err)
 	return end, err
 }
 
-// admit is the admission rules, the first-call record check included. It
-// returns the Config the call runs under.
-func (b *Binding) admit(ctx context.Context, c Class) (Config, error) {
+// admit is the admission rules, the first-call record check included,
+// waiting while another call's trial runs. It returns the Config the call
+// runs under and, when take is set, the trials it runs.
+func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, trials, error) {
+	for {
+		cfg, wait, run, err := b.admitOnce(ctx, c, take)
+		if err != nil || wait == nil {
+			return cfg, run, err
+		}
+		if err := b.g.waitTrial(ctx, wait); err != nil {
+			return Config{}, trials{}, err
+		}
+	}
+}
+
+func (b *Binding) admitOnce(ctx context.Context, c Class, take bool) (Config, <-chan struct{}, trials, error) {
 	if b.released.Load() {
-		return Config{}, ErrReleased
+		return Config{}, nil, trials{}, ErrReleased
 	}
 	g := b.g
 	if err := g.left(); err != nil {
-		return Config{}, err
+		return Config{}, nil, trials{}, err
 	}
 	g.mu.Lock()
 	defer g.unlock()
 	cred := g.credential(b.key)
 	if !cred.checked && !b.credential.IsZero() {
 		if err := g.firstCall(ctx, cred, b.credential); err != nil {
-			return Config{}, err
+			return Config{}, nil, trials{}, err
 		}
 	}
 	now := time.Now()
 	if cred.disabled {
-		return Config{}, g.refuse(CodeCredentialDisabled, time.Time{})
+		return Config{}, nil, trials{}, g.refuse(CodeCredentialDisabled, time.Time{})
 	}
 	if until := g.wholeHold(now); until.After(now) {
-		return Config{}, g.refuse(CodeHeld, until)
+		return Config{}, nil, trials{}, g.refuse(CodeHeld, until)
 	}
 	if cred.authUntil.After(now) {
-		return Config{}, g.refuse(CodeCredentialWait, cred.authUntil)
+		return Config{}, nil, trials{}, g.refuse(CodeCredentialWait, cred.authUntil)
 	}
 	if c == Background {
 		if g.cool.until.After(now) {
-			return Config{}, g.refuse(CodeCooling, g.cool.until)
+			return Config{}, nil, trials{}, g.refuse(CodeCooling, g.cool.until)
 		}
 		if until, capped := g.paced(now); capped {
-			return Config{}, g.refuse(CodePaced, until)
+			return Config{}, nil, trials{}, g.refuse(CodePaced, until)
 		}
 	}
-	return g.cfg, nil
+	wait, run := g.gateTrials(now, take)
+	if wait != nil {
+		return Config{}, wait, trials{}, nil
+	}
+	return g.cfg, nil, run, nil
 }
 
 // refuse is the gate's refusal of code until until; g.mu is held.
@@ -245,12 +268,15 @@ func refusalResult(err error) string {
 	if errors.Is(err, ErrReleased) {
 		return "released"
 	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return resultCanceled
+	}
 	return resultError
 }
 
 func (g *Gate) observeCall(c Class, result string, took time.Duration) {
 	g.mu.Lock()
-	svc, observe := g.cfg.Service, g.cfg.Observer.Call
+	observe := g.cfg.Observer.Call
 	g.mu.Unlock()
 	if observe == nil {
 		return
@@ -258,7 +284,7 @@ func (g *Gate) observeCall(c Class, result string, took time.Duration) {
 	g.obs.RLock()
 	defer g.obs.RUnlock()
 	if !g.silent {
-		observe(svc, c, result, took)
+		observe(g.name, c, result, took)
 	}
 }
 
