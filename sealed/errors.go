@@ -29,7 +29,7 @@ var ErrShortTTL = errors.New("sealed: ttl under one second")
 // not install (see ErrNotDurable). Create then writes nothing.
 var ErrKeyExists = errors.New("sealed: key file exists")
 
-// ErrRotationPending is Rotate's answer while the file holds a previous
+// ErrRotationPending is Rotate's answer while the KeyFile holds a previous
 // key: Retire it once every value under it is sealed again.
 var ErrRotationPending = errors.New("sealed: previous key not retired")
 
@@ -68,7 +68,7 @@ var ErrKeyFileFormat = errors.New("sealed: not a key file this release reads")
 // mode with a bit outside 0600, in a directory that is not private, or
 // beside a lock file that is a symlink, not a regular file, another
 // user's or open to group or other. It wraps filesafe's error where
-// filesafe made the check, and on a system where the module cannot check
-// owners and modes or take the lease (Windows, AIX and Solaris) it wraps
-// filesafe.ErrModeUnsupported.
+// filesafe made the check, the refused open of another user's file, and
+// filesafe.ErrModeUnsupported on a system where the module cannot check
+// owners and modes or take the lease (Windows, AIX and Solaris).
 var ErrUnsafeKeyFile = errors.New("sealed: key file not private")

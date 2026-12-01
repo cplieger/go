@@ -484,7 +484,8 @@ func TestSubkeyAcrossRotation(t *testing.T) {
 // answer ErrKeyFileChanged, before ErrRotationPending or Retire's nil, the
 // path stays as it was, and A keeps sealing under its keys. A lease check
 // whose lookup fails (EIO) answers that error and writes nothing; a later
-// Rotate writes.
+// Rotate writes. A key directory removed after the lease check is a missing
+// key file (open(2): ENOENT), not a directory refusal.
 func TestKeyFileChanged(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -553,6 +554,26 @@ func TestKeyFileChanged(t *testing.T) {
 			t.Errorf("the key file holds %d keys after Rotate, want 2", got)
 		}
 	})
+	for _, name := range []string{"Rotate", "Retire"} {
+		t.Run(name+" with the directory removed after the lease check", func(t *testing.T) {
+			dir := filepath.Join(privateDir(t), "keys")
+			path := filepath.Join(dir, "sealing.key")
+			a := createKeyFile(t, path)
+			ids := a.Sealer().KeyIDs()
+			stubCheckPrivateDir(t, func(d string) error {
+				if err := os.RemoveAll(d); err != nil {
+					t.Errorf("remove the key directory: %v", err)
+				}
+				return filesafe.CheckPrivateDir(d)
+			})
+			write := map[string]func(context.Context) error{"Rotate": a.Rotate, "Retire": a.Retire}[name]
+			checkErr(t, write(t.Context()), path+": missing", []error{ErrKeyFileChanged}, []error{ErrUnsafeKeyFile})
+			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("Lstat(the key directory) = %v, want fs.ErrNotExist", err)
+			}
+			checkSeals(t, a.Sealer(), ids)
+		})
+	}
 }
 
 // TestKeyDirWidened checks that Rotate and Retire refuse a key directory
