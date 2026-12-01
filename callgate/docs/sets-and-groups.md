@@ -19,6 +19,8 @@ A gate's disable records are kept under its store name. A gate built by `New` us
 
 The 64-record cap counts each store name apart, so a Set gate that forgets nothing never drops another gate's records.
 
+Each gate calls its store one call at a time and never under its state lock, but a store shared by several gates is called by each of them at once, so it must be safe for concurrent use. A store must not call the gate.
+
 Each gate is isolated: its own state, its own refusal count per credential and its own records. A limit or a refused credential on one account holds only that account's calls. An app with fixed gates adds them once at start, or builds them with `New`. The zero `Set` is ready to use.
 
 ## Adding and removing

@@ -131,9 +131,10 @@ type WriteWindow struct {
 
 // DisableStore keeps a gate's refused-credential records, one per refused
 // credential, under the gate's store name: its Service, or Service "/" key
-// for a gate of a Set, so gates of any Service can share one store. The gate
-// calls it one call at a time and never under its state lock; it must not
-// call the gate.
+// for a gate of a Set, so gates of any Service can share one store. Each gate
+// calls it one call at a time and never under its state lock; a store shared
+// by several gates is called by each of them at once, so it must be safe for
+// concurrent use. It must not call the gate.
 type DisableStore interface {
 	// Disables returns gate's records, none when it has none.
 	Disables(ctx context.Context, gate string) ([]Record, error)
@@ -158,7 +159,10 @@ type Record struct {
 	Reason      string
 }
 
-// WriteStore keeps the write cap's counted writes.
+// WriteStore keeps the write cap's counted writes. Each gate calls it one
+// call at a time and never under its state lock; a store shared by several
+// gates is called by each of them at once, so it must be safe for concurrent
+// use. It must not call the gate.
 type WriteStore interface {
 	// CountSince returns the writes at or after since and the oldest of
 	// them, zero when n is 0.
