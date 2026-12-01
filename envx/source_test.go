@@ -486,8 +486,8 @@ func TestSource_Lookup_breaking_the_LookupEnv_contract_panics(t *testing.T) {
 // TestSource_callback_failures_propagate pins the callback contract Source
 // documents: envx recovers no panic from Lookup, Open or the file Open
 // returned, and an Open breaking fs.FS.Open's contract
-// (https://pkg.go.dev/io/fs#FS), a nil file with a nil error or a typed-nil
-// error, panics rather than answers.
+// (https://pkg.go.dev/io/fs#FS) with a nil file and a nil error, or with a
+// nil *fs.PathError, whose methods dereference it, panics rather than answers.
 func TestSource_callback_failures_propagate(t *testing.T) {
 	env := mapLookup(map[string]string{"ENVX_CB_FILE": "token"})
 	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}
@@ -512,7 +512,7 @@ func TestSource_callback_failures_propagate(t *testing.T) {
 		"a nil file with a nil error": {
 			src: Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, nil }},
 		},
-		"a typed-nil error": {
+		"a nil *fs.PathError": {
 			src: Source{Lookup: env, Open: func(string) (fs.File, error) {
 				var pe *fs.PathError
 				return nil, pe

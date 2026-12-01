@@ -14,7 +14,8 @@ import (
 // reads the process environment and the operating system's files, and every
 // package-level function is its method. A panic in Lookup, Open or the file
 // Open returns propagates. Their errors are walked as errors.Is walks them, so
-// a typed-nil error panics and a cyclic one never returns, as with errors.Is.
+// a typed-nil error whose methods dereference it, such as a nil *fs.PathError,
+// panics, and a cyclic one never returns, as with errors.Is.
 type Source struct {
 	// Lookup returns the named variable's value and whether it is present, as
 	// os.LookupEnv does; a value with ok false panics. nil means os.LookupEnv.
