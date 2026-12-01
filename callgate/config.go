@@ -165,7 +165,8 @@ type Observer struct {
 	// limited, transient, deferred, released, canceled, error, or the
 	// refusal's code) and the time it ran after admission.
 	Call func(service string, c Class, result string, took time.Duration)
-	// State fires when the gate's State changes.
+	// State fires when the gate's State changes, its Until passing included,
+	// so a page hears a hold or a wait end with no call made.
 	State func(service string, s State)
 }
 
