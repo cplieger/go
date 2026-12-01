@@ -2,12 +2,11 @@ package callgate
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
-	"runtime/debug"
 	"sync"
 	"time"
+
+	"github.com/cplieger/go/callgate/internal/coalesce"
 )
 
 // Cache maps keys to fetched values and coalesces concurrent fetches of one
@@ -17,12 +16,10 @@ import (
 type Cache[T any] struct {
 	found   func(T) bool
 	entries map[string]*entry[T]
-	flights map[string]*flight[T]
-	idle    chan struct{} // made by a Close that waits; closed when running reaches 0
+	flights *coalesce.Group[string, T]
 	opts    cacheOptions
 	mu      sync.Mutex
 	used    uint64 // the use clock entries' last uses read
-	running int    // fetch goroutines not yet returned, listed or not
 	closed  bool
 }
 
@@ -32,30 +29,7 @@ type entry[T any] struct {
 	used    uint64
 }
 
-// flight is one fetch of a key and the callers waiting on it. value, err and
-// panicked are set before done closes and never after.
-type flight[T any] struct {
-	done     chan struct{}
-	cancel   context.CancelFunc
-	panicked *panicError
-	value    T
-	err      error
-	waiters  int
-}
-
-// panicError is fn's panic value and the fetch goroutine's stack, which
-// every waiting caller re-panics with.
-type panicError struct {
-	value any
-	stack []byte
-}
-
-func (p *panicError) Error() string { return fmt.Sprintf("%v\n\n%s", p.value, p.stack) }
-
-var (
-	errCacheClosed = errors.New("callgate: the cache is closed")
-	errFetchExited = errors.New("callgate: the fetch exited without returning")
-)
+var errCacheClosed = coalesce.ErrClosed
 
 const (
 	defaultMaxEntries = 4096
@@ -105,7 +79,10 @@ func NewCache[T any](found func(T) bool, opts ...CacheOption) *Cache[T] {
 	if o.logger == nil {
 		o.logger = slog.Default()
 	}
-	return &Cache[T]{found: found, entries: map[string]*entry[T]{}, flights: map[string]*flight[T]{}, opts: o}
+	unseen := func(ctx context.Context, key string, p *coalesce.PanicError) {
+		o.logger.ErrorContext(ctx, "callgate: a cache fetch panicked after every caller left", "key", key, "panic", p.Value, "stack", string(p.Stack))
+	}
+	return &Cache[T]{found: found, entries: map[string]*entry[T]{}, flights: coalesce.New[string, T](unseen), opts: o}
 }
 
 // NonEmpty is NewCache's found for a slice: a hit holds at least one element.
@@ -130,77 +107,14 @@ func (c *Cache[T]) GetOrFetch(ctx context.Context, key string, fn func(context.C
 		c.mu.Unlock()
 		return v, nil
 	}
-	f, ok := c.flights[key]
-	if !ok {
-		fctx, cancel := context.WithCancel(context.WithoutCancel(ctx)) //nolint:gosec // G118: fetch's defer, the last leave and Close call f.cancel
-		f = &flight[T]{done: make(chan struct{}), cancel: cancel}
-		c.flights[key] = f
-		c.running++
-		go c.fetch(fctx, key, f, fn)
-	}
-	f.waiters++
 	c.mu.Unlock()
-
-	select {
-	case <-f.done:
-		return f.result()
-	case <-ctx.Done():
-		if c.leave(key, f) {
-			return f.result()
+	return c.flights.Do(ctx, key, func(ctx context.Context) (T, error) {
+		v, err := fn(ctx)
+		if err == nil {
+			c.set(key, v)
 		}
-		var zero T
-		return zero, ctx.Err()
-	}
-}
-
-// result is the ended flight's answer; it re-panics fn's panic.
-func (f *flight[T]) result() (T, error) {
-	if f.panicked != nil {
-		panic(f.panicked)
-	}
-	return f.value, f.err
-}
-
-// fetch's goroutine has no caller's recover above it, so the deferred
-// finish turns a panic or a Goexit into the flight's result; done closes on
-// every path, or the waiters would hang until their contexts end.
-func (c *Cache[T]) fetch(ctx context.Context, key string, f *flight[T], fn func(context.Context) (T, error)) {
-	var (
-		v        T
-		err      error
-		returned bool
-	)
-	defer func() {
-		var p *panicError
-		if !returned {
-			if r := recover(); r != nil {
-				p = &panicError{value: r, stack: debug.Stack()}
-			} else {
-				err = errFetchExited
-			}
-		}
-		f.cancel()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if c.flights[key] == f {
-			delete(c.flights, key)
-		}
-		f.value, f.err, f.panicked = v, err, p
-		close(f.done)
-		c.running--
-		if c.running == 0 && c.idle != nil {
-			close(c.idle)
-			c.idle = nil
-		}
-		if p != nil && f.waiters == 0 {
-			c.opts.logger.ErrorContext(ctx, "callgate: a cache fetch panicked after every caller left", "key", key, "panic", p.value, "stack", string(p.stack))
-		}
-	}()
-	v, err = fn(ctx)
-	if err == nil {
-		c.set(key, v)
-	}
-	returned = true
+		return v, err
+	})
 }
 
 // Close ends every fetch in flight, including one every caller has left,
@@ -209,48 +123,8 @@ func (c *Cache[T]) fetch(ctx context.Context, key string, f *flight[T], fn func(
 func (c *Cache[T]) Close(ctx context.Context) error {
 	c.mu.Lock()
 	c.closed = true
-	for _, f := range c.flights {
-		f.cancel()
-	}
-	if c.running == 0 {
-		c.mu.Unlock()
-		return nil
-	}
-	if c.idle == nil {
-		c.idle = make(chan struct{})
-	}
-	idle := c.idle
 	c.mu.Unlock()
-	select {
-	case <-idle:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// leave drops a waiter that stopped waiting; the last one ends the fetch and
-// unlists it, so no later caller joins a cancelled fetch. It reports instead
-// that the fetch already ended, whose result the caller then takes: under
-// c.mu, fetch's finish either counts this waiter or has closed done, so a
-// panic always reaches a caller or the log.
-func (c *Cache[T]) leave(key string, f *flight[T]) (ended bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	select {
-	case <-f.done:
-		return true
-	default:
-	}
-	f.waiters--
-	if f.waiters > 0 {
-		return false
-	}
-	f.cancel()
-	if c.flights[key] == f {
-		delete(c.flights, key)
-	}
-	return false
+	return c.flights.Close(ctx)
 }
 
 // live returns key's unexpired value; the caller holds c.mu.
