@@ -1,10 +1,12 @@
 package callgate_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -343,5 +345,86 @@ func TestRecordNamespace(t *testing.T) {
 		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-alone"}) {
 			t.Errorf("%s records = %v, want the New gate's alone", service, fps)
 		}
+	})
+}
+
+// blockingRead is a store whose Disables waits for release while block is
+// set, telling entered when it starts waiting.
+type blockingRead struct {
+	*store
+	entered chan struct{}
+	release chan struct{}
+	block   atomic.Bool
+}
+
+func (b *blockingRead) Disables(ctx context.Context, gate string) ([]callgate.Record, error) {
+	if b.block.Load() {
+		b.entered <- struct{}{}
+		<-b.release
+	}
+	return b.store.Disables(ctx, gate)
+}
+
+// TestRecordsMeetingStoreCalls: a record operation that meets a store call
+// in progress, or a store that fails, leaves the gate whole.
+func TestRecordsMeetingStoreCalls(t *testing.T) {
+	inBubble(t, "forget_delete_fails", func(t *testing.T) {
+		st := newStore()
+		g := newGate(t, st)
+		a := refuseIn(t, g, "tok-a")
+		st.fault(&st.putErr, errBusy)
+		if err := g.Forget(t.Context(), secret("tok-a")); !errors.Is(err, errBusy) {
+			t.Errorf("Forget with a failing delete = %v, want the store's error", err)
+		}
+		st.fault(&st.putErr, nil)
+		refusedNow(t, a, "tok-a after a Forget whose delete failed")
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records = %v, want tok-a's kept", fps)
+		}
+	})
+	inBubble(t, "refused_during_forget", func(t *testing.T) {
+		st := newStore()
+		br := &blockingRead{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
+		g := newGate(t, st, func(c *callgate.Config) { c.Disables = br })
+		b := g.Bind(secret("tok-a"))
+		runsNow(t, b, "tok-a")
+		br.block.Store(true)
+		forgot := make(chan error, 1)
+		go func() { forgot <- g.Forget(t.Context(), secret("tok-a")) }()
+		<-br.entered
+		br.block.Store(false)
+		called := make(chan error, 1)
+		go func() { called <- b.Call(t.Context(), callgate.Person, returns(attributedRefused())) }()
+		synctest.Wait()
+		close(br.release)
+		if err := <-forgot; err != nil {
+			t.Errorf("Forget = %v, want nil", err)
+		}
+		<-called
+		if fps := st.fingerprints(service); len(fps) != 0 {
+			t.Errorf("records = %v, want the refusal Forget took before its save kept nothing", fps)
+		}
+		runsNow(t, b, "tok-a once Forget took its pending refusal")
+	})
+	inBubble(t, "evicted_during_write", func(t *testing.T) {
+		st := newStore()
+		bp := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
+		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bp })
+		b := g.Bind(secret("tok-a"))
+		runsNow(t, b, "tok-a")
+		bp.block.Store(true)
+		called := make(chan error, 1)
+		go func() { called <- b.Call(t.Context(), callgate.Person, returns(attributedRefused())) }()
+		<-bp.entered
+		bp.block.Store(false)
+		for i := range 4 {
+			g.Bind(secret(fmt.Sprintf("tok-%d", i)))
+		}
+		close(bp.release)
+		<-called
+		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
+			t.Errorf("records = %v, want tok-a's stored though it left the credential cache", fps)
+		}
+		refusedNow(t, g.Bind(secret("tok-a")), "tok-a bound again")
 	})
 }
