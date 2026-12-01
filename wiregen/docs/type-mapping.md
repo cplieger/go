@@ -60,6 +60,16 @@ A string enum with a marshaler, or an integer enum with `MarshalJSON`, is refuse
 
 Repeated values count once, two values with one wire name are refused, and an enum with no members is refused. Enum and struct names share one namespace. A field of an enum type that is not registered is a plain `string`. The TypeScript is a string union, the decoder checks membership with `reqOneOf`, and the OpenAPI component is `{"type": "string", "enum": [...]}`.
 
+The types file also exports `ENUM_VALUES`, a read-only object keyed by each enum's TypeScript name whose value is its members in source order, so an app's test can walk every member, for example to check each has a label:
+
+```ts
+export const ENUM_VALUES = {
+  Status: ["active", "inactive", "banned"],
+} as const;
+```
+
+A types file with no enum has no `ENUM_VALUES`.
+
 ## Bounds
 
 A field type can declare its own limits through methods with a value receiver whose body is one `return` of constants. wiregen reads the constants from source without running the code, and the server's binder can call the same methods, so each limit has one source.
@@ -250,7 +260,7 @@ A key may name one instantiation of a generic type, spelled as `Generate`'s erro
 
 Every generated identifier is valid TypeScript. The struct and enum name overrides are cleaned to a valid identifier, with a safe fallback when nothing valid is left.
 
-The generated modules import one another, so every name they bind shares one namespace: each type's and enum's TypeScript name, each decoder (`decode<Name>`), each enum's member list (`<NAME>S`), each arbitrary, each endpoint's bindings, the validators module's exports, and the fixed exports of the events, client and arbitraries modules (the client's include `ENDPOINTS`, `ClientResult` and `ClientOpts`, and with a table `ERROR_CODES`, `KINDS`, `LOGGED_SOURCES`, `CHANGES` and `FEED_VERSION`, beside the `WIRE_VERSION` of any run writing a document). `Generate` refuses two of them with one name before writing anything. Rename one through `TSNameOverride` or `EnumTSNameOverride`. The generated code names every global it uses through `globalThis`, such as `globalThis.Object`, so a type may take a global's name. A keyword, a predefined type name such as `string`, `undefined` or `globalThis` takes the suffix `Val` as a type name and is refused as an endpoint's TypeScript name.
+The generated modules import one another, so every name they bind shares one namespace: each type's and enum's TypeScript name, each decoder (`decode<Name>`), each enum's member list (`<NAME>S`), each arbitrary, each endpoint's bindings, the validators module's exports, the types module's `ENUM_VALUES`, and the fixed exports of the events, client and arbitraries modules (the client's include `ENDPOINTS`, `ClientResult` and `ClientOpts`, and with a table `ERROR_CODES`, `KINDS`, `LOGGED_SOURCES`, `CHANGES` and `FEED_VERSION`, beside the `WIRE_VERSION` of any run writing a document). `Generate` refuses two of them with one name before writing anything. Rename one through `TSNameOverride` or `EnumTSNameOverride`. The generated code names every global it uses through `globalThis`, such as `globalThis.Object`, so a type may take a global's name. A keyword, a predefined type name such as `string`, `undefined` or `globalThis` takes the suffix `Val` as a type name and is refused as an endpoint's TypeScript name.
 
 An OpenAPI component name holds only ASCII letters, digits, `.`, `-` and `_`, as [OpenAPI's Components Object](https://spec.openapis.org/oas/v3.1.0#components-object) requires, so when OpenAPI files are written `Generate` refuses a type or enum whose TypeScript name holds any other character, such as `Maß`. Rename it through `TSNameOverride` or `EnumTSNameOverride`.
 

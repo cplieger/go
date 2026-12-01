@@ -34,7 +34,8 @@ func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
 }
 
 // emitEnumTypes writes the `export type X = "a" | "b";` string-union aliases,
-// deduplicated and sorted by TS name. Dedup iterates Go names in sorted order
+// then ENUM_VALUES listing each one's values, deduplicated and sorted by TS
+// name. Dedup iterates Go names in sorted order
 // so a TS-name collision has a deterministic winner (the first Go name in
 // sort order), matching emitEnumConsts' dedup order.
 func (g *generator) emitEnumTypes(w *strings.Builder) {
@@ -54,13 +55,28 @@ func (g *generator) emitEnumTypes(w *strings.Builder) {
 	for _, name := range enumNames {
 		def := g.enums[name]
 		w.WriteString("export type " + g.tsEnumName(name) + " = ")
-		for i, v := range def.values {
-			if i > 0 {
-				w.WriteString(" | ")
-			}
-			w.WriteString("\"" + tsStringLiteral(v) + "\"")
-		}
+		writeQuoted(w, def.values, " | ")
 		w.WriteString(";\n\n")
+	}
+	if len(enumNames) == 0 {
+		return
+	}
+	w.WriteString("export const " + enumValuesIdent + " = {\n")
+	for _, name := range enumNames {
+		w.WriteString("  " + g.tsEnumName(name) + ": [")
+		writeQuoted(w, g.enums[name].values, ", ")
+		w.WriteString("],\n")
+	}
+	w.WriteString("} as const;\n\n")
+}
+
+// writeQuoted writes values as TS string literals joined by sep.
+func writeQuoted(w *strings.Builder, values []string, sep string) {
+	for i, v := range values {
+		if i > 0 {
+			w.WriteString(sep)
+		}
+		w.WriteString("\"" + tsStringLiteral(v) + "\"")
 	}
 }
 
@@ -243,12 +259,7 @@ func (g *generator) emitEnumConsts(w *strings.Builder, used *usedIdents) {
 		emitted[constN] = true
 		def := g.enums[name]
 		w.WriteString("const " + constN + " = [")
-		for i, v := range def.values {
-			if i > 0 {
-				w.WriteString(", ")
-			}
-			w.WriteString("\"" + tsStringLiteral(v) + "\"")
-		}
+		writeQuoted(w, def.values, ", ")
 		w.WriteString("] as const;\n")
 	}
 	if len(emitted) > 0 {

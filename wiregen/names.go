@@ -303,6 +303,10 @@ var validatorsExports = []string{
 	"refuseKeys", "checkRange", "checkBytes", "checkPattern", "checkCount",
 }
 
+// enumValuesIdent is the types module's one value export: every enum's
+// values, keyed by its TS name.
+const enumValuesIdent = "ENUM_VALUES"
+
 // arbitrariesIdents are the names the arbitraries module binds itself.
 var arbitrariesIdents = []string{"fc", "arbModel", "ARBITRARY_BY_TYPE"}
 
@@ -323,6 +327,7 @@ func (g *generator) claimIdents() (map[string]string, error) {
 		}
 	}
 	claim("the validators module", validatorsExports...)
+	claim("the types module", enumValuesIdent)
 	if len(g.Events) > 0 {
 		claim("the events module", eventsIdents...)
 	}

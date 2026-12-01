@@ -136,3 +136,26 @@ func TestTextEnumWire(t *testing.T) {
 		}
 	}
 }
+
+// The values are each enum's wire names in its Go const block's order, so an
+// app's label-coverage test can walk them without a list of its own.
+func TestEnumValuesExport(t *testing.T) {
+	r := enumsReg([]wiregen.EnumRef{wiregen.TextEnum[enums.Level](), wiregen.StringEnum[owner.Role]()}, wiregen.TypeRef[enums.Job](), wiregen.TypeRef[enums.Member]())
+	r.EnumTSNameOverride = map[string]string{"Role": "MemberRole"}
+	want := "export const ENUM_VALUES = {\n  Level: [\"low\", \"high\"],\n  MemberRole: [\"admin\", \"user\"],\n} as const;\n"
+	if out := mustGen(t, r.typesFile); !strings.Contains(out, want) {
+		t.Errorf("types missing\n%s\ngot:\n%s", want, out)
+	}
+	t.Run("no enum, no listing", func(t *testing.T) {
+		if out := mustGen(t, enumsReg(nil, wiregen.TypeRef[enums.Job]()).typesFile); strings.Contains(out, "ENUM_VALUES") {
+			t.Errorf("types without enums export ENUM_VALUES:\n%s", out)
+		}
+	})
+	t.Run("an app type of that name is refused", func(t *testing.T) {
+		bad := enumsReg(nil, wiregen.TypeRef[enums.Job]())
+		bad.TSNameOverride = map[string]string{"Job": "ENUM_VALUES"}
+		if err := generateErr(t, bad); err == nil || !strings.Contains(err.Error(), "TS identifier ENUM_VALUES") {
+			t.Errorf("err = %v, want ENUM_VALUES refused as a type name", err)
+		}
+	})
+}
