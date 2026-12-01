@@ -527,25 +527,30 @@ func (g *valueGen) time() reflect.Value {
 	return reflect.ValueOf(t)
 }
 
-func (g *valueGen) int(bits int, unsigned bool) uint64 {
+// int draws an integer of a kind of the given bits within the range its
+// schema states: the kind's, clipped to JavaScript's safe integers.
+func (g *valueGen) int(bits int, unsigned bool) int64 {
+	const safe = 1<<53 - 1
+	lo, hi := int64(-safe), int64(safe)
+	switch {
+	case unsigned && bits < 53:
+		lo, hi = 0, 1<<bits-1
+	case unsigned:
+		lo = 0
+	case bits < 53:
+		lo, hi = -1<<(bits-1), 1<<(bits-1)-1
+	}
 	switch g.r.IntN(6) {
 	case 0:
 		return 0
 	case 1:
 		return 1
 	case 2:
-		if unsigned {
-			return math.MaxUint64 >> (64 - bits)
-		}
-		return uint64(math.MaxInt64 >> (64 - bits))
+		return hi
 	case 3:
-		if unsigned {
-			return 2
-		}
-		minInt := int64(math.MinInt64) >> (64 - bits)
-		return uint64(minInt)
+		return lo
 	}
-	return g.r.Uint64() >> (64 - bits)
+	return lo + g.r.Int64N(hi-lo) + g.r.Int64N(2)
 }
 
 // canZero reports whether t's zero value encodes: no special type, whose
@@ -628,9 +633,9 @@ func (g *valueGen) fill(v reflect.Value) {
 	case reflect.Bool:
 		v.SetBool(g.r.IntN(2) == 0)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		v.SetInt(int64(g.int(t.Bits(), false)))
+		v.SetInt(g.int(t.Bits(), false))
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		v.SetUint(g.int(t.Bits(), true))
+		v.SetUint(uint64(g.int(t.Bits(), true)))
 	case reflect.Float32, reflect.Float64:
 		pool := []float64{0, math.Copysign(0, -1), 1.5, 1e21, 5e-324, -math.MaxFloat64, g.r.NormFloat64() * 1e6}
 		v.SetFloat(pool[g.r.IntN(len(pool))])

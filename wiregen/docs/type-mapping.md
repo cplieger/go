@@ -12,6 +12,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - A required pointer field and a pointer element of a slice or map are `T | null`, as `encoding/json` writes a nil one as `null`. An optional pointer field stays `key?: T`, its `null` read as absent. A nil slice, map or `[]byte` with no pointer above it reads as empty, so its type admits no `null`.
 - A string or string enum field tagged `wiregen:"const=<value>"` is typed as that one value, so a TypeScript union of types that each pin their own value on one field narrows on that field. A field `Type FrameType` tagged `json:"type" wiregen:"const=bins"` becomes `type: "bins"`; its decoder accepts `"bins"` alone, its schema is `{"type": "string", "const": "bins"}` and its arbitrary draws `"bins"`. The tag states what the field holds, and the Go code that builds the value must set it, so test that it does.
 - A map key is typed `string`. An integer key, one that is not an `encoding.TextMarshaler`, is decimal text on the wire, so the schema gives it `propertyNames` with the decimal pattern `httpwire.PatternJSONInt` (a signed key) or `httpwire.PatternJSONUint` (an unsigned one), which does not carry the key kind's range.
+- An integer type maps to `number`. Its decoder and schema hold the value to an integer within its Go kind's range, clipped to JavaScript's safe integers (`Number.MAX_SAFE_INTEGER`, 2^53-1, and its negative): an `int8` from -128 to 127, a `uint8` from 0 to 255, an `int64` from -(2^53-1) to 2^53-1, a `uint64` from 0 to 2^53-1. A `Range` bound narrows that range. A float maps to a finite `number` with no bound.
 - `time.Time` maps to `string`, and `json.Number` to `number`. A slice of `byte`, or of any other `uint8` type without a marshaler, maps to `string`, because JSON encodes it as base64.
 - `json.RawMessage` (and `jsontext.Value`, which it aliases from Go 1.27) maps to `unknown`. It is the one opaque type wiregen lets cross the wire.
 - A type implementing `encoding.TextMarshaler` with a value receiver maps to `string`, a fixed-size array included. Marshalers are found by their method signatures, promoted methods included, as `encoding/json` finds them.
@@ -35,6 +36,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - a fixed-size array, a channel, a function, a complex number or an `unsafe.Pointer`.
 - a map whose key is not a string, an integer or an `encoding.TextMarshaler`.
 - a bound method wiregen cannot read, or one that does not fit the field (see below).
+- an integer type whose `Range` lies outside its kind's range within JavaScript's safe integers, which no value could meet.
 - a `wiregen` tag that is not `const=<value>` or names no value; a const on a field that is not a string or string enum, on a pointer, on a field `encoding/json` can leave out or on a bounded type; a const its enum has no member for; a `wiregen` tag on a flattened embed, which pins no field; and a const on a union's tag, whose value varies by case.
 
 In a type an endpoint's `Request`, `Params` or `Query` carries, or one those reach, it also refuses a field `encoding/json` cannot decode into:
@@ -64,7 +66,7 @@ A field type can declare its own limits through methods with a value receiver wh
 
 | Method | On | Schema | Generated check |
 | --- | --- | --- | --- |
-| `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: an integer from lo to hi |
+| `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: an integer from lo to hi, each end clipped to the kind's range |
 | `MaxBytes() int` | a string type | `x-max-bytes`, plus `maxLength` at the same number | `checkBytes`: at most that many UTF-8 bytes |
 | `Count() (lo, hi int)` | a slice type | `minItems`, `maxItems` | `checkCount`: lo to hi items |
 | `MaxItems() int` | a slice type an endpoint's `Query` field holds | `maxItems`, no `minItems` | `checkCount`: at most that many items |

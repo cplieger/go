@@ -25,6 +25,8 @@
             "type": "string"
           },
           "retry_after_ms": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": "integer"
           },
           "upstream": {
@@ -106,12 +108,16 @@
             "type": "string"
           },
           "offset": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": "integer"
           },
           "prev_cursor": {
             "type": "string"
           },
           "total": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": "integer"
           }
         },
@@ -183,6 +189,8 @@
             "type": "string"
           },
           "status": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": "integer"
           }
         },

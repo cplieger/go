@@ -54,6 +54,9 @@ type fieldInfo struct {
 	// KeyRange is an integer map key's range, which encoding/json writes and
 	// reads as decimal text; nil for a string or encoding.TextMarshaler key.
 	KeyRange *[2]int64
+	// IntRange is an integer value's Go kind range clipped to JavaScript's
+	// safe integers; checkedBounds narrows it by a declared Range.
+	IntRange *[2]int64
 	// Refusals are why this field cannot cross the wire; Generate fails
 	// listing every one.
 	Refusals []string
@@ -1042,8 +1045,11 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 		e.resolveNamedType(ut, fi)
 	case *types.Basic:
 		fi.Kind, fi.TSType = basicKind(ut)
-		if fi.Kind == kindRefused {
+		switch fi.Kind {
+		case kindRefused:
 			fi.refuse("a " + ut.Name() + " has no JSON encoding")
+		case kindInt, kindUint:
+			fi.IntRange = integerRange(ut.Kind())
 		}
 	case *types.Slice:
 		e.resolveSliceType(ut, fi)
@@ -1164,6 +1170,9 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 		fi.refuse(fullName + " " + why)
 	}
 	fi.Bounds = b
+	if c := fi.checkedBounds(); c.hasRange && c.min > c.max {
+		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range within JavaScript's safe integers", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
+	}
 }
 
 // needDecoder records an InRefusal when encoding/json cannot decode what

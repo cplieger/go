@@ -258,7 +258,7 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		{
 			name: "MapOfMap",
 			typ:  wiregen.TypeRef[edges.MapOfMap](),
-			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.double({ noNaN: true, noDefaultInfinity: true }), " + dict + "), " + dict + "),",
+			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: -9007199254740991, max: 9007199254740991 }), " + dict + "), " + dict + "),",
 		},
 	}
 	for _, tc := range cases {

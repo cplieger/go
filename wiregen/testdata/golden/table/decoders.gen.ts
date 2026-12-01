@@ -21,7 +21,7 @@ export const decodeEnvelope: Decoder<Envelope> = (v) => {
   }
   {
     const $v = own(o, "retry_after_ms");
-    if ($v !== undefined && $v !== null) out.retry_after_ms = reqNum(o, "retry_after_ms", "$.envelope");
+    if ($v !== undefined && $v !== null) out.retry_after_ms = checkRange(reqNum(o, "retry_after_ms", "$.envelope"), -9007199254740991, 9007199254740991, "$.envelope.retry_after_ms");
   }
   {
     const $v = own(o, "upstream");
@@ -76,8 +76,8 @@ export const decodeList_Note: Decoder<List_Note> = (v) => {
   const o = asObject(v, "$.list_note");
   const out: List_Note = {
     items: own(o, "items") === null ? [] : decodeArray(own(o, "items"), decodeNote, "$.list_note.items"),
-    offset: reqNum(o, "offset", "$.list_note"),
-    total: reqNum(o, "total", "$.list_note"),
+    offset: checkRange(reqNum(o, "offset", "$.list_note"), -9007199254740991, 9007199254740991, "$.list_note.offset"),
+    total: checkRange(reqNum(o, "total", "$.list_note"), -9007199254740991, 9007199254740991, "$.list_note.total"),
   };
   {
     const $v = own(o, "next_cursor");
@@ -159,7 +159,7 @@ export const decodeUpstream: Decoder<Upstream> = (v) => {
   };
   {
     const $v = own(o, "status");
-    if ($v !== undefined && $v !== null) out.status = reqNum(o, "status", "$.upstream");
+    if ($v !== undefined && $v !== null) out.status = checkRange(reqNum(o, "status", "$.upstream"), -9007199254740991, 9007199254740991, "$.upstream.status");
   }
   return out;
 };

@@ -611,11 +611,8 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		}
 	default:
 		s = map[string]any{kwType: scalarTypes[f.Kind]}
-		if f.Kind == kindUint {
-			s["minimum"] = 0
-		}
 	}
-	f.Bounds.addKeywords(s)
+	f.checkedBounds().addKeywords(s)
 	return s
 }
 

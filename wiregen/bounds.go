@@ -240,6 +240,26 @@ func (b *bounds) misfit(fi *fieldInfo) string {
 	return ""
 }
 
+// checkedBounds is the bounds the schema and the decoder check: an integer's
+// declared Range narrowed to its IntRange, or that range when it declares
+// none. Every other field's Bounds is returned as is.
+func (fi *fieldInfo) checkedBounds() *bounds {
+	r := fi.IntRange
+	if r == nil || (fi.Kind != kindInt && fi.Kind != kindUint) {
+		return fi.Bounds
+	}
+	c := bounds{}
+	if fi.Bounds != nil {
+		c = *fi.Bounds
+	}
+	lo, hi := r[0], r[1]
+	if c.hasRange {
+		lo, hi = max(lo, c.min), min(hi, c.max)
+	}
+	c.hasRange, c.min, c.max = true, lo, hi
+	return &c
+}
+
 // validatorCheck returns the TS expression that checks the value expr
 // against b at path, or expr unchanged when b is nil.
 func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {

@@ -333,7 +333,7 @@ func (g *generator) emitFieldDecodes(w *strings.Builder, outType, lead string, f
 // no bound check sees.
 func (g *generator) reqExpr(f *fieldInfo, path string, used *usedIdents) string {
 	wn := tsStringLiteral(f.WireName)
-	decode := f.Bounds.validatorCheck(g.reqDecode(f, path, used), "\""+path+"."+wn+"\"", used)
+	decode := f.checkedBounds().validatorCheck(g.reqDecode(f, path, used), "\""+path+"."+wn+"\"", used)
 	if f.nullable() && !f.optional() {
 		return ownRead(wn, used) + " === null ? null : " + decode
 	}
@@ -453,8 +453,8 @@ func (g *generator) emitOptionalField(w *strings.Builder, f *fieldInfo, path str
 // field (decodeArray/decodeRecord prefix the element index/key themselves).
 func (g *generator) elemDecoderExpr(elem *fieldInfo, wn, path string, used *usedIdents) string {
 	dec := g.elemDecode(elem, wn, path, used)
-	if elem.Bounds != nil {
-		dec = "(v) => " + elem.Bounds.validatorCheck("("+dec+")(v)", "\""+path+"."+wn+"\"", used)
+	if b := elem.checkedBounds(); b != nil {
+		dec = "(v) => " + b.validatorCheck("("+dec+")(v)", "\""+path+"."+wn+"\"", used)
 	}
 	if elem.nullable() {
 		dec = "(v) => v === null ? null : (" + dec + ")(v)"
@@ -837,8 +837,8 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 	case kindRaw:
 		return arbJSON
 	}
-	if f.Bounds != nil {
-		return arbBoundedPrim(f.TSType, f.Bounds)
+	if b := f.checkedBounds(); b != nil {
+		return arbBoundedPrim(f.TSType, b)
 	}
 	return arbPrim(f.TSType)
 }
