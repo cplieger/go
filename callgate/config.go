@@ -126,11 +126,13 @@ type WriteWindow struct {
 	Window time.Duration
 }
 
-// DisableStore keeps one refused-credential record per service.
+// DisableStore keeps one refused-credential record per gate, keyed by the
+// gate's name: its Service, or for a gate of a Set its Service, "/" and its
+// key.
 type DisableStore interface {
-	Disable(ctx context.Context, service string) (Record, bool, error)
+	Disable(ctx context.Context, gate string) (Record, bool, error)
 	PutDisable(ctx context.Context, r Record) error
-	DeleteDisable(ctx context.Context, service string) error
+	DeleteDisable(ctx context.Context, gate string) error
 	Hasher
 }
 
@@ -143,8 +145,9 @@ type Hasher interface {
 
 // Record is a disabled credential: its fingerprint, never the credential.
 type Record struct {
-	At          time.Time
-	Service     string
+	At time.Time
+	// Gate is the name of the gate whose credential it disabled.
+	Gate        string
 	Fingerprint string
 	Reason      string
 }

@@ -21,24 +21,24 @@ type store struct {
 
 var _ callgate.DisableStore = (*store)(nil)
 
-func (s *store) Disable(_ context.Context, svc string) (callgate.Record, bool, error) {
+func (s *store) Disable(_ context.Context, gate string) (callgate.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, ok := s.recs[svc]
+	r, ok := s.recs[gate]
 	return r, ok, nil
 }
 
 func (s *store) PutDisable(_ context.Context, r callgate.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.recs[r.Service] = r
+	s.recs[r.Gate] = r
 	return nil
 }
 
-func (s *store) DeleteDisable(_ context.Context, svc string) error {
+func (s *store) DeleteDisable(_ context.Context, gate string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.recs, svc)
+	delete(s.recs, gate)
 	return nil
 }
 

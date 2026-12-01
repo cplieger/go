@@ -2,6 +2,7 @@ package callgate
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -13,11 +14,16 @@ const maxInFlight = 2
 // slots is a service's in-flight bound, handing a freed slot to the oldest
 // waiter in Person order before any Background one.
 type slots struct {
+	stop  <-chan struct{} // the gate's: closing it ends every wait with errLeft
 	first []chan struct{} // Person, and Background WithPriority
 	rest  []chan struct{}
 	free  int
 	mu    sync.Mutex
 }
+
+// errLeft ends a slot wait when its gate leaves its Set; the gate answers it
+// as its own ErrRemoved or ErrClosed.
+var errLeft = errors.New("callgate: the gate left its set")
 
 func (s *slots) acquire(ctx context.Context, first bool) error {
 	s.mu.Lock()
@@ -33,10 +39,14 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 	}
 	*queue = append(*queue, ready)
 	s.mu.Unlock()
+	var err error
 	select {
 	case <-ready:
 		return nil
 	case <-ctx.Done():
+		err = ctx.Err()
+	case <-s.stop:
+		err = errLeft
 	}
 	s.mu.Lock()
 	i := slices.Index(*queue, ready)
@@ -45,10 +55,10 @@ func (s *slots) acquire(ctx context.Context, first bool) error {
 	}
 	s.mu.Unlock()
 	if i < 0 {
-		// The slot was handed over as ctx ended: pass it on.
+		// The slot was handed over as the wait ended: pass it on.
 		s.release()
 	}
-	return ctx.Err()
+	return err
 }
 
 func (s *slots) release() {
@@ -81,15 +91,19 @@ func (g *Gate) pace(ctx context.Context) error {
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()
+	var err error
 	select {
 	case <-t.C:
 		return nil
 	case <-ctx.Done():
+		err = ctx.Err()
+	case <-g.stop:
+		err = g.stopErr
 	}
 	g.mu.Lock()
 	if g.lastStart.Equal(at) {
 		g.lastStart = prev
 	}
 	g.mu.Unlock()
-	return ctx.Err()
+	return err
 }

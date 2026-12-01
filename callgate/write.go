@@ -37,7 +37,7 @@ type writes struct {
 // are sent on.
 func (g *Gate) Reserve(ctx context.Context, n int) (*Reservation, error) {
 	g.mu.Lock()
-	wc, svc, logger := g.cfg.WriteCap, g.cfg.Service, g.logger
+	wc, svc, name, logger := g.cfg.WriteCap, g.cfg.Service, g.name, g.logger
 	g.mu.Unlock()
 	longest, err := wc.reservable(n)
 	if err != nil {
@@ -52,7 +52,7 @@ func (g *Gate) Reserve(ctx context.Context, n int) (*Reservation, error) {
 	now := time.Now()
 	held := w.sweep(now)
 	if perr := wc.Store.PruneBefore(ctx, now.Add(-longest)); perr != nil {
-		logger.ErrorContext(ctx, "callgate: the write cap's old writes could not be pruned", "service", svc, "err", perr)
+		logger.ErrorContext(ctx, "callgate: the write cap's old writes could not be pruned", "gate", name, "err", perr)
 	}
 	until, fits, err := w.room(ctx, wc, now, held, n)
 	switch {
