@@ -38,7 +38,7 @@ func classOf(ctx context.Context) Class {
 // wait for its answer: an answer that is no limit releases them, a limit
 // holds again on the next step.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
-	end, err := b.run(ctx, c, fn)
+	end, err := b.run(ctx, c, false, fn)
 	b.g.observeCall(c, end.result, end.took)
 	return err
 }
@@ -52,7 +52,10 @@ type callEnd struct {
 	ran    bool
 }
 
-func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) error) (callEnd, error) {
+// run admits, waits and runs fn on ctx. With detach, fn and its learning
+// run on ctx's values and deadline without its cancel, and a ctx cancelled
+// before the send runs nothing.
+func (b *Binding) run(ctx context.Context, c Class, detach bool, fn func(context.Context) error) (callEnd, error) {
 	if c < Person || c > Held {
 		return callEnd{result: resultError}, errClass
 	}
@@ -78,6 +81,15 @@ func (b *Binding) run(ctx context.Context, c Class, fn func(context.Context) err
 	var end callEnd
 	// Deferred, so a fn that panics still hands its trial on.
 	defer func() { b.g.endTrials(run, end.answer, end.result == resultOK) }()
+	if detach {
+		if cerr := ctx.Err(); cerr != nil {
+			end.result = resultCanceled
+			return end, cerr
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = sendContext(ctx)
+		defer cancel()
+	}
 	start := time.Now()
 	err = fn(context.WithValue(ctx, classKey, c))
 	end = callEnd{took: time.Since(start), ran: true}

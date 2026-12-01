@@ -66,23 +66,17 @@ func OutcomeOf(err error, a Answer) Outcome {
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
 // Background for the app's own loop) and answers whether it ran. Admission,
-// the slots and learning are Call's. fn runs on ctx's values without its
-// cancel, so a caller who leaves never turns a sent write into an unknown
-// one, and it still ends at ctx's deadline when ctx has one; a fn cut by
-// that deadline is OutcomeUnknown. fn must send at most one attempt: the
-// gate cannot see a retry inside it. Held answers OutcomeRefused with
-// ErrActionClass and runs nothing.
+// the slots and learning are Call's. A ctx cancelled before the send sends
+// nothing (OutcomeRefused with ctx's error); fn runs on ctx's values and
+// deadline without its cancel, so a caller who leaves after the send never
+// makes it unknown, and a fn cut by the deadline is OutcomeUnknown. fn must
+// send at most one attempt: the gate cannot see a retry inside it. Held
+// answers OutcomeRefused with ErrActionClass and runs nothing.
 func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) error) Result {
 	if c == Held {
 		return Result{Outcome: OutcomeRefused, Err: ErrActionClass}
 	}
-	actx := context.WithoutCancel(ctx)
-	if deadline, ok := ctx.Deadline(); ok {
-		var cancel context.CancelFunc
-		actx, cancel = context.WithDeadline(actx, deadline)
-		defer cancel()
-	}
-	end, err := b.run(actx, c, fn)
+	end, err := b.run(ctx, c, true, fn)
 	b.g.observeCall(c, end.result, end.took)
 	switch {
 	case err == nil:
@@ -93,15 +87,25 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 	return Result{Outcome: OutcomeOf(err, end.answer), Answer: end.answer, Err: err}
 }
 
+// sendContext is ctx's values and deadline without its cancel.
+func sendContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	sctx := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(sctx, deadline)
+	}
+	return sctx, func() {}
+}
+
 // Settle runs reread when r is OutcomeUnknown and answers what it shows,
 // any other r coming back as it is: done is OutcomeOK, with no error and no
 // answer; not done keeps r, since an accepted write can still land later; a
-// failed reread keeps r with the reread's error joined to r.Err. It never
+// failed reread keeps r with the reread's error joined to r.Err; a nil
+// reread, for an action with no re-read, keeps r. It never
 // turns an unknown outcome into OutcomeRefused: only an answer shows a write
 // did not run. It needs no Binding; an upstream reread passes its own gate
 // at the action's class.
 func Settle(ctx context.Context, r Result, reread func(context.Context) (done bool, err error)) Result { //nolint:gocritic // hugeParam: Settle answers a Result from the one Act returned, and a value leaves the caller's unchanged
-	if r.Outcome != OutcomeUnknown {
+	if r.Outcome != OutcomeUnknown || reread == nil {
 		return r
 	}
 	done, err := reread(ctx)
