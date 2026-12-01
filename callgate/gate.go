@@ -22,7 +22,8 @@ type Gate struct {
 	published     State
 	disableReason string // the stored record's Reason while one is mirrored
 	cfg           Config
-	pending       []State // published while mu was held, for the observer
+	pending       []State     // published while mu was held, for the observer
+	ends          *time.Timer // fires at published.Until, which is a change too
 	spent         []attemptTime
 	creds         []*credState // most recently used first
 	slots         slots
@@ -240,6 +241,24 @@ func (g *Gate) publish(now time.Time) {
 	if g.cfg.Observer.State != nil {
 		g.pending = append(g.pending, s)
 	}
+	g.armEnd(s.Until.Sub(now))
+}
+
+// armEnd republishes the state after d, when the published state's Until
+// passes with no call to notice it; d not above 0 is no end. g.mu is held.
+func (g *Gate) armEnd(d time.Duration) {
+	if g.ends != nil {
+		g.ends.Stop()
+		g.ends = nil
+	}
+	if d <= 0 {
+		return
+	}
+	g.ends = time.AfterFunc(d, func() {
+		g.mu.Lock()
+		g.publish(time.Now())
+		g.unlock()
+	})
 }
 
 // unlock releases g.mu, then hands the observer each state published under

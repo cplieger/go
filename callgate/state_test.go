@@ -89,6 +89,84 @@ func TestObserverState(t *testing.T) {
 	})
 }
 
+// TestObserverStateAtUntil: a state that ends because its time passed is a
+// change, so the observer hears it at its Until with no call made.
+func TestObserverStateAtUntil(t *testing.T) {
+	type seen struct {
+		code callgate.StateCode
+		at   time.Duration
+	}
+	watch := func(t *testing.T, mods ...func(*callgate.Config)) (*callgate.Gate, func() []seen) {
+		t.Helper()
+		var (
+			mu  sync.Mutex
+			got []seen
+		)
+		start := time.Now()
+		g := newGate(t, newStore(), append(mods, func(c *callgate.Config) {
+			c.Observer.State = func(_ string, s callgate.State) {
+				mu.Lock()
+				got = append(got, seen{s.Code, time.Since(start)})
+				mu.Unlock()
+			}
+		})...)
+		return g, func() []seen {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(got)
+		}
+	}
+	inBubble(t, "hold_ends", func(t *testing.T) {
+		g, got := watch(t)
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
+		time.Sleep(time.Hour)
+		if want := []seen{{callgate.StateSlowed, 0}, {"", time.Minute}}; !slices.Equal(got(), want) {
+			t.Errorf("Observer.State = %v, want %v", got(), want)
+		}
+		if s := g.State(); s.Health != callgate.HealthOK {
+			t.Errorf("State after the hold = %+v, want ok", s)
+		}
+	})
+	inBubble(t, "cooldown_ends_on_a_running_hold", func(t *testing.T) {
+		g, got := watch(t, func(c *callgate.Config) { c.PoolOf = poolOf })
+		b := g.Bind(secret("key-a"))
+		cool(t, b)
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "search", RetryAfter: 10 * time.Minute})))
+		time.Sleep(time.Hour)
+		want := []seen{{callgate.StateUnreachable, 0}, {callgate.StateHeld, time.Minute}, {"", 10 * time.Minute}}
+		if !slices.Equal(got(), want) {
+			t.Errorf("Observer.State = %v, want %v", got(), want)
+		}
+	})
+	inBubble(t, "credential_wait_ends", func(t *testing.T) {
+		g, got := watch(t)
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(refused()))
+		time.Sleep(time.Hour)
+		if want := []seen{{callgate.StateCredentialWait, 0}, {"", 5 * time.Minute}}; !slices.Equal(got(), want) {
+			t.Errorf("Observer.State = %v, want %v", got(), want)
+		}
+	})
+	inBubble(t, "time_cap_ends", func(t *testing.T) {
+		g, got := watch(t, func(c *callgate.Config) {
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 30 * time.Second}
+		})
+		rt := g.Wrap(&upstream{took: 30 * time.Second})
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Background, attempt(rt, "", nil))
+		time.Sleep(time.Hour)
+		if want := []seen{{callgate.StatePaced, 30 * time.Second}, {"", 90 * time.Second}}; !slices.Equal(got(), want) {
+			t.Errorf("Observer.State = %v, want %v", got(), want)
+		}
+	})
+	inBubble(t, "disabled_has_no_end", func(t *testing.T) {
+		g, got := watch(t)
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		time.Sleep(48 * time.Hour)
+		if want := []seen{{callgate.StateCredentialDisabled, 0}}; !slices.Equal(got(), want) {
+			t.Errorf("Observer.State = %v, want %v", got(), want)
+		}
+	})
+}
+
 func TestObserverCall(t *testing.T) {
 	type call struct {
 		class  callgate.Class
