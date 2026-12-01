@@ -721,9 +721,43 @@ func TestTableDeadsetEdges(t *testing.T) {
 	}
 }
 
+// TestGolden_Table pins every file one Generate writes for the fixture table
+// in one directory, so the golden client imports the decoders, validators
+// and types generated beside it and the set type-checks as a module.
 func TestGolden_Table(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
-	goldenCompare(t, "testdata/golden/table.types.gen.ts", mustGen(t, r.typesFile))
-	goldenCompare(t, "testdata/golden/table.client.gen.ts", mustGen(t, r.clientFile))
-	goldenCompare(t, "testdata/golden/table.openapi.json", mustGen(t, r.openapiFile))
+	out := t.TempDir()
+	if err := r.generate(t.Context(), out); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	const dir = "testdata/golden/table"
+	got := map[string]string{"openapi.json": mustGen(t, r.openapiFile)}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(out, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[e.Name()] = string(b)
+	}
+	if *update {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, content := range got {
+		goldenCompare(t, filepath.Join(dir, name), content)
+	}
+	kept, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range kept {
+		if _, ok := got[e.Name()]; !ok {
+			t.Errorf("%s/%s is no longer generated; run go test -run TestGolden -update", dir, e.Name())
+		}
+	}
 }
