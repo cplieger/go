@@ -5,6 +5,7 @@ package table
 import (
 	"net/http"
 	"reflect"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
@@ -167,6 +168,15 @@ func Table() *httpwire.Table {
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
 				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
+			},
+			{
+				Name: "jobs.import", Method: http.MethodPost, Path: "/jobs/import", Summary: "Import jobs", Description: "Starts an import, kept a day.",
+				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
+				Access: session, Keyed: true, Window: 24 * time.Hour, MaxKept: 1000,
+			},
+			{
+				Name: "notes.import", Method: http.MethodPost, Path: "/notes/import", Summary: "Import notes", Description: "Imports notes, which the list then shows.",
+				Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](), Access: session, Keyed: true, Result: "notes.list",
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",

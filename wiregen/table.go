@@ -1,12 +1,14 @@
 package wiregen
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sse/v2/feedwire"
@@ -163,6 +165,7 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		reasons:     rowReasons(row),
 		wireHeaders: rowHeaders(t, row),
 		keyed:       row.Keyed,
+		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
 	}
 	if row.Name == feedRow && len(t.Sources) > 0 {
@@ -181,6 +184,13 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (Endpoint, error) 
 		}})
 	}
 	return e, nil
+}
+
+// windowMs is a Keyed row's published window in milliseconds, its
+// x-idempotency window_s times 1000; zero on any other row.
+func windowMs(row *httpwire.Endpoint) int64 {
+	p, _ := httpwire.PolicyOf(row)
+	return p.WindowS * int64(time.Second/time.Millisecond)
 }
 
 // rowReasons is row's Reasons keyed by the code's string, as an Endpoint's
@@ -278,6 +288,9 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 	if row.ShownOnce {
 		ext["x-shown-once"] = true
 	}
+	if p, ok := httpwire.PolicyOf(row); ok {
+		ext["x-idempotency"] = policyValue(&p)
+	}
 	if len(row.Reasons) > 0 {
 		reasons := map[string]any{}
 		for code, set := range row.Reasons {
@@ -299,6 +312,16 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 		ext["x-events-access"] = readers
 	}
 	return ext
+}
+
+// policyValue is p as the JSON object its tags spell, so every member name
+// and constant value is httpwire's.
+func policyValue(p *httpwire.IdempotencyPolicy) map[string]any {
+	// A struct of strings and integers always marshals and decodes.
+	b, _ := json.Marshal(p)
+	var v map[string]any
+	_ = json.Unmarshal(b, &v)
+	return v
 }
 
 // ownHeaders are the request headers the binder reads or the transport

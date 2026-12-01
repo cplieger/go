@@ -129,9 +129,12 @@ type Endpoint struct {
 	// or an If-Match tag.
 	reasons     map[string]httpwire.ReasonSet
 	wireHeaders []wireHeader
-	Kind        Kind
-	keyed       bool
-	ifMatch     bool
+	// windowMs is a Keyed row's idempotency window, which its descriptor
+	// carries for a client resending with one key; zero on any other.
+	windowMs int64
+	Kind     Kind
+	keyed    bool
+	ifMatch  bool
 }
 
 // SecurityRequirement is one OpenAPI Security Requirement Object
@@ -1097,6 +1100,9 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 	w.WriteString("  path: \"" + e.Path + "\",\n")
 	w.WriteString("  codes: " + codes + ",\n")
 	w.WriteString("  statuses: " + statusList(e.successes()) + ",\n")
+	if e.windowMs > 0 {
+		w.WriteString("  idempotencyWindowMs: " + strconv.FormatInt(e.windowMs, 10) + ",\n")
+	}
 	if e.Kind == KindRaw {
 		quoted := make([]string, len(e.ContentTypes))
 		for i, ct := range e.ContentTypes {

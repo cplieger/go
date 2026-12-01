@@ -51,10 +51,13 @@ func headerParam(op map[string]any, name string) map[string]any {
 }
 
 // noFormatterRows clears every Keyed and IfMatch row, the rows whose client
-// imports @cplieger/httpwire's formatters.
+// imports @cplieger/httpwire's formatters, with the fields Derive takes only
+// on a Keyed row.
 func noFormatterRows(tbl *httpwire.Table) {
 	for i := range tbl.Endpoints {
-		tbl.Endpoints[i].Keyed, tbl.Endpoints[i].IfMatch = false, false
+		ep := &tbl.Endpoints[i]
+		ep.Keyed, ep.IfMatch = false, false
+		ep.Window, ep.MaxKept, ep.Result = 0, 0, ""
 	}
 }
 

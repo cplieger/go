@@ -297,6 +297,7 @@ export const jobsStartEndpoint = {
   path: "/api/jobs",
   codes: jobsStartCodes,
   statuses: [202],
+  idempotencyWindowMs: 600000,
   request(args: JobsStartArgs): EndpointSpec | undefined {
     const headers: globalThis.Record<string, string> = {};
     const idempotencyKey = idempotencyKeyHeader(args.idempotencyKey);
@@ -332,6 +333,124 @@ export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Pr
     return globalThis.Promise.resolve<ClientResult<Job, JobsStartError>>({ ok: false, failure: "invalid", status: 0 });
   }
   return clientRequest<Job, JobsStartError>(spec, jobsStartEndpoint.decode, opts);
+}
+
+export interface JobsImportArgs {
+  readonly body: JobStart;
+  /** The idempotency key, sent quoted as Idempotency-Key. */
+  readonly idempotencyKey: string;
+}
+
+const jobsImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_answer_too_large", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+
+export type JobsImportError = (typeof jobsImportCodes)[number];
+
+/**
+ * Import jobs
+ *
+ * Starts an import, kept a day.
+ */
+export const jobsImportEndpoint = {
+  name: "jobs.import",
+  method: "POST",
+  path: "/api/jobs/import",
+  codes: jobsImportCodes,
+  statuses: [202],
+  idempotencyWindowMs: 86400000,
+  request(args: JobsImportArgs): EndpointSpec | undefined {
+    const headers: globalThis.Record<string, string> = {};
+    const idempotencyKey = idempotencyKeyHeader(args.idempotencyKey);
+    if (idempotencyKey === undefined) {
+      return undefined;
+    }
+    headers["Idempotency-Key"] = idempotencyKey;
+    return {
+      method: "POST",
+      path: "/api/jobs/import",
+      body: args.body,
+      headers,
+      codes: jobsImportCodes,
+      write: true,
+    };
+  },
+  decode: (v: unknown, status: number): Job => {
+    if (status !== 202) {
+      throw new globalThis.TypeError(`$: expected status 202, got ${status}`);
+    }
+    return decodeJob(v);
+  },
+} as const;
+
+/**
+ * Import jobs
+ *
+ * Starts an import, kept a day.
+ */
+export function jobsImport(args: JobsImportArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Job, JobsImportError>> {
+  const spec = jobsImportEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<Job, JobsImportError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<Job, JobsImportError>(spec, jobsImportEndpoint.decode, opts);
+}
+
+export interface NotesImportArgs {
+  readonly body: NoteBody;
+  /** The idempotency key, sent quoted as Idempotency-Key. */
+  readonly idempotencyKey: string;
+}
+
+const notesImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_answer_too_large", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+
+export type NotesImportError = (typeof notesImportCodes)[number];
+
+/**
+ * Import notes
+ *
+ * Imports notes, which the list then shows.
+ */
+export const notesImportEndpoint = {
+  name: "notes.import",
+  method: "POST",
+  path: "/api/notes/import",
+  codes: notesImportCodes,
+  statuses: [200],
+  idempotencyWindowMs: 600000,
+  request(args: NotesImportArgs): EndpointSpec | undefined {
+    const headers: globalThis.Record<string, string> = {};
+    const idempotencyKey = idempotencyKeyHeader(args.idempotencyKey);
+    if (idempotencyKey === undefined) {
+      return undefined;
+    }
+    headers["Idempotency-Key"] = idempotencyKey;
+    return {
+      method: "POST",
+      path: "/api/notes/import",
+      body: args.body,
+      headers,
+      codes: notesImportCodes,
+      write: true,
+    };
+  },
+  decode: (v: unknown, status: number): Note => {
+    if (status !== 200) {
+      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
+    }
+    return decodeNote(v);
+  },
+} as const;
+
+/**
+ * Import notes
+ *
+ * Imports notes, which the list then shows.
+ */
+export function notesImport(args: NotesImportArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesImportError>> {
+  const spec = notesImportEndpoint.request(args);
+  if (spec === undefined) {
+    return globalThis.Promise.resolve<ClientResult<Note, NotesImportError>>({ ok: false, failure: "invalid", status: 0 });
+  }
+  return clientRequest<Note, NotesImportError>(spec, notesImportEndpoint.decode, opts);
 }
 
 export interface UsersRegisterArgs {
@@ -581,6 +700,8 @@ export const ENDPOINTS = {
   "notes.remove": notesRemoveEndpoint,
   "notes.recent": notesRecentEndpoint,
   "jobs.start": jobsStartEndpoint,
+  "jobs.import": jobsImportEndpoint,
+  "notes.import": notesImportEndpoint,
   "users.register": usersRegisterEndpoint,
   "archive.export": archiveExportEndpoint,
   "auth.sso": authSsoEndpoint,
@@ -639,7 +760,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "d6da31ceeeccd78b";
+export const WIRE_VERSION = "74999fb2e82efdca";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;
