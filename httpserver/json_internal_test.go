@@ -33,8 +33,8 @@ func TestValidErrorCode(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.code), func(t *testing.T) {
-			if got := tc.code.Valid(); got != tc.want {
-				t.Errorf("ErrorCode(%q).Valid() = %v, want %v", tc.code, got, tc.want)
+			if got := validErrorCode(tc.code); got != tc.want {
+				t.Errorf("validErrorCode(%q) = %v, want %v", tc.code, got, tc.want)
 			}
 		})
 	}

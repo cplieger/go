@@ -26,7 +26,7 @@ This page is for a developer writing handlers on httpserver. It covers the JSON 
 
 `WriteError` sets `Content-Type` and keeps every other header the caller set, such as `Allow` or `Retry-After`. Every error body the library writes goes through it, or through an `ErrorResponder` you pass in its place.
 
-`ErrorCode` is the type of the `code` field. It is a separate type from the human message, so the two cannot be passed in the wrong order. A code uses only lowercase letters, digits and `_`, as in `host_not_allowed`, and has at least one of them. `code.Valid()` reports whether a code is in that grammar, so a library that checks the codes it is given uses it instead of keeping its own copy.
+`ErrorCode` is the type of the `code` field. It is a separate type from the human message, so the two cannot be passed in the wrong order. A code uses only lowercase letters, digits and `_`, as in `host_not_allowed`, and has at least one of them.
 
 A code that breaks that grammar, the empty code included, is neither sent nor repaired, and it never panics. The encoder sends `InvalidErrorCode`, `invalid_error_code`, in its place and logs the bad code once per process, because this runs on an error path for every request.
 
