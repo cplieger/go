@@ -49,7 +49,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 
 ## API
 
-- `Table`, `Endpoint`, `Access`, `Kind`, `Mount`, `Owner`, `Scheme` and `Derive` declare the API; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindRaw`, `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
+- `Table`, `Endpoint`, `Access`, `Kind`, `Mount`, `Owner`, `Scheme` and `Derive` declare the API; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindRaw`, `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`; a row taking a bytes body names its media types in `RequestTypes` and reads it from `Call.Upload` or `r.Body`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
 - `CheckHeaders` checks a `Headers` struct as `Derive` does, and `HeaderFields` describes its fields as header parameters.
 - `Bounds`, `IntBound`, `IdempotencyKeyMin`, `IdempotencyKeyMax` and `PersonOnlyDescription` give a generator the library's own wire bounds and texts.
 - `New` and its `With*` options build an `API`, which serves the table and quiesces through `Quiesce`.

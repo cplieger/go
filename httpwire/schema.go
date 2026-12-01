@@ -61,6 +61,7 @@ type param struct {
 // requestBody's schema is nil when the body has no application/json media.
 type requestBody struct {
 	schema   *node
+	media    []string
 	required bool
 }
 
@@ -381,7 +382,7 @@ func (p *parser) requestBody(v any, at string) *requestBody {
 	}
 	required, _ := m["required"].(bool)
 	rb := &requestBody{required: required}
-	rb.schema, _ = p.content(m["content"], pointer(at, "content"))
+	rb.schema, rb.media = p.content(m["content"], pointer(at, "content"))
 	return rb
 }
 

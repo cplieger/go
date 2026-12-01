@@ -266,7 +266,7 @@ func TestUnionOfEachRow(t *testing.T) {
 			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "auth_recent_auth_required",
 		}, everyRow),
 		"archive.export": join([]httpserver.ErrorCode{
-			"body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
+			"idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
 			"auth_required", "auth_recent_auth_required", "upgrade_required", "store_unavailable",
 		}, everyRow),
 		"events.wait":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),

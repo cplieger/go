@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"reflect"
 )
@@ -15,6 +16,10 @@ type Call[P, Q, B, H any] struct {
 	Body    B
 	Headers H
 	list    *listCursor
+	// Upload is a bytes row's body, held to the row's cap, and UploadType
+	// the RequestTypes entry it was sent as; nil and empty on any other row.
+	Upload     io.Reader
+	UploadType string
 	// Position is the position a List row's cursor sealed; nil on the first
 	// page. See SealNext and SealPrev.
 	Position []byte
@@ -107,10 +112,12 @@ type Binding struct {
 type decoded struct {
 	params, query, body, headers any
 	list                         *listCursor
-	sent                         sent
+	upload                       io.Reader
 	key                          string
+	uploadType                   string
+	sent                         sent
 	position                     []byte
-	rawBody                      []byte // a Keyed Raw row's body digest
+	rawBody                      []byte // a Keyed bytes row's body digest
 	ifMatch                      Tag
 	limit                        int
 	backward                     bool
@@ -153,6 +160,7 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 			c.Headers = v
 		}
 		c.IfMatch = d.ifMatch
+		c.Upload, c.UploadType = d.upload, d.uploadType
 		c.Position, c.Backward, c.Limit, c.list = d.position, d.backward, d.limit, d.list
 		r, err := h(ctx, c)
 		if s, ok := any(r).(statusAnswer); ok && isStatus {

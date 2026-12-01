@@ -206,18 +206,18 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 
 // decoded decodes ep's parts and runs its binding, reading the feed
 // position before the handler so a change it commits is seen as newer. A
-// Raw or Stream handler reads the request itself, so its parts are checked,
-// its JSON body, if any, handed back unread, and a Raw write's other body
-// held to the row's cap.
+// handler reads its row's body kind only: a JSON body handed back unread to
+// a Raw or Stream handler, a bytes body held to the row's cap, spooled on a
+// Keyed row, and no body otherwise.
 func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 	own := b.kind != bindJSON
-	capped := own && ep.Kind == Raw && isWrite(ep.Method) && ep.Request == nil
+	upload := len(ep.RequestTypes) > 0
 	limit := cmp.Or(ep.MaxBody, a.table.MaxBody)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		aw := &answerWriter{ResponseWriter: w, a: a, r: r, ep: ep, own: own, pre: w.Header().Clone()}
 		defer a.recoverRow(aw)
 		d, body, e := a.decode(r, ep)
-		if e == nil && capped && r.ContentLength > int64(limit) {
+		if e == nil && upload && r.ContentLength > int64(limit) {
 			e = tooLarge(limit)
 		}
 		if e != nil {
@@ -227,22 +227,29 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 		if len(ep.Changes) > 0 {
 			aw.position = a.o.feed.Position(r, ep.Changes)
 		}
-		if !own {
-			a.runJSON(aw, r, ep, b, d)
-			return
-		}
 		switch {
 		case body != nil:
 			r.Body = io.NopCloser(bytes.NewReader(body))
-		case capped && ep.Keyed:
+		case upload && ep.Keyed:
 			a.runSpooled(w, aw, r, b, d, limit)
 			return
-		case capped:
+		case upload:
 			aw.body = &cappedBody{ReadCloser: http.MaxBytesReader(w, r.Body, int64(limit)), limit: limit}
-			r.Body = aw.body
+			r.Body, d.upload = aw.body, aw.body
+		default:
+			r.Body = http.NoBody
 		}
-		a.runOwn(aw, r, b, d)
+		a.run(aw, r, b, d)
 	})
+}
+
+// run runs b's handler on ep's decoded parts.
+func (a *API) run(aw *answerWriter, r *http.Request, b *Binding, d *decoded) {
+	if b.kind == bindJSON {
+		a.runJSON(aw, r, aw.ep, b, d)
+		return
+	}
+	a.runOwn(aw, r, b, d)
 }
 
 // recoverRow, deferred, answers a row's panic once the claim and the spool
@@ -265,7 +272,7 @@ func (a *API) recoverRow(aw *answerWriter) {
 	a.table.Catalog.WriteError(aw.ResponseWriter, aw.r, &Error{Code: codeInternal})
 }
 
-// runSpooled runs a Keyed Raw write over its spooled body, which the
+// runSpooled runs a Keyed bytes row over its spooled body, which the
 // fingerprint covers through its digest. The spool file is removed when
 // the handler returns, a panic included.
 func (a *API) runSpooled(w http.ResponseWriter, aw *answerWriter, r *http.Request, b *Binding, d *decoded, limit int) {
@@ -277,8 +284,8 @@ func (a *API) runSpooled(w http.ResponseWriter, aw *answerWriter, r *http.Reques
 		a.table.Catalog.WriteError(w, r, e)
 		return
 	}
-	d.rawBody, r.Body = digest, io.NopCloser(f)
-	a.runOwn(aw, r, b, d)
+	d.rawBody, d.upload, r.Body = digest, f, io.NopCloser(f)
+	a.run(aw, r, b, d)
 }
 
 // runOwn runs a Raw or Stream handler, once per Idempotency-Key on a Keyed
@@ -297,6 +304,10 @@ func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding, d *decoded) 
 func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *Binding, d *decoded) {
 	run := func(w http.ResponseWriter, r *http.Request) {
 		code, answer, err := b.run(r.Context(), d)
+		if c, ok := d.upload.(*cappedBody); ok && c.over && err != nil {
+			a.table.Catalog.WriteError(w, r, tooLarge(c.limit))
+			return
+		}
 		if err != nil {
 			a.writeError(w, r, ep, err)
 			return
@@ -373,6 +384,11 @@ func (a *API) decode(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
 		return nil, nil, e
 	}
 	var b []byte
+	if len(ep.RequestTypes) > 0 {
+		if d.uploadType, e = uploadMediaType(r, ep); e != nil {
+			return nil, nil, e
+		}
+	}
 	if ep.Request != nil {
 		if me := jsonMediaType(r); me != nil {
 			return nil, nil, me
@@ -613,8 +629,8 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	if ep.Keyed && o.hold == nil {
 		c.fail("row %q: a Keyed row needs WithHold, which holds its join waiters", ep.Name)
 	}
-	if ep.Keyed && ep.Kind == Raw && o.spoolDir == "" {
-		c.fail("row %q: a Keyed Raw row needs WithSpoolDir, where its body is spooled", ep.Name)
+	if ep.Keyed && len(ep.RequestTypes) > 0 && o.spoolDir == "" {
+		c.fail("row %q: a Keyed row with RequestTypes needs WithSpoolDir, where its body is spooled", ep.Name)
 	}
 	if len(ep.Changes) > 0 && o.feed == nil {
 		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)
@@ -781,9 +797,10 @@ func publishedPolicy(ep *Endpoint) map[string]any {
 
 // decodedParts matches what the binder decodes on ep with what op declares:
 // each Params, Query and Headers field a parameter, required as the field
-// is, no other path or query parameter, and a JSON request body exactly
-// when ep has a Request. Other header parameters stay, since the document
-// declares the ones the binder reads itself (Idempotency-Key, Wire-Version). A mismatch would refuse every request at run time.
+// is, no other path or query parameter, and the request body ep's kind
+// takes. Other header parameters stay, since the document declares the ones
+// the binder reads itself (Idempotency-Key, Wire-Version). A mismatch would
+// refuse every request at run time.
 func (c *newChecker) decodedParts(ep *Endpoint, op *operation) {
 	at := fmt.Sprintf("row %q", ep.Name)
 	declared := map[paramKey]bool{}
@@ -801,14 +818,32 @@ func (c *newChecker) decodedParts(ep *Endpoint, op *operation) {
 		}
 	}
 	c.ifMatchParam(at, ep, op)
-	hasBody := op.request != nil && op.request.schema != nil
-	switch {
-	case ep.Request != nil && !hasBody:
-		c.fail("%s: the row decodes a Request, but the document's operation has no JSON request body", at)
-	case ep.Request != nil && !op.request.required:
-		c.fail("%s: the document's request body is not required, but the row always decodes one", at)
-	case ep.Request == nil && hasBody:
-		c.fail("%s: the document's operation has a JSON request body, but the row has no Request", at)
+	c.requestBody(at, ep, op)
+}
+
+// requestBody matches op's request body with ep's: none, a required
+// application/json body for a Request, or a required body of exactly the
+// RequestTypes media types.
+func (c *newChecker) requestBody(at string, ep *Endpoint, op *operation) {
+	want := make([]string, 0, len(ep.RequestTypes)+1)
+	if ep.Request != nil {
+		want = append(want, mediaJSON)
+	}
+	for _, t := range ep.RequestTypes {
+		want = append(want, mediaOf(t))
+	}
+	switch rb := op.request; {
+	case rb == nil && len(want) > 0:
+		c.fail("%s: the row takes a %s request body, but the document's operation has none", at, strings.Join(want, " or "))
+	case rb == nil:
+	case len(want) == 0:
+		c.fail("%s: the document's operation has a request body, but the row takes none", at)
+	case !rb.required:
+		c.fail("%s: the document's request body is not required, but the row always takes one", at)
+	case !slices.Equal(slices.Sorted(slices.Values(rb.media)), slices.Sorted(slices.Values(want))):
+		c.fail("%s: the document's request body declares %s, but the row takes %s", at, strings.Join(rb.media, ", "), strings.Join(want, ", "))
+	case ep.Request != nil && rb.schema == nil:
+		c.fail("%s: the row decodes a Request, but the document's application/json request body has no schema", at)
 	}
 }
 

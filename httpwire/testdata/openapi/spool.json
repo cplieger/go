@@ -22,6 +22,14 @@
       "post": {
         "description": "Import an archive.",
         "operationId": "archive.import",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

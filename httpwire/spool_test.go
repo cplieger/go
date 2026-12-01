@@ -17,7 +17,8 @@ import (
 
 const spoolMax = 64
 
-// spoolTable holds one Keyed Raw write row, capped at spoolMax bytes.
+// spoolTable holds one Keyed Raw write row taking bytes, capped at
+// spoolMax bytes.
 func spoolTable(t testing.TB) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
@@ -25,7 +26,8 @@ func spoolTable(t testing.TB) *httpwire.Table {
 		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{{
 			Name: "archive.import", Method: http.MethodPost, Path: "/import", Summary: "Import an archive", Description: "Import an archive.",
-			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: session, Keyed: true, MaxBody: spoolMax,
+			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, RequestTypes: []string{"application/octet-stream"},
+			Access: session, Keyed: true, MaxBody: spoolMax,
 		}},
 	}
 }
@@ -108,7 +110,7 @@ func newSpool(t *testing.T, hold ...func(http.Handler) http.Handler) *spoolFixtu
 // send posts body under key; a negative length sends it with no
 // Content-Length, as a chunked body arrives.
 func (sf *spoolFixture) send(body, key string, length int64) *httptest.ResponseRecorder {
-	r := keyedRequest(http.MethodPost, "/api/import", body, key)
+	r := keyedRequest(http.MethodPost, "/api/import", body, key, "Content-Type", "application/octet-stream")
 	if length < 0 {
 		r.Body = io.NopCloser(io.MultiReader(strings.NewReader(body)))
 		r.ContentLength = -1
@@ -315,7 +317,7 @@ func TestKeyedRawRefusalKeptByItsCode(t *testing.T) {
 			}
 			for i, want := range []int{tc.status, tc.resend} {
 				rec := httptest.NewRecorder()
-				api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", `"k"`))
+				api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", `"k"`, "Content-Type", "application/octet-stream"))
 				if rec.Code != want {
 					t.Errorf("answer %d is %d %q, want %d", i, rec.Code, rec.Body, want)
 				}
@@ -404,7 +406,7 @@ func TestKeyedRawReplayIsTheBytesSent(t *testing.T) {
 	}
 	send := func() *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", `"k"`))
+		api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", `"k"`, "Content-Type", "application/octet-stream"))
 		return rec
 	}
 	if first := send(); first.Body.String() != "first second" {

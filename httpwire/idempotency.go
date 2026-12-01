@@ -241,7 +241,7 @@ func parseSFString(v string) (string, bool) {
 }
 
 // fingerprint is SHA-256 over the row name and the request: its path
-// values, query and declared headers as sent, its If-Match tag, a Raw
+// values, query and declared headers as sent, its If-Match tag, a bytes
 // body's digest, and the json.Marshal of its decoded body, so a body's
 // spelling changes nothing. Each part is length-prefixed. The body is
 // marshalled through a pointer, so a pointer-receiver MarshalJSON or

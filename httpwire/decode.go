@@ -243,6 +243,24 @@ func jsonMediaType(r *http.Request) *Error {
 	return nil
 }
 
+// uploadMediaType answers the RequestTypes entry r's Content-Type names,
+// parameters aside; media types compare case-insensitively (RFC 9110
+// section 8.3.1).
+func uploadMediaType(r *http.Request, ep *Endpoint) (string, *Error) {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err == nil {
+		for _, t := range ep.RequestTypes {
+			if media == mediaOf(t) {
+				return t, nil
+			}
+		}
+	}
+	return "", &Error{
+		Code: codeMediaType, Message: "the body is not sent as one of this request's media types",
+		remediation: "Send the body with a Content-Type of " + strings.Join(ep.RequestTypes, " or ") + ".",
+	}
+}
+
 // readBody reads r's body up to limit bytes.
 func readBody(r *http.Request, limit int) ([]byte, *Error) {
 	b, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))

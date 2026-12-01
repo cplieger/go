@@ -135,22 +135,44 @@ func TestStreamRowStillFlushes(t *testing.T) {
 	}
 }
 
-// rawWriteAPI caps the fixture's Raw write row at 8 bytes and binds it to
-// h, counting its runs.
+// bytesExport makes the fixture's Raw write row take an
+// application/octet-stream body, in the table and the document.
+func bytesExport(t *testing.T, c *apiCase) {
+	t.Helper()
+	row(c.tb, "archive.export").RequestTypes = []string{"application/octet-stream"}
+	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
+		opOf(paths, "/api/archive", "post")["requestBody"] = map[string]any{
+			"required": true, "content": map[string]any{"application/octet-stream": map[string]any{"schema": map[string]any{}}},
+		}
+	}))
+}
+
+// rawWriteAPI caps the fixture's Raw write row, taking bytes, at 8 bytes
+// and binds it to h, counting its runs.
 func rawWriteAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *int) {
 	t.Helper()
 	runs := 0
-	api, _ := ownAnswerAPI(t, func(c *apiCase) { row(c.tb, "archive.export").MaxBody = 8 }, func(w http.ResponseWriter, r *http.Request) {
+	api, _ := ownAnswerAPI(t, func(c *apiCase) {
+		bytesExport(t, c)
+		row(c.tb, "archive.export").MaxBody = 8
+	}, func(w http.ResponseWriter, r *http.Request) {
 		runs++
 		h(w, r)
 	})
 	return api, &runs
 }
 
-// chunked is a request whose body length the server is not told.
+// exportUpload is a bytes request to the Raw write row.
+func exportUpload(body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/api/archive", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/octet-stream")
+	return r
+}
+
+// chunked is a bytes request whose body length the server is not told.
 func chunked(body string) *http.Request {
-	r := httptest.NewRequest(http.MethodPost, "/api/archive", io.MultiReader(strings.NewReader(body)))
-	r.ContentLength = -1
+	r := exportUpload(body)
+	r.Body, r.ContentLength = io.NopCloser(io.MultiReader(strings.NewReader(body))), -1
 	return r
 }
 
@@ -166,7 +188,7 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 	}
 	t.Run("a declared length over the cap runs no handler", func(t *testing.T) {
 		api, runs := rawWriteAPI(t, readsAll)
-		rec := serve(api, http.MethodPost, "/api/archive", "123456789")
+		rec := answer(api, exportUpload("123456789"))
 		if env := envelopeOf(t, rec); rec.Code != http.StatusRequestEntityTooLarge || env.Code != "body_too_large" || *runs != 0 {
 			t.Errorf("answer %d %s, handler ran %d times", rec.Code, env.Code, *runs)
 		}
@@ -205,7 +227,7 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 		}
 	})
 	for name, r := range map[string]*http.Request{
-		"a body at the cap":              httptest.NewRequest(http.MethodPost, "/api/archive", strings.NewReader("12345678")),
+		"a body at the cap":              exportUpload("12345678"),
 		"an unannounced body at the cap": chunked("12345678"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -218,8 +240,9 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 	t.Run("the table's cap when the row has none", func(t *testing.T) {
 		c := newCase(t)
 		c.tb.MaxBody = 4
+		bytesExport(t, c)
 		c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(readsAll))
-		rec := serve(c.mustBuild(t), http.MethodPost, "/api/archive", "12345")
+		rec := answer(c.mustBuild(t), exportUpload("12345"))
 		if env := envelopeOf(t, rec); env.Code != "body_too_large" {
 			t.Errorf("answer %d %s", rec.Code, env.Code)
 		}

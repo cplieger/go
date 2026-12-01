@@ -407,7 +407,6 @@ func driveRowFeatures(d *drove) {
 	d.send("settings.save", "stale_version", header(hHandler, "stale_version"))
 	d.send("settings.save", "person_required", header(hGuard, "person_required"))
 
-	d.send("archive.export", "body_too_large", func(tg *rowTarget) { tg.body = strings.Repeat("z", 64<<10+1) })
 	d.send("archive.export", "person_required", header(hPerson, "person_required"))
 	d.send("archive.export", "auth_recent_auth_required", header(hPerson, "auth_recent_auth_required"))
 

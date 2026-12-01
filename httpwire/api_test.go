@@ -248,9 +248,10 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"no feed": {func(_ *testing.T, c *apiCase) { delete(c.opts, "feed") }, []string{
 			`row "jobs.list": a row with Changes needs WithFeed`,
 		}},
-		"a Keyed Raw row with no spool directory": {func(_ *testing.T, c *apiCase) { row(c.tb, "archive.export").Keyed = true }, []string{
-			`row "archive.export": a Keyed Raw row needs WithSpoolDir`,
-		}},
+		"a Keyed bytes row with no spool directory": {func(t *testing.T, c *apiCase) {
+			bytesExport(t, c)
+			row(c.tb, "archive.export").Keyed = true
+		}, []string{`row "archive.export": a Keyed row with RequestTypes needs WithSpoolDir`}},
 	})
 }
 
@@ -263,12 +264,17 @@ func fixtureLimiter(t *testing.T) *httpserver.KeyedRateLimiter {
 	return l
 }
 
-func TestNewAcceptsAKeyedRawRowWithASpoolDirectory(t *testing.T) {
+func TestNewAcceptsAKeyedBytesRowWithASpoolDirectory(t *testing.T) {
 	c := newCase(t)
 	row(c.tb, "archive.export").Keyed = true
+	row(c.tb, "archive.export").RequestTypes = []string{"application/octet-stream"}
 	c.opts["spool"] = httpwire.WithSpoolDir(t.TempDir())
 	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		paths["/api/archive"].(map[string]any)["post"].(map[string]any)["x-idempotency"] = policy(600, nil)
+		op := opOf(paths, "/api/archive", "post")
+		op["x-idempotency"] = policy(600, nil)
+		op["requestBody"] = map[string]any{
+			"required": true, "content": map[string]any{"application/octet-stream": map[string]any{"schema": map[string]any{}}},
+		}
 	}))
 	c.mustBuild(t)
 }
@@ -370,16 +376,16 @@ func TestNewRefusesADocumentOffTheRowTypes(t *testing.T) {
 			`row "jobs.get": Params field "id" is required, but the document's parameter is optional`,
 		}},
 		"a request body the document lacks": {doc(func(paths map[string]any) { delete(opOf(paths, "/api/jobs", "post"), "requestBody") }), []string{
-			`row "jobs.start": the row decodes a Request, but the document's operation has no JSON request body`,
+			`row "jobs.start": the row takes a application/json request body, but the document's operation has none`,
 		}},
 		"a request body the document leaves optional": {doc(func(paths map[string]any) {
 			opOf(paths, "/api/jobs", "post")["requestBody"].(map[string]any)["required"] = false
-		}), []string{`row "jobs.start": the document's request body is not required, but the row always decodes one`}},
+		}), []string{`row "jobs.start": the document's request body is not required, but the row always takes one`}},
 		"a request body the row lacks": {doc(func(paths map[string]any) {
 			opOf(paths, "/api/sso", "get")["requestBody"] = map[string]any{
 				"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object"}}},
 			}
-		}), []string{`row "auth.sso": the document's operation has a JSON request body, but the row has no Request`}},
+		}), []string{`row "auth.sso": the document's operation has a request body, but the row takes none`}},
 	})
 }
 

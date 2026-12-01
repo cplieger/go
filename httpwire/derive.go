@@ -149,7 +149,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 		}
 	}
 	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, "body_too_large")
-	u.addIf(ep.Kind == Raw && write, "body_too_large")
+	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, "body_too_large")
 	u.addIf(ep.Query != nil, "bad_query")
 	u.addIf(ep.Headers != nil, codeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)
@@ -194,6 +194,8 @@ func cloneRows(rows []Endpoint) []Endpoint {
 	for i := range out {
 		ep := &out[i]
 		ep.Successes = slices.Clone(ep.Successes)
+		ep.ContentTypes = slices.Clone(ep.ContentTypes)
+		ep.RequestTypes = slices.Clone(ep.RequestTypes)
 		ep.Access.Schemes = slices.Clone(ep.Access.Schemes)
 		ep.Codes = slices.Clone(ep.Codes)
 		ep.Owners = slices.Clone(ep.Owners)
@@ -389,6 +391,7 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 	if ep.Request != nil && ep.Method == http.MethodGet {
 		c.fail("%s: a GET takes no Request body", at)
 	}
+	c.requestTypes(ep, at)
 	if strings.TrimSpace(ep.Summary) == "" {
 		c.fail("%s: Summary is empty", at)
 	}
@@ -509,6 +512,32 @@ func (c *tableChecker) rawFields(ep *Endpoint, at string) {
 			c.fail("%s: ContentTypes entry %q is not one media type, type/subtype", at, t)
 		case seen[media]:
 			c.fail("%s: ContentTypes names %s twice", at, media)
+		}
+		seen[media] = true
+	}
+}
+
+// requestTypes holds RequestTypes to a write with no Request, each entry
+// one media type with no parameters, named once (RFC 9110 section 8.3.1
+// compares them case-insensitively).
+func (c *tableChecker) requestTypes(ep *Endpoint, at string) {
+	if len(ep.RequestTypes) == 0 {
+		return
+	}
+	if ep.Request != nil {
+		c.fail("%s: a row takes a Request or RequestTypes, not both", at)
+	}
+	if ep.Method == http.MethodGet {
+		c.fail("%s: a GET takes no RequestTypes body", at)
+	}
+	seen := map[string]bool{}
+	for _, t := range ep.RequestTypes {
+		media, params, err := mime.ParseMediaType(t)
+		switch {
+		case err != nil || !strings.Contains(media, "/") || strings.Contains(media, "*") || len(params) > 0:
+			c.fail("%s: RequestTypes entry %q is not one media type, type/subtype with no parameters", at, t)
+		case seen[media]:
+			c.fail("%s: RequestTypes names %s twice", at, media)
 		}
 		seen[media] = true
 	}

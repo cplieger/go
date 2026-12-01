@@ -36,7 +36,7 @@ func cleanSpool(dir string) error {
 	return errors.Join(errs...)
 }
 
-// spool reads a Keyed Raw row's body through SHA-256 into a new spool
+// spool reads a Keyed bytes row's body through SHA-256 into a new spool
 // file, held to limit, and answers the file rewound and the body's digest.
 // The caller removes the file with unspool, the error answers included.
 func (a *API) spool(w http.ResponseWriter, r *http.Request, ep *Endpoint, limit int) (*os.File, []byte, *Error) {

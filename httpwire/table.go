@@ -33,6 +33,10 @@ type Endpoint struct {
 	// ContentTypes are a Raw row's 2xx media types, one or more, required
 	// there and only there.
 	ContentTypes []string
+	// RequestTypes are a bytes request's media types, type/subtype with no
+	// parameters, on a write with no Request. A row with neither takes no
+	// body: its handler reads an empty one.
+	RequestTypes []string
 	// Result names the read row that returns a Keyed row's result, for an
 	// answer too large to replay.
 	Result string
