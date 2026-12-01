@@ -270,6 +270,45 @@ type errorCatalogEntry struct {
 	status   int
 }
 
+// checkDocumentOnly records DocumentOnly as a set, refusing every name that
+// is no endpoint and any stream endpoint.
+func (g *generator) checkDocumentOnly() error {
+	g.documentOnly = map[string]bool{}
+	for _, n := range g.DocumentOnly {
+		g.documentOnly[n] = true
+	}
+	for i := range g.Endpoints {
+		e := &g.Endpoints[i]
+		if !g.documentOnly[e.Name] {
+			continue
+		}
+		if e.Kind == KindEventStream {
+			return fmt.Errorf("wiregen: row %s is a Stream row, whose frames the events module writes, so DocumentOnly cannot leave it out of the TS files", e.Name)
+		}
+	}
+	var unknown []string
+	for _, n := range slices.Sorted(maps.Keys(g.documentOnly)) {
+		if !slices.ContainsFunc(g.Endpoints, func(e Endpoint) bool { return e.Name == n }) {
+			unknown = append(unknown, strconv.Quote(n))
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("wiregen: DocumentOnly names no row %s", strings.Join(unknown, ", "))
+	}
+	return nil
+}
+
+// clientEndpoints is every endpoint the client module writes, by name.
+func (g *generator) clientEndpoints() []*Endpoint {
+	var out []*Endpoint
+	for i := range g.Endpoints {
+		if !g.documentOnly[g.Endpoints[i].Name] {
+			out = append(out, &g.Endpoints[i])
+		}
+	}
+	return out
+}
+
 // validateEndpoints rejects a structurally invalid endpoint table before any
 // package is loaded, claiming each endpoint's identifiers in taken.
 // Field-level checks that need the loaded types are validateEndpointTypes'.
@@ -1059,8 +1098,7 @@ type clientState struct {
 func (g *generator) generateClient(w *strings.Builder, args map[string]*endpointArgs) {
 	st := &clientState{used: newUsedIdents()}
 	var body strings.Builder
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for _, e := range g.clientEndpoints() {
 		g.emitEndpoint(&body, e, args[e.Name], st)
 	}
 
@@ -1104,8 +1142,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 func (g *generator) emitEndpointsMap(w *strings.Builder) {
 	w.WriteString("/** Every endpoint's descriptor, keyed by its name. */\n")
 	w.WriteString("export const ENDPOINTS = {\n")
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for _, e := range g.clientEndpoints() {
 		w.WriteString("  \"" + tsStringLiteral(e.Name) + "\": " + descriptorName(e.tsName()) + ",\n")
 	}
 	w.WriteString("} as const;\n")
@@ -1353,12 +1390,12 @@ func bytesAnswer(types []string) string {
 
 // formatterImports are the httpwire header formatters the client of
 // endpoints imports: one per header some endpoint formats.
-func formatterImports(endpoints []Endpoint) []string {
+func formatterImports(endpoints []*Endpoint) []string {
 	var out []string
-	if slices.ContainsFunc(endpoints, func(e Endpoint) bool { return e.keyed }) {
+	if slices.ContainsFunc(endpoints, func(e *Endpoint) bool { return e.keyed }) {
 		out = append(out, formatKey)
 	}
-	if slices.ContainsFunc(endpoints, func(e Endpoint) bool { return e.ifMatch }) {
+	if slices.ContainsFunc(endpoints, func(e *Endpoint) bool { return e.ifMatch }) {
 		out = append(out, formatTag)
 	}
 	return out
@@ -1505,7 +1542,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	} else {
 		w.WriteString("import type { EndpointSpec } from \"" + transport + "\";\n")
 	}
-	if formatters := formatterImports(g.Endpoints); len(formatters) > 0 {
+	if formatters := formatterImports(g.clientEndpoints()); len(formatters) > 0 {
 		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}
 	if st.used.helpers[helperDecodeArray] {

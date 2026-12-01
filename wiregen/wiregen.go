@@ -100,6 +100,11 @@ type Registry struct {
 	Unions    []Union
 	Constants []Const
 	Endpoints []Endpoint
+	// DocumentOnly names rows written into the OpenAPI document and left out
+	// of the client module: no descriptor, function, ENDPOINTS entry or
+	// ERROR_CODES entry of their own. A name that is no row, and a stream
+	// row, whose frames the events module writes, are refused.
+	DocumentOnly []string
 	// Events are the frames of the event-stream endpoints, by name.
 	Events []Event
 }
@@ -350,6 +355,7 @@ type generator struct {
 	// streamEvents holds each table stream row's own events; nil without a
 	// Table, when every stream lists every event.
 	streamEvents map[string][]Event
+	documentOnly map[string]bool
 	files        []genFile // every output, content unrendered
 	// wireVersion is the hash of the document this run writes, which the
 	// client holds; buildGenFiles sets it before rendering any file.
@@ -398,6 +404,9 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	// source changes no output and so no WIRE_VERSION.
 	slices.SortStableFunc(g.Endpoints, func(a, b Endpoint) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
+	if err := g.checkDocumentOnly(); err != nil {
+		return nil, err
+	}
 	if err := g.validate(); err != nil {
 		return nil, err
 	}

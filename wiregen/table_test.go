@@ -824,3 +824,65 @@ func TestGolden_Table(t *testing.T) {
 		}
 	}
 }
+
+// A DocumentOnly row keeps its operation in the document New checks and
+// leaves every client artifact: its descriptor, function, ENDPOINTS entry and
+// the ERROR_CODES entries no client row answers.
+func TestDocumentOnlyRows(t *testing.T) {
+	d := derivedTable(t)
+	only := []string{"files.get", "jobs.start"}
+	full := tableRegistry(t, d)
+	r := tableRegistry(t, d)
+	r.DocumentOnly = only
+	fullDoc, doc := mustGen(t, full.openapiFile), mustGen(t, r.openapiFile)
+	if doc != fullDoc {
+		t.Errorf("the document changed with DocumentOnly %v", only)
+	}
+	client := mustGen(t, r.clientFile)
+	for _, s := range []string{`"files.get"`, "filesGet", "FilesGet", `"jobs.start"`, "jobsStart", "JobsStart"} {
+		if strings.Contains(client, s) {
+			t.Errorf("the client carries %s", s)
+		}
+	}
+	var want []string
+	for _, ep := range tableRows(d) {
+		if !slices.Contains(only, ep.Name) {
+			want = append(want, codeStrings(ep.Errors)...)
+		}
+	}
+	slices.Sort(want)
+	want = slices.Compact(want)
+	block := client[strings.Index(client, "export const ERROR_CODES = {"):]
+	block = block[:strings.Index(block, "} as const;")]
+	var got []string
+	for _, m := range regexp.MustCompile(`(?m)^  "([a-z0-9_]+)": \{`).FindAllStringSubmatch(block, -1) {
+		got = append(got, m[1])
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("ERROR_CODES keys = %v, want the client rows' codes %v", got, want)
+	}
+	t.Run("New starts from the document", func(t *testing.T) {
+		opts := append(productOptions(t), httpwire.WithSchema([]byte(doc)))
+		if _, err := httpwire.New(table.Table(), productBindings(), opts...); err != nil {
+			t.Fatalf("New refused the document: %v", err)
+		}
+	})
+	for _, c := range []struct {
+		name string
+		only []string
+		want string
+	}{
+		{"a name that is no row", []string{"notes.list", "nope", "files.gte"}, `DocumentOnly names no row "files.gte", "nope"`},
+		{"a stream row", []string{"events.stream"}, "row events.stream is a Stream row"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := tableRegistry(t, d)
+			r.DocumentOnly = c.only
+			_, err := r.openapiFile(t.Context())
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("Generate = %v, want an error containing %q", err, c.want)
+			}
+		})
+	}
+}

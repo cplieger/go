@@ -33,6 +33,7 @@ The generated files import each other by their paths relative to one another, so
 | Field | Type | Description |
 | --- | --- | --- |
 | `Table` | `*httpwire.Table` | An app's table as `httpwire.Derive` answers it. Each row, mount rows included, generates one endpoint, its events and `httpwire.Envelope` as the error envelope, so `Endpoints`, `Events` and `ErrorEnvelope` stay empty beside it, and `WithOpenAPIFiles` is required. See [Generating from an httpwire table](http-client.md#generating-from-an-httpwire-table). |
+| `DocumentOnly` | `[]string` | Names of rows written into the OpenAPI document, which `httpwire.New` checks, and left out of the client module: no descriptor, function or `ENDPOINTS` entry, and no `ERROR_CODES` entry that only those rows answer. Their request and response types still join the types module. A name that is no row is refused, and so is a stream row, whose frames the events module writes. Use it for rows a library serves that no generated client calls. |
 | `Types` | `[]Type` | Structs, and named maps (see [Type mapping](type-mapping.md#named-maps)), or instantiations of generic ones (see [Generic types](type-mapping.md#generic-types)), to generate types, decoders and schemas for. A type an endpoint, event, union or `ErrorEnvelope` names joins them without being listed. |
 | `Enums` | `[]EnumRef` | Enums, each registered with `StringEnum[T]()` or `TextEnum[T]()`. See [Type mapping](type-mapping.md#enums). |
 | `Unions` | `[]Union` | Registered structs tagged by one field. See [Type mapping](type-mapping.md#unions). |

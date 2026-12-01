@@ -40,7 +40,7 @@ func (g *generator) outputs() ([]genFile, error) {
 	}{
 		{"events", g.o.eventsFilename, len(g.Events) > 0},
 		{"constants", g.o.constantsFilename, len(g.Constants) > 0},
-		{"client", g.o.clientFilename, len(g.Endpoints) > 0},
+		{"client", g.o.clientFilename, len(g.clientEndpoints()) > 0},
 		{"arbitraries", g.o.arbitrariesFilename, g.o.arbitrariesFilename != ""},
 	} {
 		if opt.on {

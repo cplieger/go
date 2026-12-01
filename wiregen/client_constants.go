@@ -38,15 +38,15 @@ func (g *generator) emitClientConstants(w *strings.Builder) {
 	}
 }
 
-// emitTableMaps writes a table's ERROR_CODES, each code of every row's
+// emitTableMaps writes a table's ERROR_CODES, each code of every client row's
 // union once in first-seen order, and the feed's KINDS, LOGGED_SOURCES and
 // CHANGES.
 func (g *generator) emitTableMaps(w *strings.Builder) {
 	t := g.Table
 	var codes, entries []string
 	seen := map[string]bool{}
-	for i := range g.Endpoints {
-		for _, er := range g.Endpoints[i].Errors {
+	for _, e := range g.clientEndpoints() {
+		for _, er := range e.Errors {
 			if seen[er.Code] {
 				continue
 			}
