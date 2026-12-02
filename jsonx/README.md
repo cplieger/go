@@ -81,6 +81,7 @@ The runnable examples on pkg.go.dev show each case, and `go test` keeps them tru
 - Field types: `TolerantZeroInt`, `StrictInt` and `StrictAbsentZeroInt`, each a `json.Unmarshaler` for one ready-made policy.
 - Facts: `Facts` with its `Shape` and the `Shape*` constants, and `WasString` for a value that arrived quoted.
 - Errors: `*ParseError`, with one `Reason` constant per rule.
+- Bounded whole-value decode: `Unmarshal(data, v, lim)` with `Limits`, `DefaultLimits()`, `LimitError` with its `Kind` constants, and `ConfigError`.
 - Capped decoding: `Decoder` from `NewDecoder` with `Next` for a paginated budget, its helpers `Array`, `Map`, `Object` and `Skip`, the token walk `Open`, `More`, `Key`, `Decode`, `Close`, `End` and `Elements`, and `Preflight`.
 
 Every result is an `int64`. For an `int32` or a non-negative id, set the policy's `MinValue` and `MaxValue`, then convert. The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jsonx).
@@ -125,18 +126,35 @@ What each policy returns:
 
 ## Capped decoding
 
-A byte cap on the body does not bound the decode: with `json.Unmarshal`, a 300 KB body of empty objects decodes into about 13 MB before your code can count anything. A `Decoder` walks the token stream instead and refuses the element that would cross your cap before it is allocated, while matching `json.Unmarshal` on well-formed input.
+A byte cap on the body does not bound the decode: `{}` is two bytes on the wire and a whole Go value once decoded, so a body of empty objects under your byte cap allocates many times its own size through `json.Unmarshal` before your code can count anything. [What the bound costs](docs/capped-decoding.md#what-the-bound-costs) prices it.
+
+`Unmarshal` is the bounded replacement for `json.Unmarshal` on an untrusted body. One call bounds the bytes, the elements at every depth, the nesting depth, and anything after the value:
+
+```go
+var rep report
+err := jsonx.Unmarshal(body, &rep, jsonx.Limits{MaxBytes: 8 << 20, MaxElements: 500_000})
+```
+
+- A zero field of `Limits` takes its `DefaultLimits` value, which is 8 MiB, 100,000 elements and depth 64. No bound is ever read as unbounded.
+- Nothing is built into your destination unless the whole document passes, so a refusal leaves it as it was. On success it is replaced, not merged.
+- An object that repeats a key is refused, matched case-insensitively, because `json.Unmarshal` fills one struct field from either spelling.
+- `LimitError` names the bound that fired. `ErrLimit`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey` and `ErrInvalidLimits` match with `errors.Is`.
+
+For a shape you walk yourself, a `Decoder` reads the token stream and refuses the element that would cross your cap before it is allocated, while matching `json.Unmarshal` on well-formed input.
 
 - `NewDecoder(r, elementBudget)` starts a walk over one JSON value. `Array`, `Map` and `Object` decode a slice, a Go map and a struct-shaped object with `json.Unmarshal`'s null, empty and repeated-key handling, and `Skip` discards an unknown field without building it.
 - `Preflight` rejects a body that repeats an object key, before `json.Unmarshal` can replace or merge the values. It bounds no size or count.
 - `ErrElementBudget`, `ErrArrayCap`, `ErrMapCap` and `ErrDuplicateKey` match with `errors.Is`. Cap, budget and wrong-shape errors never quote document bytes, and an `ErrDuplicateKey` error quotes at most 64 bytes of the repeated key.
 
-[Capped decoding](docs/capped-decoding.md) shows a schema decoder, every call and the rules it shares with `json.Unmarshal`.
+`Unmarshal` reads its counting pass through `encoding/json/jsontext`, so jsonx does not build under `GOEXPERIMENT=nojsonv2`.
+
+[Capped decoding](docs/capped-decoding.md) shows both entry points, every call and the rules they share with `json.Unmarshal`.
 
 ## Documentation
 
 - [How jsonx decodes a value](docs/how-it-works.md) covers the facts, the order the rules run in, the error type, the field types and the number grammar, for a developer writing a custom policy.
-- [Capped decoding](docs/capped-decoding.md) shows a schema decoder, the API and what it leaves out, for a developer decoding a whole untrusted body.
+- [Capped decoding](docs/capped-decoding.md) shows both entry points, the API and what they leave out, for a developer decoding a whole untrusted body.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 - [How capped decoding works](docs/capped-decoding-internals.md) shows the measured cost, the order of the checks and every parity rule, for developers checking the guarantees.
 
 ## Contributing

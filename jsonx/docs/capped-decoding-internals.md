@@ -1,25 +1,66 @@
 # How capped decoding works
 
-This page explains how jsonx's capped decoding bounds a decode, what the bound costs and how each call matches `json.Unmarshal`, for developers checking the guarantees before they rely on them.
+This page explains how jsonx's capped decoding bounds a decode and how each call matches `json.Unmarshal`, for developers checking the guarantees before they rely on them. What the bound costs is measured in [Capped decoding](capped-decoding.md#what-the-bound-costs).
 
 ## Why a byte cap does not bound the decode
 
 `json.Unmarshal` builds the whole decoded value before any count check in your code can run. Compact elements make a small body expensive, because `{}` is two bytes on the wire and a whole struct in a slice once decoded.
 
-`BenchmarkHostileArray` decodes `{"parts":[{},{},...]}` holding 100,000 empty objects, 300,011 bytes in all. One run on Go 1.27.1, linux/amd64, gave these figures:
-
-| Decode | Bytes allocated | Allocations | Time per decode |
-| --- | --- | --- | --- |
-| `json.Unmarshal` | 12,972,789 | 31 | 9.4 ms |
-| jsonx, array cap of 16 | 1,674 | 22 | 2.2 µs |
-
-`json.Unmarshal` allocates 43 times the size of the body. The capped walk allocates about 7,700 times less and refuses the body at element 17. Times depend on the machine. To measure it yourself, run this in the jsonx directory:
+`BenchmarkHostileArray` decodes a body of empty objects, `{"parts":[{},{},...]}`, once through `json.Unmarshal` and once through a `Decoder` whose array cap is far below the element count. `json.Unmarshal` builds every element before your code can count them. The capped walk refuses the first element past the cap, before it has built the rest. The test holds the fixture and the cap. To measure it yourself, run this in the jsonx directory:
 
 ```sh
 go test -run '^$' -bench HostileArray -benchmem
 ```
 
-The cost of the capped walk does not grow with the element count the body claims. `TestBoundedAllocationDoesNotScaleWithCardinality` rejects a body of 1,000 elements and one of 1,000,000 under the same cap of 16, and asserts that the second costs less than 1.5 times the allocations of the first.
+The cost of the capped walk does not grow with the element count the body claims. `TestBoundedAllocationDoesNotScaleWithCardinality` rejects two bodies under the same cap, one claiming far more elements than the other, and pins the larger body's allocations to the ceiling the smaller one sets. The test holds both fixtures and that ceiling.
+
+## The bounded whole-value decode
+
+`Unmarshal` works in two passes over the same bytes. The first is a counting pass that decodes nothing and applies all four bounds plus the duplicate-key rule. The second is a decode of the same bytes with `UseNumber` into fresh storage, assigned to your destination only when the whole document passed.
+
+The checks run in this order, so a mistake in your code is never reported as a problem with the document:
+
+1. The destination is a non-nil pointer, or `ErrNoDestination`.
+2. `Limits` resolves with no negative field, or a `*ConfigError`.
+3. `len(data)` against `MaxBytes`, before anything is parsed.
+4. The counting pass: elements, depth, duplicate keys, then trailing data.
+5. The decode, into fresh storage.
+6. The assignment to your destination.
+
+Nothing before step 6 can write to your destination. That is what makes a refusal leave it unchanged, for reference state as well as value state: the fresh-storage decode allocates its own map or slice, so a pointer you hold is never written through. One case it cannot cover is a field whose own `UnmarshalJSON` writes somewhere other than the destination, because that method has already run.
+
+Step 6 copies the decoded value into your destination. A type whose `UnmarshalJSON` stores a pointer into its own value keeps pointing into the fresh storage after that copy. Decode such a type through a pointer, `var p *T` and then `Unmarshal(data, &p, lim)`. Step 6 then copies only the pointer, and the value keeps its address.
+
+### The counting rule
+
+An element is one array element or one object member, counted by the grammar of RFC 8259. An array is a sequence of values, so every element is one charge whatever its kind. An object is a sequence of name and value members, so every member is one charge, taken once, at its name.
+
+| Document | Elements | Depth |
+| --- | --- | --- |
+| `{}`, `[]`, `1`, `"x"`, `null` | 0 | 1, 1, 0, 0, 0 |
+| `{"a":1}` | 1 | 1 |
+| `[1,2,3]` | 3 | 1 |
+| `[{},{}]` | 2 | 2 |
+| `{"items":[{},{},{}]}` | 4 | 3 |
+| `{"a":{"b":{"c":[1,2]}}}` | 5 | 4 |
+
+A container that is itself an array element is charged, which is the detail that makes the bound work: counting only the tokens that are not delimiters reads `{"total":0,"items":[{},{},...]}` as two elements however long the array is, and that is the shape the bound exists to refuse. `MaxDepth` bounds the peak number of objects and arrays open at once, and the refusal lands on the opener that would exceed it, so exactly `MaxDepth` containers can nest.
+
+Trailing data has its own check. When the first top-level value completes, the pass reads the bytes after it without tokenizing them and refuses any byte that is not one of the four JSON whitespace characters. So `{"a":1} {"b":2}`, `{"a":1}[]`, `{}x` and `{} "unterminated` all carry `ErrTrailingData`. The decode cannot make this check, because one `json.Decoder.Decode` accepts the first value and leaves the rest unread. In the counting pass, the refusal lands before anything is built.
+
+Duplicate keys use one fold set per open container. A set of at most 64 names is cleared and reused by the next sibling container at the same depth, so a body of many small sibling objects costs one set per depth level, not one per object. A wider set is dropped instead. Clearing a map walks its table directory, which a wide set keeps after it is emptied, so a kept wide set would charge every later small sibling a walk sized by the wide one. Keys are canonicalized by the same folding `Preflight` uses, which gives exactly `strings.EqualFold` equality at a cost linear in the number of keys.
+
+### Why the counting pass runs on jsontext
+
+The counting pass reads `encoding/json/jsontext`, with duplicate names and invalid UTF-8 both allowed, because jsonx answers those two questions itself. `jsontext.Decoder.ReadToken` returns a struct, while `json.Decoder.Token` returns an `any` and so allocates a Go value for every token, including every string value the counting pass never reads.
+
+No `jsontext` error type is read. Any error from the pass that is not one of jsonx's own becomes `ErrMalformed` with the byte offset where the last complete token ends. That offset is at or before the fault, not at it: the top-level string `"abc\q"` reports byte 0. The fault's own position lives only in `jsontext.SyntacticError`. The contents of `jsontext.SyntacticError` are documented as subject to change, and its text quotes document bytes, which are untrusted input on their way to a log line.
+
+This is why jsonx does not build under `GOEXPERIMENT=nojsonv2`.
+
+### What the decode half costs
+
+`UseNumber` is why the decode half uses a streaming decoder rather than `json.Unmarshal`, which has no `UseNumber` option. That choice is what keeps an integer above 2^53 exact in an untyped `any`. The streaming decoder, which buffers the body, is most of the gap in allocated bytes between `Unmarshal` and `json.Unmarshal`, and `UseNumber` itself allocates per number, each kept as a `json.Number` string. `BenchmarkJSONDecoderAtByteBound` prices the two apart, decoding the byte-bound body with `UseNumber` on and off. [What the bound costs](capped-decoding.md#what-the-bound-costs) has the measured figures.
 
 ## The two bounds
 
@@ -90,7 +131,7 @@ The fuzz target `FuzzPreflight` checks three things. Every body `Preflight` acce
 
 Cap and budget errors carry the bound and never document bytes. `ErrArrayCap` and `ErrMapCap` errors also name the container through the `what` argument you pass, and never a map key, because at this boundary the keys are text an attacker shaped.
 
-An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`. Control characters and newlines are escaped, so the message stays on one line and is safe to log.
+An `ErrDuplicateKey` error quotes the repeated key, cut to at most 64 bytes on a rune boundary and rendered with `%q`, which escapes control characters and newlines so the message stays on one line. The key is still document text. If a member name can carry a secret, log the bare sentinel instead of the error, as [Capped decoding](capped-decoding.md#errors) says.
 
 When `Open` or `Key` meets a token of the wrong kind, its error names the token's kind, such as `a string` or `'['`, and never its text. Errors from `encoding/json` itself, such as a syntax error, are returned as they are, or wrapped by `End` when they follow the top-level value.
 
@@ -98,13 +139,15 @@ Match each class with `errors.Is` through the wrapping error.
 
 ## Skipping unknown fields
 
-`Skip` reads one whole value, scalar or container, and builds no Go value from it. It still allocates, because `json.Decoder.Token` returns each token as an `any`, so its cost grows with the number of tokens in the skipped value. `BenchmarkSkip` measures 5.02 allocations per skipped element of a two-field object, 5,023 allocations for 1,000 elements.
+`Skip` reads one whole value, scalar or container, and builds no Go value from it. It still allocates, because `json.Decoder.Token` returns each token as an `any`, so its cost grows with the number of tokens in the skipped value. `BenchmarkSkip` prices it against the element count.
 
 ## Nesting depth
 
 `encoding/json` bounds nesting for every walk in this package, `Preflight` included. Its decoder refuses to read the token that would open container 10001, and the error reaches you as a `*json.SyntaxError`, which jsonx does not translate. jsonx promises to accept exactly the depth `json.Unmarshal` accepts, not the number 10000, which belongs to the standard library.
 
-`TestPreflightDepthMatchesUnmarshal` asserts that `Preflight` accepts exactly the depths `json.Unmarshal` accepts. `TestPreflightAllocationBoundedByDepthCeiling` asserts that 4 MiB of open brackets costs `Preflight` less than 1.5 times the allocations of 64 KiB of them.
+`Unmarshal` is the exception, because `Limits.MaxDepth` is your own bound and its refusal is a `*LimitError` you can classify. Keep `MaxDepth` far below the standard library's ceiling for that reason. Above it, the counting pass's own tokenizer refuses the opener of container 10,001 before the depth bound sees it, and `Unmarshal` returns `ErrMalformed`, as it does for any tokenizer refusal. Keeping `MaxDepth` below 10,000 is what makes the refusal a `*LimitError`. jsonx holds no depth constant of its own, because the value is the standard library's and a later Go may move it.
+
+`TestPreflightDepthMatchesUnmarshal` asserts that `Preflight` accepts exactly the depths `json.Unmarshal` accepts. `TestPreflightAllocationBoundedByDepthCeiling` asserts that a much longer run of open brackets costs `Preflight` no more allocations than the ceiling a short run sets, because the standard library's depth ceiling stops the walk either way. The test holds both fixtures and that ceiling.
 
 ## The lower-level walk
 
