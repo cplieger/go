@@ -46,7 +46,7 @@ A `Reservation` counts its writes on the `WriteCap` it was taken from, whatever 
 
 `Wrap(next)` returns the round tripper every attempt passes. Pass it as the base transport of the app's client, or through the client's own attempt hook. Its rules apply in this order:
 
-1. An attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know, or any such attempt when `WriteOf` is nil, is refused `unmarked_write`, logged at ERROR and sent nowhere. This is a fault in the app's code, never an answer for its client.
+1. An attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know, or any such attempt when `WriteOf` is nil, is refused `write_unclassified`, logged at ERROR and sent nowhere. This is a fault in the app's code, never an answer for its client.
 2. An attempt on a held pool, or naming no pool while any pool is held, is refused `upstream_held` and sent nowhere.
 3. A `Background` attempt on a pool at its `TimeCap.PoolCap` is refused `upstream_paced` and sent nowhere.
 4. An attempt the cap counts is committed to the store with `AddWrite` and drawn from the context's reservation, under the gate's write lock, and only then sent. A commit that fails sends nothing, keeps the unit and answers `store_unavailable`. A check made at any moment sees each write as reserved or counted, never as neither, and a restart inside the window keeps the count.

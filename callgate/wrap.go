@@ -38,7 +38,7 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	var err error
 	if seen != nil && seen.act && !known {
-		err = g.unmarked(r)
+		err = g.writeUnclassified(r)
 	} else {
 		err = g.admitSend(r, &cfg, pool, write, known)
 	}
@@ -94,14 +94,14 @@ func (g *Gate) admitAttempt(r *http.Request, pool string) error {
 	return nil
 }
 
-// unmarked logs and refuses an attempt inside Act whose write fact is
+// writeUnclassified logs and refuses an attempt inside Act whose write fact is
 // unknown.
-func (g *Gate) unmarked(r *http.Request) error {
+func (g *Gate) writeUnclassified(r *http.Request) error {
 	g.mu.Lock()
 	svc, name, logger := g.cfg.Service, g.name, g.logger
 	g.mu.Unlock()
 	logger.ErrorContext(r.Context(), "callgate: an attempt inside Act was refused before it was sent: its method is not safe and Config.WriteOf does not know whether it writes", "gate", name, "method", r.Method)
-	return &RefusedError{Code: CodeUnmarkedWrite, Service: svc, Err: ErrUnmarkedWrite}
+	return &RefusedError{Code: CodeWriteUnclassified, Service: svc, Err: ErrWriteUnclassified}
 }
 
 // safe reports a method RFC 9110 section 9.2.1 defines as safe, "" being

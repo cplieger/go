@@ -33,7 +33,7 @@ func Refusal(re *callgate.RefusedError, now time.Time) *httpwire.Error {
 
 // codeSpecs holds the codes the gate's refusals answer.
 // CodeStoreUnavailable is the server's own code, and CodeWriteUnreserved and
-// CodeUnmarkedWrite never reach the wire, so none is declared here.
+// CodeWriteUnclassified never reach the wire, so none is declared here.
 var codeSpecs = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	wire(callgate.CodeHeld):               {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream asked for a pause."},
 	wire(callgate.CodeCooling):            {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay: the upstream has been failing to answer."},

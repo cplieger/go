@@ -23,7 +23,7 @@ Three more codes never come from `callwire.CodeSpecs`:
 
 - `store_unavailable` answers a write-cap store that failed. It is the server's own code, already in every app's catalog, so callgate names it and never declares it again.
 - `write_unreserved` is a write sent under no live reservation. It is a fault in the app's code and never reaches the wire.
-- `unmarked_write` is an attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know. It wraps `ErrUnmarkedWrite`, is a fault in the app's code and never reaches the wire.
+- `write_unclassified` is an attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know. It wraps `ErrWriteUnclassified`, is a fault in the app's code and never reaches the wire.
 
 ## Answering a refusal
 

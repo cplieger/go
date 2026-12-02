@@ -19,9 +19,9 @@ import (
 )
 
 // notOnWire are the codes callgate writes that CodeSpecs leaves out: the
-// server's own store_unavailable, and write_unreserved and unmarked_write,
+// server's own store_unavailable, and write_unreserved and write_unclassified,
 // faults in the app's code that no client is answered.
-var notOnWire = []string{"store_unavailable", "unmarked_write", "write_unreserved"}
+var notOnWire = []string{"store_unavailable", "write_unclassified", "write_unreserved"}
 
 func TestCodeSpecs(t *testing.T) {
 	specs := callwire.CodeSpecs()

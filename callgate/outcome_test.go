@@ -704,10 +704,10 @@ func TestActWriteOf(t *testing.T) {
 			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 				return send(ctx, rt, http.MethodPost, "", nil)
 			})
-			if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, callgate.ErrUnmarkedWrite) {
-				t.Errorf("Act = %+v, want OutcomeRefused with ErrUnmarkedWrite", res)
+			if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, callgate.ErrWriteUnclassified) {
+				t.Errorf("Act = %+v, want OutcomeRefused with ErrWriteUnclassified", res)
 			}
-			refusal(t, res.Err, "unmarked_write")
+			refusal(t, res.Err, "write_unclassified")
 			if n := len(u.sends()); n != 0 {
 				t.Errorf("a POST with no write fact reached the transport %d times, want 0", n)
 			}
