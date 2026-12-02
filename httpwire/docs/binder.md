@@ -28,17 +28,18 @@ A row's `Headers` is a struct of the request headers its handler reads, each fie
 
 ## The order on every row
 
+The client version floor runs before routing, on every request the API serves, matched or not, so a client calling a path that no longer exists reads the install line instead of `not_found` or `method_not_allowed`. It answers `upgrade_required` for a client header below the floor, and, where `ClientFloor.Required` answers true for the request, for a request without the header, with `Message("")`. A nil `Required` leaves the header optional; a header that is present is always checked. Then a row meets:
+
 1. A write (any method but GET and HEAD) meets `httpserver.CrossOrigin`, which answers `cross_origin_refused`.
-2. The client version floor answers `upgrade_required` for a client header below the floor, and, where `ClientFloor.Required` answers true for the request, for a request without the header, with `Message("")`. A nil `Required` leaves the header optional; a header that is present is always checked.
-3. Maintenance refuses or holds the request (below).
-4. The outage: while `WithOutage` names `accounts` or `store`, every row not marked `DuringOutage` answers `accounts_unavailable` or `store_unavailable`.
-5. The guard's `Wrap` admits the principal.
-6. On a row that is not `Public`, a credential of `""` is a wiring bug: it answers `internal_error` and logs at ERROR.
-7. The key rate takes one token per request from an API key's bucket and answers `rate_limited` with `Retry-After` when it has none.
-8. The held-request cap wraps a `Held` row.
-9. A write naming a `Wire-Version` other than this API's answers `wire_mismatch`.
-10. Decoding: the path, the query, the headers, the body's media type, the body, `If-Match`, `Idempotency-Key` and the cursor.
-11. The idempotency lookup on a `Keyed` row, then the handler.
+2. Maintenance refuses or holds the request (below).
+3. The outage: while `WithOutage` names `accounts` or `store`, every row not marked `DuringOutage` answers `accounts_unavailable` or `store_unavailable`.
+4. The guard's `Wrap` admits the principal.
+5. On a row that is not `Public`, a credential of `""` is a wiring bug: it answers `internal_error` and logs at ERROR.
+6. The key rate takes one token per request from an API key's bucket and answers `rate_limited` with `Retry-After` when it has none.
+7. The held-request cap wraps a `Held` row.
+8. A write naming a `Wire-Version` other than this API's answers `wire_mismatch`.
+9. Decoding: the path, the query, the headers, the body's media type, the body, `If-Match`, `Idempotency-Key` and the cursor.
+10. The idempotency lookup on a `Keyed` row, then the handler.
 
 A path value outside its type or schema answers `not_found`, because it names no resource; so does a value that is empty, `.` or `..` once unescaped (`/api/notes/%2E%2E`), since RFC 3986 section 5.2.4 removes dot segments. A query value answers `bad_query`, a header `bad_header` and a body `bad_body`, each with `fields` naming the refused paths.
 
@@ -48,7 +49,7 @@ A JSON body is one JSON value no larger than the row's `MaxBody` (the table's, 6
 
 ## Mounted handlers
 
-A `Mount` serves rows that decode and guard themselves, such as an account library's sign-in routes. The binder registers them on its own mux under one wrap: the client floor, maintenance, the accounts outage (a store outage leaves them served), the wire version on a write, and the `Wire-Version` header on every answer. It adds no decoding, guard, cross-origin check or key rate, since the admitted principal exists only inside the mount.
+A `Mount` serves rows that decode and guard themselves, such as an account library's sign-in routes. The binder registers them on its own mux, behind the client floor like every request, under one wrap: maintenance, the accounts outage (a store outage leaves them served), the wire version on a write, and the `Wire-Version` header on every answer. It adds no decoding, guard, cross-origin check or key rate, since the admitted principal exists only inside the mount.
 
 ## Answers and errors
 

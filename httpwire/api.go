@@ -98,8 +98,9 @@ type route struct {
 	mount bool
 }
 
-// ServeHTTP answers a row, or method_not_allowed with Allow when the path
-// is a row's under another method, or not_found. Every answer carries
+// ServeHTTP answers upgrade_required for a client below the floor, before
+// routing, then a row, or method_not_allowed with Allow when the path is a
+// row's under another method, or not_found. Every answer carries
 // Wire-Version, the request's X-Request-Id and Cache-Control: no-store,
 // except a Cacheable row's 2xx and 304; a mount row's handler starts from
 // no-store and owns what it sends.
@@ -108,6 +109,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = withRequestID(w, r)
 	if a.logger != nil {
 		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
+	}
+	if a.o.floor != nil && a.belowFloor(w, r) {
+		return
 	}
 	h, _ := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && rt.mount {
@@ -172,7 +176,7 @@ func (a *API) allowed(r *http.Request) string {
 }
 
 // rowHandler is ep's handler under the binder's order: the cross-origin
-// check on a write, the client floor, maintenance, the outage, the guard,
+// check on a write, maintenance, the outage, the guard,
 // the principal's credential, the key rate, the held-request cap, then the
 // wire version on a write, decoding and the handler. So a refused
 // principal is never decoded and a key over its rate costs no decode.
@@ -195,9 +199,6 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.outage(false, h)
 	}
 	h = a.quieted(ep, h)
-	if a.o.floor != nil {
-		h = a.clientFloor(h)
-	}
 	if isWrite(ep.Method) {
 		h = httpserver.CrossOrigin(h, a.table.Catalog.Responder())
 	}
@@ -335,9 +336,8 @@ func (a *API) wireCheck(next http.Handler) http.Handler {
 	})
 }
 
-// mountHandler is a mount row's wrap, outside the mount's own guard: the
-// client floor, maintenance, the accounts outage, and the wire version on
-// a write. Each refusal runs nothing and names nothing about the
+// mountHandler is a mount row's wrap, outside the mount's own guard:
+// maintenance, the accounts outage, and the wire version on a write. Each refusal runs nothing and names nothing about the
 // principal.
 func (a *API) mountHandler(ep *Endpoint, h http.Handler) http.Handler {
 	if isWrite(ep.Method) {
@@ -346,11 +346,7 @@ func (a *API) mountHandler(ep *Endpoint, h http.Handler) http.Handler {
 	if a.o.outage != nil {
 		h = a.outage(true, h)
 	}
-	h = a.quieted(ep, h)
-	if a.o.floor != nil {
-		h = a.clientFloor(h)
-	}
-	return h
+	return a.quieted(ep, h)
 }
 
 // outage answers for the file WithOutage names; a mount serves sign-in
@@ -463,24 +459,23 @@ func (a *API) decodeLast(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	return nil
 }
 
-// clientFloor refuses a request whose client header names a version below
-// the floor, or that lacks the header where the floor requires it.
-func (a *API) clientFloor(next http.Handler) http.Handler {
+// belowFloor refuses, and reports true for, a request whose client header
+// names a version below the floor, or that lacks the header where the
+// floor requires it.
+func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		values := r.Header.Values(a.table.ClientHeader)
-		if len(values) == 0 && f.Required != nil && f.Required(r) {
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeUpgrade, Message: f.Message("")})
-			return
+	values := r.Header.Values(a.table.ClientHeader)
+	if len(values) == 0 && f.Required != nil && f.Required(r) {
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeUpgrade, Message: f.Message("")})
+		return true
+	}
+	for _, v := range values {
+		if f.Below(v) {
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeUpgrade, Message: f.Message(v)})
+			return true
 		}
-		for _, v := range values {
-			if f.Below(v) {
-				a.table.Catalog.WriteError(w, r, &Error{Code: codeUpgrade, Message: f.Message(v)})
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
+	}
+	return false
 }
 
 // scoped carries the admitted request's credential and cursor owner in its

@@ -90,8 +90,9 @@ type ClientFloor struct {
 	Required func(r *http.Request) bool
 }
 
-// WithClientFloor turns on the client version floor. New requires it
-// exactly when the table names a ClientHeader, with Below and Message set.
+// WithClientFloor turns on the client version floor, which ServeHTTP
+// checks on every request before routing. New requires it exactly when
+// the table names a ClientHeader, with Below and Message set.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
 }

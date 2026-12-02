@@ -188,6 +188,55 @@ func TestClientFloorRequired(t *testing.T) {
 	}
 }
 
+// TestClientFloorUnmatched holds the floor to requests no row matches, so
+// an old client calling a path that is gone reads the install line.
+func TestClientFloorUnmatched(t *testing.T) {
+	for name, tc := range map[string]struct {
+		floor  httpwire.Option
+		method string
+		target string
+		header []string
+		want   httpserver.ErrorCode
+	}{
+		"a path no row has, below the floor":     {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "1"}, "upgrade_required"},
+		"a path no row has, at the floor":        {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "2"}, "not_found"},
+		"a path outside the prefix, below":       {floorOption(), http.MethodGet, "/other", []string{"Fixture-Version", "1"}, "upgrade_required"},
+		"a method no row has, below the floor":   {floorOption(), http.MethodDelete, "/api/jobs", []string{"Fixture-Version", "1"}, "upgrade_required"},
+		"a method no row has, at the floor":      {floorOption(), http.MethodDelete, "/api/jobs", []string{"Fixture-Version", "2"}, "method_not_allowed"},
+		"a required header missing, no row":      {requiredFloor(), http.MethodGet, "/api/gone", []string{"Require", "yes"}, "upgrade_required"},
+		"a header not required, missing, no row": {requiredFloor(), http.MethodGet, "/api/gone", nil, "not_found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.opts["floor"] = tc.floor
+			rec := answer(c.mustBuild(t), request(tc.method, tc.target, "", tc.header...))
+			if env := envelopeOf(t, rec); env.Code != tc.want {
+				t.Errorf("answer %d %s %q, want %s", rec.Code, env.Code, env.Message, tc.want)
+			}
+		})
+	}
+	t.Run("the message is the floor's", func(t *testing.T) {
+		c := newCase(t)
+		c.opts["floor"] = floorOption()
+		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/gone", "", "Fixture-Version", "1"))
+		if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Message != "This server needs client 2 or later; you run 1." {
+			t.Errorf("answer %d %q, want 400 with Message(\"1\")", rec.Code, env.Message)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", got)
+		}
+	})
+	t.Run("without WithClientFloor", func(t *testing.T) {
+		c := newCase(t)
+		c.tb.ClientHeader = ""
+		delete(c.opts, "floor")
+		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/gone", "", "Fixture-Version", "1"))
+		if env := envelopeOf(t, rec); env.Code != "not_found" {
+			t.Errorf("answer %d %s, want not_found", rec.Code, env.Code)
+		}
+	})
+}
+
 func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 	t.Run("a client below the floor", func(t *testing.T) {
 		o := newOrderCase(t)
@@ -224,12 +273,12 @@ func TestClientFloorRefusesBeforeTheGuard(t *testing.T) {
 			}
 		})
 	}
-	t.Run("the cross-origin check comes first", func(t *testing.T) {
+	t.Run("the floor comes before the cross-origin check", func(t *testing.T) {
 		o := newOrderCase(t)
 		o.opts["floor"] = floorOption()
 		rec := answer(o.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Sec-Fetch-Site", "cross-site", "Fixture-Version", "1"))
-		if env := envelopeOf(t, rec); env.Code != "cross_origin_refused" {
-			t.Errorf("answer %d %s, want cross_origin_refused", rec.Code, env.Code)
+		if env := envelopeOf(t, rec); env.Code != "upgrade_required" {
+			t.Errorf("answer %d %s, want upgrade_required", rec.Code, env.Code)
 		}
 	})
 }
