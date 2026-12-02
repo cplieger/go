@@ -276,7 +276,7 @@ func (e *fieldError) Error() string { return e.msg }
 // field and printing them under %+v, as a custom error may.
 type partialReadError struct{ Partial []byte }
 
-func (e *partialReadError) Error() string { return "read failed" }
+func (*partialReadError) Error() string { return "read failed" }
 
 func (e *partialReadError) Format(f fmt.State, verb rune) {
 	if verb == 'v' && f.Flag('+') {
@@ -421,7 +421,7 @@ type countingError struct {
 	err     error
 }
 
-func (e *countingError) Error() string { return "counted" }
+func (*countingError) Error() string { return "counted" }
 
 func (e *countingError) Unwrap() error {
 	*e.unwraps++
@@ -432,14 +432,14 @@ func (e *countingError) Unwrap() error {
 // every path to a copy reaches a node of its own.
 type valueJoin struct{ errs [2]error }
 
-func (e valueJoin) Error() string { return "value join" }
+func (valueJoin) Error() string { return "value join" }
 
 func (e valueJoin) Unwrap() []error { return e.errs[:] }
 
 // selfJoin joins an errno and itself, a cycle errors.Is never leaves.
 type selfJoin struct{}
 
-func (e *selfJoin) Error() string { return "self join" }
+func (*selfJoin) Error() string { return "self join" }
 
 func (e *selfJoin) Unwrap() []error { return []error{errnoFixture, e} }
 
@@ -447,7 +447,7 @@ func (e *selfJoin) Unwrap() []error { return []error{errnoFixture, e} }
 // reached twice.
 type freshChain struct{ n int }
 
-func (e *freshChain) Error() string { return "fresh" }
+func (*freshChain) Error() string { return "fresh" }
 
 func (e *freshChain) Unwrap() error { return &freshChain{n: e.n + 1} }
 
@@ -455,7 +455,7 @@ func (e *freshChain) Unwrap() error { return &freshChain{n: e.n + 1} }
 // error itself, so each time a walk reaches it, it offers every entry again.
 type wideJoin struct{ errs []error }
 
-func (e wideJoin) Error() string { return "wide join" }
+func (wideJoin) Error() string { return "wide join" }
 
 func (e wideJoin) Unwrap() []error { return e.errs }
 
