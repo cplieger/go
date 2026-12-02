@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -266,4 +267,39 @@ func TestFeedPositionSeedsAFeedRowsSuccess(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A Keyed write's record is bound to the document its client was built
+// from, so it must name that document's version.
+func TestKeyedWriteNamingNoWireVersionIsMismatch(t *testing.T) {
+	doc, err := os.ReadFile("testdata/openapi/keyed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := httpwire.WireVersion(doc)
+	for name, pins := range map[string][]string{
+		"no pin":      nil,
+		"another pin": {"Wire-Version", otherVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			rec := answer(kf.api, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("w"), pins...))
+			if env := envelopeOf(t, rec); rec.Code != http.StatusConflict || env.Code != "wire_mismatch" {
+				t.Errorf("answer %d %s, want 409 wire_mismatch", rec.Code, env.Code)
+			}
+			if n := kf.runsOf("jobs.quick"); n != 0 {
+				t.Errorf("the handler ran %d times", n)
+			}
+			rec = answer(kf.api, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("w"), "Wire-Version", version))
+			if rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 1 {
+				t.Errorf("the key's first claim answered %d %q, runs %d; want the refusal to have claimed nothing", rec.Code, rec.Body.String(), kf.runsOf("jobs.quick"))
+			}
+		})
+	}
+	t.Run("a write on a row not Keyed naming none", func(t *testing.T) {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		if rec := answer(kf.api, request(http.MethodPost, "/api/notes/touch", "")); rec.Code != http.StatusNoContent {
+			t.Errorf("answer %d %q, want 204", rec.Code, rec.Body.String())
+		}
+	})
 }

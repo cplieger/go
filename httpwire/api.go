@@ -183,7 +183,7 @@ func (a *API) allowed(r *http.Request) string {
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	h := a.decoded(ep, b)
 	if isWrite(ep.Method) {
-		h = a.wireCheck(h)
+		h = a.wireCheck(ep.Keyed, h)
 	}
 	if ep.Held {
 		h = a.o.hold(h)
@@ -325,11 +325,17 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 	run(w, r)
 }
 
-// wireCheck refuses a write built for another wire version; a request that
-// names none passes.
-func (a *API) wireCheck(next http.Handler) http.Handler {
+// wireCheck refuses a write built for another wire version. A Keyed write
+// must name one, since its record is only meaningful under the document its
+// client was built from; another write naming none passes.
+func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for _, v := range r.Header.Values(headerWireVersion) {
+		vs := r.Header.Values(headerWireVersion)
+		if keyed && len(vs) == 0 {
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeWire, Message: "a keyed write must name the version of this API it was built for"})
+			return
+		}
+		for _, v := range vs {
 			if v != a.version {
 				a.table.Catalog.WriteError(w, r, &Error{Code: codeWire, Message: "the request was built for another version of this API"})
 				return
@@ -344,7 +350,7 @@ func (a *API) wireCheck(next http.Handler) http.Handler {
 // principal.
 func (a *API) mountHandler(ep *Endpoint, h http.Handler) http.Handler {
 	if isWrite(ep.Method) {
-		h = a.wireCheck(h)
+		h = a.wireCheck(false, h)
 	}
 	if a.o.outage != nil {
 		h = a.outage(true, h)

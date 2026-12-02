@@ -133,6 +133,17 @@ type apiCase struct {
 	extra []httpwire.Binding
 }
 
+// docVersion is the Wire-Version of the document at path, which a Keyed
+// write to an API built from it names.
+func docVersion(t testing.TB, path string) string {
+	t.Helper()
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httpwire.WireVersion(doc)
+}
+
 func newCase(t *testing.T) *apiCase {
 	t.Helper()
 	return &apiCase{tb: fixtureTable(t), binds: fixtureBindings(), opts: fixtureOptions(t)}

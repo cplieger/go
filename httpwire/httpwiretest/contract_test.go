@@ -209,6 +209,11 @@ func keyedCase(t testing.TB, row, target, body, key, id string) httpwiretest.Cas
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
 	}
+	doc, err := os.ReadFile("testdata/contract.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Wire-Version", httpwire.WireVersion(doc))
 	if id != "" {
 		r.Header.Set("X-Request-Id", id)
 	}

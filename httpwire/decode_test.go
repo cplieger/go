@@ -589,7 +589,7 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 	})
 	t.Run("before the idempotency key", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		r := keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
+		r := kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
 		r.Header.Set("Content-Type", "text/plain")
 		rec := httptest.NewRecorder()
 		kf.api.ServeHTTP(rec, r)

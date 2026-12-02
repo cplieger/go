@@ -108,7 +108,7 @@ func TestInFlightCarriesRetryAfter(t *testing.T) {
 		first := httptest.NewRecorder()
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			kf.api.ServeHTTP(first, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
+			kf.api.ServeHTTP(first, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
 		})
 		defer wg.Wait()
 		defer close(release)
@@ -182,7 +182,7 @@ func TestJoinWaiterWhoseClientLeftAnswersNothing(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			kf.api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
+			kf.api.ServeHTTP(rec, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
 		}()
 		synctest.Wait()
 		cancel()
@@ -208,7 +208,7 @@ func TestJoinAfterADroppedClaimantRunsAgain(t *testing.T) {
 			return jobAnswer{ID: "one"}, nil
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		go kf.api.ServeHTTP(httptest.NewRecorder(), keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
+		go kf.api.ServeHTTP(httptest.NewRecorder(), kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
 		synctest.Wait()
 		var waiter *httptest.ResponseRecorder
 		done := make(chan struct{})
@@ -294,7 +294,7 @@ func TestKeyedHandlerContextEndsAtTheRowDeadline(t *testing.T) {
 				ctx, cancel := tc.ctx(t.Context())
 				defer cancel()
 				rec := httptest.NewRecorder()
-				kf.api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("d")).WithContext(ctx))
+				kf.api.ServeHTTP(rec, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("d")).WithContext(ctx))
 				if left != tc.want {
 					t.Errorf("the handler's context ended after %v, want %v", left, tc.want)
 				}
@@ -371,7 +371,7 @@ func TestUnknownOutcomeKeptAfterTheClientLeaves(t *testing.T) {
 					cancel()
 				}()
 				body := `{"kind":"leave","size":1}`
-				kf.api.ServeHTTP(httptest.NewRecorder(), keyedRequest(http.MethodPost, "/api/jobs/quick", body, testKey("k")).WithContext(ctx))
+				kf.api.ServeHTTP(httptest.NewRecorder(), kf.request(http.MethodPost, "/api/jobs/quick", body, testKey("k")).WithContext(ctx))
 				kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 					return jobAnswer{ID: "again"}, nil
 				}

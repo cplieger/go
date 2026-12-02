@@ -41,6 +41,7 @@ type driveFixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
 	release chan struct{}
+	version string // the document's Wire-Version
 	outage  string
 	mu      sync.Mutex
 }
@@ -111,7 +112,7 @@ func answerOf(ctx context.Context) string { s, _ := ctx.Value(handlerAnswer{}).(
 
 func newDrive(t *testing.T) *driveFixture {
 	t.Helper()
-	f := &driveFixture{release: make(chan struct{})}
+	f := &driveFixture{release: make(chan struct{}), version: httpwire.WireVersion(apiDoc(t))}
 	c := newCase(t)
 	f.catalog = c.tb.Catalog
 	c.tb.Mounts[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -200,8 +201,12 @@ func (f *driveFixture) setOutage(file string) {
 }
 
 // ServeHTTP hands the scripted Person-Answer and Handler-Answer to the
-// guard and the handlers through the request's context.
+// guard and the handlers through the request's context. A request naming
+// no Wire-Version names the document's, so a Keyed write reaches its row.
 func (f *driveFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Values("Wire-Version") == nil {
+		r.Header.Set("Wire-Version", f.version)
+	}
 	ctx := context.WithValue(r.Context(), personAnswer{}, r.Header.Get(hPerson))
 	ctx = context.WithValue(ctx, handlerAnswer{}, r.Header.Get(hHandler))
 	f.api.ServeHTTP(w, r.WithContext(ctx))

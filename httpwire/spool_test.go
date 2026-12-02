@@ -37,6 +37,7 @@ func spoolTable(t testing.TB) *httpwire.Table {
 type spoolFixture struct {
 	api     *httpwire.API
 	log     *logSink
+	version string        // the document's Wire-Version
 	gate    chan struct{} // when set, each run waits for it to close
 	started chan struct{} // receives once per run that reached the gate
 	panics  bool
@@ -97,7 +98,7 @@ func spoolOptions(t testing.TB, dir string, h http.HandlerFunc, l *slog.Logger, 
 
 func newSpool(t *testing.T, hold ...func(http.Handler) http.Handler) *spoolFixture {
 	t.Helper()
-	sf := &spoolFixture{dir: t.TempDir(), log: &logSink{}, started: make(chan struct{}, 2)}
+	sf := &spoolFixture{dir: t.TempDir(), log: &logSink{}, version: docVersion(t, "testdata/openapi/spool.json"), started: make(chan struct{}, 2)}
 	tb, bs, opts := spoolOptions(t, sf.dir, sf.handler, slog.New(sf.log), hold...)
 	api, err := httpwire.New(tb, bs, opts...)
 	if err != nil {
@@ -110,7 +111,7 @@ func newSpool(t *testing.T, hold ...func(http.Handler) http.Handler) *spoolFixtu
 // send posts body under key; a negative length sends it with no
 // Content-Length, as a chunked body arrives.
 func (sf *spoolFixture) send(body, key string, length int64) *httptest.ResponseRecorder {
-	r := keyedRequest(http.MethodPost, "/api/import", body, key, "Content-Type", "application/octet-stream")
+	r := keyedRequest(http.MethodPost, "/api/import", body, key, "Content-Type", "application/octet-stream", "Wire-Version", sf.version)
 	if length < 0 {
 		r.Body = io.NopCloser(io.MultiReader(strings.NewReader(body)))
 		r.ContentLength = -1
@@ -317,7 +318,7 @@ func TestKeyedRawRefusalKeptByItsCode(t *testing.T) {
 			}
 			for i, want := range []int{tc.status, tc.resend} {
 				rec := httptest.NewRecorder()
-				api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("k"), "Content-Type", "application/octet-stream"))
+				api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("k"), "Content-Type", "application/octet-stream", "Wire-Version", docVersion(t, "testdata/openapi/spool.json")))
 				if rec.Code != want {
 					t.Errorf("answer %d is %d %q, want %d", i, rec.Code, rec.Body, want)
 				}
@@ -406,7 +407,7 @@ func TestKeyedRawReplayIsTheBytesSent(t *testing.T) {
 	}
 	send := func() *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("k"), "Content-Type", "application/octet-stream"))
+		api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("k"), "Content-Type", "application/octet-stream", "Wire-Version", docVersion(t, "testdata/openapi/spool.json")))
 		return rec
 	}
 	if first := send(); first.Body.String() != "first second" {

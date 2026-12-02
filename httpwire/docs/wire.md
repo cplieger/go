@@ -6,7 +6,7 @@ This page describes what an httpwire API sends and accepts, for anyone writing a
 
 | Header | Direction | Rule |
 | --- | --- | --- |
-| `Wire-Version` | answer, and a write's request | Every answer carries it. A write that names another one answers `wire_mismatch` (409); a request naming none passes |
+| `Wire-Version` | answer, and a write's request | Every answer carries it. A write that names another one answers `wire_mismatch` (409), and so does a `Keyed` write naming none; any other request naming none passes |
 | `X-Request-Id` | both | The context's id, else a valid inbound one, else a fresh one. Every answer carries this request's id, and a refusal's `request_id` is the same id, except that a replayed answer keeps the first request's |
 | `Idempotency-Key` | request | One quoted string of 22 to 255 base64url characters (a UUID passes) on a `Keyed` row, refused on any other |
 | `If-Match` | request | One quoted tag on an `IfMatch` row: missing is `if_match_required` (428), malformed `if_match_invalid`, another tag `stale_version` (412) |

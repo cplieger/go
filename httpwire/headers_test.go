@@ -140,6 +140,7 @@ func editHeaderDoc(t *testing.T, path, method, name string, f func(params []any,
 // headerAPI serves headerTable, recording what each handler was given.
 type headerAPI struct {
 	api      *httpwire.API
+	version  string         // the document's Wire-Version
 	headers  []agentHeaders // each JSON handler's Call.Headers
 	sessions []string       // each Raw or Stream handler's Grelot-Session
 	acts     int
@@ -202,7 +203,7 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 
 // buildHeaderAPI builds tb over doc, swap replacing the bindings it names.
 func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Binding) (*headerAPI, error) {
-	h := &headerAPI{}
+	h := &headerAPI{version: httpwire.WireVersion(doc)}
 	binds := h.bindings()
 	maps.Copy(binds, swap)
 	var bs []httpwire.Binding
@@ -381,7 +382,7 @@ func TestHeadersDecodeOrder(t *testing.T) {
 func TestHeadersInTheFingerprint(t *testing.T) {
 	h := newHeaderAPI(t)
 	act := func(header ...string) *httptest.ResponseRecorder {
-		return answer(h.api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), header...))
+		return answer(h.api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), append(header, "Wire-Version", h.version)...))
 	}
 	first := act("Grelot-Session", "abc", "Grelot-As", "bot")
 	if first.Code != http.StatusOK || h.acted() != 1 {
@@ -466,8 +467,9 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, runs := build(t)
+			version := httpwire.WireVersion(headerDoc(t))
 			act := func(as string) *httptest.ResponseRecorder {
-				return answer(api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod"))
+				return answer(api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod", "Wire-Version", version))
 			}
 			first := act("bot")
 			if first.Code != http.StatusOK || runs() != 1 {

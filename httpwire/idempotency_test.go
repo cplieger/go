@@ -117,6 +117,7 @@ type keyedFixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
 	log     *logSink
+	version string // the document's Wire-Version, which every keyed write names
 	quick   func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error)
 	retry   *httpwire.Binding // serves jobs.retry when set
 	runs    map[string]int
@@ -260,7 +261,7 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 		edit(tb)
 		doc = publishPolicies(t, doc, tb)
 	}
-	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, runs: map[string]int{}, users: map[string]bool{}}
+	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}}
 	observer := io.Observer
 	io.Observer = func(e httpwire.IdempotencyEvent) {
 		kf.mu.Lock()
@@ -389,9 +390,19 @@ func keyedRequest(method, target, body, key string, header ...string) *http.Requ
 	return request(method, target, body, header...)
 }
 
+// request is keyedRequest naming the fixture's Wire-Version unless header
+// names one.
+func (kf *keyedFixture) request(method, target, body, key string, header ...string) *http.Request {
+	r := keyedRequest(method, target, body, key, header...)
+	if r.Header.Values("Wire-Version") == nil {
+		r.Header.Set("Wire-Version", kf.version)
+	}
+	return r
+}
+
 func (kf *keyedFixture) do(method, target, body, key string, header ...string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	kf.api.ServeHTTP(rec, keyedRequest(method, target, body, key, header...))
+	kf.api.ServeHTTP(rec, kf.request(method, target, body, key, header...))
 	return rec
 }
 
@@ -468,7 +479,7 @@ func TestIdempotencyKeyParse(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := kf.runsOf("jobs.quick")
-			r := keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
+			r := kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
 			r.Header["Idempotency-Key"] = []string{header}
 			rec := httptest.NewRecorder()
 			kf.api.ServeHTTP(rec, r)
@@ -478,7 +489,7 @@ func TestIdempotencyKeyParse(t *testing.T) {
 		})
 	}
 	t.Run("two lines", func(t *testing.T) {
-		r := keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
+		r := kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
 		r.Header.Add("Idempotency-Key", testKey("x"))
 		r.Header.Add("Idempotency-Key", testKey("x"))
 		rec := httptest.NewRecorder()
@@ -780,7 +791,7 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 	}
 	tb := keyedTable(t)
 	row(tb, "jobs.retry").Query = reflect.TypeFor[Q]()
-	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, runs: map[string]int{}, users: map[string]bool{}}
+	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}}
 	retry := httpwire.Bind("jobs.retry", func(context.Context, httpwire.Call[retryParams, Q, jobBody, noH]) (jobAnswer, error) {
 		kf.ran("jobs.retry")
 		return jobAnswer{ID: strconv.Itoa(kf.runsOf("jobs.retry"))}, nil

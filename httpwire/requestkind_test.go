@@ -70,6 +70,7 @@ type requestKindFixture struct {
 	api     *httpwire.API
 	log     *logSink
 	dir     string
+	version string   // the document's Wire-Version
 	deleted []string // the body each runners.delete run read
 	imports int
 	mu      sync.Mutex
@@ -96,7 +97,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &requestKindFixture{dir: t.TempDir(), log: &logSink{}}
+	f := &requestKindFixture{dir: t.TempDir(), log: &logSink{}, version: httpwire.WireVersion(doc)}
 	bindings := []httpwire.Binding{
 		httpwire.BindRaw("runners.delete", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
@@ -158,6 +159,7 @@ func (f *requestKindFixture) upload(target, body, media, key string, unannounced
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
 	}
+	r.Header.Set("Wire-Version", f.version)
 	rec := httptest.NewRecorder()
 	f.api.ServeHTTP(rec, r)
 	return rec

@@ -96,8 +96,9 @@ func cachingMiddleware(h http.Handler) http.Handler {
 
 func TestJSONAndRefusalsAreNoStore(t *testing.T) {
 	api := cachingMiddleware(newCase(t).mustBuild(t))
+	version := httpwire.WireVersion(apiDoc(t))
 	start := func(key string) *http.Request {
-		return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", key)
+		return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", key, "Wire-Version", version)
 	}
 	answer(api, start(testKey("cache")))
 	for name, tc := range map[string]struct {
@@ -110,7 +111,7 @@ func TestJSONAndRefusalsAreNoStore(t *testing.T) {
 		"a 404":            {request(http.MethodGet, "/api/nope", ""), http.StatusNotFound},
 		"a 405":            {request(http.MethodDelete, "/api/jobs", ""), http.StatusMethodNotAllowed},
 		"a wire_mismatch":  {request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", testKey("w"), "Wire-Version", "0123456789abcdef"), http.StatusConflict},
-		"an over-cap body": {request(http.MethodPost, "/api/jobs", `{"kind":"`+strings.Repeat("x", 70<<10)+`"}`, "Idempotency-Key", testKey("big")), http.StatusRequestEntityTooLarge},
+		"an over-cap body": {request(http.MethodPost, "/api/jobs", `{"kind":"`+strings.Repeat("x", 70<<10)+`"}`, "Idempotency-Key", testKey("big"), "Wire-Version", version), http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := answer(api, tc.r)

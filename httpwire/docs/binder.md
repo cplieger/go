@@ -37,7 +37,7 @@ The client version floor runs before routing, on every request the API serves, m
 5. On a row that is not `Public`, a credential of `""` is a wiring bug: it answers `internal_error` and logs at ERROR.
 6. The key rate takes one token per request from an API key's bucket and answers `rate_limited` with `Retry-After` when it has none.
 7. The held-request cap wraps a `Held` row.
-8. A write naming a `Wire-Version` other than this API's answers `wire_mismatch`.
+8. A write naming a `Wire-Version` other than this API's answers `wire_mismatch`, as does a `Keyed` write naming none, before any claim.
 9. The wire stage: the path's dot segments, the body's media type, the body as one JSON value, `If-Match` and `Idempotency-Key`.
 10. On a `Keyed` row, the idempotency lookup; then the typed stage (the path, the query, the headers, the body and the cursor, read into the row's types), then the handler.
 
