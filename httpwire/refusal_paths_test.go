@@ -394,13 +394,15 @@ func driveQuiet(d *drove, row string, write, stream bool) {
 // driveRowFeatures draws the codes each row's own features bring.
 func driveRowFeatures(d *drove) {
 	d.send("jobs.list", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
-	d.send("jobs.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
+	d.send("jobs.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
+	d.send("jobs.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/%2E%2E" })
 	d.send("jobs.get", "job_missing", header(hHandler, "ErrJobMissing"))
 	d.send("jobs.get", "job_missing", header(hHandler, "ErrRunMissing"))
 	d.send("jobs.get", "internal_error", header(hHandler, "stray"))
 
 	d.send("settings.save", "unsupported_media_type", func(tg *rowTarget) { tg.header = append(tg.header, "Content-Type", "text/plain") })
-	d.send("settings.save", "bad_body", func(tg *rowTarget) { tg.body = `{"name":1}` })
+	d.send("settings.save", "bad_body", func(tg *rowTarget) { tg.body = `{` })
+	d.send("settings.save", "invalid_body", func(tg *rowTarget) { tg.body = `{"name":1}` })
 	d.send("settings.save", "body_too_large", func(tg *rowTarget) { tg.body = `{"name":"` + strings.Repeat("n", 64<<10) + `"}` })
 	d.send("settings.save", "if_match_required", func(tg *rowTarget) { tg.header = nil })
 	d.send("settings.save", "if_match_invalid", func(tg *rowTarget) { tg.header = []string{"If-Match", `"7"`} })
@@ -423,7 +425,8 @@ func driveKeyed(d *drove) {
 	d.send(row, "unsupported_media_type", func(tg *rowTarget) {
 		tg.header = append(tg.header, "Content-Type", "application/x-www-form-urlencoded")
 	})
-	d.send(row, "bad_body", func(tg *rowTarget) { tg.body = `{"kind":1}` })
+	d.send(row, "bad_body", func(tg *rowTarget) { tg.body = `{` })
+	d.send(row, "invalid_body", func(tg *rowTarget) { tg.body = `{"kind":1}` })
 	d.send(row, "body_too_large", func(tg *rowTarget) { tg.body = `{"kind":"` + strings.Repeat("k", 64<<10) + `"}` })
 	d.send(row, "job_busy", header(hHandler, "job_busy", hCred, "s:busy"))
 	d.send(row, "idempotency_key_required", func(tg *rowTarget) { tg.header = nil })

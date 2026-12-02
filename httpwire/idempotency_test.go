@@ -248,6 +248,13 @@ func buildKeyed(t testing.TB, io httpwire.IdempotencyOptions, edit func(*httpwir
 	if err != nil {
 		t.Fatal(err)
 	}
+	return buildKeyedDoc(t, io, edit, doc)
+}
+
+// buildKeyedDoc builds the fixture over doc in place of the committed
+// document.
+func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*httpwire.Table), doc []byte) (*httpwire.API, *keyedFixture, error) {
+	t.Helper()
 	tb := keyedTable(t)
 	if edit != nil {
 		edit(tb)

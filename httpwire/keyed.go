@@ -162,7 +162,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 		case claimMine:
 		}
 		if !s.fallback || !a.loaded(w, r, ep, k, c) {
-			a.runClaim(w, r, ep, k, c, run)
+			a.runClaim(w, r, ep, k, c, d, run)
 		}
 		return
 	}
@@ -210,11 +210,11 @@ func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]
 	return done
 }
 
-// runClaim runs the handler for slot k under the row's deadline and keeps
-// its answer by the kept rule, in the fallback when the store fails to
-// save it. The claim is released when the handler returns, a panic
-// included, which keeps nothing.
-func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim, run http.HandlerFunc) {
+// runClaim runs the typed stage, then the handler, for slot k under the
+// row's deadline and keeps its answer by the kept rule, in the fallback
+// when the store fails to save it. The claim is released when the handler
+// returns, a panic included, which keeps nothing.
+func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim, d *decoded, run http.HandlerFunc) {
 	var kept *KeptAnswer
 	defer func() { a.idem.release(k, c, kept) }()
 	ctx, cancel := rowDeadline(r)
@@ -222,7 +222,13 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 	end, _ := ctx.Deadline()
 	a.idem.setEnd(c, end)
 	rec := &keepWriter{ResponseWriter: w, limit: a.idem.lim.maxAnswer}
-	run(rec, r.WithContext(context.WithValue(ctx, idemCallKey{}, &idemCall{key: k, fp: c.fp})))
+	r = r.WithContext(context.WithValue(ctx, idemCallKey{}, &idemCall{key: k, fp: c.fp}))
+	if e := a.typed(r, ep, d); e != nil {
+		rec.typed = e.Code != codeInternal
+		a.table.Catalog.WriteError(rec, r, e)
+	} else {
+		run(rec, r)
+	}
 	ans, keep := a.keptAnswer(ep, rec, ctx.Err() != nil)
 	if !keep {
 		return
@@ -269,6 +275,9 @@ func (a *API) keptAnswer(ep *Endpoint, rec *keepWriter, ended bool) (KeptAnswer,
 		if env, err := DecodeEnvelope(ans.Body); err == nil {
 			code = env.Code
 		}
+	}
+	if rec.typed {
+		return ans, true
 	}
 	if ended && (code == codeInternal || !slices.Contains(ep.Errors, code)) {
 		return KeptAnswer{}, false
@@ -343,7 +352,9 @@ func rowDeadline(r *http.Request) (context.Context, context.CancelFunc) {
 // keepWriter passes a run's answer through and keeps a copy of its status,
 // Content-Type, Retry-After and body up to limit bytes, and the code of a
 // refusal the catalog wrote, which the kept rule reads in place of a body
-// it may not have kept.
+// it may not have kept. typed marks the typed stage's refusal, which the
+// slot keeps though its code is NoEffect, since every copy of the request
+// meets it.
 type keepWriter struct {
 	http.ResponseWriter
 	code        httpserver.ErrorCode
@@ -353,6 +364,7 @@ type keepWriter struct {
 	status      int
 	limit       int
 	over        bool
+	typed       bool
 }
 
 func (w *keepWriter) WriteHeader(code int) {

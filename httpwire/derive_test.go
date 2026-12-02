@@ -258,11 +258,11 @@ func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slice
 func TestUnionOfEachRow(t *testing.T) {
 	want := map[string][]httpserver.ErrorCode{
 		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"jobs.start": join([]httpserver.ErrorCode{"job_busy", "unsupported_media_type", "bad_body", "body_too_large"}, keyedCodes,
+		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
+		"jobs.start": join([]httpserver.ErrorCode{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
 			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden"}, everyRow),
 		"settings.save": join([]httpserver.ErrorCode{
-			"unsupported_media_type", "bad_body", "body_too_large", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
+			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
 			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "auth_recent_auth_required",
 		}, everyRow),
 		"archive.export": join([]httpserver.ErrorCode{

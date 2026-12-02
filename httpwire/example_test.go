@@ -60,7 +60,7 @@ const itemDoc = `{
 
 // A table row and its typed handler: the binder decodes the path value into
 // its type, and a value outside its bounds names no resource, so it answers
-// not_found without running the handler.
+// invalid_path without running the handler.
 func ExampleNew() {
 	table := &httpwire.Table{
 		Prefix:  "/api",
@@ -90,7 +90,7 @@ func ExampleNew() {
 	}
 	// Output:
 	// 200  true
-	// 404 not_found true
+	// 404 invalid_path true
 }
 
 // adminDoc is the admin table's document: its rows sit at the root.

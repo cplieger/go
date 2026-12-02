@@ -225,8 +225,8 @@ func TestDecodePathFields(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
 			rec := serve(d.api, http.MethodGet, path, "")
-			if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.Code != "not_found" || len(env.Fields) != 0 {
-				t.Errorf("answer %d %s %v, want 404 not_found with no fields", rec.Code, env.Code, env.Fields)
+			if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.Code != "invalid_path" || len(env.Fields) != 0 {
+				t.Errorf("answer %d %s %v, want 404 invalid_path with no fields", rec.Code, env.Code, env.Fields)
 			}
 			if d.ran() {
 				t.Error("the handler ran")
@@ -392,8 +392,14 @@ func TestDecodeBody(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
 			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), tc.want) {
-				t.Errorf("answer %d %s %v, want 400 bad_body %v", rec.Code, env.Code, fieldCodes(env), tc.want)
+			// The wire stage refuses what is not one JSON value; the typed
+			// stage refuses the rest.
+			code := "invalid_body"
+			if tc.want[0] == "=required" || tc.want[0] == "=malformed" && tc.body != "[]" {
+				code = "bad_body"
+			}
+			if rec.Code != http.StatusBadRequest || string(env.Code) != code || !slices.Equal(fieldCodes(env), tc.want) {
+				t.Errorf("answer %d %s %v, want 400 %s %v", rec.Code, env.Code, fieldCodes(env), code, tc.want)
 			}
 			if d.ran() {
 				t.Error("the handler ran")
@@ -496,8 +502,8 @@ func TestDecodeBodyRefusesAMemberTheTypeLacksUnderAnOpenSchema(t *testing.T) {
 			d := newDecodeAPI(t, open)
 			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
-				t.Errorf("answer %d %s %v, want 400 bad_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
+			if rec.Code != http.StatusBadRequest || env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
+				t.Errorf("answer %d %s %v, want 400 invalid_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
 			}
 			if d.ran() {
 				t.Errorf("the handler ran with %+v", *d.body)
@@ -516,7 +522,7 @@ func TestDecodeHandsARawRowItsCheckedBody(t *testing.T) {
 	t.Run("a refused body runs no handler", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		rec := serve(d.api, http.MethodPost, "/api/items/import", withItem(t, "kind", `"tape"`))
-		if env := envelopeOf(t, rec); env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{"kind=enum"}) || d.ran() {
+		if env := envelopeOf(t, rec); env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{"kind=enum"}) || d.ran() {
 			t.Errorf("answer %d %s %v, handler ran %v", rec.Code, env.Code, fieldCodes(env), d.ran())
 		}
 	})
@@ -641,8 +647,8 @@ func TestDecodeHoldsBoundsTheSchemaLacks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, plain)
 			rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, tc.member, tc.raw))
-			if env := envelopeOf(t, rec); env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
-				t.Errorf("answer %d %s %v, want bad_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
+			if env := envelopeOf(t, rec); env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
+				t.Errorf("answer %d %s %v, want invalid_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
 			}
 		})
 	}
@@ -685,8 +691,8 @@ func TestBodyRefusalsNameNoGoInternals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rec := serve(newDecodeAPI(t, tc.doc).api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
-			if env.Code != "bad_body" || len(env.Fields) == 0 {
-				t.Fatalf("answer %d %s %v, want bad_body with fields", rec.Code, env.Code, env.Fields)
+			if env.Code != "bad_body" && env.Code != "invalid_body" || len(env.Fields) == 0 {
+				t.Fatalf("answer %d %s %v, want bad_body or invalid_body with fields", rec.Code, env.Code, env.Fields)
 			}
 			text := env.Message
 			for _, f := range env.Fields {

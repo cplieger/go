@@ -338,7 +338,9 @@ func TestHeadersCheckedBeforeARawOrStreamHandler(t *testing.T) {
 	}
 }
 
-// The headers decode after the path and the query and before the body.
+// The wire stage (the path's dot segments, the media type, a body that is
+// not JSON) refuses before the typed stage, which reads the path, the
+// query, the headers, then the body.
 func TestHeadersDecodeOrder(t *testing.T) {
 	post := func(h *headerAPI, target, body string, header ...string) *httptest.ResponseRecorder {
 		return answer(h.api, request(http.MethodPost, target, body, header...))
@@ -349,11 +351,12 @@ func TestHeadersDecodeOrder(t *testing.T) {
 		status       int
 		code         httpserver.ErrorCode
 	}{
-		"a path naming nothing first":       {"/api/agents/tape?limit=1", `{"name":"a"}`, nil, http.StatusNotFound, "not_found"},
-		"the query before the headers":      {"/api/agents/book?limit=0", `{"name":"a"}`, nil, http.StatusBadRequest, "bad_query"},
-		"the headers before the body":       {"/api/agents/book?limit=1", `{`, nil, http.StatusBadRequest, "bad_header"},
-		"the headers before the media type": {"/api/agents/book?limit=1", `{"name":"a"}`, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, "bad_header"},
-		"the body after the headers":        {"/api/agents/book?limit=1", `{`, []string{"Grelot-Session", "abc"}, http.StatusBadRequest, "bad_body"},
+		"a path naming nothing first":             {"/api/agents/tape?limit=1", `{"name":"a"}`, nil, http.StatusNotFound, "invalid_path"},
+		"the query before the headers":            {"/api/agents/book?limit=0", `{"name":"a"}`, nil, http.StatusBadRequest, "bad_query"},
+		"the headers before the typed body":       {"/api/agents/book?limit=1", `{"name":1}`, nil, http.StatusBadRequest, "bad_header"},
+		"the typed body after the headers":        {"/api/agents/book?limit=1", `{"name":1}`, []string{"Grelot-Session", "abc"}, http.StatusBadRequest, "invalid_body"},
+		"a body that is not JSON before the path": {"/api/agents/tape?limit=1", `{`, nil, http.StatusBadRequest, "bad_body"},
+		"the media type before the headers":       {"/api/agents/book?limit=1", `{"name":"a"}`, []string{"Content-Type", "text/plain"}, http.StatusUnsupportedMediaType, "unsupported_media_type"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeaderAPI(t)

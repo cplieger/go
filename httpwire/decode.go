@@ -137,23 +137,25 @@ func (a *API) decodePath(r *http.Request, ep *Endpoint) (any, bool) {
 	return pv.Interface(), true
 }
 
-// decodeQuery parses ep's Query from r's query string, and answers the
-// values given for its fields, or one entry per refused key: a key missing
-// when required, given twice, unknown, or whose value does not parse or
-// fails its schema.
-func (a *API) decodeQuery(r *http.Request, ep *Endpoint) (value any, given map[string][]string, refused []FieldError) {
+// sentQuery answers every key r's query string carries, with its values
+// in request order, as far as the string parses.
+func sentQuery(r *http.Request) map[string][]string {
+	vals, _ := url.ParseQuery(r.URL.RawQuery)
+	return vals
+}
+
+// decodeQuery parses ep's Query from r's query string, or answers one
+// entry per refused key: a key missing when required, given twice,
+// unknown, or whose value does not parse or fails its schema.
+func (a *API) decodeQuery(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
 	vals, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return nil, nil, []FieldError{{Path: "", Code: FieldCodeMalformed, Message: "the query string does not parse"}}
+		return nil, []FieldError{{Path: "", Code: FieldCodeMalformed, Message: "the query string does not parse"}}
 	}
 	qv := reflect.New(ep.Query).Elem()
 	fields, _ := textFields(ep.Query)
 	var c checker
-	given = map[string][]string{}
 	for _, f := range fields {
-		if vs, ok := vals[f.name]; ok {
-			given[f.name] = vs
-		}
 		if f.list {
 			c.out = append(c.out, a.queryList(qv, ep, &f, vals[f.name])...)
 			continue
@@ -167,7 +169,7 @@ func (a *API) decodeQuery(r *http.Request, ep *Endpoint) (value any, given map[s
 			c.add(k, FieldCodeUnknown, "not a parameter of this request")
 		}
 	}
-	return qv.Interface(), given, c.out
+	return qv.Interface(), c.out
 }
 
 // textValue sets f in v from the values given for it in a query or the
@@ -273,18 +275,27 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 	return b, nil
 }
 
-// decodeBody reads ep's Request from b, the request's body: one JSON value
-// with no unknown field, held to the bound methods of its types and to the
-// row's request schema. The decoder's own error stays in a DEBUG line,
-// since its text names Go types.
-func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Error) {
+// wireJSON refuses a body that is not one I-JSON value (RFC 7493), the
+// form the fingerprint canonicalizes, or answers nil.
+func wireJSON(b []byte) *FieldError {
+	if len(b) == 0 {
+		return &FieldError{Path: "", Code: FieldCodeRequired, Message: "the body is empty"}
+	}
 	f := strictJSON(b)
 	if f == nil {
 		f = nonCharacter(b)
 	}
-	if f != nil {
-		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: []FieldError{*f}}
+	if f == nil && !jsontext.Value(b).IsValid() {
+		f = &FieldError{Path: "", Code: FieldCodeMalformed, Message: "not one JSON value"}
 	}
+	return f
+}
+
+// decodeBody reads ep's Request from b, one I-JSON value: no unknown
+// field, held to the bound methods of its types and to the row's request
+// schema. The decoder's own error stays in a DEBUG line, since its text
+// names Go types.
+func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Error) {
 	v := reflect.New(ep.Request)
 	err := json.Unmarshal(b, v.Interface())
 	w := boundWalk{refusals: map[string]string{}}
@@ -306,7 +317,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 				w.out[i].Code = code
 			}
 		}
-		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: w.out}
+		return nil, &Error{Code: codeInvalidBody, Message: "the body does not match this request", Fields: w.out}
 	}
 	return v.Elem().Interface(), nil
 }

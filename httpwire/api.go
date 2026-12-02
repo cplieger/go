@@ -217,9 +217,12 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		aw := &answerWriter{ResponseWriter: w, a: a, r: r, ep: ep, own: own, pre: w.Header().Clone()}
 		defer a.recoverRow(aw)
-		d, body, e := a.decode(r, ep)
+		d, body, e := a.wire(r, ep)
 		if e == nil && upload && r.ContentLength > int64(limit) {
 			e = tooLarge(limit)
+		}
+		if e == nil && !ep.Keyed {
+			e = a.typed(r, ep, d)
 		}
 		if e != nil {
 			a.table.Catalog.WriteError(w, r, e)
@@ -372,41 +375,33 @@ func (a *API) outage(mount bool, next http.Handler) http.Handler {
 	})
 }
 
-// decode answers r's Params, Query, Headers and Request as ep declares them, and the
-// body bytes it read.
-func (a *API) decode(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
-	d, e := a.decodeText(r, ep)
+// wire reads what a request's fingerprint covers, refusing it only by its
+// bytes: the path values, the query and declared headers as sent, the media
+// type, the body to one I-JSON value, If-Match and the Idempotency-Key. It
+// answers the body bytes it read.
+func (a *API) wire(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
+	d, e := a.sentParts(r, ep)
 	if e != nil {
 		return nil, nil, e
 	}
-	var b []byte
-	if len(ep.RequestTypes) > 0 {
-		if d.uploadType, e = uploadMediaType(r, ep); e != nil {
-			return nil, nil, e
-		}
-		d.rawType = r.Header.Get("Content-Type")
+	b, e := a.wireBody(r, ep, d)
+	if e != nil {
+		return nil, nil, e
 	}
-	if ep.Request != nil {
-		if me := jsonMediaType(r); me != nil {
-			return nil, nil, me
-		}
-		if b, e = readBody(r, cmp.Or(ep.MaxBody, a.table.MaxBody)); e != nil {
+	if ep.IfMatch {
+		if d.ifMatch, e = ifMatch(r); e != nil {
 			return nil, nil, e
 		}
-		if d.body, e = a.decodeBody(r.Context(), b, ep); e != nil {
-			return nil, nil, e
-		}
-		d.jsonBody = b
 	}
-	if e := a.decodeLast(r, ep, d); e != nil {
+	if d.key, e = idempotencyKeyOf(r, ep); e != nil {
 		return nil, nil, e
 	}
 	return d, b, nil
 }
 
-// decodeText reads the parts that come before the body: the path, the
-// query, then the headers.
-func (a *API) decodeText(r *http.Request, ep *Endpoint) (*decoded, *Error) {
+// sentParts reads the path values, the query and the declared headers as
+// sent.
+func (a *API) sentParts(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 	d := &decoded{}
 	wildcards, _ := pathWildcards(ep.Path)
 	for _, w := range wildcards {
@@ -419,41 +414,74 @@ func (a *API) decodeText(r *http.Request, ep *Endpoint) (*decoded, *Error) {
 		}
 		d.sent.path = append(d.sent.path, v)
 	}
-	if ep.Params != nil {
-		v, ok := a.decodePath(r, ep)
-		if !ok {
-			return nil, &Error{Code: codeNotFound, Message: "no resource matches the path"}
-		}
-		d.params = v
-	}
 	if ep.Query != nil {
-		v, given, fields := a.decodeQuery(r, ep)
-		if len(fields) > 0 {
-			return nil, &Error{Code: "bad_query", Message: "the query does not match this request", Fields: fields}
-		}
-		d.query, d.sent.query = v, given
+		d.sent.query = sentQuery(r)
 	}
 	if ep.Headers != nil {
-		v, given, fields := a.decodeHeaders(r, ep)
-		if len(fields) > 0 {
-			return nil, &Error{Code: codeBadHeader, Message: "the request headers do not match this request", Fields: fields}
-		}
-		d.headers, d.sent.headers = v, given
+		d.sent.headers = a.sentHeaders(r, ep)
 	}
 	return d, nil
 }
 
-// decodeLast reads what follows the body: If-Match, the Idempotency-Key,
-// then the cursor.
-func (a *API) decodeLast(r *http.Request, ep *Endpoint, d *decoded) *Error {
+// wireBody checks the body's media type and reads a JSON body, held to one
+// I-JSON value, into d.
+func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Error) {
 	var e *Error
-	if ep.IfMatch {
-		if d.ifMatch, e = ifMatch(r); e != nil {
+	if len(ep.RequestTypes) > 0 {
+		if d.uploadType, e = uploadMediaType(r, ep); e != nil {
+			return nil, e
+		}
+		d.rawType = r.Header.Get("Content-Type")
+	}
+	if ep.Request == nil {
+		return nil, nil
+	}
+	if me := jsonMediaType(r); me != nil {
+		return nil, me
+	}
+	b, e := readBody(r, cmp.Or(ep.MaxBody, a.table.MaxBody))
+	if e != nil {
+		return nil, e
+	}
+	if f := wireJSON(b); f != nil {
+		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: []FieldError{*f}}
+	}
+	d.jsonBody = b
+	return b, nil
+}
+
+// typed reads d's parts into the row's types, refusing what they or the
+// row's schema do not hold: the path, the query, the headers, the body,
+// then the cursor. On a Keyed row it runs after the lookup, so a body a
+// later release refuses still replays its record.
+func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
+	if ep.Params != nil {
+		v, ok := a.decodePath(r, ep)
+		if !ok {
+			return &Error{Code: codeInvalidPath, Message: "no resource matches the path"}
+		}
+		d.params = v
+	}
+	if ep.Query != nil {
+		v, fields := a.decodeQuery(r, ep)
+		if len(fields) > 0 {
+			return &Error{Code: "bad_query", Message: "the query does not match this request", Fields: fields}
+		}
+		d.query = v
+	}
+	if ep.Headers != nil {
+		v, fields := a.decodeHeaders(r, ep)
+		if len(fields) > 0 {
+			return &Error{Code: codeBadHeader, Message: "the request headers do not match this request", Fields: fields}
+		}
+		d.headers = v
+	}
+	if ep.Request != nil {
+		v, e := a.decodeBody(r.Context(), d.jsonBody, ep)
+		if e != nil {
 			return e
 		}
-	}
-	if d.key, e = idempotencyKeyOf(r, ep); e != nil {
-		return e
+		d.body = v
 	}
 	if ep.List {
 		return a.openPage(r, ep, d)

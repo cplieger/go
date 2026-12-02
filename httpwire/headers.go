@@ -114,25 +114,32 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 	return ""
 }
 
-// decodeHeaders parses ep's Headers from r's header, and answers the
-// values given for its fields, or one entry per refused header: missing
-// when required, given twice, or whose value does not parse or fails its
-// schema. A header no field names is ignored.
-func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, given map[string][]string, refused []FieldError) {
+// sentHeaders answers the values r carries for each header ep's Headers
+// declares, by name, in request order.
+func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
+	fields, _ := headerFields(ep.Headers, a.table.ClientHeader, true)
+	given := map[string][]string{}
+	for _, f := range fields {
+		if vs := r.Header.Values(f.name); len(vs) > 0 {
+			given[f.name] = vs
+		}
+	}
+	return given
+}
+
+// decodeHeaders parses ep's Headers from r's header, or answers one entry
+// per refused header: missing when required, given twice, or whose value
+// does not parse or fails its schema. A header no field names is ignored.
+func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
 	hv := reflect.New(ep.Headers).Elem()
 	fields, _ := headerFields(ep.Headers, a.table.ClientHeader, true)
 	var c checker
-	given = map[string][]string{}
 	for _, f := range fields {
-		vs := r.Header.Values(f.name)
-		if len(vs) > 0 {
-			given[f.name] = vs
-		}
-		if refused := a.textValue(hv, ep, inHeader, &f, vs); refused != nil {
+		if refused := a.textValue(hv, ep, inHeader, &f, r.Header.Values(f.name)); refused != nil {
 			c.addField(refusalAt(f.typ, f.name, refused))
 		}
 	}
-	return hv.Interface(), given, c.out
+	return hv.Interface(), c.out
 }
 
 // HeaderField describes one field of a Headers type as a header parameter.

@@ -119,8 +119,8 @@ func TestContractOpenSuccess(t *testing.T) {
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
-	if rec.Code != http.StatusBadRequest || err != nil || env.Code != "bad_body" || len(env.Fields) != 1 || env.Fields[0].Path != "more" || env.Fields[0].Code != httpwire.FieldCodeUnknown {
-		t.Errorf("a request with an extra member answered %d %s; want 400 bad_body with more=unknown", rec.Code, rec.Body)
+	if rec.Code != http.StatusBadRequest || err != nil || env.Code != "invalid_body" || len(env.Fields) != 1 || env.Fields[0].Path != "more" || env.Fields[0].Code != httpwire.FieldCodeUnknown {
+		t.Errorf("a request with an extra member answered %d %s; want 400 invalid_body with more=unknown", rec.Code, rec.Body)
 	}
 }
 
