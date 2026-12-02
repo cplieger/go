@@ -30,7 +30,8 @@ func (c Code) Valid() bool {
 // refused request changed nothing, so a resend is safe.
 //
 // Status is HTTP's status code. A non-HTTP holder leaves it zero, and zero
-// means unset rather than a status.
+// means unset rather than a status. A code is answered with one status, and
+// httpservertest.CheckCodeSpecs holds a constant status argument to it.
 type Spec struct {
 	Remediation string
 	Status      int
