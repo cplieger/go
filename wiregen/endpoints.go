@@ -53,9 +53,10 @@ func (k Kind) String() string {
 }
 
 // ErrorRef is one error an endpoint may answer. Code is in errcode.Code's
-// grammar and joins the endpoint's TS error union and its descriptor's codes. A code means one thing across the
-// registry, so every endpoint listing it gives the same Status and
-// Extensions, whose keys are OpenAPI x- members of that code's entry.
+// grammar and joins the endpoint's TS error union and its descriptor's codes.
+// A code means one thing across the registry, so every endpoint listing it
+// gives the same Status and Extensions, whose keys are OpenAPI x- members of
+// that code's entry.
 type ErrorRef struct {
 	Extensions map[string]any
 	Code       string

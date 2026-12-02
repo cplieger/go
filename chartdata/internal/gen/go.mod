@@ -8,6 +8,7 @@ require (
 )
 
 require (
+	github.com/cplieger/go/errcode v1.0.0-dev.1 // indirect
 	github.com/cplieger/go/filesafe v1.2.0 // indirect
 	github.com/cplieger/go/measure/v2 v2.1.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect

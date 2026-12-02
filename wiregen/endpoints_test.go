@@ -137,9 +137,9 @@ func TestEndpointHeadersValidated(t *testing.T) {
 	}
 }
 
-// TestEndpointErrorsValidated: a code is in errcode.Code's grammar, listed once per
-// endpoint, has a 4xx or 5xx status, x- extensions, and the same status and
-// extensions on every endpoint listing it.
+// TestEndpointErrorsValidated: a code is in errcode.Code's grammar, listed
+// once per endpoint, has a 4xx or 5xx status, x- extensions, and the same
+// status and extensions on every endpoint listing it.
 func TestEndpointErrorsValidated(t *testing.T) {
 	withErrors := func(errs ...[]wiregen.ErrorRef) []wiregen.Endpoint {
 		var eps []wiregen.Endpoint
@@ -177,8 +177,7 @@ func TestEndpointErrorsValidated(t *testing.T) {
 		})
 	}
 
-	// errcode.Code's grammar puts no rule on the first byte, so httpserver
-	// writes these codes and the generator must accept them.
+	// errcode.Code's grammar puts no rule on the first byte.
 	for _, code := range []string{"2fa_required", "9lives", "_leading_underscore", "a"} {
 		t.Run("accepts "+code, func(t *testing.T) {
 			r := newEndpointRegistry(withErrors([]wiregen.ErrorRef{ref(code, 403)})...)
