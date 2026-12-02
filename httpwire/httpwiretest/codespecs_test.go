@@ -3,22 +3,22 @@ package httpwiretest_test
 import (
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2/httpservertest"
 )
 
 const codeSpecsApp = "testdata/codespecs/app"
 
-func specsOf(codes ...httpserver.ErrorCode) map[httpserver.ErrorCode]httpserver.CodeSpec {
-	m := make(map[httpserver.ErrorCode]httpserver.CodeSpec, len(codes))
+func specsOf(codes ...errcode.Code) map[errcode.Code]errcode.Spec {
+	m := make(map[errcode.Code]errcode.Spec, len(codes))
 	for _, c := range codes {
-		m[c] = httpserver.CodeSpec{Status: 409, Remediation: "Fix it."}
+		m[c] = errcode.Spec{Status: 409, Remediation: "Fix it."}
 	}
 	return m
 }
 
 // appCodes are the codes the fixture app writes through httpwire's types.
-var appCodes = []httpserver.ErrorCode{"name_taken", "note_locked", "note_refused"}
+var appCodes = []errcode.Code{"name_taken", "note_locked", "note_refused"}
 
 func TestCheckCodeSpecsSeesTheCodesAnAppWritesThroughHTTPWire(t *testing.T) {
 	t.Run("the written set passes", func(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // defaultRowDeadline ends a Keyed handler's context when neither the route
@@ -328,7 +328,7 @@ func rowDeadline(r *http.Request) (context.Context, context.CancelFunc) {
 // it may not have kept.
 type keepWriter struct {
 	http.ResponseWriter
-	code        httpserver.ErrorCode
+	code        errcode.Code
 	contentType string
 	body        bytes.Buffer
 	retryAfter  time.Duration
@@ -367,7 +367,7 @@ func (w *keepWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // noteCode tells the keepWriter under w, found through Unwrap, the code of
 // the refusal about to be written, unless the answer has already started.
-func noteCode(w http.ResponseWriter, code httpserver.ErrorCode) {
+func noteCode(w http.ResponseWriter, code errcode.Code) {
 	for w != nil {
 		if k, ok := w.(*keepWriter); ok {
 			if k.status == 0 {

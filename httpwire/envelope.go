@@ -8,7 +8,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // The envelope's bounds, shared by the writer and both decoders: string
@@ -25,11 +25,11 @@ const (
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Envelope struct {
-	Code        httpserver.ErrorCode `json:"code"`
-	Message     string               `json:"message"`
-	Remediation string               `json:"remediation"`
-	Reason      string               `json:"reason,omitempty"`
-	Fields      []FieldError         `json:"fields,omitempty"`
+	Code        errcode.Code `json:"code"`
+	Message     string       `json:"message"`
+	Remediation string       `json:"remediation"`
+	Reason      string       `json:"reason,omitempty"`
+	Fields      []FieldError `json:"fields,omitempty"`
 	// RetryAfterMS is the wait before a retry, in milliseconds; 0 is none.
 	RetryAfterMS int64     `json:"retry_after_ms,omitempty"`
 	Upstream     *Upstream `json:"upstream,omitempty"`
@@ -38,11 +38,12 @@ type Envelope struct {
 
 // DecodeEnvelope decodes an error body by the rules the TypeScript
 // decodeEnvelope holds too: code, message, remediation and request_id
-// present and strings; code, reason and upstream.service in the code grammar;
-// reason at most 64 bytes, fields at most 100 entries, upstream.message at
-// most 512 bytes and every other string at most 4 KiB; retry_after_ms an
-// integer from 0 to 2^53 - 1 and upstream.status one from 100 to 599. A
-// member present as null breaks its rule, and an unknown member is ignored.
+// present and strings; code, reason and upstream.service in [errcode.Code]'s
+// grammar; reason at most 64 bytes, fields at most 100 entries,
+// upstream.message at most 512 bytes and every other string at most 4 KiB;
+// retry_after_ms an integer from 0 to 2^53 - 1 and upstream.status one from
+// 100 to 599. A member present as null breaks its rule, and an unknown member
+// is ignored.
 func DecodeEnvelope(body []byte) (Envelope, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(body, &top); err != nil {
@@ -59,7 +60,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		}
 	}
 	code, err := codeMember(top, "code", maxEnvelopeString)
-	env.Code = httpserver.ErrorCode(code)
+	env.Code = errcode.Code(code)
 	note("code", err)
 	env.Message, err = stringMember(top, "message", maxEnvelopeString)
 	note("message", err)
@@ -186,7 +187,7 @@ func codeMember(obj map[string]json.RawMessage, name string, limit int) (string,
 	if err != nil {
 		return "", err
 	}
-	if !isCode(s) {
+	if !errcode.Code(s).Valid() {
 		return "", fmt.Errorf("%q is not a code", s)
 	}
 	return s, nil
@@ -208,20 +209,4 @@ func decodeInteger(raw json.RawMessage, lo, hi float64) (int64, error) {
 		return 0, fmt.Errorf("%s is not an integer from %.0f to %.0f", raw, lo, hi)
 	}
 	return int64(f), nil
-}
-
-// isCode reports whether s is in the code grammar: one or more lowercase
-// ASCII letters, digits and underscores.
-func isCode(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		switch c := s[i]; {
-		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '_':
-		default:
-			return false
-		}
-	}
-	return true
 }

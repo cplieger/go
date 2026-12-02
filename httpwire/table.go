@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // Endpoint is one route of an app's JSON API. The binder, the guard, the
@@ -18,7 +18,7 @@ type Endpoint struct {
 	Headers reflect.Type
 
 	// Reasons maps a code of the row's union to the reasons it may carry.
-	Reasons map[httpserver.ErrorCode]ReasonSet
+	Reasons map[errcode.Code]ReasonSet
 
 	// Name is "<area>.<verb>", unique in the table: the operation id and the
 	// generated client function's name.
@@ -43,7 +43,7 @@ type Endpoint struct {
 	// redirect statuses with none.
 	Successes []Success
 	// Codes are the codes the handler answers itself.
-	Codes []httpserver.ErrorCode
+	Codes []errcode.Code
 	// Owners are the owner code sets mapError tries, in order.
 	Owners []*Owner
 	// Changes names the feed kinds this read serves; empty on a write.
@@ -54,7 +54,7 @@ type Endpoint struct {
 	PersonActions []string
 	// Errors is the row's error union, filled by Derive; a value set by hand
 	// is replaced.
-	Errors []httpserver.ErrorCode
+	Errors []errcode.Code
 
 	Access Access
 	// Status is the primary success status. Zero is 200, 204 for a JSON row
@@ -107,7 +107,7 @@ type Success struct {
 // Event is one event a Stream row sends.
 type Event struct {
 	Data reflect.Type // the JSON data type
-	// Name is the SSE event name, in the code grammar.
+	// Name is the SSE event name, in [errcode.Code]'s grammar.
 	Name string
 	// Readers, on an app event the feed publishes, says who receives it;
 	// zero on the feed's own events.
@@ -202,7 +202,7 @@ type FeedSource struct {
 
 // FeedKind is one change kind and the source it belongs to.
 type FeedKind struct {
-	// Name is in the code grammar, at most 32 bytes, unique across sources.
+	// Name is in [errcode.Code]'s grammar, at most 32 bytes, unique across sources.
 	Name   string
 	Source string
 }

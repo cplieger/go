@@ -121,6 +121,11 @@ describe("checkChecked", () => {
     }
   });
 
+  it("names the byte cap for an otherwise grammatical error code over it", () => {
+    const a = one({ ...failed, code: "a".repeat(4097) }) as Checked<unknown>;
+    expect(() => checkChecked(a)).toThrow("an error answer's code is over 4096 bytes");
+  });
+
   it("answers a shape at the wire's bounds", () => {
     for (const [name, a] of Object.entries(kept)) {
       expect(checkChecked(a), name).toBe(a);

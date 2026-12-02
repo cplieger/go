@@ -286,6 +286,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
+    name: "valid-code-digit-leading",
+    body: '{"code":"2fa_required","message":"No such row.","remediation":"Check the id.","request_id":"req-1"}',
+    valid: true,
+  },
+  {
     name: "valid-empty-strings",
     body: '{"code":"not_found","message":"","remediation":"","request_id":""}',
     valid: true,

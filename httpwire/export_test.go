@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // FieldCodes is the field-code map's codes in the order the TS half's
@@ -14,7 +14,7 @@ import (
 var FieldCodes = []string{codeMalformed, codeRequired, codeUnknown, codeEnum, codeUnion, codeRange, codePattern}
 
 // CatalogCodes answers every code c holds, sorted.
-func CatalogCodes(c *Catalog) []httpserver.ErrorCode {
+func CatalogCodes(c *Catalog) []errcode.Code {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return slices.Sorted(maps.Keys(c.specs))

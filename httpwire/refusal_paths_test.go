@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
@@ -34,7 +35,7 @@ const (
 )
 
 // reasonOf is the reason a scripted refusal carries, from its row's set.
-var reasonOf = map[httpserver.ErrorCode]string{"job_busy": "running", "auth_bad_request": "name"}
+var reasonOf = map[errcode.Code]string{"job_busy": "running", "auth_bad_request": "name"}
 
 // driveFixture serves fixtureTable with every collaborator scripted.
 type driveFixture struct {
@@ -45,11 +46,11 @@ type driveFixture struct {
 	mu      sync.Mutex
 }
 
-func (f *driveFixture) refuse(w http.ResponseWriter, r *http.Request, code httpserver.ErrorCode) {
+func (f *driveFixture) refuse(w http.ResponseWriter, r *http.Request, code errcode.Code) {
 	f.catalog.WriteError(w, r, &httpwire.Error{Code: code, Reason: reasonOf[code], RetryAfter: retryOf(code)})
 }
 
-func retryOf(code httpserver.ErrorCode) time.Duration {
+func retryOf(code errcode.Code) time.Duration {
 	if code == "held_limit" || code == "rate_limited" {
 		return 5 * time.Second
 	}
@@ -61,14 +62,14 @@ type driveGuard struct{ f *driveFixture }
 func (g driveGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if code := r.Header.Get(hGuard); code != "" {
-			g.f.refuse(w, r, httpserver.ErrorCode(code))
+			g.f.refuse(w, r, errcode.Code(code))
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func (driveGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return guardCodes(a) }
+func (driveGuard) Codes(a httpwire.Access) []errcode.Code { return guardCodes(a) }
 func (driveGuard) Shape(*http.Request) httpwire.Shape {
 	return httpwire.Shape{Principal: httpwire.ShapeSession}
 }
@@ -80,7 +81,7 @@ func (driveGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
 func (driveGuard) Person(ctx context.Context) error {
 	if code, _ := ctx.Value(personAnswer{}).(string); code != "" {
-		return &httpwire.Error{Code: httpserver.ErrorCode(code)}
+		return &httpwire.Error{Code: errcode.Code(code)}
 	}
 	return nil
 }
@@ -102,7 +103,7 @@ func (f *driveFixture) handlerError(r string) error {
 	case "ErrRunMissing":
 		return errRunMissing
 	}
-	return &httpwire.Error{Code: httpserver.ErrorCode(r), Reason: reasonOf[httpserver.ErrorCode(r)]}
+	return &httpwire.Error{Code: errcode.Code(r), Reason: reasonOf[errcode.Code(r)]}
 }
 
 type handlerAnswer struct{}
@@ -116,7 +117,7 @@ func newDrive(t *testing.T) *driveFixture {
 	f.catalog = c.tb.Catalog
 	c.tb.Mounts[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if code := r.Header.Get(hMount); code != "" {
-			f.refuse(w, r, httpserver.ErrorCode(code))
+			f.refuse(w, r, errcode.Code(code))
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -171,7 +172,7 @@ func newDrive(t *testing.T) *driveFixture {
 	c.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if code := r.Header.Get(hHold); code != "" {
-				f.refuse(w, r, httpserver.ErrorCode(code))
+				f.refuse(w, r, errcode.Code(code))
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -229,7 +230,7 @@ var driveTargets = map[string]rowTarget{
 
 // notDriven are the codes of a row's union no request to the binder can
 // draw, each with why the union still holds it.
-var notDriven = map[string]map[httpserver.ErrorCode]string{
+var notDriven = map[string]map[errcode.Code]string{
 	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API"},
 	"auth.sso": {
 		"accounts_unavailable": "a DuringOutage Public row passes the outage and asks for no account; the code is every row's",
@@ -241,14 +242,14 @@ var notDriven = map[string]map[httpserver.ErrorCode]string{
 type drove struct {
 	t     *testing.T
 	f     *driveFixture
-	union map[string][]httpserver.ErrorCode
-	seen  map[string]map[httpserver.ErrorCode]bool
+	union map[string][]errcode.Code
+	seen  map[string]map[errcode.Code]bool
 }
 
 // send answers one request to row and checks the refusal is want, that
 // want is in the row's union and that the envelope carries the catalog's
 // status for it.
-func (d *drove) send(row string, want httpserver.ErrorCode, edit func(*rowTarget)) {
+func (d *drove) send(row string, want errcode.Code, edit func(*rowTarget)) {
 	d.t.Helper()
 	tg := driveTargets[row]
 	tg.header = slices.Clone(tg.header)
@@ -259,7 +260,7 @@ func (d *drove) send(row string, want httpserver.ErrorCode, edit func(*rowTarget
 	d.check(row, want, rec)
 }
 
-func (d *drove) check(row string, want httpserver.ErrorCode, rec *httptest.ResponseRecorder) {
+func (d *drove) check(row string, want errcode.Code, rec *httptest.ResponseRecorder) {
 	d.t.Helper()
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if err != nil {
@@ -274,7 +275,7 @@ func (d *drove) check(row string, want httpserver.ErrorCode, rec *httptest.Respo
 		d.t.Errorf("%s answered %s, which is not in its union %v", row, env.Code, d.union[row])
 	}
 	if d.seen[row] == nil {
-		d.seen[row] = map[httpserver.ErrorCode]bool{}
+		d.seen[row] = map[errcode.Code]bool{}
 	}
 	d.seen[row][env.Code] = true
 }
@@ -287,7 +288,7 @@ func TestEveryRefusalPathAnswersInsideTheRowsUnion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newDrive(t)
 		tb := f.api.Table()
-		d := &drove{t: t, f: f, union: map[string][]httpserver.ErrorCode{}, seen: map[string]map[httpserver.ErrorCode]bool{}}
+		d := &drove{t: t, f: f, union: map[string][]errcode.Code{}, seen: map[string]map[errcode.Code]bool{}}
 		var rows []httpwire.Endpoint
 		rows = append(rows, tb.Endpoints...)
 		mount := map[string]bool{}
@@ -338,7 +339,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 	d.send(ep.Name, "upgrade_required", header("Fixture-Version", "0"))
 	driveQuiet(d, ep.Name, write, tg.method == http.MethodGet && ep.Kind == httpwire.Stream)
 	if !ep.DuringOutage {
-		for file, code := range map[string]httpserver.ErrorCode{"accounts": "accounts_unavailable", "store": "store_unavailable", "bogus": "internal_error"} {
+		for file, code := range map[string]errcode.Code{"accounts": "accounts_unavailable", "store": "store_unavailable", "bogus": "internal_error"} {
 			if mount && file == "store" {
 				continue
 			}
@@ -468,13 +469,13 @@ func driveKeyed(d *drove) {
 
 func TestListRowRefusalsAreInItsUnion(t *testing.T) {
 	s := newPageStore(t, 3)
-	var union []httpserver.ErrorCode
+	var union []errcode.Code
 	for _, ep := range s.api.Table().Endpoints {
 		if ep.Name == "items.list" {
 			union = ep.Errors
 		}
 	}
-	for target, want := range map[string]httpserver.ErrorCode{
+	for target, want := range map[string]errcode.Code{
 		withCursor("/api/items", "AAAA"):             "cursor_invalid",
 		"/api/items?kind=" + strings.Repeat("k", 17): "bad_query",
 		"/api/items?limit=0":                         "bad_query",

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 const (
@@ -28,13 +28,13 @@ const (
 
 // The codes the union adds for a row's features.
 var (
-	keyedUnion = []httpserver.ErrorCode{
+	keyedUnion = []errcode.Code{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
 		codeStoreFull, codeTooLarge, "held_limit",
 	}
-	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, "stale_version"}
-	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
-	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotFound, "method_not_allowed"}
+	ifMatchUnion  = []errcode.Code{codeIfMatchReq, codeIfMatchBad, "stale_version"}
+	writeUnion    = []errcode.Code{codeWire, "cross_origin_refused"}
+	everyRowUnion = []errcode.Code{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotFound, "method_not_allowed"}
 )
 
 var (
@@ -46,7 +46,7 @@ var (
 // t with each row's Errors filled and MaxBody defaulted. Its error lists
 // every refusal at once, each naming its row, owner, source or kind.
 // guardCodes answers the guard's codes for an Access; nil is no guard.
-func Derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, error) {
+func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: Derive of a nil table")
 	}
@@ -59,7 +59,7 @@ func Derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, e
 
 // derive answers the derived copy beside every refusal, so New can go on
 // checking the bindings and the document against it.
-func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, []error) {
+func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) {
 	d := cloneTable(t)
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
@@ -88,7 +88,7 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 // name, carries its own codes and the binder's wrap's instead. Derive fills
 // Errors with it, so the binder and the client generator read one
 // derivation.
-func Union(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
+func Union(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
 	return unionOf(t, ep, guardCodes, isMountRow(t, ep.Name))
 }
 
@@ -104,11 +104,11 @@ func isMountRow(t *Table, name string) bool {
 }
 
 type codeSet struct {
-	seen map[httpserver.ErrorCode]bool
-	list []httpserver.ErrorCode
+	seen map[errcode.Code]bool
+	list []errcode.Code
 }
 
-func (s *codeSet) add(codes ...httpserver.ErrorCode) {
+func (s *codeSet) add(codes ...errcode.Code) {
 	for _, c := range codes {
 		if c != "" && !s.seen[c] {
 			s.seen[c] = true
@@ -117,7 +117,7 @@ func (s *codeSet) add(codes ...httpserver.ErrorCode) {
 	}
 }
 
-func (s *codeSet) addIf(cond bool, codes ...httpserver.ErrorCode) {
+func (s *codeSet) addIf(cond bool, codes ...errcode.Code) {
 	if cond {
 		s.add(codes...)
 	}
@@ -127,8 +127,8 @@ func isWrite(method string) bool { return method != http.MethodGet && method != 
 
 func admitsKey(c Class) bool { return c == Key || c == Scoped }
 
-func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode, mount bool) []httpserver.ErrorCode {
-	u := &codeSet{seen: map[httpserver.ErrorCode]bool{}}
+func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code, mount bool) []errcode.Code {
+	u := &codeSet{seen: map[errcode.Code]bool{}}
 	u.add(ep.Codes...)
 	write := isWrite(ep.Method)
 	if mount {
@@ -197,7 +197,7 @@ func cloneRows(rows []Endpoint) []Endpoint {
 		ep.PersonActions = slices.Clone(ep.PersonActions)
 		ep.Errors = slices.Clone(ep.Errors)
 		if ep.Reasons != nil {
-			r := make(map[httpserver.ErrorCode]ReasonSet, len(ep.Reasons))
+			r := make(map[errcode.Code]ReasonSet, len(ep.Reasons))
 			for code, set := range ep.Reasons {
 				r[code] = ReasonSet{Listed: slices.Clone(set.Listed), Open: set.Open}
 			}
@@ -214,7 +214,7 @@ type rowRef struct {
 
 type tableChecker struct {
 	t      *Table
-	guard  func(Access) []httpserver.ErrorCode
+	guard  func(Access) []errcode.Code
 	owners map[*Owner]bool
 	kinds  map[string]bool
 	errs   []error
@@ -262,7 +262,7 @@ func (c *tableChecker) feed() {
 	c.kinds = map[string]bool{}
 	for _, k := range c.t.Kinds {
 		switch {
-		case !isCode(k.Name) || len(k.Name) > maxKindName:
+		case !errcode.Code(k.Name).Valid() || len(k.Name) > maxKindName:
 			c.fail("kind %q is not in the code grammar of at most %d bytes", k.Name, maxKindName)
 		case c.kinds[k.Name]:
 			c.fail("kind %q is declared twice", k.Name)
@@ -595,7 +595,7 @@ func scopeProblem(a Access) string {
 		return "a Scoped row names its Scope"
 	case a.Scope == "":
 		return ""
-	case !isCode(a.Scope):
+	case !errcode.Code(a.Scope).Valid():
 		return fmt.Sprintf("Scope %q is not in the code grammar", a.Scope)
 	case a.Class == Public || a.Class == Session && !a.PersonOnly:
 		return "a Scope is set only on a Key, Scoped or PersonOnly Session row"
@@ -741,7 +741,7 @@ func (c *tableChecker) events(ep *Endpoint, at string) {
 	for _, e := range ep.Events {
 		ev := fmt.Sprintf("%s: event %q", at, e.Name)
 		switch {
-		case !isCode(e.Name):
+		case !errcode.Code(e.Name).Valid():
 			c.fail("%s: the name is not in the code grammar", ev)
 		case seen[e.Name]:
 			c.fail("%s: declared twice", ev)
@@ -847,7 +847,7 @@ func (c *tableChecker) owner(o *Owner) {
 	}
 }
 
-func (c *tableChecker) ownerCode(at, sentinel string, code httpserver.ErrorCode) {
+func (c *tableChecker) ownerCode(at, sentinel string, code errcode.Code) {
 	if code == "" {
 		c.fail("%s: sentinel %s maps to an empty code", at, sentinel)
 		return
@@ -885,7 +885,7 @@ func (c *tableChecker) reasons(ep *Endpoint, at string) {
 		seen := map[string]bool{}
 		for _, r := range set.Listed {
 			switch {
-			case !isCode(r) || len(r) > maxReason:
+			case !errcode.Code(r).Valid() || len(r) > maxReason:
 				c.fail("%s: reason %q of %q is not in the code grammar of at most %d bytes", at, r, code, maxReason)
 			case seen[r]:
 				c.fail("%s: reason %q of %q is listed twice", at, r, code)
@@ -977,7 +977,7 @@ func isRowName(s string) bool {
 }
 
 func isSourceName(s string) bool {
-	return s != "" && len(s) <= maxSourceName && s[0] >= 'a' && s[0] <= 'z' && isCode(s)
+	return s != "" && len(s) <= maxSourceName && s[0] >= 'a' && s[0] <= 'z' && errcode.Code(s).Valid()
 }
 
 func isAlnum(b byte) bool {

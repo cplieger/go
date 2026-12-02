@@ -12,13 +12,14 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
 // libraryCodes is httpwire's own code set with each status and whether a
 // resend is safe, as the package documents it.
-var libraryCodes = map[httpserver.ErrorCode]struct {
+var libraryCodes = map[errcode.Code]struct {
 	status   int
 	noEffect bool
 }{
@@ -53,11 +54,11 @@ var libraryCodes = map[httpserver.ErrorCode]struct {
 // words an app replaces, and never added a second time by an app.
 func TestOutcomeUnknownIsTheLibrarysCode(t *testing.T) {
 	c := httpwire.NewCatalog()
-	want := httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Check the result before sending it again; the action may have run."}
+	want := errcode.Spec{Status: http.StatusBadGateway, Remediation: "Check the result before sending it again; the action may have run."}
 	if got, ok := c.Lookup("outcome_unknown"); !ok || got != want {
 		t.Errorf("Lookup = %+v, %v; want %+v", got, ok, want)
 	}
-	if err := c.Add("outcome_unknown", httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Check the arr's queue."}); err == nil {
+	if err := c.Add("outcome_unknown", errcode.Spec{Status: http.StatusBadGateway, Remediation: "Check the arr's queue."}); err == nil {
 		t.Error("Add of outcome_unknown succeeded; the catalog already holds it")
 	}
 	if err := c.SetRemediation("outcome_unknown", "Check the arr's queue or history before retrying; the command may have run."); err != nil {
@@ -100,11 +101,11 @@ func TestNewCatalogHoldsLibraryAndServerCodes(t *testing.T) {
 }
 
 func TestCatalogAddRefusals(t *testing.T) {
-	good := httpserver.CodeSpec{Status: 502, Remediation: "Check the Sonarr connection in Settings."}
+	good := errcode.Spec{Status: 502, Remediation: "Check the Sonarr connection in Settings."}
 	cases := []struct {
 		name string
-		code httpserver.ErrorCode
-		spec httpserver.CodeSpec
+		code errcode.Code
+		spec errcode.Spec
 	}{
 		{"library_code", "stale_version", good},
 		{"server_code", "not_found", good},
@@ -112,15 +113,15 @@ func TestCatalogAddRefusals(t *testing.T) {
 		{"capital", "Arr_refused", good},
 		{"hyphen", "arr-refused", good},
 		{"substitute_code", httpserver.InvalidErrorCode, good},
-		{"code_over_cap", httpserver.ErrorCode(strings.Repeat("a", 4097)), good},
-		{"status_success", "arr_refused", httpserver.CodeSpec{Status: 200, Remediation: good.Remediation}},
-		{"status_below_400", "arr_refused", httpserver.CodeSpec{Status: 399, Remediation: good.Remediation}},
-		{"status_above_599", "arr_refused", httpserver.CodeSpec{Status: 600, Remediation: good.Remediation}},
-		{"empty_remediation", "arr_refused", httpserver.CodeSpec{Status: 502}},
-		{"remediation_two_lines", "arr_refused", httpserver.CodeSpec{Status: 502, Remediation: "Check it.\nThen retry."}},
-		{"remediation_control", "arr_refused", httpserver.CodeSpec{Status: 502, Remediation: "Check \x1b[31mit."}},
-		{"remediation_invalid_utf8", "arr_refused", httpserver.CodeSpec{Status: 502, Remediation: "Check \xffit."}},
-		{"remediation_over_cap", "arr_refused", httpserver.CodeSpec{Status: 502, Remediation: strings.Repeat("a", 4097)}},
+		{"code_over_cap", errcode.Code(strings.Repeat("a", 4097)), good},
+		{"status_success", "arr_refused", errcode.Spec{Status: 200, Remediation: good.Remediation}},
+		{"status_below_400", "arr_refused", errcode.Spec{Status: 399, Remediation: good.Remediation}},
+		{"status_above_599", "arr_refused", errcode.Spec{Status: 600, Remediation: good.Remediation}},
+		{"empty_remediation", "arr_refused", errcode.Spec{Status: 502}},
+		{"remediation_two_lines", "arr_refused", errcode.Spec{Status: 502, Remediation: "Check it.\nThen retry."}},
+		{"remediation_control", "arr_refused", errcode.Spec{Status: 502, Remediation: "Check \x1b[31mit."}},
+		{"remediation_invalid_utf8", "arr_refused", errcode.Spec{Status: 502, Remediation: "Check \xffit."}},
+		{"remediation_over_cap", "arr_refused", errcode.Spec{Status: 502, Remediation: strings.Repeat("a", 4097)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -135,6 +136,34 @@ func TestCatalogAddRefusals(t *testing.T) {
 			}
 		})
 	}
+	t.Run("code_diagnostics", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			code      errcode.Code
+			want, not string
+		}{
+			{"capital_is_grammar", "A", "not a code", "over 4096"},
+			{"over_cap_with_bad_byte_is_grammar", errcode.Code(strings.Repeat("a", 4096) + "!"), "not a code", "over 4096"},
+			{"over_cap_grammatical_names_cap", errcode.Code(strings.Repeat("a", 4097)), "over 4096", "not a code"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := httpwire.NewCatalog().Add(tc.code, good)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.not) {
+					t.Errorf("Add(%d bytes) = %v; want a refusal naming %q, not %q", len(tc.code), err, tc.want, tc.not)
+				}
+			})
+		}
+	})
+	t.Run("code_at_cap_added", func(t *testing.T) {
+		c := httpwire.NewCatalog()
+		code := errcode.Code(strings.Repeat("a", 4096))
+		if err := c.Add(code, good); err != nil {
+			t.Fatalf("Add(4096 bytes) = %v", err)
+		}
+		if got, ok := c.Lookup(code); !ok || got != good {
+			t.Errorf("Lookup(4096 bytes) = %+v, %v; want %+v, true", got, ok, good)
+		}
+	})
 	t.Run("app_code_added", func(t *testing.T) {
 		c := httpwire.NewCatalog()
 		if err := c.Add("arr_refused", good); err != nil {
@@ -147,10 +176,19 @@ func TestCatalogAddRefusals(t *testing.T) {
 			t.Errorf("a second Add of the same code = nil; want a refusal")
 		}
 	})
+	t.Run("digit_leading_code_added", func(t *testing.T) {
+		c := httpwire.NewCatalog()
+		if err := c.Add("2fa_required", good); err != nil {
+			t.Fatalf("Add(%q) = %v; want nil, as errcode.Code accepts it", "2fa_required", err)
+		}
+		if got, ok := c.Lookup("2fa_required"); !ok || got != good {
+			t.Errorf("Lookup = %+v, %v; want %+v", got, ok, good)
+		}
+	})
 }
 
 func TestCatalogAddOwned(t *testing.T) {
-	owned := map[httpserver.ErrorCode]httpserver.CodeSpec{
+	owned := map[errcode.Code]errcode.Spec{
 		"sse_unavailable":       {Status: 503, Remediation: "Retry the stream after a short wait.", NoEffect: true},
 		"streaming_unsupported": {Status: 500, Remediation: "Serve the stream without a buffering proxy."},
 	}
@@ -197,13 +235,13 @@ func TestCatalogAddOwned(t *testing.T) {
 	})
 	refusals := []struct {
 		name string
-		with map[httpserver.ErrorCode]httpserver.CodeSpec
+		with map[errcode.Code]errcode.Spec
 	}{
-		{"differing_status", map[httpserver.ErrorCode]httpserver.CodeSpec{"sse_unavailable": {Status: 500, Remediation: owned["sse_unavailable"].Remediation, NoEffect: true}}},
-		{"differing_remediation", map[httpserver.ErrorCode]httpserver.CodeSpec{"sse_unavailable": {Status: 503, Remediation: "Other words.", NoEffect: true}}},
-		{"differing_no_effect", map[httpserver.ErrorCode]httpserver.CodeSpec{"sse_unavailable": {Status: 503, Remediation: owned["sse_unavailable"].Remediation}}},
-		{"differing_from_library", map[httpserver.ErrorCode]httpserver.CodeSpec{"stale_version": {Status: 409, Remediation: "Reload."}}},
-		{"differing_from_server", map[httpserver.ErrorCode]httpserver.CodeSpec{"rate_limited": {Status: 503, Remediation: "Wait."}}},
+		{"differing_status", map[errcode.Code]errcode.Spec{"sse_unavailable": {Status: 500, Remediation: owned["sse_unavailable"].Remediation, NoEffect: true}}},
+		{"differing_remediation", map[errcode.Code]errcode.Spec{"sse_unavailable": {Status: 503, Remediation: "Other words.", NoEffect: true}}},
+		{"differing_no_effect", map[errcode.Code]errcode.Spec{"sse_unavailable": {Status: 503, Remediation: owned["sse_unavailable"].Remediation}}},
+		{"differing_from_library", map[errcode.Code]errcode.Spec{"stale_version": {Status: 409, Remediation: "Reload."}}},
+		{"differing_from_server", map[errcode.Code]errcode.Spec{"rate_limited": {Status: 503, Remediation: "Wait."}}},
 	}
 	for _, tc := range refusals {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,7 +257,7 @@ func TestCatalogAddOwned(t *testing.T) {
 	t.Run("refused_adds_nothing", func(t *testing.T) {
 		c := httpwire.NewCatalog()
 		mixed := maps.Clone(owned)
-		mixed["Bad-Code"] = httpserver.CodeSpec{Status: 500, Remediation: "x"}
+		mixed["Bad-Code"] = errcode.Spec{Status: 500, Remediation: "x"}
 		err := c.AddOwned(mixed)
 		if err == nil {
 			t.Fatalf("AddOwned with a bad code = nil; want a refusal")
@@ -235,7 +273,7 @@ func TestCatalogAddOwned(t *testing.T) {
 
 func TestCatalogSetRemediation(t *testing.T) {
 	c := httpwire.NewCatalog()
-	for _, code := range []httpserver.ErrorCode{"stale_version", "host_not_allowed"} {
+	for _, code := range []errcode.Code{"stale_version", "host_not_allowed"} {
 		before, _ := c.Lookup(code)
 		if err := c.SetRemediation(code, "Ask the admin of this server."); err != nil {
 			t.Fatalf("SetRemediation(%q) = %v", code, err)
@@ -248,7 +286,7 @@ func TestCatalogSetRemediation(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
-		code  httpserver.ErrorCode
+		code  errcode.Code
 		words string
 	}{
 		"unknown_code":  {"no_such_code", "Retry."},
@@ -428,7 +466,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 	cases := []struct {
 		name  string
 		e     *httpwire.Error
-		code  httpserver.ErrorCode
+		code  errcode.Code
 		log   string
 		check func(t *testing.T, env httpwire.Envelope)
 	}{
@@ -453,6 +491,11 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 			}
 		}},
 		{"bad_upstream_service", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: "Sonarr", Status: 401, Message: "no"}}, "stale_version", "Sonarr", func(t *testing.T, env httpwire.Envelope) {
+			if env.Upstream != nil {
+				t.Errorf("upstream = %+v; want it dropped", env.Upstream)
+			}
+		}},
+		{"upstream_service_over_cap", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: strings.Repeat("a", 4097), Status: 401, Message: "no"}}, "stale_version", "over 4096 bytes", func(t *testing.T, env httpwire.Envelope) {
 			if env.Upstream != nil {
 				t.Errorf("upstream = %+v; want it dropped", env.Upstream)
 			}

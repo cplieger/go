@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/textsafe"
 )
@@ -45,7 +46,7 @@ const (
 
 // libraryCodes are the codes httpwire's own layers answer, each with its
 // default remediation.
-var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
+var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeBadBody:                   {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it."},
 	"bad_query":                   {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request."},
 	codeBadHeader:                 {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request."},
@@ -75,15 +76,15 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 // Catalog is the one code table of an app's listeners: every code any layer
 // answers, with its status and remediation. It is safe for concurrent use.
 type Catalog struct {
-	specs map[httpserver.ErrorCode]httpserver.CodeSpec // each code as it was added
-	words map[httpserver.ErrorCode]string              // the app's remediation, replacing the added one
+	specs map[errcode.Code]errcode.Spec // each code as it was added
+	words map[errcode.Code]string       // the app's remediation, replacing the added one
 	mu    sync.RWMutex
 }
 
 // NewCatalog returns a catalog holding httpwire's own codes and every code of
 // httpserver.CodeSpecs.
 func NewCatalog() *Catalog {
-	c := &Catalog{specs: maps.Clone(libraryCodes), words: map[httpserver.ErrorCode]string{}}
+	c := &Catalog{specs: maps.Clone(libraryCodes), words: map[errcode.Code]string{}}
 	maps.Copy(c.specs, httpserver.CodeSpecs())
 	return c
 }
@@ -91,7 +92,7 @@ func NewCatalog() *Catalog {
 // Add adds an app's own code. It refuses a code already in the catalog, a
 // code outside the grammar, a status outside 400 to 599, and a remediation
 // that is empty, over 4 KiB or more than one line of valid UTF-8.
-func (c *Catalog) Add(code httpserver.ErrorCode, s httpserver.CodeSpec) error {
+func (c *Catalog) Add(code errcode.Code, s errcode.Spec) error {
 	if err := checkSpec(code, s); err != nil {
 		return err
 	}
@@ -108,11 +109,11 @@ func (c *Catalog) Add(code httpserver.ErrorCode, s httpserver.CodeSpec) error {
 // A code already present with the identical spec is skipped, so a module may
 // add its codes twice; one present with another spec is refused. A refusal
 // adds none of specs.
-func (c *Catalog) AddOwned(specs map[httpserver.ErrorCode]httpserver.CodeSpec) error {
+func (c *Catalog) AddOwned(specs map[errcode.Code]errcode.Spec) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var errs []error
-	add := map[httpserver.ErrorCode]httpserver.CodeSpec{}
+	add := map[errcode.Code]errcode.Spec{}
 	for _, code := range slices.Sorted(maps.Keys(specs)) {
 		s := specs[code]
 		if err := checkSpec(code, s); err != nil {
@@ -137,7 +138,7 @@ func (c *Catalog) AddOwned(specs map[httpserver.ErrorCode]httpserver.CodeSpec) e
 // SetRemediation replaces the remediation of a code already in the catalog,
 // keeping its status: the app's words for a library's code. It refuses an
 // unknown code and a remediation Add would refuse.
-func (c *Catalog) SetRemediation(code httpserver.ErrorCode, remediation string) error {
+func (c *Catalog) SetRemediation(code errcode.Code, remediation string) error {
 	if err := checkLine(remediation); err != nil {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
 	}
@@ -151,7 +152,7 @@ func (c *Catalog) SetRemediation(code httpserver.ErrorCode, remediation string) 
 }
 
 // Lookup returns code's status and remediation.
-func (c *Catalog) Lookup(code httpserver.ErrorCode) (httpserver.CodeSpec, bool) {
+func (c *Catalog) Lookup(code errcode.Code) (errcode.Spec, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	s, ok := c.specs[code]
@@ -161,9 +162,12 @@ func (c *Catalog) Lookup(code httpserver.ErrorCode) (httpserver.CodeSpec, bool) 
 	return s, ok
 }
 
-func checkSpec(code httpserver.ErrorCode, s httpserver.CodeSpec) error {
-	if !isCode(string(code)) || len(code) > maxEnvelopeString {
+func checkSpec(code errcode.Code, s errcode.Spec) error {
+	if !code.Valid() {
 		return fmt.Errorf("httpwire: %q is not a code: one or more of a-z, 0-9 and _", textsafe.SanitizeSingleLineBounded(string(code), maxReason))
+	}
+	if len(code) > maxEnvelopeString {
+		return fmt.Errorf("httpwire: code %q of %d bytes is over %d", textsafe.SanitizeSingleLineBounded(string(code), maxReason), len(code), maxEnvelopeString)
 	}
 	if code == httpserver.InvalidErrorCode {
 		return fmt.Errorf("httpwire: %q is httpserver's substitute for a malformed code", code)
@@ -240,7 +244,7 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 }
 
 func reasonOf(r *http.Request, e *Error) string {
-	if e.Reason == "" || isCode(e.Reason) && len(e.Reason) <= maxReason {
+	if e.Reason == "" || errcode.Code(e.Reason).Valid() && len(e.Reason) <= maxReason {
 		return e.Reason
 	}
 	logError(r, "httpwire: error reason outside the code grammar or over 64 bytes, left out", "code", e.Code, "reason", textsafe.SanitizeSingleLineBounded(e.Reason, maxReason))
@@ -262,19 +266,19 @@ func boundFields(fields []FieldError) []FieldError {
 func upstreamOf(r *http.Request, e *Error) *Upstream {
 	out, ok := boundUpstream(e.Upstream)
 	if !ok {
-		logError(r, "httpwire: upstream service outside the code grammar, left out", "code", e.Code, "service", textsafe.SanitizeSingleLineBounded(e.Upstream.Service, maxReason))
+		logError(r, "httpwire: upstream service outside the code grammar or over 4096 bytes, left out", "code", e.Code, "service", textsafe.SanitizeSingleLineBounded(e.Upstream.Service, maxReason))
 	}
 	return out
 }
 
 // boundUpstream holds u to the envelope's rules: a status outside 100 to
 // 599 left out, the message one line of at most 512 bytes. ok is false,
-// and out nil, for a service outside the code grammar.
+// and out nil, for a service outside the code grammar or over 4096 bytes.
 func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	if u == nil {
 		return nil, true
 	}
-	if !isCode(u.Service) || len(u.Service) > maxEnvelopeString {
+	if !errcode.Code(u.Service).Valid() || len(u.Service) > maxEnvelopeString {
 		return nil, false
 	}
 	out = &Upstream{Service: u.Service}
@@ -290,7 +294,7 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 // replaces the one the caller passes, and a code missing from the catalog
 // answers internal_error.
 func (c *Catalog) Responder() httpserver.ErrorResponder {
-	return func(w http.ResponseWriter, r *http.Request, _ int, code httpserver.ErrorCode, msg string) {
+	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
 		c.WriteError(w, r, &Error{Code: code, Message: msg})
 	}
 }

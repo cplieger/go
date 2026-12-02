@@ -33,7 +33,7 @@ export interface SourceCheck<T> {
   readonly not_stored?: NotStored;
   /** The change feed's `Feed-Position` value right after the write, present exactly when `stored`. */
   readonly position?: string;
-  /** The failure's code, in the code grammar. */
+  /** The failure's code, in the code grammar, of at most 4096 bytes. */
   readonly code?: string;
   /** What the source said when it answered with a failure. Untrusted, as the envelope's is. */
   readonly upstream?: NonNullable<ErrorEnvelope["upstream"]>;
@@ -88,8 +88,11 @@ function answerProblem(s: Members): string {
     return "row is null";
   }
   if (s["answer"] === "error") {
-    if (code(s, "code", MAX_STRING) === undefined) {
+    if (code(s, "code", Infinity) === undefined) {
       return "an error answer's code is not in the code grammar";
+    }
+    if (code(s, "code", MAX_STRING) === undefined) {
+      return `an error answer's code is over ${MAX_STRING} bytes`;
     }
     if (has("upstream") && decodeUpstream(s["upstream"]) === undefined) {
       return "an error answer's upstream breaks the error envelope's rules";

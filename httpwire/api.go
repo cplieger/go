@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/sealed"
 )
@@ -49,7 +50,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 			opt(&o)
 		}
 	}
-	var guardCodes func(Access) []httpserver.ErrorCode
+	var guardCodes func(Access) []errcode.Code
 	if o.guard != nil {
 		guardCodes = o.guard.Codes
 	}

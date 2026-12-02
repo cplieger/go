@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
@@ -56,13 +57,13 @@ type (
 func keyedTable(t testing.TB) *httpwire.Table {
 	t.Helper()
 	c := fixtureCatalog(t)
-	if err := c.Add("queue_full", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true}); err != nil {
+	if err := c.Add("queue_full", errcode.Spec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.SetRemediation("outcome_unknown", "Read the jobs first."); err != nil {
 		t.Fatal(err)
 	}
-	jobCodes := []httpserver.ErrorCode{"queue_full", "outcome_unknown"}
+	jobCodes := []errcode.Code{"queue_full", "outcome_unknown"}
 	return &httpwire.Table{
 		Prefix: "/api", Catalog: c,
 		Endpoints: []httpwire.Endpoint{
@@ -391,7 +392,7 @@ func (kf *keyedFixture) quickJob(key string, header ...string) *httptest.Respons
 	return kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, key, header...)
 }
 
-func codeOf(t *testing.T, rec *httptest.ResponseRecorder) httpserver.ErrorCode {
+func codeOf(t *testing.T, rec *httptest.ResponseRecorder) errcode.Code {
 	t.Helper()
 	if rec.Code < 400 {
 		return ""
@@ -625,7 +626,7 @@ func TestWhatIsKept(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		kind string
-		code httpserver.ErrorCode
+		code errcode.Code
 		runs int
 	}{
 		{"full", "queue_full", 2},
@@ -653,10 +654,10 @@ func TestKeptRuleReadsTheCodePastMaxAnswer(t *testing.T) {
 		fields[i] = httpwire.FieldError{Path: "items[" + strconv.Itoa(i) + "]", Code: "invalid", Message: strings.Repeat("m", 200)}
 	}
 	kf.quick = func(_ context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		return jobAnswer{}, &httpwire.Error{Code: httpserver.ErrorCode(c.Body.Kind), Message: "the queue refused the items", Fields: fields}
+		return jobAnswer{}, &httpwire.Error{Code: errcode.Code(c.Body.Kind), Message: "the queue refused the items", Fields: fields}
 	}
 	for _, tc := range []struct {
-		code, resend httpserver.ErrorCode
+		code, resend errcode.Code
 		runs         int
 	}{
 		{"queue_full", "queue_full", 2},

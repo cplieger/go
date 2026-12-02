@@ -3,7 +3,7 @@ package httpwire
 import (
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // Owner is the error-code table of a package whose sentinels a handler may
@@ -23,7 +23,7 @@ type Owner struct {
 // OwnerCode maps one sentinel to the code it answers.
 type OwnerCode struct {
 	Err  error
-	Code httpserver.ErrorCode
+	Code errcode.Code
 }
 
 // Error is a handler's own refusal. Its Code must be in the row's error
@@ -31,9 +31,9 @@ type OwnerCode struct {
 type Error struct {
 	// Upstream is what another service said; the writer cleans and caps it.
 	Upstream *Upstream
-	Code     httpserver.ErrorCode
+	Code     errcode.Code
 	Message  string
-	// Reason is optional machine detail: the code grammar, at most 64 bytes.
+	// Reason is optional machine detail in [errcode.Code]'s grammar, at most 64 bytes.
 	Reason string
 	// remediation replaces the catalog's line where the binder completes
 	// it for one row.
@@ -55,7 +55,8 @@ func (e *Error) Error() string {
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Upstream struct {
-	// Service names the other service in the code grammar ("sonarr").
+	// Service names the other service in [errcode.Code]'s grammar, of at
+	// most 4096 bytes ("sonarr").
 	Service string `json:"service"`
 	// Status is the service's HTTP status; 0, or a value outside 100 to 599,
 	// is not written.

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // CheckAnswer is one source's answer to an open check, a keyed re-read of
@@ -51,8 +51,8 @@ type SourceCheck[T any] struct {
 	Source    string      `json:"source"`
 	Answer    CheckAnswer `json:"answer"`
 	NotStored NotStored   `json:"not_stored,omitempty"`
-	// Code is the failure's code, in the code grammar.
-	Code httpserver.ErrorCode `json:"code,omitempty"`
+	// Code is the failure's code, in the code grammar, of at most 4096 bytes.
+	Code errcode.Code `json:"code,omitempty"`
 	// Position is the change feed's Feed-Position value right after the
 	// write, set exactly when Stored, so a tab marks seen no further than
 	// the write it read.
@@ -157,8 +157,10 @@ func (s *SourceCheck[T]) storedProblem() string {
 
 func (s *SourceCheck[T]) errorProblem() string {
 	switch {
-	case !isCode(string(s.Code)) || len(s.Code) > maxEnvelopeString:
+	case !s.Code.Valid():
 		return "an error answer's code is not in the code grammar"
+	case len(s.Code) > maxEnvelopeString:
+		return fmt.Sprintf("an error answer's code is over %d bytes", maxEnvelopeString)
 	case s.Row != nil || s.Stored || s.NotStored != "":
 		return "an error answer carries a row, stored or not_stored"
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
@@ -106,7 +107,7 @@ var (
 func errorAPI(t *testing.T, err error) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
-	if e := c.tb.Catalog.Add("jobs_down", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Retry later."}); e != nil {
+	if e := c.tb.Catalog.Add("jobs_down", errcode.Spec{Status: http.StatusServiceUnavailable, Remediation: "Retry later."}); e != nil {
 		t.Fatal(e)
 	}
 	down := &httpwire.Owner{
@@ -128,7 +129,7 @@ func TestMapErrorAnswersHandlerErrors(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err     error
 		status  int
-		code    httpserver.ErrorCode
+		code    errcode.Code
 		message string
 	}{
 		"an Error in the union":         {&httpwire.Error{Code: "job_missing", Message: "no job abc"}, http.StatusNotFound, "job_missing", "no job abc"},

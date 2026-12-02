@@ -39,7 +39,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		}
 	}
 	body, problem := boundChecked(body, func(source, service string) {
-		a.log().ErrorContext(r.Context(), "httpwire: an open check's upstream service is outside the code grammar, left out", "row", ep.Name, "source", source, "service", textsafe.SanitizeSingleLineBounded(service, maxReason))
+		a.log().ErrorContext(r.Context(), "httpwire: an open check's upstream service is outside the code grammar or over 4096 bytes, left out", "row", ep.Name, "source", source, "service", textsafe.SanitizeSingleLineBounded(service, maxReason))
 	})
 	if problem != "" {
 		a.log().ErrorContext(r.Context(), "httpwire: a row answered an open check that breaks its rules", "row", ep.Name, "problem", problem)

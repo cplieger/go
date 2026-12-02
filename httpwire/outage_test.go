@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -23,7 +23,7 @@ func outageCase(t *testing.T, file *string) (*orderCase, *bool, *logSink) {
 func TestOutageRefusesRowsBeforeTheGuard(t *testing.T) {
 	for name, tc := range map[string]struct {
 		file string
-		code httpserver.ErrorCode
+		code errcode.Code
 	}{
 		"the store cannot open":    {"store", "store_unavailable"},
 		"the accounts cannot open": {"accounts", "accounts_unavailable"},
@@ -74,7 +74,7 @@ func TestOutageRefusesRowsBeforeTheGuard(t *testing.T) {
 func TestDuringOutageRowsAndTheMount(t *testing.T) {
 	for name, tc := range map[string]struct {
 		file       string
-		mountCode  httpserver.ErrorCode
+		mountCode  errcode.Code
 		mountReach bool
 	}{
 		"no outage":                {"", "", true},

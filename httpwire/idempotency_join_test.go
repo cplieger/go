@@ -10,7 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -308,7 +308,7 @@ func TestCommitAfterTheDeadline(t *testing.T) {
 func TestUnknownOutcomeKeptAfterTheClientLeaves(t *testing.T) {
 	cases := map[string]struct {
 		answer   func(ctx context.Context) error
-		wantCode httpserver.ErrorCode
+		wantCode errcode.Code
 		wantRuns int
 	}{
 		"a union code that may have acted": {func(context.Context) error {

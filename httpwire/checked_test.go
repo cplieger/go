@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -45,7 +46,8 @@ type checkCase struct {
 	// want is the body the binder writes, a JSON value; "" when the answer
 	// breaks a rule and the binder answers internal_error instead.
 	want string
-	plus bool // served by the row whose answer embeds Checked
+	log  string // a text the binder's log holds for the answer
+	plus bool   // served by the row whose answer embeds Checked
 }
 
 func sources(s ...httpwire.SourceCheck[checkedItem]) httpwire.Checked[checkedItem] {
@@ -119,6 +121,14 @@ func checkCases() []checkCase {
 			want: `{"sources":[{"source":"sonarr","answer":"error","code":"upstream_held","stored":false}]}`,
 		},
 		{
+			name: "error-upstream-service-over-cap",
+			value: sources(with(errorSonarr, func(s *httpwire.SourceCheck[checkedItem]) {
+				s.Upstream = &httpwire.Upstream{Service: strings.Repeat("a", 4097), Message: "x"}
+			})),
+			want: `{"sources":[{"source":"sonarr","answer":"error","code":"upstream_held","stored":false}]}`,
+			log:  "over 4096 bytes",
+		},
+		{
 			name: "several-sources",
 			value: sources(
 				with(sameSonarr, func(s *httpwire.SourceCheck[checkedItem]) { s.Source = "radarr" }),
@@ -160,7 +170,8 @@ func checkCases() []checkCase {
 		{name: "gone-stored-and-not-stored", value: sources(with(goneStored, func(s *httpwire.SourceCheck[checkedItem]) { s.NotStored = httpwire.NotStoredUnwritable }))},
 		{name: "gone-code", value: sources(with(goneStored, func(s *httpwire.SourceCheck[checkedItem]) { s.Code = "upstream_held" }))},
 		{name: "error-without-code", value: sources(with(errorSonarr, func(s *httpwire.SourceCheck[checkedItem]) { s.Code = "" }))},
-		{name: "error-code-outside-grammar", value: sources(with(errorSonarr, func(s *httpwire.SourceCheck[checkedItem]) { s.Code = "Upstream-Held" }))},
+		{name: "error-code-outside-grammar", value: sources(with(errorSonarr, func(s *httpwire.SourceCheck[checkedItem]) { s.Code = "Upstream-Held" })), log: "not in the code grammar"},
+		{name: "error-code-over-cap", value: sources(with(errorSonarr, func(s *httpwire.SourceCheck[checkedItem]) { s.Code = errcode.Code(strings.Repeat("a", 4097)) })), log: "over 4096 bytes"},
 		{name: "error-with-row", value: sources(with(errorSonarr, func(s *httpwire.SourceCheck[checkedItem]) { s.Row = episode }))},
 		{name: "error-stored", value: sources(with(errorSonarr, func(s *httpwire.SourceCheck[checkedItem]) { s.Stored = true }))},
 		{name: "updated-stored-without-position", value: sources(with(updatedRow, func(s *httpwire.SourceCheck[checkedItem]) { s.Position = "" }))},
@@ -240,13 +251,16 @@ func TestCheckedAnswers(t *testing.T) {
 					t.Errorf("= %d %s, want internal_error for an answer that breaks its rules", rec.Code, rec.Body)
 				}
 				var logged struct{ Level, Row, Problem string }
-				if err := json.Unmarshal(log.Bytes(), &logged); err != nil || logged.Level != "ERROR" || logged.Row == "" || logged.Problem == "" {
-					t.Errorf("logged %q, want one ERROR naming the row and the problem", log.String())
+				if err := json.Unmarshal(log.Bytes(), &logged); err != nil || logged.Level != "ERROR" || logged.Row == "" || logged.Problem == "" || !strings.Contains(logged.Problem, c.log) {
+					t.Errorf("logged %q, want one ERROR naming the row and the problem %q", log.String(), c.log)
 				}
 				return
 			}
 			if rec.Code != http.StatusOK || !jsonSame(t, rec.Body.Bytes(), []byte(c.want)) {
 				t.Errorf("= %d %s, want 200 %s", rec.Code, rec.Body, c.want)
+			}
+			if !strings.Contains(log.String(), c.log) {
+				t.Errorf("logged %q, want it to hold %q", log.String(), c.log)
 			}
 		})
 		body := []byte(c.want)

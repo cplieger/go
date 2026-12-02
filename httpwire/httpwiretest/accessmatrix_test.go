@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
@@ -17,14 +18,14 @@ import (
 
 // The refusal codes of the matrix's guard, named as access names them.
 const (
-	codeAuthRequired    httpserver.ErrorCode = "auth_required"
-	codeKeyInvalid      httpserver.ErrorCode = "auth_key_invalid"
-	codeSessionRequired httpserver.ErrorCode = "auth_session_required"
-	codeKeyRequired     httpserver.ErrorCode = "auth_key_required"
-	codeScopeRequired   httpserver.ErrorCode = "auth_scope_required"
-	codeRecentRequired  httpserver.ErrorCode = "auth_recent_auth_required"
-	codePersonRequired  httpserver.ErrorCode = "person_required"
-	codeForbidden       httpserver.ErrorCode = "auth_forbidden"
+	codeAuthRequired    errcode.Code = "auth_required"
+	codeKeyInvalid      errcode.Code = "auth_key_invalid"
+	codeSessionRequired errcode.Code = "auth_session_required"
+	codeKeyRequired     errcode.Code = "auth_key_required"
+	codeScopeRequired   errcode.Code = "auth_scope_required"
+	codeRecentRequired  errcode.Code = "auth_recent_auth_required"
+	codePersonRequired  errcode.Code = "person_required"
+	codeForbidden       errcode.Code = "auth_forbidden"
 )
 
 // everyScope is every scope the fixture's rows name.
@@ -60,11 +61,11 @@ func matrixCredentials() []httpwiretest.Credential {
 
 // matrixWant is each row's answer to each credential of matrixCredentials,
 // in their order, written from the Access rules: "" runs the row.
-var matrixWant = func() map[string][]httpserver.ErrorCode {
+var matrixWant = func() map[string][]errcode.Code {
 	const ar, ki, sr, kr, sc, ra, pr, fb = codeAuthRequired, codeKeyInvalid, codeSessionRequired, codeKeyRequired, codeScopeRequired, codeRecentRequired, codePersonRequired, codeForbidden
-	session := []httpserver.ErrorCode{ar, "", "", sr, sr, sr, sr, ki, ""}
-	scopedRead := []httpserver.ErrorCode{ar, "", "", "", "", "", sc, ki, fb}
-	return map[string][]httpserver.ErrorCode{
+	session := []errcode.Code{ar, "", "", sr, sr, sr, sr, ki, ""}
+	scopedRead := []errcode.Code{ar, "", "", "", "", "", sc, ki, fb}
+	return map[string][]errcode.Code{
 		"open.read":     {"", "", "", "", "", "", "", "", ""},
 		"me.read":       session,
 		"me.save":       {ar, ra, "", sr, sr, sr, sr, ki, ra},
@@ -98,12 +99,12 @@ type tick struct {
 func matrixTable(t testing.TB) *httpwire.Table {
 	t.Helper()
 	c := httpwire.NewCatalog()
-	for code, status := range map[httpserver.ErrorCode]int{
+	for code, status := range map[errcode.Code]int{
 		codeAuthRequired: http.StatusUnauthorized, codeKeyInvalid: http.StatusUnauthorized,
 		codeSessionRequired: http.StatusForbidden, codeKeyRequired: http.StatusForbidden,
 		codeScopeRequired: http.StatusForbidden, codeRecentRequired: http.StatusForbidden, codeForbidden: http.StatusForbidden,
 	} {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in."}); err != nil {
+		if err := c.Add(code, errcode.Spec{Status: status, Remediation: "Sign in."}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -165,7 +166,7 @@ func matrixOptions(t testing.TB) []httpwire.Option {
 // only when the answers it derives from Access are the ones written there.
 // Each other field breaks it one way.
 type matrixGuard struct {
-	want         map[string][]httpserver.ErrorCode
+	want         map[string][]errcode.Code
 	served       *atomic.Int64
 	swallow      string // a row it answers itself, never running the row
 	catalog      *httpwire.Catalog
@@ -207,11 +208,11 @@ func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler
 	})
 }
 
-func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+func (matrixGuard) Codes(a httpwire.Access) []errcode.Code {
 	if a.Class == httpwire.Public {
 		return nil
 	}
-	return []httpserver.ErrorCode{codeAuthRequired, codeKeyInvalid, codeSessionRequired, codeKeyRequired, codeScopeRequired, codeRecentRequired, codePersonRequired, codeForbidden}
+	return []errcode.Code{codeAuthRequired, codeKeyInvalid, codeSessionRequired, codeKeyRequired, codeScopeRequired, codeRecentRequired, codePersonRequired, codeForbidden}
 }
 
 func (g matrixGuard) Shape(r *http.Request) httpwire.Shape {
@@ -237,7 +238,7 @@ func (matrixGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 func (matrixGuard) Person(context.Context) error                { return nil }
 
 func newMatrixGuard(tb *httpwire.Table) matrixGuard {
-	want := map[string][]httpserver.ErrorCode{}
+	want := map[string][]errcode.Code{}
 	for name, cells := range matrixWant {
 		want[name] = slices.Clone(cells)
 	}
@@ -300,8 +301,8 @@ func TestAccessMatrixFailsUnservedRow(t *testing.T) {
 // answer Access gives.
 func TestAccessMatrixFailsAGuardOffItsAccess(t *testing.T) {
 	for name, tc := range map[string]struct {
-		cell string               // "row/credential"
-		code httpserver.ErrorCode // the guard's answer there
+		cell string       // "row/credential"
+		code errcode.Code // the guard's answer there
 		edit func(*matrixGuard)
 		want []string
 	}{

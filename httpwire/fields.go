@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // The bound methods wiregen reads from source, each on the value receiver;
@@ -209,12 +211,9 @@ func hasOption(opts, want string) bool {
 	return false
 }
 
-// refusalProblems names each type reachable from t whose Refusal is not a
-// field code the envelope can carry, or sits on the pointer receiver, where
-// the decode never finds it.
 func refusalProblem(t reflect.Type) string {
 	if r, ok := methodOf[refuser](t); ok {
-		if code := r.Refusal(); !isCode(code) {
+		if code := r.Refusal(); !errcode.Code(code).Valid() {
 			return fmt.Sprintf("type %s answers Refusal %q, which is not in the code grammar", t, code)
 		}
 	} else if reflect.PointerTo(t).Implements(reflect.TypeFor[refuser]()) {
@@ -223,6 +222,9 @@ func refusalProblem(t reflect.Type) string {
 	return ""
 }
 
+// refusalProblems names each type reachable from t whose Refusal is not a
+// field code the envelope can carry, or sits on the pointer receiver, where
+// the decode never finds it.
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()

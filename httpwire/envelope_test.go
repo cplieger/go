@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
@@ -46,7 +47,7 @@ type writerCase struct {
 func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *http.Request) {
 	t.Helper()
 	c := httpwire.NewCatalog()
-	if err := c.Add("arr_refused", httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."}); err != nil {
+	if err := c.Add("arr_refused", errcode.Spec{Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."}); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.SetRemediation("not_found", "Check the row id in the list."); err != nil {
@@ -59,7 +60,7 @@ func writerCases(t *testing.T) []writerCase {
 	t.Helper()
 	server := httpserver.CodeSpecs()
 	library := httpwire.NewCatalog()
-	words := func(code httpserver.ErrorCode) string {
+	words := func(code errcode.Code) string {
 		s, _ := library.Lookup(code)
 		return s.Remediation
 	}
@@ -190,6 +191,7 @@ func handCases() map[string]envelopeFixture {
 	at512 := strings.Repeat("é", 256)
 	valid := map[string]string{
 		"valid-minimal":                 envelopeBody(),
+		"valid-code-digit-leading":      envelopeBody(member{"code", `"2fa_required"`}),
 		"valid-empty-strings":           envelopeBody(member{"message", `""`}, member{"remediation", `""`}, member{"request_id", `""`}),
 		"valid-unknown-member":          envelopeBody(member{"extra", `{"a":[1,null]}`}),
 		"valid-string-at-cap":           envelopeBody(member{"message", quoted(at4KiB)}),
@@ -382,5 +384,13 @@ func TestEnvelopeFixtures(t *testing.T) {
 				t.Errorf("decoded %+v; want %+v", got, wc.want)
 			}
 		})
+	}
+}
+
+func TestDecodeEnvelopeCodeOverCapNamesCap(t *testing.T) {
+	body := envelopeBody(member{"code", quoted(strings.Repeat("a", 4096) + "!")})
+	_, err := httpwire.DecodeEnvelope([]byte(body))
+	if err == nil || !strings.Contains(err.Error(), "4097 bytes, over 4096") {
+		t.Errorf("DecodeEnvelope(code of 4096 a's then !) = %v; want the length refusal", err)
 	}
 }

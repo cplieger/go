@@ -4,7 +4,7 @@
 
 httpwire declares your Go app's JSON API once, as a table of rows, and binds typed handlers to it, with a matching TypeScript package that decodes the same wire in the browser.
 
-The Go module depends on this repository's [httpserver](https://github.com/cplieger/go/tree/main/httpserver) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe), which use only the standard library. Both halves are licensed under Apache-2.0.
+The Go module depends on this repository's [errcode](https://github.com/cplieger/go/tree/main/errcode), [httpserver](https://github.com/cplieger/go/tree/main/httpserver), [sealed](https://github.com/cplieger/go/tree/main/sealed) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) modules. Both halves are licensed under Apache-2.0.
 
 ## Why use it
 
@@ -52,7 +52,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `Table`, `Endpoint`, `Access`, `Kind`, `Mount`, `Owner` and `Derive` declare the API. `Bind`, `BindRaw`, `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
 - `CheckHeaders` checks a `Headers` struct as `Derive` does.
 - `New` and its `With*` options build an `API`, which serves the table and quiesces through `Quiesce`.
-- `Catalog`, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `httpserver.ErrorCode`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
+- `Catalog`, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `errcode.Code`, so `httpservertest.CheckCodeSpecs` finds a constant code an app passes as a recognized call argument, sets in a struct field or lists in a slice or array literal a struct field holds; map keys and run-time values are outside its check.
 - `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Tag`, `OpenToken`, `Idempotency`, `IdempotencyStore`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles, tags and replays.
 - `Checked`, `SourceCheck`, `CheckAnswer` and `NotStored` answer an open check, a keyed re-read of one item at each of its sources.
 - `ParseSchema`, `WireVersion` and the `Pattern*` constants read the document.

@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
@@ -20,13 +20,13 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 		t.Fatal(err)
 	}
 	session := httpwire.Access{Class: httpwire.Session}
-	row := func(name, method, path, summary string, codes ...httpserver.ErrorCode) httpwire.Endpoint {
+	row := func(name, method, path, summary string, codes ...errcode.Code) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: session, Codes: codes}
 	}
 	keyed := row("act.keyed", http.MethodPost, "/act/keyed", "Act keyed", "outcome_unknown")
 	keyed.Keyed = true
 	c := httpwire.NewCatalog()
-	if err := c.Add("auth_required", httpserver.CodeSpec{Status: http.StatusUnauthorized, Remediation: "Sign in."}); err != nil {
+	if err := c.Add("auth_required", errcode.Spec{Status: http.StatusUnauthorized, Remediation: "Sign in."}); err != nil {
 		t.Fatal(err)
 	}
 	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{
