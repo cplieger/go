@@ -18,10 +18,21 @@
 // (TolerantZeroInt, StrictInt, StrictAbsentZeroInt) apply them directly in
 // struct definitions.
 //
+// # Bounded whole-value decode
+//
+// [Unmarshal] decodes one whole untrusted body under [Limits], bounding the
+// bytes, the elements at every depth, the nesting depth, and anything after
+// the value. Nothing is built into the destination unless the whole document
+// passes, and a zero [Limits] field takes its [DefaultLimits] value, so no
+// bound is ever read as unbounded. docs/capped-decoding.md has the replace,
+// duplicate-key, number and UTF-8 rules in full.
+//
 // # Capped decoding
 //
 // A [Decoder] decodes untrusted upstream JSON under cardinality caps,
-// with the semantics of json.Unmarshal.
+// with the semantics of json.Unmarshal. It is for a caller writing its own
+// schema walk, where the aggregate budget and the per-container caps apply
+// instead of [Limits].
 //
 // json.Unmarshal materializes the whole decoded value before a caller can
 // count anything, so a small body of compact elements can decode into slices
