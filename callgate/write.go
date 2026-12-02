@@ -158,8 +158,9 @@ func (w *writes) room(ctx context.Context, wc *WriteCap, now time.Time, held, n 
 }
 
 // fitAt reports whether n more units fit win beside held, and when they do
-// not, the moment they would; ok false with a zero time is no known moment;
-// w.mu is held.
+// not, the moment they would; ok false with a zero time is no known moment,
+// a store that still counts the oldest write past it among them, which would
+// otherwise loop forever under w.mu; w.mu is held.
 func (w *writes) fitAt(ctx context.Context, store WriteStore, win WriteWindow, now time.Time, held, n int) (at time.Time, ok bool, err error) {
 	// A write leaves its window Window after it was made, so one made
 	// exactly Window ago no longer counts.
@@ -171,13 +172,7 @@ func (w *writes) fitAt(ctx context.Context, store WriteStore, win WriteWindow, n
 	if excess <= 0 {
 		return time.Time{}, true, nil
 	}
-	ends := make([]*Reservation, 0, len(w.held))
-	for _, r := range w.held {
-		if !r.deadline.IsZero() {
-			ends = append(ends, r)
-		}
-	}
-	slices.SortFunc(ends, func(a, b *Reservation) int { return a.deadline.Compare(b.deadline) })
+	ends := w.deadlines()
 	for excess > 0 {
 		writeLeaves := counted > 0 && (len(ends) == 0 || !ends[0].deadline.Before(oldest.Add(win.Window)))
 		switch {
@@ -186,6 +181,9 @@ func (w *writes) fitAt(ctx context.Context, store WriteStore, win WriteWindow, n
 			next, nextOldest, err := store.CountSince(ctx, oldest.Add(1))
 			if err != nil {
 				return time.Time{}, false, err
+			}
+			if next >= counted {
+				return time.Time{}, false, nil
 			}
 			excess -= counted - next
 			counted, oldest = next, nextOldest
@@ -198,6 +196,19 @@ func (w *writes) fitAt(ctx context.Context, store WriteStore, win WriteWindow, n
 		}
 	}
 	return at, false, nil
+}
+
+// deadlines returns the held reservations that end at a deadline, soonest
+// first; w.mu is held.
+func (w *writes) deadlines() []*Reservation {
+	ends := make([]*Reservation, 0, len(w.held))
+	for _, r := range w.held {
+		if !r.deadline.IsZero() {
+			ends = append(ends, r)
+		}
+	}
+	slices.SortFunc(ends, func(a, b *Reservation) int { return a.deadline.Compare(b.deadline) })
+	return ends
 }
 
 // turnOver commits a write attempt to the store and draws one unit from its

@@ -764,3 +764,43 @@ func TestWriteCapCountsByWriteOf(t *testing.T) {
 		}
 	})
 }
+
+// secondStore counts writes the way a store keeping Unix seconds does: a
+// write in since's second is counted whatever its nanoseconds.
+type secondStore struct{ *writeStore }
+
+func (s *secondStore) CountSince(_ context.Context, since time.Time) (int, time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, oldest := 0, time.Time{}
+	for _, at := range s.at {
+		if at.Unix() < since.Unix() {
+			continue
+		}
+		if n == 0 || at.Before(oldest) {
+			oldest = at
+		}
+		n++
+	}
+	return n, oldest, nil
+}
+
+func TestWriteCapCoarseStoreRefuses(t *testing.T) {
+	ws := &writeStore{at: []time.Time{time.Now()}}
+	g := newGate(t, newStore(), func(c *callgate.Config) {
+		c.WriteCap = &callgate.WriteCap{Store: &secondStore{ws}, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := g.Reserve(t.Context(), 1)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if re := refusal(t, err, "write_cap_reached"); !re.Until.IsZero() {
+			t.Errorf("Until = %v, want zero: a store that still counts the oldest write gives no known moment", re.Until)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Reserve did not return within a second over a store that counts by the second")
+	}
+}

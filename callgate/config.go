@@ -171,7 +171,9 @@ type Record struct {
 // use. It must not call the gate.
 type WriteStore interface {
 	// CountSince returns the writes at or after since and the oldest of
-	// them, zero when n is 0.
+	// them, zero when n is 0. It compares exact time.Time order, so a write
+	// at t is not counted for since t.Add(1); a coarser store gives Reserve
+	// no known moment.
 	CountSince(ctx context.Context, since time.Time) (n int, oldest time.Time, err error)
 	AddWrite(ctx context.Context, at time.Time) error
 	PruneBefore(ctx context.Context, before time.Time) error
