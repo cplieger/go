@@ -16,36 +16,55 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// libraryCodes is httpwire's own code set with each status and whether a
-// resend is safe, as the package documents it.
+// libraryCodes is httpwire's own code set with each status and whether it
+// answers without running the row's handler, as replay-record draft 33's
+// "The refusals" and "No effect" state them.
 var libraryCodes = map[httpserver.ErrorCode]struct {
 	status   int
 	noEffect bool
 }{
-	"bad_body":                     {400, false},
-	"bad_query":                    {400, false},
-	"bad_header":                   {400, false},
-	"body_too_large":               {413, false},
-	"unsupported_media_type":       {415, true},
-	"cursor_invalid":               {400, false},
-	"if_match_required":            {428, false},
-	"if_match_invalid":             {400, false},
-	"stale_version":                {412, false},
-	"wire_mismatch":                {409, false},
-	"idempotency_key_invalid":      {400, false},
-	"idempotency_key_required":     {400, false},
-	"idempotency_key_unsupported":  {400, false},
-	"idempotency_key_reused":       {422, false},
-	"idempotency_in_flight":        {409, true},
-	"idempotency_store_full":       {503, true},
-	"idempotency_answer_too_large": {409, false},
-	"upgrade_required":             {400, true},
-	"held_limit":                   {429, true},
-	"person_required":              {403, false},
-	"store_unavailable":            {503, true},
-	"accounts_unavailable":         {503, true},
-	"maintenance":                  {503, true},
-	"outcome_unknown":              {502, false},
+	"bad_body":                       {400, true},
+	"bad_query":                      {400, true},
+	"bad_header":                     {400, true},
+	"body_too_large":                 {413, true},
+	"unsupported_media_type":         {415, true},
+	"cursor_invalid":                 {400, true},
+	"if_match_required":              {428, true},
+	"if_match_invalid":               {400, true},
+	"stale_version":                  {412, false},
+	"wire_mismatch":                  {409, true},
+	"idempotency_key_invalid":        {400, true},
+	"idempotency_key_required":       {400, true},
+	"idempotency_key_unsupported":    {400, true},
+	"idempotency_key_reused":         {422, true},
+	"idempotency_in_flight":          {409, true},
+	"idempotency_store_full":         {503, true},
+	"idempotency_answer_too_large":   {409, false},
+	"upgrade_required":               {400, true},
+	"held_limit":                     {429, true},
+	"person_required":                {403, true},
+	"store_unavailable":              {503, true},
+	"accounts_unavailable":           {503, true},
+	"maintenance":                    {503, true},
+	"outcome_unknown":                {502, false},
+	"idempotency_record_stale":       {422, true},
+	"idempotency_record_expired":     {422, true},
+	"idempotency_credential_changed": {409, true},
+	"internal_not_run":               {500, true},
+	"account_mismatch":               {409, true},
+	"invalid_body":                   {400, true},
+	"invalid_path":                   {404, true},
+}
+
+// TestKeyReusedAsksForACorrectedRequest holds idempotency_key_reused's
+// remediation to a corrected resend under the same key, since a new key
+// would start a second run (draft-ietf-httpapi-idempotency-key-header-09
+// section 2.7).
+func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
+	want := "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action."
+	if got, _ := httpwire.NewCatalog().Lookup("idempotency_key_reused"); got.Remediation != want {
+		t.Errorf("remediation = %q, want %q", got.Remediation, want)
+	}
 }
 
 // TestOutcomeUnknownIsTheLibrarysCode holds outcome_unknown to its spec: 502,

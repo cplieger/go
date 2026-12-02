@@ -136,7 +136,8 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
     },
     idempotency_key_reused: {
       status: 422,
-      remediation: "Use a new Idempotency-Key for a different request.",
+      remediation:
+        "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
     },
     if_match_invalid: {
       status: 400,

@@ -22,56 +22,71 @@ import (
 )
 
 const (
-	codeInternal    = "internal_error"
-	codeNotFound    = "not_found"
-	codeBadBody     = "bad_body"
-	codeMediaType   = "unsupported_media_type"
-	codeWire        = "wire_mismatch"
-	codeAccounts    = "accounts_unavailable"
-	codeMaintenance = "maintenance"
-	codeIfMatchReq  = "if_match_required"
-	codeIfMatchBad  = "if_match_invalid"
-	codeCursor      = "cursor_invalid"
-	codePerson      = "person_required"
-	codeKeyInvalid  = "idempotency_key_invalid"
-	codeKeyRequired = "idempotency_key_required"
-	codeKeyReused   = "idempotency_key_reused"
-	codeInFlight    = "idempotency_in_flight"
-	codeUpgrade     = "upgrade_required"
-	codeStoreFull   = "idempotency_store_full"
-	codeTooLarge    = "idempotency_answer_too_large"
-	codeBadHeader   = "bad_header"
-	codeOutcome     = "outcome_unknown"
-	internalMessage = "internal error"
+	codeInternal        = "internal_error"
+	codeNotFound        = "not_found"
+	codeBadBody         = "bad_body"
+	codeMediaType       = "unsupported_media_type"
+	codeWire            = "wire_mismatch"
+	codeAccounts        = "accounts_unavailable"
+	codeMaintenance     = "maintenance"
+	codeIfMatchReq      = "if_match_required"
+	codeIfMatchBad      = "if_match_invalid"
+	codeCursor          = "cursor_invalid"
+	codePerson          = "person_required"
+	codeKeyInvalid      = "idempotency_key_invalid"
+	codeKeyRequired     = "idempotency_key_required"
+	codeKeyReused       = "idempotency_key_reused"
+	codeInFlight        = "idempotency_in_flight"
+	codeUpgrade         = "upgrade_required"
+	codeStoreFull       = "idempotency_store_full"
+	codeTooLarge        = "idempotency_answer_too_large"
+	codeBadHeader       = "bad_header"
+	codeOutcome         = "outcome_unknown"
+	codeRecordStale     = "idempotency_record_stale"
+	codeRecordExpired   = "idempotency_record_expired"
+	codeOtherSlot       = "idempotency_credential_changed"
+	codeNotRun          = "internal_not_run"
+	codeAccountMismatch = "account_mismatch"
+	codeInvalidBody     = "invalid_body"
+	codeInvalidPath     = "invalid_path"
+	internalMessage     = "internal error"
 )
 
 // libraryCodes are the codes httpwire's own layers answer, each with its
-// default remediation.
+// default remediation. NoEffect marks a code answered without running the
+// row's handler; it describes the attempt, never the key's slot.
 var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
-	codeBadBody:                   {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it."},
-	"bad_query":                   {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request."},
-	codeBadHeader:                 {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request."},
-	"body_too_large":              {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body."},
+	codeBadBody:                   {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
+	"bad_query":                   {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
+	codeBadHeader:                 {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
+	"body_too_large":              {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
 	codeMediaType:                 {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
-	codeCursor:                    {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor."},
-	codeIfMatchReq:                {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned."},
-	codeIfMatchBad:                {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned."},
+	codeCursor:                    {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
+	codeIfMatchReq:                {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
+	codeIfMatchBad:                {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
 	"stale_version":               {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag."},
-	codeWire:                      {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded."},
-	codeKeyInvalid:                {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`},
-	codeKeyRequired:               {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`},
-	"idempotency_key_unsupported": {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one."},
-	codeKeyReused:                 {Status: http.StatusUnprocessableEntity, Remediation: "Use a new Idempotency-Key for a different request."},
+	codeWire:                      {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
+	codeKeyInvalid:                {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
+	codeKeyRequired:               {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
+	"idempotency_key_unsupported": {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},
+	codeKeyReused:                 {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
 	codeInFlight:                  {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
 	codeStoreFull:                 {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
 	codeTooLarge:                  {Status: http.StatusConflict, Remediation: "The request completed; its result is no longer replayable."},
 	"upgrade_required":            {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
 	"held_limit":                  {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
-	codePerson:                    {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot."},
+	codePerson:                    {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
 	"store_unavailable":           {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:                  {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	codeMaintenance:               {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then retry.", NoEffect: true},
 	codeOutcome:                   {Status: http.StatusBadGateway, Remediation: "Check the result before sending it again; the action may have run."},
+	codeRecordStale:               {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
+	codeRecordExpired:             {Status: http.StatusUnprocessableEntity, Remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", NoEffect: true},
+	codeOtherSlot:                 {Status: http.StatusConflict, Remediation: "This key belongs to another sign-in; read the outcome before acting again.", NoEffect: true},
+	codeNotRun:                    {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
+	codeAccountMismatch:           {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
+	codeInvalidBody:               {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it under a new key.", NoEffect: true},
+	codeInvalidPath:               {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
 }
 
 // Catalog is the one code table of an app's listeners: every code any layer
