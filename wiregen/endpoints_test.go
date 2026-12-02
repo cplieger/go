@@ -188,6 +188,18 @@ func TestEndpointErrorsValidated(t *testing.T) {
 			}
 		})
 	}
+	t.Run("digit-leading codes keep their spelling and order", func(t *testing.T) {
+		r := newEndpointRegistry(withErrors([]wiregen.ErrorRef{ref("3fa_required", 403), ref("2fa_required", 403)})...)
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		if out := mustGen(t, r.clientFile); !strings.Contains(out, `const aCodes = ["3fa_required", "2fa_required"] as const;`) {
+			t.Errorf("client missing the codes tuple:\n%s", out)
+		}
+		resp, _ := operation(t, mustGen(t, r.openapiFile), "get", "/api/a")["responses"].(map[string]any)
+		forbidden, _ := resp["403"].(map[string]any)
+		if got := mustJSON(t, forbidden["x-error-codes"]); got != `{"2fa_required":{},"3fa_required":{}}` {
+			t.Errorf("403 x-error-codes = %s, want both codes", got)
+		}
+	})
 	t.Run("nil and empty extensions agree", func(t *testing.T) {
 		r := newEndpointRegistry(withErrors(
 			[]wiregen.ErrorRef{{Code: "gone", Status: 410}},

@@ -953,7 +953,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *Endpoint, args *endpoint
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString("\"" + er.Code + "\"")
+		w.WriteString(jsString(er.Code))
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
