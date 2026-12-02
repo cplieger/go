@@ -595,17 +595,18 @@ func TestReleaseKeepsOtherReservations(t *testing.T) {
 // whose retry finds its one reserved unit spent, with the action's fn.
 func sentThenRefused(t *testing.T, first roundTripFunc) (*callgate.Binding, *callgate.Reservation, func(context.Context) error) {
 	t.Helper()
-	g := newGate(t, newStore(), githubWrites(&writeStore{}))
+	g := newGate(t, newStore(), writesBy, githubWrites(&writeStore{}))
 	retry := httpclient.NewRetryRoundTripper(g.Wrap(first), httpclient.TransportConfig{MaxAttempts: 3, BaseDelay: time.Second})
 	r, err := g.Reserve(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fn := func(ctx context.Context) error {
-		req, err := http.NewRequestWithContext(callgate.MarkWrite(ctx, true), http.MethodPost, "http://upstream.test/", http.NoBody)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/", http.NoBody)
 		if err != nil {
 			return err
 		}
+		req.Header.Set("X-Write", "write")
 		req.Header.Set("Idempotency-Key", "k1")
 		resp, err := retry.RoundTrip(req)
 		if err != nil {
@@ -685,5 +686,81 @@ func TestRefusedRetryAfterRateLimit(t *testing.T) {
 			t.Errorf("a search during the download pool's Retry-After: %v; want it sent", err)
 		}
 		refusedUntil(t, b.Call(t.Context(), callgate.Person, attempt(rt, "download", nil)), "upstream_held", want)
+	})
+}
+
+// TestWriteCapCountsByWriteOf: with no Mutates the cap counts an attempt by
+// the same write fact Act reads, so the two never disagree; a set Mutates
+// stays the cap's own counter.
+func TestWriteCapCountsByWriteOf(t *testing.T) {
+	window := []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}
+	readThenWrite := func(rt http.RoundTripper) func(context.Context) error {
+		return func(ctx context.Context) error {
+			if err := sendAs(ctx, rt, http.MethodPost, "graphql", "read", nil); err != nil {
+				return err
+			}
+			return sendAs(ctx, rt, http.MethodPost, "", "write", nil)
+		}
+	}
+	for _, by := range []string{"act", "call"} {
+		inBubble(t, by+"_read_post_uncounted", func(t *testing.T) {
+			ws := &writeStore{}
+			g := newGate(t, newStore(), writesBy, func(c *callgate.Config) {
+				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: window}
+			})
+			b := g.Bind(secret("key-a"))
+			u := &upstream{}
+			rt := g.Wrap(u)
+			r, err := g.Reserve(t.Context(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Release()
+			ctx := callgate.WithReservation(t.Context(), r)
+			if by == "act" {
+				res := b.Act(ctx, callgate.Person, readThenWrite(rt))
+				err = res.Err
+			} else {
+				err = b.Call(ctx, callgate.Person, readThenWrite(rt))
+			}
+			if err != nil || len(u.sends()) != 2 || len(ws.writes()) != 1 {
+				t.Errorf("err %v, sent %d, counted %d; want both sent and the one write counted", err, len(u.sends()), len(ws.writes()))
+			}
+		})
+	}
+	inBubble(t, "safe_method_uncounted", func(t *testing.T) {
+		ws := &writeStore{}
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.WriteOf = func(*http.Request) (bool, bool) { return true, true }
+			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: window}
+		})
+		u := &upstream{}
+		err := g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, attempt(g.Wrap(u), "", nil))
+		if err != nil || len(ws.writes()) != 0 {
+			t.Errorf("err %v, counted %d; want a GET sent and never counted", err, len(ws.writes()))
+		}
+	})
+	inBubble(t, "unknown_counts_by_method", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy, func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: &writeStore{}, Windows: window}
+		})
+		err := g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return send(ctx, g.Wrap(&upstream{}), http.MethodPost, "", nil)
+		})
+		refusal(t, err, "write_unreserved")
+	})
+	inBubble(t, "mutates_set_counts", func(t *testing.T) {
+		ws := &writeStore{}
+		g := newGate(t, newStore(), writesBy, func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: window, Mutates: func(*http.Request) bool { return false }}
+		})
+		u := &upstream{}
+		rt := g.Wrap(u)
+		res := g.Bind(secret("key-a")).Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return sendAs(ctx, rt, http.MethodPost, "", "write", nil)
+		})
+		if res.Outcome != callgate.OutcomeOK || len(u.sends()) != 1 || len(ws.writes()) != 0 {
+			t.Errorf("Act = %+v, sent %d, counted %d; want the write sent and Mutates counting none", res, len(u.sends()), len(ws.writes()))
+		}
 	})
 }

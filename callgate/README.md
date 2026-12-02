@@ -71,7 +71,7 @@ Your classifier reads each error as a `Kind`: `OK`, `Refused`, `Limited`, `Trans
 
 ## Writes are sent once
 
-`Act` runs your write once and answers `OutcomeOK`, `OutcomeRefused` or `OutcomeUnknown`. callgate adds no `Idempotency-Key` header, so httpclient's retrying transport, which retries an unsafe method only with that header, never sends the write again. callgate adds no retry loop either. `Settle` re-reads an unknown write to learn whether it landed. Inside `Act`, mark every attempt whose method is not safe with `MarkWrite`, `true` for the write and `false` for a `POST` that only reads, such as a GraphQL query: an unmarked one is refused before it is sent.
+`Act` runs your write once and answers `OutcomeOK`, `OutcomeRefused` or `OutcomeUnknown`. callgate adds no `Idempotency-Key` header, so httpclient's retrying transport, which retries an unsafe method only with that header, never sends the write again. callgate adds no retry loop either. `Settle` re-reads an unknown write to learn whether it landed. Inside `Act`, `Config.WriteOf` tells each attempt whose method is not safe as a write or not, from your client's operation table, so a `POST` that only reads, such as a GraphQL query or a token mint, is no write. An attempt it does not know is refused before it is sent.
 
 [Writes and their outcome](docs/actions.md) covers the outcome rules and the cooldowns.
 

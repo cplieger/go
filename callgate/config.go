@@ -33,6 +33,11 @@ type Config struct {
 	TimeCap *TimeCap
 	// WriteCap counts writes in windows. Optional.
 	WriteCap *WriteCap
+	// WriteOf tells whether an attempt whose method is not safe may change
+	// the upstream, known false when it cannot tell; it is never asked about
+	// a safe method, which is a read. Inside Act an attempt it does not
+	// know, or any such attempt when it is nil, is refused unmarked_write.
+	WriteOf func(*http.Request) (write, known bool)
 	// Logger receives the gate's own failures, such as a disable record it
 	// could not write; nil is slog.Default().
 	Logger *slog.Logger
@@ -115,8 +120,9 @@ type TimeCap struct {
 
 // WriteCap is the write cap: every window is checked together.
 type WriteCap struct {
-	// Mutates marks the attempts that count; nil counts every request whose
-	// method is not GET or HEAD.
+	// Mutates tells the attempts that count; nil counts Config.WriteOf's
+	// answer where it knows, else every method RFC 9110 section 9.2.1 does
+	// not define as safe.
 	Mutates func(*http.Request) bool
 	// Store keeps the counted writes across restarts. Required.
 	Store   WriteStore

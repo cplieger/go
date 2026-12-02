@@ -6,16 +6,12 @@ import (
 	"time"
 )
 
-// Wrap returns the per-attempt round tripper over next. An attempt on a held
-// pool, or naming no pool while any pool is held, is refused upstream_held;
-// a Background attempt on a pool at its TimeCap.PoolCap is refused
-// upstream_paced; a write the WriteCap counts is committed to its store and
-// drawn from the context's Reservation before it is sent (see Reserve),
-// counted under the WriteCap that Reservation was taken from. A refused
-// attempt is sent nowhere. Inside Act, an attempt whose method is not safe
-// and which carries no MarkWrite is refused unmarked_write. Every attempt
-// sent adds its response time, from the request to its body's end, to the
-// time cap's window.
+// Wrap returns the per-attempt round tripper over next. It refuses an
+// attempt with a *RefusedError and sends it nowhere: inside Act one whose
+// write fact is unknown, one on a held pool, a Background one at its pool's
+// time cap, and a write the WriteCap counts that finds no live reservation
+// or cannot be committed. Every attempt sent adds its response time to the
+// time cap's window. The rules and their order are in docs/write-cap.md.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
@@ -36,15 +32,15 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if seen != nil && seen.g != g {
 		seen = nil
 	}
-	write, marked := r.Context().Value(writeKey).(bool)
+	write, known := cfg.writeOf(r)
 	if seen != nil {
 		seen.arrive()
 	}
 	var err error
-	if seen != nil && seen.act && !marked && !safe(r.Method) {
+	if seen != nil && seen.act && !known {
 		err = g.unmarked(r)
 	} else {
-		err = g.admitSend(r, &cfg, pool)
+		err = g.admitSend(r, &cfg, pool, write, known)
 	}
 	if err != nil {
 		if r.Body != nil {
@@ -65,9 +61,9 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// admitSend is the rules per attempt after the write mark: the service's
+// admitSend is the rules per attempt after the write fact: the service's
 // state, then the write cap of the context's reservation or of cfg.
-func (g *Gate) admitSend(r *http.Request, cfg *Config, pool string) error {
+func (g *Gate) admitSend(r *http.Request, cfg *Config, pool string, write, known bool) error {
 	if err := g.admitAttempt(r, pool); err != nil {
 		return err
 	}
@@ -76,7 +72,7 @@ func (g *Gate) admitSend(r *http.Request, cfg *Config, pool string) error {
 	if res != nil && res.g == g {
 		wc = res.wc
 	}
-	if wc != nil && mutates(wc, r) {
+	if wc != nil && mutates(wc, r, write, known) {
 		return g.turnOver(r, res, wc, cfg.Service)
 	}
 	return nil
@@ -98,13 +94,13 @@ func (g *Gate) admitAttempt(r *http.Request, pool string) error {
 	return nil
 }
 
-// unmarked logs and refuses an attempt inside Act that may write and carries
-// no mark.
+// unmarked logs and refuses an attempt inside Act whose write fact is
+// unknown.
 func (g *Gate) unmarked(r *http.Request) error {
 	g.mu.Lock()
 	svc, name, logger := g.cfg.Service, g.name, g.logger
 	g.mu.Unlock()
-	logger.ErrorContext(r.Context(), "callgate: an attempt inside Act was refused before it was sent: its method is not safe and it carries no MarkWrite", "gate", name, "method", r.Method)
+	logger.ErrorContext(r.Context(), "callgate: an attempt inside Act was refused before it was sent: its method is not safe and Config.WriteOf does not know whether it writes", "gate", name, "method", r.Method)
 	return &RefusedError{Code: CodeUnmarkedWrite, Service: svc, Err: ErrUnmarkedWrite}
 }
 
@@ -118,20 +114,23 @@ func safe(method string) bool {
 	return false
 }
 
+// writeOf is r's write fact: a safe method is a read whatever WriteOf
+// would answer, and any other method is unknown under a nil WriteOf.
+func (c *Config) writeOf(r *http.Request) (write, known bool) {
+	switch {
+	case safe(r.Method):
+		return false, true
+	case c.WriteOf == nil:
+		return false, false
+	}
+	return c.WriteOf(r)
+}
+
 // config is the gate's Config now.
 func (g *Gate) config() Config {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.cfg
-}
-
-// MarkWrite marks the attempts sent on ctx as a write or not, for Act to
-// decide its outcome by. Inside Act an attempt whose method RFC 9110 section
-// 9.2.1 does not define as safe must carry a mark: a GraphQL query or a token
-// mint sent as a POST is marked false. The mark decides nothing for the
-// write cap, which counts by WriteCap.Mutates.
-func MarkWrite(ctx context.Context, write bool) context.Context {
-	return context.WithValue(ctx, writeKey, write)
 }
 
 // WithPriority marks a Background call to be served in Person order: a

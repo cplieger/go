@@ -287,6 +287,20 @@ func (u *upstream) sends() []string {
 
 func poolOf(r *http.Request) string { return r.Header.Get("X-Pool") }
 
+// writeOf reads an attempt's write fact from its X-Write header.
+func writeOf(r *http.Request) (write, known bool) {
+	switch r.Header.Get("X-Write") {
+	case "write":
+		return true, true
+	case "read":
+		return false, true
+	}
+	return false, false
+}
+
+// writesBy is a Config mod telling writes by writeOf.
+func writesBy(c *callgate.Config) { c.WriteOf = writeOf }
+
 // attempt sends one GET on pool through rt, reads its body to the end, and
 // answers then, or the transport's own error.
 func attempt(rt http.RoundTripper, pool string, then error) func(context.Context) error {
@@ -296,11 +310,20 @@ func attempt(rt http.RoundTripper, pool string, then error) func(context.Context
 }
 
 func send(ctx context.Context, rt http.RoundTripper, method, pool string, then error) error {
+	return sendAs(ctx, rt, method, pool, "", then)
+}
+
+// sendAs is send with the attempt's X-Write header set to fact, which
+// writeOf reads: "write", "read", or "" for no answer.
+func sendAs(ctx context.Context, rt http.RoundTripper, method, pool, fact string, then error) error {
 	req, err := http.NewRequestWithContext(ctx, method, "http://upstream.test/", http.NoBody)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("X-Pool", pool)
+	if fact != "" {
+		req.Header.Set("X-Write", fact)
+	}
 	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		return err

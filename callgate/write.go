@@ -218,11 +218,15 @@ func (g *Gate) turnOver(r *http.Request, res *Reservation, wc *WriteCap, svc str
 	return nil
 }
 
-// mutates reports whether r counts toward wc: wc.Mutates when set, else
-// every method RFC 9110 section 9.2.1 does not define as safe.
-func mutates(wc *WriteCap, r *http.Request) bool {
-	if wc.Mutates != nil {
+// mutates reports whether r, with its write fact, counts toward wc:
+// wc.Mutates when set, else the fact when known, else every method RFC 9110
+// section 9.2.1 does not define as safe.
+func mutates(wc *WriteCap, r *http.Request, write, known bool) bool {
+	switch {
+	case wc.Mutates != nil:
 		return wc.Mutates(r)
+	case known:
+		return write
 	}
 	return !safe(r.Method)
 }

@@ -486,7 +486,7 @@ func TestActWriteThenRefusedRead(t *testing.T) {
 		}, callgate.OutcomeRefused},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
-			g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = poolOf })
+			g := newGate(t, newStore(), writesBy, func(c *callgate.Config) { c.PoolOf = poolOf })
 			b := g.Bind(secret("key-a"))
 			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodPost {
@@ -496,7 +496,7 @@ func TestActWriteThenRefusedRead(t *testing.T) {
 			}))
 			_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(20 * time.Minute)})))
 			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-				_ = send(callgate.MarkWrite(ctx, true), rt, http.MethodPost, "graphql", nil)
+				_ = sendAs(ctx, rt, http.MethodPost, "graphql", "write", nil)
 				return send(ctx, rt, http.MethodGet, "core", nil)
 			})
 			if res.Outcome != tc.want {
@@ -522,7 +522,7 @@ func TestActUnsureAfterWrite(t *testing.T) {
 		reads int
 	}{{"read_after", 1}, {"write_last", 0}} {
 		inBubble(t, tc.name, func(t *testing.T) {
-			g := newGate(t, newStore())
+			g := newGate(t, newStore(), writesBy)
 			b := g.Bind(secret("key-a"))
 			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodPost {
@@ -531,7 +531,7 @@ func TestActUnsureAfterWrite(t *testing.T) {
 				return status(http.StatusOK)(r)
 			}))
 			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-				if err := send(callgate.MarkWrite(ctx, true), rt, http.MethodPost, "", nil); err != nil {
+				if err := sendAs(ctx, rt, http.MethodPost, "", "write", nil); err != nil {
 					return err
 				}
 				for range tc.reads {
@@ -548,9 +548,9 @@ func TestActUnsureAfterWrite(t *testing.T) {
 	}
 }
 
-// TestActWriteByMark: Act tells a write by its mark, whatever the WriteCap
+// TestActWriteByWriteOf: Act tells a write by WriteOf, whatever the WriteCap
 // counts, and an answered read-back never hides a write that may have run.
-func TestActWriteByMark(t *testing.T) {
+func TestActWriteByWriteOf(t *testing.T) {
 	notFound := okErr(http.StatusNotFound)
 	for _, tc := range []struct {
 		put       roundTripFunc
@@ -565,7 +565,7 @@ func TestActWriteByMark(t *testing.T) {
 		{name: "accepted_put_then_refused_post", put: status(http.StatusOK), back: status(http.StatusNotFound), then: notFound, want: callgate.OutcomeOK},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
-			g := newGate(t, newStore(), func(c *callgate.Config) {
+			g := newGate(t, newStore(), writesBy, func(c *callgate.Config) {
 				if tc.uncounted {
 					c.WriteCap = &callgate.WriteCap{Store: &writeStore{}, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}, Mutates: func(*http.Request) bool { return false }}
 				}
@@ -578,11 +578,11 @@ func TestActWriteByMark(t *testing.T) {
 				return tc.back(r)
 			}))
 			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-				err := send(callgate.MarkWrite(ctx, true), rt, http.MethodPut, "", nil)
+				err := sendAs(ctx, rt, http.MethodPut, "", "write", nil)
 				if tc.back == nil {
 					return err
 				}
-				_ = send(callgate.MarkWrite(ctx, false), rt, http.MethodPost, "", nil)
+				_ = sendAs(ctx, rt, http.MethodPost, "", "read", nil)
 				return tc.then
 			})
 			if res.Outcome != tc.want {
@@ -607,13 +607,13 @@ func TestActReadsOnly(t *testing.T) {
 		}
 	})
 	inBubble(t, "read_cut_then_held", func(t *testing.T) {
-		g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = poolOf })
+		g := newGate(t, newStore(), writesBy, func(c *callgate.Config) { c.PoolOf = poolOf })
 		b := g.Bind(secret("key-a"))
 		rt := g.Wrap(roundTripFunc(cut))
 		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(20 * time.Minute)})))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			_ = send(ctx, rt, http.MethodGet, "graphql", nil)
-			return send(callgate.MarkWrite(ctx, true), rt, http.MethodPost, "core", nil)
+			return sendAs(ctx, rt, http.MethodPost, "core", "write", nil)
 		})
 		if res.Outcome != callgate.OutcomeRefused {
 			t.Errorf("Act = %+v, want OutcomeRefused: the write was refused before it was sent", res)
@@ -622,54 +622,101 @@ func TestActReadsOnly(t *testing.T) {
 	})
 }
 
-// TestActWriteMark: inside Act the caller's mark tells a write, never the
-// method. A safe method needs no mark, and any other method with none is
-// refused before it is sent.
-func TestActWriteMark(t *testing.T) {
+// TestActWriteOf: inside Act the write fact is WriteOf's answer per
+// attempt, a safe method is never the write, and an attempt whose method is
+// not safe and whose fact is unknown is refused before it is sent.
+func TestActWriteOf(t *testing.T) {
 	conflict := okErr(http.StatusConflict)
-	inBubble(t, "post_marked_read", func(t *testing.T) {
-		g := newGate(t, newStore())
+	inBubble(t, "token_mints_then_conflict", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy)
 		b := g.Bind(secret("key-a"))
-		rt := g.Wrap(status(http.StatusOK))
+		sends := 0
+		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			sends++
+			if r.Header.Get("X-Write") == "read" {
+				return status(http.StatusCreated)(r)
+			}
+			return status(http.StatusConflict)(r)
+		}))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-			return send(callgate.MarkWrite(ctx, false), rt, http.MethodPost, "graphql", conflict)
+			for range 3 {
+				if err := sendAs(ctx, rt, http.MethodPost, "", "read", nil); err != nil {
+					return err
+				}
+			}
+			return sendAs(ctx, rt, http.MethodPost, "", "write", conflict)
 		})
-		if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, conflict) {
-			t.Errorf("Act = %+v, want OutcomeRefused with fn's error: the answered POST was a read", res)
+		if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, conflict) || sends != 4 {
+			t.Errorf("Act = %+v after %d sends, want OutcomeRefused with fn's error after 4: the write was answered 409", res, sends)
 		}
 	})
-	inBubble(t, "post_marked_write", func(t *testing.T) {
-		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
-		rt := g.Wrap(status(http.StatusCreated))
-		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-			return send(callgate.MarkWrite(ctx, true), rt, http.MethodPost, "", conflict)
+	for _, code := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		inBubble(t, fmt.Sprintf("detection_get_%d", code), func(t *testing.T) {
+			g := newGate(t, newStore(), func(c *callgate.Config) {
+				c.WriteOf = func(*http.Request) (bool, bool) { return true, true }
+			})
+			b := g.Bind(secret("key-a"))
+			rt := g.Wrap(status(code))
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				return sendAs(ctx, rt, http.MethodGet, "", "write", conflict)
+			})
+			if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, conflict) {
+				t.Errorf("Act = %+v, want OutcomeRefused with fn's error: only a GET was sent", res)
+			}
 		})
-		if res.Outcome != callgate.OutcomeOK || res.Err != nil {
-			t.Errorf("Act = %+v, want OutcomeOK: the marked write was answered 2xx", res)
-		}
-	})
-	inBubble(t, "post_unmarked", func(t *testing.T) {
-		logs, buf := logTo()
-		g := newGate(t, newStore(), logs)
+	}
+	inBubble(t, "post_read", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy)
 		b := g.Bind(secret("key-a"))
 		u := &upstream{}
 		rt := g.Wrap(u)
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
-			return send(ctx, rt, http.MethodPost, "", nil)
+			return sendAs(ctx, rt, http.MethodPost, "graphql", "read", conflict)
 		})
-		if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, callgate.ErrUnmarkedWrite) {
-			t.Errorf("Act = %+v, want OutcomeRefused with ErrUnmarkedWrite", res)
-		}
-		refusal(t, res.Err, "unmarked_write")
-		if n := len(u.sends()); n != 0 {
-			t.Errorf("an unmarked POST reached the transport %d times, want 0", n)
-		}
-		if !strings.Contains(buf.String(), "level=ERROR") {
-			t.Errorf("logs = %q, want the unmarked write at ERROR", buf.String())
+		if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, conflict) || len(u.sends()) != 1 {
+			t.Errorf("Act = %+v after %d sends, want OutcomeRefused with fn's error after 1: the answered POST was a read", res, len(u.sends()))
 		}
 	})
-	inBubble(t, "get_unmarked", func(t *testing.T) {
+	inBubble(t, "post_write", func(t *testing.T) {
+		g := newGate(t, newStore(), writesBy)
+		b := g.Bind(secret("key-a"))
+		rt := g.Wrap(status(http.StatusCreated))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return sendAs(ctx, rt, http.MethodPost, "", "write", conflict)
+		})
+		if res.Outcome != callgate.OutcomeOK || res.Err != nil {
+			t.Errorf("Act = %+v, want OutcomeOK: the write was answered 2xx", res)
+		}
+	})
+	for _, tc := range []struct {
+		mod  func(*callgate.Config)
+		name string
+	}{
+		{name: "post_unknown", mod: writesBy},
+		{name: "post_nil_writeof", mod: func(*callgate.Config) {}},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			logs, buf := logTo()
+			g := newGate(t, newStore(), logs, tc.mod)
+			b := g.Bind(secret("key-a"))
+			u := &upstream{}
+			rt := g.Wrap(u)
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				return send(ctx, rt, http.MethodPost, "", nil)
+			})
+			if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, callgate.ErrUnmarkedWrite) {
+				t.Errorf("Act = %+v, want OutcomeRefused with ErrUnmarkedWrite", res)
+			}
+			refusal(t, res.Err, "unmarked_write")
+			if n := len(u.sends()); n != 0 {
+				t.Errorf("a POST with no write fact reached the transport %d times, want 0", n)
+			}
+			if !strings.Contains(buf.String(), "level=ERROR") {
+				t.Errorf("logs = %q, want the refusal at ERROR", buf.String())
+			}
+		})
+	}
+	inBubble(t, "get_nil_writeof", func(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(secret("key-a"))
 		u := &upstream{}
@@ -678,7 +725,7 @@ func TestActWriteMark(t *testing.T) {
 			return send(ctx, rt, http.MethodGet, "", conflict)
 		})
 		if res.Outcome != callgate.OutcomeRefused || len(u.sends()) != 1 {
-			t.Errorf("Act = %+v after %d sends, want an unmarked GET sent as a read and OutcomeRefused", res, len(u.sends()))
+			t.Errorf("Act = %+v after %d sends, want a GET sent as a read and OutcomeRefused", res, len(u.sends()))
 		}
 	})
 	inBubble(t, "call_needs_none", func(t *testing.T) {
@@ -690,7 +737,7 @@ func TestActWriteMark(t *testing.T) {
 			return send(ctx, rt, http.MethodPost, "", nil)
 		})
 		if err != nil || len(u.sends()) != 1 {
-			t.Errorf("Call = %v after %d sends, want an unmarked POST outside Act sent", err, len(u.sends()))
+			t.Errorf("Call = %v after %d sends, want a POST with no write fact outside Act sent", err, len(u.sends()))
 		}
 	})
 }

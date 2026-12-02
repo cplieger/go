@@ -25,11 +25,10 @@ const (
 	priorityKey
 	reservationKey
 	sentKey
-	writeKey
 )
 
 // attempts is what g's Wrap saw of one call's attempts; act is set under
-// Act, where every attempt that may write must carry a mark.
+// Act, where every attempt that may write needs a known write fact.
 type attempts struct {
 	g   *Gate
 	tr  trail
@@ -136,10 +135,11 @@ type callEnd struct {
 	ran    bool
 }
 
-// run admits, waits and runs fn on ctx. With detach, fn and its learning
-// run on ctx's values and deadline without its cancel, and a ctx cancelled
-// before the send runs nothing.
-func (b *Binding) run(ctx context.Context, c Class, detach bool, fn func(context.Context) error) (callEnd, error) {
+// run admits, waits and runs fn on ctx. With act, for Act, fn and its
+// learning run on ctx's values and deadline without its cancel, a ctx
+// cancelled before the send runs nothing, and Wrap refuses an attempt whose
+// write fact is unknown.
+func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Context) error) (callEnd, error) {
 	if c < Person || c > Held {
 		return callEnd{result: resultError}, errClass
 	}
@@ -165,7 +165,7 @@ func (b *Binding) run(ctx context.Context, c Class, detach bool, fn func(context
 	var end callEnd
 	// Deferred, so a fn that panics still hands its trial on.
 	defer func() { b.g.endTrials(run, end.answer, end.result == resultOK) }()
-	if detach {
+	if act {
 		if cerr := ctx.Err(); cerr != nil {
 			end.result = resultCanceled
 			return end, cerr
@@ -174,8 +174,7 @@ func (b *Binding) run(ctx context.Context, c Class, detach bool, fn func(context
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
-	// Only Act detaches, and only Act asks a mark of a write.
-	seen := &attempts{g: b.g, act: detach}
+	seen := &attempts{g: b.g, act: act}
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}

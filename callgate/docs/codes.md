@@ -19,11 +19,11 @@ Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it name
 
 Each code but `upstream_credential_disabled` carries `retry_after_ms` and a `Retry-After` header when its `Until` is known. 503 with `Retry-After` is the status for a service the server cannot reach for now (RFC 9110 section 15.6.4), and 429 is for the app's own rate (RFC 6585 section 4).
 
-Two more codes never come from `callwire.CodeSpecs`:
+Three more codes never come from `callwire.CodeSpecs`:
 
 - `store_unavailable` answers a write-cap store that failed. It is the server's own code, already in every app's catalog, so callgate names it and never declares it again.
 - `write_unreserved` is a write sent under no live reservation. It is a fault in the app's code and never reaches the wire.
-- `unmarked_write` is an attempt inside `Act` whose method is not safe and which carries no `MarkWrite`. It wraps `ErrUnmarkedWrite`, is a fault in the app's code and never reaches the wire.
+- `unmarked_write` is an attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know. It wraps `ErrUnmarkedWrite`, is a fault in the app's code and never reaches the wire.
 
 ## Answering a refusal
 
