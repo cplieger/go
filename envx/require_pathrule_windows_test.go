@@ -30,3 +30,35 @@ func TestSecret_trailing_dot_alias_of_a_directory_is_refused(t *testing.T) {
 		t.Errorf("value = %q for a refused path, want empty: a broken pointer never falls through to KEY", v)
 	}
 }
+
+// TestSecretFilePath_Windows_spellings pins the path rule on the Windows path
+// forms (https://learn.microsoft.com/en-us/dotnet/standard/io/file-path-formats):
+// a drive-relative or UNC path written as Clean writes it is returned as
+// written, and one with a ".." component or a spelling Clean rewrites, such as
+// a forward slash, is refused before anything is opened.
+func TestSecretFilePath_Windows_spellings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		path string
+		want error
+	}{
+		"drive-relative":                {path: `C:token`},
+		"drive-relative in a directory": {path: `C:secrets\token`},
+		"UNC":                           {path: `\\host\share\token`},
+		"an absolute traversal":         {path: `C:\run\..\token`, want: ErrSecretFilePathRejected},
+		"a drive-relative traversal":    {path: `C:secrets\..\token`, want: ErrSecretFilePathRejected},
+		"a UNC traversal":               {path: `\\host\share\a\..\token`, want: ErrSecretFilePathRejected},
+		"a traversal above a UNC share": {path: `\\host\share\..\token`, want: ErrSecretFilePathRejected},
+		"forward slashes":               {path: `C:/run/token`, want: ErrSecretFilePathRejected},
+		"a doubled separator":           {path: `C:\run\\token`, want: ErrSecretFilePathRejected},
+	} {
+		path, want := tc.path, tc.want
+		t.Run(name, func(t *testing.T) {
+			src := Source{Lookup: mapLookup(map[string]string{"ENVX_WIN_FILE": path})}
+			got, ok, err := src.SecretFilePath("ENVX_WIN")
+			assertSecretErr(t, err, want)
+			if want == nil && (got != path || !ok) {
+				t.Errorf("SecretFilePath = (%q, %v), want (%q, true)", got, ok, path)
+			}
+		})
+	}
+}

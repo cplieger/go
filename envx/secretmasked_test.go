@@ -18,7 +18,7 @@ func TestSecretAnswersMasked(t *testing.T) {
 	getters := map[string]func(Key) (masked.Secret, error){
 		"Secret": Secret,
 		"SecretWithSource": func(k Key) (masked.Secret, error) {
-			v, _, err := SecretWithSource(k)
+			v, _, _, err := SecretWithSource(k)
 			return v, err
 		},
 	}
@@ -26,7 +26,7 @@ func TestSecretAnswersMasked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Run("env channel", func(t *testing.T) {
 				t.Setenv("ENVX_MASKED", text)
-				t.Setenv("ENVX_MASKED_FILE", "")
+				unsetEnv(t, "ENVX_MASKED_FILE")
 				checkMasked(t, get, text)
 			})
 			t.Run("file channel", func(t *testing.T) {

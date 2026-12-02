@@ -7,10 +7,9 @@
 // [String] takes no fallback; compose one with cmp.Or.
 //
 // Require errors on a missing mandatory variable; Secret also reads a
-// Docker-style KEY_FILE secret file, with each failure class a sentinel, and
-// returns the value as a masked.Secret that no printer shows.
+// Docker-style KEY_FILE secret file, refuses a blank KEY_FILE, names each
+// failure with a sentinel and never the path, and returns a masked.Secret.
 // BoolStrict, IntStrict and DurationStrict return (value, ok, error) and
-// never log. A Source carries the same getters over an injected environment.
-//
-// envx holds no state and starts no goroutines.
+// never log. A Source carries every getter and secret call over an injected
+// environment and file opener. envx holds no state and starts no goroutines.
 package envx
