@@ -1018,20 +1018,7 @@ func TestNotDurable(t *testing.T) {
 			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
 		}
 		*on = false
-		if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) {
-			t.Errorf("Retire = %v, want ErrNotDurable", err)
-		}
-		if err := f.Rotate(t.Context()); err != nil {
-			t.Fatalf("Rotate once durable: %v", err)
-		}
-		rotated := f.Sealer().KeyIDs()
-		if rotated.Previous != ids.Current || rotated != lineIDs(readKeyLines(t, path)) {
-			t.Errorf("KeyIDs after Rotate = %+v, want the file's new key over %s", rotated, ids.Current)
-		}
-		if err := f.Retire(t.Context()); err != nil {
-			t.Fatalf("Retire after the durable Rotate: %v", err)
-		}
-		checkSeals(t, f.Sealer(), KeyIDs{Current: rotated.Current})
+		checkRotateRetry(t, f, path, ids)
 	})
 	// After a non-durable Rotate, a Retire or Rotate whose lease, directory
 	// or file check is refused or cannot tell writes nothing and answers that
@@ -1114,22 +1101,87 @@ func TestNotDurable(t *testing.T) {
 			checkSeals(t, f.Sealer(), ids)
 			restore()
 			checkInUse(t, path)
-			if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) {
-				t.Errorf("Retire once the check passes = %v, want ErrNotDurable", err)
-			}
-			if err := f.Rotate(t.Context()); err != nil {
-				t.Fatalf("Rotate once the check passes = %v, want nil over its own write", err)
-			}
-			rotated := f.Sealer().KeyIDs()
-			if rotated.Previous != ids.Current || rotated != lineIDs(readKeyLines(t, path)) {
-				t.Errorf("KeyIDs after Rotate = %+v, want the file's new key over %s", rotated, ids.Current)
-			}
-			if err := f.Retire(t.Context()); err != nil {
-				t.Fatalf("Retire after the durable Rotate: %v", err)
-			}
-			checkSeals(t, f.Sealer(), KeyIDs{Current: rotated.Current})
+			checkRotateRetry(t, f, path, ids)
 		})
 	}
+	// A retry whose write fails before its rename leaves f's uninstalled
+	// write at the path (filesafe's WriteError: the data did not reach the
+	// final path), so it answers that error, write(2)'s ENOSPC here, and
+	// keeps the lease and the record; a later retry writes over that file.
+	for _, tc := range []struct {
+		name  string
+		start func(t *testing.T, path string) *KeyFile
+		write func(*KeyFile, context.Context) error
+		after func(t *testing.T, f *KeyFile, path string, ids KeyIDs)
+	}{
+		{"Create", openKeyless, (*KeyFile).Create, func(t *testing.T, f *KeyFile, path string, _ KeyIDs) {
+			if err := f.Create(t.Context()); err != nil {
+				t.Fatalf("Create over its own write = %v, want nil", err)
+			}
+			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+		}},
+		{"Rotate", createKeyFile, (*KeyFile).Rotate, checkRotateRetry},
+		{"Retire", func(t *testing.T, path string) *KeyFile {
+			f := createKeyFile(t, path)
+			if err := f.Rotate(t.Context()); err != nil {
+				t.Fatalf("Rotate: %v", err)
+			}
+			return f
+		}, (*KeyFile).Retire, func(t *testing.T, f *KeyFile, _ string, ids KeyIDs) {
+			if err := f.Retire(t.Context()); err != nil {
+				t.Fatalf("Retire over its own write = %v, want nil", err)
+			}
+			checkSeals(t, f.Sealer(), KeyIDs{Current: ids.Current})
+		}},
+	} {
+		t.Run(tc.name+" retried with its write failing", func(t *testing.T) {
+			path := filepath.Join(privateDir(t), "sealing.key")
+			f := tc.start(t, path)
+			ids := f.Sealer().KeyIDs()
+			on := notDurable(t)
+			if err := tc.write(f, t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("%s = %v, want ErrNotDurable", tc.name, err)
+			}
+			*on = false
+			before := statePath(t, path)
+			failing := true
+			stubWriteFile(t, func(ctx context.Context, p string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+				if failing {
+					return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.ENOSPC}
+				}
+				return filesafe.WriteFile(ctx, p, data, opts...)
+			})
+			checkErr(t, tc.write(f, t.Context()), path, []error{syscall.ENOSPC}, []error{ErrKeyExists, ErrKeyFileChanged, ErrNotDurable})
+			checkUnchanged(t, path, before)
+			if got := f.Sealer().KeyIDs(); got != ids {
+				t.Errorf("KeyIDs = %+v, want %+v kept", got, ids)
+			}
+			checkInUse(t, path)
+			failing = false
+			tc.after(t, f, path, ids)
+		})
+	}
+}
+
+// checkRotateRetry checks a KeyFile holding the one key ids names, with its
+// uninstalled Rotate at path: Retire answers ErrNotDurable, a Rotate installs
+// a new key over ids.Current, and Retire then installs that key alone.
+func checkRotateRetry(t *testing.T, f *KeyFile, path string, ids KeyIDs) {
+	t.Helper()
+	if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) {
+		t.Errorf("Retire over the uninstalled Rotate = %v, want ErrNotDurable", err)
+	}
+	if err := f.Rotate(t.Context()); err != nil {
+		t.Fatalf("Rotate over its own write = %v, want nil", err)
+	}
+	rotated := f.Sealer().KeyIDs()
+	if rotated.Previous != ids.Current || rotated != lineIDs(readKeyLines(t, path)) {
+		t.Errorf("KeyIDs after Rotate = %+v, want the file's new key over %s", rotated, ids.Current)
+	}
+	if err := f.Retire(t.Context()); err != nil {
+		t.Fatalf("Retire after the durable Rotate: %v", err)
+	}
+	checkSeals(t, f.Sealer(), KeyIDs{Current: rotated.Current})
 }
 
 // TestCloseDuringWrite checks the Close godoc: it waits for a key-file write
