@@ -231,7 +231,7 @@ func TestKindsEmit(t *testing.T) {
 		"  decode: (v: unknown, status: number): Item => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return decodeItem(v);\n  },\n",
-		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError>> {\n  return clientRequest<Item, GetItemError>(getItemEndpoint.request(), getItemEndpoint.decode, opts);\n}",
+		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError, 200>> {\n  return clientRequest<Item, GetItemError, 200>(getItemEndpoint.request(), getItemEndpoint.decode, opts);\n}",
 		"  decode: (v: unknown, status: number): Item[] => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n  },\n",
@@ -239,15 +239,15 @@ func TestKindsEmit(t *testing.T) {
 		"  decode: (_v: unknown, status: number): undefined => {\n" +
 			"    if (status !== 204) {\n      throw new globalThis.TypeError(`$: expected status 204, got ${status}`);\n    }\n" +
 			"    return undefined;\n  },\n",
-		"globalThis.Promise<ClientResult<undefined, DeleteItemError>>",
+		"globalThis.Promise<ClientResult<undefined, DeleteItemError, 204>>",
 		"      answers: { 200: { body: \"bytes\", types: [\"text/vtt\"] } },\n",
 		"      answers: { 204: { body: \"none\" } },\n",
 		"      answers: { 200: { body: \"json\" } },\n",
 		"      answers: { 200: { body: \"bytes\", types: [\"text/event-stream\"] } },\n",
-		"      answers: { 302: { body: \"none\" } },\n",
+		"      answers: {},\n",
 		"    return decodeBlob(v);\n",
 		"function decodeBlob(v: unknown): globalThis.Blob {",
-		"globalThis.Promise<ClientResult<globalThis.Blob, RenderError>>",
+		"globalThis.Promise<ClientResult<globalThis.Blob, RenderError, 200>>",
 		"export const streamEndpoint = {",
 		"export const callbackEndpoint = {\n  name: \"callback\",\n  method: \"GET\",\n  path: \"/api/cb\",\n  codes: callbackCodes,\n  statuses: [302],\n",
 		"    if (status !== 302) {\n",
@@ -314,15 +314,15 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 200:\n        return decodeJob(v);\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 201 or 200, got ${status}`);\n" +
 			"    }\n  },\n",
-		"export function register(opts?: ClientOpts): globalThis.Promise<ClientResult<Job, RegisterError>> {\n" +
-			"  return clientRequest<Job, RegisterError>(registerEndpoint.request(), registerEndpoint.decode, opts);\n}",
+		"export function register(opts?: ClientOpts): globalThis.Promise<ClientResult<Job, RegisterError, 201 | 200>> {\n" +
+			"  return clientRequest<Job, RegisterError, 201 | 200>(registerEndpoint.request(), registerEndpoint.decode, opts);\n}",
 		"  decode: (v: unknown, status: number): Position | undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodePosition(v);\n" +
 			"      case 204:\n        return undefined;\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);\n" +
 			"    }\n  },\n",
-		"globalThis.Promise<ClientResult<Position | undefined, WaitEventsError>>",
+		"globalThis.Promise<ClientResult<Position | undefined, WaitEventsError, 200 | 204>>",
 		"  decode: (v: unknown, status: number): Item | Job | Item[] => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodeItem(v);\n" +
@@ -330,7 +330,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 206:\n        return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 200, 202 or 206, got ${status}`);\n" +
 			"    }\n  },\n",
-		"globalThis.Promise<ClientResult<Item | Job | Item[], BatchError>>",
+		"globalThis.Promise<ClientResult<Item | Job | Item[], BatchError, 200 | 202 | 206>>",
 		"import { decodeArray } from \"./validators.gen.js\";",
 		"  decode: (v: unknown, status: number): undefined | Item => {\n" +
 			"    switch (status) {\n" +
@@ -338,7 +338,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      case 200:\n        return decodeItem(v);\n" +
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 204 or 200, got ${status}`);\n" +
 			"    }\n  },\n",
-		"globalThis.Promise<ClientResult<undefined | Item, TouchError>>",
+		"globalThis.Promise<ClientResult<undefined | Item, TouchError, 204 | 200>>",
 		"  decode: (v: unknown, status: number): globalThis.Blob | undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodeBlob(v);\n" +
@@ -346,7 +346,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);\n" +
 			"    }\n  },\n",
 		"function decodeBlob(v: unknown): globalThis.Blob {",
-		"globalThis.Promise<ClientResult<globalThis.Blob | undefined, ThumbError>>",
+		"globalThis.Promise<ClientResult<globalThis.Blob | undefined, ThumbError, 200 | 204>>",
 		"export const feedEndpoint = {",
 		"  statuses: [200, 204],\n  request(): EndpointSpec {\n",
 		"  decode: (_v: unknown, status: number): undefined => {\n" +

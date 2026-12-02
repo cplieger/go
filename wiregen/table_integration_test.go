@@ -81,19 +81,28 @@ respondWith(() => ({ status: 200, body: "jpeg" }));
 const fresh = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
 log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob : fresh);
 `
-	var codes []byte
-	for _, ep := range tableRows(derivedTable(t)) {
-		if ep.Name == "covers.get" {
-			codes, _ = json.Marshal(ep.Errors)
+	var codes, noEffect []byte
+	d := derivedTable(t)
+	for _, ep := range tableRows(d) {
+		if ep.Name != "covers.get" {
+			continue
 		}
+		codes, _ = json.Marshal(ep.Errors)
+		var flagged []string
+		for _, c := range ep.Errors {
+			if s, ok := d.Catalog.Lookup(c); ok && s.NoEffect {
+				flagged = append(flagged, string(c))
+			}
+		}
+		noEffect, _ = json.Marshal(flagged)
 	}
 	out := runHTTPWireTS(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main})
 	want := strings.Join([]string{
 		`given {"ok":true,"status":304,"notModified":true,"headers":{}}`,
-		`given.spec {"method":"GET","path":"/api/covers/a","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `}`,
+		`given.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
 		`given.narrowed 304`,
 		`omitted {"ok":false,"failure":"decode","status":304,"headers":{}}`,
-		`omitted.spec {"method":"GET","path":"/api/covers/a","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `}`,
+		`omitted.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
 		`fresh true`,
 		"",
 	}, "\n")

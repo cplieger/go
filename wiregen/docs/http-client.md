@@ -33,8 +33,8 @@ An app serving two tables, such as its product API and a host's own, runs `Gener
 
 - `NotesReadArgs`, a readonly interface of its path parameters, query fields, `body` and the formatted header arguments a row's fields give it. A parameter or query field keeps its field's JSDoc.
 - `NotesReadError`, the union of its error codes.
-- `notesReadEndpoint`, a descriptor `{name, method, path, codes, statuses, request(args), decode}`. `path` is the template with its `{name}` placeholders, and `statuses` the success statuses, the primary first. `request` returns the transport's `EndpointSpec`, or `undefined` when an argument is refused (below): placeholders percent-encoded, the query folded into `path` with undefined values skipped and a list sent as one `name=value` per element, the formatted headers when given, a JSON body as `{kind: "json", value}`, `answers`, `ifNoneMatch` when given, and `codes`, the error union's members. `answers` maps each success status to its body: `{body: "json"}`, `{body: "none"}`, or `{body: "bytes", types}` with a raw endpoint's media types (`text/event-stream` for a stream). `decode(v, status)` decodes the body the answer's status declares and throws a `TypeError` on any other status.
-- and for a `JSON` or `Raw` row, a function `notesRead(args, opts)` returning `globalThis.Promise<ClientResult<T, NotesReadError>>`.
+- `notesReadEndpoint`, a descriptor `{name, method, path, codes, statuses, request(args), decode}`. `path` is the template with its `{name}` placeholders, and `statuses` the success statuses, the primary first. `request` returns the transport's `EndpointSpec`, or `undefined` when an argument is refused (below): placeholders percent-encoded, the query folded into `path` with undefined values skipped and a list sent as one `name=value` per element, `operation` (the row's name, its `operationId`), the formatted headers when given, a JSON body as `{kind: "json", value}`, `answers`, `ifNoneMatch` when given, `codes`, the error union's members, and `noEffect`, the members whose catalog entry is `NoEffect`, in the union's order. `answers` maps each 2xx success status to its body: `{body: "json"}`, `{body: "none"}`, or `{body: "bytes", types}` with a raw endpoint's media types (`text/event-stream` for a stream). A redirect row's `answers` is empty, since a transport answers no status outside 2xx; its `statuses` keep the redirects a navigation follows. `decode(v, status)` decodes the body the answer's status declares and throws a `TypeError` on any other status.
+- and for a `JSON` or `Raw` row, a function `notesRead(args, opts)` returning `globalThis.Promise<ClientResult<T, NotesReadError, S>>`, where `S` is the union of the row's success statuses as literals, so a caller narrows a success by its `status`.
 
 ```ts
 export interface NotesSaveArgs {
@@ -42,12 +42,12 @@ export interface NotesSaveArgs {
   readonly body: NoteEdit;
 }
 
-export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError>> {
-  return clientRequest<Note, NotesSaveError>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
+export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError, 200>> {
+  return clientRequest<Note, NotesSaveError, 200>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
 }
 ```
 
-An event-stream or redirect endpoint gets its descriptor only, whose `request` names the URL to open or navigate to. The arguments object may be omitted when every member is optional. `ClientOpts` carries an optional `signal`, `timeoutMs` and `expect`, the account the screen was built for, which the function passes to the transport unchanged. A `Keyed` row's function takes `opts: KeyedOpts` instead, `ClientOpts` plus a required `attempt: {state: ActionState; request: Prepared}`, the action it sends, and returns `KeyedResult<T, E>`.
+An event-stream or redirect endpoint gets its descriptor only, whose `request` names the URL to open or navigate to. The arguments object may be omitted when every member is optional. `ClientOpts` carries an optional `signal`, `timeoutMs` and `expect`, the account the screen was built for, which the function passes to the transport unchanged. A `Keyed` row's function takes `opts: KeyedOpts` instead, `ClientOpts` plus a required `attempt: {state: ActionState; request: Prepared}`, the action it sends, and returns `KeyedResult<T, E, S>`.
 
 `ENDPOINTS` maps each endpoint's `Name` to its descriptor, sorted by name, so a test's fake server can answer every endpoint from the descriptors alone:
 
@@ -90,7 +90,7 @@ export const usersRegisterEndpoint = {
 } as const;
 ```
 
-`usersRegister` returns `ClientResult<Identity, UsersRegisterError>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ClientResult<Nudge | undefined, …>`. An endpoint with one success checks its one status the same way, and a bodiless one returns `undefined`.
+`usersRegister` returns `ClientResult<Identity, UsersRegisterError, 201 | 200>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ClientResult<Nudge | undefined, …, 200 | 204>`. An endpoint with one success checks its one status the same way, and a bodiless one returns `undefined`.
 
 ## A table's access and headers
 
@@ -108,7 +108,7 @@ An `IfMatch` row's function takes `ifMatch`, the tag a read answered. `request()
 
 A path argument is one segment, so `request()` also answers `undefined` for a string or enum placeholder that is empty, `.` or `..`, which a URL parser drops or pops ([WHATWG URL](https://url.spec.whatwg.org/#path-state)); the function returns the same `invalid` result. Every other value is sent through `encodeURIComponent`, so `a.b`, `...` and `%2E` reach the binder as written. A number or boolean placeholder is never refused.
 
-A `Conditional` row (a `Raw` GET whose 200 carries an `ETag`) also answers a bodiless `304` in the document. Its function takes an optional `ifNoneMatch`, the `ETag` of the copy the page holds, which `request()` puts in the spec's `ifNoneMatch` only when given. Its result type is `ClientResult<…>` widened by `{ok: true; status: 304; notModified: true; headers}`, the arm the transport answers a 304 with; no other row's result holds it.
+A `Conditional` row (a `Raw` GET whose 200 carries an `ETag`) also answers a bodiless `304` in the document. Its function takes an optional `ifNoneMatch`, the `ETag` of the copy the page holds, which `request()` puts in the spec's `ifNoneMatch` only when given; its `request()` returns the transport's `ConditionalSpec`. Called with `ifNoneMatch`, its function's result is `ClientResult<…> | NotModified`, the arm the transport answers a 304 with; called without it, the result has no 304 arm, and no other row's result holds one.
 
 ## A table's client constants
 
@@ -140,11 +140,12 @@ The table is validated before any file is written, and each failure is a named e
 
 The generated client calls `@cplieger/reactive/fetch`, which implements this contract; `WithTransportImport` names another module. Any module the client imports must export:
 
-- `type EndpointSpec = {method, path, headers?, body?: {kind: "json", value: unknown}, answers: Readonly<Record<number, AnswerShape>>, ifNoneMatch?: string, codes: readonly string[]}`, where `type AnswerShape = {body: "none"} | {body: "json"} | {body: "bytes", types: readonly string[]}`.
-- `type ClientResult<T, E extends string>`: on success `{ok: true, status, data: T, headers}`; on an error envelope whose code is in `spec.codes`, `{ok: false, failure: "http", status, code: E, envelope, headers}`; otherwise `{ok: false, failure, status, envelope?, headers?}`, where `failure` is `network`, `timeout`, `cancelled`, `invalid` or `decode`.
+- `type EndpointSpec = {method, path, operation: string, headers?, body?: {kind: "json", value: unknown}, answers: Readonly<Record<number, AnswerShape>>, codes: readonly string[], noEffect: readonly string[]}`, and `ConditionalSpec`, a GET spec that may carry `ifNoneMatch?: string`, where `type AnswerShape = {body: "none"} | {body: "json"} | {body: "bytes", types: readonly string[]}`.
+- `type ClientResult<T, E extends string, S extends number = number>`: on success `{ok: true, status: S, data: T, headers}`; on an error envelope whose code is in `spec.codes`, `{ok: false, failure: "http", status, code: E, envelope, headers}`; otherwise `{ok: false, failure, status, envelope?, headers?}`, where `failure` is `network`, `timeout`, `cancelled`, `invalid` or `decode`.
 - `type Expect = {account: string; generation: number}`, and the action-state types `ActionState` and `Prepared`.
-- `type KeyedResult<T, E extends string>`: a `ClientResult<T, E>` arm with a required `attempt: {key, binding, revision}`.
-- `clientRequest<T, E extends string>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal; timeoutMs?: number; expect?: Expect; attempt?: {state: ActionState; request: Prepared}}): Promise<ClientResult<T, E>>`, with an overload whose `opts.attempt` is required returning `Promise<KeyedResult<T, E>>`.
+- `type NotModified = {ok: true; status: 304; notModified: true; headers}`.
+- `type KeyedResult<T, E extends string, S extends number = number>`: a `ClientResult<T, E, S>` arm with a required `attempt: {key, binding, revision}`.
+- `clientRequest<T, E extends string, S extends number = number>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal; timeoutMs?: number; expect?: Expect; attempt?: {state: ActionState; request: Prepared}}): Promise<ClientResult<T, E, S>>`, with an overload taking a `ConditionalSpec` returning `Promise<ClientResult<T, E, S> | NotModified>` and one whose `opts.attempt` is required returning `Promise<KeyedResult<T, E, S>>`.
 
 `clientRequest` sends the request, adds `Wire-Version` on every method but GET and, with `opts.attempt`, `Idempotency-Key` from the attempt's state, and decodes a 2xx body with `decode(body, response.status)`, reading it as `spec.answers` declares for that status: a `Blob` for `bytes`, the parsed JSON for `json`, `undefined` for `none`. A `types` entry carries no parameters, and the transport compares a media type by type and subtype alone. A `decode` that throws, which includes an undeclared status, is a `decode` failure, and so is an error body that is no envelope or whose code `spec.codes` does not list. A spec carrying `ifNoneMatch` is sent with it as `If-None-Match`, and a 304 to it answers `{ok: true, status: 304, notModified: true, headers}` before any success check or body read; a 304 to any other spec is a `decode` failure. A failure is returned, never thrown. A module exporting only `EndpointSpec` is enough when the table has no `JSON` or `Raw` row.
 

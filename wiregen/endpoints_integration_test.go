@@ -177,24 +177,24 @@ func TestClientAgainstTransport(t *testing.T) {
 	out := runTS(t, clientRegistry(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
 	want := strings.Join([]string{
 		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
-		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"]}`,
+		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[]}`,
 		`getItem.opts {"timeoutMs":5000}`,
 		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
-		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","answers":{"200":{"body":"json"}},"codes":["internal_error"]}`,
+		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"listItems","answers":{"200":{"body":"json"}},"codes":["internal_error"],"noEffect":[]}`,
 		`listItems.bare "/api/items"`,
 		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
 		`listHolders.spec "/api/holders?path=a%2Fb&path=c&kind=movie&kind=series"`,
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
-		`startJob.spec {"method":"POST","path":"/api/jobs","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"]}`,
+		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"startJob","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"],"noEffect":["job_capacity"]}`,
 		`startJob.codes ["job_capacity","internal_error"]`,
 		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
 		`startJob.409 {"ok":false,"failure":"decode","status":409,"envelope":{"code":"not_listed","message":"no"},"headers":{}}`,
 		`deleteItem {"ok":true,"status":204,"headers":{}}`,
-		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","answers":{"204":{"body":"none"}},"codes":["internal_error"]}`,
+		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"deleteItem","answers":{"204":{"body":"none"}},"codes":["internal_error"],"noEffect":[]}`,
 		`adminUsers.spec "/api/users?key=7"`,
 		`poster ["image/jpeg","jpeg"]`,
-		`poster.spec {"method":"GET","path":"/api/items/r1/poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}},"codes":["internal_error"]}`,
+		`poster.spec {"method":"GET","path":"/api/items/r1/poster","operation":"poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}},"codes":["internal_error"],"noEffect":[]}`,
 		`register.201 {"ok":true,"status":201,"data":{"id":"j1"},"headers":{}}`,
 		`register.200 {"ok":true,"status":200,"data":{"id":"j1"},"headers":{}}`,
 		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{}}`,
@@ -204,8 +204,8 @@ func TestClientAgainstTransport(t *testing.T) {
 		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
 		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
-		`events.spec {"method":"GET","path":"/api/events","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":["internal_error"]}`,
-		`oidc.spec {"method":"GET","path":"/api/oidc/callback","answers":{"302":{"body":"none"}},"codes":["internal_error"]}`,
+		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":["internal_error"],"noEffect":[]}`,
+		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidcCallback","answers":{},"codes":["internal_error"],"noEffect":[]}`,
 		`rows [["adminUsers",[200]],["deleteItem",[204]],["events.stream",[200]],["getItem",[200]],["listHolders",[200]],["listItems",[200]],` +
 			`["oidcCallback",[302]],["poster",[200]],["startJob",[202]],["thumbnail",[200,204]],["users.register",[201,200]],["waitEvents",[200,204]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
@@ -346,10 +346,12 @@ console.log(JSON.stringify({
 }));
 `
 
-// TestEndpointSpecShape holds each fixture row's request() to the
-// client contract's EndpointSpec (draft 2): exactly method, path, headers
-// when any, a body only on a JSON-request row, answers per declared status
-// from its kind and media types, ifNoneMatch when given, and codes.
+// TestEndpointSpecShape holds each fixture row's request() to the client
+// contract's EndpointSpec, member by member: method, path and operation (the
+// operationId), headers when any, a body only on a JSON-request row, answers
+// per declared 2xx status from its kind and media types (a redirect row has
+// none: rule 1 refuses an entry outside 2xx), ifNoneMatch when given, the
+// union as codes and, as noEffect, its codes the catalog flags NoEffect.
 func TestEndpointSpecShape(t *testing.T) {
 	d := derivedTable(t)
 	r := tableRegistry(t, d)
@@ -360,9 +362,14 @@ func TestEndpointSpecShape(t *testing.T) {
 		t.Fatalf("node output %q: %v", out, err)
 	}
 	codes := map[string][]any{}
+	noEffect := map[string][]any{}
 	for _, ep := range tableRows(d) {
+		codes[ep.Name], noEffect[ep.Name] = []any{}, []any{}
 		for _, c := range ep.Errors {
 			codes[ep.Name] = append(codes[ep.Name], string(c))
+			if s, ok := d.Catalog.Lookup(c); ok && s.NoEffect {
+				noEffect[ep.Name] = append(noEffect[ep.Name], string(c))
+			}
 		}
 	}
 	json200 := `{"200": {"body": "json"}}`
@@ -377,7 +384,7 @@ func TestEndpointSpecShape(t *testing.T) {
 		"users.register": `{"method": "POST", "path": "/api/users", "body": {"kind": "json", "value": {"name": "n"}}, "answers": {"201": {"body": "json"}, "200": {"body": "json"}}}`,
 		"archive.export": `{"method": "GET", "path": "/api/archive", "answers": ` + bytes200(`["application/zip", "application/gzip"]`) + `}`,
 		"covers.get":     `{"method": "GET", "path": "/api/covers/c1", "answers": ` + bytes200(`["image/jpeg", "image/png"]`) + `, "ifNoneMatch": "\"v1\""}`,
-		"auth.sso":       `{"method": "GET", "path": "/api/auth/sso", "answers": {"303": {"body": "none"}}}`,
+		"auth.sso":       `{"method": "GET", "path": "/api/auth/sso", "answers": {}}`,
 		"events.stream":  `{"method": "GET", "path": "/api/events", "answers": ` + bytes200(`["text/event-stream"]`) + `}`,
 		"keys.rotate":    `{"method": "POST", "path": "/api/keys/rotate", "answers": ` + json200 + `}`,
 		"files.get":      `{"method": "GET", "path": "/api/files/a.txt", "answers": ` + bytes200(`["application/octet-stream"]`) + `}`,
@@ -388,13 +395,101 @@ func TestEndpointSpecShape(t *testing.T) {
 			if err := json.Unmarshal([]byte(spec), &w); err != nil {
 				t.Fatal(err)
 			}
-			w["codes"] = codes[name]
-			if w["codes"] == nil {
-				w["codes"] = []any{}
+			w["operation"], w["codes"], w["noEffect"] = name, codes[name], noEffect[name]
+			for k, v := range w {
+				if !reflect.DeepEqual(got[name][k], v) {
+					t.Errorf("%s = %v, want %v", k, got[name][k], v)
+				}
 			}
-			if !reflect.DeepEqual(got[name], w) {
-				t.Errorf("spec = %v\nwant   %v", got[name], w)
+			for k, v := range got[name] {
+				if _, ok := w[k]; !ok {
+					t.Errorf("unexpected member %s = %v", k, v)
+				}
 			}
+		})
+	}
+	t.Run("jobs.start's no-effect code", func(t *testing.T) {
+		// Pins the derivation to a non-empty list: the fixture's own job_busy
+		// is NoEffect in its catalog.
+		if !slices.Contains(noEffect["jobs.start"], any("job_busy")) {
+			t.Errorf("jobs.start noEffect = %v, want job_busy among them", noEffect["jobs.start"])
+		}
+	})
+}
+
+// resultNarrowingMain must type-check: a GET given its validator narrows
+// status 304 to the transport's NotModified, directly through the descriptor
+// too; one called without it, and every other row, answers its declared 2xx
+// literals with data (client-contract "ClientResult").
+const resultNarrowingMain = `import { clientRequest, type NotModified } from "./api-client.js";
+import { coversGet, coversGetEndpoint, usersRegister } from "./client.gen.js";
+
+export async function run(): Promise<void> {
+  const tagged = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
+  if (tagged.ok) {
+    if (tagged.status === 304) {
+      const held: NotModified = tagged;
+      void held;
+    } else {
+      const fresh: [200, globalThis.Blob] = [tagged.status, tagged.data];
+      void fresh;
+    }
+  }
+  const untagged = await coversGet({ id: "a" });
+  if (untagged.ok) {
+    const fresh: [200, globalThis.Blob] = [untagged.status, untagged.data];
+    void fresh;
+  }
+  const spec = coversGetEndpoint.request({ id: "a", ifNoneMatch: "\"v1\"" });
+  if (spec !== undefined) {
+    const direct = await clientRequest<globalThis.Blob, string, 200>(spec, coversGetEndpoint.decode);
+    if (direct.ok && direct.status === 304) {
+      const held: NotModified = direct;
+      void held;
+    }
+  }
+  const made = await usersRegister({ body: { name: "n" } });
+  if (made.ok) {
+    const status: 201 | 200 = made.status;
+    void status;
+  }
+}
+`
+
+// TestResultNarrowing: the generated functions' result types follow the
+// client contract's ClientResult<T, E, S> and NotModified, so a caller
+// discriminates by status: only a conditional GET sent with its validator
+// has a 304 arm, and a success's status is the row's 2xx literals.
+func TestResultNarrowing(t *testing.T) {
+	newReg := func() *testRegistry {
+		r := tableRegistry(t, derivedTable(t))
+		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
+		return r
+	}
+	t.Run("narrows", func(t *testing.T) {
+		dir := httpwireProject(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": resultNarrowingMain})
+		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
+			t.Errorf("tsc: %v\n%s", err, out)
+		}
+	})
+	// TS2367: a comparison of types with no overlap, here status and 304.
+	refused := map[string]string{
+		"no 304 without the validator": `import { coversGet } from "./client.gen.js";
+const r = await coversGet({ id: "a" });
+export const held = r.ok && r.status === 304;
+`,
+		"no 304 on a write": `import { notesRemove } from "./client.gen.js";
+const r = await notesRemove({ id: "a" });
+export const held = r.ok && r.status === 304;
+`,
+		"no status outside the row's": `import { usersRegister } from "./client.gen.js";
+const r = await usersRegister({ body: { name: "n" } });
+export const other = r.ok && r.status === 204;
+`,
+	}
+	for name, main := range refused {
+		t.Run(name, func(t *testing.T) {
+			tscRefuses(t, httpwireProject(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main}), "TS2367")
 		})
 	}
 }

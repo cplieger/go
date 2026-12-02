@@ -121,7 +121,7 @@ func TestKeyedRowSendsNoKey(t *testing.T) {
 			"import { ifMatchHeader } from \"@cplieger/httpwire\";\n",
 			"  readonly ifMatch: string;\n",
 			"ifMatchHeader(args.ifMatch)",
-			"export function jobsStart(args: JobsStartArgs, opts: KeyedOpts): globalThis.Promise<KeyedResult<Job, JobsStartError>> {\n",
+			"export function jobsStart(args: JobsStartArgs, opts: KeyedOpts): globalThis.Promise<KeyedResult<Job, JobsStartError, 202>> {\n",
 		} {
 			if !strings.Contains(client, s) {
 				t.Errorf("the client holds no %q", s)

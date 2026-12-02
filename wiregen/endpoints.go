@@ -246,19 +246,22 @@ func codesName(fn string) string { return fn + "Codes" }
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
 	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "KeyedOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS",
-	tsExpect, tsKeyedResult, tsActionState, tsPrepared,
+	tsExpect, tsKeyedResult, tsActionState, tsPrepared, tsConditionalSpec, tsNotModified,
 }
 
 // The transport module's types a client imports: the spec, a call's
 // result, the expected account, a keyed call's result and its
-// attempt's state and prepared request.
+// attempt's state and prepared request, and a conditional GET's spec and
+// its 304 result.
 const (
-	tsClientResult = "ClientResult"
-	tsEndpointSpec = "EndpointSpec"
-	tsExpect       = "Expect"
-	tsKeyedResult  = "KeyedResult"
-	tsActionState  = "ActionState"
-	tsPrepared     = "Prepared"
+	tsClientResult    = "ClientResult"
+	tsEndpointSpec    = "EndpointSpec"
+	tsExpect          = "Expect"
+	tsKeyedResult     = "KeyedResult"
+	tsActionState     = "ActionState"
+	tsPrepared        = "Prepared"
+	tsConditionalSpec = "ConditionalSpec"
+	tsNotModified     = "NotModified"
 )
 
 // checkDocumentOnly records DocumentOnly as a set, refusing every name that
@@ -969,12 +972,13 @@ func urlScalar(f *fieldInfo) bool {
 
 // clientState accumulates which shared plumbing the emitted endpoints use.
 type clientState struct {
-	used      *usedIdents
-	functions bool
-	keyed     bool
-	qs        bool
-	blob      bool
-	segments  bool
+	used        *usedIdents
+	functions   bool
+	keyed       bool
+	conditional bool
+	qs          bool
+	blob        bool
+	segments    bool
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -1077,6 +1081,10 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		w.WriteString("  idempotencyWindowMs: " + strconv.FormatInt(e.windowMs, 10) + ",\n")
 	}
 	spec := tsEndpointSpec
+	if e.conditional {
+		st.conditional = true
+		spec = tsConditionalSpec
+	}
 	if args.mayRefuse() {
 		spec += " | undefined"
 	}
@@ -1117,13 +1125,16 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	if e.keyed {
 		resultType, optsParam = tsKeyedResult, "opts: KeyedOpts"
 	}
-	returns := resultType + "<" + result + ", " + errType + ">"
+	typeArgs := result + ", " + errType + ", " + statusLiterals(e.successes())
+	plain := resultType + "<" + typeArgs + ">"
+	returns := plain
 	if e.conditional {
-		returns += " | " + notModifiedArm
+		returns += " | " + tsNotModified
+		emitConditionalOverloads(w, fn, argsType, args.optional(), plain, returns)
 	}
 	w.WriteString("export function " + fn + "(" + sig + optsParam + "): globalThis.Promise<" + returns + "> {\n")
 	if !args.mayRefuse() {
-		w.WriteString("  return clientRequest<" + result + ", " + errType + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
+		w.WriteString("  return clientRequest<" + typeArgs + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 		w.WriteString("}\n\n")
 		return
 	}
@@ -1135,16 +1146,24 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 		w.WriteString("    const s = opts.attempt.state;\n")
 		w.WriteString("    return globalThis.Promise.resolve<" + returns + ">({ ok: false, failure: \"invalid\", status: 0, attempt: { key: s.key, binding: { ...s.binding }, revision: s.revision } });\n")
 	} else {
-		w.WriteString("    return globalThis.Promise.resolve<" + tsClientResult + "<" + result + ", " + errType + ">>({ ok: false, failure: \"invalid\", status: 0 });\n")
+		w.WriteString("    return globalThis.Promise.resolve<" + plain + ">({ ok: false, failure: \"invalid\", status: 0 });\n")
 	}
 	w.WriteString("  }\n")
-	w.WriteString("  return clientRequest<" + result + ", " + errType + ">(spec, " + desc + ".decode, opts);\n")
+	w.WriteString("  return clientRequest<" + typeArgs + ">(spec, " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
 }
 
-// notModifiedArm is the result a transport answers a conditional row's 304
-// with; ClientResult leaves it out so no other row's result holds it.
-const notModifiedArm = "{ readonly ok: true; readonly status: 304; readonly notModified: true; readonly headers: globalThis.Headers }"
+// emitConditionalOverloads writes a conditional GET's two signatures: called
+// without a validator its result has no 304 arm, since the transport answers
+// NotModified only to a request that sent If-None-Match.
+func emitConditionalOverloads(w *strings.Builder, fn, argsType string, optional bool, plain, returns string) {
+	q := ""
+	if optional {
+		q = "?"
+	}
+	w.WriteString("export function " + fn + "(args" + q + ": " + argsType + " & { readonly " + argIfNoneMatch + "?: undefined }, opts?: ClientOpts): globalThis.Promise<" + plain + ">;\n")
+	w.WriteString("export function " + fn + "(args" + q + ": " + argsType + ", opts?: ClientOpts): globalThis.Promise<" + returns + ">;\n")
+}
 
 // emitReasons writes the reasons each code of e's union may carry, in the
 // union's order; an open set also takes any other string.
@@ -1170,6 +1189,16 @@ func emitReasons(w *strings.Builder, e *endpoint, name string) {
 		w.WriteString("  readonly " + er.Code + ": " + strings.Join(alts, " | ") + ";\n")
 	}
 	w.WriteString("}\n\n")
+}
+
+// statusLiterals renders successes' statuses as a TS union of literals, in
+// order: a success result's status type.
+func statusLiterals(successes []success) string {
+	statuses := make([]string, len(successes))
+	for i, s := range successes {
+		statuses[i] = strconv.Itoa(s.Status)
+	}
+	return strings.Join(statuses, " | ")
 }
 
 // statusList renders successes' statuses as a TS array literal, in order.
@@ -1238,6 +1267,7 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	w.WriteString("    return {\n")
 	w.WriteString("      method: \"" + e.Method + "\",\n")
 	w.WriteString("      path: " + pathExpr(e.Path, args, st) + ",\n")
+	w.WriteString("      operation: \"" + tsStringLiteral(e.Name) + "\",\n")
 	if sendsHeaders {
 		w.WriteString("      headers,\n")
 	}
@@ -1250,15 +1280,33 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		w.WriteString("      ...(args." + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + ": args." + argIfNoneMatch + " }),\n")
 	}
 	w.WriteString("      codes: " + codes + ",\n")
+	w.WriteString("      noEffect: " + noEffectList(e) + ",\n")
 	w.WriteString("    };\n")
 }
 
-// answersLiteral renders the spec's answers: each success status and the
-// body the document declares at it, the shape the transport reads it by.
+// noEffectList renders the codes of e's union whose catalog entry is
+// no_effect, in the union's order, as a TS array literal.
+func noEffectList(e *endpoint) string {
+	var codes []string
+	for _, er := range e.Errors {
+		if ne, _ := er.entry["no_effect"].(bool); ne {
+			codes = append(codes, "\""+tsStringLiteral(er.Code)+"\"")
+		}
+	}
+	return "[" + strings.Join(codes, ", ") + "]"
+}
+
+// answersLiteral renders the spec's answers: each 2xx success status and
+// the body the document declares at it, the shape the transport reads it by.
+// A redirect row's statuses stay out: the transport refuses a spec answering
+// outside 2xx (client-contract rule 1), and only a navigation follows one.
 func answersLiteral(e *endpoint) string {
 	successes := e.successes()
-	parts := make([]string, len(successes))
+	parts := make([]string, 0, len(successes))
 	for i, s := range successes {
+		if isRedirectStatus(s.Status) {
+			continue
+		}
 		shape := `{ body: "none" }`
 		switch {
 		case e.Kind == endpointRaw && i == 0:
@@ -1268,7 +1316,10 @@ func answersLiteral(e *endpoint) string {
 		case e.Kind == endpointJSON && s.Response != (Type{}):
 			shape = `{ body: "json" }`
 		}
-		parts[i] = strconv.Itoa(s.Status) + ": " + shape
+		parts = append(parts, strconv.Itoa(s.Status)+": "+shape)
+	}
+	if len(parts) == 0 {
+		return "{}"
 	}
 	return "{ " + strings.Join(parts, ", ") + " }"
 }
@@ -1423,17 +1474,19 @@ func jsDoc(summary, description string) string {
 // validators helper, the decoders and the types the endpoints use.
 func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	transport := tsStringLiteral(g.o.transportImport)
+	types := []string{tsEndpointSpec}
 	if st.functions {
-		types := []string{tsClientResult, tsEndpointSpec, tsExpect}
-		if st.keyed {
-			types = append(types, tsActionState, tsKeyedResult, tsPrepared)
-		}
-		slices.Sort(types)
+		types = append(types, tsClientResult, tsExpect)
 		w.WriteString("import { clientRequest } from \"" + transport + "\";\n")
-		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transport + "\";\n")
-	} else {
-		w.WriteString("import type { EndpointSpec } from \"" + transport + "\";\n")
 	}
+	if st.keyed {
+		types = append(types, tsActionState, tsKeyedResult, tsPrepared)
+	}
+	if st.conditional {
+		types = append(types, tsConditionalSpec, tsNotModified)
+	}
+	slices.Sort(types)
+	w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transport + "\";\n")
 	if formatters := formatterImports(g.clientEndpoints()); len(formatters) > 0 {
 		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}

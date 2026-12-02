@@ -16,17 +16,26 @@ export type AnswerShape =
 export interface EndpointSpec {
   readonly method: HttpMethod;
   readonly path: string;
+  readonly operation: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: { readonly kind: "json"; readonly value: unknown };
   readonly answers: Readonly<Record<number, AnswerShape>>;
-  readonly ifNoneMatch?: string;
+  readonly ifNoneMatch?: undefined;
   readonly codes: readonly string[];
+  readonly noEffect: readonly string[];
 }
+
+// A conditional GET's spec: only a request sent with If-None-Match may be
+// answered NotModified, so only this spec's result type holds that arm.
+export type ConditionalSpec = Omit<EndpointSpec, "method" | "ifNoneMatch"> & {
+  readonly method: "GET";
+  readonly ifNoneMatch?: string;
+};
 
 export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode";
 
-export type ClientResult<T, E extends string> =
-  | { readonly ok: true; readonly status: number; readonly data: T; readonly headers: Headers }
+export type ClientResult<T, E extends string, S extends number = number> =
+  | { readonly ok: true; readonly status: S; readonly data: T; readonly headers: Headers }
   | {
       readonly ok: false;
       readonly failure: "http";
@@ -67,7 +76,9 @@ export type ActionState = {
   retry: boolean;
 };
 export type Attempt = { readonly key: string; readonly binding: Readonly<Binding>; readonly revision: number };
-export type KeyedResult<T, E extends string> = ClientResult<T, E> & { readonly attempt: Attempt };
+export type KeyedResult<T, E extends string, S extends number = number> = ClientResult<T, E, S> & {
+  readonly attempt: Attempt;
+};
 
 export interface RequestOpts {
   readonly signal?: AbortSignal;
@@ -84,18 +95,13 @@ function attemptOf(opts: RequestOpts | undefined): Attempt | undefined {
   return s === undefined ? undefined : { key: s.key, binding: { ...s.binding }, revision: s.revision };
 }
 
-// A conditional row's generated function widens its result by this arm, so
-// ClientResult leaves it out and every other row's result stays narrow.
-interface NotModified {
+// A conditional GET's result widens by this arm, so ClientResult leaves it
+// out and every other row's result stays narrow.
+export interface NotModified {
   readonly ok: true;
   readonly status: 304;
   readonly notModified: true;
   readonly headers: Headers;
-}
-
-function notModified<T, E extends string>(headers: Headers): ClientResult<T, E> {
-  const arm: NotModified = { ok: true, status: 304, notModified: true, headers };
-  return arm as unknown as ClientResult<T, E>;
 }
 
 let send: typeof fetch = globalThis.fetch;
@@ -115,35 +121,40 @@ function parse(text: string): unknown {
   }
 }
 
-export function clientRequest<T, E extends string>(
+export function clientRequest<T, E extends string, S extends number = number>(
   spec: EndpointSpec,
   decode: Decoder<T>,
   opts: KeyedRequestOpts,
-): Promise<KeyedResult<T, E>>;
-export function clientRequest<T, E extends string>(
+): Promise<KeyedResult<T, E, S>>;
+export function clientRequest<T, E extends string, S extends number = number>(
+  spec: ConditionalSpec,
+  decode: Decoder<T>,
+  opts?: RequestOpts,
+): Promise<ClientResult<T, E, S> | NotModified>;
+export function clientRequest<T, E extends string, S extends number = number>(
   spec: EndpointSpec,
   decode: Decoder<T>,
   opts?: RequestOpts,
-): Promise<ClientResult<T, E>>;
+): Promise<ClientResult<T, E, S>>;
 export async function clientRequest<T, E extends string>(
-  spec: EndpointSpec,
+  spec: EndpointSpec | ConditionalSpec,
   decode: Decoder<T>,
   opts?: RequestOpts,
-): Promise<ClientResult<T, E>> {
+): Promise<ClientResult<T, E> | NotModified> {
   const attempt = attemptOf(opts);
   const r = await exchange<T, E>(spec, decode, opts);
   if (attempt === undefined) {
     return r;
   }
-  const keyed: KeyedResult<T, E> = { ...r, attempt };
+  const keyed: (ClientResult<T, E> | NotModified) & { readonly attempt: Attempt } = { ...r, attempt };
   return keyed;
 }
 
 async function exchange<T, E extends string>(
-  spec: EndpointSpec,
+  spec: EndpointSpec | ConditionalSpec,
   decode: Decoder<T>,
   opts: RequestOpts | undefined,
-): Promise<ClientResult<T, E>> {
+): Promise<ClientResult<T, E> | NotModified> {
   const headers: Record<string, string> = { ...spec.headers };
   if (opts?.attempt !== undefined) {
     const key = idempotencyKeyHeader(opts.attempt.state.key);
@@ -173,7 +184,7 @@ async function exchange<T, E extends string>(
     return { ok: false, failure: "network", status: 0 };
   }
   if (res.status === 304 && spec.ifNoneMatch !== undefined) {
-    return notModified(res.headers);
+    return { ok: true, status: 304, notModified: true, headers: res.headers };
   }
   const text = await res.text();
   if (res.ok) {
