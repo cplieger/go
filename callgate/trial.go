@@ -50,13 +50,17 @@ func (g *Gate) gateTrials(now time.Time, take bool) (wait <-chan struct{}, run t
 
 // endTrials ends the trials run ran, with a its call's answer and ok its
 // success. A success or an answer other than a limit or no answer releases
-// them; a limit holds again on the next step, the group's included; any
-// other end leaves the trial owed to the next call.
+// them, and so does a limit with a stated end, which owes no trial; a limit
+// with none holds again on the next step, the group's included; a call that
+// got no answer (Transient, Deferred, its caller left, a panic) hands the
+// trial to the next call.
 func (g *Gate) endTrials(run trials, a Answer, ok bool) {
 	if !run.own && !run.group {
 		return
 	}
-	released := ok || a.Kind == OK || a.Kind == Refused
+	now := time.Now()
+	_, stated := statedEnd(a, now)
+	released := ok || a.Kind == OK || a.Kind == Refused || a.Kind == Limited && stated
 	g.mu.Lock()
 	defer g.unlock()
 	if run.own {
@@ -65,7 +69,7 @@ func (g *Gate) endTrials(run trials, a Answer, ok bool) {
 	if run.group {
 		gr := g.group
 		if a.Kind == Limited && a.Scope == ScopeGate {
-			gr.hold(a, time.Now(), g.logger, g.name)
+			gr.hold(a, now, g.logger, g.name)
 			g.groupMoved = true
 		}
 		gr.mu.Lock()

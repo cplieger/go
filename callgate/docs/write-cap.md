@@ -19,6 +19,8 @@ WriteCap: &callgate.WriteCap{
 
 Every window is checked together. A write leaves its window exactly `Window` after it was made. GitHub's web interface counts toward the same limits, so leave a margin for the person's own writes there.
 
+The `WriteStore` keeps the counted writes. `CountSince` compares exact `time.Time` order, so a write at `t` is counted for `since` equal to `t` and not for `t.Add(1)`. `Reserve`'s search for `Until` is the only place the gate calls the store again because of its previous answer: it asks again past the oldest write counted. A store that answers the same oldest write again, such as one that keeps whole seconds, gives `Reserve` no known moment, and it refuses `write_cap_reached` with a zero `Until`.
+
 ## Reserving writes
 
 An action reserves what it may send before it sends anything:

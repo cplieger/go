@@ -10,7 +10,9 @@ import (
 
 // Probe runs fn, the connection test of credential, as a Person call in the
 // slots. A disable, a credential wait or a cooldown never refuses it; a
-// whole-service hold does. Of its failures it learns only a Limited answer.
+// whole-service hold does. It neither takes nor waits for the half-open
+// trial owed after a curve hold. Of its failures it learns only a Limited
+// answer.
 // A pass is a success: it ends the credential's wait and resets its count,
 // ends a cooldown, and deletes the records naming credential (cleared
 // true), so a disabled credential comes back. A failed fn returns its

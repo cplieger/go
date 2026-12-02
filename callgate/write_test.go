@@ -766,12 +766,20 @@ func TestWriteCapCountsByWriteOf(t *testing.T) {
 }
 
 // secondStore counts writes the way a store keeping Unix seconds does: a
-// write in since's second is counted whatever its nanoseconds.
-type secondStore struct{ *writeStore }
+// write in since's second is counted whatever its nanoseconds. It fails a
+// call past the second, so a search that keeps asking ends the test.
+type secondStore struct {
+	*writeStore
+	calls int
+}
 
 func (s *secondStore) CountSince(_ context.Context, since time.Time) (int, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.calls++
+	if s.calls > 2 {
+		return 0, time.Time{}, errors.New("CountSince called again on its own answer")
+	}
 	n, oldest := 0, time.Time{}
 	for _, at := range s.at {
 		if at.Unix() < since.Unix() {
@@ -786,21 +794,48 @@ func (s *secondStore) CountSince(_ context.Context, since time.Time) (int, time.
 }
 
 func TestWriteCapCoarseStoreRefuses(t *testing.T) {
-	ws := &writeStore{at: []time.Time{time.Now()}}
-	g := newGate(t, newStore(), func(c *callgate.Config) {
-		c.WriteCap = &callgate.WriteCap{Store: &secondStore{ws}, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
-	})
-	done := make(chan error, 1)
-	go func() {
+	synctest.Test(t, func(t *testing.T) {
+		ss := &secondStore{writeStore: &writeStore{at: []time.Time{time.Now()}}}
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: ss, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
+		})
 		_, err := g.Reserve(t.Context(), 1)
-		done <- err
-	}()
-	select {
-	case err := <-done:
 		if re := refusal(t, err, "write_cap_reached"); !re.Until.IsZero() {
 			t.Errorf("Until = %v, want zero: a store that still counts the oldest write gives no known moment", re.Until)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("Reserve did not return within a second over a store that counts by the second")
+		if ss.calls != 2 {
+			t.Errorf("CountSince called %d times, want 2: the window, then once past its oldest write", ss.calls)
+		}
+	})
+}
+
+// sharedStore is a store another gate writes to between this gate's two
+// counts: its second CountSince first takes a sibling's write made now.
+type sharedStore struct {
+	*writeStore
+	calls int
+}
+
+func (s *sharedStore) CountSince(ctx context.Context, since time.Time) (int, time.Time, error) {
+	s.calls++
+	if s.calls == 2 {
+		if err := s.AddWrite(ctx, time.Now()); err != nil {
+			return 0, time.Time{}, err
+		}
 	}
+	return s.writeStore.CountSince(ctx, since)
+}
+
+func TestWriteCapSharedStoreUntil(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		ss := &sharedStore{writeStore: &writeStore{at: []time.Time{now.Add(-50 * time.Minute), now.Add(-40 * time.Minute)}}}
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: ss, Windows: []callgate.WriteWindow{{Limit: 2, Window: time.Hour}}}
+		})
+		// The write at now-50m leaves at now+10m, but the sibling's write
+		// keeps the count level; the one at now-40m leaves at now+20m.
+		_, err := g.Reserve(t.Context(), 1)
+		refusedUntil(t, err, "write_cap_reached", now.Add(20*time.Minute))
+	})
 }

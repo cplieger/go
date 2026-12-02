@@ -149,6 +149,50 @@ func TestHalfOpenRead(t *testing.T) {
 			<-ch
 		}
 	})
+	inBubble(t, "stated_limit_ends_trial", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		curveHeld(t, b)
+		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 30 * time.Second})))
+		time.Sleep(30 * time.Second)
+		var entered atomic.Int32
+		release := make(chan struct{})
+		calls := []<-chan error{
+			entering(t, b, callgate.Background, &entered, release, nil),
+			entering(t, b, callgate.Person, &entered, release, nil),
+		}
+		synctest.Wait()
+		if n := entered.Load(); n != 2 {
+			t.Errorf("%d calls ran after a trial answered with a stated end, want both", n)
+		}
+		close(release)
+		for _, ch := range calls {
+			<-ch
+		}
+	})
+	inBubble(t, "group_stated_limit_ends_trial", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{})))
+		time.Sleep(time.Minute)
+		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 30 * time.Second})))
+		time.Sleep(30 * time.Second)
+		var entered atomic.Int32
+		release := make(chan struct{})
+		calls := []<-chan error{
+			entering(t, b1, callgate.Background, &entered, release, nil),
+			entering(t, b2, callgate.Background, &entered, release, nil),
+		}
+		synctest.Wait()
+		if n := entered.Load(); n != 2 {
+			t.Errorf("%d calls ran across the group after its trial answered with a stated end, want both", n)
+		}
+		close(release)
+		for _, ch := range calls {
+			<-ch
+		}
+	})
 	inBubble(t, "group", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()

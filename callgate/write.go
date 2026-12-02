@@ -159,8 +159,8 @@ func (w *writes) room(ctx context.Context, wc *WriteCap, now time.Time, held, n 
 
 // fitAt reports whether n more units fit win beside held, and when they do
 // not, the moment they would; ok false with a zero time is no known moment,
-// a store that still counts the oldest write past it among them, which would
-// otherwise loop forever under w.mu; w.mu is held.
+// a store that answers the same oldest write past it, which would otherwise
+// loop forever under w.mu; w.mu is held.
 func (w *writes) fitAt(ctx context.Context, store WriteStore, win WriteWindow, now time.Time, held, n int) (at time.Time, ok bool, err error) {
 	// A write leaves its window Window after it was made, so one made
 	// exactly Window ago no longer counts.
@@ -182,7 +182,7 @@ func (w *writes) fitAt(ctx context.Context, store WriteStore, win WriteWindow, n
 			if err != nil {
 				return time.Time{}, false, err
 			}
-			if next >= counted {
+			if next > 0 && !nextOldest.After(oldest) {
 				return time.Time{}, false, nil
 			}
 			excess -= counted - next
