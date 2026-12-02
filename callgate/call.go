@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpclient"
 )
 
@@ -236,7 +237,7 @@ func (b *Binding) credentialAdmits(cred *credState) (<-chan struct{}, error) {
 }
 
 // refuse is the gate's refusal of code until until; g.mu is held.
-func (g *Gate) refuse(code Code, until time.Time) error {
+func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 	return &RefusedError{Code: code, Service: g.cfg.Service, Until: until}
 }
 

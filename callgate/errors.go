@@ -3,28 +3,27 @@ package callgate
 import (
 	"errors"
 	"time"
+
+	"github.com/cplieger/go/errcode"
 )
 
-// Code is a refusal's code, in the wire code grammar; callwire.CodeSpecs
-// declares every one an app's handler answers.
-type Code string
-
-// The codes a RefusedError carries.
+// The codes a RefusedError carries; callwire.CodeSpecs declares every one an
+// app's handler answers.
 const (
-	CodeHeld               Code = "upstream_held"
-	CodeCooling            Code = "upstream_cooling"
-	CodeCredentialWait     Code = "upstream_credential_wait"     //nolint:gosec // G101: a wire code naming no secret
-	CodeCredentialDisabled Code = "upstream_credential_disabled" //nolint:gosec // G101: a wire code naming no secret
-	CodeReserve            Code = "upstream_reserve"
-	CodePaced              Code = "upstream_paced"
-	CodeWriteCapReached    Code = "write_cap_reached"
-	CodeCooldownActive     Code = "cooldown_active"
+	CodeHeld               errcode.Code = "upstream_held"
+	CodeCooling            errcode.Code = "upstream_cooling"
+	CodeCredentialWait     errcode.Code = "upstream_credential_wait"     //nolint:gosec // G101: a wire code naming no secret
+	CodeCredentialDisabled errcode.Code = "upstream_credential_disabled" //nolint:gosec // G101: a wire code naming no secret
+	CodeReserve            errcode.Code = "upstream_reserve"
+	CodePaced              errcode.Code = "upstream_paced"
+	CodeWriteCapReached    errcode.Code = "write_cap_reached"
+	CodeCooldownActive     errcode.Code = "cooldown_active"
 	// CodeStoreUnavailable is the write cap's store failing; the app's
 	// catalog already declares it as the server's own code.
-	CodeStoreUnavailable Code = "store_unavailable"
+	CodeStoreUnavailable errcode.Code = "store_unavailable"
 	// CodeWriteUnreserved is a write sent under no live reservation of this
 	// gate: a fault in the app's code, never an answer for its client.
-	CodeWriteUnreserved Code = "write_unreserved"
+	CodeWriteUnreserved errcode.Code = "write_unreserved"
 )
 
 // RefusedError is the gate refusing a call or an attempt; nothing was sent.
@@ -34,7 +33,7 @@ type RefusedError struct {
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable.
 	Err     error
-	Code    Code
+	Code    errcode.Code
 	Service string
 }
 

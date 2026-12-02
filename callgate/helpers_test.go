@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpclient"
 	"github.com/cplieger/go/masked"
 )
@@ -210,7 +211,7 @@ func ran(t *testing.T, b *callgate.Binding, c callgate.Class) (bool, error) {
 }
 
 // refusal fails t unless err is the gate's refusal with code, and returns it.
-func refusal(t *testing.T, err error, code callgate.Code) *callgate.RefusedError {
+func refusal(t *testing.T, err error, code errcode.Code) *callgate.RefusedError {
 	t.Helper()
 	re, ok := errors.AsType[*callgate.RefusedError](err)
 	if !ok {
@@ -226,7 +227,7 @@ func refusal(t *testing.T, err error, code callgate.Code) *callgate.RefusedError
 }
 
 // refusedUntil fails t unless err is code's refusal ending at until.
-func refusedUntil(t *testing.T, err error, code callgate.Code, until time.Time) {
+func refusedUntil(t *testing.T, err error, code errcode.Code, until time.Time) {
 	t.Helper()
 	if re := refusal(t, err, code); !re.Until.Equal(until) {
 		t.Errorf("%s Until = %v, want %v", code, re.Until, until)
@@ -234,7 +235,7 @@ func refusedUntil(t *testing.T, err error, code callgate.Code, until time.Time) 
 }
 
 // waitOf returns how long code's refusal waits from now.
-func waitOf(t *testing.T, err error, code callgate.Code) time.Duration {
+func waitOf(t *testing.T, err error, code errcode.Code) time.Duration {
 	t.Helper()
 	return time.Until(refusal(t, err, code).Until)
 }

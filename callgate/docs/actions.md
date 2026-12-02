@@ -16,6 +16,8 @@ Each attempt teaches from its own answer, never from a later refusal. When `Wrap
 
 When another attempt reaches `Wrap` after the write, refused or sent, the write's own answer decides `Act`'s outcome: a 2xx is `OutcomeOK`, a status httpclient retries other than 429 is `OutcomeUnknown`, any other status is `OutcomeRefused`, and no answer is decided by its cause as rule 6 below decides it. When `Wrap` sent only reads, nothing was written, and `Act` answers `OutcomeRefused`.
 
+`OutcomeOK` means the write's own answer was a 2xx, not that the write was applied exactly once. The transport `Wrap` wraps must not carry an idempotency header on a write unless the upstream deduplicates on it.
+
 ## The outcome
 
 `OutcomeOf(err, answer)` decides, in this order:
@@ -24,7 +26,7 @@ When another attempt reaches `Wrap` after the write, refused or sent, the write'
 2. A `*RefusedError` from the gate anywhere in the error is `OutcomeRefused`, because admission refuses before anything is sent.
 3. An `Unsure` answer is `OutcomeUnknown`. The app's classifier sets `Unsure` when its client says the call may have run whatever its status, such as a merge the upstream accepted with no verdict yet.
 4. `Refused`, `Limited`, `Deferred`, or `OK` with an error, is `OutcomeRefused`: the upstream answered and refused, or the client held the call and sent nothing.
-5. `Transient` with a status is `OutcomeRefused` when the answer is `Attributed` to the upstream itself, else `OutcomeUnknown`. A reverse proxy's 502 or 504 after it forwarded the request looks the same as the upstream's own, so only an attributed status shows the write did not run.
+5. `Transient` with a status is `OutcomeRefused` when the answer is `Attributed` to the upstream itself, else `OutcomeUnknown`. A reverse proxy's 502 or 504 after it forwarded the request looks the same as the upstream's own, so only an attributed status shows the write did not run. When another attempt followed the write, a 503 the upstream itself sent reads `OutcomeUnknown` instead, on purpose: a retryable status means the request may have reached the handler.
 6. `Transient` with no status is `OutcomeRefused` for `httpclient.CauseDNS`, `CauseRefused` and `CauseTLS`, each of which fails before a request byte is written, and `OutcomeUnknown` for every other cause. A dial timeout is therefore `OutcomeUnknown`, which may cost a cooldown for a write that was not sent and never offers a second send of one that may have been.
 
 An answer of no `Kind` is `OutcomeUnknown`. `OutcomeOf` needs no `Binding`, so a write that crosses no gate, such as a container start over a host channel, builds its own `Answer`, for example `{Kind: Transient, Unsure: true}` when no reply came.

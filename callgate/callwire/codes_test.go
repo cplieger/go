@@ -66,7 +66,7 @@ func TestCodeSpecsAddOwned(t *testing.T) {
 
 // TestCodeSpecsMatchGateWriters reads callgate's own source, which cannot
 // name an httpserver.ErrorCode for httpservertest.CheckCodeSpecs to find:
-// every refusal is built from a declared Code constant, every constant is
+// every refusal is built from a declared errcode.Code constant, every constant is
 // written somewhere, and CodeSpecs holds each one but notOnWire.
 func TestCodeSpecsMatchGateWriters(t *testing.T) {
 	declared, used, stray := scanGate(t)
@@ -89,7 +89,7 @@ func TestCodeSpecsMatchGateWriters(t *testing.T) {
 	}
 }
 
-// scanGate parses callgate's non-test files and answers its Code constants by
+// scanGate parses callgate's non-test files and answers its errcode.Code constants by
 // name, which of them an expression outside their declaration names, and the
 // position of each refusal built from anything else.
 func scanGate(t *testing.T) (declared map[string]string, used map[string]bool, stray []string) {
@@ -143,7 +143,7 @@ func scanGate(t *testing.T) (declared map[string]string, used map[string]bool, s
 func refusalCodes(fset *token.FileSet, fn *ast.FuncDecl, declared map[string]string) []string {
 	params := map[string]bool{}
 	for _, field := range fn.Type.Params.List {
-		if id, ok := field.Type.(*ast.Ident); ok && id.Name == "Code" {
+		if isErrcode(field.Type) {
 			for _, name := range field.Names {
 				params[name.Name] = true
 			}
@@ -178,11 +178,20 @@ func refusalCodes(fset *token.FileSet, fn *ast.FuncDecl, declared map[string]str
 }
 
 func isCodeSpec(s *ast.ValueSpec) bool {
-	id, ok := s.Type.(*ast.Ident)
-	return ok && id.Name == "Code"
+	return isErrcode(s.Type)
 }
 
-// collectCodes adds f's Code constants and their values to declared.
+// isErrcode reports whether e is the type errcode.Code.
+func isErrcode(e ast.Expr) bool {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Code" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "errcode"
+}
+
+// collectCodes adds f's errcode.Code constants and their values to declared.
 func collectCodes(t *testing.T, f *ast.File, declared map[string]string) {
 	t.Helper()
 	for _, d := range f.Decls {

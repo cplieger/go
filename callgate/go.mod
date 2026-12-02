@@ -10,6 +10,7 @@ require (
 )
 
 require (
+	github.com/cplieger/go/errcode v1.0.0-dev.1
 	github.com/cplieger/go/filesafe v1.2.0-dev.4 // indirect
 	github.com/cplieger/go/sealed v1.0.0-dev.4 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect

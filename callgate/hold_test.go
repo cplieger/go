@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/errcode"
 )
 
 // pooled is a gate whose attempts name their pool, with a transport that
@@ -298,7 +299,7 @@ func TestLimitedWithoutEndHoldsOneMinute(t *testing.T) {
 // Answer values a GitHub classifier hands the gate.
 func TestGitHubRowsAsAnswers(t *testing.T) {
 	type check struct {
-		code  callgate.Code
+		code  errcode.Code
 		pool  string
 		until time.Duration // from the answer; 0 with code "" is sent
 	}

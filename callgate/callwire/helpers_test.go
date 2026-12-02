@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/masked"
 )
 
@@ -75,7 +76,7 @@ func bind(t *testing.T) *callgate.Binding {
 }
 
 // refusal fails t unless err is the gate's refusal with code, and returns it.
-func refusal(t *testing.T, err error, code callgate.Code) *callgate.RefusedError {
+func refusal(t *testing.T, err error, code errcode.Code) *callgate.RefusedError {
 	t.Helper()
 	re, ok := errors.AsType[*callgate.RefusedError](err)
 	if !ok {
