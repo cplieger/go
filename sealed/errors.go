@@ -34,13 +34,13 @@ var ErrKeyExists = errors.New("sealed: key file exists")
 var ErrRotationPending = errors.New("sealed: previous key not retired")
 
 // ErrKeyFileChanged is the answer of Rotate and Retire when the file is
-// missing or holds keys this KeyFile neither installed nor wrote, or the
-// lock file or key directory the path names is not the one it holds, and
-// of OpenKeyFile and Create when the key directory was replaced while they
-// waited for the lease: a person or another tool changed them. Nothing is
-// written and the KeyFile keeps its keys. Once a person decides which file
-// is right, restart the app, or close the KeyFile and open the path again,
-// handing every holder of the old Sealer the new one.
+// missing or holds keys the KeyFile neither installed nor wrote, or the
+// path names no lock file or key directory, or not its own; of OpenKeyFile
+// and Create when it names another directory after their lease wait; and
+// of a Create retry while it names none, or not the one holding its write.
+// Nothing is written and the KeyFile keeps its keys. Once a person decides
+// which file is right, restart the app, or close the KeyFile and open the
+// path again, handing every holder of the old Sealer the new one.
 var ErrKeyFileChanged = errors.New("sealed: key file changed")
 
 // ErrNotDurable is the answer of a Create, Rotate or Retire whose write

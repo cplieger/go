@@ -37,7 +37,7 @@ if err != nil {
 }
 defer keys.Close() // last, after the stores that use its Sealer
 
-s := keys.Sealer() // the one Sealer for the process; it answers ErrNoKey until a key exists
+s := keys.Sealer() // the one Sealer for the process; until a key exists, an otherwise valid call answers ErrNoKey
 if s.KeyIDs().Current == "" && store.HoldsNoSealedValue() {
 	if err := keys.Create(ctx); err != nil {
 		return err

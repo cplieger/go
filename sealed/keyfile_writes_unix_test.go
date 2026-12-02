@@ -573,6 +573,36 @@ func TestKeyFileChanged(t *testing.T) {
 			t.Errorf("the key file holds %d keys after Rotate, want 2", got)
 		}
 	})
+	// While another lock file is at the path, another KeyFile can lease it
+	// and serve the file a non-durable Rotate left (flock(2) locks an open
+	// file), so that file stops being this KeyFile's own: with its lock
+	// file back, Retire answers ErrKeyFileChanged over it, never
+	// ErrNotDurable, and writes nothing.
+	t.Run("Retire after Rotate, with the lock file replaced and put back", func(t *testing.T) {
+		path := filepath.Join(privateDir(t), "sealing.key")
+		a := createKeyFile(t, path)
+		ids := a.Sealer().KeyIDs()
+		on := notDurable(t)
+		if err := a.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		}
+		*on = false
+		lock := path + lockSuffix
+		if err := os.Rename(lock, lock+".away"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := statePath(t, path)
+		checkErr(t, a.Retire(t.Context()), lock, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		if err := os.Rename(lock+".away", lock); err != nil {
+			t.Fatal(err)
+		}
+		checkErr(t, a.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkUnchanged(t, path, before)
+		checkSeals(t, a.Sealer(), ids)
+	})
 	// A key directory removed after the lease check is a missing key file
 	// (open(2): ENOENT), not a directory refusal.
 	for _, name := range []string{"Rotate", "Retire"} {
@@ -597,13 +627,12 @@ func TestKeyFileChanged(t *testing.T) {
 	}
 }
 
-// TestKeyDirWidened checks that Rotate and Retire refuse a key directory
-// that stopped being private after OpenKeyFile, as OpenKeyFile refuses one
-// (the ErrUnsafeKeyFile godoc: "in a directory that is not private";
-// filesafe's CheckPrivateDir: group or other access is ErrModeTooOpen, a
-// symlink ErrSymlinkTarget, another owner ErrNotOwned): ErrUnsafeKeyFile
-// naming the directory, before ErrRotationPending or Retire's nil, and
-// nothing written. Once the directory is private again, both write.
+// TestKeyDirWidened checks that Rotate, Retire and a Create retried over
+// its own write refuse a key directory that stopped being private (the
+// ErrUnsafeKeyFile godoc; filesafe's CheckPrivateDir: group or other access
+// is ErrModeTooOpen, a symlink ErrSymlinkTarget, another owner ErrNotOwned)
+// with ErrUnsafeKeyFile naming it, before ErrRotationPending or Retire's
+// nil, writing nothing; once it is private again, each writes.
 func TestKeyDirWidened(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -680,6 +709,39 @@ func TestKeyDirWidened(t *testing.T) {
 			})
 		}
 	}
+	t.Run("Create retried, with mode 0750 after its directory step", func(t *testing.T) {
+		dir := filepath.Join(privateDir(t), "keys")
+		path := filepath.Join(dir, "sealing.key")
+		f := openKeyless(t, path)
+		on := notDurable(t)
+		if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("Create = %v, want ErrNotDurable", err)
+		}
+		*on = false
+		widen := true
+		stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+			res, err := filesafe.EnsurePrivateDir(d, opts...)
+			if widen && err == nil {
+				if cerr := os.Chmod(d, 0o750); cerr != nil {
+					t.Errorf("chmod the key directory: %v", cerr)
+				}
+			}
+			return res, err
+		})
+		before := statePath(t, path)
+		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}, []error{ErrKeyExists, ErrKeyFileChanged, ErrNotDurable})
+		checkUnchanged(t, path, before)
+		checkNoKey(t, f.Sealer())
+		checkLeaseHeld(t, path)
+		widen = false
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Create(t.Context()); err != nil {
+			t.Fatalf("Create with the directory private again = %v, want nil over its own write", err)
+		}
+		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+	})
 }
 
 // TestKeyDirSwitched checks that Rotate and Retire write only into the key
@@ -830,6 +892,261 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 				t.Errorf("Lstat(the old directory's key file) = %v; want none written", err)
 			}
 		})
+	}
+}
+
+// TestKeyDirMoved checks that a write the KeyFile did not install stays its
+// own while the key path names no directory or an empty one (rename(2)
+// moves a directory with its entries, os.Root follows it, flock(2) keeps
+// the lock): Create, Rotate and Retire answer ErrKeyFileChanged and write
+// nothing, and the retry writes over that write once the directory is back.
+func TestKeyDirMoved(t *testing.T) {
+	moveAway := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.Rename(dir, dir+".away"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// moveBack removes the empty directory in its place, if any, since
+	// os.Rename refuses to replace a directory.
+	moveBack := func(t *testing.T, dir string) {
+		t.Helper()
+		if err := os.Remove(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("remove what is in the key directory's place: %v", err)
+		}
+		if err := os.Rename(dir+".away", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emptyDir := func(t *testing.T, dir string) {
+		t.Helper()
+		moveAway(t, dir)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	namesPath := func(_, path string) string { return path }
+	namesDir := func(dir, _ string) string { return dir }
+	aways := []struct {
+		name  string
+		move  func(t *testing.T, dir string)
+		named func(dir, path string) string
+	}{
+		{"no directory", moveAway, namesPath},
+		{"an empty directory", emptyDir, namesDir},
+	}
+	for _, away := range aways {
+		t.Run("Retire and Rotate after Rotate, with the path naming "+away.name, func(t *testing.T) {
+			dir := filepath.Join(privateDir(t), "keys")
+			path := filepath.Join(dir, "sealing.key")
+			moved := filepath.Join(dir+".away", "sealing.key")
+			f := createKeyFile(t, path)
+			ids := f.Sealer().KeyIDs()
+			on := notDurable(t)
+			if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+			}
+			*on = false
+			away.move(t, dir)
+			before := statePath(t, moved)
+			for _, w := range []struct {
+				name  string
+				write func(context.Context) error
+			}{{"Retire", f.Retire}, {"Rotate", f.Rotate}} {
+				t.Run(w.name, func(t *testing.T) {
+					checkErr(t, w.write(t.Context()), away.named(dir, path), []error{ErrKeyFileChanged}, []error{ErrUnsafeKeyFile, ErrNotDurable})
+				})
+			}
+			checkUnchanged(t, moved, before)
+			checkSeals(t, f.Sealer(), ids)
+			checkLeaseHeld(t, moved)
+			moveBack(t, dir)
+			checkRotateRetry(t, f, path, ids)
+		})
+	}
+	// A read of the moved file that refuses its mode cannot show it gone,
+	// so the record stays through it.
+	t.Run("Retire after Rotate, with the path naming no directory and its file's mode widened", func(t *testing.T) {
+		dir := filepath.Join(privateDir(t), "keys")
+		path := filepath.Join(dir, "sealing.key")
+		moved := filepath.Join(dir+".away", "sealing.key")
+		f := createKeyFile(t, path)
+		ids := f.Sealer().KeyIDs()
+		on := notDurable(t)
+		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		}
+		*on = false
+		moveAway(t, dir)
+		if err := os.Chmod(moved, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkLeaseHeld(t, moved)
+		if err := os.Chmod(moved, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		moveBack(t, dir)
+		checkRotateRetry(t, f, path, ids)
+	})
+	// While the path names no directory, Create makes one (the Create
+	// godoc), unless its make fails, here with mkdir(2)'s EROFS.
+	for _, away := range []struct {
+		name  string
+		move  func(t *testing.T, dir string) (restore func())
+		named func(dir, path string) string
+	}{
+		{"no directory, its make refused", func(t *testing.T, dir string) func() {
+			moveAway(t, dir)
+			refused := true
+			stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+				if refused {
+					return filesafe.PrivateDirResult{}, &fs.PathError{Op: "mkdir", Path: d, Err: syscall.EROFS}
+				}
+				return filesafe.EnsurePrivateDir(d, opts...)
+			})
+			return func() { refused = false }
+		}, namesPath},
+		{"no directory, made again by Create", func(t *testing.T, dir string) func() {
+			moveAway(t, dir)
+			return func() {}
+		}, namesDir},
+		// A read of the moved file that refuses its mode cannot show it
+		// gone, as on the unmoved path (the Create godoc), so the record
+		// stays.
+		{"no directory, made again by Create, its write's mode widened", func(t *testing.T, dir string) func() {
+			moveAway(t, dir)
+			moved := filepath.Join(dir+".away", "sealing.key")
+			if err := os.Chmod(moved, 0o640); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if err := os.Chmod(moved, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, namesDir},
+		{"an empty directory", func(t *testing.T, dir string) func() {
+			emptyDir(t, dir)
+			return func() {}
+		}, namesDir},
+	} {
+		t.Run("Create retried with the path naming "+away.name, func(t *testing.T) {
+			dir := filepath.Join(privateDir(t), "keys")
+			path := filepath.Join(dir, "sealing.key")
+			moved := filepath.Join(dir+".away", "sealing.key")
+			f := openKeyless(t, path)
+			on := notDurable(t)
+			if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("Create = %v, want ErrNotDurable", err)
+			}
+			*on = false
+			restore := away.move(t, dir)
+			before := statePath(t, moved)
+			checkErr(t, f.Create(t.Context()), away.named(dir, path), []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
+			checkUnchanged(t, moved, before)
+			checkNoKey(t, f.Sealer())
+			checkLeaseHeld(t, moved)
+			restore()
+			moveBack(t, dir)
+			if err := f.Create(t.Context()); err != nil {
+				t.Fatalf("Create with the directory back = %v, want nil over its own write", err)
+			}
+			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+		})
+	}
+	// With the installed file put back, the moved directory holds no write
+	// of the KeyFile's, but the record stays until a durable rewrite of that
+	// file clears it, as TestRecordReconcile checks with the path unmoved.
+	t.Run("Retire after Rotate, with the installed file put back and the path naming no directory", func(t *testing.T) {
+		dir := filepath.Join(privateDir(t), "keys")
+		path := filepath.Join(dir, "sealing.key")
+		f := createKeyFile(t, path)
+		ids := f.Sealer().KeyIDs()
+		installed := statePath(t, path).data
+		on := notDurable(t)
+		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+		}
+		*on = false
+		if _, err := filesafe.WriteFile(t.Context(), path, []byte(installed), filesafe.WithMode(0o600)); err != nil {
+			t.Fatalf("put the installed file back: %v", err)
+		}
+		moveAway(t, dir)
+		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		moveBack(t, dir)
+		w := logWrites(t)
+		if err := f.Retire(t.Context()); err != nil {
+			t.Fatalf("Retire with the directory back = %v, want nil", err)
+		}
+		if n := w.writes(path); n != 1 {
+			t.Errorf("Retire wrote the key file %d times, want 1: the installed file, again", n)
+		}
+		checkNoRecord(t, path)
+		checkSeals(t, f.Sealer(), ids)
+	})
+	// Once the moved directory shows the write gone, with nothing at its
+	// name or another key file there, the record goes, and with it Create's
+	// lease: Create makes its key in the directory the path names, and a
+	// copy of the written file put back later is not a write of the
+	// KeyFile's, so Retire answers ErrKeyFileChanged over it.
+	for _, gone := range []struct {
+		name   string
+		change func(t *testing.T, moved string)
+	}{
+		{"its write removed", func(t *testing.T, moved string) {
+			if err := os.Remove(moved); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"another key file in place of its write", func(t *testing.T, moved string) {
+			if _, err := filesafe.WriteFile(t.Context(), moved, []byte(keyFileText(t, "two keys")), filesafe.WithMode(0o600)); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+		}},
+	} {
+		t.Run("Create retried with its directory moved away and "+gone.name, func(t *testing.T) {
+			dir := filepath.Join(privateDir(t), "keys")
+			path := filepath.Join(dir, "sealing.key")
+			moved := filepath.Join(dir+".away", "sealing.key")
+			f := openKeyless(t, path)
+			on := notDurable(t)
+			if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("Create = %v, want ErrNotDurable", err)
+			}
+			*on = false
+			moveAway(t, dir)
+			gone.change(t, moved)
+			if err := f.Create(t.Context()); err != nil {
+				t.Fatalf("Create = %v, want a new key in the directory the path names", err)
+			}
+			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+			checkNoLease(t, moved)
+		})
+		for _, away := range aways {
+			t.Run("Retire after Rotate, with the path naming "+away.name+" and "+gone.name, func(t *testing.T) {
+				dir := filepath.Join(privateDir(t), "keys")
+				path := filepath.Join(dir, "sealing.key")
+				moved := filepath.Join(dir+".away", "sealing.key")
+				f := createKeyFile(t, path)
+				ids := f.Sealer().KeyIDs()
+				on := notDurable(t)
+				if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+					t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+				}
+				*on = false
+				written := statePath(t, path).data
+				away.move(t, dir)
+				gone.change(t, moved)
+				checkErr(t, f.Retire(t.Context()), away.named(dir, path), []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+				if _, err := filesafe.WriteFile(t.Context(), moved, []byte(written), filesafe.WithMode(0o600)); err != nil {
+					t.Fatalf("put a copy of the written file back: %v", err)
+				}
+				moveBack(t, dir)
+				checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+				checkSeals(t, f.Sealer(), ids)
+			})
+		}
 	}
 }
 
@@ -1077,6 +1394,30 @@ func TestNotDurable(t *testing.T) {
 			checkNoKey(t, f.Sealer())
 		})
 	}
+	// A lock file made again at the path is one another KeyFile can lease
+	// (flock(2) locks an open file), so f's lease and record go: f cannot
+	// show that no other holder served its file, and Create answers
+	// ErrKeyExists over it.
+	t.Run("another lock file beside the uninstalled write", func(t *testing.T) {
+		path := filepath.Join(privateDir(t), "sealing.key")
+		f := openKeyless(t, path)
+		on := notDurable(t)
+		if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("Create = %v, want ErrNotDurable", err)
+		}
+		*on = false
+		if err := os.Remove(path + lockSuffix); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+lockSuffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := statePath(t, path)
+		checkErr(t, f.Create(t.Context()), path, []error{ErrKeyExists}, []error{ErrKeyFileChanged, ErrNotDurable})
+		checkUnchanged(t, path, before)
+		checkNoLease(t, path)
+		checkNoKey(t, f.Sealer())
+	})
 	t.Run("adopted after Close", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := openKeyless(t, path)
@@ -1742,13 +2083,11 @@ func parentUnreadable(dir string) error {
 }
 
 // TestCreateDirNotDurable checks Create through the ensurePrivateDir seam
-// against filesafe's PrivateDirResult and ErrParentNotSynced docs (a
-// directory entry never synced into its parent "can vanish in a crash",
-// filesafe's docs/durability.md; a caller may retry, and the directory is left): a
-// failed parent sync is ErrNotDurable, an unreadable parent fs.ErrPermission,
-// and neither writes a key; a KeyFile holding its uninstalled write keeps
-// the lease and the record while its lock file is the one at the path, or
-// the check cannot tell, and drops both once it is not.
+// against filesafe's ErrParentNotSynced (an entry never synced into its
+// parent "can vanish in a crash", filesafe's docs/durability.md; the
+// directory is left for a retry): a failed parent sync is ErrNotDurable, an
+// unreadable parent fs.ErrPermission, neither writes a key, and a KeyFile
+// over its own write keeps the lease and record until the write is gone.
 func TestCreateDirNotDurable(t *testing.T) {
 	keyDir := func(t *testing.T) (dir, path string) {
 		dir = filepath.Join(privateDir(t), "keys")

@@ -110,7 +110,7 @@ func (*noCopy) Unlock() {}
 // could read or replace (ErrUnsafeKeyFile) or this release does not read
 // (ErrKeyFileFormat), and writes again a file its write record names
 // (ErrNotDurable until that write is durable). On any error a caller that
-// keeps running hands its stores a nil *Sealer, which answers ErrNoKey.
+// keeps running hands its stores a nil *Sealer, which holds no key.
 func OpenKeyFile(ctx context.Context, path string) (*KeyFile, error) {
 	if err := filesafe.ValidatePath(path); err != nil {
 		return nil, fmt.Errorf("sealed: key file path: %w", err)
@@ -429,7 +429,7 @@ func (f *KeyFile) Sealer() *Sealer {
 	return &Sealer{src: f.st.src}
 }
 
-// Close releases f's lease and its keys: f's Sealer answers ErrNoKey, and
+// Close releases f's lease and its keys: f's Sealer holds no key, and
 // f's writes fail with fs.ErrClosed. A Create waiting for another holder's
 // lease stops at once. A Create, Rotate or Retire whose filesystem step is
 // running (a directory step, the lease check, re-read or write) holds Close
@@ -473,9 +473,9 @@ func (f *KeyFile) Close() error {
 // missing directory, one level, at 0700, takes the lease, and writes the
 // file at 0600. It answers ErrKeyExists, writing nothing, when f holds a key
 // or a file is at the path, except one f wrote and did not install: a retry
-// writes over it, or answers the error of a read or owner and mode check
-// that refuses it. A new key opens nothing sealed before it: create one at
-// first start, or to give up a lost file's values.
+// writes over it, or answers the error of a read or check that refuses it,
+// or ErrKeyFileChanged while the path names no directory or another than
+// the one holding it. A new key opens nothing sealed before it.
 func (f *KeyFile) Create(ctx context.Context) error {
 	if f.path == "" {
 		return errNoPath
@@ -520,20 +520,8 @@ func (f *KeyFile) prepareCreate(ctx context.Context) (KeyIDs, error) {
 	dir := filepath.Dir(f.path)
 	_, derr := ensurePrivateDir(dir)
 	if st.src.lease != nil {
-		covered, err := leaseCovers(st.src.lease)
-		switch {
-		case err != nil:
-			// A failed lookup shows neither that the recorded write went
-			// nor that it stayed, so the lease and the record stay.
-			if derr != nil {
-				return KeyIDs{}, dirErr(dir, derr)
-			}
-			return KeyIDs{}, fmt.Errorf("sealed: %s: %w", f.lockPath(), err)
-		case !covered:
-			// The directory was removed, with the recorded write and the
-			// lock file the lease locked.
-			releaseLease(st.src.lease)
-			st.dropLease()
+		if err := f.checkHeld(ctx, dir, derr); err != nil {
+			return KeyIDs{}, err
 		}
 	}
 	if derr != nil {
@@ -545,6 +533,41 @@ func (f *KeyFile) prepareCreate(ctx context.Context) (KeyIDs, error) {
 		}
 	}
 	return f.checkAbsent(ctx)
+}
+
+// checkHeld is prepareCreate's check of the lease f holds beside its
+// uninstalled write, after derr, the key directory step's error. It keeps
+// the lease and the record, answering why, while the path may still lead
+// to that write or a step cannot tell; it releases both, answering nil,
+// once the path names f's directory with another lock file, or names none
+// or another while f's directory holds nothing or another file at f's name.
+func (f *KeyFile) checkHeld(ctx context.Context, dir string, derr error) error {
+	st := f.st
+	covered, err := leaseCovers(st.src.lease)
+	if err != nil {
+		if derr != nil {
+			return dirErr(dir, derr)
+		}
+		return fmt.Errorf("sealed: %s: %w", f.lockPath(), err)
+	}
+	perr := checkPinned(st.root, dir)
+	merr := f.movedErr(perr)
+	switch {
+	case merr != nil:
+		// checkAbsent through st.root, the directory f's write went to,
+		// clears the record over a file shown to be another one.
+		at, err := f.checkAbsent(ctx)
+		if st.rec.set() && (err != nil || at != (KeyIDs{})) {
+			return merr
+		}
+	case perr != nil:
+		return perr
+	case covered:
+		return nil
+	}
+	releaseLease(st.src.lease)
+	st.dropLease()
+	return nil
 }
 
 // takeKeyDir opens the key directory dir as f's root, takes the lease and
@@ -711,9 +734,10 @@ func (f *KeyFile) rewrite(ctx context.Context, next func(*ring) (*ring, error)) 
 // covers the path, the key file holds the keys f installed or one of its
 // uninstalled writes, and the path names f's private key directory. Over
 // the installed keys with a record, it first writes them again: nothing
-// proves that file durable. Otherwise it answers ErrKeyFileChanged, dropping
-// the record unless only the directory changed, or ErrUnsafeKeyFile for the
-// directory, or the error of a step that could not tell, keeping it.
+// proves that file durable. Otherwise it answers ErrKeyFileChanged, keeping
+// the record only while f's directory, wherever the path leads, may hold
+// the write (see writeGone), or ErrUnsafeKeyFile for the directory, or the
+// error of a step that could not tell, keeping it.
 func (f *KeyFile) checkUnchanged(ctx context.Context, installed *ring) (KeyIDs, error) {
 	st := f.st
 	dir := filepath.Dir(f.path)
@@ -721,21 +745,24 @@ func (f *KeyFile) checkUnchanged(ctx context.Context, installed *ring) (KeyIDs, 
 	if err != nil {
 		return KeyIDs{}, f.coversErr(dir, err)
 	}
-	if !covered {
-		st.rec = pendingWrite{}
-		return KeyIDs{}, fmt.Errorf("%w: %s: not the lock file this KeyFile locked", ErrKeyFileChanged, f.lockPath())
-	}
 	r, rerr := readKeyFile(ctx, st.root, f.path)
 	// The read went through the root, so the path must still name it.
 	if derr := checkPrivateDir(dir); derr != nil && !errors.Is(derr, fs.ErrNotExist) {
 		return KeyIDs{}, pathErr(dir, derr)
 	}
-	if err := checkPinned(st.root, dir); errors.Is(err, fs.ErrNotExist) {
-		rerr = err
-	} else if err != nil {
-		return KeyIDs{}, err
+	perr := checkPinned(st.root, dir)
+	if merr := f.movedErr(perr); merr != nil {
+		if f.writeGone(r, rerr) {
+			st.rec = pendingWrite{}
+		}
+		return KeyIDs{}, merr
 	}
 	switch {
+	case perr != nil:
+		return KeyIDs{}, perr
+	case !covered:
+		st.rec = pendingWrite{}
+		return KeyIDs{}, fmt.Errorf("%w: %s: not the lock file this KeyFile locked", ErrKeyFileChanged, f.lockPath())
 	case errors.Is(rerr, fs.ErrNotExist):
 		st.rec = pendingWrite{}
 		return KeyIDs{}, fmt.Errorf("%w: %s: missing", ErrKeyFileChanged, f.path)
@@ -751,6 +778,33 @@ func (f *KeyFile) checkUnchanged(ctx context.Context, installed *ring) (KeyIDs, 
 	}
 	st.rec = pendingWrite{}
 	return KeyIDs{}, fmt.Errorf("%w: %s: holds other keys", ErrKeyFileChanged, f.path)
+}
+
+// movedErr is ErrKeyFileChanged when err, checkPinned's answer, says f's
+// key path names no directory or another one, else nil.
+func (f *KeyFile) movedErr(err error) error {
+	switch {
+	case errors.Is(err, errOtherDir):
+		return err
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%w: %s: missing", ErrKeyFileChanged, f.path)
+	}
+	return nil
+}
+
+// writeGone reports whether r or err, checkUnchanged's read of the key
+// file through f's key directory, shows that no write f did not install
+// is there: nothing at its name, or keys f neither installed nor wrote, as
+// on a path that still names that directory. A read that cannot tell shows
+// nothing. A moved directory keeps its entries and the lease's lock
+// (rename(2), flock(2)), so a retry once the path names it again writes
+// over f's write.
+func (f *KeyFile) writeGone(r *ring, err error) bool {
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	ids := r.ids()
+	return ids != f.st.src.load().ids() && !f.st.rec.names(ids)
 }
 
 // coversErr maps err, a failed lease check: a lookup of the lock file
