@@ -11,4 +11,4 @@ const platformRefusal = "Windows has no file owner or mode filesafe can check"
 func ownerModeErr(path string, _ fs.FileInfo) error { return unsupportedErr(path) }
 
 // unreadableErr is never reached: OpenKeyFile refuses this system first.
-func unreadableErr(path string, _ error) error { return unsupportedErr(path) }
+func unreadableErr(path string, _ fs.FileInfo, _ error) error { return unsupportedErr(path) }

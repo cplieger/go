@@ -46,16 +46,14 @@ func ownerErr(path string, uid uint32) error {
 }
 
 // unreadableErr maps err, a refused open of the key file at path matching
-// fs.ErrPermission (open(2): EACCES). A file another user owns is refused
-// as ownerErr refuses a readable one, wrapping err too; the open's error of
-// a file this user owns, or of a path Lstat cannot reach, is mapped as
-// any other.
-func unreadableErr(path string, err error) error {
-	if fi, lerr := os.Lstat(path); lerr == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			if oerr := ownerErr(path, st.Uid); oerr != nil {
-				return fmt.Errorf("%w: %w", oerr, err)
-			}
+// fs.ErrPermission (open(2): EACCES), with fi its Lstat, or nil. A regular
+// file whose owner or mode the checks refuse is refused as a readable one
+// is, wrapping err too; the open's error of any other is mapped as any
+// other.
+func unreadableErr(path string, fi fs.FileInfo, err error) error {
+	if fi != nil && fi.Mode().IsRegular() {
+		if oerr := ownerModeErr(path, fi); oerr != nil {
+			return fmt.Errorf("%w: %w", oerr, err)
 		}
 	}
 	return pathErr(path, err)

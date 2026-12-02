@@ -120,6 +120,10 @@ func newSealer(key [keyLen]byte) *Sealer {
 	return &Sealer{src: src}
 }
 
+// loadSealRing is Seal's load of the ring, a seam so a test can complete a
+// Rotate while Seal holds the ring it loaded.
+var loadSealRing = (*Sealer).load
+
 // load returns s's ring, or nil when s holds no key.
 func (s *Sealer) load() *ring {
 	if s == nil {
@@ -143,12 +147,15 @@ func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (strin
 	if ttl < time.Second {
 		return "", ErrShortTTL
 	}
-	r := s.load()
+	// The clock is read before the keys, so a value sealed under a key that
+	// Rotate replaces expires within ttl of that Rotate's return.
+	expiry := time.Now().Add(ttl).Unix()
+	r := loadSealRing(s)
 	if r == nil {
 		return "", ErrNoKey
 	}
 	plain := make([]byte, expiryLen+len(payload))
-	binary.BigEndian.PutUint64(plain, uint64(time.Now().Add(ttl).Unix())) //nolint:gosec // G115: docs/format.md's expiry is two's complement
+	binary.BigEndian.PutUint64(plain, uint64(expiry)) //nolint:gosec // G115: docs/format.md's expiry is two's complement
 	copy(plain[expiryLen:], payload)
 	return seal(r.keys[0], useExpiring, purpose, plain)
 }

@@ -4,17 +4,26 @@ This page lists, newest first, what each release of sealed changed in its answer
 
 ## Upgrading from v1.0.0-dev.5 or earlier
 
-No call or type changed. These answers did, so check the code that handles each:
+No call or type changed, and no key file or value format changed. These answers did, so check the code that handles each:
 
-- `Retire` with no previous key answers `ErrNotDurable`, not nil, while the file of a `Rotate` that answered `ErrNotDurable` is at the path. The next start would adopt its two keys, so retry the `Rotate`.
-- A `Create` retried after `ErrNotDurable` whose re-read fails, for a done context or an I/O error, answers that error, not `ErrKeyExists`. It keeps the lease, so a later retry installs the key. Only a file shown not to be the one that write left now answers `ErrKeyExists`.
-- `Rotate` and `Retire` check the key directory again, and answer `ErrUnsafeKeyFile` while it is open to group or other, another user's or a symlink.
-- A key file another user owns that the app's user cannot read answers `ErrUnsafeKeyFile`, which still matches `fs.ErrPermission`. After a change of the app's user id, give the files to the new user.
+- Each write first writes a write record beside the key file, the key file's name with `.pending` added, and removes it once the key file write is durable. Leave it in place, and keep it out of backups.
+- `OpenKeyFile` of a key file whose write record names it writes that file again, and answers `ErrNotDurable` with no key until that write is durable. Before, it served the file as it found it.
+- A write whose rename fails answers `ErrNotDurable`, not filesafe's bare error, and keeps the lease, so a retry or the next open settles which file is at the path.
+- `Retire` with no previous key answers `ErrNotDurable`, not nil, while the file of a `Rotate` that answered `ErrNotDurable` is at the path. The next open would serve its two keys, so retry the `Rotate`.
+- A `Create` retried after `ErrNotDurable` whose re-read fails, for a done context, an I/O error or a file cut short during the read, answers that error, not `ErrKeyExists`. So does one that finds its own file refused only for its mode or owner. It keeps the lease, so a later retry installs the key. Only another file at the path now answers `ErrKeyExists`.
+- A key file or write record that is shorter at its read than at its open answers an error matching `io.ErrUnexpectedEOF`, not a ring of the bytes read or `ErrKeyFileFormat`.
+- `Rotate` and `Retire` check the key directory again. They answer `ErrUnsafeKeyFile` while it is open to group or other, another user's or a symlink, also when another user took it and its lock file can no longer be looked up.
+- `OpenKeyFile` and `Create` check the key directory again after their lease wait. `Rotate` and `Retire` write only into the directory the `KeyFile` opened, and answer `ErrKeyFileChanged` once the path names another.
+- A key file another user owns, or one at a mode outside 0600, that the app's user cannot read answers `ErrUnsafeKeyFile`, which still matches `fs.ErrPermission`. After a change of the app's user id, give the files to the new user.
 - A `Create`, `Rotate` or `Retire` that `Close` overtakes before its write answers an error matching `fs.ErrClosed`, where it could answer `ErrRotationPending`, `ErrKeyExists`, `ErrKeyFileChanged` or nil.
-- `Sealer` on a nil `KeyFile` returns a nil `*Sealer`, which answers `ErrNoKey`, instead of panicking.
+- `Sealer` on a nil `KeyFile` returns a `Sealer` that holds no key, instead of panicking.
+- `Seal` reads the clock before the keys, so a value sealed under the previous key expires within its ttl of `Rotate`'s return.
+- A copy of a `KeyFile` value shares its state, and `go vet` reports one. Share the `*KeyFile` that `OpenKeyFile` returns.
 
 The documented procedure changed too:
 
-- Stop sealing an expiring value again when `Open` answers `current == false`, since that gave the value a new life. Retire the previous key only once every value `Seal` made before `Rotate` has expired. See [Rotating keys](key-file.md#rotating-keys).
-- Copy the key file to a protected backup after every `Create`, `Rotate` and `Retire`, and keep each copy as long as an archive needs one of its keys. See [Backup and restore](key-file.md#backup-and-restore).
+- Stop sealing an expiring value again when `Open` answers `current == false`, since that gave the value a new life. Retire the previous key only once the longest ttl the app seals with has passed since `Rotate` returned. See [Rotating keys](key-file.md#rotating-keys).
+- Copy the key file to a protected backup after every `Create`, `Rotate` and `Retire`, and keep each copy as long as an archive needs one of its keys. Run key changes and backups one at a time, and call `Retire` only once a backup holds both key ids. See [Backup and restore](durability.md#backup-and-restore).
+- Restore a backup by staging it in the key directory, checking its bytes or ids, syncing it, renaming it into place and syncing the directory, all while the app is stopped. A copy cut short after its first key opens as a one-key file.
+- After `ErrNotDurable`, retry the call that attempted the write. Retry `Rotate` only when `Retire` with no previous key answered it.
 - Count the stored values under the previous key only after every write begun before `Rotate` returned has committed.

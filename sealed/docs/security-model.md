@@ -11,7 +11,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - The key file is refused when another user could read or replace it, and it is written at 0600 in a private directory.
 - Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. No field holds a derived key or a cipher. Each call copies the key it uses and derives its keys into new memory, which the module never zeroes, so those bytes stay in memory until the garbage collector reuses it.
 - A key-file error names the path and the line number, never a key, a line's text or a purpose.
-- Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it.
+- Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it. The write record beside the key file holds ids only.
 
 ## What it assumes
 
@@ -33,4 +33,4 @@ This page says what sealed protects, what it assumes and where its limits are, f
 
 ## Go's crypto modes
 
-The module runs in Go's default mode and under Go's FIPS 140-3 module, with `GODEBUG=fips140=on` or `GODEBUG=fips140=only`. It seals through `cipher.NewGCMWithRandomNonce` and derives through `crypto/hkdf`, which FIPS 140-only mode permits. A build with `GOEXPERIMENT=boringcrypto` cannot seal or open, and each such call answers an error naming the cause, never a wrong value.
+The module runs in Go's default mode and under Go's FIPS 140-3 module, with `GODEBUG=fips140=on` or `GODEBUG=fips140=only`. It seals through `cipher.NewGCMWithRandomNonce` and derives through `crypto/hkdf`, which FIPS 140-only mode permits. A build with `GOEXPERIMENT=boringcrypto` cannot seal or open. Each call there that reaches the cipher answers an error naming the cause, never a wrong value. A call refused before it, such as a payload over the limit or a malformed value, keeps its own answer.

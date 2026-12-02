@@ -3,6 +3,7 @@ package sealed
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -77,11 +78,11 @@ func TestForeignKeyDir(t *testing.T) {
 			// OpenKeyFile, so this is the keyless KeyFile it answers where
 			// nothing is at the path.
 			dir = closed
-			f = &KeyFile{path: filepath.Join(dir, "sealing.key"), src: &keySource{}, closing: make(chan struct{})}
+			f = &KeyFile{path: filepath.Join(dir, "sealing.key"), st: &fileState{src: &keySource{}, closing: make(chan struct{})}}
 			t.Cleanup(func() { _ = f.Close() })
 		}
 		checkErr(t, f.Create(t.Context()), dir, refused, []error{ErrKeyExists})
-		if f.src.lease != nil {
+		if f.st.src.lease != nil {
 			t.Error("the KeyFile holds the lease")
 		}
 		checkNoKey(t, f.Sealer())
@@ -183,6 +184,9 @@ func TestForeignKeyFile(t *testing.T) {
 		if os.Geteuid() != 0 {
 			t.Skip("only root makes another user's file; TestUnsafeKeyFile stubs the open")
 		}
+		// No privileged write goes through a name nobody controls: the file
+		// is made in a directory only root enters, on the same filesystem,
+		// and linked in, which fails on any entry at the name (link(2) EEXIST).
 		runAsNobody(t, "TestForeignKeyFile", func(t *testing.T, base string) {
 			dir := filepath.Join(base, "foreign")
 			if err := os.Mkdir(dir, 0o700); err != nil {
@@ -191,8 +195,14 @@ func TestForeignKeyFile(t *testing.T) {
 			if err := os.Chown(dir, nobodyUID, nobodyUID); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.Mkdir(filepath.Join(base, "fixtures"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeKeyFile(t, filepath.Join(base, "fixtures"), "sealed-key/v1\n", 0o600)
 		}, func(t *testing.T, base string) {
-			writeKeyFile(t, filepath.Join(base, "foreign"), "sealed-key/v1\n", 0o600)
+			if err := os.Link(filepath.Join(base, "fixtures", "sealing.key"), filepath.Join(base, "foreign", "sealing.key")); err != nil {
+				t.Errorf("link the key file in: %v", err)
+			}
 		})
 		return
 	}
@@ -218,7 +228,7 @@ func TestForeignKeyFile(t *testing.T) {
 		if after, lerr := os.Lstat(path); lerr != nil || !os.SameFile(before, after) {
 			t.Errorf("Lstat after Create = %v; want root's file left", lerr)
 		}
-		if f.src.lease != nil {
+		if f.st.src.lease != nil {
 			t.Error("the KeyFile holds the lease")
 		}
 		checkNoLease(t, path)
@@ -231,6 +241,63 @@ func TestForeignKeyFile(t *testing.T) {
 		}
 		checkNoLease(t, path)
 	})
+}
+
+// TestForeignKeyDirTaken checks a key directory another user took at 0700
+// after Create, which this user can no longer search (path_resolution(7):
+// EACCES): the lease check's refused lookup of the lock file is the
+// directory's refusal, ErrUnsafeKeyFile matching filesafe.ErrNotOwned and
+// fs.ErrPermission and naming it, from Rotate and Retire, keeping the keys;
+// once the directory is this user's again, Rotate writes. Only root takes a
+// directory from another user, so an unprivileged suite has TestNotDurable's
+// stubbed lookup alone.
+func TestForeignKeyDirTaken(t *testing.T) {
+	if os.Getenv(nobodyChild) == "" {
+		if os.Geteuid() != 0 {
+			t.Skip("only root takes another user's directory; TestNotDurable stubs the lookup")
+		}
+		taken := false
+		runAsNobody(t, "TestForeignKeyDirTaken", func(t *testing.T, base string) {
+			dir := filepath.Join(base, "taken")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chown(dir, nobodyUID, nobodyUID); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, base string) {
+			owner := 0
+			if taken {
+				owner = nobodyUID
+			}
+			taken = !taken
+			if err := os.Lchown(filepath.Join(base, "taken"), owner, owner); err != nil {
+				t.Errorf("chown the key directory: %v", err)
+			}
+		})
+		return
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	dir := filepath.Join(wd, "taken")
+	f := createKeyFile(t, filepath.Join(dir, "sealing.key"))
+	ids := f.Sealer().KeyIDs()
+	awaitParent(t)
+	for _, w := range []struct {
+		name  string
+		write func(context.Context) error
+	}{{"Rotate", f.Rotate}, {"Retire", f.Retire}} {
+		t.Run(w.name, func(t *testing.T) {
+			checkErr(t, w.write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}, []error{ErrKeyFileChanged})
+		})
+	}
+	checkSeals(t, f.Sealer(), ids)
+	awaitParent(t)
+	if err := f.Rotate(t.Context()); err != nil {
+		t.Fatalf("Rotate with the directory given back: %v", err)
+	}
 }
 
 // copyTestBinary copies the running test binary to bin at 0755. A copy

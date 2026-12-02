@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -102,7 +103,7 @@ func checkKeyless(t *testing.T, f *KeyFile, err error) {
 		t.Fatalf("OpenKeyFile = a KeyFile %v, %v; want a keyless KeyFile, nil", f != nil, err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
-	if f.src.lease != nil {
+	if f.st.src.lease != nil {
 		t.Error("a keyless KeyFile holds the lease")
 	}
 	checkNoKey(t, f.Sealer())
@@ -125,6 +126,20 @@ func createKeyFile(t *testing.T, path string) *KeyFile {
 		t.Fatalf("Create: %v", err)
 	}
 	return f
+}
+
+// checkLeaseHeld checks that a KeyFile holds the lease of the key file at
+// path where no key file is, so OpenKeyFile would not wait for it:
+// filesafe's TryLease answers ErrLeaseHeld.
+func checkLeaseHeld(t *testing.T, path string) {
+	t.Helper()
+	l, err := filesafe.TryLease(path + lockSuffix)
+	if err == nil {
+		_ = l.Close()
+	}
+	if !errors.Is(err, filesafe.ErrLeaseHeld) {
+		t.Errorf("TryLease = %v; want ErrLeaseHeld while the lease is held", err)
+	}
 }
 
 // checkInUse checks that another KeyFile holds the lease of the key file
@@ -219,18 +234,27 @@ func stubLeaseCovers(t *testing.T, fn func(l *filesafe.Lease) (bool, error)) {
 	t.Cleanup(func() { leaseCovers = old })
 }
 
+// stubWriteFile makes fn the write of every key file and write record,
+// called with the path the write names through the key directory's root.
 func stubWriteFile(t *testing.T, fn func(ctx context.Context, path string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error)) {
 	t.Helper()
-	old := writeFile
-	writeFile = fn
-	t.Cleanup(func() { writeFile = old })
+	old := writeFileInRoot
+	writeFileInRoot = func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+		return fn(ctx, filepath.Join(root.Name(), name), data, opts...)
+	}
+	t.Cleanup(func() { writeFileInRoot = old })
 }
 
+// stubOpenRegularNoFollow makes fn the open of every key file and write
+// record, called with the path the open names through the key directory's
+// root.
 func stubOpenRegularNoFollow(t *testing.T, fn func(path string) (*os.File, os.FileInfo, error)) {
 	t.Helper()
-	old := openRegularNoFollow
-	openRegularNoFollow = fn
-	t.Cleanup(func() { openRegularNoFollow = old })
+	old := openRegularInRoot
+	openRegularInRoot = func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+		return fn(filepath.Join(root.Name(), name))
+	}
+	t.Cleanup(func() { openRegularInRoot = old })
 }
 
 // openRefused is the open(2) error errno answers for path.
@@ -238,14 +262,15 @@ func openRefused(path string, errno syscall.Errno) error {
 	return &fs.PathError{Op: "open", Path: path, Err: errno}
 }
 
-// notDurable makes the writeFile seam answer Durable false, after its write
-// reached the path, while the flag it returns is true.
+// notDurable makes the writeFile seam answer Durable false for a key file's
+// write, after it reached the path, while the flag it returns is true. A
+// write record's writes keep filesafe's answer.
 func notDurable(t *testing.T) *bool {
 	t.Helper()
 	on := true
 	stubWriteFile(t, func(ctx context.Context, path string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
 		res, err := filesafe.WriteFile(ctx, path, data, opts...)
-		if on && err == nil {
+		if on && err == nil && !strings.HasSuffix(path, recordSuffix) {
 			res.Durable = false
 		}
 		return res, err
@@ -394,8 +419,10 @@ func TestOpenKeyFileMissing(t *testing.T) {
 	})
 	t.Run("key file gone by the read", func(t *testing.T) {
 		path := writeKeyFile(t, privateDir(t), text, 0o600)
+		// OpenKeyFile checks the directory again under the lease, when the
+		// file is already gone.
 		stubCheckPrivateDir(t, func(dir string) error {
-			if err := os.Remove(path); err != nil {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("remove the key file: %v", err)
 			}
 			return filesafe.CheckPrivateDir(dir)
@@ -571,6 +598,26 @@ func TestUnsafeKeyFile(t *testing.T) {
 			checkNoLease(t, path)
 		})
 	}
+	// A file this user owns at a mode that refuses its owner the open
+	// (open(2) EACCES; root opens it, so the open is refused for root too)
+	// is refused as a readable file at that mode is, from its Lstat.
+	t.Run("own file at mode 0044, unreadable", func(t *testing.T) {
+		path := writeKeyFile(t, privateDir(t), text, 0o044)
+		stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+			f, fi, err := filesafe.OpenRegularNoFollow(p)
+			if err != nil {
+				return f, fi, err
+			}
+			_ = f.Close()
+			return nil, nil, openRefused(p, syscall.EACCES)
+		})
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, []error{ErrUnsafeKeyFile, fs.ErrPermission}, []error{ErrKeyFileFormat})
+		if err != nil && !strings.Contains(err.Error(), "mode 044") {
+			t.Errorf("%q does not say %q", err, "mode 044")
+		}
+		checkNoLease(t, path)
+	})
 	t.Run("mode 0400", func(t *testing.T) {
 		f := openKeyFile(t, writeKeyFile(t, privateDir(t), text, 0o400))
 		if got := f.Sealer().KeyIDs().Current; got != vectorIDs(t)["K1"] {
@@ -674,6 +721,61 @@ func TestKeyFileReadBound(t *testing.T) {
 			checkNoLease(t, path)
 		})
 	}
+}
+
+// resizeAfterOpen makes the open of the key file at path, once, truncate
+// the file to size after the open, so the descriptor's fstat from the open
+// reports another size than a read then finds (truncate(2): a file made
+// longer reads as null bytes; read(2): 0 at end of file).
+func resizeAfterOpen(t *testing.T, path string, size int) {
+	t.Helper()
+	once := true
+	stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+		f, fi, err := filesafe.OpenRegularNoFollow(p)
+		if err == nil && once && p == path {
+			once = false
+			if terr := os.Truncate(p, int64(size)); terr != nil {
+				t.Errorf("truncate the key file: %v", terr)
+			}
+		}
+		return f, fi, err
+	})
+}
+
+// TestKeyFileShrunk checks a key file that shrinks between its open and its
+// read, which the read cannot tell from a file cut short: fewer bytes than
+// the open descriptor's fstat reported are io.ErrUnexpectedEOF (the io
+// package docs: EOF in the middle of a fixed-size block), never a ring of
+// the bytes read nor ErrKeyFileFormat, at a line boundary, where the bytes
+// read are a one-key file, or within a line. The lease taken for the read
+// is given back.
+func TestKeyFileShrunk(t *testing.T) {
+	two := keyFileText(t, "two keys")
+	cut := len(strings.SplitAfter(two, "\n")[0]) + len(strings.SplitAfter(two, "\n")[1])
+	for _, tc := range []struct {
+		name string
+		size int
+	}{{"at a line boundary", cut}, {"within a line", cut - 20}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeKeyFile(t, privateDir(t), two, 0o600)
+			resizeAfterOpen(t, path, tc.size)
+			f, err := OpenKeyFile(t.Context(), path)
+			checkRefusal(t, f, err, path, []error{io.ErrUnexpectedEOF}, []error{ErrKeyFileFormat, ErrUnsafeKeyFile})
+			checkNoLease(t, path)
+		})
+	}
+	// A file grown after the open reads more bytes than its fstat reported:
+	// what was read is no file a single write left, so it is no ring.
+	t.Run("grown", func(t *testing.T) {
+		path := writeKeyFile(t, privateDir(t), two, 0o600)
+		resizeAfterOpen(t, path, len(two)+20)
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, nil, []error{io.ErrUnexpectedEOF, ErrKeyFileFormat, ErrUnsafeKeyFile})
+		if err != nil && !strings.Contains(err.Error(), "changed during the read") {
+			t.Errorf("%q does not say %q", err, "changed during the read")
+		}
+		checkNoLease(t, path)
+	})
 }
 
 // TestLease checks that a KeyFile holding a key holds its lease from
@@ -858,7 +960,7 @@ func checkNoWrite(t *testing.T, f *KeyFile, path string) {
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Lstat(the key file) = %v; want none written", err)
 	}
-	if f.src.lease != nil {
+	if f.st.src.lease != nil {
 		t.Error("the KeyFile holds the lease")
 	}
 	checkNoKey(t, f.Sealer())
