@@ -35,15 +35,19 @@ type attempts struct {
 }
 
 // trail is the attempts of a call: the last one sent, the last write sent,
-// and whether another attempt came to Wrap after that write.
+// whether another attempt came to Wrap after that write, and the least sure
+// outcome of the writes another attempt followed.
 type trail struct {
 	last, write sent
+	followed    Outcome
 	afterWrite  bool
 }
 
-// sent is one attempt Wrap sent and whether, as a write, it ran: answered
-// tells a response from no answer, whose cause is kept.
+// sent is one attempt Wrap sent: as a write, whether it ran; answered tells
+// a response, and what its status teaches, from no answer, whose cause is
+// kept.
 type sent struct {
+	lesson   Answer
 	cause    httpclient.Cause
 	outcome  Outcome
 	ok       bool
@@ -54,13 +58,17 @@ type sent struct {
 func (n *attempts) arrive() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.tr.write.ok && !n.tr.afterWrite {
+		n.tr.followed = lessSure(n.tr.followed, n.tr.write.outcome)
+	}
 	n.tr.afterWrite = n.tr.write.ok
 }
 
 // answered records an attempt sent, a write when write is set, and the
 // response or error it met. A 2xx ran, a status httpclient retries other
 // than 429 may have, any other status did not, and no answer is told by its
-// cause as OutcomeOf tells it.
+// cause as OutcomeOf tells it. A 429 teaches a limit with its Retry-After
+// and a retried status a Transient answer, both unattributed.
 func (n *attempts) answered(write bool, resp *http.Response, err error) {
 	a := sent{ok: true, outcome: OutcomeRefused}
 	if err != nil {
@@ -74,8 +82,11 @@ func (n *attempts) answered(write bool, resp *http.Response, err error) {
 		switch {
 		case !failed:
 			a.outcome = OutcomeOK
+		case errors.Is(se, httpclient.ErrRateLimited):
+			a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter}
 		case se.IsTransient():
 			a.outcome = OutcomeUnknown
+			a.lesson = Answer{Kind: Transient, Status: se.Code}
 		}
 	}
 	n.mu.Lock()
@@ -117,8 +128,8 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 type callEnd struct {
 	result string
 	answer Answer
-	took   time.Duration
 	trail  trail
+	took   time.Duration
 	ran    bool
 }
 
@@ -257,18 +268,9 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	case ctx.Err() != nil:
 		return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
 	}
-	var a Answer
-	switch re, ok := errors.AsType[*RefusedError](err); {
-	case ok && (!last.ok || last.answered):
-		// Wrap's own refusal, after no attempt or an answered one, teaches
-		// nothing.
-		return string(re.Code), Answer{}, err
-	case ok:
-		// The attempt sent before Wrap's refusal got no answer and may have
-		// run.
-		a = Answer{Kind: Transient, Unsure: true, Cause: last.cause}
-	default:
-		a = cfg.answer(err)
+	a, learns := cfg.lesson(err, last)
+	if !learns {
+		return refusalResult(err), Answer{}, err
 	}
 	switch a.Kind {
 	case Deferred:
@@ -295,6 +297,22 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 		}
 	}
 	return kindResult(a.Kind), a, err
+}
+
+// lesson is the answer a call learns from fn's error, false for nothing. A
+// refusal from Wrap teaches nothing itself, and the attempt sent before it,
+// which fn never saw, is learned from what it met; no answer may have run.
+func (c *Config) lesson(err error, last sent) (Answer, bool) {
+	if _, ok := errors.AsType[*RefusedError](err); !ok {
+		return c.answer(err), true
+	}
+	switch {
+	case !last.ok:
+		return Answer{}, false
+	case last.answered:
+		return last.lesson, last.lesson.Kind != 0
+	}
+	return Answer{Kind: Transient, Unsure: true, Cause: last.cause}, true
 }
 
 // answer classifies err. An error past fn's own deadline under a live caller

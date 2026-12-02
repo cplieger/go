@@ -45,8 +45,7 @@ var codeSpecs = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	wire(callgate.CodeCooldownActive):     {Status: http.StatusTooManyRequests, NoEffect: true, Remediation: "Wait for the Retry-After delay before running this action on this item again."},
 }
 
-// wire is a gate code as httpwire's catalog takes it today. It goes once
-// httpwire's Catalog keys on errcode.Code, before callgate's first tag.
+// wire converts a gate code to the code type httpwire's catalog keys on.
 func wire(c errcode.Code) httpserver.ErrorCode { return httpserver.ErrorCode(c) }
 
 // CodeSpecs returns the codes the gate's refusals answer, for

@@ -43,8 +43,7 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if res != nil && res.g == g {
 		wc = res.wc
 	}
-	write := mutates(wc, r)
-	if err == nil && wc != nil && write {
+	if err == nil && wc != nil && mutates(wc, r) {
 		err = g.turnOver(r, res, wc, cfg.Service)
 	}
 	if err != nil {
@@ -56,7 +55,7 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	start := time.Now()
 	resp, err := t.next.RoundTrip(r)
 	if seen != nil {
-		seen.answered(write, resp, err)
+		seen.answered(unsafe(r.Method), resp, err)
 	}
 	if err != nil {
 		g.count(pool, start)
@@ -80,6 +79,16 @@ func (g *Gate) admitAttempt(r *http.Request, pool string) error {
 		}
 	}
 	return nil
+}
+
+// unsafe reports a method RFC 9110 9.2.1 does not define as safe: one that
+// may change the upstream's state.
+func unsafe(method string) bool {
+	switch method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return false
+	}
+	return true
 }
 
 // config is the gate's Config now.

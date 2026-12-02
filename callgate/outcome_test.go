@@ -511,6 +511,87 @@ func TestActWriteThenRefusedRead(t *testing.T) {
 	}
 }
 
+// TestActUnsureAfterWrite: a classifier's Unsure for fn's own error makes
+// the outcome unknown after an accepted write, whether a read followed it
+// or not.
+func TestActUnsureAfterWrite(t *testing.T) {
+	unsure := answer(callgate.Answer{Kind: callgate.OK, Unsure: true})
+	for _, tc := range []struct {
+		name  string
+		reads int
+	}{{"read_after", 1}, {"write_last", 0}} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			g := newGate(t, newStore())
+			b := g.Bind(secret("key-a"))
+			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodPost {
+					return status(http.StatusAccepted)(r)
+				}
+				return status(http.StatusOK)(r)
+			}))
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				if err := send(ctx, rt, http.MethodPost, "", nil); err != nil {
+					return err
+				}
+				for range tc.reads {
+					if err := send(ctx, rt, http.MethodGet, "", nil); err != nil {
+						return err
+					}
+				}
+				return unsure
+			})
+			if res.Outcome != callgate.OutcomeUnknown || !errors.Is(res.Err, unsure) {
+				t.Errorf("Act = %+v, want OutcomeUnknown with fn's error", res)
+			}
+		})
+	}
+}
+
+// TestActWriteByMethod: Act tells a write by its method, whatever the
+// WriteCap counts, and an answered unsafe read-back never hides a write that
+// may have run.
+func TestActWriteByMethod(t *testing.T) {
+	notFound := okErr(http.StatusNotFound)
+	for _, tc := range []struct {
+		put       roundTripFunc
+		back      roundTripFunc
+		then      error
+		name      string
+		want      callgate.Outcome
+		uncounted bool
+	}{
+		{name: "cut_put_uncounted", put: cut, want: callgate.OutcomeUnknown, uncounted: true},
+		{name: "cut_put_then_answered_post", put: cut, back: status(http.StatusOK), then: notFound, want: callgate.OutcomeUnknown},
+		{name: "accepted_put_then_refused_post", put: status(http.StatusOK), back: status(http.StatusNotFound), then: notFound, want: callgate.OutcomeOK},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			g := newGate(t, newStore(), func(c *callgate.Config) {
+				if tc.uncounted {
+					c.WriteCap = &callgate.WriteCap{Store: &writeStore{}, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}, Mutates: func(*http.Request) bool { return false }}
+				}
+			})
+			b := g.Bind(secret("key-a"))
+			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodPut {
+					return tc.put(r)
+				}
+				return tc.back(r)
+			}))
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				err := send(ctx, rt, http.MethodPut, "", nil)
+				if tc.back == nil {
+					return err
+				}
+				_ = send(ctx, rt, http.MethodPost, "", nil)
+				return tc.then
+			})
+			if res.Outcome != tc.want {
+				t.Errorf("Act = %+v, want outcome %d", res, tc.want)
+			}
+		})
+	}
+}
+
 // TestActReadsOnly: an action whose fn sent only reads through Wrap wrote
 // nothing, whatever those reads met.
 func TestActReadsOnly(t *testing.T) {

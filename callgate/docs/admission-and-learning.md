@@ -63,7 +63,7 @@ Every store call runs under the gate's records lock, never its state lock, so a 
 - Every hold is cut to 24 hours, and the cut is logged at WARN naming the gate.
 - After a curve hold ends, the first call of any class runs alone and every other call waits for its answer. An answer that is no limit releases the gate, and a limit holds it again on the next step. A call that got no answer hands the trial to the next one. A stated end owes no trial.
 
-`Wrap(next)` is the per-attempt round tripper. An attempt whose `PoolOf` names a held pool, or names no pool while any pool is held, is refused `upstream_held` and sent nowhere. A refusal from `Wrap` teaches nothing, so a call that read one pool and was then refused on a held one leaves the cooldown count as it was. Only when the attempt sent before the refusal got no answer does the call learn that attempt as a `Transient` answer, because it may have run.
+`Wrap(next)` is the per-attempt round tripper. An attempt whose `PoolOf` names a held pool, or names no pool while any pool is held, is refused `upstream_held` and sent nowhere. A refusal from `Wrap` teaches nothing, so a call that read one pool with a 200 and was then refused on a held one leaves the cooldown count as it was. The attempt sent before the refusal is still learned, because the classifier never saw it: no answer is a `Transient` answer, since it may have run; a 429 is a limit held for its own `Retry-After`; a status httpclient retries is an unattributed `Transient` answer; any other status teaches nothing.
 
 ## The connection test
 

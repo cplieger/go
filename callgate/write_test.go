@@ -629,8 +629,8 @@ func status(code int) roundTripFunc {
 }
 
 // TestRefusedRetryAfterSentWrite: a write sent once and then refused on its
-// retry may have run. The gate learns a Transient answer only from an
-// attempt that got no answer, never from its own refusal.
+// retry may have run. The gate learns the sent attempt from its own answer,
+// or as Transient when it got none, never from its own refusal.
 func TestRefusedRetryAfterSentWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -638,7 +638,7 @@ func TestRefusedRetryAfterSentWrite(t *testing.T) {
 		cooled bool
 	}{
 		{"cut", cut, true},
-		{"answered_503", status(http.StatusServiceUnavailable), false},
+		{"answered_503", status(http.StatusServiceUnavailable), true},
 	} {
 		inBubble(t, tc.name+"/act_is_unknown", func(t *testing.T) {
 			b, r, fn := sentThenRefused(t, tc.first)
@@ -659,4 +659,28 @@ func TestRefusedRetryAfterSentWrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRefusedRetryAfterRateLimit: an attempt answered 429 whose retry the
+// gate refuses holds the service for that answer's own Retry-After.
+func TestRefusedRetryAfterRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.PoolOf = poolOf
+			c.TimeCap = &callgate.TimeCap{Window: time.Hour, PoolCap: map[string]time.Duration{"core": time.Second}}
+		})
+		b := g.Bind(secret("key-a"))
+		rt := httpclient.NewRetryRoundTripper(g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			time.Sleep(time.Second)
+			resp, err := status(http.StatusTooManyRequests)(r)
+			resp.Header.Set("Retry-After", "30")
+			return resp, err
+		})), httpclient.TransportConfig{MaxAttempts: 3, BaseDelay: time.Second})
+		refusal(t, b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil)), "upstream_paced")
+		want := time.Now().Add(30 * time.Second)
+		_, err := ran(t, b, callgate.Person)
+		if re := refusal(t, err, "upstream_held"); !re.Until.Equal(want) {
+			t.Errorf("hold until %v, want the answered 429's Retry-After, %v", re.Until, want)
+		}
+	})
 }

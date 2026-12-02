@@ -15,7 +15,7 @@ WriteCap: &callgate.WriteCap{
 },
 ```
 
-`Mutates` marks the attempts that count, and nil counts every request whose method is not `GET` or `HEAD`. `New` refuses a `WriteCap` with no `Store`, no window, or a window whose `Limit` or `Window` is not above 0, and a `Store` that is not a pointer, map, channel or func.
+`Mutates` marks the attempts that count toward the cap, and nil counts every request whose method is not `GET` or `HEAD`. It decides nothing else: `Act` tells a write by its method, as [Writes and their outcome](actions.md) describes. `New` refuses a `WriteCap` with no `Store`, no window, or a window whose `Limit` or `Window` is not above 0, and a `Store` that is not a pointer, map, channel or func.
 
 Every window is checked together. A write leaves its window exactly `Window` after it was made. GitHub's web interface counts toward the same limits, so leave a margin for the person's own writes there.
 
@@ -51,7 +51,7 @@ A `Reservation` counts its writes on the `WriteCap` it was taken from, whatever 
 3. An attempt `Mutates` marks is committed to the store with `AddWrite` and drawn from the context's reservation, under the gate's write lock, and only then sent. A commit that fails sends nothing, keeps the unit and answers `store_unavailable`. A check made at any moment sees each write as reserved or counted, never as neither, and a restart inside the window keeps the count.
 4. A marked attempt with no reservation in its context, or one released, ended, taken from another gate or with no unit left, is refused `write_unreserved` and sent nowhere. This is a fault in the app's code, never an answer for its client. The spent case is a keyed write a retrying client sends again, which would otherwise let writes pass `Limit`.
 
-Every refusal from `Wrap` is a `*RefusedError`, which a call's classifier never sees: the call answers it as it is. It teaches the gate nothing, unless the attempt sent before it got no answer, which the call learns as a `Transient` answer.
+Every refusal from `Wrap` is a `*RefusedError`, which a call's classifier never sees: the call answers it as it is. It teaches the gate nothing. The attempt sent before it is learned from its own answer, as [Admission and learning](admission-and-learning.md) describes.
 
 ## The time cap
 

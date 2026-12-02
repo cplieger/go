@@ -72,19 +72,12 @@ func unsent(c httpclient.Cause) bool {
 }
 
 // Act runs fn, one write, once as a call of class c (Person for a press,
-// Background for the app's own loop) and answers whether it ran. Admission,
-// the slots and learning are Call's. A ctx cancelled before the send sends
-// nothing (OutcomeRefused with ctx's error); fn runs on ctx's values and
-// deadline without its cancel, so a caller who leaves after the send never
-// makes it unknown, and a fn cut by the deadline is OutcomeUnknown. fn must
-// send at most one write: the gate cannot tell a retry of it from a second
-// one. Wrap tells a write by WriteCap.Mutates, else by a method other than
-// GET or HEAD. When an attempt reaches Wrap after the write, refused or
-// sent, the write's own answer decides: a 2xx OutcomeOK, a retryable status
-// other than 429 OutcomeUnknown, any other status OutcomeRefused, and no
-// answer by its cause as OutcomeOf decides. When Wrap sent only reads,
-// nothing was written: OutcomeRefused. Held answers OutcomeRefused with
-// ErrActionClass and runs nothing.
+// Background for the app's own loop) and answers whether it ran; Call's
+// admission, slots and learning apply. A ctx cancelled before the send sends
+// nothing; fn then runs on ctx's values and deadline without its cancel.
+// Act sees only the attempts fn sends through this gate's Wrap, so every one
+// must pass it. Held answers OutcomeRefused with ErrActionClass. The outcome
+// rules are in docs/actions.md.
 func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) error) Result {
 	if c == Held {
 		return Result{Outcome: OutcomeRefused, Err: ErrActionClass}
@@ -97,9 +90,21 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		return Result{Outcome: OutcomeOK}
 	case !end.ran:
 		return Result{Outcome: OutcomeRefused, Err: err}
-	case tr.write.ok && tr.afterWrite:
-		o = tr.write.outcome
-	case tr.last.ok && !tr.write.ok:
+	case tr.write.ok:
+		o = tr.followed
+		w := tr.write
+		if tr.afterWrite || !w.answered || w.outcome == OutcomeOK {
+			o = lessSure(o, w.outcome)
+		}
+		if !tr.afterWrite {
+			// fn's error is the last write's own answer, read with its
+			// attribution.
+			o = lessSure(o, OutcomeOf(err, end.answer))
+		}
+		if _, gated := errors.AsType[*RefusedError](err); end.answer.Unsure && !gated {
+			o = OutcomeUnknown
+		}
+	case tr.last.ok:
 		o = OutcomeRefused
 	default:
 		o = OutcomeOf(err, end.answer)
@@ -108,6 +113,27 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 		return Result{Outcome: OutcomeOK}
 	}
 	return Result{Outcome: o, Answer: end.answer, Err: err}
+}
+
+// lessSure is the outcome of two writes' outcomes: one that may have run
+// makes it OutcomeUnknown, else one that ran OutcomeOK, since a 2xx shows a
+// write ran whatever else was refused.
+func lessSure(a, b Outcome) Outcome {
+	rank := func(o Outcome) int {
+		switch o {
+		case OutcomeRefused:
+			return 1
+		case OutcomeOK:
+			return 2
+		case OutcomeUnknown:
+			return 3
+		}
+		return 0
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
 }
 
 // sendContext is ctx's values and deadline without its cancel.
