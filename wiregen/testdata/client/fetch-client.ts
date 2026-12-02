@@ -2,7 +2,9 @@
 // a body goes as application/json, a write carries Wire-Version, a keyed
 // call carries its attempt's Idempotency-Key and names it in its result, a 2xx is
 // decoded with its status, and a non-2xx is an http failure only for an
-// envelope whose code is in the row's union.
+// envelope whose code is in the row's union. It reads an answer only when it
+// carries one well-formed Wire-Version, a write's equal to the bundle's
+// (client-contract rule 5); every other answer is unexpected.
 
 import { decodeEnvelope, idempotencyKeyHeader, type ErrorEnvelope } from "@cplieger/httpwire";
 
@@ -32,7 +34,7 @@ export type ConditionalSpec = Omit<EndpointSpec, "method" | "ifNoneMatch"> & {
   readonly ifNoneMatch?: string;
 };
 
-export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode";
+export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode" | "unexpected";
 
 export type ClientResult<T, E extends string, S extends number = number> =
   | { readonly ok: true; readonly status: S; readonly data: T; readonly headers: Headers }
@@ -106,6 +108,11 @@ export interface NotModified {
 
 let send: typeof fetch = globalThis.fetch;
 let wireVersion = "";
+
+/** The Wire-Version of each well-formed answer that differed from the bundle's, oldest first. */
+export const wireChanges: string[] = [];
+
+const WIRE = /^[0-9a-f]{16}$/;
 
 /** Sends every later request through f, writes carrying version. */
 export function useFetch(f: typeof fetch, version: string): void {
@@ -183,13 +190,30 @@ async function exchange<T, E extends string>(
   } catch {
     return { ok: false, failure: "network", status: 0 };
   }
+  // Two Wire-Version fields reach a script as "a, b", which WIRE refuses.
+  const wire = res.headers.get("Wire-Version");
+  if (wire === null || !WIRE.test(wire)) {
+    return { ok: false, failure: "unexpected", status: res.status, headers: res.headers };
+  }
+  if (wire !== wireVersion) {
+    wireChanges.push(wire);
+    if (spec.method !== "GET") {
+      return { ok: false, failure: "unexpected", status: res.status, headers: res.headers };
+    }
+  }
   if (res.status === 304 && spec.ifNoneMatch !== undefined) {
     return { ok: true, status: 304, notModified: true, headers: res.headers };
   }
-  const text = await res.text();
+  const bytes = await res.arrayBuffer();
+  const text = new TextDecoder().decode(bytes);
   if (res.ok) {
     try {
-      const v = spec.answers[res.status]?.body === "bytes" ? new Blob([text]) : text === "" ? undefined : parse(text);
+      const v =
+        spec.answers[res.status]?.body === "bytes"
+          ? new Blob([bytes], { type: res.headers.get("Content-Type") ?? "" })
+          : text === ""
+            ? undefined
+            : parse(text);
       return { ok: true, status: res.status, data: decode(v, res.status), headers: res.headers };
     } catch {
       return { ok: false, failure: "decode", status: res.status, headers: res.headers };

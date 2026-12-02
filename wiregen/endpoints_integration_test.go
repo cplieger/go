@@ -76,14 +76,14 @@ log("startJob.spec", last());
 const codes: readonly StartJobError[] = startJobEndpoint.codes;
 log("startJob.codes", codes);
 
-respondWith(() => ({ status: 429, body: { code: "job_capacity", message: "busy" } }));
+respondWith(() => ({ status: 429, body: { code: "job_capacity", message: "busy", remediation: "Wait for a job to finish.", request_id: "req-1" } }));
 const busy = await startJob({ body: { item: "a" } });
 log("startJob.429", busy);
 if (!busy.ok && busy.failure === "http") {
   const code: StartJobError = busy.code;
   log("startJob.429.code", code);
 }
-respondWith(() => ({ status: 409, body: { code: "not_listed", message: "no" } }));
+respondWith(() => ({ status: 409, body: { code: "not_listed", message: "no", remediation: "Ask an admin.", request_id: "req-2" } }));
 log("startJob.409", await startJob({ body: { item: "a" } }));
 
 respondWith(() => ({ status: 204 }));
@@ -187,9 +187,9 @@ func TestClientAgainstTransport(t *testing.T) {
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
 		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"startJob","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"],"noEffect":["job_capacity"]}`,
 		`startJob.codes ["job_capacity","internal_error"]`,
-		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy"},"headers":{}}`,
+		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
-		`startJob.409 {"ok":false,"failure":"decode","status":409,"envelope":{"code":"not_listed","message":"no"},"headers":{}}`,
+		`startJob.409 {"ok":false,"failure":"decode","status":409,"envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
 		`deleteItem {"ok":true,"status":204,"headers":{}}`,
 		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"deleteItem","answers":{"204":{"body":"none"}},"codes":["internal_error"],"noEffect":[]}`,
 		`adminUsers.spec "/api/users?key=7"`,

@@ -1,6 +1,8 @@
 // A recording transport with the shape the generated client imports: it
 // records every EndpointSpec and its options, answers from the responder a
-// test sets, and stamps a keyed call's result with its attempt.
+// test sets, and stamps a keyed call's result with its attempt. It reads an
+// answer only when it carries one well-formed Wire-Version, a write's equal
+// to the bundle's (client-contract rule 5); every other answer is unexpected.
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -31,9 +33,11 @@ export type ConditionalSpec = Omit<EndpointSpec, "method" | "ifNoneMatch"> & {
 export interface ErrorEnvelope {
   readonly code: string;
   readonly message: string;
+  readonly remediation: string;
+  readonly request_id: string;
 }
 
-export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode";
+export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode" | "unexpected";
 
 export type ClientResult<T, E extends string, S extends number = number> =
   | { readonly ok: true; readonly status: S; readonly data: T; readonly headers: Headers }
@@ -105,27 +109,43 @@ export interface NotModified {
   readonly headers: Headers;
 }
 
-
 export interface Answer {
   readonly status: number;
   readonly body?: unknown;
+  // Absent: the answer carries only the bundle's Wire-Version. A list keeps
+  // a name given twice, as two header fields reach a script combined.
+  readonly headers?: readonly (readonly [string, string])[];
 }
 
 export const recorded: (EndpointSpec | ConditionalSpec)[] = [];
 export const recordedOpts: (RequestOpts | undefined)[] = [];
 
 let responder: (spec: EndpointSpec | ConditionalSpec) => Answer = () => ({ status: 204 });
+let wireVersion = "0000000000000000";
+
+/** The Wire-Version of each well-formed answer that differed from the bundle's, oldest first. */
+export const wireChanges: string[] = [];
+
+/** Makes version the bundle's Wire-Version, which writes must be answered under. */
+export function useWire(version: string): void {
+  wireVersion = version;
+}
 
 export function respondWith(fn: (spec: EndpointSpec | ConditionalSpec) => Answer): void {
   responder = fn;
 }
 
 function envelopeOf(v: unknown): ErrorEnvelope | undefined {
-  const o = v as { code?: unknown; message?: unknown } | undefined;
-  return typeof o?.code === "string" && typeof o.message === "string"
-    ? { code: o.code, message: o.message }
+  const o = v as Partial<Record<keyof ErrorEnvelope, unknown>> | undefined;
+  return typeof o?.code === "string" &&
+    typeof o.message === "string" &&
+    typeof o.remediation === "string" &&
+    typeof o.request_id === "string"
+    ? (o as ErrorEnvelope)
     : undefined;
 }
+
+const WIRE = /^[0-9a-f]{16}$/;
 
 export function clientRequest<T, E extends string, S extends number = number>(
   spec: EndpointSpec,
@@ -159,12 +179,26 @@ export function clientRequest<T, E extends string>(
   recordedOpts.push(opts);
   const answer = responder(spec);
   const headers = new Headers();
+  for (const [name, value] of answer.headers ?? [["Wire-Version", wireVersion]]) {
+    headers.append(name, value);
+  }
+  const wire = headers.get("Wire-Version");
+  if (wire === null || !WIRE.test(wire)) {
+    return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
+  }
+  if (wire !== wireVersion) {
+    wireChanges.push(wire);
+    if (spec.method !== "GET") {
+      return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
+    }
+  }
   if (answer.status === 304 && spec.ifNoneMatch !== undefined) {
     return Promise.resolve(stamp({ ok: true, status: 304, notModified: true, headers }));
   }
   if (answer.status >= 200 && answer.status < 300) {
     const shape = spec.answers[answer.status];
-    const body = shape?.body === "bytes" ? new Blob([String(answer.body)], { type: shape.types[0] ?? "" }) : answer.body;
+    const type = headers.get("Content-Type") ?? (shape?.body === "bytes" ? shape.types[0] : undefined) ?? "";
+    const body = shape?.body === "bytes" ? new Blob([answer.body as BlobPart], { type }) : answer.body;
     try {
       return Promise.resolve(stamp({ ok: true, status: answer.status, data: decode(body, answer.status), headers }));
     } catch {
