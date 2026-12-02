@@ -10,6 +10,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // SPAConfig configures SPA.
@@ -295,7 +297,7 @@ func (s *spaServer) serveTree(w http.ResponseWriter, r *http.Request) bool {
 // refuse answers a refusal through errs with Cache-Control: no-store, set
 // before errs runs, so no cache keeps a refusal past the build or the outage
 // that caused it.
-func refuse(errs ErrorResponder, w http.ResponseWriter, r *http.Request, status int, code ErrorCode, msg string) {
+func refuse(errs ErrorResponder, w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	w.Header().Set("Cache-Control", "no-store")
 	errs(w, r, status, code, msg)
 }

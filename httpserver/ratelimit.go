@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // RateLimitOption configures RateLimiter.
@@ -15,14 +17,14 @@ type RateLimitOption func(*rateLimitConfig)
 type rateLimitConfig struct {
 	when      func(*http.Request) bool
 	responder ErrorResponder
-	code      ErrorCode
+	code      errcode.Code
 	msg       string
 }
 
 // WithRateLimitError sets the error code and message written in the 429 JSON
 // envelope (via WriteError). Defaults to "rate_limited" / "rate limit
 // exceeded". A code outside CodeSpecs carries an empty remediation.
-func WithRateLimitError(code ErrorCode, msg string) RateLimitOption {
+func WithRateLimitError(code errcode.Code, msg string) RateLimitOption {
 	return func(c *rateLimitConfig) {
 		c.code, c.msg = code, msg
 	}
@@ -224,7 +226,7 @@ const (
 	// that hand-wrote this preset had already converged on this exact string
 	// while their messages deliberately differ; a WithRateLimitError in the
 	// preset's opts replaces it.
-	failedAuthCode ErrorCode = "too_many_auth_failures"
+	failedAuthCode errcode.Code = "too_many_auth_failures"
 	// failedAuthDefaultMsg is what an empty msg falls back to: true of any
 	// credential, and deliberately silent about which one was presented.
 	failedAuthDefaultMsg = "too many failed authentication attempts"

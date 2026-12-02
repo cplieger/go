@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpserver/v2/httpservertest"
 )
@@ -61,7 +62,7 @@ func TestCodeSpecsMatchSource(t *testing.T) {
 func TestCodeSpecsDeclaredValues(t *testing.T) {
 	specs := httpserver.CodeSpecs()
 	cases := []struct {
-		code        httpserver.ErrorCode
+		code        errcode.Code
 		status      int
 		noEffect    bool
 		remediation string
@@ -149,9 +150,9 @@ func TestHostPolicyRefusalIsEnvelope(t *testing.T) {
 	})
 	t.Run("WithHostResponder writes the refusal", func(t *testing.T) {
 		var gotStatus int
-		var gotCode httpserver.ErrorCode
+		var gotCode errcode.Code
 		var gotMsg string
-		responder := func(w http.ResponseWriter, _ *http.Request, status int, code httpserver.ErrorCode, msg string) {
+		responder := func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 			gotStatus, gotCode, gotMsg = status, code, msg
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte("app body"))
@@ -189,7 +190,7 @@ func TestErrorResponseKeys(t *testing.T) {
 		before  int // requests sent first, to drain a limiter
 		host    string
 		status  int
-		code    httpserver.ErrorCode
+		code    errcode.Code
 	}{
 		{"Recoverer", httpserver.Recoverer(httpserver.WithRecoverLogger(discardLogger()))(panicky), 0, "", 500, "internal_error"},
 		{"MethodNotAllowed", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +240,7 @@ func TestErrorResponseKeys(t *testing.T) {
 }
 
 func TestWriteErrorEnvelopeFields(t *testing.T) {
-	write := func(r *http.Request, code httpserver.ErrorCode) *httptest.ResponseRecorder {
+	write := func(r *http.Request, code errcode.Code) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		httpserver.WriteError(rec, r, http.StatusConflict, code, "a sentence")
 		return rec
@@ -367,8 +368,8 @@ func TestNewErrorResponseCodes(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 	cases := []struct {
 		name        string
-		code        httpserver.ErrorCode
-		wantCode    httpserver.ErrorCode
+		code        errcode.Code
+		wantCode    errcode.Code
 		remediation string
 	}{
 		{"a code outside CodeSpecs has an empty remediation", "app_own_code", "app_own_code", ""},

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 )
 
@@ -354,14 +355,14 @@ func (s *spaCheck) checkUnknown(where string, rec *httptest.ResponseRecorder) {
 
 // checkRefusal checks a refusal SPA writes, which carries no-store; a refusal
 // the app's middleware writes in front of SPA is checkEnvelope's.
-func (s *spaCheck) checkRefusal(where string, rec *httptest.ResponseRecorder, status int, code httpserver.ErrorCode) {
+func (s *spaCheck) checkRefusal(where string, rec *httptest.ResponseRecorder, status int, code errcode.Code) {
 	s.checkEnvelope(where, rec, status, code)
 	if got := rec.Header().Get("Cache-Control"); got != noStore {
 		s.t.Errorf("CheckSPA: %s: Cache-Control = %q, want %q", where, got, noStore)
 	}
 }
 
-func (s *spaCheck) checkEnvelope(where string, rec *httptest.ResponseRecorder, status int, code httpserver.ErrorCode) {
+func (s *spaCheck) checkEnvelope(where string, rec *httptest.ResponseRecorder, status int, code errcode.Code) {
 	s.checkPolicy(where, rec)
 	if rec.Code != status {
 		s.t.Errorf("CheckSPA: %s: status = %d, want %d %s", where, rec.Code, status, code)
