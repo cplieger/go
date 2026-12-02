@@ -24,6 +24,10 @@ const (
 	// CodeWriteUnreserved is a write sent under no live reservation of this
 	// gate: a fault in the app's code, never an answer for its client.
 	CodeWriteUnreserved errcode.Code = "write_unreserved"
+	// CodeUnmarkedWrite is an attempt inside Act whose method is not safe
+	// and which carries no MarkWrite: a fault in the app's code, never an
+	// answer for its client.
+	CodeUnmarkedWrite errcode.Code = "unmarked_write"
 )
 
 // RefusedError is the gate refusing a call or an attempt; nothing was sent.
@@ -59,6 +63,8 @@ var (
 	ErrReleased = errors.New("callgate: the binding was released")
 	// ErrActionClass answers Act with Held.
 	ErrActionClass = errors.New("callgate: Held is no action class")
+	// ErrUnmarkedWrite is what an unmarked_write refusal wraps.
+	ErrUnmarkedWrite = errors.New("callgate: an attempt inside Act with a method that is not safe carries no MarkWrite")
 
 	errClass = errors.New("callgate: the class is not Person, Background or Held")
 )

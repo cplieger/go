@@ -96,13 +96,13 @@ func TestWriteUnreserved(t *testing.T) {
 	})
 	inBubble(t, "read_needs_none", func(t *testing.T) {
 		_, b, rt, u := capped(t, &writeStore{}, callgate.WriteWindow{Limit: 400, Window: time.Hour})
-		for _, m := range []string{http.MethodGet, http.MethodHead} {
+		for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace} {
 			if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return send(ctx, rt, m, "", nil) }); err != nil {
 				t.Errorf("a %s with no reservation: %v; want it sent", m, err)
 			}
 		}
-		if len(u.sends()) != 2 {
-			t.Errorf("sent %d reads, want 2", len(u.sends()))
+		if len(u.sends()) != 4 {
+			t.Errorf("sent %d reads, want 4", len(u.sends()))
 		}
 	})
 	inBubble(t, "mutates_decides", func(t *testing.T) {
@@ -602,7 +602,7 @@ func sentThenRefused(t *testing.T, first roundTripFunc) (*callgate.Binding, *cal
 		t.Fatal(err)
 	}
 	fn := func(ctx context.Context) error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/", http.NoBody)
+		req, err := http.NewRequestWithContext(callgate.MarkWrite(ctx, true), http.MethodPost, "http://upstream.test/", http.NoBody)
 		if err != nil {
 			return err
 		}
@@ -661,26 +661,29 @@ func TestRefusedRetryAfterSentWrite(t *testing.T) {
 	}
 }
 
-// TestRefusedRetryAfterRateLimit: an attempt answered 429 whose retry the
-// gate refuses holds the service for that answer's own Retry-After.
+// TestRefusedRetryAfterRateLimit: a 429 on one pool, learned when the gate
+// refuses its retry, holds that pool alone for its own Retry-After.
 func TestRefusedRetryAfterRateLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) {
 			c.PoolOf = poolOf
-			c.TimeCap = &callgate.TimeCap{Window: time.Hour, PoolCap: map[string]time.Duration{"core": time.Second}}
+			c.TimeCap = &callgate.TimeCap{Window: time.Hour, PoolCap: map[string]time.Duration{"download": time.Second}}
 		})
 		b := g.Bind(secret("key-a"))
 		rt := httpclient.NewRetryRoundTripper(g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if poolOf(r) != "download" {
+				return status(http.StatusOK)(r)
+			}
 			time.Sleep(time.Second)
 			resp, err := status(http.StatusTooManyRequests)(r)
 			resp.Header.Set("Retry-After", "30")
 			return resp, err
 		})), httpclient.TransportConfig{MaxAttempts: 3, BaseDelay: time.Second})
-		refusal(t, b.Call(t.Context(), callgate.Background, attempt(rt, "core", nil)), "upstream_paced")
+		refusal(t, b.Call(t.Context(), callgate.Background, attempt(rt, "download", nil)), "upstream_paced")
 		want := time.Now().Add(30 * time.Second)
-		_, err := ran(t, b, callgate.Person)
-		if re := refusal(t, err, "upstream_held"); !re.Until.Equal(want) {
-			t.Errorf("hold until %v, want the answered 429's Retry-After, %v", re.Until, want)
+		if err := b.Call(t.Context(), callgate.Person, attempt(rt, "search", nil)); err != nil {
+			t.Errorf("a search during the download pool's Retry-After: %v; want it sent", err)
 		}
+		refusedUntil(t, b.Call(t.Context(), callgate.Person, attempt(rt, "download", nil)), "upstream_held", want)
 	})
 }

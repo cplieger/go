@@ -25,13 +25,16 @@ const (
 	priorityKey
 	reservationKey
 	sentKey
+	writeKey
 )
 
-// attempts is what g's Wrap saw of one call's attempts.
+// attempts is what g's Wrap saw of one call's attempts; act is set under
+// Act, where every attempt that may write must carry a mark.
 type attempts struct {
-	g  *Gate
-	tr trail
-	mu sync.Mutex
+	g   *Gate
+	tr  trail
+	mu  sync.Mutex
+	act bool
 }
 
 // trail is the attempts of a call: the last one sent, the last write sent,
@@ -64,12 +67,12 @@ func (n *attempts) arrive() {
 	n.tr.afterWrite = n.tr.write.ok
 }
 
-// answered records an attempt sent, a write when write is set, and the
-// response or error it met. A 2xx ran, a status httpclient retries other
+// answered records an attempt sent on pool, a write when write is set, and
+// the response or error it met. A 2xx ran, a status httpclient retries other
 // than 429 may have, any other status did not, and no answer is told by its
-// cause as OutcomeOf tells it. A 429 teaches a limit with its Retry-After
-// and a retried status a Transient answer, both unattributed.
-func (n *attempts) answered(write bool, resp *http.Response, err error) {
+// cause as OutcomeOf tells it. A 429 teaches a limit on pool with its
+// Retry-After and a retried status a Transient answer, both unattributed.
+func (n *attempts) answered(write bool, pool string, resp *http.Response, err error) {
 	a := sent{ok: true, outcome: OutcomeRefused}
 	if err != nil {
 		a.cause = httpclient.CauseOf(err)
@@ -83,7 +86,7 @@ func (n *attempts) answered(write bool, resp *http.Response, err error) {
 		case !failed:
 			a.outcome = OutcomeOK
 		case errors.Is(se, httpclient.ErrRateLimited):
-			a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter}
+			a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter, Pool: pool}
 		case se.IsTransient():
 			a.outcome = OutcomeUnknown
 			a.lesson = Answer{Kind: Transient, Status: se.Code}
@@ -171,7 +174,8 @@ func (b *Binding) run(ctx context.Context, c Class, detach bool, fn func(context
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
-	seen := &attempts{g: b.g}
+	// Only Act detaches, and only Act asks a mark of a write.
+	seen := &attempts{g: b.g, act: detach}
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
