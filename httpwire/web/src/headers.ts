@@ -8,8 +8,7 @@ export const IDEMPOTENCY_HEADER = "Idempotency-Key";
  */
 export const REQUEST_ID_HEADER = "X-Request-Id";
 
-const MAX_KEY = 255;
-const PRINTABLE = /^[\x20-\x7e]+$/;
+const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 const TAG = /^[0-9a-f]{16}\.(0|[1-9][0-9]*)$/;
 const MAX_REV = 2n ** 64n - 1n;
 
@@ -26,14 +25,11 @@ export function newIdempotencyKey(): string {
 }
 
 /**
- * The `Idempotency-Key` value for `key`, an RFC 9651 String; undefined unless `key` is 1 to 255
- * printable ASCII characters, the only keys the server takes.
+ * The `Idempotency-Key` value for `key`, an RFC 9651 String; undefined unless `key` is 22 to 255
+ * base64url characters, the only keys the server takes.
  */
 export function idempotencyKeyHeader(key: string): string | undefined {
-  if (key.length > MAX_KEY || !PRINTABLE.test(key)) {
-    return undefined;
-  }
-  return `"${key.replace(/[\\"]/g, "\\$&")}"`;
+  return KEY.test(key) ? `"${key}"` : undefined;
 }
 
 /**

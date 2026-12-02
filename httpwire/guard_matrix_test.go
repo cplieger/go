@@ -132,7 +132,7 @@ func TestGuardMatrix(t *testing.T) {
 				tg := driveTargets[ep.Name]
 				header := slices.Clone(tg.header)
 				if ep.Keyed {
-					header = []string{"Idempotency-Key", `"matrix-` + strconv.Itoa(i) + `"`}
+					header = []string{"Idempotency-Key", testKey("matrix-" + strconv.Itoa(i))}
 				}
 				header = append(header, hPrincipal, p)
 				rec := answer(api, request(tg.method, tg.path, tg.body, header...))

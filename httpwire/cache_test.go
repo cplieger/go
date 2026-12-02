@@ -99,18 +99,18 @@ func TestJSONAndRefusalsAreNoStore(t *testing.T) {
 	start := func(key string) *http.Request {
 		return request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", key)
 	}
-	answer(api, start(`"cache"`))
+	answer(api, start(testKey("cache")))
 	for name, tc := range map[string]struct {
 		r      *http.Request
 		status int
 	}{
 		"a JSON 200":       {request(http.MethodGet, "/api/jobs/abc", ""), http.StatusOK},
 		"a JSON 204":       {request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch), http.StatusNoContent},
-		"a replay":         {start(`"cache"`), http.StatusAccepted},
+		"a replay":         {start(testKey("cache")), http.StatusAccepted},
 		"a 404":            {request(http.MethodGet, "/api/nope", ""), http.StatusNotFound},
 		"a 405":            {request(http.MethodDelete, "/api/jobs", ""), http.StatusMethodNotAllowed},
-		"a wire_mismatch":  {request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", `"w"`, "Wire-Version", "0123456789abcdef"), http.StatusConflict},
-		"an over-cap body": {request(http.MethodPost, "/api/jobs", `{"kind":"`+strings.Repeat("x", 70<<10)+`"}`, "Idempotency-Key", `"big"`), http.StatusRequestEntityTooLarge},
+		"a wire_mismatch":  {request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Idempotency-Key", testKey("w"), "Wire-Version", "0123456789abcdef"), http.StatusConflict},
+		"an over-cap body": {request(http.MethodPost, "/api/jobs", `{"kind":"`+strings.Repeat("x", 70<<10)+`"}`, "Idempotency-Key", testKey("big")), http.StatusRequestEntityTooLarge},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := answer(api, tc.r)

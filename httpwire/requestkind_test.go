@@ -208,7 +208,7 @@ func TestRequestKinds(t *testing.T) {
 		}
 	})
 	for _, row := range []struct{ name, target, key string }{
-		{"a Keyed bytes upload", "/api/snapshot", `"k1"`},
+		{"a Keyed bytes upload", "/api/snapshot", testKey("k1")},
 		{"a bytes upload", "/api/snapshot/check", ""},
 	} {
 		t.Run(row.name+" reaches the typed handler exactly", func(t *testing.T) {
@@ -269,8 +269,8 @@ func TestRequestKinds(t *testing.T) {
 	})
 	t.Run("a lost reply resent with the same key replays", func(t *testing.T) {
 		f := newRequestKinds(t)
-		first := f.upload("/api/snapshot", "the archive", "application/octet-stream", `"k1"`, false)
-		again := f.upload("/api/snapshot", "the archive", "application/octet-stream", `"k1"`, true)
+		first := f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), false)
+		again := f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), true)
 		if first.Code != http.StatusOK || again.Code != http.StatusOK || again.Body.String() != first.Body.String() || f.runs() != 1 {
 			t.Errorf("answers %d %q then %d %q after %d runs, want the first answer replayed and one run", first.Code, first.Body, again.Code, again.Body, f.runs())
 		}
@@ -280,16 +280,16 @@ func TestRequestKinds(t *testing.T) {
 	})
 	t.Run("the same bytes under another media type are reused", func(t *testing.T) {
 		f := newRequestKinds(t)
-		f.upload("/api/snapshot", "the archive", "application/octet-stream", `"k1"`, false)
-		rec := f.upload("/api/snapshot", "the archive", "application/zip", `"k1"`, false)
+		f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), false)
+		rec := f.upload("/api/snapshot", "the archive", "application/zip", testKey("k1"), false)
 		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || f.runs() != 1 {
 			t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, f.runs())
 		}
 	})
 	t.Run("another body under the key is reused", func(t *testing.T) {
 		f := newRequestKinds(t)
-		f.upload("/api/snapshot", "the archive", "application/octet-stream", `"k1"`, false)
-		rec := f.upload("/api/snapshot", "another archive", "application/octet-stream", `"k1"`, false)
+		f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), false)
+		rec := f.upload("/api/snapshot", "another archive", "application/octet-stream", testKey("k1"), false)
 		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || f.runs() != 1 {
 			t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, f.runs())
 		}

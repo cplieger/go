@@ -577,7 +577,7 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 	})
 	t.Run("a Raw row with no declared body", func(t *testing.T) {
 		sf := newSpool(t)
-		if rec := sf.send("plain text", `"k"`, 0); rec.Code != http.StatusOK || sf.runs() != 1 {
+		if rec := sf.send("plain text", testKey("k"), 0); rec.Code != http.StatusOK || sf.runs() != 1 {
 			t.Errorf("answer %d %q after %d runs, want the handler run", rec.Code, rec.Body, sf.runs())
 		}
 	})

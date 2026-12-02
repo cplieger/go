@@ -392,6 +392,12 @@ func (kf *keyedFixture) quickJob(key string, header ...string) *httptest.Respons
 	return kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, key, header...)
 }
 
+// testKey is the Idempotency-Key header for a valid key named name, padded
+// with underscores to IdempotencyKeyMin characters.
+func testKey(name string) string {
+	return `"` + strings.Repeat("_", max(0, httpwire.IdempotencyKeyMin-len(name))) + name + `"`
+}
+
 func codeOf(t *testing.T, rec *httptest.ResponseRecorder) httpserver.ErrorCode {
 	t.Helper()
 	if rec.Code < 400 {
@@ -402,16 +408,14 @@ func codeOf(t *testing.T, rec *httptest.ResponseRecorder) httpserver.ErrorCode {
 
 func TestIdempotencyKeyParse(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+	k21 := strings.Repeat("k", 21)
 	for name, tc := range map[string]struct{ header, key string }{
-		"plain":                  {`"k1"`, "k1"},
-		"spaces around":          {` "k2" `, "k2"},
-		"a tab around":           {"\t\"k3\"", "k3"},
-		"an escaped quote":       {`"a\"b"`, `a"b`},
-		"an escaped backslash":   {`"a\\b"`, `a\b`},
-		"a space inside":         {`"with space"`, "with space"},
-		"punctuation":            {`"~!#$%&'()*+,-./:;<=>?@[]^_{|}` + "`" + `"`, "~!#$%&'()*+,-./:;<=>?@[]^_{|}`"},
-		"255 bytes":              {`"` + strings.Repeat("x", 255) + `"`, strings.Repeat("x", 255)},
-		"255 bytes with escapes": {`"` + strings.Repeat(`\"`, 255) + `"`, strings.Repeat(`"`, 255)},
+		"plain":          {`"` + k21 + `1"`, k21 + "1"},
+		"spaces around":  {` "` + k21 + `2" `, k21 + "2"},
+		"a tab around":   {"\t\"" + k21 + "3\"", k21 + "3"},
+		"a UUID":         {`"00000000-0000-4000-8000-000000000000"`, "00000000-0000-4000-8000-000000000000"},
+		"base64url":      {`"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"`, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"},
+		"255 characters": {`"` + strings.Repeat("x", 255) + `"`, strings.Repeat("x", 255)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := kf.runsOf("jobs.quick")
@@ -428,25 +432,32 @@ func TestIdempotencyKeyParse(t *testing.T) {
 		})
 	}
 	for name, header := range map[string]string{
-		"bare token":           "k4",
-		"empty string":         `""`,
-		"256 bytes":            `"` + strings.Repeat("x", 256) + `"`,
-		"no closing quote":     `"open`,
-		"no opening quote":     `close"`,
-		"escaped letter":       `"a\b"`,
-		"escape at the end":    `"a\"`,
-		"non-ASCII":            `"é"`,
-		"a tab inside":         "\"a\tb\"",
-		"a control byte":       "\"a\x01b\"",
-		"a DEL byte":           "\"a\x7fb\"",
-		"a parameter":          `"a";p=1`,
-		"a list":               `"a", "b"`,
-		"text after the quote": `"a"b`,
-		"single quotes":        `'a'`,
-		"a byte sequence":      `:YWJj:`,
-		"an integer":           `12`,
-		"a boolean":            `?1`,
-		"empty":                ` `,
+		"bare token":            k21 + "4",
+		"empty string":          `""`,
+		"21 characters":         `"` + k21 + `"`,
+		"256 characters":        `"` + strings.Repeat("x", 256) + `"`,
+		"no closing quote":      `"` + k21 + `open`,
+		"no opening quote":      k21 + `close"`,
+		"an escaped quote":      `"` + k21 + `\""`,
+		"an escaped backslash":  `"` + k21 + `\\"`,
+		"escaped letter":        `"` + k21 + `\b"`,
+		"escape at the end":     `"` + k21 + `\"`,
+		"a space inside":        `"` + k21 + ` k"`,
+		"base64 padding":        `"AAECAwQFBgcICQoLDA0ODw=="`,
+		"base64, not base64url": `"47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"`,
+		"punctuation":           `"` + k21 + `.~!#$%&'()*,/:;<=>?@[]^{|}` + "`" + `"`,
+		"non-ASCII":             `"` + k21 + `é"`,
+		"a tab inside":          "\"" + k21 + "\tb\"",
+		"a control byte":        "\"" + k21 + "\x01b\"",
+		"a DEL byte":            "\"" + k21 + "\x7fb\"",
+		"a parameter":           `"` + k21 + `a";p=1`,
+		"a list":                `"` + k21 + `a", "` + k21 + `b"`,
+		"text after the quote":  `"` + k21 + `a"b`,
+		"single quotes":         `'` + k21 + `a'`,
+		"a byte sequence":       `:YWJjYWJjYWJjYWJjYWJjYWJjYWJjYWJj:`,
+		"an integer":            `1234567890123456789012`,
+		"a boolean":             `?1`,
+		"empty":                 ` `,
 	} {
 		t.Run(name, func(t *testing.T) {
 			before := kf.runsOf("jobs.quick")
@@ -461,8 +472,8 @@ func TestIdempotencyKeyParse(t *testing.T) {
 	}
 	t.Run("two lines", func(t *testing.T) {
 		r := keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
-		r.Header.Add("Idempotency-Key", `"x"`)
-		r.Header.Add("Idempotency-Key", `"x"`)
+		r.Header.Add("Idempotency-Key", testKey("x"))
+		r.Header.Add("Idempotency-Key", testKey("x"))
 		rec := httptest.NewRecorder()
 		kf.api.ServeHTTP(rec, r)
 		if codeOf(t, rec) != "idempotency_key_invalid" {
@@ -509,22 +520,22 @@ func TestRegisterAnswers201Or200Replayed(t *testing.T) {
 	register := func(key string) *httptest.ResponseRecorder {
 		return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, key)
 	}
-	first := register(`"one"`)
+	first := register(testKey("one"))
 	if first.Code != http.StatusCreated || first.Body.String() != "{\"name\":\"ada\",\"created\":true}\n" {
 		t.Fatalf("first answer %d %q, want 201 with the new user", first.Code, first.Body)
 	}
-	replay := register(`"one"`)
+	replay := register(testKey("one"))
 	if replay.Code != http.StatusCreated || replay.Body.String() != first.Body.String() || kf.runsOf("users.register") != 1 {
 		t.Errorf("replay %d %q after %d runs, want the first run's 201 and body, one run", replay.Code, replay.Body, kf.runsOf("users.register"))
 	}
-	second := register(`"two"`)
+	second := register(testKey("two"))
 	if second.Code != http.StatusOK || second.Body.String() != "{\"name\":\"ada\",\"created\":false}\n" || kf.runsOf("users.register") != 2 {
 		t.Fatalf("another key %d %q, want a second run answering 200", second.Code, second.Body)
 	}
-	if again := register(`"two"`); again.Code != http.StatusOK || again.Body.String() != second.Body.String() || kf.runsOf("users.register") != 2 {
+	if again := register(testKey("two")); again.Code != http.StatusOK || again.Body.String() != second.Body.String() || kf.runsOf("users.register") != 2 {
 		t.Errorf("its replay %d %q, want the 200 its run answered and no third run", again.Code, again.Body)
 	}
-	if again := register(`"one"`); again.Code != http.StatusCreated {
+	if again := register(testKey("one")); again.Code != http.StatusCreated {
 		t.Errorf("the first key again %d, want its 201", again.Code)
 	}
 	want := []httpwire.IdempotencyEvent{{Row: "users.register", Outcome: httpwire.OutcomeReplayed}}
@@ -539,8 +550,8 @@ func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 		return jobAnswer{}, &httpwire.Error{Code: "outcome_unknown", Message: "the queue did not answer", RetryAfter: 7 * time.Second}
 	}
 	id1, id2 := httpserver.NewRequestID(), httpserver.NewRequestID()
-	first := kf.quickJob(`"r"`, httpserver.HeaderRequestID, id1)
-	replay := kf.quickJob(`"r"`, httpserver.HeaderRequestID, id2)
+	first := kf.quickJob(testKey("r"), httpserver.HeaderRequestID, id1)
+	replay := kf.quickJob(testKey("r"), httpserver.HeaderRequestID, id2)
 	for name, got := range map[string][2]string{
 		"status":         {strconv.Itoa(replay.Code), strconv.Itoa(http.StatusBadGateway)},
 		"body":           {replay.Body.String(), first.Body.String()},
@@ -562,8 +573,8 @@ func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 		t.Error("no Wire-Version on the first answer")
 	}
 	kf.quick = nil
-	ok := kf.quickJob(`"s"`)
-	if again := kf.quickJob(`"s"`); again.Header().Get("Retry-After") != "" || again.Header().Get("Content-Type") != "application/json" || again.Body.String() != ok.Body.String() {
+	ok := kf.quickJob(testKey("s"))
+	if again := kf.quickJob(testKey("s")); again.Header().Get("Retry-After") != "" || again.Header().Get("Content-Type") != "application/json" || again.Body.String() != ok.Body.String() {
 		t.Errorf("a replayed success: Retry-After %q, Content-Type %q, body %q", again.Header().Get("Retry-After"), again.Header().Get("Content-Type"), again.Body)
 	}
 }
@@ -577,7 +588,7 @@ func TestReplayedRefusalKeepsTheFirstRequestID(t *testing.T) {
 		return jobAnswer{}, &httpwire.Error{Code: "outcome_unknown", Message: "the queue did not answer"}
 	}
 	first := httpserver.NewRequestID()
-	if got := envelopeOf(t, kf.quickJob(`"r"`, httpserver.HeaderRequestID, first)).RequestID; got != first {
+	if got := envelopeOf(t, kf.quickJob(testKey("r"), httpserver.HeaderRequestID, first)).RequestID; got != first {
 		t.Fatalf("the first run's request_id %q, want its X-Request-Id %q", got, first)
 	}
 	for name, tc := range map[string]struct {
@@ -585,11 +596,11 @@ func TestReplayedRefusalKeepsTheFirstRequestID(t *testing.T) {
 		header      []string
 		replayed    bool
 	}{
-		"the same key":                    {"/api/jobs/quick", `"r"`, nil, true},
-		"the same key with spaces around": {"/api/jobs/quick", ` "r" `, nil, true},
-		"another key":                     {"/api/jobs/quick", `"s"`, nil, false},
-		"another credential":              {"/api/jobs/quick", `"r"`, []string{"Credential", "k:2"}, false},
-		"another Keyed row":               {"/api/jobs", `"r"`, nil, false},
+		"the same key":                    {"/api/jobs/quick", testKey("r"), nil, true},
+		"the same key with spaces around": {"/api/jobs/quick", " " + testKey("r") + " ", nil, true},
+		"another key":                     {"/api/jobs/quick", testKey("s"), nil, false},
+		"another credential":              {"/api/jobs/quick", testKey("r"), []string{"Credential", "k:2"}, false},
+		"another Keyed row":               {"/api/jobs", testKey("r"), nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := httpserver.NewRequestID()
@@ -636,8 +647,8 @@ func TestWhatIsKept(t *testing.T) {
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			before := kf.runsOf("jobs.quick")
-			job(tc.kind, `"`+tc.kind+`"`)
-			rec := job(tc.kind, `"`+tc.kind+`"`)
+			job(tc.kind, testKey(tc.kind))
+			rec := job(tc.kind, testKey(tc.kind))
 			if codeOf(t, rec) != tc.code || kf.runsOf("jobs.quick")-before != tc.runs {
 				t.Errorf("resend answered %d %q after %d runs, want %q after %d", rec.Code, codeOf(t, rec), kf.runsOf("jobs.quick")-before, tc.code, tc.runs)
 			}
@@ -665,7 +676,7 @@ func TestKeptRuleReadsTheCodePastMaxAnswer(t *testing.T) {
 	} {
 		t.Run(string(tc.code), func(t *testing.T) {
 			before := kf.runsOf("jobs.quick")
-			body, key := `{"kind":"`+string(tc.code)+`","size":1}`, `"`+string(tc.code)+`"`
+			body, key := `{"kind":"`+string(tc.code)+`","size":1}`, testKey(string(tc.code))
 			first := kf.do(http.MethodPost, "/api/jobs/quick", body, key)
 			if codeOf(t, first) != tc.code || first.Body.Len() <= kib {
 				t.Fatalf("first answer %q of %d bytes, want %s past %d bytes", codeOf(t, first), first.Body.Len(), tc.code, kib)
@@ -683,9 +694,9 @@ func TestFingerprint(t *testing.T) {
 	post := func(target, body, key string, header ...string) *httptest.ResponseRecorder {
 		return kf.do(http.MethodPost, target, body, key, header...)
 	}
-	first := post("/api/jobs/quick", `{"kind":"a","size":1}`, `"f"`)
+	first := post("/api/jobs/quick", `{"kind":"a","size":1}`, testKey("f"))
 	t.Run("another body", func(t *testing.T) {
-		rec := post("/api/jobs/quick", `{"kind":"a","size":2}`, `"f"`)
+		rec := post("/api/jobs/quick", `{"kind":"a","size":2}`, testKey("f"))
 		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || kf.runsOf("jobs.quick") != 1 {
 			t.Errorf("answer %d %s after %d runs, want 422 idempotency_key_reused and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 		}
@@ -694,32 +705,32 @@ func TestFingerprint(t *testing.T) {
 		}
 	})
 	t.Run("the same body spelled otherwise", func(t *testing.T) {
-		rec := post("/api/jobs/quick", "{ \"size\" : 1,\n\"kind\":\"\\u0061\" }", `"f"`)
+		rec := post("/api/jobs/quick", "{ \"size\" : 1,\n\"kind\":\"\\u0061\" }", testKey("f"))
 		if rec.Code != http.StatusOK || rec.Body.String() != first.Body.String() || kf.runsOf("jobs.quick") != 1 {
 			t.Errorf("answer %d %s after %d runs, want the replay", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 		}
 	})
 	t.Run("an optional member sent as the value its absence decodes to", func(t *testing.T) {
-		rec := post("/api/jobs/quick", `{"kind":"a","size":1,"note":""}`, `"f"`)
+		rec := post("/api/jobs/quick", `{"kind":"a","size":1,"note":""}`, testKey("f"))
 		if codeOf(t, rec) != "idempotency_key_reused" || kf.runsOf("jobs.quick") != 1 {
 			t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 		}
 	})
 	t.Run("another Keyed row", func(t *testing.T) {
-		rec := post("/api/jobs", `{"kind":"a","size":1}`, `"f"`)
+		rec := post("/api/jobs", `{"kind":"a","size":1}`, testKey("f"))
 		if rec.Code != http.StatusAccepted || kf.runsOf("jobs.start") != 1 {
 			t.Errorf("answer %d %s, want a run of its own", rec.Code, rec.Body)
 		}
 	})
 	t.Run("another credential", func(t *testing.T) {
-		rec := post("/api/jobs/quick", `{"kind":"a","size":2}`, `"f"`, "Credential", "k:2")
+		rec := post("/api/jobs/quick", `{"kind":"a","size":2}`, testKey("f"), "Credential", "k:2")
 		if rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 2 {
 			t.Errorf("answer %d %s, want a run of its own", rec.Code, rec.Body)
 		}
 	})
 	t.Run("the request's path and query", func(t *testing.T) {
 		retry := func(target string) *httptest.ResponseRecorder {
-			return post(target, `{"kind":"a","size":1}`, `"r"`)
+			return post(target, `{"kind":"a","size":1}`, testKey("r"))
 		}
 		ran := retry("/api/jobs/ab/retry?mode=fast")
 		if ran.Code != http.StatusOK || kf.runsOf("jobs.retry") != 1 {
@@ -738,7 +749,7 @@ func TestFingerprint(t *testing.T) {
 	})
 	t.Run("another If-Match tag", func(t *testing.T) {
 		save := func(tag string) *httptest.ResponseRecorder {
-			return kf.do(http.MethodPut, "/api/notes", `{"text":"x"}`, `"n"`, "If-Match", tag)
+			return kf.do(http.MethodPut, "/api/notes", `{"text":"x"}`, testKey("n"), "If-Match", tag)
 		}
 		tagA, tagB := `"00000000000000aa.1"`, `"00000000000000aa.2"`
 		if rec := save(tagA); rec.Code != http.StatusNoContent {
@@ -792,7 +803,7 @@ func TestFingerprintHoldsEachQueryValueAsSent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			kf := build(t)
 			retry := func(mode string) *httptest.ResponseRecorder {
-				return kf.do(http.MethodPost, "/api/jobs/ab/retry?mode="+mode, `{"kind":"a","size":1}`, `"r"`)
+				return kf.do(http.MethodPost, "/api/jobs/ab/retry?mode="+mode, `{"kind":"a","size":1}`, testKey("r"))
 			}
 			first := retry("a")
 			if first.Code != http.StatusOK || kf.runsOf("jobs.retry") != 1 {
@@ -819,11 +830,11 @@ func TestOversizeAnswerIsACompletion(t *testing.T) {
 		{"/api/jobs/quick", "jobs.quick", "The request completed; its result is no longer replayable."},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
-			first := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, `"big"`)
+			first := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, testKey("big"))
 			if first.Code/100 != 2 || !strings.Contains(first.Body.String(), pad) {
 				t.Fatalf("first answer %d of %d bytes, want the whole body", first.Code, first.Body.Len())
 			}
-			rec := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, `"big"`)
+			rec := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, testKey("big"))
 			if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_answer_too_large" || kf.runsOf(tc.row) != 1 {
 				t.Fatalf("resend %d %s after %d runs, want 409 idempotency_answer_too_large and no second run", rec.Code, rec.Body, kf.runsOf(tc.row))
 			}
@@ -832,7 +843,7 @@ func TestOversizeAnswerIsACompletion(t *testing.T) {
 			}
 		})
 	}
-	kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"b","size":1}`, `"big2"`)
+	kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"b","size":1}`, testKey("big2"))
 	lines := 0
 	for _, l := range kf.log.all() {
 		if strings.HasPrefix(l, "ERROR ") && strings.Contains(l, "row=jobs.quick") {
@@ -853,7 +864,7 @@ func TestOversizeAnswerIsACompletion(t *testing.T) {
 func TestMaxAnswerIsTheLargestBodyKept(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: kib}, nil)
 	padded(kf, 0)
-	frame := kf.quickJob(`"frame"`).Body.Len()
+	frame := kf.quickJob(testKey("frame")).Body.Len()
 	send := func(t *testing.T, key string, size int) (first, again *httptest.ResponseRecorder, runs int) {
 		t.Helper()
 		padded(kf, size-frame)
@@ -866,34 +877,43 @@ func TestMaxAnswerIsTheLargestBodyKept(t *testing.T) {
 		return first, again, kf.runsOf("jobs.quick") - before
 	}
 	t.Run("exactly MaxAnswer bytes", func(t *testing.T) {
-		first, again, runs := send(t, `"at"`, kib)
+		first, again, runs := send(t, testKey("at"), kib)
 		if again.Code != http.StatusOK || again.Body.String() != first.Body.String() || runs != 0 {
 			t.Errorf("resend answered %d with %d bytes after %d runs, want the kept answer whole and no run", again.Code, again.Body.Len(), runs)
 		}
 	})
 	t.Run("a byte over MaxAnswer", func(t *testing.T) {
-		_, again, runs := send(t, `"over"`, kib+1)
+		_, again, runs := send(t, testKey("over"), kib+1)
 		if codeOf(t, again) != "idempotency_answer_too_large" || runs != 0 {
 			t.Errorf("resend answered %d %s after %d runs, want idempotency_answer_too_large and no run", again.Code, again.Body, runs)
 		}
 	})
 }
 
-// TestIdempotencyKeyBounds holds the exported key bounds to docs/wire.md's
-// "1 to 255" characters and to what the binder takes.
+// TestIdempotencyKeyBounds holds the exported key bounds to the 22 to 255
+// base64url characters draft-ietf-httpapi-idempotency-key-header-09 section 5
+// asks of a key, and to what the binder takes.
 func TestIdempotencyKeyBounds(t *testing.T) {
-	if httpwire.IdempotencyKeyMin != 1 || httpwire.IdempotencyKeyMax != 255 {
-		t.Fatalf("key bounds = %d to %d, want 1 to 255", httpwire.IdempotencyKeyMin, httpwire.IdempotencyKeyMax)
+	if httpwire.IdempotencyKeyMin != 22 || httpwire.IdempotencyKeyMax != 255 {
+		t.Fatalf("key bounds = %d to %d, want 22 to 255", httpwire.IdempotencyKeyMin, httpwire.IdempotencyKeyMax)
 	}
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-	want := map[int]int{
-		0: http.StatusBadRequest, httpwire.IdempotencyKeyMin: http.StatusOK,
-		httpwire.IdempotencyKeyMax: http.StatusOK, httpwire.IdempotencyKeyMax + 1: http.StatusBadRequest,
+	for _, c := range []struct{ n, want int }{
+		{0, http.StatusBadRequest},
+		{21, http.StatusBadRequest},
+		{22, http.StatusOK},
+		{255, http.StatusOK},
+		{256, http.StatusBadRequest},
+	} {
+		rec := kf.quickJob(`"` + strings.Repeat("k", c.n) + `"`)
+		if rec.Code != c.want {
+			t.Errorf("a %d-character key answered %d, want %d", c.n, rec.Code, c.want)
+		}
 	}
-	for n, want := range want {
-		rec := kf.quickJob(`"` + strings.Repeat("k", n) + `"`)
-		if rec.Code != want {
-			t.Errorf("a %d-character key answered %d, want %d", n, rec.Code, want)
+	for _, c := range "+/=.~ !*" {
+		key := strings.Repeat("k", httpwire.IdempotencyKeyMin) + string(c)
+		if rec := kf.quickJob(`"` + key + `"`); codeOf(t, rec) != "idempotency_key_invalid" {
+			t.Errorf("key %q answered %d %s, want idempotency_key_invalid", key, rec.Code, rec.Body)
 		}
 	}
 }

@@ -378,7 +378,7 @@ func TestHeadersDecodeOrder(t *testing.T) {
 func TestHeadersInTheFingerprint(t *testing.T) {
 	h := newHeaderAPI(t)
 	act := func(header ...string) *httptest.ResponseRecorder {
-		return answer(h.api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, `"k"`, header...))
+		return answer(h.api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), header...))
 	}
 	first := act("Grelot-Session", "abc", "Grelot-As", "bot")
 	if first.Code != http.StatusOK || h.acted() != 1 {
@@ -464,7 +464,7 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			api, runs := build(t)
 			act := func(as string) *httptest.ResponseRecorder {
-				return answer(api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, `"k"`, "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod"))
+				return answer(api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod"))
 			}
 			first := act("bot")
 			if first.Code != http.StatusOK || runs() != 1 {

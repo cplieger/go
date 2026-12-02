@@ -225,14 +225,14 @@ func TestContractPassesAReplayedRefusal(t *testing.T) {
 	t.Run("the API's own replay", func(t *testing.T) {
 		f := newFixture(t, false)
 		first, again := httptest.NewRecorder(), httptest.NewRecorder()
-		f.api.ServeHTTP(first, runJob(t, `"k0"`).Request)
-		f.api.ServeHTTP(again, runJob(t, `"k0"`).Request)
+		f.api.ServeHTTP(first, runJob(t, `"_____________________k0"`).Request)
+		f.api.ServeHTTP(again, runJob(t, `"_____________________k0"`).Request)
 		if again.Body.String() != first.Body.String() || again.Header().Get("X-Request-Id") == first.Header().Get("X-Request-Id") {
 			t.Fatalf("a resend answered %q with id %q after %q with id %q; want the kept body under a fresh id",
 				again.Body, again.Header().Get("X-Request-Id"), first.Body, first.Header().Get("X-Request-Id"))
 		}
 		r := record(t, func(tb testing.TB) {
-			httpwiretest.Contract(tb, f.api, []httpwiretest.Case{runJob(t, `"k1"`), runJob(t, `"k1"`)})
+			httpwiretest.Contract(tb, f.api, []httpwiretest.Case{runJob(t, `"_____________________k1"`), runJob(t, `"_____________________k1"`)})
 		})
 		for _, s := range r.failures {
 			t.Errorf("Contract failed a replayed refusal: %s", s)

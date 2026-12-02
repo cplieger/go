@@ -140,10 +140,10 @@ type idemCall struct {
 	fp  [32]byte
 }
 
-// The length bounds of an Idempotency-Key, in characters inside its RFC 9651
-// String, the quotes and escapes not counted.
+// The length bounds of an Idempotency-Key, in base64url characters inside its
+// RFC 9651 String, the quotes not counted. A UUID is 36 such characters.
 const (
-	IdempotencyKeyMin = 1
+	IdempotencyKeyMin = 22
 	IdempotencyKeyMax = 255
 )
 
@@ -193,8 +193,9 @@ func (o IdempotencyOptions) limits() (l idemLimits, problems []string) {
 }
 
 // idempotencyKeyOf reads r's Idempotency-Key: required on a Keyed row, as
-// one RFC 9651 sf-string (draft-ietf-httpapi-idempotency-key-header-08
-// section 2.1), and refused on every other row.
+// one RFC 9651 sf-string (draft-ietf-httpapi-idempotency-key-header-09
+// section 2.1) of 22 to 255 base64url characters (section 5, so a key is
+// long enough to be unique), and refused on every other row.
 func idempotencyKeyOf(r *http.Request, ep *Endpoint) (string, *Error) {
 	vs, sent := r.Header[headerIdempotencyKey]
 	switch {
@@ -206,11 +207,27 @@ func idempotencyKeyOf(r *http.Request, ep *Endpoint) (string, *Error) {
 		return "", &Error{Code: codeKeyRequired, Message: "this endpoint needs an Idempotency-Key"}
 	}
 	if len(vs) == 1 {
-		if key, ok := parseSFString(strings.Trim(vs[0], " \t")); ok && key != "" && len(key) <= IdempotencyKeyMax {
+		if key, ok := parseSFString(strings.Trim(vs[0], " \t")); ok && isKeyText(key) {
 			return key, nil
 		}
 	}
-	return "", &Error{Code: codeKeyInvalid, Message: "the Idempotency-Key is not one quoted string of 1 to 255 printable ASCII characters"}
+	return "", &Error{Code: codeKeyInvalid, Message: "the Idempotency-Key is not one quoted string of 22 to 255 base64url characters"}
+}
+
+// isKeyText reports whether key is IdempotencyKeyMin to IdempotencyKeyMax
+// characters of the RFC 4648 section 5 alphabet.
+func isKeyText(key string) bool {
+	if len(key) < IdempotencyKeyMin || len(key) > IdempotencyKeyMax {
+		return false
+	}
+	for i := range len(key) {
+		switch c := key[i]; {
+		case 'A' <= c && c <= 'Z', 'a' <= c && c <= 'z', '0' <= c && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // parseSFString unquotes an RFC 9651 section 3.3.3 String: printable ASCII

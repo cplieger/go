@@ -8,7 +8,7 @@ This page describes what an httpwire API sends and accepts, for anyone writing a
 | --- | --- | --- |
 | `Wire-Version` | answer, and a write's request | Every answer carries it. A write that names another one answers `wire_mismatch` (409); a request naming none passes |
 | `X-Request-Id` | both | The context's id, else a valid inbound one, else a fresh one. Every answer carries this request's id, and a refusal's `request_id` is the same id, except that a replayed answer keeps the first request's |
-| `Idempotency-Key` | request | One quoted string of 1 to 255 printable ASCII characters on a `Keyed` row, refused on any other |
+| `Idempotency-Key` | request | One quoted string of 22 to 255 base64url characters (a UUID passes) on a `Keyed` row, refused on any other |
 | `If-Match` | request | One quoted tag on an `IfMatch` row: missing is `if_match_required` (428), malformed `if_match_invalid`, another tag `stale_version` (412) |
 | `Feed-Position` | answer | Every 2xx of a row with `Changes`, from the change feed |
 | `Cache-Control` | answer | `no-store` on every answer, refusals, replays and bodiless answers included, except a 2xx or 304 of a `Cacheable` row, which keeps the policy its handler sets, else `private, no-cache`. A mount row (sign-in and key routes served by their own handler) sends `no-store` unless that handler sets another policy on a success |

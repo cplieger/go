@@ -195,7 +195,7 @@ func TestSpoolCleanupTouchesOnlySpoolFiles(t *testing.T) {
 
 func TestKeyedRawRowSpoolsItsBody(t *testing.T) {
 	sf := newSpool(t)
-	rec := sf.send("first archive", `"k1"`, 0)
+	rec := sf.send("first archive", testKey("k1"), 0)
 	if rec.Code != http.StatusOK || rec.Body.String() != "imported first archive" {
 		t.Fatalf("first answer %d %q, want 200 with the body read whole", rec.Code, rec.Body)
 	}
@@ -207,25 +207,25 @@ func TestKeyedRawRowSpoolsItsBody(t *testing.T) {
 	}
 
 	t.Run("another body under the key is reused", func(t *testing.T) {
-		rec := sf.send("second archive", `"k1"`, 0)
+		rec := sf.send("second archive", testKey("k1"), 0)
 		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || sf.runs() != 1 {
 			t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, sf.runs())
 		}
 	})
 	t.Run("the same body replays", func(t *testing.T) {
-		rec := sf.send("first archive", `"k1"`, -1)
+		rec := sf.send("first archive", testKey("k1"), -1)
 		if rec.Code != http.StatusOK || rec.Body.String() != "imported first archive" || rec.Header().Get("Content-Type") != "text/plain" || sf.runs() != 1 {
 			t.Errorf("answer %d %q %q after %d runs, want the kept answer and one run", rec.Code, rec.Header().Get("Content-Type"), rec.Body, sf.runs())
 		}
 	})
 	t.Run("the same body under another key runs", func(t *testing.T) {
-		if rec := sf.send("first archive", `"k2"`, 0); rec.Code != http.StatusOK || sf.runs() != 2 {
+		if rec := sf.send("first archive", testKey("k2"), 0); rec.Code != http.StatusOK || sf.runs() != 2 {
 			t.Errorf("answer %d after %d runs, want 200 and a second run", rec.Code, sf.runs())
 		}
 	})
 	t.Run("a body at the cap is read whole", func(t *testing.T) {
 		body := strings.Repeat("x", spoolMax)
-		if rec := sf.send(body, `"k3"`, -1); rec.Code != http.StatusOK || rec.Body.String() != "imported "+body {
+		if rec := sf.send(body, testKey("k3"), -1); rec.Code != http.StatusOK || rec.Body.String() != "imported "+body {
 			t.Errorf("answer %d %q, want the whole body", rec.Code, rec.Body)
 		}
 	})
@@ -238,14 +238,14 @@ func TestKeyedRawBodyOverTheCap(t *testing.T) {
 	for name, length := range map[string]int64{"announced": 0, "unannounced": -1} {
 		t.Run(name, func(t *testing.T) {
 			sf := newSpool(t)
-			rec := sf.send(strings.Repeat("x", spoolMax+1), `"k1"`, length)
+			rec := sf.send(strings.Repeat("x", spoolMax+1), testKey("k1"), length)
 			if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "body_too_large" || sf.runs() != 0 {
 				t.Errorf("answer %d %s after %d runs, want body_too_large and no run", rec.Code, rec.Body, sf.runs())
 			}
 			if got := dirNames(sf.dir); len(got) != 0 {
 				t.Errorf("directory = %v, want it empty", got)
 			}
-			if rec := sf.send("small", `"k1"`, 0); rec.Code != http.StatusOK || sf.runs() != 1 {
+			if rec := sf.send("small", testKey("k1"), 0); rec.Code != http.StatusOK || sf.runs() != 1 {
 				t.Errorf("a resend under the key answered %d after %d runs, want a run", rec.Code, sf.runs())
 			}
 		})
@@ -255,14 +255,14 @@ func TestKeyedRawBodyOverTheCap(t *testing.T) {
 func TestKeyedRawPanicLeavesNoSpoolFile(t *testing.T) {
 	sf := newSpool(t)
 	sf.panics = true
-	if rec := sf.send("archive", `"k1"`, 0); rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
+	if rec := sf.send("archive", testKey("k1"), 0); rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
 		t.Errorf("a panicking run answered %d %q, want 500 internal_error", rec.Code, rec.Body)
 	}
 	if got := dirNames(sf.dir); len(got) != 0 {
 		t.Errorf("directory after a panic = %v, want it empty", got)
 	}
 	sf.panics = false
-	if rec := sf.send("archive", `"k1"`, 0); rec.Code != http.StatusOK || sf.runs() != 2 {
+	if rec := sf.send("archive", testKey("k1"), 0); rec.Code != http.StatusOK || sf.runs() != 2 {
 		t.Errorf("a resend after the panic answered %d after %d runs, want a second run", rec.Code, sf.runs())
 	}
 }
@@ -317,7 +317,7 @@ func TestKeyedRawRefusalKeptByItsCode(t *testing.T) {
 			}
 			for i, want := range []int{tc.status, tc.resend} {
 				rec := httptest.NewRecorder()
-				api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", `"k"`, "Content-Type", "application/octet-stream"))
+				api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("k"), "Content-Type", "application/octet-stream"))
 				if rec.Code != want {
 					t.Errorf("answer %d is %d %q, want %d", i, rec.Code, rec.Body, want)
 				}
@@ -345,7 +345,7 @@ func TestKeyedRawSpoolFailureIsInternalError(t *testing.T) {
 	if err := os.Remove(sf.dir); err != nil {
 		t.Fatal(err)
 	}
-	rec := sf.send("archive", `"k1"`, 0)
+	rec := sf.send("archive", testKey("k1"), 0)
 	if codeOf(t, rec) != "internal_error" || sf.runs() != 0 {
 		t.Errorf("answer %d %s after %d runs, want internal_error and no run", rec.Code, rec.Body, sf.runs())
 	}
@@ -364,10 +364,10 @@ func TestKeyedRawJoinGetsTheRunsAnswer(t *testing.T) {
 	})
 	sf.gate = make(chan struct{})
 	first := make(chan *httptest.ResponseRecorder)
-	go func() { first <- sf.send("archive", `"k1"`, 0) }()
+	go func() { first <- sf.send("archive", testKey("k1"), 0) }()
 	<-sf.started
 	second := make(chan *httptest.ResponseRecorder)
-	go func() { second <- sf.send("archive", `"k1"`, 0) }()
+	go func() { second <- sf.send("archive", testKey("k1"), 0) }()
 	<-joined
 	if got := dirNames(sf.dir); len(got) != 2 {
 		t.Errorf("directory while both requests are in = %v, want two spool files", got)
@@ -406,7 +406,7 @@ func TestKeyedRawReplayIsTheBytesSent(t *testing.T) {
 	}
 	send := func() *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", `"k"`, "Content-Type", "application/octet-stream"))
+		api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("k"), "Content-Type", "application/octet-stream"))
 		return rec
 	}
 	if first := send(); first.Body.String() != "first second" {

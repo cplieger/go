@@ -217,7 +217,7 @@ type rowTarget struct {
 var driveTargets = map[string]rowTarget{
 	"jobs.list":      {http.MethodGet, "/api/jobs", "", nil},
 	"jobs.get":       {http.MethodGet, "/api/jobs/a", "", nil},
-	"jobs.start":     {http.MethodPost, "/api/jobs", `{"kind":"a"}`, []string{"Idempotency-Key", `"k"`}},
+	"jobs.start":     {http.MethodPost, "/api/jobs", `{"kind":"a"}`, []string{"Idempotency-Key", testKey("k")}},
 	"settings.save":  {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}},
 	"archive.export": {http.MethodPost, "/api/archive", "", nil},
 	"events.wait":    {http.MethodGet, "/api/events/wait", "", nil},
@@ -369,7 +369,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 		d.send(ep.Name, code, header(hGuard, string(code)))
 	}
 	if !ep.Keyed {
-		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", `"k"`))
+		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
 	}
 	if ep.Access.Class != httpwire.Public {
 		d.send(ep.Name, "internal_error", header(hCred, "-"))
@@ -429,32 +429,32 @@ func driveKeyed(d *drove) {
 	d.send(row, "idempotency_key_required", func(tg *rowTarget) { tg.header = nil })
 	d.send(row, "idempotency_key_invalid", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", "k"} })
 
-	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", `"r"`, hCred, "s:reused"))
+	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", testKey("r"), hCred, "s:reused"))
 	d.send(row, "idempotency_key_reused", func(tg *rowTarget) {
-		tg.body, tg.header = `{"kind":"b"}`, []string{"Idempotency-Key", `"r"`, hCred, "s:reused"}
+		tg.body, tg.header = `{"kind":"b"}`, []string{"Idempotency-Key", testKey("r"), hCred, "s:reused"}
 	})
 
-	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", `"1"`, hCred, "s:full"))
-	d.send(row, "idempotency_store_full", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", `"2"`, hCred, "s:full"} })
+	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", testKey("1"), hCred, "s:full"))
+	d.send(row, "idempotency_store_full", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey("2"), hCred, "s:full"} })
 
 	big := func(tg *rowTarget) {
-		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", `"b"`, hCred, "s:big"}
+		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", testKey("b"), hCred, "s:big"}
 	}
-	if rec := answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"big"}`, "Idempotency-Key", `"b"`, hCred, "s:big")); rec.Code != http.StatusAccepted {
+	if rec := answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"big"}`, "Idempotency-Key", testKey("b"), hCred, "s:big")); rec.Code != http.StatusAccepted {
 		d.t.Errorf("the oversize first run answered %d, want it sent whole", rec.Code)
 	}
 	d.send(row, "idempotency_answer_too_large", big)
 
-	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", `"k"`, hKey, "key-1", hCred, "k:1"))
+	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", testKey("k"), hKey, "key-1", hCred, "k:1"))
 	d.send(row, "rate_limited", header(hKey, "key-1", hCred, "k:1"))
 
-	claim := request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", `"w"`, hCred, "s:wait", hHandler, "block")
+	claim := request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", testKey("w"), hCred, "s:wait", hHandler, "block")
 	done := make(chan *httptest.ResponseRecorder)
 	go func() { done <- answer(d.f, claim) }()
 	synctest.Wait()
 	wait := func(extra ...string) func(*rowTarget) {
 		return func(tg *rowTarget) {
-			tg.header = append([]string{"Idempotency-Key", `"w"`, hCred, "s:wait", hHandler, "block"}, extra...)
+			tg.header = append([]string{"Idempotency-Key", testKey("w"), hCred, "s:wait", hHandler, "block"}, extra...)
 		}
 	}
 	d.send(row, "held_limit", wait(hHold, "held_limit"))
