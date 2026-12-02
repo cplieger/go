@@ -415,7 +415,7 @@ func runRefusals(t *testing.T, cases map[string]refusal) {
 func TestDeriveRefusesTableShape(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"no catalog":            {func(tb *httpwire.Table) { tb.Catalog = nil }, []string{"Catalog"}},
-		"empty prefix":          {func(tb *httpwire.Table) { tb.Prefix = "" }, []string{"Prefix"}},
+		"prefix only a slash":   {func(tb *httpwire.Table) { tb.Prefix = "/" }, []string{"Prefix"}},
 		"relative prefix":       {func(tb *httpwire.Table) { tb.Prefix = "api" }, []string{"Prefix"}},
 		"prefix trailing slash": {func(tb *httpwire.Table) { tb.Prefix = "/api/" }, []string{"Prefix"}},
 		"prefix wildcard":       {func(tb *httpwire.Table) { tb.Prefix = "/{v}" }, []string{"Prefix"}},

@@ -555,6 +555,9 @@ func (c *newChecker) bindings(bs []Binding) map[string]*Binding {
 			c.fail("binding %q has a nil handler", b.name)
 		default:
 			own := *b // the caller's slice may change after New returns
+			if own.document {
+				own.handler = documentHandler(c.o.schema)
+			}
 			bound[b.name] = &own
 		}
 	}

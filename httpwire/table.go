@@ -174,7 +174,8 @@ const (
 // Table is an app's API: its rows, owners, feed kinds and mounts.
 type Table struct {
 	Catalog *Catalog
-	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1".
+	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1",
+	// or "" for rows at the root.
 	Prefix string
 	// ClientHeader is the header a client version floor reads, never one
 	// httpwire or the platform owns (docs/binder.md); "" is no floor.

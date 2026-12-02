@@ -227,14 +227,14 @@ func checkLine(s string) error {
 	return nil
 }
 
-// WriteError answers e as the error envelope at its code's catalog status,
-// keeping the caller's headers but Content-Type, X-Request-Id, Cache-Control
-// (no-store) and, when e carries a wait, Retry-After. The body always decodes
-// with DecodeEnvelope: text is capped to its bounds, and internal_error
-// carries only "internal error". A code missing from the catalog or a detail
-// not of its SetDetail type answers internal_error, and a reason or upstream
-// service outside the grammar is left out, each logged at ERROR through the
-// serving API's WithLogger logger, else slog.Default(); r may be nil.
+// WriteError answers e as the error envelope at its code's catalog status, in
+// a table's handler or one outside any table, keeping the caller's headers but
+// Content-Type, X-Request-Id, Cache-Control (no-store) and, with a wait,
+// Retry-After. The body always decodes with DecodeEnvelope: text is capped to
+// its bounds, and internal_error carries only "internal error". A code missing
+// from the catalog or a detail not of its SetDetail type answers internal_error,
+// and a reason or upstream service outside the grammar is left out, each logged
+// at ERROR through the serving API's WithLogger, else slog.Default(); r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)

@@ -105,6 +105,7 @@ type Binding struct {
 	kind       bindKind
 	nilHandler bool
 	stub       bool // serves any row of its kind, its types unchecked
+	document   bool // New sets handler to WithSchema's bytes
 }
 
 // decoded is a request's decoded parts, each a value of the binding's type
@@ -228,6 +229,11 @@ func typeName(t reflect.Type) string {
 // bindingProblems answers why b cannot serve ep, each naming the row.
 func bindingProblems(ep *Endpoint, b *Binding) []string {
 	at := fmt.Sprintf("row %q", ep.Name)
+	if b.document {
+		if p := documentProblem(ep); p != "" {
+			return []string{p}
+		}
+	}
 	if want := kindBinding(ep.Kind); b.kind != want {
 		return []string{fmt.Sprintf("%s is a %s row, bound with %s; bind it with %s", at, kindNames[ep.Kind], bindNames[b.kind], bindNames[want])}
 	}

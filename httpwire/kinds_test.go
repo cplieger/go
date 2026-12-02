@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -247,4 +248,27 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 			t.Errorf("answer %d %s", rec.Code, env.Code)
 		}
 	})
+}
+
+// A Stream row declaring events is served on a table with no Sources and no
+// WithFeed: the change feed is not part of a stream.
+func TestStreamWithoutFeed(t *testing.T) {
+	const doc = `{"openapi": "3.1.0", "info": {"title": "stream fixture", "version": "1"}, "paths": {
+  "/api/watch": {"get": {"operationId": "agents.watch", "summary": "Watch the agent", "description": "Streams the agent's events.",
+    "responses": {"200": {"description": "OK", "content": {"text/event-stream": {"schema": {}}}}}}}}}`
+	tb := &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog(), Endpoints: []httpwire.Endpoint{{
+		Name: "agents.watch", Method: http.MethodGet, Path: "/watch", Summary: "Watch the agent", Description: "Streams the agent's events.",
+		Kind: httpwire.Stream, Access: public, Events: []httpwire.Event{{Name: "seen", Data: reflect.TypeFor[seenEvent]()}},
+	}}}
+	const stream = "event: seen\ndata: {\"at\":1}\n\n"
+	api, err := httpwire.New(tb, []httpwire.Binding{httpwire.BindStream("agents.watch", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}))}, httpwire.WithSchema([]byte(doc)))
+	if err != nil {
+		t.Fatalf("New of a Stream row with events and no Sources: %v", err)
+	}
+	if rec := serve(api, http.MethodGet, "/api/watch", ""); rec.Code != http.StatusOK || rec.Body.String() != stream {
+		t.Errorf("GET /api/watch = %d %q, want 200 and the handler's stream", rec.Code, rec.Body)
+	}
 }

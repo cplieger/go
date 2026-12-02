@@ -119,7 +119,7 @@ func TestBinderFillsRange(t *testing.T) {
 	})
 }
 
-// TestRangeOnlyOnRangeCode holds the writer to ruling 2's field item: a
+// TestRangeOnlyOnRangeCode holds the writer to the field item's range: a
 // range only on code range, its bounds safe integers (envelope.go
 // maxSafeInteger) in order, its unit one of the four.
 func TestRangeOnlyOnRangeCode(t *testing.T) {

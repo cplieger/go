@@ -177,8 +177,8 @@ func hexSum(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Each request kind is apart from the answer kind (O9: none answering Raw
-// or 204, JSON answering Raw, bytes answering JSON).
+// Each request kind is apart from the answer kind: none answering Raw or
+// 204, JSON answering Raw, bytes answering JSON.
 func TestRequestKinds(t *testing.T) {
 	t.Run("a bodiless DELETE answers a tar", func(t *testing.T) {
 		f := newRequestKinds(t)

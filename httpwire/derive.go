@@ -239,7 +239,7 @@ func (c *tableChecker) table() {
 		c.fail("the table has no Catalog")
 	}
 	if !validPrefix(t.Prefix) {
-		c.fail("Prefix %q is not a path of one or more literal segments with no trailing slash", t.Prefix)
+		c.fail("Prefix %q is neither empty nor a path of literal segments with no trailing slash", t.Prefix)
 	}
 	if t.MaxBody < 0 {
 		c.fail("the table's MaxBody is negative: %d", t.MaxBody)
@@ -1066,6 +1066,9 @@ func isToken(s string) bool {
 }
 
 func validPrefix(p string) bool {
+	if p == "" {
+		return true
+	}
 	rest, ok := strings.CutPrefix(p, "/")
 	if !ok {
 		return false

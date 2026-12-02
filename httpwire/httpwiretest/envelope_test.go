@@ -125,8 +125,8 @@ func TestContractOpenSuccess(t *testing.T) {
 }
 
 // Contract's refusal path and Schema.CheckBody hold one envelope to the
-// document's schema for its status (O3: the valid document parsed first,
-// then the same payload refused by both, and the right one accepted).
+// document's schema for its status: the same payload refused by both, and
+// the right one accepted.
 func TestContractChecksTheEnvelopeSchema(t *testing.T) {
 	for name, tc := range map[string]struct {
 		refuse    httpserver.ErrorCode
