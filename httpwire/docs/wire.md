@@ -40,7 +40,7 @@ A member present as `null` breaks its rule, and an unknown member is ignored. `i
 
 ## Request bodies
 
-A row takes no request body, a JSON body or a bytes body of the media types its operation's `requestBody` lists. A bytes body sent as another media type answers `unsupported_media_type` (415), and one over the row's cap `body_too_large` (413). A body the binder decodes is sent with `Content-Type: application/json` (a charset, if given, is `utf-8`); anything else answers `unsupported_media_type` (415). It must be one JSON value of UTF-8 text naming no member twice ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) sections 4 and 8: an unpaired surrogate escape is refused too), and it is checked against the document's schema, which admits no member the row's type does not declare.
+A row takes no request body, a JSON body or a bytes body of the media types its operation's `requestBody` lists. A bytes body sent as another media type answers `unsupported_media_type` (415), and one over the row's cap `body_too_large` (413). A body the binder decodes is sent with `Content-Type: application/json` (a charset, if given, is `utf-8`); anything else answers `unsupported_media_type` (415). It must be one JSON value of UTF-8 text naming no member twice ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) sections 4 and 8: an unpaired surrogate escape is refused too) and holding no noncharacter, literal or escaped ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493) section 2.1), and it is checked against the document's schema, which admits no member the row's type does not declare.
 
 ## Pages
 

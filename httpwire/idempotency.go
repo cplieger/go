@@ -4,10 +4,8 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
 )
@@ -240,26 +238,20 @@ func parseSFString(v string) (string, bool) {
 	return b.String(), true
 }
 
-// fingerprint is SHA-256 over the row name and the request: its path
-// values, query and declared headers as sent, its If-Match tag, a bytes
-// body's digest, and the json.Marshal of its decoded body, so a body's
-// spelling changes nothing. Each part is length-prefixed. The body is
-// marshalled through a pointer, so a pointer-receiver MarshalJSON or
-// MarshalText is used.
+// fingerprint is SHA-256 over the row name and the request as sent: its
+// path values, query and declared headers, its If-Match tag, a bytes body's
+// digest and Content-Type, and a JSON body in canonical form, so a body's
+// spelling changes nothing while a value the decoder would merge (an
+// optional member sent as its zero value) does. Each part is
+// length-prefixed.
 func fingerprint(row string, d *decoded) ([32]byte, error) {
-	body, err := json.Marshal(addressed(d.body))
-	if err != nil {
-		return [32]byte{}, err
+	var body []byte
+	if d.jsonBody != nil {
+		var err error
+		if body, err = canonicalJSON(d.jsonBody); err != nil {
+			return [32]byte{}, err
+		}
 	}
-	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch.String(), string(d.rawBody)}, d.sent.path...)
+	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch.String(), string(d.rawBody), d.rawType}, d.sent.path...)
 	return sha256.Sum256([]byte(lengthPrefixed(parts...))), nil
-}
-
-func addressed(v any) any {
-	if v == nil {
-		return nil
-	}
-	p := reflect.New(reflect.TypeOf(v))
-	p.Elem().Set(reflect.ValueOf(v))
-	return p.Interface()
 }

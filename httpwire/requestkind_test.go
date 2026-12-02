@@ -278,6 +278,14 @@ func TestRequestKinds(t *testing.T) {
 			t.Errorf("spool directory %v, want it empty", got)
 		}
 	})
+	t.Run("the same bytes under another media type are reused", func(t *testing.T) {
+		f := newRequestKinds(t)
+		f.upload("/api/snapshot", "the archive", "application/octet-stream", `"k1"`, false)
+		rec := f.upload("/api/snapshot", "the archive", "application/zip", `"k1"`, false)
+		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || f.runs() != 1 {
+			t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, f.runs())
+		}
+	})
 	t.Run("another body under the key is reused", func(t *testing.T) {
 		f := newRequestKinds(t)
 		f.upload("/api/snapshot", "the archive", "application/octet-stream", `"k1"`, false)

@@ -41,6 +41,7 @@ func FuzzDecode_acceptedValuesInBounds(f *testing.F) {
 	f.Add("disc", "100", "kind=%FF&limit=100", []byte(`{"slots":{"x":"s"},"tags":["a","b","c","d"]}`))
 	f.Add("book/..", "", "limit=1e2&big=-0&flag=yes", []byte{0x00, 0xff, 0xfe})
 	f.Add("book", "1", "", []byte(`{"name":"a","name":"b","tags":["\ud800"]}`))
+	f.Add("book", "1", "", []byte(`{"name":"\uFDD0","tags":["\ud83f\udfff"]}`))
 	f.Fuzz(func(t *testing.T, kind, n, query string, body []byte) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		get := httptest.NewRequest(http.MethodGet, "/api/items", nil)

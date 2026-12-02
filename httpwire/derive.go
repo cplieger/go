@@ -2,8 +2,6 @@ package httpwire
 
 import (
 	"cmp"
-	"encoding"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -680,15 +678,6 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 	if r := names[ep.Result]; ep.Result != "" && (!ep.Keyed || r == nil || r.Method != http.MethodGet) {
 		c.fail("%s: Result %q is set only on a Keyed row and names a GET row", at, ep.Result)
 	}
-	if ep.Keyed {
-		c.fingerprinted(ep, at)
-	}
-}
-
-func (c *tableChecker) fingerprinted(ep *Endpoint, at string) {
-	if t, method := oneWay(ep.Request, map[reflect.Type]bool{}); t != nil {
-		c.fail("%s: a Keyed row's fingerprint marshals the decoded body, but %s decodes itself with no %s", at, t, method)
-	}
 }
 
 func keyedProblem(ep *Endpoint) string {
@@ -704,75 +693,6 @@ func keyedProblem(ep *Endpoint) string {
 		return "a read, since only a write needs a key"
 	}
 	return ""
-}
-
-var (
-	typeJSONUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
-	typeJSONMarshaler   = reflect.TypeFor[json.Marshaler]()
-	typeTextUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
-	typeTextMarshaler   = reflect.TypeFor[encoding.TextMarshaler]()
-)
-
-// oneWay answers the first type reachable from t that decodes through its
-// own UnmarshalJSON or UnmarshalText with no marshaler to match, and the
-// method it lacks: the json.Marshal of a body under a fingerprint would not
-// see what it decoded, so two requests could share one.
-func oneWay(t reflect.Type, seen map[reflect.Type]bool) (found reflect.Type, missing string) {
-	if t == nil || seen[t] {
-		return nil, ""
-	}
-	seen[t] = true
-	if t.Kind() == reflect.Pointer {
-		return oneWay(t.Elem(), seen)
-	}
-	if own, missing := ownCodec(t); own {
-		if missing == "" {
-			return nil, ""
-		}
-		return t, missing
-	}
-	switch t.Kind() {
-	case reflect.Slice, reflect.Array:
-		return oneWay(t.Elem(), seen)
-	case reflect.Map:
-		if k := t.Key(); k.Kind() != reflect.String && reflect.PointerTo(k).Implements(typeTextUnmarshaler) && !k.Implements(typeTextMarshaler) {
-			return k, "MarshalText on its value"
-		}
-		return oneWay(t.Elem(), seen)
-	case reflect.Struct:
-		return oneWayField(t, seen)
-	}
-	return nil, ""
-}
-
-// ownCodec reports whether t decodes through its own method, and the
-// marshaler it lacks, "" when it has one.
-func ownCodec(t reflect.Type) (own bool, missing string) {
-	p := reflect.PointerTo(t)
-	switch {
-	case p.Implements(typeJSONUnmarshaler):
-		if !p.Implements(typeJSONMarshaler) {
-			return true, "MarshalJSON"
-		}
-		return true, ""
-	case p.Implements(typeTextUnmarshaler):
-		if !p.Implements(typeTextMarshaler) && !p.Implements(typeJSONMarshaler) {
-			return true, "MarshalText"
-		}
-		return true, ""
-	}
-	return false, ""
-}
-
-func oneWayField(t reflect.Type, seen map[reflect.Type]bool) (found reflect.Type, missing string) {
-	for f := range t.Fields() {
-		if (f.IsExported() || f.Anonymous) && f.Tag.Get("json") != "-" {
-			if ot, m := oneWay(f.Type, seen); ot != nil {
-				return ot, m
-			}
-		}
-	}
-	return nil, ""
 }
 
 func (c *tableChecker) changes(ep *Endpoint, at string) {

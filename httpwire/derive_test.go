@@ -599,29 +599,30 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 		"result names nothing": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "jobs.gone" }), []string{`row "jobs.start"`, `"jobs.gone"`}},
 		"result is a write":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "settings.save" }), []string{`row "jobs.start"`, `"settings.save"`}},
 		"keyed read":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "jobs.get"`, "Keyed", "read"}},
-		"keyed text one way": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[oneWayBody]() }), []string{
-			`row "jobs.start"`, "httpwire_test.oneWayText", "MarshalText",
-		}},
-		"keyed JSON one way": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[[]map[string]*oneWayJSON]() }), []string{
-			`row "jobs.start"`, "httpwire_test.oneWayJSON", "MarshalJSON",
-		}},
-		"held raw":    {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
-		"held stream": {edit("live.stream", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "live.stream"`, "Held"}},
+		"held raw":             {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
+		"held stream":          {edit("live.stream", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "live.stream"`, "Held"}},
 	})
 }
 
-// A Keyed row's fingerprint takes its query as sent, so only its body,
-// which it marshals, needs a type that decodes itself to marshal too.
-func TestDeriveAcceptsAKeyedQueryThatDecodesItself(t *testing.T) {
-	tb := fixtureTable(t)
-	row(tb, "jobs.start").Query = reflect.TypeFor[oneWayQuery]()
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
-		t.Errorf("Derive = %v, want nil", err)
+// A Keyed row's fingerprint takes its query and body as sent, so a type
+// that decodes itself needs no marshaler.
+func TestDeriveAcceptsAKeyedRowWhoseTypesDecodeThemselves(t *testing.T) {
+	for name, edit := range map[string]func(*httpwire.Endpoint){
+		"a query":     func(e *httpwire.Endpoint) { e.Query = reflect.TypeFor[oneWayQuery]() },
+		"a text body": func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[oneWayBody]() },
+		"a JSON body": func(e *httpwire.Endpoint) { e.Request = reflect.TypeFor[[]map[string]*oneWayJSON]() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			edit(row(tb, "jobs.start"))
+			if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+				t.Errorf("Derive = %v, want nil", err)
+			}
+		})
 	}
 }
 
-// oneWayText and oneWayJSON decode into a field the fingerprint's
-// json.Marshal cannot see.
+// oneWayText and oneWayJSON decode into a field json.Marshal cannot see.
 type (
 	oneWayText struct{ v string }
 	oneWayJSON struct{ v string }

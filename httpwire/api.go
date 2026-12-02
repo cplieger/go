@@ -384,6 +384,7 @@ func (a *API) decode(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
 		if d.uploadType, e = uploadMediaType(r, ep); e != nil {
 			return nil, nil, e
 		}
+		d.rawType = r.Header.Get("Content-Type")
 	}
 	if ep.Request != nil {
 		if me := jsonMediaType(r); me != nil {
@@ -395,6 +396,7 @@ func (a *API) decode(r *http.Request, ep *Endpoint) (*decoded, []byte, *Error) {
 		if d.body, e = a.decodeBody(r.Context(), b, ep); e != nil {
 			return nil, nil, e
 		}
+		d.jsonBody = b
 	}
 	if e := a.decodeLast(r, ep, d); e != nil {
 		return nil, nil, e

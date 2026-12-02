@@ -278,7 +278,11 @@ func readBody(r *http.Request, limit int) ([]byte, *Error) {
 // row's request schema. The decoder's own error stays in a DEBUG line,
 // since its text names Go types.
 func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Error) {
-	if f := strictJSON(b); f != nil {
+	f := strictJSON(b)
+	if f == nil {
+		f = nonCharacter(b)
+	}
+	if f != nil {
 		return nil, &Error{Code: codeBadBody, Message: "the body does not match this request", Fields: []FieldError{*f}}
 	}
 	v := reflect.New(ep.Request)
@@ -324,6 +328,28 @@ func strictJSON(b []byte) *FieldError {
 		message = "a member named twice"
 	}
 	return &FieldError{Path: pointerPath(dec, se.JSONPointer), Code: FieldCodeMalformed, Message: message}
+}
+
+// nonCharacter refuses a noncharacter in a member name or a string, literal
+// or escaped, which an I-JSON message must not hold (RFC 7493 section 2.1).
+// b has passed strictJSON.
+func nonCharacter(b []byte) *FieldError {
+	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil
+		}
+		if tok.Kind() == '"' && strings.ContainsFunc(tok.String(), isNonCharacter) {
+			return &FieldError{Path: pointerPath(dec, dec.StackPointer()), Code: FieldCodeMalformed, Message: "holds a noncharacter"}
+		}
+	}
+}
+
+// isNonCharacter reports U+FDD0 to U+FDEF and the last two code points of
+// every plane (Unicode section 23.7).
+func isNonCharacter(r rune) bool {
+	return r >= 0xFDD0 && r <= 0xFDEF || r&0xFFFE == 0xFFFE
 }
 
 // readTokens reads dec to its first error, io.EOF after the last value.

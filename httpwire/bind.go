@@ -116,9 +116,11 @@ type decoded struct {
 	upload                       io.Reader
 	key                          string
 	uploadType                   string
+	rawType                      string // a bytes body's Content-Type as sent
 	sent                         sent
 	position                     []byte
 	rawBody                      []byte // a Keyed bytes row's body digest
+	jsonBody                     []byte // the JSON body as received
 	ifMatch                      Tag
 	limit                        int
 	backward                     bool

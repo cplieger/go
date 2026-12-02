@@ -449,6 +449,10 @@ func TestBodyUTF8(t *testing.T) {
 		"a byte that is not UTF-8":     withItem(t, "name", "\"a\xffb\""),
 		"a lone surrogate escape":      withItem(t, "name", `"\ud800"`),
 		"a surrogate in a member name": strings.Replace(validItem, "{", `{"\udc00":1,`, 1),
+		"a noncharacter, literal":      withItem(t, "name", "\"a\xEF\xB7\x90\""),
+		"a noncharacter, escaped":      withItem(t, "name", `"\uFDD0"`),
+		"a plane's last code point":    withItem(t, "name", `"\ud83f\udfff"`),
+		"a noncharacter member name":   strings.Replace(validItem, "{", `{"\uFFFE":1,`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
