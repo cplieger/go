@@ -160,6 +160,8 @@ func TestEndpointErrorsValidated(t *testing.T) {
 		{"upper case code", withErrors([]wiregen.ErrorRef{ref("Not_Found", 404)}), `"Not_Found", which must be one or more of a-z, 0-9 and _`},
 		{"hyphenated code", withErrors([]wiregen.ErrorRef{ref("not-found", 404)}), `"not-found", which must be one or more of a-z, 0-9 and _`},
 		{"code with a quote", withErrors([]wiregen.ErrorRef{ref(`a"b`, 404)}), "one or more of a-z, 0-9 and _"},
+		{"code with a backslash", withErrors([]wiregen.ErrorRef{ref(`a\b`, 404)}), "one or more of a-z, 0-9 and _"},
+		{"code with a newline", withErrors([]wiregen.ErrorRef{ref("a\nb", 404)}), "one or more of a-z, 0-9 and _"},
 		{"empty code", withErrors([]wiregen.ErrorRef{ref("", 404)}), "one or more of a-z, 0-9 and _"},
 		{"listed twice", withErrors([]wiregen.ErrorRef{ref("gone", 410), ref("gone", 410)}), "lists error gone twice"},
 		{"success status", withErrors([]wiregen.ErrorRef{ref("gone", 200)}), "status 200, outside 400 to 599"},
