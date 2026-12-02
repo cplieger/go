@@ -249,7 +249,7 @@ void listHolders({ kind: ["film"] });
 			return strings.Replace(ts, "  readonly answers: Readonly<Record<number, AnswerShape>>;\n", "", 1)
 		}},
 		{"transport without clientRequest", importing(""), "clientRequest", func(ts string) string {
-			return strings.Replace(ts, "export function clientRequest<", "export function clientRequestV3<", 1)
+			return strings.ReplaceAll(ts, "export function clientRequest<", "export function clientRequestV3<")
 		}},
 		{"transport naming its result ApiResult", importing(""), "ClientResult", func(ts string) string {
 			return strings.ReplaceAll(ts, "ClientResult", "ApiResult")
@@ -335,7 +335,7 @@ console.log(JSON.stringify({
   "notes.save": notesSaveEndpoint.request({ id: "n1", body: { text: "t" }, ifMatch: "0000000000000000.1" }),
   "notes.remove": notesRemoveEndpoint.request({ id: "n1" }),
   "notes.recent": notesRecentEndpoint.request(),
-  "jobs.start": jobsStartEndpoint.request({ body: { kind: "x" }, idempotencyKey: "k1" }),
+  "jobs.start": jobsStartEndpoint.request({ body: { kind: "x" } }),
   "users.register": usersRegisterEndpoint.request({ body: { name: "n" } }),
   "archive.export": archiveExportEndpoint.request(),
   "covers.get": coversGetEndpoint.request({ id: "c1", ifNoneMatch: "\"v1\"" }),
@@ -373,7 +373,7 @@ func TestEndpointSpecShape(t *testing.T) {
 		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `}`,
 		"notes.remove":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
 		"notes.recent":   `{"method": "GET", "path": "/api/notes/recent", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,
-		"jobs.start":     `{"method": "POST", "path": "/api/jobs", "headers": {"Idempotency-Key": "\"k1\""}, "body": {"kind": "json", "value": {"kind": "x"}}, "answers": {"202": {"body": "json"}}}`,
+		"jobs.start":     `{"method": "POST", "path": "/api/jobs", "body": {"kind": "json", "value": {"kind": "x"}}, "answers": {"202": {"body": "json"}}}`,
 		"users.register": `{"method": "POST", "path": "/api/users", "body": {"kind": "json", "value": {"name": "n"}}, "answers": {"201": {"body": "json"}, "200": {"body": "json"}}}`,
 		"archive.export": `{"method": "GET", "path": "/api/archive", "answers": ` + bytes200(`["application/zip", "application/gzip"]`) + `}`,
 		"covers.get":     `{"method": "GET", "path": "/api/covers/c1", "answers": ` + bytes200(`["image/jpeg", "image/png"]`) + `, "ifNoneMatch": "\"v1\""}`,

@@ -1,9 +1,10 @@
 // A transport over fetch with the contract the generated client imports:
-// a body goes as application/json, a write carries Wire-Version, a 2xx is
+// a body goes as application/json, a write carries Wire-Version, a keyed
+// call carries its attempt's Idempotency-Key and names it in its result, a 2xx is
 // decoded with its status, and a non-2xx is an http failure only for an
 // envelope whose code is in the row's union.
 
-import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
+import { decodeEnvelope, idempotencyKeyHeader, type ErrorEnvelope } from "@cplieger/httpwire";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -44,6 +45,45 @@ export type ClientResult<T, E extends string> =
 
 export type Decoder<T> = (v: unknown, status: number) => T;
 
+// The expected account and the action-state types, as client-contract's
+// "The expected account" and "The action state" declare them.
+export type Expect = { readonly account: string; readonly generation: number };
+export type Binding = { wire: string; destination: string; operation: string; request: string };
+export interface Prepared {
+  readonly binding: Readonly<Binding>;
+}
+export type SentAt = { wallMs: number; monoMs?: number };
+export type ActionState = {
+  key: string;
+  account: string;
+  binding: Binding;
+  revision: number;
+  phase: "unsent" | "pending" | "waiting" | "unknown" | "done" | "notRun";
+  resends: number;
+  out?: "send" | "resend";
+  firstSent?: SentAt;
+  due?: SentAt;
+  unknownSeen: boolean;
+  retry: boolean;
+};
+export type Attempt = { readonly key: string; readonly binding: Readonly<Binding>; readonly revision: number };
+export type KeyedResult<T, E extends string> = ClientResult<T, E> & { readonly attempt: Attempt };
+
+export interface RequestOpts {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly expect?: Expect;
+  readonly attempt?: { readonly state: ActionState; readonly request: Prepared };
+}
+
+type KeyedRequestOpts = RequestOpts & { readonly attempt: { readonly state: ActionState; readonly request: Prepared } };
+
+// The attempt a result names, copied before the first await.
+function attemptOf(opts: RequestOpts | undefined): Attempt | undefined {
+  const s = opts?.attempt?.state;
+  return s === undefined ? undefined : { key: s.key, binding: { ...s.binding }, revision: s.revision };
+}
+
 // A conditional row's generated function widens its result by this arm, so
 // ClientResult leaves it out and every other row's result stays narrow.
 interface NotModified {
@@ -75,12 +115,43 @@ function parse(text: string): unknown {
   }
 }
 
+export function clientRequest<T, E extends string>(
+  spec: EndpointSpec,
+  decode: Decoder<T>,
+  opts: KeyedRequestOpts,
+): Promise<KeyedResult<T, E>>;
+export function clientRequest<T, E extends string>(
+  spec: EndpointSpec,
+  decode: Decoder<T>,
+  opts?: RequestOpts,
+): Promise<ClientResult<T, E>>;
 export async function clientRequest<T, E extends string>(
   spec: EndpointSpec,
   decode: Decoder<T>,
-  opts?: { readonly signal?: AbortSignal; readonly timeoutMs?: number },
+  opts?: RequestOpts,
+): Promise<ClientResult<T, E>> {
+  const attempt = attemptOf(opts);
+  const r = await exchange<T, E>(spec, decode, opts);
+  if (attempt === undefined) {
+    return r;
+  }
+  const keyed: KeyedResult<T, E> = { ...r, attempt };
+  return keyed;
+}
+
+async function exchange<T, E extends string>(
+  spec: EndpointSpec,
+  decode: Decoder<T>,
+  opts: RequestOpts | undefined,
 ): Promise<ClientResult<T, E>> {
   const headers: Record<string, string> = { ...spec.headers };
+  if (opts?.attempt !== undefined) {
+    const key = idempotencyKeyHeader(opts.attempt.state.key);
+    if (key === undefined) {
+      return { ok: false, failure: "invalid", status: 0 };
+    }
+    headers["Idempotency-Key"] = key;
+  }
   const init: RequestInit = { method: spec.method, headers };
   if (spec.body !== undefined) {
     headers["Content-Type"] = "application/json";

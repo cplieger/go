@@ -107,9 +107,9 @@ type endpoint struct {
 	// bodiless 204, an endpointEventStream's first is 200, and an
 	// endpointRedirect's are redirects.
 	Successes []success
-	// The reasons each code carries, the header parameters
-	// its fields give it, and whether the function takes an idempotency key,
-	// an If-Match tag or an If-None-Match validator.
+	// The reasons each code carries, the header parameters its fields give
+	// it, whether its function takes an action's attempt (keyed), and
+	// whether it takes an If-Match tag or an If-None-Match validator.
 	reasons     map[string]httpwire.ReasonSet
 	wireHeaders []wireHeader
 	// windowMs is a Keyed row's idempotency window, which its descriptor
@@ -244,7 +244,22 @@ func codesName(fn string) string { return fn + "Codes" }
 
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
-var clientReserved = []string{"clientRequest", "ClientResult", "EndpointSpec", "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS"}
+var clientReserved = []string{
+	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "KeyedOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS",
+	tsExpect, tsKeyedResult, tsActionState, tsPrepared,
+}
+
+// The transport module's types a client imports: the spec, a call's
+// result, the expected account, a keyed call's result and its
+// attempt's state and prepared request.
+const (
+	tsClientResult = "ClientResult"
+	tsEndpointSpec = "EndpointSpec"
+	tsExpect       = "Expect"
+	tsKeyedResult  = "KeyedResult"
+	tsActionState  = "ActionState"
+	tsPrepared     = "Prepared"
+)
 
 // checkDocumentOnly records DocumentOnly as a set, refusing every name that
 // is no endpoint and any stream endpoint.
@@ -750,25 +765,24 @@ type endpointArgs struct {
 	body        string // the body's TS type; "" when the endpoint takes none
 	params      []argField
 	query       []argField
-	keyed       bool // takes idempotencyKey, the raw key
 	ifMatch     bool // takes ifMatch, the tag a read answered
 	conditional bool // takes an optional ifNoneMatch, the validator a page holds
 }
 
-// The argument names of a Keyed row's key and an IfMatch row's tag.
+// The argument names of an IfMatch row's tag and a conditional row's
+// validator.
 const (
-	argIdempotencyKey = "idempotencyKey"
-	argIfMatch        = "ifMatch"
-	argIfNoneMatch    = "ifNoneMatch"
+	argIfMatch     = "ifMatch"
+	argIfNoneMatch = "ifNoneMatch"
 )
 
 func (a *endpointArgs) empty() bool {
-	return len(a.params)+len(a.query) == 0 && a.body == "" && !a.keyed && !a.ifMatch && !a.conditional
+	return len(a.params)+len(a.query) == 0 && a.body == "" && !a.ifMatch && !a.conditional
 }
 
 // formatted reports whether request() formats a header that may refuse
 // its argument, so it may answer no request.
-func (a *endpointArgs) formatted() bool { return a.keyed || a.ifMatch }
+func (a *endpointArgs) formatted() bool { return a.ifMatch }
 
 // segmentParams are the path params a caller can set to a segment no
 // request may carry; a number or boolean never spells one.
@@ -819,7 +833,7 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 // resolveArgs builds e's arguments object from its loaded Params and Query,
 // refusing two arguments of one name.
 func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, error) {
-	args := &endpointArgs{keyed: e.keyed, ifMatch: e.ifMatch, conditional: e.conditional}
+	args := &endpointArgs{ifMatch: e.ifMatch, conditional: e.conditional}
 	var err error
 	if e.Params != (Type{}) {
 		if args.params, err = paramsFields(e, engine); err != nil {
@@ -859,9 +873,6 @@ func (a *endpointArgs) members() []argMember {
 	}
 	if a.body != "" {
 		members = append(members, argMember{"body", "Request"})
-	}
-	if a.keyed {
-		members = append(members, argMember{argIdempotencyKey, "the Idempotency-Key"})
 	}
 	if a.ifMatch {
 		members = append(members, argMember{argIfMatch, "the If-Match tag"})
@@ -960,6 +971,7 @@ func urlScalar(f *fieldInfo) bool {
 type clientState struct {
 	used      *usedIdents
 	functions bool
+	keyed     bool
 	qs        bool
 	blob      bool
 	segments  bool
@@ -981,7 +993,11 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	g.emitClientImports(w, st)
 	if st.functions {
 		w.WriteString("/** Options accepted by every generated client function. */\n")
-		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n}\n\n")
+		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly expect?: " + tsExpect + ";\n}\n\n")
+	}
+	if st.keyed {
+		w.WriteString("/** Options of a Keyed row's function: the attempt of the action it sends, which the transport keys and stamps its result with. */\n")
+		w.WriteString("export interface KeyedOpts extends ClientOpts {\n  readonly attempt: { readonly state: " + tsActionState + "; readonly request: " + tsPrepared + " };\n}\n\n")
 	}
 	if st.qs {
 		w.WriteString("function qs(entries: readonly (readonly [string, string | number | boolean | readonly (string | number | boolean)[] | undefined])[]): string {\n")
@@ -1060,7 +1076,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 	if e.windowMs > 0 {
 		w.WriteString("  idempotencyWindowMs: " + strconv.FormatInt(e.windowMs, 10) + ",\n")
 	}
-	spec := "EndpointSpec"
+	spec := tsEndpointSpec
 	if args.mayRefuse() {
 		spec += " | undefined"
 	}
@@ -1074,7 +1090,18 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		return
 	}
 	st.functions = true
+	st.keyed = st.keyed || e.keyed
 	w.WriteString(doc)
+	emitFunction(w, e, args, param, result)
+}
+
+// emitFunction writes e's client function, whose parameter list starts with
+// param and whose success type is result.
+func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, result string) {
+	fn := e.tsName()
+	argsType := pascal(fn) + "Args"
+	errType := pascal(fn) + "Error"
+	desc := descriptorName(fn)
 	sig := param
 	call := "args"
 	switch {
@@ -1086,11 +1113,15 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 	if sig != "" {
 		sig += ", "
 	}
-	returns := "ClientResult<" + result + ", " + errType + ">"
+	resultType, optsParam := tsClientResult, "opts?: ClientOpts"
+	if e.keyed {
+		resultType, optsParam = tsKeyedResult, "opts: KeyedOpts"
+	}
+	returns := resultType + "<" + result + ", " + errType + ">"
 	if e.conditional {
 		returns += " | " + notModifiedArm
 	}
-	w.WriteString("export function " + fn + "(" + sig + "opts?: ClientOpts): globalThis.Promise<" + returns + "> {\n")
+	w.WriteString("export function " + fn + "(" + sig + optsParam + "): globalThis.Promise<" + returns + "> {\n")
 	if !args.mayRefuse() {
 		w.WriteString("  return clientRequest<" + result + ", " + errType + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 		w.WriteString("}\n\n")
@@ -1098,7 +1129,14 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 	}
 	w.WriteString("  const spec = " + desc + ".request(" + call + ");\n")
 	w.WriteString("  if (spec === undefined) {\n")
-	w.WriteString("    return globalThis.Promise.resolve<ClientResult<" + result + ", " + errType + ">>({ ok: false, failure: \"invalid\", status: 0 });\n")
+	if e.keyed {
+		// A keyed result names its attempt, so the action's owner can settle
+		// this refusal like any other result of the attempt.
+		w.WriteString("    const s = opts.attempt.state;\n")
+		w.WriteString("    return globalThis.Promise.resolve<" + returns + ">({ ok: false, failure: \"invalid\", status: 0, attempt: { key: s.key, binding: { ...s.binding }, revision: s.revision } });\n")
+	} else {
+		w.WriteString("    return globalThis.Promise.resolve<" + tsClientResult + "<" + result + ", " + errType + ">>({ ok: false, failure: \"invalid\", status: 0 });\n")
+	}
 	w.WriteString("  }\n")
 	w.WriteString("  return clientRequest<" + result + ", " + errType + ">(spec, " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
@@ -1168,9 +1206,6 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 		used.typeRef(args.body)
 		member("", "body", args.body, false)
 	}
-	if args.keyed {
-		member(jsDoc("", "The idempotency key, sent quoted as Idempotency-Key."), argIdempotencyKey, tsString, false)
-	}
 	if args.ifMatch {
 		member(jsDoc("", "The tag a read of the row answered, sent as If-Match."), argIfMatch, tsString, false)
 	}
@@ -1196,9 +1231,6 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	sendsHeaders := args.formatted()
 	if sendsHeaders {
 		w.WriteString("    const headers: globalThis.Record<string, string> = {};\n")
-	}
-	if args.keyed {
-		emitFormatted(w, formatKey, argIdempotencyKey, headerIdempotencyKey)
 	}
 	if args.ifMatch {
 		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
@@ -1254,21 +1286,14 @@ func bytesAnswer(types []string) string {
 // endpoints imports: one per header some endpoint formats.
 func formatterImports(endpoints []*endpoint) []string {
 	var out []string
-	if slices.ContainsFunc(endpoints, func(e *endpoint) bool { return e.keyed }) {
-		out = append(out, formatKey)
-	}
 	if slices.ContainsFunc(endpoints, func(e *endpoint) bool { return e.ifMatch }) {
 		out = append(out, formatTag)
 	}
 	return out
 }
 
-// The @cplieger/httpwire formatters of the Idempotency-Key and If-Match
-// values.
-const (
-	formatKey = "idempotencyKeyHeader"
-	formatTag = "ifMatchHeader"
-)
+// formatTag is the @cplieger/httpwire formatter of the If-Match value.
+const formatTag = "ifMatchHeader"
 
 // emitFormatted writes the statements that set header from args.<arg>
 // through httpwire's formatter, answering no request when it refuses the
@@ -1399,8 +1424,13 @@ func jsDoc(summary, description string) string {
 func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	transport := tsStringLiteral(g.o.transportImport)
 	if st.functions {
+		types := []string{tsClientResult, tsEndpointSpec, tsExpect}
+		if st.keyed {
+			types = append(types, tsActionState, tsKeyedResult, tsPrepared)
+		}
+		slices.Sort(types)
 		w.WriteString("import { clientRequest } from \"" + transport + "\";\n")
-		w.WriteString("import type { ClientResult, EndpointSpec } from \"" + transport + "\";\n")
+		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transport + "\";\n")
 	} else {
 		w.WriteString("import type { EndpointSpec } from \"" + transport + "\";\n")
 	}

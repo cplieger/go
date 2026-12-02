@@ -60,6 +60,14 @@ const fakeServerMain = `import { createFakeServer } from "@cplieger/httpwire/tes
 import { useFetch } from "./fetch-client.js";
 import { ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, notesRead, usersRegister } from "./client.gen.js";
 
+const attemptFor = (key: string) => {
+  const binding = { wire: WIRE_VERSION, destination: "http://fixture.test", operation: "users.register", request: "d" };
+  const state = {
+    key, account: "acct", binding, revision: 1,
+    phase: "pending" as const, resends: 0, out: "send" as const, unknownSeen: false, retry: false,
+  };
+  return { state, request: { binding } };
+};
 const fake = createFakeServer({ endpoints: ENDPOINTS, wireVersion: WIRE_VERSION, errorCodes: ERROR_CODES });
 useFetch(fake.fetch, WIRE_VERSION);
 fake.answer(ENDPOINTS["users.register"], { id: "u1", name: "ada" }, { status: 200 });
@@ -67,7 +75,7 @@ fake.answer(ENDPOINTS["events.wait"], undefined, { status: 204 });
 fake.refuse(ENDPOINTS["notes.read"], "not_found");
 const show = (r: { ok: boolean; status: number; data?: unknown; code?: string }): string =>
   JSON.stringify({ ok: r.ok, status: r.status, data: r.data, code: r.code });
-console.log(show(await usersRegister({ idempotencyKey: "k1", body: { name: "ada" } })));
+console.log(show(await usersRegister({ body: { name: "ada" } }, { attempt: attemptFor("k1") })));
 console.log(show(await eventsWait()));
 console.log(show(await notesRead({ id: "n1" })));
 const tryAnswer = (answer: () => void): void => {
@@ -100,13 +108,22 @@ func TestEndpointsFeedTheFakeServer(t *testing.T) {
 
 const fixtureCasesMain = `import { serveTransportCase, TRANSPORT_FIXTURE, type TransportCase } from "@cplieger/httpwire/testing";
 import { useFetch } from "./fetch-client.js";
-import { ENDPOINTS, eventsWait, notesRead, notesSave, usersRegister } from "./client.gen.js";
+import { ENDPOINTS, WIRE_VERSION, eventsWait, notesRead, notesSave, usersRegister } from "./client.gen.js";
+
+const attemptFor = (key: string) => {
+  const binding = { wire: WIRE_VERSION, destination: "http://fixture.test", operation: "users.register", request: "d" };
+  const state = {
+    key, account: "acct", binding, revision: 1,
+    phase: "pending" as const, resends: 0, out: "send" as const, unknownSeen: false, retry: false,
+  };
+  return { state, request: { binding } };
+};
 
 type Result = { ok: boolean; status: number; data?: unknown; failure?: string; code?: string };
 const calls: Record<string, (c: TransportCase) => Promise<Result>> = {
   "notes.read": (c) => notesRead({ id: c.params["id"] ?? "" }),
   "notes.save": (c) => notesSave({ id: c.params["id"] ?? "", body: c.body as { text: string }, ifMatch: c.tag ?? "" }),
-  "users.register": (c) => usersRegister({ body: c.body as { name: string }, idempotencyKey: c.key ?? "" }),
+  "users.register": (c) => usersRegister({ body: c.body as { name: string } }, { attempt: attemptFor(c.key ?? "") }),
   "events.wait": () => eventsWait(),
 };
 const rows = Object.values(TRANSPORT_FIXTURE.endpoints).map((ep) => {

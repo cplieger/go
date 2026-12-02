@@ -203,7 +203,7 @@ func TestDefaultTransportImport(t *testing.T) {
 	r.opts = r.opts[:len(r.opts)-1]
 	out := mustGen(t, r.clientFile)
 	want := "import { clientRequest } from \"@cplieger/reactive/fetch\";\n" +
-		"import type { ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";\n"
+		"import type { ClientResult, EndpointSpec, Expect } from \"@cplieger/reactive/fetch\";\n"
 	if !strings.Contains(out, want) {
 		t.Errorf("client without WithTransportImport does not import %q:\n%s", want, out)
 	}

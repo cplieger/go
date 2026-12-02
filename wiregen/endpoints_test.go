@@ -251,8 +251,8 @@ func TestKindsEmit(t *testing.T) {
 		"export const streamEndpoint = {",
 		"export const callbackEndpoint = {\n  name: \"callback\",\n  method: \"GET\",\n  path: \"/api/cb\",\n  codes: callbackCodes,\n  statuses: [302],\n",
 		"    if (status !== 302) {\n",
-		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n}\n",
-		"import { clientRequest } from \"./api-client.js\";\nimport type { ClientResult, EndpointSpec } from \"./api-client.js\";",
+		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly expect?: Expect;\n}\n",
+		"import { clientRequest } from \"./api-client.js\";\nimport type { ClientResult, EndpointSpec, Expect } from \"./api-client.js\";",
 		"export const ENDPOINTS = {\n  \"callback\": callbackEndpoint,\n  \"deleteItem\": deleteItemEndpoint,\n  \"getItem\": getItemEndpoint,\n" +
 			"  \"listItems\": listItemsEndpoint,\n  \"render\": renderEndpoint,\n  \"stream\": streamEndpoint,\n} as const;\n",
 	} {
