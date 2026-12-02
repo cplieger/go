@@ -502,8 +502,7 @@ func TestSubkeyAcrossRotation(t *testing.T) {
 // answer ErrKeyFileChanged, before ErrRotationPending or Retire's nil, the
 // path stays as it was, and A keeps sealing under its keys. A lease check
 // whose lookup fails (EIO) answers that error and writes nothing; a later
-// Rotate writes. A key directory removed after the lease check is a missing
-// key file (open(2): ENOENT), not a directory refusal.
+// Rotate writes.
 func TestKeyFileChanged(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -572,6 +571,8 @@ func TestKeyFileChanged(t *testing.T) {
 			t.Errorf("the key file holds %d keys after Rotate, want 2", got)
 		}
 	})
+	// A key directory removed after the lease check is a missing key file
+	// (open(2): ENOENT), not a directory refusal.
 	for _, name := range []string{"Rotate", "Retire"} {
 		t.Run(name+" with the directory removed after the lease check", func(t *testing.T) {
 			dir := filepath.Join(privateDir(t), "keys")
@@ -916,6 +917,49 @@ func TestNotDurable(t *testing.T) {
 			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 		})
 	}
+	// A retry whose read fails and whose Lstat then finds no file either
+	// (lstat(2) ENOTDIR: the key directory replaced by a file) answers the
+	// read's error and keeps the lease and the record, so once the directory
+	// is back a retry writes over its own file.
+	t.Run("Create retried with its read and Lstat failing", func(t *testing.T) {
+		dir := filepath.Join(privateDir(t), "keys")
+		path := filepath.Join(dir, "sealing.key")
+		f := openKeyless(t, path)
+		on := notDurable(t)
+		if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
+			t.Fatalf("Create = %v, want ErrNotDurable", err)
+		}
+		*on = false
+		before := statePath(t, path)
+		moved := dir + ".moved"
+		failing := true
+		stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+			if !failing || p != path {
+				return filesafe.OpenRegularNoFollow(p)
+			}
+			failing = false
+			if err := os.Rename(dir, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(dir, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return nil, nil, openRefused(p, syscall.EIO)
+		})
+		checkErr(t, f.Create(t.Context()), path, []error{syscall.EIO}, []error{ErrKeyExists})
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(moved, dir); err != nil {
+			t.Fatal(err)
+		}
+		checkUnchanged(t, path, before)
+		checkInUse(t, path)
+		if err := f.Create(t.Context()); err != nil {
+			t.Fatalf("Create with the directory back = %v, want nil over its own write", err)
+		}
+		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+	})
 	// Retire with one key installed and a Rotate's uninstalled file at the
 	// path, whose previous key a reopen adopts, cannot answer that no
 	// previous key is held: Tink's keyset.Manager answers an error, never
@@ -989,6 +1033,103 @@ func TestNotDurable(t *testing.T) {
 		}
 		checkSeals(t, f.Sealer(), KeyIDs{Current: rotated.Current})
 	})
+	// After a non-durable Rotate, a Retire or Rotate whose lease, directory
+	// or file check is refused or cannot tell writes nothing and answers that
+	// error, never ErrKeyFileChanged (the Rotate and Retire godocs). The lease
+	// and the record are kept, so once the check passes Retire answers
+	// ErrNotDurable and Rotate writes.
+	for _, tc := range []struct {
+		name string
+		fail func(t *testing.T, path string) (ctx context.Context, named string, restore func())
+		is   []error
+	}{
+		{"the key directory open to group", func(t *testing.T, path string) (context.Context, string, func()) {
+			dir := filepath.Dir(path)
+			if err := os.Chmod(dir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			return t.Context(), dir, func() {
+				if err := os.Chmod(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}},
+		{"the directory check failing", func(t *testing.T, path string) (context.Context, string, func()) {
+			dir := filepath.Dir(path)
+			failing := true
+			stubCheckPrivateDir(t, func(d string) error {
+				if failing && d == dir {
+					return &fs.PathError{Op: "open", Path: d, Err: syscall.EIO}
+				}
+				return filesafe.CheckPrivateDir(d)
+			})
+			return t.Context(), dir, func() { failing = false }
+		}, []error{syscall.EIO}},
+		{"the lease lookup failing", func(t *testing.T, path string) (context.Context, string, func()) {
+			failing := true
+			stubLeaseCovers(t, func(l *filesafe.Lease) (bool, error) {
+				if failing {
+					return false, &fs.PathError{Op: "lstat", Path: path + lockSuffix, Err: syscall.EIO}
+				}
+				return l.Covers()
+			})
+			return t.Context(), path + lockSuffix, func() { failing = false }
+		}, []error{syscall.EIO}},
+		{"the key file's open failing", func(t *testing.T, path string) (context.Context, string, func()) {
+			failing := true
+			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+				if failing && p == path {
+					return nil, nil, openRefused(p, syscall.EIO)
+				}
+				return filesafe.OpenRegularNoFollow(p)
+			})
+			return t.Context(), path, func() { failing = false }
+		}, []error{syscall.EIO}},
+		{"a done context", func(t *testing.T, path string) (context.Context, string, func()) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			return ctx, path, func() {}
+		}, []error{context.Canceled}},
+	} {
+		t.Run("Retire and Rotate after Rotate, with "+tc.name, func(t *testing.T) {
+			path := filepath.Join(privateDir(t), "keys", "sealing.key")
+			f := createKeyFile(t, path)
+			ids := f.Sealer().KeyIDs()
+			on := notDurable(t)
+			if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Fatalf("Rotate = %v, want ErrNotDurable", err)
+			}
+			*on = false
+			before := statePath(t, path)
+			ctx, named, restore := tc.fail(t, path)
+			for _, w := range []struct {
+				name  string
+				write func(context.Context) error
+			}{{"Retire", f.Retire}, {"Rotate", f.Rotate}} {
+				t.Run(w.name, func(t *testing.T) {
+					checkErr(t, w.write(ctx), named, tc.is, []error{ErrKeyFileChanged})
+				})
+			}
+			checkUnchanged(t, path, before)
+			checkSeals(t, f.Sealer(), ids)
+			restore()
+			checkInUse(t, path)
+			if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) {
+				t.Errorf("Retire once the check passes = %v, want ErrNotDurable", err)
+			}
+			if err := f.Rotate(t.Context()); err != nil {
+				t.Fatalf("Rotate once the check passes = %v, want nil over its own write", err)
+			}
+			rotated := f.Sealer().KeyIDs()
+			if rotated.Previous != ids.Current || rotated != lineIDs(readKeyLines(t, path)) {
+				t.Errorf("KeyIDs after Rotate = %+v, want the file's new key over %s", rotated, ids.Current)
+			}
+			if err := f.Retire(t.Context()); err != nil {
+				t.Fatalf("Retire after the durable Rotate: %v", err)
+			}
+			checkSeals(t, f.Sealer(), KeyIDs{Current: rotated.Current})
+		})
+	}
 }
 
 // TestCloseDuringWrite checks the Close godoc: it waits for a key-file write
@@ -1378,6 +1519,31 @@ func TestCreateDirNotDurable(t *testing.T) {
 		failing = false
 		if err := f.Create(t.Context()); err != nil {
 			t.Errorf("Create with the lookup healthy = %v, want nil over its own write", err)
+		}
+	})
+	t.Run("from keyless, written, lease check and directory fail", func(t *testing.T) {
+		dir, path := keyDir(t)
+		f := written(t, path)
+		failing := true
+		stubLeaseCovers(t, func(l *filesafe.Lease) (bool, error) {
+			if failing {
+				return false, &fs.PathError{Op: "lstat", Path: path + lockSuffix, Err: syscall.EIO}
+			}
+			return l.Covers()
+		})
+		stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
+			if failing {
+				return filesafe.PrivateDirResult{}, parentNotSynced(d)
+			}
+			return filesafe.EnsurePrivateDir(d, opts...)
+		})
+		before := statePath(t, path)
+		checkErr(t, f.Create(t.Context()), dir, []error{ErrNotDurable, filesafe.ErrParentNotSynced}, []error{ErrKeyExists})
+		checkUnchanged(t, path, before)
+		checkInUse(t, path)
+		failing = false
+		if err := f.Create(t.Context()); err != nil {
+			t.Errorf("Create with the lookup and directory healthy = %v, want nil over its own write", err)
 		}
 	})
 }
