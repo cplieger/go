@@ -120,16 +120,21 @@ func TestFixedPatternsAreHTTPWires(t *testing.T) {
 // binder reads.
 func TestGoldenDocumentsParse(t *testing.T) {
 	docs := map[string][]byte{}
-	files, err := filepath.Glob(filepath.Join("testdata", "golden", "*.openapi.json"))
+	golden := filepath.Join("testdata", "golden")
+	files, err := filepath.Glob(filepath.Join(golden, "*.openapi.json"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no golden document: %v", err)
 	}
-	for _, f := range files {
+	for _, f := range append(files, filepath.Join(golden, "table", "openapi.json")) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		docs[filepath.Base(f)] = b
+		rel, err := filepath.Rel(golden, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs[filepath.ToSlash(rel)] = b
 	}
 	for name, r := range map[string]*testRegistry{"bounds": boundsReg(), "full": fullReg(t), "patterns": patternsReg(t)} {
 		docs[name] = []byte(mustGen(t, r.openapiFile))

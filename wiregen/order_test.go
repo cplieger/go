@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -18,12 +19,16 @@ import (
 // enums or events in source must get the same files, so a reorder never
 // moves WIRE_VERSION or shows in a golden.
 
-// generatedFiles answers every file r writes, by name, the document among
-// them.
+// generatedFiles answers every file one Generate of r writes, by name, a
+// table's document among them.
 func generatedFiles(t *testing.T, r *testRegistry) map[string]string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := r.generate(t.Context(), dir); err != nil {
+	opts := slices.Concat(r.opts, []wiregen.Option{wiregen.WithTSDir(dir)})
+	if r.Table != nil {
+		opts = append(opts, wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")))
+	}
+	if err := r.Generate(t.Context(), opts...); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -37,9 +42,6 @@ func generatedFiles(t *testing.T, r *testRegistry) map[string]string {
 			t.Fatal(err)
 		}
 		files[e.Name()] = string(b)
-	}
-	if r.Table != nil {
-		files["openapi.json"] = mustGen(t, r.openapiFile)
 	}
 	return files
 }

@@ -785,11 +785,14 @@ func TestTableDeadsetEdges(t *testing.T) {
 func TestGolden_Table(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
 	out := t.TempDir()
+	// The document is the one this Generate wrote, so a written file that
+	// differs from a fresh render shows here.
+	r.opts = append(r.opts, wiregen.WithOpenAPIFiles(filepath.Join(out, "openapi.json")))
 	if err := r.generate(t.Context(), out); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	const dir = "testdata/golden/table"
-	got := map[string]string{"openapi.json": mustGen(t, r.openapiFile)}
+	got := map[string]string{}
 	entries, err := os.ReadDir(out)
 	if err != nil {
 		t.Fatal(err)
