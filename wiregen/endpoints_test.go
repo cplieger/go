@@ -74,7 +74,7 @@ func TestEndpoints_Validation(t *testing.T) {
 		{"raw without content type", []httpwire.Endpoint{with(get("x", "/api/x"), func(e *httpwire.Endpoint) { e.Kind = httpwire.Raw })}, "ContentTypes exactly when it is kind raw"},
 		{"json with content type", []httpwire.Endpoint{with(get("x", "/api/x"), func(e *httpwire.Endpoint) { e.ContentTypes = []string{"text/plain"} })}, "ContentTypes exactly when it is kind raw"},
 		{"event stream not a get", []httpwire.Endpoint{with(get("x", "/api/x"), func(e *httpwire.Endpoint) { e.Kind, e.Method = httpwire.Stream, "POST" })}, "must be a GET"},
-		{"name takes a registered type's name", []httpwire.Endpoint{get("decodeItem", "/api/x")}, "decodeItem, which type github.com/cplieger/go/wiregen/v3/testdata/client.Item already uses"},
+		{"name takes a registered type's name", []httpwire.Endpoint{get("decodeItem", "/api/x")}, "endpoint decodeItem and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier decodeItem"},
 		{"name takes a client binding", []httpwire.Endpoint{get("qs", "/api/x")}, "qs, which the client module already uses"},
 		{"dotted name takes a client binding", []httpwire.Endpoint{get("decode.blob", "/api/x")}, "decodeBlob, which the client module already uses"},
 		{"two names collide on their types", []httpwire.Endpoint{get("x", "/api/x"), get("xEndpoint", "/api/y")}, "already uses"},

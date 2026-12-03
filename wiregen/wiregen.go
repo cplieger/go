@@ -372,6 +372,9 @@ type generator struct {
 	// compares; set by renderDeadsetEdges.
 	edges map[string]edge
 	files []genFile // every output, content unrendered
+	// taken is the TS identifiers claimed before the packages load, which
+	// claimTypeIdents joins.
+	taken map[string]string
 	// wireVersion is the hash of the document this run writes, which the
 	// client holds; buildGenFiles sets it before rendering any file.
 	wireVersion string
@@ -463,6 +466,7 @@ func (g *generator) validate() error {
 	if err := g.validateEndpoints(taken); err != nil {
 		return err
 	}
+	g.taken = taken
 	return g.validateOpenAPI()
 }
 
@@ -676,6 +680,9 @@ func (r *Registry) render(ctx context.Context, opts []Option) (*generator, []gen
 	engine, err := newASTEngine(ctx, g)
 	if err != nil {
 		return nil, nil, err
+	}
+	if claimErr := g.claimTypeIdents(engine, g.taken); claimErr != nil {
+		return nil, nil, claimErr
 	}
 	args, err := g.validateEndpointTypes(engine)
 	if err != nil {

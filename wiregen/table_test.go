@@ -935,6 +935,40 @@ func TestDocumentOnlyRows(t *testing.T) {
 			t.Fatalf("New refused the document: %v", err)
 		}
 	})
+	t.Run("a type only a hidden row reaches claims no TS name", func(t *testing.T) {
+		r := tableRegistry(t, derivedTable(t))
+		r.DocumentOnly = []string{"files.get"}
+		r.TSNameOverride = map[string]string{"FileParams": "ClientOpts"}
+		client := mustGen(t, r.clientFile)
+		if n := strings.Count(client, "export interface ClientOpts "); n != 1 {
+			t.Errorf("the client declares ClientOpts %d times, want the client module's own once", n)
+		}
+		if !strings.Contains(mustGen(t, r.openapiFile), `"operationId": "files.get"`) {
+			t.Error("the document lacks the hidden files.get")
+		}
+	})
+	t.Run("a hidden row's arguments are not flattened", func(t *testing.T) {
+		// The document keeps a query parameter named body apart from the
+		// request body; only a client function would merge them.
+		r := tableRegistry(t, derivedTable(t, withBodyQuery))
+		r.DocumentOnly = []string{"notes.annotate"}
+		doc := decodeDoc(t, mustGen(t, r.openapiFile))
+		op := doc["paths"].(map[string]any)["/api/notes/annotate"].(map[string]any)["post"].(map[string]any)
+		var query []string
+		for _, p := range op["parameters"].([]any) {
+			if p := p.(map[string]any); p["in"] == "query" {
+				query = append(query, p["name"].(string))
+			}
+		}
+		if !slices.Equal(query, []string{"body"}) || op["requestBody"] == nil {
+			t.Errorf("notes.annotate has query %v and requestBody %v, want query [body] beside a request body", query, op["requestBody"])
+		}
+		if client := mustGen(t, r.clientFile); strings.Contains(client, "notesAnnotate") {
+			t.Error("the client carries the hidden notes.annotate")
+		}
+		visible := tableRegistry(t, derivedTable(t, withBodyQuery))
+		requireGenerateError(t, visible, "endpoint notes.annotate has argument body from both Query and Request")
+	})
 	for _, c := range []struct {
 		name string
 		only []string
@@ -951,6 +985,16 @@ func TestDocumentOnlyRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withBodyQuery adds a write whose query field and request body would both
+// be the client argument body.
+func withBodyQuery(tbl *httpwire.Table) {
+	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+		Name: "notes.annotate", Method: http.MethodPost, Path: "/notes/annotate", Summary: "Annotate", Description: "Annotates a note.",
+		Query: reflect.TypeFor[table.BodyQuery](), Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](),
+		Access: tbl.Endpoints[0].Access,
+	})
 }
 
 // withHiddenRows adds rows a client cannot carry beside the fixture's own: a

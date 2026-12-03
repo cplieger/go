@@ -321,50 +321,67 @@ const enumValuesIdent = "ENUM_VALUES"
 var arbitrariesIdents = []string{"fc", "arbModel", "ARBITRARY_BY_TYPE"}
 
 // claimIdents claims every top-level identifier the generated modules bind
-// or import, in one namespace, refusing a name two of them would take: the
-// modules import each other's exports, so a repeat is a TS compile error or a
-// silently shadowed binding. It returns the claims for the endpoints to join.
+// or import, but the types' and enums' (claimTypeIdents'), in one namespace,
+// refusing a name two of them would take: the modules import each other's
+// exports, so a repeat is a TS compile error or a silently shadowed binding.
+// It returns the claims for the endpoints to join.
 func (g *generator) claimIdents() (map[string]string, error) {
-	taken := map[string]string{}
-	var errs []error
-	claim := func(who string, ids ...string) {
-		for _, id := range ids {
-			if prev, dup := taken[id]; dup {
-				errs = append(errs, fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one through TSNameOverride or EnumTSNameOverride", prev, who, id))
-				continue
-			}
-			taken[id] = who
-		}
-	}
-	claim("the validators module", validatorsExports...)
-	claim("the types module", enumValuesIdent)
+	c := identClaims{taken: map[string]string{}}
+	c.claim("the validators module", validatorsExports...)
+	c.claim("the types module", enumValuesIdent)
 	if len(g.clientEvents()) > 0 {
-		claim("the events module", eventsIdents...)
+		c.claim("the events module", eventsIdents...)
 	}
 	if len(g.clientEndpoints()) > 0 {
-		claim("the client module", clientReserved...)
-		claim("the client module", g.clientConstants()...)
+		c.claim("the client module", clientReserved...)
+		c.claim("the client module", g.clientConstants()...)
 	}
-	claim("the client module", formatterImports(g.clientEndpoints())...)
+	c.claim("the client module", formatterImports(g.clientEndpoints())...)
+	if g.o.arbitrariesFilename != "" {
+		c.claim("the arbitraries module", arbitrariesIdents...)
+	}
+	return c.taken, errors.Join(c.errs...)
+}
+
+// claimTypeIdents joins taken with the identifiers of the types the TS
+// files carry and of every enum. It runs on the loaded engine because only
+// it knows which types the client reaches: one only a DocumentOnly row
+// reaches is in the document alone and binds no TS name.
+func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) error {
+	c := identClaims{taken: taken}
 	arbs := g.o.arbitrariesFilename != ""
-	if arbs {
-		claim("the arbitraries module", arbitrariesIdents...)
-	}
-	for _, name := range slices.Sorted(maps.Keys(g.typeNames)) {
-		label := g.typeLabel(name)
-		claim(label, g.tsName(name), g.decoderName(name))
+	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
+		label := g.typeLabel(ti.Name)
+		c.claim(label, g.tsName(ti.Name), g.decoderName(ti.Name))
 		if arbs {
-			claim("the arbitrary of "+label, arbName(g.tsName(name)))
+			c.claim("the arbitrary of "+label, arbName(g.tsName(ti.Name)))
 		}
 	}
 	for _, name := range enumNamesSlice(g.enums) {
 		label := g.enumLabel(name)
-		claim(label, g.tsEnumName(name), g.enumConstName(name))
+		c.claim(label, g.tsEnumName(name), g.enumConstName(name))
 		if arbs {
-			claim("the arbitrary of "+label, arbName(g.tsEnumName(name)))
+			c.claim("the arbitrary of "+label, arbName(g.tsEnumName(name)))
 		}
 	}
-	return taken, errors.Join(errs...)
+	return errors.Join(c.errs...)
+}
+
+// identClaims is one TS namespace's claims, by identifier, and every
+// refused repeat.
+type identClaims struct {
+	taken map[string]string
+	errs  []error
+}
+
+func (c *identClaims) claim(who string, ids ...string) {
+	for _, id := range ids {
+		if prev, dup := c.taken[id]; dup {
+			c.errs = append(c.errs, fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one through TSNameOverride or EnumTSNameOverride", prev, who, id))
+			continue
+		}
+		c.taken[id] = who
+	}
 }
 
 func (g *generator) typesSpec(from string) string {

@@ -904,7 +904,9 @@ func (a *endpointArgs) optional() bool {
 
 // validateEndpointTypes checks what needs the loaded types: that Params
 // fields match the placeholders and are required scalars, that Query fields
-// are scalars, and that no two arguments share a name. It records each endpoint's arguments for the emitter.
+// are scalars, and that no two arguments of a client row share a name, which
+// only its flattened TS arguments would merge. It records each endpoint's
+// arguments for the emitter.
 func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpointArgs, error) {
 	out := make(map[string]*endpointArgs, len(g.endpoints))
 	for i := range g.endpoints {
@@ -913,13 +915,17 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 		if err != nil {
 			return nil, err
 		}
+		if !g.documentOnly[e.Name] {
+			if err := args.checkNames(e); err != nil {
+				return nil, err
+			}
+		}
 		out[e.Name] = args
 	}
 	return out, nil
 }
 
-// resolveArgs builds e's arguments object from its loaded Params and Query,
-// refusing two arguments of one name.
+// resolveArgs builds e's arguments object from its loaded Params and Query.
 func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, error) {
 	args := &endpointArgs{ifMatch: e.ifMatch}
 	var err error
@@ -936,14 +942,19 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 	if e.Request != (Type{}) {
 		args.body = g.tsName(e.Request.Name)
 	}
+	return args, nil
+}
+
+// checkNames refuses two of e's arguments of one name.
+func (a *endpointArgs) checkNames(e *endpoint) error {
 	used := map[string]string{}
-	for _, m := range args.members() {
+	for _, m := range a.members() {
 		if prev, dup := used[m.name]; dup {
-			return nil, fmt.Errorf("wiregen: endpoint %s has argument %s from both %s and %s", e.Name, m.name, prev, m.role)
+			return fmt.Errorf("wiregen: endpoint %s has argument %s from both %s and %s", e.Name, m.name, prev, m.role)
 		}
 		used[m.name] = m.role
 	}
-	return args, nil
+	return nil
 }
 
 // argMember is one argument name and the part of its endpoint it comes from.

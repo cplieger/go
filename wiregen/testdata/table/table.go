@@ -51,6 +51,11 @@ type NotesQuery struct {
 	httpwire.Page
 }
 
+// BodyQuery is a query whose one field is named body.
+type BodyQuery struct {
+	Body Label `json:"body"`
+}
+
 // Note is a note as a read answers it, with the tag a save names.
 type Note struct {
 	ID   string       `json:"id"`
