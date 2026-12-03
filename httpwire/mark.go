@@ -16,6 +16,7 @@ type markStage uint8
 const (
 	stageWire markStage = iota
 	stageGuard
+	stageSlot
 	stageRan
 )
 
@@ -50,6 +51,10 @@ func (m *handlerMark) set(s markStage, codes []httpserver.ErrorCode) {
 	m.mu.Unlock()
 }
 
+// markSlot is called once the binder answers from a slot's state or the
+// typed stage runs: an answer from then on may report what was read.
+func markSlot(r *http.Request) { markOf(r).set(stageSlot, nil) }
+
 // markRan is called immediately before a row's handler, and nowhere a
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan, nil) }
@@ -68,10 +73,11 @@ func guarded(g Guard, ep *Endpoint, next http.Handler) http.Handler {
 	})
 }
 
-// notRun reports whether code, about to be written for r, must be written
-// as internal_not_run: an internal_error before the handler ran, or a code
-// the guard does not declare for the row, which is logged.
-func (m *handlerMark) notRun(r *http.Request, code httpserver.ErrorCode) bool {
+// notRun reports whether code, about to be written for r through c, must
+// be written as internal_not_run: an internal_error before the handler
+// ran, a code the guard does not declare for the row, or one c does not
+// flag PreLookup before any slot was read, each but the first logged.
+func (m *handlerMark) notRun(r *http.Request, c *Catalog, code httpserver.ErrorCode) bool {
 	if m == nil {
 		return false
 	}
@@ -85,6 +91,9 @@ func (m *handlerMark) notRun(r *http.Request, code httpserver.ErrorCode) bool {
 		return true
 	case stage == stageGuard && !slices.Contains(codes, code):
 		logError(r, "httpwire: the guard answered a code outside Guard.Codes for the row's Access, answered internal_not_run", "code", code)
+		return true
+	case stage != stageSlot && !c.PreLookup(code):
+		logError(r, "httpwire: a code the catalog does not flag PreLookup was answered before any slot was read, answered internal_not_run", "code", code)
 		return true
 	}
 	return false

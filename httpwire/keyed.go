@@ -523,6 +523,7 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k
 // answerRecord replays a stored record, or answers idempotency_record_stale
 // for one the store marks Unconfirmed or the table can no longer replay.
 func (a *API) answerRecord(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, kept *KeptAnswer) {
+	markSlot(r)
 	if kept.Unconfirmed || a.staleRefusal(r, ep, kept) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeRecordStale, Message: "the server holds a record of this request it can no longer replay"})
 		return
@@ -531,6 +532,7 @@ func (a *API) answerRecord(w http.ResponseWriter, r *http.Request, ep *Endpoint,
 }
 
 func (a *API) otherSlot(w http.ResponseWriter, r *http.Request) {
+	markSlot(r)
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeOtherSlot, Message: "this Idempotency-Key is held under another credential"})
 }
 
@@ -541,6 +543,7 @@ func (a *API) storeFull(w http.ResponseWriter, r *http.Request) {
 // join waits, through the hold, for the run in flight on c and answers
 // its published outcome, never claiming again.
 func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, c *claim) {
+	markSlot(r)
 	a.o.hold(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := rowDeadline(r)
 		defer cancel()
@@ -560,6 +563,7 @@ func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]
 }
 
 func (a *API) unknown(w http.ResponseWriter, r *http.Request) {
+	markSlot(r)
 	a.table.Catalog.WriteError(w, r, unknownOutcome())
 }
 
@@ -573,6 +577,7 @@ func unknownOutcome() *Error {
 // the leader. A panic past the handler still publishes, as a hold, so no
 // waiter is left on c.
 func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, hs [32]byte, c *claim, d *decoded, run http.HandlerFunc, now time.Time) {
+	markSlot(r)
 	s := a.idem
 	budget := runBudget(r)
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
@@ -788,6 +793,7 @@ func (a *API) staleRefusal(r *http.Request, ep *Endpoint, ans *KeptAnswer) bool 
 }
 
 func (a *API) reused(w http.ResponseWriter, r *http.Request, ep *Endpoint) {
+	markSlot(r)
 	a.idem.event(ep.Name, OutcomeReused)
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeKeyReused, Message: "this Idempotency-Key was sent with a different request"})
 }

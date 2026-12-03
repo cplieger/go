@@ -157,5 +157,5 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 }
 
 func tooLarge(limit int) *Error {
-	return &Error{Code: "body_too_large", Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
+	return &Error{Code: codeBodyTooLarge, Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
 }

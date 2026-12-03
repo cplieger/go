@@ -66,18 +66,34 @@ func fixtureCatalog(t testing.TB) *httpwire.Catalog {
 	t.Helper()
 	c := httpwire.NewCatalog()
 	for code, status := range map[httpserver.ErrorCode]int{
-		"job_missing":               http.StatusNotFound,
-		"job_busy":                  http.StatusConflict,
-		"auth_required":             http.StatusUnauthorized,
-		"auth_forbidden":            http.StatusForbidden,
-		"auth_recent_auth_required": http.StatusForbidden,
-		"auth_bad_request":          http.StatusBadRequest,
+		"job_missing":      http.StatusNotFound,
+		"job_busy":         http.StatusConflict,
+		"auth_bad_request": http.StatusBadRequest,
 	} {
 		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it."}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	addGuardCodes(t, c, map[httpserver.ErrorCode]int{
+		"auth_required":             http.StatusUnauthorized,
+		"auth_forbidden":            http.StatusForbidden,
+		"auth_recent_auth_required": http.StatusForbidden,
+	})
 	return c
+}
+
+// addGuardCodes adds a guard's refusals as a Guard's codes must be:
+// NoEffect and PreLookup.
+func addGuardCodes(t testing.TB, c *httpwire.Catalog, codes map[httpserver.ErrorCode]int) {
+	t.Helper()
+	for code, status := range codes {
+		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in.", NoEffect: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SetPreLookup(code); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // guardCodes is a fixture guard's codes: every authenticated class may be

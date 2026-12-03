@@ -20,6 +20,20 @@ func CatalogCodes(c *Catalog) []httpserver.ErrorCode {
 	return slices.Sorted(maps.Keys(c.specs))
 }
 
+// ServerPreLookup is httpwire's PreLookup classification of httpserver's
+// codes.
+var ServerPreLookup = serverPreLookup
+
+// SetFlags sets code's NoEffect and PreLookup in c, unchecked.
+func SetFlags(c *Catalog, code httpserver.ErrorCode, noEffect, preLookup bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.specs[code]
+	s.NoEffect = noEffect
+	c.specs[code] = s
+	c.pre[code] = preLookup
+}
+
 // ParseIfMatch reads v as an IfMatch row's If-Match header.
 func ParseIfMatch(v string) (Tag, bool) {
 	r := httptest.NewRequest(http.MethodPut, "/", nil)

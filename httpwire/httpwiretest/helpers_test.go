@@ -187,8 +187,14 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		"probe_missing": http.StatusNotFound, "job_missing": http.StatusNotFound,
 		"auth_required": http.StatusUnauthorized, "auth_forbidden": http.StatusForbidden,
 	} {
-		if err := f.catalog.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it."}); err != nil {
+		guard := strings.HasPrefix(string(code), "auth_")
+		if err := f.catalog.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it.", NoEffect: guard}); err != nil {
 			t.Fatal(err)
+		}
+		if guard {
+			if err := f.catalog.SetPreLookup(code); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	doc, err := os.ReadFile("testdata/contract.json")

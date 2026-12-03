@@ -315,28 +315,7 @@ func header(kv ...string) func(*rowTarget) {
 
 func TestEveryRefusalPathAnswersInsideTheRowsUnion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newDrive(t)
-		tb := f.api.Table()
-		d := &drove{t: t, f: f, union: map[string][]httpserver.ErrorCode{}, seen: map[string]map[httpserver.ErrorCode]bool{}}
-		var rows []httpwire.Endpoint
-		rows = append(rows, tb.Endpoints...)
-		mount := map[string]bool{}
-		for _, m := range tb.Mounts {
-			for _, ep := range m.Rows {
-				rows = append(rows, ep)
-				mount[ep.Name] = true
-			}
-		}
-		for _, ep := range rows {
-			d.union[ep.Name] = ep.Errors
-		}
-		if len(rows) != len(driveTargets) {
-			t.Fatalf("the drive has %d targets for %d rows", len(driveTargets), len(rows))
-		}
-		for _, ep := range rows {
-			driveEveryRow(d, ep, mount[ep.Name])
-		}
-		driveRowFeatures(d)
+		d, rows := driveAll(t)
 		for _, ep := range rows {
 			skip := maps.Clone(notDriven["*"])
 			maps.Copy(skip, notDriven[ep.Name])
@@ -356,6 +335,48 @@ func TestEveryRefusalPathAnswersInsideTheRowsUnion(t *testing.T) {
 			}
 		}
 	})
+}
+
+// driveAll sends every scripted refusal to every row of a fresh drive,
+// answering what each row answered and the rows, mount rows included.
+func driveAll(t *testing.T) (*drove, []httpwire.Endpoint) {
+	t.Helper()
+	f := newDrive(t)
+	tb := f.api.Table()
+	d := &drove{t: t, f: f, union: map[string][]httpserver.ErrorCode{}, seen: map[string]map[httpserver.ErrorCode]bool{}}
+	var rows []httpwire.Endpoint
+	rows = append(rows, tb.Endpoints...)
+	mount := map[string]bool{}
+	for _, m := range tb.Mounts {
+		for _, ep := range m.Rows {
+			rows = append(rows, ep)
+			mount[ep.Name] = true
+		}
+	}
+	for _, ep := range rows {
+		d.union[ep.Name] = ep.Errors
+	}
+	if len(rows) != len(driveTargets) {
+		t.Fatalf("the drive has %d targets for %d rows", len(driveTargets), len(rows))
+	}
+	for _, ep := range rows {
+		driveEveryRow(d, ep, mount[ep.Name])
+	}
+	driveRowFeatures(d)
+	return d, rows
+}
+
+// drawAll is every code the drive draws from any row.
+func drawAll(t *testing.T) map[httpserver.ErrorCode]bool {
+	t.Helper()
+	drawn := map[httpserver.ErrorCode]bool{}
+	synctest.Test(t, func(t *testing.T) {
+		d, _ := driveAll(t)
+		for _, codes := range d.seen {
+			maps.Copy(drawn, codes)
+		}
+	})
+	return drawn
 }
 
 // driveEveryRow draws the codes every row may answer, from the router, the

@@ -30,11 +30,11 @@ var (
 	keyedUnion = []httpserver.ErrorCode{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
 		codeStoreFull, codeTooLarge, codeRecordExpired, codeRecordStale,
-		codeOtherSlot, codeStoreDown, codeOutcome, "held_limit",
+		codeOtherSlot, codeStoreDown, codeOutcome, codeHeld,
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
-	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotRun, codeNotFound, "method_not_allowed"}
+	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
 )
 
 var (
@@ -147,15 +147,15 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 			}
 		}
 	}
-	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, "body_too_large", codeInvalidBody)
+	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, codeBodyTooLarge, codeInvalidBody)
 	u.addIf(ep.Params != nil, codeInvalidPath)
-	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, "body_too_large")
+	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBodyTooLarge)
 	u.addIf(ep.Query != nil, "bad_query")
 	u.addIf(ep.Headers != nil, codeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)
 	u.addIf(ep.List, codeCursor)
 	u.addIf(ep.Keyed, keyedUnion...)
-	u.addIf(!ep.Keyed, "idempotency_key_unsupported")
+	u.addIf(!ep.Keyed, codeKeyUnsupported)
 	u.addIf(write, writeUnion...)
 	if len(ep.PersonActions) > 0 {
 		u.add(codePerson)
@@ -164,7 +164,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 		}
 	}
 	u.addIf(admitsKey(ep.Access.Class), "rate_limited")
-	u.addIf(ep.Kind == Stream || ep.Held, "held_limit")
+	u.addIf(ep.Kind == Stream || ep.Held, codeHeld)
 	u.addIf(t.ClientHeader != "", codeUpgrade)
 	u.addIf(!ep.DuringOutage, codeStoreDown)
 	if guardCodes != nil {
@@ -366,7 +366,7 @@ func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
 		c.rowOwners(ep, at)
 	}
 	ep.Errors = unionOf(c.t, ep, c.guard, r.mount)
-	c.codes(ep, at)
+	c.codes(ep, at, r.mount)
 	c.reasons(ep, at)
 }
 
@@ -845,7 +845,7 @@ func (c *tableChecker) ownerCode(at, sentinel string, code httpserver.ErrorCode)
 	}
 }
 
-func (c *tableChecker) codes(ep *Endpoint, at string) {
+func (c *tableChecker) codes(ep *Endpoint, at string, mount bool) {
 	if slices.Contains(ep.Codes, "") {
 		c.fail("%s: Codes holds an empty code", at)
 	}
@@ -855,6 +855,22 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 	for _, code := range ep.Errors {
 		if _, ok := c.t.Catalog.Lookup(code); !ok {
 			c.fail("%s: code %q is not in the catalog", at, code)
+		}
+	}
+	if mount {
+		return
+	}
+	own := slices.Clone(ep.Codes)
+	for _, o := range ep.Owners {
+		if o != nil {
+			for _, oc := range o.Codes {
+				own = append(own, oc.Code)
+			}
+		}
+	}
+	for _, code := range own {
+		if c.t.Catalog.PreLookup(code) {
+			c.fail("%s: the row's own code %q is PreLookup, which a handler's answer never is", at, code)
 		}
 	}
 }

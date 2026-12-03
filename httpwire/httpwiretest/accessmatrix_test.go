@@ -103,7 +103,10 @@ func matrixTable(t testing.TB) *httpwire.Table {
 		codeSessionRequired: http.StatusForbidden, codeKeyRequired: http.StatusForbidden,
 		codeScopeRequired: http.StatusForbidden, codeRecentRequired: http.StatusForbidden, codeForbidden: http.StatusForbidden,
 	} {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in."}); err != nil {
+		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in.", NoEffect: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SetPreLookup(code); err != nil {
 			t.Fatal(err)
 		}
 	}

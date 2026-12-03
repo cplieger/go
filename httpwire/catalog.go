@@ -51,6 +51,10 @@ const (
 	codeInvalidBody     = "invalid_body"
 	codeStoreDown       = "store_unavailable"
 	codeInvalidPath     = "invalid_path"
+	codeBodyTooLarge    = "body_too_large"
+	codeKeyUnsupported  = "idempotency_key_unsupported"
+	codeHeld            = "held_limit"
+	codeMethod          = "method_not_allowed"
 	internalMessage     = "internal error"
 	notRunMessage       = "the server failed before running the request"
 )
@@ -59,37 +63,59 @@ const (
 // default remediation. NoEffect marks a code answered without running the
 // row's handler; it describes the attempt, never the key's slot.
 var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
-	codeBadBody:                   {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
-	"bad_query":                   {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
-	codeBadHeader:                 {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
-	"body_too_large":              {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
-	codeMediaType:                 {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
-	codeCursor:                    {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
-	codeIfMatchReq:                {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
-	codeIfMatchBad:                {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
-	codeStale:                     {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag."},
-	codeWire:                      {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
-	codeKeyInvalid:                {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
-	codeKeyRequired:               {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
-	"idempotency_key_unsupported": {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},
-	codeKeyReused:                 {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
-	codeInFlight:                  {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
-	codeStoreFull:                 {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
-	codeTooLarge:                  {Status: http.StatusConflict, Remediation: "The request completed; its result is no longer replayable."},
-	"upgrade_required":            {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
-	"held_limit":                  {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
-	codePerson:                    {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
-	codeStoreDown:                 {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
-	codeAccounts:                  {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
-	codeMaintenance:               {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then retry.", NoEffect: true},
-	codeOutcome:                   {Status: http.StatusBadGateway, Remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first."},
-	codeRecordStale:               {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
-	codeRecordExpired:             {Status: http.StatusUnprocessableEntity, Remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", NoEffect: true},
-	codeOtherSlot:                 {Status: http.StatusConflict, Remediation: "This key belongs to another sign-in; read the outcome before acting again.", NoEffect: true},
-	codeNotRun:                    {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
-	codeAccountMismatch:           {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
-	codeInvalidBody:               {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it under a new key.", NoEffect: true},
-	codeInvalidPath:               {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
+	codeBadBody:         {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
+	"bad_query":         {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
+	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
+	codeBodyTooLarge:    {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
+	codeMediaType:       {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
+	codeCursor:          {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
+	codeIfMatchReq:      {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
+	codeIfMatchBad:      {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
+	codeStale:           {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag."},
+	codeWire:            {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
+	codeKeyInvalid:      {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
+	codeKeyRequired:     {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
+	codeKeyUnsupported:  {Status: http.StatusBadRequest, Remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", NoEffect: true},
+	codeKeyReused:       {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
+	codeInFlight:        {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
+	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
+	codeTooLarge:        {Status: http.StatusConflict, Remediation: "The request completed; its result is no longer replayable."},
+	"upgrade_required":  {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
+	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
+	codePerson:          {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
+	codeStoreDown:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
+	codeAccounts:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
+	codeMaintenance:     {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then retry.", NoEffect: true},
+	codeOutcome:         {Status: http.StatusBadGateway, Remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first."},
+	codeRecordStale:     {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
+	codeRecordExpired:   {Status: http.StatusUnprocessableEntity, Remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", NoEffect: true},
+	codeOtherSlot:       {Status: http.StatusConflict, Remediation: "This key belongs to another sign-in; read the outcome before acting again.", NoEffect: true},
+	codeNotRun:          {Status: http.StatusInternalServerError, Remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.", NoEffect: true},
+	codeAccountMismatch: {Status: http.StatusConflict, Remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again.", NoEffect: true},
+	codeInvalidBody:     {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it under a new key.", NoEffect: true},
+	codeInvalidPath:     {Status: http.StatusNotFound, Remediation: "Check the path's values; nothing is served at them.", NoEffect: true},
+}
+
+// preLookupCodes are httpwire's codes answered before the binder reads an
+// idempotency slot, so they report nothing about it: the chain's checks,
+// the wire stage's readers and the binder's answers that report no read.
+// The typed stage, the key-state codes and the codes answering for a run
+// are not, since each reports what a slot or a run established.
+var preLookupCodes = []httpserver.ErrorCode{
+	codeUpgrade, codeAccountMismatch, codeWire, codeMaintenance, codeAccounts, codeStoreDown, codeHeld, codePerson,
+	codeMediaType, codeCursor, codeIfMatchReq, codeIfMatchBad, codeKeyInvalid, codeKeyRequired, codeKeyUnsupported,
+	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull,
+}
+
+// serverPreLookup classifies every code of httpserver.CodeSpecs by where
+// httpserver writes it: true for the router and the chain's middleware,
+// which answer before a handler runs; false for a code a handler or a
+// writer after it answers (recovery's internal_error, RouteTimeout's
+// timeout, DecodeBody's bad_request, the SPA handler's own codes).
+var serverPreLookup = map[httpserver.ErrorCode]bool{
+	"cross_origin_refused": true, "host_not_allowed": true, "loopback_only": true, codeMethod: true,
+	"not_found": true, "rate_limited": true, "too_many_auth_failures": true,
+	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
 }
 
 // Catalog is the one code table of an app's listeners: every code any layer
@@ -98,15 +124,51 @@ type Catalog struct {
 	specs   map[httpserver.ErrorCode]httpserver.CodeSpec // each code as it was added
 	words   map[httpserver.ErrorCode]string              // the app's remediation, replacing the added one
 	details map[httpserver.ErrorCode]reflect.Type
+	pre     map[httpserver.ErrorCode]bool
 	mu      sync.RWMutex
 }
 
 // NewCatalog returns a catalog holding httpwire's own codes and every code of
 // httpserver.CodeSpecs.
 func NewCatalog() *Catalog {
-	c := &Catalog{specs: maps.Clone(libraryCodes), words: map[httpserver.ErrorCode]string{}, details: map[httpserver.ErrorCode]reflect.Type{}}
+	c := &Catalog{specs: maps.Clone(libraryCodes), words: map[httpserver.ErrorCode]string{}, details: map[httpserver.ErrorCode]reflect.Type{}, pre: map[httpserver.ErrorCode]bool{}}
 	maps.Copy(c.specs, httpserver.CodeSpecs())
+	for _, code := range preLookupCodes {
+		c.pre[code] = true
+	}
+	maps.Copy(c.pre, serverPreLookup)
 	return c
+}
+
+// PreLookup reports whether code is answered before the binder reads a
+// Keyed row's idempotency slot, so it says nothing about the slot: a
+// document publishes it as pre_lookup. It implies NoEffect.
+func (c *Catalog) PreLookup(code httpserver.ErrorCode) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.pre[code]
+}
+
+// SetPreLookup flags an app's code PreLookup, as every code a Guard
+// declares must be. It refuses a code not in the catalog, one without
+// NoEffect, and httpwire's and httpserver's codes, whose flag is fixed.
+func (c *Catalog) SetPreLookup(code httpserver.ErrorCode) error {
+	_, lib := libraryCodes[code]
+	_, srv := serverPreLookup[code]
+	if lib || srv {
+		return fmt.Errorf("httpwire: code %q is a library code, whose PreLookup is fixed", code)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.specs[code]
+	switch {
+	case !ok:
+		return fmt.Errorf("httpwire: code %q is not in the catalog", code)
+	case !s.NoEffect:
+		return fmt.Errorf("httpwire: code %q is not NoEffect, which PreLookup implies", code)
+	}
+	c.pre[code] = true
+	return nil
 }
 
 // Add adds an app's own code. It refuses a code already in the catalog, a
@@ -251,12 +313,11 @@ func checkLine(s string) error {
 // DecodeEnvelope. A code missing from the catalog or a detail not of its
 // SetDetail type answers internal_error, and a bad reason or upstream
 // service is left out, each logged at ERROR; r may be nil. Inside an API,
-// before the row's handler is called, internal_error and a guard's code
-// outside its Guard.Codes answer internal_not_run.
+// handlerMark.notRun decides which codes answer internal_not_run.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)
-	if markOf(r).notRun(r, env.Code) {
+	if markOf(r).notRun(r, c, env.Code) {
 		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
 	}
 	noteCode(w, env.Code)

@@ -242,7 +242,7 @@ func idempotencyKeyOf(r *http.Request, ep *Endpoint) (string, *Error) {
 	vs, sent := r.Header[headerIdempotencyKey]
 	switch {
 	case !ep.Keyed && sent:
-		return "", &Error{Code: "idempotency_key_unsupported", Message: "this endpoint takes no Idempotency-Key"}
+		return "", &Error{Code: codeKeyUnsupported, Message: "this endpoint takes no Idempotency-Key"}
 	case !ep.Keyed:
 		return "", nil
 	case !sent:

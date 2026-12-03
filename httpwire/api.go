@@ -129,7 +129,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if allow := a.allowed(r); allow != "" {
 		w.Header().Set("Allow", allow)
-		a.table.Catalog.WriteError(w, r, &Error{Code: "method_not_allowed", Message: "the path does not take this method"})
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeMethod, Message: "the path does not take this method"})
 		return
 	}
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeNotFound, Message: "no route matches the path"})
@@ -223,6 +223,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 			e = tooLarge(limit)
 		}
 		if e == nil && !ep.Keyed {
+			markSlot(r)
 			e = a.typed(r, ep, d)
 		}
 		if e != nil {
@@ -630,6 +631,7 @@ func (c *newChecker) options() {
 	c.principal()
 	c.keyRate()
 	c.floor()
+	c.guardCodes()
 	for i := range c.t.Endpoints {
 		c.rowOptions(&c.t.Endpoints[i])
 	}
@@ -670,6 +672,23 @@ func (c *newChecker) principal() {
 	}{{"WithGuard", c.o.guard == nil}, {"WithCredential", c.o.credential == nil}, {"WithCursorOwner", c.o.cursorOwner == nil}} {
 		if need.missing {
 			c.fail("row %q: a row whose class is not Public needs %s", ep.Name, need.name)
+		}
+	}
+}
+
+// guardCodes names each code the guard declares for a row that the catalog
+// does not flag PreLookup: the guard answers before any slot is read.
+func (c *newChecker) guardCodes() {
+	if c.o.guard == nil || c.t.Catalog == nil {
+		return
+	}
+	named := map[httpserver.ErrorCode]bool{}
+	for i := range c.t.Endpoints {
+		for _, code := range c.o.guard.Codes(c.t.Endpoints[i].Access) {
+			if !named[code] && !c.t.Catalog.PreLookup(code) {
+				named[code] = true
+				c.fail("WithGuard: the guard declares %q, which the catalog does not flag PreLookup (Catalog.SetPreLookup)", code)
+			}
 		}
 	}
 }

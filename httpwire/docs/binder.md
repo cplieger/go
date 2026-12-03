@@ -33,7 +33,7 @@ The client version floor runs before routing, on every request the API serves, m
 1. A write (any method but GET and HEAD) meets `httpserver.CrossOrigin`, which answers `cross_origin_refused`.
 2. Maintenance refuses or holds the request (below).
 3. The outage: while `WithOutage` names `accounts` or `store`, every row not marked `DuringOutage` answers `accounts_unavailable` or `store_unavailable`.
-4. The guard's `Wrap` admits the principal. A code it answers outside `Guard.Codes` for the row's `Access` is a wiring bug: it answers `internal_not_run` and logs at ERROR.
+4. The guard's `Wrap` admits the principal. A code it answers outside `Guard.Codes` for the row's `Access` is a wiring bug: it answers `internal_not_run` and logs at ERROR. `New` refuses a guard declaring a code the catalog does not flag `PreLookup`; an app flags its guard's codes with `Catalog.SetPreLookup`, which needs `NoEffect`.
 5. On a row that is not `Public`, a credential of `""` is a wiring bug: it answers `internal_not_run` and logs at ERROR.
 6. The key rate takes one token per request from an API key's bucket and answers `rate_limited` with `Retry-After` when it has none.
 7. The held-request cap wraps a `Held` row.
