@@ -13,8 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/cplieger/go/textsafe"
 )
 
 // The ops listener's fixed tunables. Its two routes each answer one short
@@ -139,12 +137,9 @@ func (o *Ops) Addr() net.Addr {
 // entry: /healthz and /metrics hold no secret a DNS-rebinding page could read,
 // and binding Addr to loopback is what keeps the port private.
 func opsHostPolicy(hosts []string, errs ErrorResponder, logger *slog.Logger) (*HostPolicy, error) {
-	p, invalid := ParseHostList(hosts, WithLoopbackExempt(true), WithHostResponder(errs), WithHostAllowlistLogger(logger))
-	if len(invalid) > 0 {
-		for i, v := range invalid {
-			invalid[i] = textsafe.SanitizeSingleLineBounded(v, maxErrorValue)
-		}
-		return nil, fmt.Errorf("hosts no Host can match: %q", invalid)
+	p, invalidIndexes := ParseHostList(hosts, WithLoopbackExempt(true), WithHostResponder(errs), WithHostAllowlistLogger(logger))
+	if len(invalidIndexes) > 0 {
+		return nil, fmt.Errorf("no Host can match %s %s: give a bare host name or IP address, with no scheme, path or CIDR prefix", entryNoun(invalidIndexes), entryPositions(invalidIndexes))
 	}
 	return p, nil
 }

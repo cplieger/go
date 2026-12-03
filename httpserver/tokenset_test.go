@@ -39,6 +39,39 @@ func TestNewTokenSet_refuses(t *testing.T) {
 	}
 }
 
+// TestTokenSetError_messageCountsFromOne pins the split between the typed
+// surface and the sentence: Index and First are indexes into configured, while
+// the message names the token the operator wrote first as token 1.
+func TestTokenSetError_messageCountsFromOne(t *testing.T) {
+	secret := "s3cr3t-token-value"
+	cases := []struct {
+		name      string
+		in        []string
+		want      string
+		wantIndex int
+	}{
+		{"the first token", []string{""}, "httpserver: token 1: token is empty", 0},
+		{"a later token", []string{secret, ""}, "httpserver: token 2: token is empty", 1},
+		{"a repeat names both tokens", []string{secret, "second-token", secret}, "httpserver: token 3: token repeats an earlier token (token 1)", 2},
+		{"no tokens has no position to name", nil, "httpserver: no tokens configured", -1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := httpserver.NewTokenSet(tc.in)
+			var te *httpserver.TokenSetError
+			if !errors.As(err, &te) {
+				t.Fatalf("error = %v, want a *TokenSetError", err)
+			}
+			if err.Error() != tc.want {
+				t.Errorf("Error() = %q, want %q", err.Error(), tc.want)
+			}
+			if te.Index != tc.wantIndex {
+				t.Errorf("Index = %d, want %d; the field stays a zero-based index into configured", te.Index, tc.wantIndex)
+			}
+		})
+	}
+}
+
 func TestTokenSet_Match(t *testing.T) {
 	set, err := httpserver.NewTokenSet([]string{"alpha-token", "bravo-token", strings.Repeat("c", httpserver.MaxTokenBytes)})
 	if err != nil {

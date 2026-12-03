@@ -210,13 +210,20 @@ type HostPolicy struct {
 }
 
 // ParseHostList parses allowlist entries into a HostPolicy and returns the
-// entries it could not use, as ParseCIDRs does. Each entry is trimmed and
-// canonicalized by CanonicalHost; a blank one is skipped. The policy is
-// inactive (every Host passes) only when no entry is non-blank; any non-blank
-// entry makes it active, so a list of only malformed entries refuses every
-// request instead of switching the check off. A caller that must fail loud
-// refuses to start on a non-empty invalid slice.
-func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostPolicy, invalid []string) {
+// zero-based indexes into entries of the ones it could not use, ascending, as
+// ParseCIDRs does; a rejected entry's text is never returned. Every element of
+// entries takes an index, blank or not, so in {"a", "", "b"} the entry "b" is
+// index 2, and a caller rendering an index for an operator adds one. Each entry
+// is trimmed and canonicalized by CanonicalHost, and a blank one is skipped.
+// The policy is inactive (every Host passes) only when no entry is non-blank;
+// any non-blank entry makes it active. A list of only malformed entries
+// therefore leaves the gate active with an empty allowlist, which no Host
+// matches, instead of switching the check off. Exemptions the caller
+// configured still apply to that policy: WithIPLiteralHosts admits an
+// IP-literal Host and WithLoopbackExempt a qualifying local request, neither
+// of which consults the allowlist. A caller that must fail loud refuses to
+// start on a non-empty invalidIndexes.
+func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostPolicy, invalidIndexes []int) {
 	c := &hostPolicyConfig{responder: WriteError}
 	for _, o := range opts {
 		if o != nil {
@@ -230,7 +237,7 @@ func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostP
 		loopbackExempt: c.loopbackExempt,
 		ipLiteralHosts: c.ipLiteralHosts,
 	}
-	for _, e := range entries {
+	for i, e := range entries {
 		s := strings.TrimSpace(e)
 		if s == "" {
 			continue // a blank entry never engages the gate
@@ -238,12 +245,12 @@ func ParseHostList(entries []string, opts ...HostAllowlistOption) (policy *HostP
 		p.active = true // any non-blank entry engages the gate (fail closed)
 		key := CanonicalHost(s)
 		if key == "" {
-			invalid = append(invalid, s)
+			invalidIndexes = append(invalidIndexes, i)
 			continue
 		}
 		p.allowed[key] = struct{}{}
 	}
-	return p, invalid
+	return p, invalidIndexes
 }
 
 // Active reports whether the gate is engaged. A policy parsed from unset or
@@ -254,7 +261,7 @@ func (p *HostPolicy) Active() bool {
 }
 
 // Size reports the number of valid, canonicalized hosts in the allowlist
-// (excluding entries ParseHostList reported as invalid). A nil policy has size
+// (excluding the entries ParseHostList reported invalid). A nil policy has size
 // zero.
 func (p *HostPolicy) Size() int {
 	if p == nil {
