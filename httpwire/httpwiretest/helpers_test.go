@@ -422,7 +422,14 @@ func (fixtureGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession}}
 }
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (fixtureGuard) Person(context.Context) error                { return nil }
+
+func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
+	if p := strings.Fields(r.Header.Get("Principal")); len(p) == 2 && p[0] == "session" {
+		return p[1], true
+	}
+	return "", false
+}
+func (fixtureGuard) Person(context.Context) error { return nil }
 
 type fixtureFeed struct{}
 
@@ -433,7 +440,7 @@ func request(t testing.TB, method, target, p string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), method, target, nil)
 	if p != "" {
-		r.Header.Set("Principal", p)
+		setPrincipal(r, p)
 	}
 	return r
 }
@@ -442,7 +449,17 @@ func request(t testing.TB, method, target, p string) *http.Request {
 func as(p string) func(*http.Request) *http.Request {
 	return func(r *http.Request) *http.Request {
 		c := r.Clone(r.Context())
-		c.Header.Set("Principal", p)
+		setPrincipal(c, p)
 		return c
+	}
+}
+
+// setPrincipal sets r's Principal header to p and its Account-Expect to
+// p's session account, as a client built for that account sends it.
+func setPrincipal(r *http.Request, p string) {
+	r.Header.Set("Principal", p)
+	r.Header.Del("Account-Expect")
+	if f := strings.Fields(p); len(f) == 2 && f[0] == "session" {
+		r.Header.Set("Account-Expect", `"`+f[1]+`"`)
 	}
 }

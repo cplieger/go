@@ -31,7 +31,23 @@ const (
 	hHandler = "Handler-Answer"
 	hCred    = "Credential"
 	hKey     = "Key-Id"
+	hHint    = "Hint-Answer"
+	hNoExp   = "No-Expect"
 )
+
+// driveHint is the drive guard's session hint; Hint-Answer "anon" answers
+// a principal that is not a session, "empty" a session with no hint.
+const driveHint = "aGludGhpbnRoaW50aGludA"
+
+func driveHintOf(r *http.Request) (string, bool) {
+	switch r.Header.Get(hHint) {
+	case "anon":
+		return "", false
+	case "empty":
+		return "", true
+	}
+	return driveHint, true
+}
 
 // reasonOf is the reason a scripted refusal carries, from its row's set.
 var reasonOf = map[httpserver.ErrorCode]string{"job_busy": "running", "auth_bad_request": "name"}
@@ -80,6 +96,8 @@ func (driveGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeSession}}
 }
 func (driveGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
+
+func (driveGuard) AccountHint(r *http.Request) (string, bool) { return driveHintOf(r) }
 
 func (driveGuard) Person(ctx context.Context) error {
 	if code, _ := ctx.Value(personAnswer{}).(string); code != "" {
@@ -224,10 +242,15 @@ func (f *driveFixture) setOutage(file string) {
 
 // ServeHTTP hands the scripted Person-Answer and Handler-Answer to the
 // guard and the handlers through the request's context. A request naming
-// no Wire-Version names the document's, so a Keyed write reaches its row.
+// no Wire-Version names the document's, so a Keyed write reaches its row,
+// and one naming no Account-Expect expects the guard's hint unless it sends
+// No-Expect.
 func (f *driveFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Values("Wire-Version") == nil {
 		r.Header.Set("Wire-Version", f.version)
+	}
+	if hint, _ := driveHintOf(r); r.Header.Values("Account-Expect") == nil && r.Header.Get(hNoExp) == "" {
+		r.Header.Set("Account-Expect", `"`+hint+`"`)
 	}
 	ctx := context.WithValue(r.Context(), personAnswer{}, r.Header.Get(hPerson))
 	ctx = context.WithValue(ctx, handlerAnswer{}, r.Header.Get(hHandler))
@@ -414,6 +437,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 			d.send(ep.Name, "cross_origin_refused", header(hMount, "cross_origin_refused"))
 		}
 		d.send(ep.Name, "internal_error", header(hMount, "internal_error"))
+		d.send(ep.Name, "account_mismatch", header(hMount, "account_mismatch"))
 		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
 		return
 	}
@@ -424,6 +448,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 		d.send(ep.Name, code, header(hGuard, string(code)))
 	}
 	d.send(ep.Name, "internal_not_run", header(hGuard, "maintenance"))
+	d.send(ep.Name, "account_mismatch", header("Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`))
 	if !ep.Keyed {
 		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
 	}

@@ -34,7 +34,7 @@ The client version floor runs before routing, on every request the API serves, m
 2. Maintenance refuses or holds the request (below).
 3. The outage: while `WithOutage` names `accounts` or `store`, every row not marked `DuringOutage` answers `accounts_unavailable` or `store_unavailable`.
 4. The guard's `Wrap` admits the principal. A code it answers outside `Guard.Codes` for the row's `Access` is a wiring bug: it answers `internal_not_run` and logs at ERROR. `New` refuses a guard declaring a code the catalog does not flag `PreLookup`; an app flags its guard's codes with `Catalog.SetPreLookup`, which needs `NoEffect`.
-5. On a row that is not `Public`, a credential of `""` is a wiring bug: it answers `internal_not_run` and logs at ERROR.
+5. On a row that is not `Public`, a credential of `""` is a wiring bug: it answers `internal_not_run` and logs at ERROR. The expected account: a present `Account-Expect` that is not one sf-string equal to the principal's hint (`Guard.AccountHint`, `""` for a principal that is not a session), and a session's write naming none, answer `account_mismatch` (409) carrying the principal's `Account-Hint`. A guard answering a session with an empty hint is a wiring bug, answered `internal_not_run`.
 6. The key rate takes one token per request from an API key's bucket and answers `rate_limited` with `Retry-After` when it has none.
 7. The held-request cap wraps a `Held` row.
 8. A write naming a `Wire-Version` other than this API's answers `wire_mismatch`, as does a `Keyed` write naming none, before any claim.

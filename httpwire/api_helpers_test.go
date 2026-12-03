@@ -63,6 +63,7 @@ func (fixtureGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
 }
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
+func (fixtureGuard) AccountHint(*http.Request) (string, bool)    { return "", false }
 func (fixtureGuard) Person(context.Context) error                { return nil }
 
 type fixtureFeed struct{}

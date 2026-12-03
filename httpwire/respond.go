@@ -9,8 +9,10 @@ import (
 )
 
 const (
-	headerWireVersion  = "Wire-Version"
-	headerFeedPosition = "Feed-Position"
+	headerWireVersion   = "Wire-Version"
+	headerFeedPosition  = "Feed-Position"
+	headerAccountExpect = "Account-Expect"
+	headerAccountHint   = "Account-Hint"
 )
 
 // answerWriter carries a row's answer: it adds Feed-Position to a 2xx,

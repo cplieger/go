@@ -34,7 +34,7 @@ var (
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
-	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
+	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod, codeAccountMismatch}
 )
 
 var (

@@ -237,7 +237,14 @@ func (matrixGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession, Scopes: everyScope}, {Principal: httpwire.ShapeSession}}
 }
 func (matrixGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (matrixGuard) Person(context.Context) error                { return nil }
+
+func (g matrixGuard) AccountHint(r *http.Request) (string, bool) {
+	if g.Shape(r).Principal == httpwire.ShapeSession {
+		return "bWF0cml4bWF0cml4bWF0cm", true
+	}
+	return "", false
+}
+func (matrixGuard) Person(context.Context) error { return nil }
 
 func newMatrixGuard(tb *httpwire.Table) matrixGuard {
 	want := map[string][]httpserver.ErrorCode{}

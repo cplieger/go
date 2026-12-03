@@ -297,6 +297,22 @@ func parseSFString(v string) (string, bool) {
 	return b.String(), true
 }
 
+// sfString is s as an RFC 9651 sf-string, for an s of printable ASCII.
+func sfString(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// isHintText reports whether s is printable ASCII, all an sf-string holds
+// (RFC 9651 section 3.3.3).
+func isHintText(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // fingerprint is SHA-256 over the row name and the request as sent: its
 // path values, query and declared headers, its If-Match tag, a bytes body's
 // digest and Content-Type, and a JSON body in canonical form, so a body's

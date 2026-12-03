@@ -189,7 +189,7 @@ const (
 // statedOutcome is each code the refusal drive draws from the binder's rows,
 // by replay-record "No effect".
 var statedOutcome = map[httpserver.ErrorCode]outcome{
-	"method_not_allowed": readNoSlot, "not_found": readNoSlot, "upgrade_required": readNoSlot,
+	"method_not_allowed": readNoSlot, "not_found": readNoSlot, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
 	"maintenance": readNoSlot, "accounts_unavailable": readNoSlot, "store_unavailable": readNoSlot,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
 	"cross_origin_refused": readNoSlot, "auth_required": readNoSlot, "auth_forbidden": readNoSlot,

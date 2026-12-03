@@ -7,6 +7,8 @@ This page describes what an httpwire API sends and accepts, for anyone writing a
 | Header | Direction | Rule |
 | --- | --- | --- |
 | `Wire-Version` | answer, and a write's request | Every answer carries it. A write that names another one answers `wire_mismatch` (409), and so does a `Keyed` write naming none; any other request naming none passes |
+| `Account-Expect` | request | One sf-string naming the account the request was built for, `""` signed out. A malformed one, two field lines, one naming another account than the principal's, or none on a session's write answers `account_mismatch` (409), which carries `Account-Hint`; any other request naming none passes |
+| `Account-Hint` | answer | An sf-string naming the principal's account, `""` for none, on `account_mismatch` |
 | `X-Request-Id` | both | The context's id, else a valid inbound one, else a fresh one. Every answer carries this request's id, and a refusal's `request_id` is the same id, except that a replayed answer keeps the first request's |
 | `Idempotency-Key` | request | One quoted string of 22 to 255 base64url characters (a UUID passes) on a `Keyed` row, refused on any other |
 | `If-Match` | request | One quoted tag on an `IfMatch` row: missing is `if_match_required` (428), malformed `if_match_invalid`, another tag `stale_version` (412) |
@@ -14,7 +16,7 @@ This page describes what an httpwire API sends and accepts, for anyone writing a
 | `Cache-Control` | answer | `no-store` on every answer, refusals, replays and bodiless answers included, except a 2xx or 304 of a `Cacheable` row, which keeps the policy its handler sets, else `private, no-cache`. A mount row (sign-in and key routes served by their own handler) sends `no-store` unless that handler sets another policy on a success |
 | `Retry-After` | answer | Whole seconds, rounded up, on a refusal that carries a wait; the envelope's `retry_after_ms` gives the exact wait |
 
-A row may also take request headers of its own, each an `in: header` parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers `bad_header` (400), with a `fields` entry per refused header named canonically (`X-Thing`). No row takes `Wire-Version`, `X-Request-Id`, `Idempotency-Key`, `If-Match`, `If-None-Match`, a credential, body framing or connection header, or the client version header as its own.
+A row may also take request headers of its own, each an `in: header` parameter of its operation. A header name matches in any case. Each takes one value, and a required one missing, one sent twice, or a value outside its schema answers `bad_header` (400), with a `fields` entry per refused header named canonically (`X-Thing`). No row takes `Wire-Version`, `Account-Expect`, `X-Request-Id`, `Idempotency-Key`, `If-Match`, `If-None-Match`, a credential, body framing or connection header, or the client version header as its own.
 
 The wire version is the first 16 lowercase hex characters of the SHA-256 of the document's normal form. The normal form drops `summary` and `description` where each is an OpenAPI keyword, the top-level `info` object and each `x-error-codes` entry's `remediation`, then writes the rest with sorted keys and no whitespace. So editing a description never moves the version.
 

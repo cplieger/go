@@ -193,6 +193,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.keyRate(h)
 	}
 	h = a.scoped(ep, h)
+	h = a.expected(ep, h)
 	if a.o.guard != nil {
 		h = guarded(a.o.guard, ep, h)
 	}
@@ -525,6 +526,38 @@ func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// expected refuses a request whose Account-Expect is malformed or names
+// another account than the principal's hint, and a session's write naming
+// none, so a screen built for one account never acts as another.
+func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
+	write := isWrite(ep.Method)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hint, session := "", false
+		if a.o.guard != nil {
+			hint, session = a.o.guard.AccountHint(r)
+		}
+		if !session {
+			hint = ""
+		} else if hint == "" || !isHintText(hint) {
+			a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with an empty or unprintable hint", "row", ep.Name)
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+			return
+		}
+		vs := r.Header.Values(headerAccountExpect)
+		ok := len(vs) == 0 && (!session || !write)
+		if len(vs) == 1 {
+			got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
+			ok = parsed && got == hint
+		}
+		if !ok {
+			w.Header().Set(headerAccountHint, sfString(hint))
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeAccountMismatch, Message: "the request was built for another account than the one signed in"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // scoped carries the admitted request's credential and cursor owner in its

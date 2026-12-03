@@ -16,6 +16,10 @@ type Guard interface {
 	// Shape is the request's principal shape, answered without refusing:
 	// the admitted principal, else a passive authentication, else anonymous.
 	Shape(r *http.Request) Shape
+	// AccountHint is the request's account hint, answered as Shape is,
+	// with session true when the principal is a session, whose hint is
+	// never "". Another principal's hint is ignored and compares as "".
+	AccountHint(r *http.Request) (hint string, session bool)
 	// Shapes are every shape the guard can admit.
 	Shapes() []Shape
 	// Admits reports whether a principal of shape s passes a row with this
