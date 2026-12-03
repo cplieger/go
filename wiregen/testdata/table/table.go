@@ -100,7 +100,13 @@ const (
 	JobBusyRemediation     = "Wait for the running job to end, then start again."
 )
 
-var session = httpwire.Access{Class: httpwire.Session}
+// The fixture's schemes: a session cookie and an API key as a bearer token.
+const (
+	SchemeSession = "session"
+	SchemeKey     = "key"
+)
+
+var session = httpwire.Access{Class: httpwire.Session, Schemes: []string{SchemeSession}}
 
 // Catalog is httpwire's catalog with the fixture's codes and its guard's.
 func Catalog() *httpwire.Catalog {
@@ -108,10 +114,17 @@ func Catalog() *httpwire.Catalog {
 	for code, s := range map[httpserver.ErrorCode]httpserver.CodeSpec{
 		"note_missing":   {Status: http.StatusNotFound, Remediation: NoteMissingRemediation},
 		"job_busy":       {Status: http.StatusConflict, Remediation: JobBusyRemediation, NoEffect: true},
-		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry."},
-		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs."},
+		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true},
+		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true},
 	} {
 		if err := c.Add(code, s); err != nil {
+			panic(err)
+		}
+	}
+	// New refuses a guard code the catalog does not flag PreLookup: the
+	// guard answers it before a Keyed row's slot is read.
+	for _, code := range []httpserver.ErrorCode{"auth_required", "auth_forbidden"} {
+		if err := c.SetPreLookup(code); err != nil {
 			panic(err)
 		}
 	}
@@ -136,8 +149,12 @@ func Table() *httpwire.Table {
 		Prefix:  "/api",
 		// ClientHeader names a client version floor's header.
 		ClientHeader: "Fixture-Version",
-		Sources:      []httpwire.FeedSource{{Name: "store", Log: true}},
-		Kinds:        []httpwire.FeedKind{{Name: "notes", Source: "store"}},
+		Schemes: []httpwire.Scheme{
+			{Name: SchemeSession, Kind: httpwire.SchemeAPIKeyCookie, Param: "fixture_session"},
+			{Name: SchemeKey, Kind: httpwire.SchemeBearer},
+		},
+		Sources: []httpwire.FeedSource{{Name: "store", Log: true}},
+		Kinds:   []httpwire.FeedKind{{Name: "notes", Source: "store"}},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.list", Method: http.MethodGet, Path: "/notes", Summary: "List notes", Description: "Lists the notes, a page at a time.",
@@ -167,12 +184,12 @@ func Table() *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeSession, SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
 			},
 			{
 				Name: "jobs.import", Method: http.MethodPost, Path: "/jobs/import", Summary: "Import jobs", Description: "Starts an import, kept a day.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: session, Keyed: true, Window: 24 * time.Hour, MaxKept: 1000,
+				Access: session, Keyed: true, Window: 24 * time.Hour,
 			},
 			{
 				Name: "notes.import", Method: http.MethodPost, Path: "/notes/import", Summary: "Import notes", Description: "Imports notes, which the list then shows.",
@@ -199,7 +216,7 @@ func Table() *httpwire.Table {
 				Name: "events.stream", Method: http.MethodGet, Path: "/events", Summary: "Events", Description: "Streams the note events.",
 				Kind: httpwire.Stream, Access: session,
 				Events: []httpwire.Event{
-					{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: session},
+					{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: httpwire.Access{Class: httpwire.Session}},
 					{Name: "job_done", Data: reflect.TypeFor[Job](), Readers: httpwire.Access{Class: httpwire.Key, Scope: "read"}},
 					{Name: "heartbeat", Data: reflect.TypeFor[NoteChanged]()},
 				},
@@ -207,7 +224,7 @@ func Table() *httpwire.Table {
 			{
 				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
 				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
-				Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{SchemeSession}, PersonOnly: true, RecentAuth: true},
 			},
 		},
 		Mounts: []httpwire.Mount{{

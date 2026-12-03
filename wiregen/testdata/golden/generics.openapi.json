@@ -6,6 +6,7 @@
           "code": {
             "type": "string"
           },
+          "detail": {},
           "fields": {
             "items": {
               "$ref": "#/components/schemas/FieldError"
@@ -51,12 +52,36 @@
           },
           "path": {
             "type": "string"
+          },
+          "range": {
+            "$ref": "#/components/schemas/FieldRange"
           }
         },
         "required": [
           "path",
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "FieldRange": {
+        "properties": {
+          "max": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "min": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "of": {
+            "$ref": "#/components/schemas/RangeUnit"
+          }
+        },
+        "required": [
+          "of"
         ],
         "type": "object"
       },
@@ -168,6 +193,15 @@
           "id"
         ],
         "type": "object"
+      },
+      "RangeUnit": {
+        "enum": [
+          "value",
+          "characters",
+          "bytes",
+          "items"
+        ],
+        "type": "string"
       },
       "Tree_int": {
         "properties": {

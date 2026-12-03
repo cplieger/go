@@ -49,10 +49,13 @@ func (g *generator) fromTable() error {
 		}
 	}
 	g.errorEnvelope = TypeRef[httpwire.Envelope]()
-	for _, wt := range []Type{TypeRef[httpwire.FieldError](), TypeRef[httpwire.Upstream]()} {
+	for _, wt := range []Type{TypeRef[httpwire.FieldError](), TypeRef[httpwire.FieldRange](), TypeRef[httpwire.Upstream]()} {
 		if !slices.Contains(g.Types, wt) {
 			g.Types = append(g.Types, wt)
 		}
+	}
+	if unit := StringEnum[httpwire.RangeUnit](); !slices.ContainsFunc(g.Enums, func(e EnumRef) bool { return e.Type == unit.Type }) {
+		g.Enums = append(g.Enums, unit)
 	}
 	return nil
 }
@@ -70,24 +73,41 @@ func (g *generator) checkTableRegistry() error {
 	case slices.ContainsFunc(ownHeaders, func(h string) bool { return strings.EqualFold(h, g.Table.ClientHeader) }):
 		return fmt.Errorf("wiregen: the Table's ClientHeader %q names a header the binder or the transport sends itself", g.Table.ClientHeader)
 	}
-	return checkTableSchemes(g.OpenAPI.SecuritySchemes)
+	return checkTableSchemes(g.Table.Schemes)
 }
 
-// The security schemes a table's access classes name.
-const (
-	schemeSession = "session"
-	schemeKey     = "key"
-)
-
-func checkTableSchemes(s map[string]SecurityScheme) error {
-	if sc, ok := s[schemeSession]; !ok || sc.Type != "apiKey" || sc.In != "cookie" {
-		return errors.New(`wiregen: a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie, which its Session and Scoped rows name`)
-	}
-	// An auth scheme name is case-insensitive (RFC 9110 section 11.1).
-	if sc, ok := s[schemeKey]; !ok || sc.Type != "http" || !strings.EqualFold(sc.Scheme, "bearer") {
-		return errors.New(`wiregen: a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme, which its Key and Scoped rows name`)
+// checkTableSchemes refuses a scheme the document cannot name: a key outside
+// the component name grammar
+// (https://spec.openapis.org/oas/v3.1.0#components-object) or a kind
+// httpwire does not define. Derive refuses both; a Registry may be handed a
+// table it did not derive.
+func checkTableSchemes(schemes []httpwire.Scheme) error {
+	for _, s := range schemes {
+		if !isComponentNamePart(s.Name) {
+			return fmt.Errorf("wiregen: the Table's scheme %q: the name holds a character outside ASCII letters, digits, '.', '-' and '_'", s.Name)
+		}
+		if _, ok := schemeDocument(s); !ok && s.Kind != httpwire.SchemeNone {
+			return fmt.Errorf("wiregen: the Table's scheme %q has Kind %d, which httpwire does not define", s.Name, s.Kind)
+		}
 	}
 	return nil
+}
+
+// schemeDocument is s as its components.securitySchemes entry (OAS 3.1.0
+// section 4.8.27); false on SchemeNone, which OpenAPI has no type for, and
+// on an unknown kind.
+func schemeDocument(s httpwire.Scheme) (map[string]any, bool) {
+	switch s.Kind {
+	case httpwire.SchemeAPIKeyCookie:
+		return map[string]any{kwType: "apiKey", "in": "cookie", kwName: s.Param}, true
+	case httpwire.SchemeAPIKeyHeader:
+		return map[string]any{kwType: "apiKey", "in": inHeader, kwName: s.Param}, true
+	case httpwire.SchemeBearer:
+		return map[string]any{kwType: "http", "scheme": "bearer"}, true
+	case httpwire.SchemeMutualTLS:
+		return map[string]any{kwType: "mutualTLS"}, true
+	}
+	return nil, false
 }
 
 // tableRows is every row of t, mount rows last.
@@ -160,7 +180,7 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (endpoint, error) 
 		Summary: row.Summary, Description: row.Description, Kind: kind,
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []success{tableSuccess(row.Status, row.Response)},
-		Security:    accessSecurity(row.Access),
+		Security:    accessSecurity(t, row.Access),
 		Extensions:  rowExtensions(row),
 		reasons:     rowReasons(row),
 		wireHeaders: rowHeaders(t, row),
@@ -251,23 +271,33 @@ func (g *generator) eventsOf(e *endpoint) []Event {
 	return g.Events
 }
 
-// accessSecurity is the requirement list of a row's admission class: a
-// Scoped row admits a session or a key holding its scope.
-func accessSecurity(a httpwire.Access) []securityRequirement {
+// accessSecurity is the requirement list of a row's Access, the one
+// httpwire.New holds the document to: one requirement per typed scheme the
+// row accepts, each with the row's Scope as its role, and an empty one when
+// the row also accepts a SchemeNone scheme, whose request carries no
+// credential OpenAPI names.
+func accessSecurity(t *httpwire.Table, a httpwire.Access) []securityRequirement {
+	none := map[string]bool{}
+	for _, s := range t.Schemes {
+		none[s.Name] = s.Kind == httpwire.SchemeNone
+	}
 	var scopes []string
 	if a.Scope != "" {
 		scopes = []string{a.Scope}
 	}
-	key := securityRequirement{schemeKey: scopes}
-	switch a.Class {
-	case httpwire.Session:
-		return []securityRequirement{{schemeSession: nil}}
-	case httpwire.Key:
-		return []securityRequirement{key}
-	case httpwire.Scoped:
-		return []securityRequirement{{schemeSession: nil}, key}
+	var out []securityRequirement
+	untyped := false
+	for _, name := range a.Schemes {
+		if none[name] {
+			untyped = true
+			continue
+		}
+		out = append(out, securityRequirement{name: scopes})
 	}
-	return nil
+	if untyped && len(out) > 0 {
+		out = append(out, securityRequirement{})
+	}
+	return out
 }
 
 var classNames = map[httpwire.Class]string{
@@ -319,8 +349,8 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 }
 
 // policyValue is p as the JSON object its tags spell, so every member name
-// and constant value is httpwire's. Its integers stay json.Number: New
-// compares them exactly, and float64 rounds a MaxKept past 2^53.
+// and constant value is httpwire's. Its integers stay json.Number, since
+// New compares them exactly.
 func policyValue(p *httpwire.IdempotencyPolicy) map[string]any {
 	// A struct of strings and integers always marshals and decodes.
 	b, _ := json.Marshal(p)

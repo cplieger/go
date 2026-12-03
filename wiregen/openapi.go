@@ -16,24 +16,10 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// OpenAPIInfo is the OpenAPI document's info object and its security
-// schemes, which endpoint.Security names.
+// OpenAPIInfo is the OpenAPI document's info object.
 type OpenAPIInfo struct {
-	SecuritySchemes map[string]SecurityScheme
-	Title           string
-	Version         string
-	Description     string
-}
-
-// SecurityScheme is one OpenAPI security scheme
-// (https://spec.openapis.org/oas/v3.1.0#security-scheme-object): Type is
-// "http", with Scheme ("bearer", say), "apiKey", with In ("header", "query"
-// or "cookie") and Name, or "mutualTLS", with none of the three.
-type SecurityScheme struct {
-	Type        string
-	Scheme      string
-	In          string
-	Name        string
+	Title       string
+	Version     string
 	Description string
 }
 
@@ -70,13 +56,9 @@ const (
 	dirRequest
 )
 
-// validateOpenAPI rejects a malformed security scheme or a name none
-// declares and, when OpenAPI files are written, a registry the document
-// cannot describe.
+// validateOpenAPI rejects, when OpenAPI files are written, a registry the
+// document cannot describe.
 func (g *generator) validateOpenAPI() error {
-	if err := g.validateSecurity(); err != nil {
-		return err
-	}
 	if len(g.o.openAPIFiles) == 0 {
 		return nil
 	}
@@ -90,51 +72,6 @@ func (g *generator) validateOpenAPI() error {
 		if g.Mappings[key].Schema == nil {
 			return fmt.Errorf("wiregen: mapping %s has no Schema, which the OpenAPI document needs", key)
 		}
-	}
-	return nil
-}
-
-// validateSecurity checks every declared scheme and its name, a component
-// name (https://spec.openapis.org/oas/v3.1.0#components-object); a row's
-// requirements name only the schemes checkTableSchemes requires.
-func (g *generator) validateSecurity() error {
-	for _, name := range slices.Sorted(maps.Keys(g.OpenAPI.SecuritySchemes)) {
-		if !isComponentNamePart(name) {
-			return fmt.Errorf("wiregen: security scheme %q: the name holds a character outside ASCII letters, digits, '.', '-' and '_' (https://spec.openapis.org/oas/v3.1.0#components-object)", name)
-		}
-		s := g.OpenAPI.SecuritySchemes[name]
-		if err := validateSecurityScheme(&s); err != nil {
-			return fmt.Errorf("wiregen: security scheme %q: %w", name, err)
-		}
-	}
-	return nil
-}
-
-// validateSecurityScheme refuses a scheme missing a field its type needs or
-// setting one its type does not have, which the document would carry and
-// the OAS 3.1 schema refuses.
-func validateSecurityScheme(s *SecurityScheme) error {
-	switch s.Type {
-	case "http":
-		if s.Scheme == "" {
-			return errors.New("type http needs a Scheme")
-		}
-		if s.In != "" || s.Name != "" {
-			return errors.New("type http takes no In or Name")
-		}
-	case "apiKey":
-		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != "cookie") {
-			return errors.New("type apiKey needs a Name and In of header, query or cookie")
-		}
-		if s.Scheme != "" {
-			return errors.New("type apiKey takes no Scheme")
-		}
-	case "mutualTLS":
-		if s.Scheme != "" || s.In != "" || s.Name != "" {
-			return errors.New("type mutualTLS takes no Scheme, In or Name")
-		}
-	default:
-		return fmt.Errorf("type %q is not http, apiKey or mutualTLS", s.Type)
 	}
 	return nil
 }
@@ -158,11 +95,7 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		return "", err
 	}
 	components := map[string]any{"schemas": schemas}
-	if len(g.OpenAPI.SecuritySchemes) > 0 {
-		sec := map[string]any{}
-		for name, s := range g.OpenAPI.SecuritySchemes {
-			sec[name] = omitEmpty(map[string]any{kwType: s.Type, "scheme": s.Scheme, "in": s.In, kwName: s.Name, kwDescription: s.Description})
-		}
+	if sec := g.securitySchemes(); len(sec) > 0 {
 		components["securitySchemes"] = sec
 	}
 	paths := map[string]any{}
@@ -696,6 +629,21 @@ func securityValue(reqs []securityRequirement) []any {
 		out = append(out, alt)
 	}
 	return out
+}
+
+// securitySchemes is the Table's typed schemes by name, the ones
+// httpwire.New finds in the document; a SchemeNone scheme has none.
+func (g *generator) securitySchemes() map[string]any {
+	sec := map[string]any{}
+	if g.Table == nil {
+		return sec
+	}
+	for _, s := range g.Table.Schemes {
+		if d, ok := schemeDocument(s); ok {
+			sec[s.Name] = d
+		}
+	}
+	return sec
 }
 
 // serversValue renders an operation's servers.

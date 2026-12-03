@@ -84,6 +84,7 @@ func productOptions(t *testing.T) []httpwire.Option {
 		httpwire.WithKeyRate(l, func(*http.Request) (string, bool) { return "", false }),
 		httpwire.WithFeed(binderFeed{}),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
 		httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
 			Message: func(string) string { return "Install the current client." },

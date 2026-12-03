@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3/testdata/hosttable"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
@@ -53,15 +54,27 @@ func noFormatterRows(tbl *httpwire.Table) {
 	for i := range tbl.Endpoints {
 		ep := &tbl.Endpoints[i]
 		ep.Keyed, ep.IfMatch = false, false
-		ep.Window, ep.MaxKept, ep.Result = 0, 0, ""
+		ep.Window, ep.Result = 0, ""
 	}
 }
 
+// jobRow is a GET row of a Job admitted by a, through the fixture's schemes
+// its class accepts when a names none.
 func jobRow(name, path string, a httpwire.Access) httpwire.Endpoint {
+	if a.Schemes == nil {
+		a.Schemes = classSchemes[a.Class]
+	}
 	return httpwire.Endpoint{
 		Name: name, Method: http.MethodGet, Path: path, Summary: "S", Description: "D.",
 		Response: reflect.TypeFor[table.Job](), Access: a,
 	}
+}
+
+// classSchemes is the fixture's schemes each class admits by.
+var classSchemes = map[httpwire.Class][]string{
+	httpwire.Session: {table.SchemeSession},
+	httpwire.Key:     {table.SchemeKey},
+	httpwire.Scoped:  {table.SchemeSession, table.SchemeKey},
 }
 
 func TestAccessSecurity(t *testing.T) {
@@ -76,7 +89,7 @@ func TestAccessSecurity(t *testing.T) {
 		"notes.read":     `[{"session":[]}]`,
 		"keys.scoped":    `[{"key":["read"]}]`,
 		"keys.any":       `[{"key":[]}]`,
-		"jobs.start":     `[{"session":[]},{"key":["operate"]}]`,
+		"jobs.start":     `[{"session":["operate"]},{"key":["operate"]}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
@@ -88,6 +101,67 @@ func TestAccessSecurity(t *testing.T) {
 	if got, want := jsonOf(t, schemes), `{"key":{"scheme":"bearer","type":"http"},"session":{"in":"cookie","name":"fixture_session","type":"apiKey"}}`; got != want {
 		t.Errorf("securitySchemes = %s, want %s", got, want)
 	}
+}
+
+// moreSchemes adds a scheme of each kind the fixture lacks and three rows
+// admitted by them: one by a SchemeNone scheme alone, one by a header key
+// or a SchemeNone scheme, one by a client certificate.
+func moreSchemes(tbl *httpwire.Table) {
+	tbl.Schemes = append(tbl.Schemes,
+		httpwire.Scheme{Name: "peer", Kind: httpwire.SchemeNone},
+		httpwire.Scheme{Name: "tls", Kind: httpwire.SchemeMutualTLS},
+		httpwire.Scheme{Name: "header_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Fixture-Key"})
+	tbl.Endpoints = append(tbl.Endpoints,
+		jobRow("peers.read", "/peers", httpwire.Access{Class: httpwire.Session, Schemes: []string{"peer"}}),
+		jobRow("peers.keyed", "/peers/keyed", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"header_key", "peer"}}),
+		jobRow("tls.read", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}))
+}
+
+// TestSchemesFromRows: the document's schemes are the table's typed ones
+// (OAS 3.1.0 section 4.8.27), and each row's security is httpwire's
+// requirement list for its Access (scheme.go requirements): one
+// single-scheme requirement per typed scheme carrying the row's scope, an
+// empty one beside them when a SchemeNone scheme also admits.
+func TestSchemesFromRows(t *testing.T) {
+	d := derivedTable(t, moreSchemes)
+	doc := tableDoc(t, d)
+	want := `{"header_key":{"in":"header","name":"Fixture-Key","type":"apiKey"},` +
+		`"key":{"scheme":"bearer","type":"http"},` +
+		`"session":{"in":"cookie","name":"fixture_session","type":"apiKey"},` +
+		`"tls":{"type":"mutualTLS"}}`
+	if got := jsonOf(t, obj(doc["components"])["securitySchemes"]); got != want {
+		t.Errorf("securitySchemes = %s, want %s", got, want)
+	}
+	for name, want := range map[string]string{
+		"peers.read":  `[]`,
+		"peers.keyed": `[{"header_key":["read"]},{}]`,
+		"tls.read":    `[{"tls":[]}]`,
+	} {
+		if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
+			t.Errorf("%s security = %s, want %s", name, got, want)
+		}
+	}
+	t.Run("New starts on the document", func(t *testing.T) {
+		tbl := table.Table()
+		moreSchemes(tbl)
+		bindings := append(productBindings(),
+			stub[none, none, none, table.Job]("peers.read"),
+			stub[none, none, none, table.Job]("peers.keyed"),
+			stub[none, none, none, table.Job]("tls.read"))
+		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, d).openapiFile))))
+		if _, err := httpwire.New(tbl, bindings, opts...); err != nil {
+			t.Errorf("New refused the document:\n%v", err)
+		}
+	})
+	t.Run("a table with no schemes writes none", func(t *testing.T) {
+		host, err := httpwire.Derive(hosttable.Table(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := obj(tableDoc(t, host)["components"])["securitySchemes"]; ok {
+			t.Errorf("securitySchemes = %v, want none", got)
+		}
+	})
 }
 
 func TestAccessExtension(t *testing.T) {
@@ -128,7 +202,7 @@ func TestPersonOnlyExtension(t *testing.T) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			httpwire.Endpoint{
 				Name: "secrets.retarget", Method: http.MethodPost, Path: "/secrets/retarget", Summary: "S", Description: "D.",
-				Access: httpwire.Access{Class: httpwire.Session}, PersonActions: []string{httpwire.PersonSecretRetarget},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, PersonActions: []string{httpwire.PersonSecretRetarget},
 			},
 			jobRow("flags.person", "/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true}))
 	})
@@ -240,10 +314,19 @@ func TestClientFloorHeader(t *testing.T) {
 			}
 		}
 	})
+	// Derive refuses a ClientHeader httpwire owns (its docs/binder.md);
+	// Generate refuses one too, for a table edited after Derive.
 	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH", "if-none-match"} {
 		t.Run("a ClientHeader of "+h, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = h }))
-			_, err := r.openapiFile(t.Context())
+			tbl := table.Table()
+			tbl.ClientHeader = h
+			_, err := httpwire.Derive(tbl, table.GuardCodes)
+			if want := `ClientHeader "` + h + `" names a header httpwire or the platform owns`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Derive = %v, want a refusal %q", err, want)
+			}
+			d := derivedTable(t)
+			d.ClientHeader = h
+			_, err = tableRegistry(t, d).openapiFile(t.Context())
 			if want := `ClientHeader "` + h + `"`; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("Generate = %v, want a refusal naming %s", err, want)
 			}

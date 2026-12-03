@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
 // rowsCatalog is httpwire's catalog with the codes the row tests list.
@@ -39,8 +40,8 @@ func newEndpointRegistry(t testing.TB, rows ...httpwire.Endpoint) *testRegistry 
 
 // withRows gives r an underived table of rows at the root, so wiregen's own
 // row checks run on whatever a row holds, with the fixture's document info
-// and the recording transport. A row with no Access is Public and one with
-// no Errors lists internal_error, as Derive would leave them.
+// and schemes and the recording transport. A row with no Access is Public
+// and one with no Errors lists internal_error, as Derive would leave them.
 func withRows(t testing.TB, r *testRegistry, rows ...httpwire.Endpoint) *testRegistry {
 	t.Helper()
 	for i := range rows {
@@ -51,7 +52,7 @@ func withRows(t testing.TB, r *testRegistry, rows ...httpwire.Endpoint) *testReg
 			rows[i].Errors = []httpserver.ErrorCode{"internal_error"}
 		}
 	}
-	tr := tableRegistry(t, &httpwire.Table{Catalog: rowsCatalog(t), Endpoints: rows})
+	tr := tableRegistry(t, &httpwire.Table{Catalog: rowsCatalog(t), Schemes: table.Table().Schemes, Endpoints: rows})
 	r.Table, r.OpenAPI = tr.Table, tr.OpenAPI
 	// The caller's options come last, so they win.
 	r.opts = append(append(tr.opts, wiregen.WithTransportImport("./api-client.js")), r.opts...)

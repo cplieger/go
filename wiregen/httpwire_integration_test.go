@@ -75,7 +75,7 @@ fake.answer(ENDPOINTS["events.wait"], undefined, { status: 204 });
 fake.refuse(ENDPOINTS["notes.read"], "not_found");
 const show = (r: { ok: boolean; status: number; data?: unknown; code?: string }): string =>
   JSON.stringify({ ok: r.ok, status: r.status, data: r.data, code: r.code });
-console.log(show(await usersRegister({ body: { name: "ada" } }, { attempt: attemptFor("k1") })));
+console.log(show(await usersRegister({ body: { name: "ada" } }, { attempt: attemptFor("00000000-0000-4000-8000-000000000001") })));
 console.log(show(await eventsWait()));
 console.log(show(await notesRead({ id: "n1" })));
 const tryAnswer = (answer: () => void): void => {

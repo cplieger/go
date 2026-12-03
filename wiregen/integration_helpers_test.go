@@ -14,8 +14,8 @@ import (
 
 const tsconfig = `{
   "compilerOptions": {
-    "target": "es2022",
-    "lib": ["es2022", "dom"],
+    "target": "es2024",
+    "lib": ["es2024", "dom"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "strict": true,

@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -30,7 +31,7 @@ func fullReg(t testing.TB) *testRegistry {
 		{
 			Name: "getItem", Method: "GET", Path: "/api/items/{id}", Params: params, Response: typ[openapi.Detail](),
 			Summary: "Read an item.", Description: "The whole row.",
-			Access: httpwire.Access{Class: httpwire.Scoped, Scope: "items:read"},
+			Access: httpwire.Access{Class: httpwire.Scoped, Scope: "items:read", Schemes: []string{table.SchemeSession, table.SchemeKey}},
 			Errors: []httpserver.ErrorCode{"not_found", "removed", "internal_error"},
 		},
 		{Name: "listItems", Method: "GET", Path: "/api/items", Query: typ[openapi.ListQuery](), Response: typ[[]openapi.Item]()},
@@ -174,7 +175,7 @@ func TestOpenAPIComponents(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	got := componentNames(t, doc)
 	want := []string{
-		"CreateInput", "Detail", "Envelope", "FieldError", "Item", "Level", "RetimeInput",
+		"CreateInput", "Detail", "Envelope", "FieldError", "FieldRange", "Item", "Level", "RangeUnit", "RetimeInput",
 		"Shared", "SharedInput", "ShiftInput", "ShiftInput.none", "ShiftInput.shift", "ShiftKind", "Stamped", "Tick", "Upstream",
 	}
 	if !slices.Equal(got, want) {
@@ -346,7 +347,7 @@ func operation(t *testing.T, doc, method, path string) map[string]any {
 func TestSecurityFromAccess(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	get := operation(t, doc, "get", "/api/items/{id}")
-	if got := mustJSON(t, get["security"]); got != `[{"session":[]},{"key":["items:read"]}]` {
+	if got := mustJSON(t, get["security"]); got != `[{"session":["items:read"]},{"key":["items:read"]}]` {
 		t.Errorf("a Scoped row's security = %s", got)
 	}
 	if got := mustJSON(t, get["x-access"]); got != `{"class":"scoped","scope":"items:read"}` {
@@ -366,11 +367,6 @@ func TestSecurityFromAccess(t *testing.T) {
 	if got := mustJSON(t, d.Components.SecuritySchemes); got != `{"key":{"scheme":"bearer","type":"http"},"session":{"in":"cookie","name":"fixture_session","type":"apiKey"}}` {
 		t.Errorf("securitySchemes = %s", got)
 	}
-	t.Run("a malformed scheme is refused", func(t *testing.T) {
-		r := fullReg(t)
-		r.OpenAPI.SecuritySchemes["bad"] = wiregen.SecurityScheme{Type: "apiKey", In: "body", Name: "k"}
-		requireGenerateError(t, r, `security scheme "bad": type apiKey needs a Name and In of header, query or cookie`)
-	})
 }
 
 // successesOf is a responses object's success entries, below 400.
@@ -465,21 +461,6 @@ func TestOpenAPIRefusals(t *testing.T) {
 			r.Mappings[openapiPkg+".Stamp"] = wiregen.Mapping{TS: "number"}
 		}, "mapping " + openapiPkg + ".Stamp has no Schema"},
 		{"one route twice", func(r *testRegistry) { row(t, r, "listItems").Path = "/api/events" }, "endpoints events and listItems are both GET /api/events"},
-		{"a scheme name outside the component grammar", func(r *testRegistry) {
-			r.OpenAPI.SecuritySchemes["bad/name"] = wiregen.SecurityScheme{Type: "mutualTLS"}
-		}, `security scheme "bad/name": the name holds a character outside ASCII letters, digits, '.', '-' and '_'`},
-		{"an http scheme with an In", func(r *testRegistry) {
-			r.OpenAPI.SecuritySchemes["key"] = wiregen.SecurityScheme{Type: "http", Scheme: "bearer", In: "header"}
-		}, `security scheme "key": type http takes no In or Name`},
-		{"an http scheme with a Name", func(r *testRegistry) {
-			r.OpenAPI.SecuritySchemes["key"] = wiregen.SecurityScheme{Type: "http", Scheme: "bearer", Name: "Authorization"}
-		}, `security scheme "key": type http takes no In or Name`},
-		{"an apiKey scheme with a Scheme", func(r *testRegistry) {
-			r.OpenAPI.SecuritySchemes["session"] = wiregen.SecurityScheme{Type: "apiKey", In: "cookie", Name: "s", Scheme: "bearer"}
-		}, `security scheme "session": type apiKey takes no Scheme`},
-		{"a mutualTLS scheme with fields", func(r *testRegistry) {
-			r.OpenAPI.SecuritySchemes["tls"] = wiregen.SecurityScheme{Type: "mutualTLS", In: "header"}
-		}, `security scheme "tls": type mutualTLS takes no Scheme, In or Name`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := fullReg(t)

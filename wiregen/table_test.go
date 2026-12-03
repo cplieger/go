@@ -40,13 +40,9 @@ func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
 	return d
 }
 
-// fixtureInfo is the document's info with the two security schemes a
-// table's access classes name.
+// fixtureInfo is the fixture document's info.
 func fixtureInfo() wiregen.OpenAPIInfo {
-	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0", SecuritySchemes: map[string]wiregen.SecurityScheme{
-		"session": {Type: "apiKey", In: "cookie", Name: "fixture_session"},
-		"key":     {Type: "http", Scheme: "bearer"},
-	}}
+	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
 }
 
 // tableRegistry writes its document under a temporary directory, so a
@@ -395,7 +391,7 @@ func TestTableStreamEvents(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 				Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
-				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
+				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 				Events: []httpwire.Event{{Name: "job_progress", Data: reflect.TypeFor[table.Job]()}},
 			})
 		})
@@ -460,6 +456,37 @@ func TestTableEnvelopeSchema(t *testing.T) {
 	for _, p := range []string{"service", "status", "message"} {
 		if obj(up["properties"])[p] == nil {
 			t.Errorf("Upstream has no %s", p)
+		}
+	}
+	// fields[].range is httpwire.FieldRange (ruling 2): of always, one of
+	// the RangeUnit values, min and max optional within Bounds.
+	fe := obj(schemas["FieldError"])
+	if r := obj(obj(fe["properties"])["range"]); refName(r) != "FieldRange" && refName(firstAlt(r)) != "FieldRange" {
+		t.Errorf("FieldError range = %v, want a FieldRange reference", r)
+	}
+	if got := required(fe); slices.Contains(got, "range") {
+		t.Errorf("FieldError required = %v, want range optional", got)
+	}
+	fr := obj(schemas["FieldRange"])
+	if got, want := required(fr), []string{"of"}; !slices.Equal(got, want) {
+		t.Errorf("FieldRange required = %v, want %v", got, want)
+	}
+	if got := refName(obj(obj(fr["properties"])["of"])); got != "RangeUnit" {
+		t.Errorf("FieldRange of = %q, want RangeUnit", got)
+	}
+	var units []string
+	for _, u := range obj(schemas["RangeUnit"])["enum"].([]any) {
+		units = append(units, u.(string))
+	}
+	slices.Sort(units)
+	if want := []string{string(httpwire.RangeBytes), string(httpwire.RangeCharacters), string(httpwire.RangeItems), string(httpwire.RangeValue)}; !slices.Equal(units, want) {
+		t.Errorf("RangeUnit enum = %v, want %v", units, want)
+	}
+	bounds, _ := httpwire.Bounds(reflect.TypeFor[httpwire.FieldRange]())
+	for _, m := range []string{"min", "max"} {
+		p := obj(obj(fr["properties"])[m])
+		if p["type"] != "integer" || p["minimum"] != float64(bounds[m].Min) || p["maximum"] != float64(bounds[m].Max) {
+			t.Errorf("FieldRange %s = %v, want an integer within %v", m, p, bounds[m])
 		}
 	}
 }
@@ -576,22 +603,16 @@ func TestTableRefusals(t *testing.T) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 					Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
-					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
+					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
 				})
 			})
 		}},
-		{name: "no session scheme", want: `a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie`, edit: func(r *wiregen.Registry) {
-			delete(r.OpenAPI.SecuritySchemes, "session")
+		{name: "a scheme name outside the component grammar", want: `the Table's scheme "bad/name": the name holds a character outside ASCII letters, digits, '.', '-' and '_'`, edit: func(r *wiregen.Registry) {
+			r.Table.Schemes[0].Name = "bad/name"
 		}},
-		{name: "a session scheme outside a cookie", want: `a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie`, edit: func(r *wiregen.Registry) {
-			r.OpenAPI.SecuritySchemes["session"] = wiregen.SecurityScheme{Type: "apiKey", In: "header", Name: "Fixture-Session"}
-		}},
-		{name: "no key scheme", want: `a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme`, edit: func(r *wiregen.Registry) {
-			delete(r.OpenAPI.SecuritySchemes, "key")
-		}},
-		{name: "a key scheme that is no bearer", want: `a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme`, edit: func(r *wiregen.Registry) {
-			r.OpenAPI.SecuritySchemes["key"] = wiregen.SecurityScheme{Type: "http", Scheme: "basic"}
+		{name: "a scheme of no kind httpwire defines", want: `the Table's scheme "key" has Kind 99, which httpwire does not define`, edit: func(r *wiregen.Registry) {
+			r.Table.Schemes[1].Kind = 99
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -227,12 +227,12 @@ Register the instantiation itself when it is the whole body, as a cursor page `L
 
 A registry with a `Table` generates the httpwire types its rows reach:
 
-- `Envelope`, every error response's body, with `FieldError` and `Upstream`, the optional `upstream` member naming the service behind a failure.
+- `Envelope`, every error response's body, with `FieldError`, its optional `range` (`FieldRange`, whose `of` is the `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
 - `List[T]`, a list row's answer, under its derived name (`List_Note`): `items`, `offset` and `total` required, `next_cursor` and `prev_cursor` optional strings.
 - `Page`, embedded in a list row's `Query`, flattened to its two parameters: `cursor`, an optional string of at most 1,416 bytes with no pattern, and `limit`, an optional integer from 1 to 200, each bound read from `Cursor`'s and `Limit`'s methods.
 - `Tag`, a `TextMarshaler`, so a field of it is a string with no pattern; an `IfMatch` row's function takes it back as its `ifMatch` argument.
 
-`Envelope`, `FieldError`, `Upstream` and each `List` instantiation are types and components under those names, keyed by bare name as every registered type is, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type.
+`Envelope`, `FieldError`, `FieldRange`, `RangeUnit`, `Upstream` and each `List` instantiation are types and components under those names, keyed by bare name as every registered type is, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type.
 
 ## Mappings
 

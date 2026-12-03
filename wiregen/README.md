@@ -125,13 +125,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	r := wiregen.Registry{Table: d, OpenAPI: wiregen.OpenAPIInfo{
-		Title: "Notes", Version: "1.0.0",
-		SecuritySchemes: map[string]wiregen.SecurityScheme{
-			"session": {Type: "apiKey", In: "cookie", Name: "notes_session"},
-			"key":     {Type: "http", Scheme: "bearer"},
-		},
-	}}
+	r := wiregen.Registry{Table: d, OpenAPI: wiregen.OpenAPIInfo{Title: "Notes", Version: "1.0.0"}}
 	err = r.Generate(context.Background(), wiregen.WithTSDir("web/src/wire"), wiregen.WithOpenAPIFiles("api/openapi.gen.json"))
 	if err != nil {
 		log.Fatal(err)
