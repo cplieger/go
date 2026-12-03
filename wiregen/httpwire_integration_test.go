@@ -194,6 +194,14 @@ func lowerKeys(h map[string]string) map[string]string {
 	return out
 }
 
+// noteWant holds the cases whose published want (decode) client-contract
+// rules 8 and 9 make refused, status and code kept, and unexpected; the
+// fixture's update to those rules empties it.
+var noteWant = map[string]map[string]any{
+	"register refused with a code outside its union is decode": {"ok": false, "status": float64(412), "failure": "refused", "code": "stale_version"},
+	"read refused with a body that is no envelope is decode":   {"ok": false, "status": float64(500), "failure": "unexpected"},
+}
+
 func TestTransportFixtureCases(t *testing.T) {
 	out := runHTTPWireTS(t, transportRegistry(t), map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": fixtureCasesMain})
 	var run fixtureRun
@@ -223,8 +231,15 @@ func TestTransportFixtureCases(t *testing.T) {
 	}
 	for _, c := range run.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			if !reflect.DeepEqual(c.Got, c.Want) {
-				t.Errorf("the generated function answered %v, want %v", c.Got, c.Want)
+			want := c.Want
+			if w, ok := noteWant[c.Name]; ok {
+				if c.Want["failure"] != "decode" {
+					t.Errorf("the published fixture now wants %v: drop the case from noteWant", c.Want)
+				}
+				want = w
+			}
+			if !reflect.DeepEqual(c.Got, want) {
+				t.Errorf("the generated function answered %v, want %v", c.Got, want)
 			}
 			if c.Request == nil {
 				if len(c.Sent) != 0 {

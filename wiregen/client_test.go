@@ -14,6 +14,25 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 )
 
+// unitHTTPWire stands in for @cplieger/httpwire, which the unit tests run
+// without installing: no unit case answers an error envelope, so a call
+// means the case belongs under the integration tag.
+const unitHTTPWire = `export function decodeEnvelope(): never {
+  throw new Error("decodeEnvelope needs the installed @cplieger/httpwire: run this case under the integration tag");
+}
+`
+
+const unitHTTPWireHooks = `import { registerHooks } from "node:module";
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@cplieger/httpwire") {
+      return { url: new URL("./httpwire.ts", import.meta.url).href, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+`
+
 // runClient generates r's client against the recording transport
 // (testdata/client/api-client.ts) and runs main beside it under node,
 // returning its output lines.
@@ -29,9 +48,11 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 		// The client imports its decoders by their .js name, which node does
 		// not resolve to the .ts file.
 		"decoders.gen.js": "export * from \"./decoders.gen.ts\";\n",
+		"httpwire.ts":     unitHTTPWire,
+		"hooks.mjs":       unitHTTPWireHooks,
 		"main.ts":         main,
 	})
-	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(nodeArgs, "main.ts")...)
+	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./hooks.mjs", "main.ts")...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

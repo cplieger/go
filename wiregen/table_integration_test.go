@@ -10,20 +10,20 @@ import (
 	"github.com/cplieger/go/wiregen/v3"
 )
 
-const tableMain = `import { respondWith } from "./api-client.js";
+const tableMain = `import { marked, respondWith } from "./api-client.js";
 import { ENDPOINTS, filesGet, notesList, notesRecent, usersRegister } from "./client.gen.js";
 
 const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
 
 log("rows", Object.entries(ENDPOINTS).map(([k, v]) => [k, v.name, v.statuses]));
-respondWith((spec) => spec.path.startsWith("/api/users")
+respondWith((spec) => marked(spec.path.startsWith("/api/users")
   ? { status: 201, body: { id: "u1", name: "n" } }
-  : { status: 200, body: { items: [{ id: "a", text: "t", tag: "0000000000000000.1" }], offset: 0, total: 1 } });
+  : { status: 200, body: { items: [{ id: "a", text: "t", tag: "0000000000000000.1" }], offset: 0, total: 1 } }));
 log("register", await usersRegister({ body: { name: "n" } }));
 log("list", await notesList({ limit: 1 }));
-respondWith(() => ({ status: 204 }));
+respondWith(() => marked({ status: 204 }));
 log("recent.204", await notesRecent());
-respondWith(() => ({ status: 200, body: new Blob(["f"]) }));
+respondWith(() => marked({ status: 200, body: new Blob(["f"]), headers: [["Content-Type", "application/octet-stream"]] }));
 log("file.ok", (await filesGet({ name: "a.txt" })).ok);
 `
 
@@ -61,7 +61,7 @@ func TestConditionalClient(t *testing.T) {
 		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 		return r
 	}
-	main := `import { recorded, respondWith, useWire } from "./api-client.js";
+	main := `import { marked, recorded, respondWith, useWire } from "./api-client.js";
 import { coversGet, WIRE_VERSION } from "./client.gen.js";
 
 const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
@@ -80,7 +80,9 @@ log("omitted", await coversGet({ id: "a" }));
 log("omitted.spec", last());
 respondWith(() => ({ status: 304, headers: [] }));
 log("headerless", await coversGet({ id: "a", ifNoneMatch: "\"v1\"" }));
-respondWith(() => ({ status: 200, body: "jpeg" }));
+respondWith(() => ({ status: 304 }));
+log("unmarked", await coversGet({ id: "a", ifNoneMatch: "\"v1\"" }));
+respondWith(() => marked({ status: 200, body: "jpeg", headers: [["Content-Type", "image/jpeg"]] }));
 const fresh = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
 log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob : fresh);
 `
@@ -107,6 +109,7 @@ log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob 
 		`omitted {"ok":false,"failure":"decode","status":304,"headers":{}}`,
 		`omitted.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
 		`headerless {"ok":false,"failure":"unexpected","status":304,"headers":{}}`,
+		`unmarked {"ok":false,"failure":"unexpected","status":304,"headers":{}}`,
 		`fresh true`,
 		"",
 	}, "\n")
@@ -138,18 +141,31 @@ var (
 	recordingServe = `import { respondWith, useWire, wireChanges } from "./api-client.js";
 import { WIRE_VERSION } from "./client.gen.js";
 
-type Served = { readonly status: number; readonly body?: unknown; readonly headers: [string, string][] };
-useWire(WIRE_VERSION);
-const serve = (a: Served): void => respondWith(() => ({ status: a.status, body: a.body, headers: a.headers }));
+type Served = { readonly status: number; readonly body?: unknown; readonly headers: [string, string][]; readonly during?: string };
+const serve = (a: Served): void => {
+  useWire(WIRE_VERSION);
+  respondWith(() => {
+    if (a.during !== undefined) {
+      useWire(a.during);
+    }
+    return { status: a.status, body: a.body, headers: a.headers };
+  });
+};
 export const changes = wireChanges;
 `
 	fetchServe = `import { useFetch, wireChanges } from "./fetch-client.js";
 import { WIRE_VERSION } from "./client.gen.js";
 
-type Served = { readonly status: number; readonly body?: unknown; readonly headers: [string, string][] };
+type Served = { readonly status: number; readonly body?: unknown; readonly headers: [string, string][]; readonly during?: string };
 const serve = (a: Served): void => {
   const body = a.body === undefined ? null : a.body instanceof Uint8Array ? (a.body as Uint8Array<ArrayBuffer>) : JSON.stringify(a.body);
-  useFetch(() => Promise.resolve(new Response(body, { status: a.status, headers: a.headers })), WIRE_VERSION);
+  const f = (): Promise<Response> => {
+    if (a.during !== undefined) {
+      useFetch(f, a.during);
+    }
+    return Promise.resolve(new Response(body, { status: a.status, headers: a.headers }));
+  };
+  useFetch(f, WIRE_VERSION);
 };
 export const changes = wireChanges;
 `
@@ -177,14 +193,17 @@ func transportRegistries(t *testing.T) map[string]struct {
 }
 
 const authorityMain = `
-import { notesRead, notesRemove } from "./client.gen.js";
+import { coversGet, notesRead, notesRemove } from "./client.gen.js";
 
 const other = "fedcba9876543210";
 const note = { id: "n1", text: "t", tag: "0123456789abcdef.1" };
 const missing = { code: "note_missing", message: "No such note.", remediation: "Pick another note.", request_id: "req-1" };
 const mismatch = { code: "wire_mismatch", message: "Reload.", remediation: "Reload the page.", request_id: "req-2" };
 const json: [string, string] = ["Content-Type", "application/json"];
+const unlisted = { code: "not_listed", message: "No.", remediation: "Ask an admin.", request_id: "req-3" };
+const malformed = { ...missing, retry_after_ms: -1 };
 const read = () => notesRead({ id: "n1" });
+const cover = () => coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
 const write = () => notesRemove({ id: "n1" });
 const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: string; code?: string }>, Served][] = [
   ["read.bundle", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION]] }],
@@ -195,10 +214,17 @@ const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: str
   ["read.doubled", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION], ["Wire-Version", WIRE_VERSION]] }],
   ["read.envelope", read, { status: 404, body: missing, headers: [json, ["Wire-Version", WIRE_VERSION]] }],
   ["read.envelope.absent", read, { status: 404, body: missing, headers: [json] }],
+  ["read.unlisted", read, { status: 404, body: unlisted, headers: [json, ["Wire-Version", WIRE_VERSION]] }],
+  ["read.malformed", read, { status: 404, body: malformed, headers: [json, ["Wire-Version", WIRE_VERSION]] }],
+  ["cover.304", cover, { status: 304, headers: [["Wire-Version", WIRE_VERSION]] }],
+  ["cover.304.absent", cover, { status: 304, headers: [] }],
+  ["read.304", read, { status: 304, headers: [["Wire-Version", WIRE_VERSION]] }],
   ["write.bundle", write, { status: 204, headers: [["Wire-Version", WIRE_VERSION]] }],
   ["write.absent", write, { status: 204, headers: [] }],
   ["write.other", write, { status: 204, headers: [["Wire-Version", other]] }],
   ["write.mismatch", write, { status: 409, body: mismatch, headers: [json, ["Wire-Version", other]] }],
+  ["write.overlap.sent", write, { status: 204, headers: [["Wire-Version", WIRE_VERSION]], during: other }],
+  ["write.overlap.new", write, { status: 204, headers: [["Wire-Version", other]], during: other }],
 ];
 for (const [name, call, answer] of cases) {
   serve(answer);
@@ -210,8 +236,11 @@ for (const [name, call, answer] of cases) {
 
 // Each testdata transport takes a success, a 304 or an envelope only from
 // an answer carrying one well-formed Wire-Version, which a write must hold at
-// the bundle's value; any other answer is unexpected, and a well-formed
-// other version is reported as a wire change (client-contract rule 5).
+// the value it was sent under, whatever the bundle moved to meanwhile; any
+// other answer is unexpected, and a well-formed other version is reported as
+// a wire change (client-contract rule 5). An authoritative envelope outside
+// the row's union is refused, one decodeEnvelope refuses unexpected (rules 8
+// and 9).
 func TestWireVersionAuthority(t *testing.T) {
 	want := strings.Join([]string{
 		`read.bundle {"ok":true,"status":200,"changed":[]}`,
@@ -222,10 +251,17 @@ func TestWireVersionAuthority(t *testing.T) {
 		`read.doubled {"ok":false,"status":200,"failure":"unexpected","changed":[]}`,
 		`read.envelope {"ok":false,"status":404,"failure":"http","code":"note_missing","changed":[]}`,
 		`read.envelope.absent {"ok":false,"status":404,"failure":"unexpected","changed":[]}`,
+		`read.unlisted {"ok":false,"status":404,"failure":"refused","code":"not_listed","changed":[]}`,
+		`read.malformed {"ok":false,"status":404,"failure":"unexpected","changed":[]}`,
+		`cover.304 {"ok":true,"status":304,"changed":[]}`,
+		`cover.304.absent {"ok":false,"status":304,"failure":"unexpected","changed":[]}`,
+		`read.304 {"ok":false,"status":304,"failure":"decode","changed":[]}`,
 		`write.bundle {"ok":true,"status":204,"changed":[]}`,
 		`write.absent {"ok":false,"status":204,"failure":"unexpected","changed":[]}`,
 		`write.other {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
 		`write.mismatch {"ok":false,"status":409,"failure":"unexpected","changed":["fedcba9876543210"]}`,
+		`write.overlap.sent {"ok":true,"status":204,"changed":[]}`,
+		`write.overlap.new {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
 		"",
 	}, "\n")
 	for name, tr := range transportRegistries(t) {
@@ -244,21 +280,31 @@ import { coversGet } from "./client.gen.js";
 
 const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-for (const [name, bytes] of [["image/jpeg", jpeg], ["image/png", png]] as const) {
-  serve({ status: 200, body: bytes, headers: [["Content-Type", name], ["Wire-Version", WIRE_VERSION]] });
+const marker: [string, string] = ["Wire-Version", WIRE_VERSION];
+const cases: [string, Served][] = [
+  ["image/jpeg", { status: 200, body: jpeg, headers: [["Content-Type", "image/jpeg"], marker] }],
+  ["image/png", { status: 200, body: png, headers: [["Content-Type", "image/png"], marker] }],
+  ["empty", { status: 200, headers: [["Content-Type", "image/png"], marker] }],
+  ["untyped", { status: 200, body: png, headers: [marker] }],
+];
+for (const [name, answer] of cases) {
+  serve(answer);
   const r = await coversGet({ id: "a" });
-  const got = r.ok && !("notModified" in r) ? [r.data.type, Array.from(new Uint8Array(await r.data.arrayBuffer()))] : r;
+  const got = r.ok && !("notModified" in r) ? [r.data.type, Array.from(new Uint8Array(await r.data.arrayBuffer()))] : r.ok ? r : r.failure;
   console.log(name + " " + JSON.stringify(got));
 }
 `
 
 // A bytes answer reaches decode as the bytes sent under the media type the
-// answer names (client-contract rule 5 and "Reading a body"): a JPEG's 0xff
-// 0xd8 survives, and a PNG on a row listing JPEG first stays image/png.
+// answer names (client-contract rule 7 and "Reading a body"): a JPEG's 0xff
+// 0xd8 survives, a PNG on a row listing JPEG first stays image/png, an absent
+// body is a zero-byte download, and an answer naming no listed type is decode.
 func TestBinaryDownloadBytes(t *testing.T) {
 	want := strings.Join([]string{
 		`image/jpeg ["image/jpeg",[255,216,255,224,0,16,74,70,73,70,0,1]]`,
 		`image/png ["image/png",[137,80,78,71,13,10,26,10]]`,
+		`empty ["image/png",[]]`,
+		`untyped "decode"`,
 		"",
 	}, "\n")
 	for name, tr := range transportRegistries(t) {

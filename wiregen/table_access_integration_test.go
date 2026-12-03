@@ -14,43 +14,28 @@ import (
 	"github.com/cplieger/go/wiregen/v3"
 )
 
-// httpwireHooks resolves @cplieger/httpwire to httpwire-headers.ts beside
-// it, a copy of the installed package's headers.ts: node strips no types
-// under node_modules
-// (https://nodejs.org/api/typescript.html#type-stripping-in-dependencies),
-// and the formatters are all a client imports from the package.
-const httpwireHooks = `import { registerHooks } from "node:module";
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "@cplieger/httpwire") {
-      return { url: new URL("./httpwire-headers.ts", import.meta.url).href, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-});
-`
-
 // recordedClient generates r's client over the recording transport beside
-// main.ts and the installed package's formatters, runs main.ts under node
+// main.ts and the installed @cplieger packages, runs main.ts under node
 // and answers the directory and node's output.
 func recordedClient(t *testing.T, r *testRegistry, main string, opts ...wiregen.Option) (string, string) {
 	t.Helper()
-	headers, err := os.ReadFile(filepath.Join(packages(t), "@cplieger", "httpwire", "src", "headers.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	transport, err := os.ReadFile("testdata/client/api-client.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.opts = append(slices.Clone(r.opts), append([]wiregen.Option{wiregen.WithTransportImport("./api-client.ts")}, opts...)...)
 	dir := nodeModules(t, t.Context(), r, map[string]string{
-		"api-client.ts":       string(transport),
-		"decoders.gen.js":     "export * from \"./decoders.gen.ts\";\n",
-		"httpwire-headers.ts": string(headers),
-		"hooks.mjs":           httpwireHooks,
-		"main.ts":             main,
+		"api-client.ts":   string(transport),
+		"decoders.gen.js": "export * from \"./decoders.gen.ts\";\n",
+		"hooks.mjs":       tsResolveHooks,
+		"main.ts":         main,
 	})
+	if err := os.MkdirAll(filepath.Join(dir, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(packages(t), "@cplieger"), filepath.Join(dir, "node_modules", "@cplieger")); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./hooks.mjs", "main.ts")...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -73,7 +58,7 @@ const attempt = { state, request: { binding } };
 // keyedPrelude prepares attempts through the recording transport, as an
 // initiator does with httpwire's prepare, and prints a result's own
 // settlement fields.
-const keyedPrelude = `import { outcomeOf, prepare, recorded, recordedOpts, respondWith, useWire, type Prepared } from "./api-client.ts";
+const keyedPrelude = `import { marked, outcomeOf, prepare, recorded, recordedOpts, respondWith, useWire, type Prepared } from "./api-client.ts";
 import { jobsStart, jobsStartEndpoint, notesSave, notesSaveEndpoint } from "./client.gen.ts";
 const WIRE = "0123456789abcdef";
 useWire(WIRE);
@@ -95,7 +80,7 @@ const saveArgs = { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.7" 
 const save = pending(await prepare(notesSaveEndpoint.request(saveArgs)!, WIRE));
 `
 
-const keyedMain = keyedPrelude + `respondWith(() => ({ status: 202, body: { id: "j1" } }));
+const keyedMain = keyedPrelude + `respondWith(() => marked({ status: 202, body: { id: "j1" } }));
 const started = await jobsStart(startArgs, { attempt: start });
 console.log(show(started));
 console.log(JSON.stringify(recorded.at(-1)?.headers ?? null));
@@ -105,7 +90,7 @@ console.log(show(await notesSave({ ...saveArgs, ifMatch: "W/x" }, { attempt: sav
 console.log(show(await notesSave(saveArgs, { attempt: start })));
 console.log(show(await notesSave(saveArgs, { attempt: pending(save.request, "done") })));
 console.log(recorded.length);
-respondWith(() => ({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.8" } }));
+respondWith(() => marked({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.8" } }));
 console.log((await notesSave(saveArgs, { attempt: save })).ok);
 console.log(JSON.stringify(recorded.at(-1)?.headers));
 const body = { text: "before" };
@@ -230,9 +215,9 @@ func TestKeyedRefusalSettles(t *testing.T) {
 	}
 }
 
-const expectMain = `import { recordedOpts, respondWith } from "./api-client.ts";
+const expectMain = `import { marked, recordedOpts, respondWith } from "./api-client.ts";
 import { notesRead } from "./client.gen.ts";
-respondWith(() => ({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.1" } }));
+respondWith(() => marked({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.1" } }));
 const expect = { account: "acct", generation: 2 };
 console.log((await notesRead({ id: "n1" }, { expect })).ok);
 console.log(recordedOpts.at(-1)?.expect === expect);

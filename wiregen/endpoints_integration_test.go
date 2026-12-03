@@ -31,7 +31,7 @@ func transportTS(t *testing.T) string {
 	return string(b)
 }
 
-const clientMain = `import { recorded, recordedOpts, respondWith } from "./api-client.js";
+const clientMain = `import { marked, recorded, recordedOpts, respondWith } from "./api-client.js";
 import {
   adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, poster,
   startJob, startJobEndpoint, thumbnail, usersRegister, waitEvents,
@@ -53,9 +53,9 @@ const rows: Readonly<Record<string, GeneratedEndpoint<unknown>>> = ENDPOINTS;
 const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
 const last = () => recorded[recorded.length - 1];
 
-respondWith((spec) => spec.path.startsWith("/api/items/") && spec.method === "GET"
+respondWith((spec) => marked(spec.path.startsWith("/api/items/") && spec.method === "GET"
   ? { status: 200, body: { id: "a/b", name: "n" } }
-  : { status: 200, body: [{ id: "1", name: "x" }] });
+  : { status: 200, body: [{ id: "1", name: "x" }] }));
 log("getItem", await getItem({ id: "a/b" }, { timeoutMs: 5000 }));
 log("getItem.spec", last());
 log("getItem.opts", recordedOpts[recordedOpts.length - 1]);
@@ -63,57 +63,59 @@ log("listItems", await listItems({ kind: "movie", limit: 5 }));
 log("listItems.spec", last());
 await listItems();
 log("listItems.bare", last().path);
-respondWith(() => ({ status: 200, body: null }));
+respondWith(() => marked({ status: 200, body: null }));
 log("listItems.null", await listItems());
-respondWith(() => ({ status: 200, body: [] }));
+respondWith(() => marked({ status: 200, body: [] }));
 const holders: readonly string[] = ["a/b", "c"];
 log("listHolders.spec", (await listHolders({ path: holders, kind: ["movie", "series"] }), last().path));
 
-respondWith(() => ({ status: 202, body: { id: "job-1" } }));
+respondWith(() => marked({ status: 202, body: { id: "job-1" } }));
 log("startJob", await startJob({ body: { item: "a" } }));
 log("startJob.spec", last());
 
 const codes: readonly StartJobError[] = startJobEndpoint.codes;
 log("startJob.codes", codes);
 
-respondWith(() => ({ status: 429, body: { code: "job_capacity", message: "busy", remediation: "Wait for a job to finish.", request_id: "req-1" } }));
+respondWith(() => marked({ status: 429, body: { code: "job_capacity", message: "busy", remediation: "Wait for a job to finish.", request_id: "req-1" } }));
 const busy = await startJob({ body: { item: "a" } });
 log("startJob.429", busy);
 if (!busy.ok && busy.failure === "http") {
   const code: StartJobError = busy.code;
   log("startJob.429.code", code);
 }
-respondWith(() => ({ status: 409, body: { code: "not_listed", message: "no", remediation: "Ask an admin.", request_id: "req-2" } }));
+respondWith(() => marked({ status: 409, body: { code: "not_listed", message: "no", remediation: "Ask an admin.", request_id: "req-2" } }));
 log("startJob.409", await startJob({ body: { item: "a" } }));
+respondWith(() => marked({ status: 429, body: { code: "job_capacity", message: "busy", remediation: "Wait.", request_id: "req-3", retry_after_ms: -1 } }));
+log("startJob.429.malformed", await startJob({ body: { item: "a" } }));
 
-respondWith(() => ({ status: 204 }));
+respondWith(() => marked({ status: 204 }));
 log("deleteItem", await deleteItem({ id: "x" }));
 log("deleteItem.spec", last());
 log("adminUsers.spec", (await adminUsers({ key: 7 }), last().path));
 
-respondWith(() => ({ status: 200, body: "jpeg" }));
+respondWith(() => marked({ status: 200, body: "jpeg", headers: [["Content-Type", "image/jpeg"]] }));
 const p = await poster({ id: "r1" });
 log("poster", p.ok && p.data instanceof Blob ? [p.data.type, await p.data.text()] : p);
 log("poster.spec", last());
 
-respondWith(() => ({ status: 201, body: { id: "j1" } }));
+respondWith(() => marked({ status: 201, body: { id: "j1" } }));
 log("register.201", await usersRegister({ body: { item: "a" } }));
-respondWith(() => ({ status: 200, body: { id: "j1" } }));
+respondWith(() => marked({ status: 200, body: { id: "j1" } }));
 log("register.200", await usersRegister({ body: { item: "a" } }));
-respondWith(() => ({ status: 202, body: { id: "j1" } }));
+respondWith(() => marked({ status: 202, body: { id: "j1" } }));
 log("register.202", await usersRegister({ body: { item: "a" } }));
-respondWith(() => ({ status: 200, body: { rev: 4 } }));
+respondWith(() => marked({ status: 200, body: { rev: 4 } }));
 log("waitEvents.200", await waitEvents());
-respondWith(() => ({ status: 204 }));
+respondWith(() => marked({ status: 204 }));
 log("waitEvents.204", await waitEvents());
-respondWith(() => ({ status: 200, body: { rev: "x" } }));
+respondWith(() => marked({ status: 200, body: { rev: "x" } }));
 log("waitEvents.bad", await waitEvents());
-respondWith(() => ({ status: 204 }));
+respondWith(() => marked({ status: 204 }));
 log("thumbnail.204", await thumbnail({ id: "r1" }));
-respondWith(() => ({ status: 200, body: "png" }));
+respondWith(() => marked({ status: 200, body: "png", headers: [["Content-Type", "image/jpeg"]] }));
 const th = await thumbnail({ id: "r1" });
 log("thumbnail.200", th.ok && th.data instanceof Blob ? await th.data.text() : th);
-respondWith(() => ({ status: 201, body: { id: "1", name: "x" } }));
+respondWith(() => marked({ status: 201, body: { id: "1", name: "x" } }));
 log("getItem.201", await getItem({ id: "1" }));
 
 log("events.spec", eventsStreamEndpoint.request());
@@ -174,7 +176,7 @@ func clientRegistry(t testing.TB) *testRegistry {
 // transport exporting only clientRequest, EndpointSpec and ClientResult, and
 // runs every endpoint kind through it under node.
 func TestClientAgainstTransport(t *testing.T) {
-	out := runTS(t, clientRegistry(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
+	out := runHTTPWireTS(t, clientRegistry(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
 	want := strings.Join([]string{
 		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
 		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[]}`,
@@ -189,7 +191,8 @@ func TestClientAgainstTransport(t *testing.T) {
 		`startJob.codes ["job_capacity","internal_error"]`,
 		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
-		`startJob.409 {"ok":false,"failure":"decode","status":409,"envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
+		`startJob.409 {"ok":false,"failure":"refused","status":409,"code":"not_listed","envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
+		`startJob.429.malformed {"ok":false,"failure":"unexpected","status":429,"headers":{}}`,
 		`deleteItem {"ok":true,"status":204,"headers":{}}`,
 		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"deleteItem","answers":{"204":{"body":"none"}},"codes":["internal_error"],"noEffect":[]}`,
 		`adminUsers.spec "/api/users?key=7"`,
@@ -282,7 +285,7 @@ if (r.ok) {
 			if tc.transport != nil {
 				transport = tc.transport(transport)
 			}
-			tscFails(t, clientRegistry(t), map[string]string{"api-client.ts": transport, "main.ts": tc.main}, tc.want)
+			tscRefuses(t, httpwireProject(t, clientRegistry(t), map[string]string{"api-client.ts": transport, "main.ts": tc.main}), tc.want)
 		})
 	}
 }
@@ -500,11 +503,11 @@ export const other = r.ok && r.status === 204;
 
 // queryPathsMain prints the path notesList sends for each label list in
 // CASES, with the cursor at the same index of CURSORS when one is given.
-const queryPathsMain = `import { recorded, respondWith } from "./api-client.ts";
+const queryPathsMain = `import { marked, recorded, respondWith } from "./api-client.ts";
 import { notesList } from "./client.gen.ts";
 const cases: string[][] = JSON.parse(process.env.CASES ?? "[]");
 const cursors: (string | null)[] = JSON.parse(process.env.CURSORS ?? "[]");
-respondWith(() => ({ status: 200, body: { items: [], offset: 0, total: 0 } }));
+respondWith(() => marked({ status: 200, body: { items: [], offset: 0, total: 0 } }));
 for (const [i, label] of cases.entries()) {
   const cursor = cursors[i] ?? undefined;
   await notesList(cursor === undefined ? { label, limit: 1 } : { label, cursor, limit: 1 });
@@ -616,7 +619,7 @@ func positionOf(labels []string) string {
 	return "pos:" + string(b)
 }
 
-const pointerElementsMain = `import { respondWith } from "./api-client.js";
+const pointerElementsMain = `import { marked, respondWith } from "./api-client.js";
 import { itemsList } from "./client.gen.js";
 
 const r = await itemsList();
@@ -624,7 +627,7 @@ if (r.ok) {
   const admitsNull: null extends (typeof r.data)[number] ? true : false = true;
   console.log(JSON.stringify([admitsNull, r.data]));
 }
-respondWith(() => ({ status: 200, body: null }));
+respondWith(() => marked({ status: 200, body: null }));
 const empty = await itemsList();
 console.log(JSON.stringify(empty.ok && empty.data));
 `
@@ -643,7 +646,7 @@ func TestPointerElementSuccess(t *testing.T) {
 		}
 	})
 	t.Run("client", func(t *testing.T) {
-		main := strings.Replace(pointerElementsMain, "const r = await", `respondWith(() => ({ status: 200, body: [null, { id: "1", name: "x" }] }));
+		main := strings.Replace(pointerElementsMain, "const r = await", `respondWith(() => marked({ status: 200, body: [null, { id: "1", name: "x" }] }));
 const r = await`, 1)
 		out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": main})
 		if want := `[true,[null,{"id":"1","name":"x"}]]` + "\n[]\n"; out != want {

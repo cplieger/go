@@ -2,10 +2,11 @@
 // a body goes as application/json, a write carries Wire-Version, a keyed
 // call sends its prepared request under its attempt's Idempotency-Key and
 // names the attempt in its registered result, a 2xx is
-// decoded with its status, and a non-2xx is an http failure only for an
-// envelope whose code is in the row's union. It reads an answer only when it
-// carries one well-formed Wire-Version, a write's equal to the bundle's
-// (client-contract rule 5); every other answer is unexpected.
+// decoded with its status, and a non-2xx envelope decodeEnvelope accepts is
+// http when its code is in the row's union, refused otherwise. It reads an
+// answer only when it carries one well-formed Wire-Version, a write's equal
+// to the one it was sent under (client-contract rule 5); every other answer
+// is unexpected.
 
 import { decodeEnvelope, idempotencyKeyHeader, type ErrorEnvelope } from "@cplieger/httpwire";
 
@@ -44,6 +45,14 @@ export type ClientResult<T, E extends string, S extends number = number> =
       readonly failure: "http";
       readonly status: number;
       readonly code: E;
+      readonly envelope: ErrorEnvelope;
+      readonly headers: Headers;
+    }
+  | {
+      readonly ok: false;
+      readonly failure: "refused";
+      readonly status: number;
+      readonly code: string;
       readonly envelope: ErrorEnvelope;
       readonly headers: Headers;
     }
@@ -240,16 +249,25 @@ export async function clientRequest<T, E extends string>(
   if (state !== undefined && attempt === undefined) {
     return settle(invalid, undefined);
   }
-  const req = requestOf(spec, opts?.attempt, wireVersion);
+  // The version a request is sent under judges its answer, whatever the
+  // bundle moves to while it is out (client-contract rule 5).
+  const wire = wireVersion;
+  const req = requestOf(spec, opts?.attempt, wire);
   if (spec === undefined || req === undefined) {
     return settle(invalid, attempt);
   }
-  return settle(await exchange<T, E>(spec, req, decode, opts), attempt);
+  return settle(await exchange<T, E>(spec, req, wire, decode, opts), attempt);
+}
+
+// The media type's essence, lowercase, without parameters (RFC 9110 8.3.1).
+function essence(type: string | null): string {
+  return (type ?? "").split(";")[0]!.trim().toLowerCase();
 }
 
 async function exchange<T, E extends string>(
   spec: EndpointSpec | ConditionalSpec,
   req: Saved,
+  sentWire: string,
   decode: Decoder<T>,
   opts: RequestOpts | undefined,
 ): Promise<ClientResult<T, E> | NotModified> {
@@ -267,7 +285,7 @@ async function exchange<T, E extends string>(
     init.body = req.body;
   }
   if (req.method !== "GET") {
-    headers["Wire-Version"] = wireVersion;
+    headers["Wire-Version"] = sentWire;
   }
   if (spec.ifNoneMatch !== undefined) {
     headers["If-None-Match"] = spec.ifNoneMatch;
@@ -286,35 +304,44 @@ async function exchange<T, E extends string>(
   if (wire === null || !WIRE.test(wire)) {
     return { ok: false, failure: "unexpected", status: res.status, headers: res.headers };
   }
-  if (wire !== wireVersion) {
+  if (wire !== sentWire) {
     wireChanges.push(wire);
     if (spec.method !== "GET") {
       return { ok: false, failure: "unexpected", status: res.status, headers: res.headers };
     }
   }
-  if (res.status === 304 && spec.ifNoneMatch !== undefined) {
-    return { ok: true, status: 304, notModified: true, headers: res.headers };
+  if (res.status === 304) {
+    return spec.ifNoneMatch !== undefined
+      ? { ok: true, status: 304, notModified: true, headers: res.headers }
+      : { ok: false, failure: "decode", status: 304, headers: res.headers };
   }
-  const bytes = await res.arrayBuffer();
-  const text = new TextDecoder().decode(bytes);
+  const shape = res.ok ? spec.answers[res.status] : undefined;
+  if (shape?.body === "bytes") {
+    const type = res.headers.get("Content-Type");
+    const blob = await res.blob();
+    if (!shape.types.includes(essence(type))) {
+      return { ok: false, failure: "decode", status: res.status, headers: res.headers };
+    }
+    try {
+      return { ok: true, status: res.status, data: decode(blob, res.status), headers: res.headers };
+    } catch {
+      return { ok: false, failure: "decode", status: res.status, headers: res.headers };
+    }
+  }
+  const text = new TextDecoder().decode(await res.arrayBuffer());
   if (res.ok) {
     try {
-      const v =
-        spec.answers[res.status]?.body === "bytes"
-          ? new Blob([bytes], { type: res.headers.get("Content-Type") ?? "" })
-          : text === ""
-            ? undefined
-            : parse(text);
+      const v = text === "" ? undefined : parse(text);
       return { ok: true, status: res.status, data: decode(v, res.status), headers: res.headers };
     } catch {
       return { ok: false, failure: "decode", status: res.status, headers: res.headers };
     }
   }
   const envelope = decodeEnvelope(parse(text));
-  if (envelope !== undefined && spec.codes.includes(envelope.code)) {
-    return { ok: false, failure: "http", status: res.status, code: envelope.code as E, envelope, headers: res.headers };
+  if (envelope === undefined) {
+    return { ok: false, failure: "unexpected", status: res.status, headers: res.headers };
   }
-  return envelope === undefined
-    ? { ok: false, failure: "decode", status: res.status, headers: res.headers }
-    : { ok: false, failure: "decode", status: res.status, envelope, headers: res.headers };
+  return spec.codes.includes(envelope.code)
+    ? { ok: false, failure: "http", status: res.status, code: envelope.code as E, envelope, headers: res.headers }
+    : { ok: false, failure: "refused", status: res.status, code: envelope.code, envelope, headers: res.headers };
 }

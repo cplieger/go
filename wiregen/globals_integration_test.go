@@ -45,7 +45,7 @@ func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
 	r := fullReg(t)
 	r.Types = append(r.Types, wiregen.TypeRef[basic.HasMap](), wiregen.TypeRef[basic.HasRaw]())
 	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
-	dir := tsProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
+	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
 	stub := filepath.Join(dir, "node_modules", "fast-check")
 	if err := os.MkdirAll(stub, 0o755); err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func libGlobals(t *testing.T, dir string) []string {
 func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
 	r := clientRegistry(t)
 	r.TSNameOverride = map[string]string{"Item": "AbortSignal", "Job": "Promise", "Position": "Map", "Tick": "TypeError"}
-	out := runTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
+	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
 	if !strings.Contains(out, `getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`) {
 		t.Errorf("node output:\n%s", out)
 	}

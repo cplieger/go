@@ -3,7 +3,10 @@
 // options, answers from the responder a test sets, and names a keyed call's
 // attempt in its registered result. It reads an
 // answer only when it carries one well-formed Wire-Version, a write's equal
-// to the bundle's (client-contract rule 5); every other answer is unexpected.
+// to the one it was sent under (client-contract rule 5); every other answer
+// is unexpected.
+
+import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -31,13 +34,6 @@ export type ConditionalSpec = Omit<EndpointSpec, "method" | "ifNoneMatch"> & {
   readonly ifNoneMatch?: string;
 };
 
-export interface ErrorEnvelope {
-  readonly code: string;
-  readonly message: string;
-  readonly remediation: string;
-  readonly request_id: string;
-}
-
 export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode" | "unexpected";
 
 export type ClientResult<T, E extends string, S extends number = number> =
@@ -47,6 +43,14 @@ export type ClientResult<T, E extends string, S extends number = number> =
       readonly failure: "http";
       readonly status: number;
       readonly code: E;
+      readonly envelope: ErrorEnvelope;
+      readonly headers: Headers;
+    }
+  | {
+      readonly ok: false;
+      readonly failure: "refused";
+      readonly status: number;
+      readonly code: string;
       readonly envelope: ErrorEnvelope;
       readonly headers: Headers;
     }
@@ -198,8 +202,8 @@ export interface NotModified {
 export interface Answer {
   readonly status: number;
   readonly body?: unknown;
-  // Absent: the answer carries only the bundle's Wire-Version. A list keeps
-  // a name given twice, as two header fields reach a script combined.
+  // A list keeps a name given twice, as two header fields reach a script
+  // combined.
   readonly headers?: readonly (readonly [string, string])[];
 }
 
@@ -221,14 +225,14 @@ export function respondWith(fn: (spec: EndpointSpec | ConditionalSpec) => Answer
   responder = fn;
 }
 
-function envelopeOf(v: unknown): ErrorEnvelope | undefined {
-  const o = v as Partial<Record<keyof ErrorEnvelope, unknown>> | undefined;
-  return typeof o?.code === "string" &&
-    typeof o.message === "string" &&
-    typeof o.remediation === "string" &&
-    typeof o.request_id === "string"
-    ? (o as ErrorEnvelope)
-    : undefined;
+/** a with the bundle's Wire-Version appended, as this API answers. */
+export function marked(a: Answer): Answer {
+  return { ...a, headers: [...(a.headers ?? []), ["Wire-Version", wireVersion]] };
+}
+
+// The media type's essence, lowercase, without parameters (RFC 9110 8.3.1).
+function essence(type: string | null): string {
+  return (type ?? "").split(";")[0]!.trim().toLowerCase();
 }
 
 const WIRE = /^[0-9a-f]{16}$/;
@@ -259,7 +263,10 @@ export function clientRequest<T, E extends string>(
   if (state !== undefined && attempt === undefined) {
     return Promise.resolve(settle(invalid, undefined));
   }
-  const req = requestOf(spec, opts?.attempt, wireVersion);
+  // The version a request is sent under judges its answer, whatever the
+  // bundle moves to while it is out (client-contract rule 5).
+  const sentWire = wireVersion;
+  const req = requestOf(spec, opts?.attempt, sentWire);
   if (spec === undefined || req === undefined) {
     return Promise.resolve(settle(invalid, attempt));
   }
@@ -274,37 +281,53 @@ export function clientRequest<T, E extends string>(
   recordedOpts.push(opts);
   const answer = responder(sent);
   const headers = new Headers();
-  for (const [name, value] of answer.headers ?? [["Wire-Version", wireVersion]]) {
+  for (const [name, value] of answer.headers ?? []) {
     headers.append(name, value);
   }
   const wire = headers.get("Wire-Version");
   if (wire === null || !WIRE.test(wire)) {
     return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
   }
-  if (wire !== wireVersion) {
+  if (wire !== sentWire) {
     wireChanges.push(wire);
     if (spec.method !== "GET") {
       return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
     }
   }
-  if (answer.status === 304 && spec.ifNoneMatch !== undefined) {
-    return Promise.resolve(stamp({ ok: true, status: 304, notModified: true, headers }));
+  if (answer.status === 304) {
+    return Promise.resolve(
+      stamp(
+        spec.ifNoneMatch !== undefined
+          ? { ok: true, status: 304, notModified: true, headers }
+          : { ok: false, failure: "decode", status: 304, headers },
+      ),
+    );
   }
   if (answer.status >= 200 && answer.status < 300) {
     const shape = spec.answers[answer.status];
-    const type = headers.get("Content-Type") ?? (shape?.body === "bytes" ? shape.types[0] : undefined) ?? "";
-    const body = shape?.body === "bytes" ? new Blob([answer.body as BlobPart], { type }) : answer.body;
+    let body = answer.body;
+    if (shape?.body === "bytes") {
+      const type = headers.get("Content-Type");
+      if (!shape.types.includes(essence(type))) {
+        return Promise.resolve(stamp({ ok: false, failure: "decode", status: answer.status, headers }));
+      }
+      body = new Blob(answer.body === undefined ? [] : [answer.body as BlobPart], { type: type ?? "" });
+    }
     try {
       return Promise.resolve(stamp({ ok: true, status: answer.status, data: decode(body, answer.status), headers }));
     } catch {
       return Promise.resolve(stamp({ ok: false, failure: "decode", status: answer.status, headers }));
     }
   }
-  const envelope = envelopeOf(answer.body);
-  if (envelope !== undefined && spec.codes.includes(envelope.code)) {
-    return Promise.resolve(
-      stamp({ ok: false, failure: "http", status: answer.status, code: envelope.code as E, envelope, headers }),
-    );
+  const envelope = decodeEnvelope(answer.body);
+  if (envelope === undefined) {
+    return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
   }
-  return Promise.resolve(stamp({ ok: false, failure: "decode", status: answer.status, envelope, headers }));
+  return Promise.resolve(
+    stamp(
+      spec.codes.includes(envelope.code)
+        ? { ok: false, failure: "http", status: answer.status, code: envelope.code as E, envelope, headers }
+        : { ok: false, failure: "refused", status: answer.status, code: envelope.code, envelope, headers },
+    ),
+  );
 }
