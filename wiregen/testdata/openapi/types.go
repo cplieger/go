@@ -152,6 +152,11 @@ type Stamped struct {
 	At Stamp `json:"at"`
 }
 
+// ProtoStamps holds mapped elements under a field named __proto__.
+type ProtoStamps struct {
+	S []Stamp `json:"__proto__"`
+}
+
 // BadRange declares Range on a string.
 type BadRange string
 

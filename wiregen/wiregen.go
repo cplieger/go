@@ -731,7 +731,8 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 }
 
 // validateConstants rejects a constant whose TS name, its TSName stripped to
-// identifier characters, is empty, reserved or another constant's.
+// identifier characters, is empty, reserved for an ES-module binding or
+// another constant's.
 func (g *generator) validateConstants() error {
 	claimed := map[string]string{}
 	var errs []error
@@ -741,7 +742,7 @@ func (g *generator) validateConstants() error {
 		switch {
 		case id == "":
 			errs = append(errs, fmt.Errorf("wiregen: constant %q with value %d has no TS-identifier-safe characters in its TSName", c.TSName, c.Value))
-		case tsReservedWords[id]:
+		case esBindingReserved[id]:
 			errs = append(errs, fmt.Errorf("wiregen: constant %q gives the TS name %q, which is reserved", c.TSName, id))
 		case taken:
 			errs = append(errs, fmt.Errorf("wiregen: constants %q and %q both give the TS name %q", prev, c.TSName, id))

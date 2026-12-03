@@ -304,12 +304,20 @@ for (const id of ["a.b", "...", "%2E", "\uD83D\uDE00"]) {
   await notesRead({ id });
   console.log(JSON.stringify([id, recorded[recorded.length - 1]?.path]));
 }
+for (const second of ["\uD800", ".."]) {
+  let reads = 0;
+  const args = { get id() { reads++; return reads === 1 ? "a" : second; } };
+  const before = recorded.length;
+  await notesRead(args);
+  console.log(JSON.stringify(["getter", reads, recorded.length - before, recorded[recorded.length - 1]?.path]));
+}
 `
 
 // TestUnsafePathArguments: a path argument the URL parser would drop or
 // pop (WHATWG URL dot-segment removal), or one encodeURIComponent throws on
 // (a lone surrogate, ECMA-262 Encode step 3.c), answers invalid before any
 // request, and every other argument is sent as one percent-encoded segment.
+// A getter argument is read once, so the value checked is the value sent.
 func TestUnsafePathArguments(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
 	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
@@ -325,6 +333,8 @@ func TestUnsafePathArguments(t *testing.T) {
 		`["...","/api/notes/..."]`,
 		`["%2E","/api/notes/%252E"]`,
 		`["😀","/api/notes/%F0%9F%98%80"]`,
+		`["getter",1,1,"/api/notes/a"]`,
+		`["getter",1,1,"/api/notes/a"]`,
 		"",
 	}, "\n")
 	if out != want {

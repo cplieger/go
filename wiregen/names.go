@@ -198,14 +198,14 @@ func sanitizeTSIdent(s string) string {
 	return b.String()
 }
 
-// tsReservedWords are the identifiers a generated binding (a renamed type,
-// an endpoint function, a constant) must never take: the ES keywords, the
-// strict-mode reserved words (generated files are ES modules), module-level
-// `await`, the restricted names `eval` and `arguments`, the predefined type
-// names no interface or type alias may take (TS2427, TS2457), the decoder's
-// locals (`o`, `out`, `v`), and the two globals the generated code reads
-// bare, `undefined` and `globalThis`, through which it names every other.
-var tsReservedWords = map[string]bool{
+// esBindingReserved are the names no ES-module value binding may take: the
+// ES keywords, the strict-mode reserved words (generated files are ES
+// modules), module-level `await`, the restricted names `eval` and
+// `arguments`, and the two globals the generated code reads bare,
+// `undefined` and `globalThis`, through which it names every other. A
+// standalone constant is held to these alone, since the constants module
+// declares no type and no decoder.
+var esBindingReserved = map[string]bool{
 	// ES keywords
 	"break": true, "case": true, "catch": true, "class": true, "const": true,
 	"continue": true, "debugger": true, "default": true, "delete": true,
@@ -219,14 +219,24 @@ var tsReservedWords = map[string]bool{
 	"implements": true, "interface": true, "let": true, "package": true,
 	"private": true, "protected": true, "public": true, "static": true,
 	"yield": true, "await": true, "eval": true, "arguments": true,
-	// predefined type names
-	"any": true, "bigint": true, "boolean": true, "never": true, "number": true,
-	"object": true, "string": true, "symbol": true, "unknown": true,
-	// decoder emit-context locals
-	"o": true, "out": true, "v": true,
 	// read bare by the generated code, and no module may declare them
 	"undefined": true, "globalThis": true,
 }
+
+// tsReservedWords are the identifiers a renamed type or an endpoint function
+// must never take: esBindingReserved, the predefined type names no interface
+// or type alias may take (TS2427, TS2457), and the decoder's locals (`o`,
+// `out`, `v`).
+var tsReservedWords = func() map[string]bool {
+	m := maps.Clone(esBindingReserved)
+	for _, w := range []string{
+		"any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown",
+		"o", "out", "v",
+	} {
+		m[w] = true
+	}
+	return m
+}()
 
 // tsStringLiteral escapes a string for safe embedding in a TS double-quoted string literal.
 func tsStringLiteral(s string) string {

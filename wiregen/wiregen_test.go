@@ -323,6 +323,25 @@ func TestConstantNames(t *testing.T) {
 			requireGenerateError(t, r, tc.wants...)
 		})
 	}
+	// The constants module declares no decoder locals and no types, so the
+	// names only those reserve stay legal ES-module bindings.
+	t.Run("names only decoders and types reserve", func(t *testing.T) {
+		r := newTestRegistry()
+		r.Constants = []wiregen.Const{{TSName: "out", Value: 1}, {TSName: "v", Value: 2}, {TSName: "string", Value: 3}}
+		dir := t.TempDir()
+		if err := r.generate(t.Context(), dir); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "constants.gen.ts"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"export const out = 1;\n", "export const v = 2;\n", "export const string = 3;\n"} {
+			if !strings.Contains(string(got), want) {
+				t.Errorf("constants.gen.ts lacks %q:\n%s", want, got)
+			}
+		}
+	})
 }
 
 func TestGenerateConstants_Empty(t *testing.T) {

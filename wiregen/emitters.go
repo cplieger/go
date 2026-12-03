@@ -176,7 +176,7 @@ func (g *generator) generateDecoders(w *strings.Builder, engine *astEngine) {
 	body, used := g.decoderBodies(engine)
 
 	w.WriteString(g.o.headerComment)
-	g.emitHelperImports(w, used)
+	g.emitHelperImports(w, used, len(engine.types) > 0)
 	g.emitTypeImports(w, used, engine)
 	g.emitEnumConsts(w, used)
 	w.WriteString(body)
@@ -201,20 +201,22 @@ func (g *generator) decoderBodies(engine *astEngine) (string, *usedIdents) {
 }
 
 // emitHelperImports writes the validators-module import, listing (in the
-// contract's canonical order) only the helpers the emitted decoders call.
-func (g *generator) emitHelperImports(w *strings.Builder, used *usedIdents) {
-	var usedHelpers []string
+// contract's canonical order) only the helpers the emitted decoders call,
+// and the Decoder type only when a decoder is declared with it: a consumer's
+// noUnusedLocals refuses an unread import.
+func (g *generator) emitHelperImports(w *strings.Builder, used *usedIdents, decoders bool) {
+	var names []string
 	for _, h := range validatorsExports[1:] {
 		if used.helpers[h] || used.opaqueRefs(h) {
-			usedHelpers = append(usedHelpers, h)
+			names = append(names, h)
 		}
 	}
-	w.WriteString("import { ")
-	if len(usedHelpers) > 0 {
-		w.WriteString(strings.Join(usedHelpers, ", "))
-		w.WriteString(", ")
+	if decoders {
+		names = append(names, "type Decoder")
 	}
-	w.WriteString("type Decoder } from \"" + g.validatorsSpec(g.o.decodersFilename) + "\";\n")
+	if len(names) > 0 {
+		w.WriteString("import { " + strings.Join(names, ", ") + " } from \"" + g.validatorsSpec(g.o.decodersFilename) + "\";\n")
+	}
 }
 
 // emitTypeImports writes the `import type { … }` line for the type/enum names
@@ -473,6 +475,23 @@ func (g *generator) elemDecoderExpr(elem *fieldInfo, wn, path string, used *used
 	return dec
 }
 
+// mappedElemDecode calls a mapped element's Decoder through a one-key
+// object under the field's escaped wire name wn, or casts it unchecked when
+// the mapping has none.
+func mappedElemDecode(elem *fieldInfo, wn, path string, used *usedIdents) string {
+	if elem.Mapping.Decoder == "" {
+		used.opaqueExpr(elem.TSType)
+		return "(v) => v as " + elem.TSType
+	}
+	used.opaqueExpr(elem.Mapping.Decoder)
+	// "__proto__" escapes to itself; as a literal key it sets the prototype.
+	key := "\"" + wn + "\""
+	if wn == protoKey {
+		key = "[" + key + "]"
+	}
+	return "(v) => " + elem.Mapping.Decoder + "({" + key + ": v} as globalThis.Record<string, unknown>, \"" + wn + "\", \"" + path + "\")"
+}
+
 // elemDecode is elemDecoderExpr before the element's bound checks and its
 // null guard. Each collection level with no pointer accepts null as empty,
 // as encoding/json writes a nil one, unless a Count lower bound refuses it.
@@ -493,12 +512,7 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		}
 		return "(v) => v === null ? " + empty + " : " + decode
 	case kindMapped:
-		if elem.Mapping.Decoder != "" {
-			used.opaqueExpr(elem.Mapping.Decoder)
-			return "(v) => " + elem.Mapping.Decoder + "({\"" + wn + "\": v} as globalThis.Record<string, unknown>, \"" + wn + "\", \"" + path + "\")"
-		}
-		used.opaqueExpr(elem.TSType)
-		return "(v) => v as " + elem.TSType
+		return mappedElemDecode(elem, wn, path, used)
 	case kindStruct:
 		return g.decoderName(elem.GoTypeName)
 	case kindEnum:
@@ -633,7 +647,7 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	var model strings.Builder
 	tied := false
 	for _, ti := range engine.types {
-		model.WriteString("  " + g.tsName(ti.Name) + ": " + g.arbForType(ti, reaches) + ",\n")
+		model.WriteString("  " + tsLiteralKey(g.tsName(ti.Name)) + ": " + g.arbForType(ti, reaches) + ",\n")
 		tied = tied || len(edges[ti.Name]) > 0
 	}
 	// The callback names tie only when an arbitrary calls it, so a consumer's
@@ -938,7 +952,7 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 	}
 	w.WriteString("export const ARBITRARY_BY_TYPE: globalThis.Record<string, fc.Arbitrary<unknown>> = {\n")
 	for _, name := range slices.Sorted(maps.Keys(rows)) {
-		w.WriteString("  " + name + ": " + arbName(name) + ",\n")
+		w.WriteString("  " + tsLiteralKey(name) + ": " + arbName(name) + ",\n")
 	}
 	w.WriteString("};\n")
 }

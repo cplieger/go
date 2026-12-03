@@ -125,7 +125,8 @@ func TestQueryTypeArgument(t *testing.T) {
 		out := mustGen(t, r.clientFile)
 		for _, want := range []string{
 			"export interface ListItemsArgs {\n  readonly id: string;\n  /** Cursor resumes the list after the item it names. */\n  readonly cursor?: string;\n  readonly kind?: Genre;\n  readonly limit?: number;\n  readonly fresh?: boolean;\n}",
-			"path: `/api/items/${globalThis.encodeURIComponent(globalThis.String(args.id))}` + qs([[\"cursor\", args.cursor], [\"kind\", args.kind], [\"limit\", args.limit], [\"fresh\", args.fresh]]),",
+			"const seg0 = args.id;",
+			"path: `/api/items/${globalThis.encodeURIComponent(globalThis.String(seg0))}` + qs([[\"cursor\", args.cursor], [\"kind\", args.kind], [\"limit\", args.limit], [\"fresh\", args.fresh]]),",
 			"import type { Genre } from \"./types.gen.js\";",
 			"export function listItems(args: ListItemsArgs, opts?: ClientOpts)",
 		} {

@@ -1391,9 +1391,15 @@ func useArgType(ts string, used *usedIdents) {
 
 // emitRequestBody writes request()'s statements, building the EndpointSpec.
 func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpointArgs, st *clientState) {
-	for _, p := range args.segmentParams() {
-		st.segments = true
-		w.WriteString("    if (unsafeSegment(args." + p.name + ")) {\n      return undefined;\n    }\n")
+	// Each path argument is read once: a getter could answer a checked value
+	// first and an unsafe one to the encoding read.
+	for i, p := range args.params {
+		local := segmentLocal(i)
+		w.WriteString("    const " + local + " = args." + p.name + ";\n")
+		if p.tsType != tsNumber && p.tsType != tsBoolean {
+			st.segments = true
+			w.WriteString("    if (unsafeSegment(" + local + ")) {\n      return undefined;\n    }\n")
+		}
 	}
 	sendsHeaders := args.formatted()
 	if sendsHeaders {
@@ -1493,14 +1499,18 @@ func emitFormatted(w *strings.Builder, formatter, arg, header string) {
 	w.WriteString("    headers[\"" + header + "\"] = " + arg + ";\n")
 }
 
+// segmentLocal names request()'s local holding the i-th path argument;
+// arguments are read as members of args, so no argument name collides.
+func segmentLocal(i int) string { return "seg" + strconv.Itoa(i) }
+
 // pathExpr renders the request path: the path with each placeholder
-// percent-encoded from args, then the query folded in.
+// percent-encoded from its segmentLocal, then the query folded in.
 func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	expr := "\"" + path + "\""
 	if len(args.params) > 0 {
 		expr = path
-		for _, p := range args.params {
-			expr = strings.Replace(expr, "{"+p.name+"}", "${globalThis.encodeURIComponent(globalThis.String(args."+p.name+"))}", 1)
+		for i, p := range args.params {
+			expr = strings.Replace(expr, "{"+p.name+"}", "${globalThis.encodeURIComponent(globalThis.String("+segmentLocal(i)+"))}", 1)
 		}
 		expr = "`" + expr + "`"
 	}

@@ -131,12 +131,13 @@ function coversGetRequest(args: CoversGetArgs, ifNoneMatch: string): Conditional
 function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: undefined): EndpointSpec<200, "GET"> | undefined;
 function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): ConditionalSpec<200> | EndpointSpec<200, "GET"> | undefined;
 function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): ConditionalSpec<200> | EndpointSpec<200, "GET"> | undefined {
-  if (unsafeSegment(args.id)) {
+  const seg0 = args.id;
+  if (unsafeSegment(seg0)) {
     return undefined;
   }
   return {
     method: "GET",
-    path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+    path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
     operation: "covers.get",
     answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
     ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
@@ -229,12 +230,13 @@ export const filesGetEndpoint = {
   codes: filesGetCodes,
   statuses: [200],
   request(args: FilesGetArgs): EndpointSpec<200, "GET"> | undefined {
-    if (unsafeSegment(args.name)) {
+    const seg0 = args.name;
+    if (unsafeSegment(seg0)) {
       return undefined;
     }
     return {
       method: "GET",
-      path: `/api/files/${globalThis.encodeURIComponent(globalThis.String(args.name))}`,
+      path: `/api/files/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
       operation: "files.get",
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
@@ -512,12 +514,13 @@ export const notesReadEndpoint = {
   codes: notesReadCodes,
   statuses: [200],
   request(args: NotesReadArgs): EndpointSpec<200, "GET"> | undefined {
-    if (unsafeSegment(args.id)) {
+    const seg0 = args.id;
+    if (unsafeSegment(seg0)) {
       return undefined;
     }
     return {
       method: "GET",
-      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
       operation: "notes.read",
       answers: { 200: { body: "json" } },
       codes: notesReadCodes,
@@ -607,12 +610,13 @@ export const notesRemoveEndpoint = {
   codes: notesRemoveCodes,
   statuses: [204],
   request(args: NotesRemoveArgs): EndpointSpec<204, "DELETE"> | undefined {
-    if (unsafeSegment(args.id)) {
+    const seg0 = args.id;
+    if (unsafeSegment(seg0)) {
       return undefined;
     }
     return {
       method: "DELETE",
-      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
       operation: "notes.remove",
       answers: { 204: { body: "none" } },
       codes: notesRemoveCodes,
@@ -664,7 +668,8 @@ export const notesSaveEndpoint = {
   codes: notesSaveCodes,
   statuses: [200],
   request(args: NotesSaveArgs): EndpointSpec<200, "PUT"> | undefined {
-    if (unsafeSegment(args.id)) {
+    const seg0 = args.id;
+    if (unsafeSegment(seg0)) {
       return undefined;
     }
     const headers: globalThis.Record<string, string> = {};
@@ -675,7 +680,7 @@ export const notesSaveEndpoint = {
     headers["If-Match"] = ifMatch;
     return {
       method: "PUT",
-      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
       operation: "notes.save",
       headers,
       body: { kind: "json", value: args.body },
