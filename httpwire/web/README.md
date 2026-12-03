@@ -12,6 +12,8 @@ npx jsr add @cplieger/httpwire
 npm i @cplieger/httpwire
 ```
 
+The package ships TypeScript source written to ES2024 (it calls `String.prototype.isWellFormed`), so the project compiling it needs `target` and `lib` at ES2024 or later; a lower `lib` fails with TS2550. It runs on Node.js 22 or later.
+
 ## Usage
 
 ```ts
@@ -89,8 +91,8 @@ for (const c of TRANSPORT_FIXTURE.cases) {
 
 The package ships TypeScript source and calls only web-platform APIs, so it runs wherever that source is compiled or read as TypeScript:
 
-- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `Object.hasOwn` (Chrome 93, Firefox 92, Safari 15.4) and `BigInt` (Chrome 67, Firefox 68, Safari 14).
-- **Node.js**: both entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both entries in Node.js with no DOM. It needs the global `crypto`, which Node.js has from version 19. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
+- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older.
+- **Node.js**: both entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both entries in Node.js with no DOM. It needs Node.js 22, the first release with all of ES2024. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
 - **Deno**: install from JSR, which rewrites the source's `.js` import specifiers to its `.ts` files at publish.
 - **Bun**: reads the source from either registry as it is.
 - **Cloudflare Workers**: not tested, and listed as unsupported on JSR.
