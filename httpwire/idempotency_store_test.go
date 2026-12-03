@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -100,8 +98,7 @@ func TestNewBindsOneStorePerAPI(t *testing.T) {
 		}
 	}
 	t.Run("no store", func(t *testing.T) {
-		tb, bs, opts := spoolOptions(t, t.TempDir(), func(http.ResponseWriter, *http.Request) {}, slog.New(&logSink{}))
-		_, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{}))...)
+		_, _, err := buildKeyed(t, httpwire.IdempotencyOptions{Store: withoutStore}, nil)
 		if err == nil || !strings.Contains(err.Error(), "needs IdempotencyOptions.Store") {
 			t.Errorf("New answered %v, want a refusal naming IdempotencyOptions.Store", err)
 		}
@@ -283,49 +280,30 @@ func TestWindowBoundsTheKeptAnswer(t *testing.T) {
 
 func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 	t.Run("a success", func(t *testing.T) {
-		s := newMemStore()
-		h := func(w http.ResponseWriter, r *http.Request) {
-			_, _ = r.Body.Read(make([]byte, 64))
-			w.Header().Set("Content-Type", "text/plain")
-			w.Header().Set("ETag", `"v1"`)
-			w.Header().Set("Location", "/api/archives/1")
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte("imported"))
-			keepRaw(w, r, s)
-		}
-		tb, bs, opts := spoolOptions(t, t.TempDir(), h, slog.New(&logSink{}))
-		api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s}))...)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		send := func(id string) *httptest.ResponseRecorder {
-			rec := httptest.NewRecorder()
-			api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("k"), "Content-Type", "application/octet-stream",
-				"Wire-Version", docVersion(t, "testdata/openapi/spool.json"), httpserver.HeaderRequestID, id))
-			return rec
+			return kf.do(http.MethodPost, "/api/users", `{"name":"ada"}`, testKey("k"), httpserver.HeaderRequestID, id)
 		}
 		const runID = "run-0000000000000001"
-		send(runID)
-		ans, ok := s.lastConfirm()
+		first := send(runID)
+		ans, ok := kf.store.lastConfirm()
 		if !ok {
 			t.Fatal("no answer reached Confirm")
 		}
 		for name, c := range map[string][2]any{
-			"Status":   {ans.Status, http.StatusCreated},
-			"ETag":     {ans.ETag, `"v1"`},
-			"Location": {ans.Location, "/api/archives/1"},
-			"Code":     {ans.Code, httpserver.ErrorCode("")},
-			"RunID":    {ans.RunID, runID},
-			"Body":     {string(ans.Body), "imported"},
-			"BodySum":  {ans.BodySum, sha256.Sum256([]byte("imported"))},
+			"Status":      {ans.Status, http.StatusCreated},
+			"ContentType": {ans.ContentType, "application/json"},
+			"Code":        {ans.Code, httpserver.ErrorCode("")},
+			"RunID":       {ans.RunID, runID},
+			"Body":        {string(ans.Body), first.Body.String()},
 		} {
 			if c[0] != c[1] {
 				t.Errorf("the kept %s is %v, want %v", name, c[0], c[1])
 			}
 		}
 		rec := send("run-0000000000000002")
-		if rec.Code != http.StatusCreated || rec.Header().Get("ETag") != `"v1"` || rec.Header().Get("Location") != "/api/archives/1" || rec.Body.String() != "imported" {
-			t.Errorf("the replay answered %d %v %q, want 201 with the kept ETag, Location and body", rec.Code, rec.Header(), rec.Body)
+		if rec.Code != http.StatusCreated || rec.Body.String() != first.Body.String() || kf.runsOf("users.register") != 1 {
+			t.Errorf("the replay answered %d %q after %d runs, want 201 with the kept body after 1", rec.Code, rec.Body, kf.runsOf("users.register"))
 		}
 	})
 	t.Run("a refusal keeps its code", func(t *testing.T) {
@@ -336,27 +314,6 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 		kf.quickJob(testKey("r"))
 		if ans, ok := kf.store.lastConfirm(); !ok || ans.Code != "queue_full" || ans.Status != http.StatusServiceUnavailable {
 			t.Errorf("Confirm was handed %+v, want the refusal with Code queue_full", ans)
-		}
-	})
-	t.Run("a Raw answer past MaxAnswer keeps its digest", func(t *testing.T) {
-		s := newMemStore()
-		h := func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.Copy(io.Discard, r.Body)
-			w.Header().Set("Content-Type", "text/plain")
-			_, _ = w.Write([]byte(strings.Repeat("o", 2*kib)))
-			keepRaw(w, r, s)
-		}
-		tb, bs, opts := spoolOptions(t, t.TempDir(), h, slog.New(&logSink{}))
-		api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s, MaxAnswer: kib}))...)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		first := httptest.NewRecorder()
-		api.ServeHTTP(first, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("o"), "Content-Type", "application/octet-stream",
-			"Wire-Version", docVersion(t, "testdata/openapi/spool.json")))
-		ans, ok := s.lastConfirm()
-		if !ok || !ans.Oversize || ans.Body != nil || ans.BodySum != sha256.Sum256(first.Body.Bytes()) {
-			t.Errorf("Confirm was handed Oversize %v, %d body bytes, BodySum %x; want Oversize, no body and the sent body's digest", ans.Oversize, len(ans.Body), ans.BodySum)
 		}
 	})
 }

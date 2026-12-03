@@ -68,7 +68,7 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		"invalid_body": false, "invalid_path": false, "bad_query": false, "bad_header": false,
 		"idempotency_key_reused": false, "idempotency_credential_changed": false, "idempotency_record_stale": false,
 		"idempotency_record_expired": false, "idempotency_in_flight": false, "outcome_unknown": false,
-		"idempotency_answer_too_large": false, "stale_version": false,
+		"stale_version": false,
 	}
 	c := httpwire.NewCatalog()
 	for _, code := range httpwire.CatalogCodes(c) {
@@ -202,7 +202,7 @@ var statedOutcome = map[httpserver.ErrorCode]outcome{
 	"idempotency_key_reused": slotNoRun, "idempotency_record_expired": slotNoRun, "idempotency_record_stale": slotNoRun,
 	"idempotency_credential_changed": slotNoRun, "idempotency_in_flight": slotNoRun,
 	"job_missing": rowsOwn, "job_busy": rowsOwn, "stale_version": rowsOwn, "auth_bad_request": rowsOwn,
-	"internal_error": mayHaveRun, "outcome_unknown": mayHaveRun, "idempotency_answer_too_large": mayHaveRun,
+	"internal_error": mayHaveRun, "outcome_unknown": mayHaveRun,
 }
 
 // flagProblems lists each drawn code whose catalog flags disagree with its

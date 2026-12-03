@@ -63,11 +63,6 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	if len(c.errs) > 0 {
 		return nil, errors.Join(c.errs...)
 	}
-	if o.spoolDir != "" {
-		if err := cleanSpool(o.spoolDir); err != nil {
-			return nil, fmt.Errorf("httpwire: WithSpoolDir: %w", err)
-		}
-	}
 	mark, err := bindKeyedStore(keyed, &o)
 	if err != nil {
 		return nil, err
@@ -199,8 +194,8 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 // decoded decodes ep's parts and runs its binding, reading the feed
 // position before the handler so a change it commits is seen as newer. A
 // handler reads its row's body kind only: a JSON body handed back unread to
-// a Raw or Stream handler, a bytes body held to the row's cap, spooled on a
-// Keyed row, and no body otherwise.
+// a Raw or Stream handler, a bytes body held to the row's cap, and no body
+// otherwise.
 func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 	own := b.kind != bindJSON
 	upload := len(ep.RequestTypes) > 0
@@ -226,9 +221,6 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 		switch {
 		case body != nil:
 			r.Body = io.NopCloser(bytes.NewReader(body))
-		case upload && ep.Keyed:
-			a.runSpooled(w, aw, r, b, d, limit)
-			return
 		case upload:
 			aw.body = &cappedBody{ReadCloser: http.MaxBytesReader(w, r.Body, int64(limit)), limit: limit}
 			r.Body, d.upload = aw.body, aw.body
@@ -245,11 +237,10 @@ func (a *API) run(aw *answerWriter, r *http.Request, b *Binding, d *decoded) {
 		a.runJSON(aw, r, aw.ep, b, d)
 		return
 	}
-	a.runOwn(aw, r, b, d)
+	a.runOwn(aw, r, b)
 }
 
-// recoverRow, deferred, answers a row's panic once the claim and the spool
-// file, if any, are released: internal_error while nothing of the answer
+// recoverRow, deferred, answers a row's panic once the claim is released: internal_error while nothing of the answer
 // is written, else an abort, so a client never reads a cut answer as
 // whole. http.ErrAbortHandler passes untouched (net/http's silent abort).
 func (a *API) recoverRow(aw *answerWriter) {
@@ -268,31 +259,10 @@ func (a *API) recoverRow(aw *answerWriter) {
 	a.table.Catalog.WriteError(aw.ResponseWriter, aw.r, &Error{Code: codeInternal})
 }
 
-// runSpooled runs a Keyed bytes row over its spooled body, which the
-// fingerprint covers through its digest. The spool file is removed when
-// the handler returns, a panic included.
-func (a *API) runSpooled(w http.ResponseWriter, aw *answerWriter, r *http.Request, b *Binding, d *decoded, limit int) {
-	f, digest, e := a.spool(w, r, aw.ep, limit)
-	if f != nil {
-		defer a.unspool(r, f)
-	}
-	if e != nil {
-		a.table.Catalog.WriteError(w, r, e)
-		return
-	}
-	d.rawBody, d.upload, r.Body = digest, f, io.NopCloser(f)
-	a.run(aw, r, b, d)
-}
-
-// runOwn runs a Raw or Stream handler, once per Idempotency-Key on a Keyed
-// row.
-func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding, d *decoded) {
-	if aw.ep.Keyed {
-		a.keyed(aw, r, aw.ep, d, b.handler.ServeHTTP)
-	} else {
-		markRan(r)
-		b.handler.ServeHTTP(aw, r)
-	}
+// runOwn runs a Raw or Stream handler.
+func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
+	markRan(r)
+	b.handler.ServeHTTP(aw, r)
 	aw.finish()
 }
 
@@ -443,7 +413,6 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 		if d.uploadType, e = uploadMediaType(r, ep); e != nil {
 			return nil, e
 		}
-		d.rawType = r.Header.Get("Content-Type")
 	}
 	if ep.Request == nil {
 		return nil, nil
@@ -753,9 +722,6 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	}
 	if ep.Keyed && o.hold == nil {
 		c.fail("row %q: a Keyed row needs WithHold, which holds its join waiters", ep.Name)
-	}
-	if ep.Keyed && len(ep.RequestTypes) > 0 && o.spoolDir == "" {
-		c.fail("row %q: a Keyed row with RequestTypes needs WithSpoolDir, where its body is spooled", ep.Name)
 	}
 	if len(ep.Changes) > 0 && o.feed == nil {
 		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)

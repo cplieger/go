@@ -63,19 +63,13 @@ type KeptAnswer struct {
 	Scope string
 	// RunID is the request id of the run that produced the answer.
 	RunID string
-	// Body is nil when Oversize.
-	Body []byte
+	Body  []byte
 	// RetryAfter is a kept refusal's; zero on a success.
 	RetryAfter time.Duration
 	// Status is the status the first run answered, a declared success or
 	// a refusal.
 	Status      int
 	Fingerprint [32]byte
-	// BodySum is the SHA-256 of the whole body, kept when Body is not.
-	BodySum [32]byte
-	// Oversize marks an answer kept without its body: its resend answers
-	// idempotency_answer_too_large and never runs the handler.
-	Oversize bool
 	// Unconfirmed marks a record the store holds but will not replay, since
 	// its own state no longer stands behind it: it answers
 	// idempotency_record_stale.
@@ -117,7 +111,6 @@ const (
 	OutcomeReplayed IdempotencyOutcome = "replayed" // a kept answer was written again
 	OutcomeJoined   IdempotencyOutcome = "joined"   // the request waited for the run in flight and wrote its answer
 	OutcomeReused   IdempotencyOutcome = "reused"   // the key was held for another request
-	OutcomeOversize IdempotencyOutcome = "oversize" // the kept answer had no body: idempotency_answer_too_large
 )
 
 // IdempotencyEvent is one outcome on one row, for the app's counters.
@@ -135,7 +128,7 @@ type IdempotencyOptions struct {
 	// Observer is told of each outcome other than a first run.
 	Observer func(IdempotencyEvent)
 	// MaxAnswer is the largest body kept: 64 KiB when zero, else 1 KiB to
-	// 1 MiB. A larger answer is sent whole and kept as Oversize.
+	// 1 MiB. KeepAnswer refuses a larger one with ErrAnswerTooLarge.
 	MaxAnswer int
 	// MaxPerCredential bounds one credential's runs in flight: 1,000 when
 	// zero, else 1 to 10,000.
@@ -314,8 +307,8 @@ func isHintText(s string) bool {
 }
 
 // fingerprint is SHA-256 over the row name and the request as sent: its
-// path values, query and declared headers, its If-Match tag, a bytes body's
-// digest and Content-Type, and a JSON body in canonical form, so a body's
+// path values, query and declared headers, its If-Match tag and a JSON
+// body in canonical form, so a body's
 // spelling changes nothing while a value the decoder would merge (an
 // optional member sent as its zero value) does. Each part is
 // length-prefixed.
@@ -327,6 +320,6 @@ func fingerprint(row string, d *decoded) ([32]byte, error) {
 			return [32]byte{}, err
 		}
 	}
-	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch.String(), string(d.rawBody), d.rawType}, d.sent.path...)
+	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch.String()}, d.sent.path...)
 	return sha256.Sum256([]byte(lengthPrefixed(parts...))), nil
 }

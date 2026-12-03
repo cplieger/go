@@ -248,10 +248,6 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"no feed": {func(_ *testing.T, c *apiCase) { delete(c.opts, "feed") }, []string{
 			`row "jobs.list": a row with Changes needs WithFeed`,
 		}},
-		"a Keyed bytes row with no spool directory": {func(t *testing.T, c *apiCase) {
-			bytesExport(t, c)
-			row(c.tb, "archive.export").Keyed = true
-		}, []string{`row "archive.export": a Keyed row with RequestTypes needs WithSpoolDir`}},
 	})
 }
 
@@ -262,21 +258,6 @@ func fixtureLimiter(t *testing.T) *httpserver.KeyedRateLimiter {
 		t.Fatal(err)
 	}
 	return l
-}
-
-func TestNewAcceptsAKeyedBytesRowWithASpoolDirectory(t *testing.T) {
-	c := newCase(t)
-	row(c.tb, "archive.export").Keyed = true
-	row(c.tb, "archive.export").RequestTypes = []string{"application/octet-stream"}
-	c.opts["spool"] = httpwire.WithSpoolDir(t.TempDir())
-	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		op := opOf(paths, "/api/archive", "post")
-		op["x-idempotency"] = policy(600, nil)
-		op["requestBody"] = map[string]any{
-			"required": true, "content": map[string]any{"application/octet-stream": map[string]any{"schema": map[string]any{}}},
-		}
-	}))
-	c.mustBuild(t)
 }
 
 func TestNewLastOptionWins(t *testing.T) {

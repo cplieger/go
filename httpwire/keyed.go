@@ -41,7 +41,6 @@ type keyedRuns struct {
 	spares  map[[32]byte]int    // lookup-only claims by CredentialSum
 	store   IdempotencyStore
 	observe func(IdempotencyEvent)
-	logged  map[string]bool // rows whose oversize answer with no Result was logged
 	stale   map[string]bool // rows whose stale record was logged
 	// last is the binder's time: never behind the store's mark or any
 	// time the binder handed out.
@@ -171,7 +170,7 @@ func latest(a, b time.Time) time.Time {
 func newKeyedRuns(o IdempotencyOptions, l idemLimits, mark time.Time) *keyedRuns {
 	return &keyedRuns{
 		claims: map[[32]byte]*claim{}, byCred: map[[32]byte]int{}, spares: map[[32]byte]int{}, store: o.Store, observe: o.Observer,
-		logged: map[string]bool{}, stale: map[string]bool{}, lim: l, last: mark.Round(0), swept: time.Now(),
+		stale: map[string]bool{}, lim: l, last: mark.Round(0), swept: time.Now(),
 	}
 }
 
@@ -592,7 +591,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 			s.publish(hs, c, settled{err: unknownOutcome()}, true, kr.call.Expires)
 		}
 	}()
-	buf := newAnswerBuffer(kr.r.Context(), kr, ep.Kind != JSON)
+	buf := newAnswerBuffer(kr.r.Context(), kr)
 	var internal *Error
 	a.runBuffered(buf, kr.r, func(w http.ResponseWriter, r *http.Request) {
 		switch e := a.typed(r, ep, d); {
@@ -612,17 +611,14 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 		a.table.Catalog.WriteError(w, r, internal)
 		return
 	}
-	out, body := a.settle(kr, buf)
+	out := a.settle(kr, buf)
 	published = true
 	s.publish(hs, c, out, out.rec == nil, kr.call.Expires)
-	switch {
-	case out.rec == nil:
+	if out.rec == nil {
 		a.table.Catalog.WriteError(w, r, out.err)
-	case out.rec.Oversize && body == nil:
-		a.table.Catalog.WriteError(w, r, tooLargeToReplay(ep))
-	default:
-		writeKept(w, out.rec, body)
+		return
 	}
+	writeKept(w, out.rec, out.rec.Body)
 }
 
 // runBuffered runs the typed stage and handler into buf. A panic is logged
@@ -640,10 +636,10 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 }
 
 // settle reads the run's outcome from one Confirm, inserting a kept
-// refusal, and answers the record this run wrote, with the leader's body
-// (an Oversize record's frozen candidate when it matches), or
-// outcome_unknown for anything the store does not establish.
-func (a *API) settle(kr *keyedRun, buf *answerBuffer) (out settled, leaderBody []byte) {
+// refusal, and answers the record this run wrote, internal_not_run when
+// none was written after KeepAnswer refused an answer past MaxAnswer, or
+// outcome_unknown for anything else the store does not establish.
+func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	s, ep, r := a.idem, kr.ep, kr.r
 	ans, captured := buf.answer()
 	insert := captured && ans.Status >= http.StatusBadRequest && keepable(ep, &ans, buf.typed)
@@ -651,22 +647,17 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) (out settled, leaderBody [
 	defer cancel()
 	at := s.now()
 	got, found, err := confirm(ctx, s.store, kr.call.Key, &ans, insert, at)
-	if !a.ranOwn(kr, buf, &got, found && err == nil, at, err) {
-		return settled{err: unknownOutcome()}, nil
+	if err == nil && !found && kr.tooLarge.Load() {
+		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
+		return settled{err: &Error{Code: codeNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
 	}
-	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes()) && !got.Oversize) {
+	if !a.ranOwn(kr, buf, &got, found && err == nil, at, err) {
+		return settled{err: unknownOutcome()}
+	}
+	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
 		a.log().ErrorContext(r.Context(), "httpwire: the committed record differs from the handler's answer, which the record replaces", "row", ep.Name)
 	}
-	if !got.Oversize {
-		return settled{rec: &got}, got.Body
-	}
-	if ep.Result == "" {
-		a.logOversize(r, ep)
-	}
-	if captured && buf.over && sameKept(&got, buf) {
-		return settled{rec: &got}, buf.body.Bytes()
-	}
-	return settled{rec: &got}, nil
+	return settled{rec: &got}
 }
 
 // confirm is st's Confirm with a panic answered as its error, so a run
@@ -702,16 +693,6 @@ func (a *API) ranOwn(kr *keyedRun, buf *answerBuffer, got *KeptAnswer, found boo
 	return true
 }
 
-// sameKept reports whether the leader's buffered answer is the Oversize
-// record got: its status, kept headers and digest.
-func sameKept(got *KeptAnswer, buf *answerBuffer) bool {
-	h := buf.header
-	var sum [32]byte
-	copy(sum[:], buf.sum.Sum(nil))
-	return got.Status == cmpStatus(buf.status) && got.ContentType == h.Get("Content-Type") && got.ETag == h.Get("ETag") &&
-		got.Location == h.Get("Location") && got.BodySum == sum
-}
-
 // runBudget is a Keyed run's fixed budget: the server's WriteTimeout, else
 // defaultRowBudget, never an inherited deadline, which may carry no
 // monotonic reading.
@@ -720,12 +701,6 @@ func runBudget(r *http.Request) time.Duration {
 		return srv.WriteTimeout
 	}
 	return defaultRowBudget
-}
-
-func (a *API) logOversize(r *http.Request, ep *Endpoint) {
-	if a.idem.logOnce(a.idem.logged, ep.Name) {
-		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row with no Result answered past MaxAnswer, so its resend cannot replay the result", "row", ep.Name)
-	}
 }
 
 // logOnce reports whether row is new to seen, marking it.
@@ -745,8 +720,8 @@ func cmpStatus(s int) int {
 }
 
 // replay answers a record: idempotency_record_expired past its Expires,
-// idempotency_key_reused under another fingerprint, idempotency_answer_too_large when it was
-// kept with no body, else its status, kept headers and body. Wire-Version
+// idempotency_key_reused under another fingerprint, else its status, kept
+// headers and body. Wire-Version
 // and X-Request-Id are this request's, set before.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, ans *KeptAnswer, joined bool) {
 	switch {
@@ -756,10 +731,6 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [3
 	case ans.Fingerprint != fp:
 		a.reused(w, r, ep)
 		return
-	case ans.Oversize:
-		a.idem.event(ep.Name, OutcomeOversize)
-		a.table.Catalog.WriteError(w, r, tooLargeToReplay(ep))
-		return
 	case joined:
 		a.idem.event(ep.Name, OutcomeJoined)
 	default:
@@ -768,19 +739,10 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [3
 	writeKept(w, ans, ans.Body)
 }
 
-func tooLargeToReplay(ep *Endpoint) *Error {
-	e := &Error{Code: codeTooLarge, Message: "the request completed, and its answer is too large to replay"}
-	if ep.Result != "" {
-		e.remediation = "The request completed; read its result with " + ep.Result + "."
-	}
-	return e
-}
-
 // staleRefusal reports whether ans is a refusal whose code this table no
-// longer answers on ep, logging it once per row. A refusal with no code is
-// a Raw handler's own, which the kept rule keeps by its status.
+// longer answers on ep, logging it once per row.
 func (a *API) staleRefusal(r *http.Request, ep *Endpoint, ans *KeptAnswer) bool {
-	if ans.Status < http.StatusBadRequest || ans.Code == "" {
+	if ans.Status < http.StatusBadRequest {
 		return false
 	}
 	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && slices.Contains(ep.Errors, ans.Code) {

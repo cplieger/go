@@ -29,7 +29,7 @@ const (
 var (
 	keyedUnion = []httpserver.ErrorCode{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
-		codeStoreFull, codeTooLarge, codeRecordExpired, codeRecordStale,
+		codeStoreFull, codeRecordExpired, codeRecordStale,
 		codeOtherSlot, codeStoreDown, codeOutcome, codeHeld,
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
@@ -671,6 +671,8 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 		c.fail("%s: a Keyed row is not a mount row, since its handler decodes the request outside the binder's fingerprint and slot", at)
 	} else if p := keyedProblem(ep); p != "" {
 		c.fail("%s: a Keyed row is not %s", at, p)
+	} else if ep.Keyed {
+		c.keyedScheme(ep, at)
 	}
 	if ep.Window != 0 && (!ep.Keyed || ep.Window < minWindow || ep.Window > maxWindow) {
 		c.fail("%s: Window %v is set only on a Keyed row, from 1 minute to 7 days", at, ep.Window)
@@ -694,6 +696,26 @@ func (c *tableChecker) caching(ep *Endpoint, at string, mount bool) {
 	}
 }
 
+// keyedScheme refuses a Keyed row accepting anything but one scheme that
+// carries its credential in a cookie or a header, so every resend under a
+// key names the same credential kind.
+func (c *tableChecker) keyedScheme(ep *Endpoint, at string) {
+	if len(ep.Access.Schemes) != 1 {
+		c.fail("%s: a Keyed row names exactly one scheme in Access.Schemes, not %d", at, len(ep.Access.Schemes))
+		return
+	}
+	for _, s := range c.t.Schemes {
+		if s.Name != ep.Access.Schemes[0] {
+			continue
+		}
+		switch s.Kind {
+		case SchemeAPIKeyCookie, SchemeAPIKeyHeader, SchemeBearer:
+		default:
+			c.fail("%s: a Keyed row's scheme %q carries its credential in a cookie or header only", at, s.Name)
+		}
+	}
+}
+
 func keyedProblem(ep *Endpoint) string {
 	switch {
 	case !ep.Keyed:
@@ -701,6 +723,10 @@ func keyedProblem(ep *Endpoint) string {
 		return "Public, since its key has no credential to be scoped to"
 	case ep.Kind == Stream:
 		return "a Stream, since a kept answer cannot hold an event stream"
+	case ep.Kind != JSON:
+		return "a Raw or Redirect row, since a kept answer is the JSON answer its binder encodes"
+	case len(ep.RequestTypes) > 0:
+		return "one with RequestTypes, since its fingerprint reads a JSON body only"
 	case ep.ShownOnce:
 		return "ShownOnce, since a replay would show its secret again"
 	case ep.SetsCredential:

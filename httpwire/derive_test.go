@@ -152,7 +152,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"},
+				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"},
 				Keyed: true, Window: 24 * time.Hour, Result: "jobs.list",
 				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
 			},
@@ -270,7 +270,7 @@ var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "ho
 
 var keyedCodes = []httpserver.ErrorCode{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
-	"idempotency_store_full", "idempotency_answer_too_large", "idempotency_record_expired", "idempotency_record_stale",
+	"idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale",
 	"idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit",
 }
 
@@ -619,11 +619,46 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 		"result is a write":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "settings.save" }), []string{`row "jobs.start"`, `"settings.save"`}},
 		"keyed read":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "jobs.get"`, "Keyed", "read"}},
 		"keyed mount":          {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "auth.keyCreate"`, "Keyed", "mount"}},
-		"window on mount":      {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Window = time.Hour }), []string{`row "auth.keyCreate"`, "Window", "Keyed row"}},
-		"result on mount":      {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Result = "auth.keys" }), []string{`row "auth.keyCreate"`, "Result", "Keyed row"}},
-		"held raw":             {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
-		"held stream":          {edit("live.stream", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "live.stream"`, "Held"}},
+		"keyed raw": {addRow(httpwire.Endpoint{
+			Name: "files.put", Method: http.MethodPost, Path: "/files", Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Keyed: true,
+		}), []string{`row "files.put"`, "Keyed", "Raw"}},
+		"keyed bytes request": {addRow(httpwire.Endpoint{
+			Name: "files.import", Method: http.MethodPost, Path: "/files", RequestTypes: []string{"application/octet-stream"},
+			Response: reflect.TypeFor[job](), Keyed: true,
+		}), []string{`row "files.import"`, "Keyed", "RequestTypes"}},
+		"keyed two schemes":        {edit("jobs.start", func(e *httpwire.Endpoint) { e.Access.Schemes = []string{"session", "key"} }), []string{`row "jobs.start"`, "Keyed", "one scheme"}},
+		"keyed client certificate": {keyedOn(httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS}), []string{`row "jobs.start"`, "Keyed", "cookie or header"}},
+		"keyed untyped scheme":     {keyedOn(httpwire.Scheme{Name: "peer", Kind: httpwire.SchemeNone}), []string{`row "jobs.start"`, "Keyed", "cookie or header"}},
+		"window on mount":          {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Window = time.Hour }), []string{`row "auth.keyCreate"`, "Window", "Keyed row"}},
+		"result on mount":          {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Result = "auth.keys" }), []string{`row "auth.keyCreate"`, "Result", "Keyed row"}},
+		"held raw":                 {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
+		"held stream":              {edit("live.stream", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "live.stream"`, "Held"}},
 	})
+}
+
+// keyedOn offers s on the fixture table and makes it jobs.start's only
+// scheme.
+func keyedOn(s httpwire.Scheme) func(*httpwire.Table) {
+	return func(tb *httpwire.Table) {
+		tb.Schemes = append(tb.Schemes, s)
+		row(tb, "jobs.start").Access.Schemes = []string{s.Name}
+	}
+}
+
+func TestDeriveAcceptsAKeyedRowOnOneCookieOrHeaderScheme(t *testing.T) {
+	for name, s := range map[string]httpwire.Scheme{
+		"a session cookie": {Name: "sid", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid2"},
+		"a key header":     {Name: "apikey", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Api-Key"},
+		"a bearer token":   {Name: "token", Kind: httpwire.SchemeBearer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			keyedOn(s)(tb)
+			if _, err := httpwire.Derive(tb, guardCodes); err != nil {
+				t.Errorf("Derive = %v, want nil", err)
+			}
+		})
+	}
 }
 
 // A Keyed row's fingerprint takes its query and body as sent, so a type

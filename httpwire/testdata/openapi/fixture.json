@@ -250,9 +250,6 @@
         "security": [
           {
             "session": ["operate"]
-          },
-          {
-            "key": ["operate"]
           }
         ],
         "summary": "Start a job",

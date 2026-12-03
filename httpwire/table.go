@@ -37,8 +37,8 @@ type Endpoint struct {
 	// parameters, on a write with no Request. A row with neither takes no
 	// body: its handler reads an empty one.
 	RequestTypes []string
-	// Result names the read row that returns a Keyed row's result, for an
-	// answer too large to replay.
+	// Result names the read row that returns a Keyed row's result, which a
+	// client reads when it cannot tell whether its write ran.
 	Result string
 
 	// Successes are the success statuses the row answers besides Status. A
@@ -72,7 +72,9 @@ type Endpoint struct {
 	Window time.Duration
 	Kind   Kind
 
-	Keyed   bool // takes an Idempotency-Key
+	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
+	// naming one cookie or header scheme in Access.Schemes.
+	Keyed   bool
 	IfMatch bool // takes If-Match naming the Tag it was read at
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.

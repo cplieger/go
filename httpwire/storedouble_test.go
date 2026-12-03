@@ -3,7 +3,6 @@ package httpwire_test
 import (
 	"bytes"
 	"context"
-	"net/http"
 	"sync"
 	"time"
 
@@ -142,20 +141,11 @@ func keepJSON[R any](ctx context.Context, s committer, resp R, err error) (R, er
 		return resp, err
 	}
 	if c, ok := httpwire.Idempotency(ctx); ok {
-		if ans, kept := httpwire.KeepAnswer(ctx, resp, nil); kept {
+		if ans, kept, _ := httpwire.KeepAnswer(ctx, resp, nil); kept {
 			s.commit(c, ans)
 		}
 	}
 	return resp, nil
-}
-
-// keepRaw commits what a Keyed Raw handler wrote to w, as keepJSON does.
-func keepRaw(w http.ResponseWriter, r *http.Request, s committer) {
-	if c, ok := httpwire.Idempotency(r.Context()); ok && s != nil {
-		if ans, kept := httpwire.KeepWritten(w); kept {
-			s.commit(c, ans)
-		}
-	}
 }
 
 // commit is a handler's write in its effect's transaction.

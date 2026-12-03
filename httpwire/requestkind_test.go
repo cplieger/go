@@ -36,7 +36,7 @@ type importResult struct {
 
 // requestKindTable holds one row per request kind: runners.delete takes
 // none, files.render typed JSON, and snapshot.import and snapshot.check
-// bytes, the first Keyed.
+// bytes.
 func requestKindTable(t testing.TB) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
@@ -55,7 +55,7 @@ func requestKindTable(t testing.TB) *httpwire.Table {
 			{
 				Name: "snapshot.import", Method: http.MethodPost, Path: "/snapshot", Summary: "Import a snapshot", Description: "Imports a snapshot.",
 				RequestTypes: []string{"application/octet-stream", "application/zip"}, Response: reflect.TypeFor[importResult](),
-				Access: session, Keyed: true, MaxBody: importMax,
+				Access: session, MaxBody: importMax,
 			},
 			{
 				Name: "snapshot.check", Method: http.MethodPost, Path: "/snapshot/check", Summary: "Check a snapshot", Description: "Checks a snapshot.",
@@ -69,9 +69,7 @@ func requestKindTable(t testing.TB) *httpwire.Table {
 type requestKindFixture struct {
 	api     *httpwire.API
 	log     *logSink
-	dir     string
-	version string // the document's Wire-Version
-	store   *memStore
+	version string   // the document's Wire-Version
 	deleted []string // the body each runners.delete run read
 	imports int
 	mu      sync.Mutex
@@ -98,7 +96,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &requestKindFixture{dir: t.TempDir(), log: &logSink{}, version: httpwire.WireVersion(doc), store: newMemStore()}
+	f := &requestKindFixture{log: &logSink{}, version: httpwire.WireVersion(doc)}
 	bindings := []httpwire.Binding{
 		httpwire.BindRaw("runners.delete", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
@@ -121,12 +119,11 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 			w.Header().Set("Content-Type", "text/vtt")
 			_, _ = io.WriteString(w, "WEBVTT "+b.Name)
 		})),
-		httpwire.Bind("snapshot.import", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
+		httpwire.Bind("snapshot.import", func(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
 			f.mu.Lock()
 			f.imports++
 			f.mu.Unlock()
-			ans, err := readUpload(c)
-			return keepJSON(ctx, f.store, ans, err)
+			return readUpload(c)
 		}),
 		httpwire.Bind("snapshot.check", func(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
 			return readUpload(c)
@@ -137,10 +134,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 		httpwire.WithGuard(fixtureGuard{}),
 		httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
 		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
-		httpwire.WithSpoolDir(f.dir),
 		httpwire.WithLogger(slog.New(f.log)),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store}),
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -149,18 +143,14 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	return f
 }
 
-// upload sends body as media under key, with no Content-Length when
-// unannounced.
-func (f *requestKindFixture) upload(target, body, media, key string, unannounced bool) *httptest.ResponseRecorder {
+// upload sends body as media, with no Content-Length when unannounced.
+func (f *requestKindFixture) upload(target, body, media string, unannounced bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	if unannounced {
 		r.Body, r.ContentLength = io.NopCloser(io.MultiReader(strings.NewReader(body))), -1
 	}
 	if media != "" {
 		r.Header.Set("Content-Type", media)
-	}
-	if key != "" {
-		r.Header.Set("Idempotency-Key", key)
 	}
 	r.Header.Set("Wire-Version", f.version)
 	rec := httptest.NewRecorder()
@@ -212,15 +202,15 @@ func TestRequestKinds(t *testing.T) {
 			t.Errorf("answer %d %q %q, want 200 and the WebVTT", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 		}
 	})
-	for _, row := range []struct{ name, target, key string }{
-		{"a Keyed bytes upload", "/api/snapshot", testKey("k1")},
-		{"a bytes upload", "/api/snapshot/check", ""},
+	for _, row := range []struct{ name, target string }{
+		{"a bytes upload", "/api/snapshot"},
+		{"a second bytes row's upload", "/api/snapshot/check"},
 	} {
 		t.Run(row.name+" reaches the typed handler exactly", func(t *testing.T) {
 			f := newRequestKinds(t)
 			body := "\x00\xffsnapshot\r\n"
 			for _, unannounced := range []bool{false, true} {
-				rec := f.upload(row.target, body, "application/octet-stream", row.key, unannounced)
+				rec := f.upload(row.target, body, "application/octet-stream", unannounced)
 				got := resultOf(t, rec)
 				if rec.Code != http.StatusOK || got.Bytes != len(body) || got.Sum != hexSum(body) || got.Type != "application/octet-stream" {
 					t.Errorf("unannounced %v: answer %d %+v, want 200 with the body's %d bytes and digest", unannounced, rec.Code, got, len(body))
@@ -230,10 +220,7 @@ func TestRequestKinds(t *testing.T) {
 		t.Run(row.name+" at the cap is read whole", func(t *testing.T) {
 			f := newRequestKinds(t)
 			body := strings.Repeat("x", importMax)
-			rec := f.upload(row.target, body, "application/zip", row.key, true)
-			if row.key == "" {
-				rec = f.upload(row.target, body, "application/octet-stream", "", true)
-			}
+			rec := f.upload(row.target, body, "application/octet-stream", true)
 			if got := resultOf(t, rec); rec.Code != http.StatusOK || got.Bytes != importMax {
 				t.Errorf("answer %d %+v, want 200 with %d bytes", rec.Code, got, importMax)
 			}
@@ -241,12 +228,9 @@ func TestRequestKinds(t *testing.T) {
 		for name, unannounced := range map[string]bool{"announced": false, "unannounced": true} {
 			t.Run(row.name+" over the cap is refused, "+name, func(t *testing.T) {
 				f := newRequestKinds(t)
-				rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", row.key, unannounced)
+				rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", unannounced)
 				if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "body_too_large" {
 					t.Errorf("answer %d %s, want 413 body_too_large", rec.Code, rec.Body)
-				}
-				if got := dirNames(f.dir); len(got) != 0 {
-					t.Errorf("spool directory %v, want it empty", got)
 				}
 				if lines := f.log.all(); len(lines) != 0 {
 					t.Errorf("log %v, want no line: the client sent too much, no bug ran", lines)
@@ -256,7 +240,7 @@ func TestRequestKinds(t *testing.T) {
 		for name, media := range map[string]string{"another media type": "text/plain", "no media type": "", "a JSON body": "application/json"} {
 			t.Run(row.name+" with "+name+" is refused", func(t *testing.T) {
 				f := newRequestKinds(t)
-				rec := f.upload(row.target, "data", media, row.key, false)
+				rec := f.upload(row.target, "data", media, false)
 				if rec.Code != http.StatusUnsupportedMediaType || codeOf(t, rec) != "unsupported_media_type" || f.runs() != 0 {
 					t.Errorf("answer %d %s after %d runs, want 415 unsupported_media_type and no run", rec.Code, rec.Body, f.runs())
 				}
@@ -268,73 +252,8 @@ func TestRequestKinds(t *testing.T) {
 	}
 	t.Run("a media type's parameters and case do not matter", func(t *testing.T) {
 		f := newRequestKinds(t)
-		if rec := f.upload("/api/snapshot/check", "data", "Application/Octet-Stream; x=1", "", false); rec.Code != http.StatusOK {
+		if rec := f.upload("/api/snapshot/check", "data", "Application/Octet-Stream; x=1", false); rec.Code != http.StatusOK {
 			t.Errorf("answer %d %s, want 200", rec.Code, rec.Body)
-		}
-	})
-	t.Run("a lost reply resent with the same key replays", func(t *testing.T) {
-		f := newRequestKinds(t)
-		first := f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), false)
-		again := f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), true)
-		if first.Code != http.StatusOK || again.Code != http.StatusOK || again.Body.String() != first.Body.String() || f.runs() != 1 {
-			t.Errorf("answers %d %q then %d %q after %d runs, want the first answer replayed and one run", first.Code, first.Body, again.Code, again.Body, f.runs())
-		}
-		if got := dirNames(f.dir); len(got) != 0 {
-			t.Errorf("spool directory %v, want it empty", got)
-		}
-	})
-	t.Run("the same bytes under another media type are reused", func(t *testing.T) {
-		f := newRequestKinds(t)
-		f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), false)
-		rec := f.upload("/api/snapshot", "the archive", "application/zip", testKey("k1"), false)
-		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || f.runs() != 1 {
-			t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, f.runs())
-		}
-	})
-	t.Run("another body under the key is reused", func(t *testing.T) {
-		f := newRequestKinds(t)
-		f.upload("/api/snapshot", "the archive", "application/octet-stream", testKey("k1"), false)
-		rec := f.upload("/api/snapshot", "another archive", "application/octet-stream", testKey("k1"), false)
-		if rec.Code != http.StatusUnprocessableEntity || codeOf(t, rec) != "idempotency_key_reused" || f.runs() != 1 {
-			t.Errorf("answer %d %s after %d runs, want idempotency_key_reused and one run", rec.Code, rec.Body, f.runs())
-		}
-	})
-}
-
-func TestDeriveRefusesRequestTypes(t *testing.T) {
-	for name, edit := range map[string]func(*httpwire.Endpoint){
-		"a Request beside RequestTypes": func(ep *httpwire.Endpoint) { ep.Request = reflect.TypeFor[renderBody]() },
-		"a GET with RequestTypes":       func(ep *httpwire.Endpoint) { ep.Method = http.MethodGet; ep.Keyed = false },
-		"an empty media type":           func(ep *httpwire.Endpoint) { ep.RequestTypes = []string{""} },
-		"a bare type":                   func(ep *httpwire.Endpoint) { ep.RequestTypes = []string{"application"} },
-		"a wildcard":                    func(ep *httpwire.Endpoint) { ep.RequestTypes = []string{"application/*"} },
-		"a parameter":                   func(ep *httpwire.Endpoint) { ep.RequestTypes = []string{"text/plain; charset=utf-8"} },
-		"a media type twice":            func(ep *httpwire.Endpoint) { ep.RequestTypes = []string{"application/zip", "Application/Zip"} },
-	} {
-		t.Run(name, func(t *testing.T) {
-			tb := requestKindTable(t)
-			edit(&tb.Endpoints[2])
-			if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), "snapshot.import") {
-				t.Errorf("Derive = %v, want a refusal naming snapshot.import", err)
-			}
-		})
-	}
-	t.Run("the union of a bytes row", func(t *testing.T) {
-		d, err := httpwire.Derive(requestKindTable(t), guardCodes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, ep := range d.Endpoints {
-			bytesRow, write := len(ep.RequestTypes) > 0, ep.Method != http.MethodGet
-			for code, want := range map[string]bool{
-				"unsupported_media_type": bytesRow || ep.Request != nil,
-				"body_too_large":         bytesRow || ep.Request != nil,
-				"bad_body":               ep.Request != nil,
-			} {
-				if got := containsCode(ep.Errors, code); got != want && write {
-					t.Errorf("%s: %s in the union is %v, want %v", ep.Name, code, got, want)
-				}
-			}
 		}
 	})
 }
@@ -361,9 +280,7 @@ func TestNewChecksRequestTypes(t *testing.T) {
 		}, httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{}),
 			httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
 			httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
-			httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
-			httpwire.WithSpoolDir(t.TempDir()),
-			httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}))
+		)
 		return err
 	}
 	edit := func(t *testing.T, path, method string, f func(op map[string]any)) []byte {
@@ -411,25 +328,6 @@ func TestNewChecksRequestTypes(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a Keyed bytes row needs WithSpoolDir", func(t *testing.T) {
-		tb := requestKindTable(t)
-		_, err := httpwire.New(tb, []httpwire.Binding{
-			httpwire.BindRaw("runners.delete", http.NotFoundHandler()),
-			httpwire.BindRaw("files.render", http.NotFoundHandler()),
-			httpwire.Bind("snapshot.import", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
-				return importResult{}, nil
-			}),
-			httpwire.Bind("snapshot.check", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
-				return importResult{}, nil
-			}),
-		}, httpwire.WithSchema(committed), httpwire.WithGuard(fixtureGuard{}),
-			httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-			httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
-			httpwire.WithHold(func(next http.Handler) http.Handler { return next }))
-		if err == nil || !strings.Contains(err.Error(), "snapshot.import") || !strings.Contains(err.Error(), "WithSpoolDir") {
-			t.Errorf("New = %v, want a WithSpoolDir refusal naming snapshot.import", err)
-		}
-	})
 }
 
 func containsCode[C ~string](codes []C, code string) bool {

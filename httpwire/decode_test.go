@@ -581,10 +581,15 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 			t.Errorf("answered %s %v, want bad_body =required", env.Code, fieldCodes(env))
 		}
 	})
-	t.Run("a Raw row with no declared body", func(t *testing.T) {
-		sf := newSpool(t)
-		if rec := sf.send("plain text", testKey("k"), 0); rec.Code != http.StatusOK || sf.runs() != 1 {
-			t.Errorf("answer %d %q after %d runs, want the handler run", rec.Code, rec.Body, sf.runs())
+	t.Run("a bytes body on a Raw row", func(t *testing.T) {
+		api, runs := rawWriteAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write([]byte("zip"))
+		})
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, exportUpload("plain"))
+		if rec.Code != http.StatusOK || *runs != 1 {
+			t.Errorf("answer %d %q after %d runs, want the handler run", rec.Code, rec.Body, *runs)
 		}
 	})
 	t.Run("before the idempotency key", func(t *testing.T) {

@@ -14,7 +14,6 @@ export const WIRE_CODES = [
   "cursor_invalid",
   "held_limit",
   "host_not_allowed",
-  "idempotency_answer_too_large",
   "idempotency_credential_changed",
   "idempotency_in_flight",
   "idempotency_key_invalid",

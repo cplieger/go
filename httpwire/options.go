@@ -23,7 +23,6 @@ type options struct {
 	floor       *ClientFloor
 	sealer      *sealed.Sealer
 	logger      *slog.Logger
-	spoolDir    string
 	schema      []byte
 	idem        IdempotencyOptions
 	keyRateSet  bool
@@ -95,14 +94,6 @@ type ClientFloor struct {
 // the table names a ClientHeader, with Below and Message set.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
-}
-
-// WithSpoolDir names the private directory a Keyed row's RequestTypes body
-// is spooled in; New requires it for such a row. New removes the regular files in dir
-// named httpwire-spool-*, which a crash left, and nothing else; it refuses a
-// dir it cannot read.
-func WithSpoolDir(dir string) Option {
-	return func(o *options) { o.spoolDir = dir }
 }
 
 // WithFeed sets the change feed whose position seeds Feed-Position on every

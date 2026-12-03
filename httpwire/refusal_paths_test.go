@@ -159,11 +159,8 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	})
 	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(ctx context.Context, c httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
 		if c.Body.Kind == "big" {
-			call, _ := httpwire.Idempotency(ctx)
-			ans, _ := httpwire.KeepAnswer(ctx, job{ID: "new"}, nil)
-			ans.Oversize, ans.Body = true, nil
-			f.store.commit(call, ans)
-			return job{ID: big}, nil
+			_, _, tooLarge := httpwire.KeepAnswer(ctx, job{ID: big}, nil)
+			return job{}, tooLarge
 		}
 		return keepJSON(ctx, f.store, job{ID: "new"}, f.handlerError(answerOf(ctx)))
 	})
@@ -556,8 +553,7 @@ func driveKeyed(d *drove) {
 	big := func(tg *rowTarget) {
 		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", testKey("b"), hCred, "s:big"}
 	}
-	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"big"}`, "Idempotency-Key", testKey("b"), hCred, "s:big"))
-	d.send(row, "idempotency_answer_too_large", big)
+	d.send(row, "internal_not_run", big)
 	d.send(row, "outcome_unknown", func(tg *rowTarget) {
 		tg.header = []string{"Idempotency-Key", testKey("lib"), hHandler, "store_unavailable", hCred, "s:lib"}
 	})

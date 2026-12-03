@@ -144,13 +144,7 @@
             "session": []
           }
         ],
-        "summary": "Import a snapshot",
-        "x-idempotency": {
-          "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
-          "scope": "credential,operation",
-          "window_s": 600
-        }
+        "summary": "Import a snapshot"
       }
     },
     "/api/snapshot/check": {

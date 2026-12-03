@@ -719,7 +719,6 @@
                   "properties": {
                     "code": {
                       "enum": [
-                        "idempotency_answer_too_large",
                         "idempotency_in_flight",
                         "wire_mismatch"
                       ],

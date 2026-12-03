@@ -78,7 +78,7 @@ func TestSettlementHoldsTheSlot(t *testing.T) {
 			kf.noCommit = true
 			kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 				c, _ := httpwire.Idempotency(ctx)
-				ans, _ := httpwire.KeepAnswer(ctx, jobAnswer{ID: "kept"}, nil)
+				ans, _, _ := httpwire.KeepAnswer(ctx, jobAnswer{ID: "kept"}, nil)
 				edit(&ans)
 				kf.store.put(c.Key, ans)
 				return jobAnswer{ID: "kept"}, nil
@@ -187,40 +187,70 @@ func TestAnArrivalWhoseContextEndedRunsNothing(t *testing.T) {
 	}
 }
 
-// A Keyed Raw producer's status, headers and bytes are buffered until
-// settlement, so a flush before a panic sends nothing of them.
-func TestNoByteReachesTheWireBeforeSettlement(t *testing.T) {
-	sf := newSpool(t)
-	sf.write = func(w http.ResponseWriter) {
-		w.Header().Set("Content-Type", "text/plain")
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte("partial"))
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
-		panic("after a flush")
-	}
-	rec := sf.send("archive", testKey("b"), 7)
-	if rec.Code != http.StatusBadGateway || codeOf(t, rec) != "outcome_unknown" || strings.Contains(rec.Body.String(), "partial") {
-		t.Errorf("answered %d %q, want 502 outcome_unknown with none of the handler's bytes", rec.Code, rec.Body)
-	}
-}
-
-func TestKeepWrittenFreezesTheRawAnswer(t *testing.T) {
-	sf := newSpool(t)
-	first := sf.send("archive", testKey("k"), 7)
-	again := sf.send("archive", testKey("k"), 7)
-	if first.Code != http.StatusOK || first.Body.String() != "imported archive" || again.Body.String() != "imported archive" || sf.runs() != 1 {
-		t.Errorf("answered %d %q, then %q after %d runs, want the frozen answer twice after 1", first.Code, first.Body, again.Body, sf.runs())
-	}
-	if first.Header().Get("Content-Length") != "16" {
-		t.Errorf("Content-Length %q, want the frozen length 16", first.Header().Get("Content-Length"))
-	}
-}
-
 func TestOutcomeUnknownJoinsTheKeyedUnion(t *testing.T) {
 	ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs", Keyed: true, Access: session}
 	if u := httpwire.Union(&httpwire.Table{Catalog: httpwire.NewCatalog()}, &ep, nil); !slices.Contains(u, "outcome_unknown") {
 		t.Errorf("the union %q lacks outcome_unknown", u)
+	}
+}
+
+// stale_version is the one library code a Keyed handler's refusal is kept
+// with: the handler finds the precondition failed before any effect.
+func TestAReturnedStaleVersionIsKept(t *testing.T) {
+	s := newMemStore()
+	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+	kf.saveErr = &httpwire.Error{Code: "stale_version", Message: "the note changed since it was read"}
+	save := func(kf *keyedFixture) *httptest.ResponseRecorder {
+		return kf.do(http.MethodPut, "/api/notes", `{"text":"x"}`, testKey("s"), "If-Match", `"00000000000000aa.1"`)
+	}
+	first := save(kf)
+	if first.Code != http.StatusPreconditionFailed || codeOf(t, first) != "stale_version" {
+		t.Fatalf("the run answered %d %q, want 412 stale_version", first.Code, first.Body)
+	}
+	if ans, ok := s.lastConfirm(); !ok || ans.Code != "stale_version" {
+		t.Errorf("Confirm was handed %+v, want the stale_version refusal to insert", ans)
+	}
+	restarted := newKeyed(t, httpwire.IdempotencyOptions{Store: s.again()}, nil)
+	if rec := save(restarted); rec.Body.String() != first.Body.String() || restarted.runsOf("notes.save") != 0 {
+		t.Errorf("after a restart a resend answered %q after %d runs, want %q replayed with no run", rec.Body, restarted.runsOf("notes.save"), first.Body)
+	}
+}
+
+// An answer past MaxAnswer commits nothing: KeepAnswer answers
+// ErrAnswerTooLarge, latched whatever the handler returns, and the leader
+// answers internal_not_run while the slot holds.
+func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
+	for name, ret := range map[string]func(error) error{
+		"the handler returns the error": func(err error) error { return err },
+		"the handler returns success":   func(error) error { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: kib}, nil)
+			var got error
+			kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+				resp := jobAnswer{ID: "big", Pad: strings.Repeat("p", 2*kib)}
+				ans, kept, tooLarge := httpwire.KeepAnswer(ctx, resp, nil)
+				got = tooLarge
+				if kept || ans.Body != nil {
+					t.Errorf("KeepAnswer answered kept %v and %d body bytes, want nothing kept", kept, len(ans.Body))
+				}
+				return resp, ret(tooLarge)
+			}
+			kf.noCommit = true
+			first := kf.quickJob(testKey("t"))
+			again := kf.quickJob(testKey("t"))
+			if !errors.Is(got, httpwire.ErrAnswerTooLarge) {
+				t.Errorf("KeepAnswer's error is %v, want ErrAnswerTooLarge", got)
+			}
+			if first.Code != http.StatusInternalServerError || codeOf(t, first) != "internal_not_run" {
+				t.Errorf("the run answered %d %q, want 500 internal_not_run", first.Code, first.Body)
+			}
+			if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
+				t.Errorf("a resend answered %q after %d runs, want outcome_unknown from the hold after 1", codeOf(t, again), kf.runsOf("jobs.quick"))
+			}
+			if !kf.log.has("ERROR", "MaxAnswer") {
+				t.Errorf("logs %q lack the answer past MaxAnswer", kf.log.all())
+			}
+		})
 	}
 }

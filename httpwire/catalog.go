@@ -39,7 +39,6 @@ const (
 	codeInFlight        = "idempotency_in_flight"
 	codeUpgrade         = "upgrade_required"
 	codeStoreFull       = "idempotency_store_full"
-	codeTooLarge        = "idempotency_answer_too_large"
 	codeBadHeader       = "bad_header"
 	codeOutcome         = "outcome_unknown"
 	codeStale           = "stale_version"
@@ -71,7 +70,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeCursor:          {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
 	codeIfMatchReq:      {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
 	codeIfMatchBad:      {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
-	codeStale:           {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag."},
+	codeStale:           {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag.", NoEffect: true},
 	codeWire:            {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
 	codeKeyInvalid:      {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
 	codeKeyRequired:     {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
@@ -79,7 +78,6 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeKeyReused:       {Status: http.StatusUnprocessableEntity, Remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.", NoEffect: true},
 	codeInFlight:        {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
 	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
-	codeTooLarge:        {Status: http.StatusConflict, Remediation: "The request completed; its result is no longer replayable."},
 	"upgrade_required":  {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
 	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
 	codePerson:          {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
