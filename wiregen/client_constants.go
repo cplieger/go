@@ -39,8 +39,8 @@ func (g *generator) emitClientConstants(w *strings.Builder) {
 }
 
 // emitTableMaps writes a table's ERROR_CODES, each code of every client row's
-// union once in first-seen order, and the feed's KINDS, LOGGED_SOURCES and
-// CHANGES.
+// union once in first-seen order, the feed's KINDS and LOGGED_SOURCES, and
+// CHANGES of the client rows by name.
 func (g *generator) emitTableMaps(w *strings.Builder) {
 	t := g.Table
 	var codes, entries []string
@@ -75,16 +75,27 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 	w.WriteString("\n/** The feed sources a store log stands behind, so a reader can catch up. */\n")
 	w.WriteString("export const LOGGED_SOURCES = [" + strings.Join(logged, ", ") + "] as const;\n")
 
+	g.emitChanges(w)
+}
+
+// emitChanges writes CHANGES: the change kinds each client read row serves,
+// by row name.
+func (g *generator) emitChanges(w *strings.Builder) {
+	served := map[string][]string{}
+	for _, row := range tableRows(g.Table) {
+		served[row.Name] = row.Changes
+	}
 	var rows, changes []string
-	for _, row := range tableRows(t) {
-		if len(row.Changes) == 0 {
+	for _, e := range g.clientEndpoints() {
+		kinds := served[e.Name]
+		if len(kinds) == 0 {
 			continue
 		}
-		quoted := make([]string, len(row.Changes))
-		for i, k := range row.Changes {
+		quoted := make([]string, len(kinds))
+		for i, k := range kinds {
 			quoted[i] = tsQuote(k)
 		}
-		rows = append(rows, row.Name)
+		rows = append(rows, e.Name)
 		changes = append(changes, "["+strings.Join(quoted, ", ")+"]")
 	}
 	writeRecord(w, "The change kinds each read row serves, by row name.", "CHANGES", rows, changes)

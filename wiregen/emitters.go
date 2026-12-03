@@ -950,9 +950,10 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 // decodeEventFrame, which decodes one frame and throws on an unknown name.
 func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString(g.o.headerComment)
+	events := g.clientEvents()
 	decoders := map[string]bool{}
 	types := map[string]bool{}
-	for _, ev := range g.Events {
+	for _, ev := range events {
 		decoders[g.decoderName(ev.Data.Name)] = true
 		types[g.tsName(ev.Data.Name)] = true
 	}
@@ -961,21 +962,21 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString("import type { Decoder } from \"" + g.validatorsSpec(g.o.eventsFilename) + "\";\n\n")
 
 	w.WriteString("export type EventFrame =")
-	for _, ev := range g.Events {
+	for _, ev := range events {
 		w.WriteString("\n  | { readonly event: \"" + tsStringLiteral(ev.Name) + "\"; readonly data: " + g.tsName(ev.Data.Name) + " }")
 	}
 	w.WriteString(";\n\n")
 	w.WriteString("export type EventName = EventFrame[\"event\"];\n\n")
 
 	w.WriteString("export const EVENT_DECODERS: { readonly [K in EventName]: Decoder<globalThis.Extract<EventFrame, { readonly event: K }>[\"data\"]> } = {\n")
-	for _, ev := range g.Events {
+	for _, ev := range events {
 		w.WriteString("  " + tsLiteralKey(ev.Name) + ": " + g.decoderName(ev.Data.Name) + ",\n")
 	}
 	w.WriteString("};\n\n")
 
 	w.WriteString("export function decodeEventFrame(event: string, data: unknown): EventFrame {\n")
 	w.WriteString("  switch (event) {\n")
-	for _, ev := range g.Events {
+	for _, ev := range events {
 		lit := "\"" + tsStringLiteral(ev.Name) + "\""
 		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + g.decoderName(ev.Data.Name) + "(data) };\n")
 	}

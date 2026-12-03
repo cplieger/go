@@ -266,34 +266,31 @@ const (
 )
 
 // checkDocumentOnly records DocumentOnly as a set, refusing every name that
-// is no endpoint and any stream endpoint.
+// is no endpoint.
 func (g *generator) checkDocumentOnly() error {
 	g.documentOnly = map[string]bool{}
 	for _, n := range g.DocumentOnly {
 		g.documentOnly[n] = true
 	}
+	rows := make(map[string]bool, len(g.endpoints))
 	for i := range g.endpoints {
-		e := &g.endpoints[i]
-		if !g.documentOnly[e.Name] {
-			continue
-		}
-		if e.Kind == endpointEventStream {
-			return fmt.Errorf("wiregen: row %s is a Stream row, whose frames the events module writes, so DocumentOnly cannot leave it out of the TS files", e.Name)
-		}
+		rows[g.endpoints[i].Name] = true
 	}
 	var unknown []string
-	for _, n := range slices.Sorted(maps.Keys(g.documentOnly)) {
-		if !slices.ContainsFunc(g.endpoints, func(e endpoint) bool { return e.Name == n }) {
+	for n := range g.documentOnly {
+		if !rows[n] {
 			unknown = append(unknown, strconv.Quote(n))
 		}
 	}
+	slices.Sort(unknown)
 	if len(unknown) > 0 {
 		return fmt.Errorf("wiregen: DocumentOnly names no row %s", strings.Join(unknown, ", "))
 	}
 	return nil
 }
 
-// clientEndpoints is every endpoint the client module writes, by name.
+// clientEndpoints is every endpoint the TS files carry, by name: all but the
+// DocumentOnly rows.
 func (g *generator) clientEndpoints() []*endpoint {
 	var out []*endpoint
 	for i := range g.endpoints {
@@ -305,40 +302,64 @@ func (g *generator) clientEndpoints() []*endpoint {
 }
 
 // validateEndpoints rejects a structurally invalid endpoint table before any
-// package is loaded, claiming each endpoint's identifiers in taken.
-// Field-level checks that need the loaded types are validateEndpointTypes'.
+// package is loaded, claiming each client endpoint's identifiers in taken.
+// Names, routes and paths are the document's, so every row is checked; TS
+// names only the client module's rows bind. Field-level checks that need the
+// loaded types are validateEndpointTypes'.
 func (g *generator) validateEndpoints(taken map[string]string) error {
-	routes, paths, tsNames := map[string]string{}, map[string]string{}, map[string]string{}
+	names, routes, paths, tsNames := map[string]bool{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for i := range g.endpoints {
 		e := &g.endpoints[i]
 		if err := validateEndpoint(e); err != nil {
 			return err
 		}
-		switch prev, dup := tsNames[e.tsName()]; {
-		case dup && prev == e.Name:
+		if names[e.Name] {
 			return fmt.Errorf("wiregen: endpoint name %s is registered twice", e.Name)
-		case dup:
-			return fmt.Errorf("wiregen: endpoints %s and %s both take the TS name %s; rename one", prev, e.Name, e.tsName())
 		}
-		tsNames[e.tsName()] = e.Name
-		template := pathTemplate(e.Path)
-		if prev, ok := paths[template]; ok && prev != e.Path {
-			return fmt.Errorf("wiregen: paths %s and %s differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev, e.Path)
+		names[e.Name] = true
+		if !g.documentOnly[e.Name] {
+			if err := claimTSName(e, tsNames, taken); err != nil {
+				return err
+			}
 		}
-		paths[template] = e.Path
-		route := e.Method + " " + template
-		if prev, dup := routes[route]; dup {
-			return fmt.Errorf("wiregen: endpoints %s and %s are both %s %s", prev, e.Name, e.Method, e.Path)
-		}
-		routes[route] = e.Name
-		if err := validateEndpointErrors(e); err != nil {
+		if err := claimRoute(e, paths, routes); err != nil {
 			return err
 		}
-		if err := e.claimIdents(taken); err != nil {
+		if err := validateEndpointErrors(e); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// claimRoute claims e's path template and route, refusing a path differing
+// from a claimed one only in placeholder names and a route claimed twice.
+func claimRoute(e *endpoint, paths, routes map[string]string) error {
+	template := pathTemplate(e.Path)
+	if prev, ok := paths[template]; ok && prev != e.Path {
+		return fmt.Errorf("wiregen: paths %s and %s differ only in placeholder names, which OpenAPI forbids (https://spec.openapis.org/oas/v3.1.0#paths-object)", prev, e.Path)
+	}
+	paths[template] = e.Path
+	route := e.Method + " " + template
+	if prev, dup := routes[route]; dup {
+		return fmt.Errorf("wiregen: endpoints %s and %s are both %s %s", prev, e.Name, e.Method, e.Path)
+	}
+	routes[route] = e.Name
+	return nil
+}
+
+// claimTSName checks the TS name client endpoint e binds and claims it and
+// every identifier derived from it.
+func claimTSName(e *endpoint, tsNames, taken map[string]string) error {
+	fn := e.tsName()
+	if !isValidTSIdent(fn) || tsReservedWords[fn] {
+		return fmt.Errorf("wiregen: endpoint name %q gives the TS name %q, which is not a valid, unreserved TS identifier", e.Name, fn)
+	}
+	if prev, dup := tsNames[fn]; dup {
+		return fmt.Errorf("wiregen: endpoints %s and %s both take the TS name %s; rename one", prev, e.Name, fn)
+	}
+	tsNames[fn] = e.Name
+	return e.claimIdents(taken)
 }
 
 // claimIdents records the identifiers the client emits for e in taken,
@@ -371,9 +392,6 @@ func validateEndpoint(e *endpoint) error {
 	}
 	if slices.Contains(strings.Split(e.Name, "."), "") {
 		return fmt.Errorf("wiregen: endpoint name %q has an empty dot-separated part", e.Name)
-	}
-	if fn := e.tsName(); !isValidTSIdent(fn) || tsReservedWords[fn] {
-		return fmt.Errorf("wiregen: endpoint name %q gives the TS name %q, which is not a valid, unreserved TS identifier", e.Name, fn)
 	}
 	if !endpointMethods[e.Method] {
 		return fmt.Errorf("wiregen: endpoint %s has unknown method %q", e.Name, e.Method)

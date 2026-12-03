@@ -1,6 +1,7 @@
 package wiregen_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -820,23 +821,58 @@ func TestGolden_Table(t *testing.T) {
 }
 
 // A DocumentOnly row keeps its operation in the document New checks and
-// leaves every client artifact: its descriptor, function, ENDPOINTS entry and
-// the ERROR_CODES entries no client row answers.
+// leaves every TS file: its descriptor, function, ENDPOINTS entry, the
+// ERROR_CODES entries no client row answers, the types only it reaches and
+// a stream's events no client stream carries. Its TS name claims nothing.
 func TestDocumentOnlyRows(t *testing.T) {
-	d := derivedTable(t)
-	only := []string{"files.get", "jobs.start"}
+	d := derivedTable(t, withHiddenRows)
+	only := []string{"client.request", "events.mirror", "files.get", "foo.bar.baz", "jobs.start"}
+	// The baseline hides only the rows whose TS names a visible row or the
+	// client module already binds.
 	full := tableRegistry(t, d)
+	full.DocumentOnly = []string{"client.request", "foo.bar.baz"}
 	r := tableRegistry(t, d)
 	r.DocumentOnly = only
 	fullDoc, doc := mustGen(t, full.openapiFile), mustGen(t, r.openapiFile)
 	if doc != fullDoc {
 		t.Errorf("the document changed with DocumentOnly %v", only)
 	}
+	for _, name := range []string{"files.get", "events.mirror", "foo.bar.baz", "client.request"} {
+		if !strings.Contains(doc, `"operationId": "`+name+`"`) {
+			t.Errorf("the document lacks %s", name)
+		}
+	}
+	if !strings.Contains(doc, `"mirror_tick"`) {
+		t.Error("the document lacks events.mirror's own event mirror_tick")
+	}
 	client := mustGen(t, r.clientFile)
-	for _, s := range []string{`"files.get"`, "filesGet", "FilesGet", `"jobs.start"`, "jobsStart", "JobsStart"} {
+	for _, s := range []string{`"files.get"`, "filesGet", "FilesGet", `"jobs.start"`, "jobsStart", "JobsStart", `"foo.bar.baz"`, `"client.request"`, `"events.mirror"`} {
 		if strings.Contains(client, s) {
 			t.Errorf("the client carries %s", s)
 		}
+	}
+	if !strings.Contains(client, "export function fooBarBaz(") {
+		t.Error("the client lacks the visible foo.barBaz's function")
+	}
+	for _, f := range []struct {
+		name string
+		gen  func(context.Context) (string, error)
+	}{{"types", r.typesFile}, {"decoders", r.decodersFile}, {"events", r.eventsFile}} {
+		out := mustGen(t, f.gen)
+		if strings.Contains(out, "FileParams") {
+			t.Errorf("the %s module carries FileParams, which only the hidden files.get reaches", f.name)
+		}
+		if strings.Contains(out, "mirror_tick") {
+			t.Errorf("the %s module carries mirror_tick, which only the hidden events.mirror streams", f.name)
+		}
+	}
+	for _, s := range []string{"export interface Job ", "export interface JobStart "} {
+		if !strings.Contains(mustGen(t, r.typesFile), s) {
+			t.Errorf("the types module lacks %q, which visible jobs.import shares with hidden jobs.start", s)
+		}
+	}
+	if !strings.Contains(mustGen(t, r.eventsFile), `"note_changed"`) {
+		t.Error("the events module lacks note_changed, which the visible events.stream shares with the hidden events.mirror")
 	}
 	var want []string
 	for _, ep := range tableRows(d) {
@@ -856,8 +892,17 @@ func TestDocumentOnlyRows(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("ERROR_CODES keys = %v, want the client rows' codes %v", got, want)
 	}
+	t.Run("a hidden feed row writes no FEED_VERSION", func(t *testing.T) {
+		r := tableRegistry(t, derivedTable(t, withHiddenRows))
+		r.DocumentOnly = []string{"client.request", "events.stream", "foo.bar.baz"}
+		if client := mustGen(t, r.clientFile); strings.Contains(client, "FEED_VERSION") {
+			t.Error("the client exports FEED_VERSION with the feed row hidden")
+		}
+	})
 	t.Run("New starts from the document", func(t *testing.T) {
-		opts := append(productOptions(t), httpwire.WithSchema([]byte(doc)))
+		r := tableRegistry(t, derivedTable(t))
+		r.DocumentOnly = []string{"files.get", "jobs.start"}
+		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, r.openapiFile))))
 		if _, err := httpwire.New(table.Table(), productBindings(), opts...); err != nil {
 			t.Fatalf("New refused the document: %v", err)
 		}
@@ -868,10 +913,9 @@ func TestDocumentOnlyRows(t *testing.T) {
 		want string
 	}{
 		{"a name that is no row", []string{"notes.list", "nope", "files.gte"}, `DocumentOnly names no row "files.gte", "nope"`},
-		{"a stream row", []string{"events.stream"}, "row events.stream is a Stream row"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, d)
+			r := tableRegistry(t, derivedTable(t))
 			r.DocumentOnly = c.only
 			_, err := r.openapiFile(t.Context())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -879,4 +923,23 @@ func TestDocumentOnlyRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+// withHiddenRows adds rows a client cannot carry beside the fixture's own: a
+// TS name a visible row takes, one the client module binds itself, and a
+// second stream sharing an event with events.stream beside one of its own.
+func withHiddenRows(tbl *httpwire.Table) {
+	access := tbl.Endpoints[0].Access
+	note := reflect.TypeFor[table.Note]()
+	changed := reflect.TypeFor[table.NoteChanged]()
+	tbl.Endpoints = append(tbl.Endpoints,
+		httpwire.Endpoint{Name: "foo.bar.baz", Method: http.MethodGet, Path: "/foo/a", Summary: "A", Description: "A.", Response: note, Access: access},
+		httpwire.Endpoint{Name: "foo.barBaz", Method: http.MethodGet, Path: "/foo/b", Summary: "B", Description: "B.", Response: note, Access: access},
+		httpwire.Endpoint{Name: "client.request", Method: http.MethodGet, Path: "/client", Summary: "C", Description: "C.", Response: note, Access: access},
+		httpwire.Endpoint{
+			Name: "events.mirror", Method: http.MethodGet, Path: "/events/mirror", Summary: "Mirror", Description: "Mirrors the events.",
+			Kind: httpwire.Stream, Access: access,
+			Events: []httpwire.Event{{Name: "note_changed", Data: changed}, {Name: "mirror_tick", Data: changed}},
+		},
+	)
 }

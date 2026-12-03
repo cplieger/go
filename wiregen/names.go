@@ -338,7 +338,7 @@ func (g *generator) claimIdents() (map[string]string, error) {
 	}
 	claim("the validators module", validatorsExports...)
 	claim("the types module", enumValuesIdent)
-	if len(g.Events) > 0 {
+	if len(g.clientEvents()) > 0 {
 		claim("the events module", eventsIdents...)
 	}
 	if len(g.clientEndpoints()) > 0 {

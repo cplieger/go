@@ -165,3 +165,33 @@ func TestFeedVersionConstant(t *testing.T) {
 		}
 	})
 }
+
+// CHANGES lists the client's read rows by operationId, whatever order the
+// table declares them in, and leaves out a DocumentOnly row.
+func TestChangesSortedAndVisible(t *testing.T) {
+	forward := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource)).clientFile)
+	reversed := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource, func(tbl *httpwire.Table) {
+		slices.Reverse(tbl.Endpoints)
+	})).clientFile)
+	if forward != reversed {
+		t.Errorf("reversing the table's rows changed the client:\n%s\nreversed:\n%s", changesBlock(forward), changesBlock(reversed))
+	}
+	if got, want := changesBlock(forward), "  \"notes.list\": [\"notes\"],\n  \"notes.read\": [\"notes\", \"jobs\"],\n"; got != want {
+		t.Errorf("CHANGES =\n%s\nwant\n%s", got, want)
+	}
+	r := tableRegistry(t, derivedTable(t, withSecondSource))
+	r.DocumentOnly = []string{"notes.list"}
+	if got, want := changesBlock(mustGen(t, r.clientFile)), "  \"notes.read\": [\"notes\", \"jobs\"],\n"; got != want {
+		t.Errorf("CHANGES with notes.list hidden =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// changesBlock is the entries of client's CHANGES record.
+func changesBlock(client string) string {
+	_, rest, ok := strings.Cut(client, "export const CHANGES = {\n")
+	if !ok {
+		return ""
+	}
+	block, _, _ := strings.Cut(rest, "} as const;")
+	return block
+}

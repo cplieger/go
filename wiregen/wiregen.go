@@ -98,9 +98,9 @@ type Registry struct {
 	Unions    []Union
 	Constants []Const
 	// DocumentOnly names rows written into the OpenAPI document and left out
-	// of the client module: no descriptor, function, ENDPOINTS entry or
-	// ERROR_CODES entry of their own. A name that is no row, and a stream
-	// row, whose frames the events module writes, are refused.
+	// of every TS file: no descriptor, function, ENDPOINTS, ERROR_CODES or
+	// CHANGES entry, type or event that only they reach, and no TS name
+	// claimed. A name that is no row is refused.
 	DocumentOnly []string
 	// Events are the frames a types-only registry writes into the events
 	// module, by name; a Table gives its stream rows' own.
@@ -377,6 +377,9 @@ type generator struct {
 	wireVersion string
 	Registry
 	o options
+	// registered counts the leading Types the registry, or a Table's
+	// envelope, lists; registerTypes appends the referenced ones after them.
+	registered int
 }
 
 // enumDef is one registered enum's package and wire members, in declaration
@@ -538,6 +541,7 @@ func (g *generator) registerNames() error {
 // records each referenced type's first role. It returns the bare names taken,
 // for the enums to share.
 func (g *generator) registerTypes() (map[string]string, error) {
+	g.registered = len(g.Types)
 	g.typeNames = make(map[string]string, len(g.Types))
 	g.typeRoles = map[string]string{}
 	seen := make(map[string]string, len(g.Types)+len(g.Enums))
