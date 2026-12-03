@@ -138,3 +138,100 @@ func TestDeriveRefusesCacheable(t *testing.T) {
 		"cacheable on a mount row": {edit("auth.keys", func(e *httpwire.Endpoint) { e.Cacheable = true }), []string{`row "auth.keys"`, "Cacheable"}},
 	})
 }
+
+// A Cacheable row's 2xx and 304 carry no Account-Hint, since a cached hint
+// would be stale for the next account, and keep their policy; its refusals
+// and every other answer carry the hint and no-store, as does a Cacheable
+// success setting a cookie (RFC 9111 section 3).
+func TestACacheableSuccessCarriesNoHint(t *testing.T) {
+	const kept = "private, max-age=86400"
+	for name, tc := range map[string]struct {
+		cacheable bool
+		want, cc  string
+		cookie    bool
+		hint      bool
+	}{
+		"a cacheable 200":               {true, "", kept, false, false},
+		"a cacheable 304":               {true, "304", kept, false, false},
+		"a cacheable refusal":           {true, "error", "no-store", false, true},
+		"a cacheable 200 with a cookie": {true, "", "no-store", true, false},
+		"a 200 not cacheable":           {false, "", "no-store", false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := cacheHandler(kept)
+			if tc.cookie {
+				inner := h
+				h = func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Set-Cookie", "seen=1")
+					inner(w, r)
+				}
+			}
+			r := httptest.NewRequest(http.MethodGet, "/api/poster", nil)
+			r.Header.Set("Want", tc.want)
+			if tc.want == "304" {
+				r.Header.Set("If-None-Match", `"v1"`)
+			}
+			rec := httptest.NewRecorder()
+			cacheAPI(t, tc.cacheable, h).ServeHTTP(rec, r)
+			if got := rec.Header().Get("Cache-Control"); got != tc.cc {
+				t.Errorf("Cache-Control = %q, want %q", got, tc.cc)
+			}
+			if got := rec.Header().Values("Account-Hint"); tc.hint != (len(got) == 1 && got[0] == `""`) || !tc.hint && got != nil {
+				t.Errorf("Account-Hint = %q, want it %v", got, tc.hint)
+			}
+		})
+	}
+}
+
+// accountGuard admits every request, its session the Session header names.
+type accountGuard struct{ fixtureGuard }
+
+func (accountGuard) AccountHint(r *http.Request) (string, bool) {
+	s := r.Header.Get("Session")
+	return s, s != ""
+}
+
+// A Cacheable row whose content differs by account puts the account in its
+// validator (the row author's duty), so a revalidation under another
+// account is a 200 of that account's body, never a 304 of the first's.
+func TestARevalidationUnderAnotherAccount(t *testing.T) {
+	tb := conditionalTable()
+	tb.Endpoints[0].Cacheable = true
+	h := func(w http.ResponseWriter, r *http.Request) {
+		account, _ := accountGuard{}.AccountHint(r)
+		etag := `"v1-` + account + `"`
+		w.Header().Set("ETag", etag)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = w.Write([]byte("poster of " + account))
+	}
+	api, err := httpwire.New(tb, []httpwire.Binding{httpwire.BindRaw("poster.get", http.HandlerFunc(h)), httpwire.BindRaw("poster.plain", http.HandlerFunc(h))},
+		httpwire.WithSchema(conditionalDoc(t)), httpwire.WithGuard(accountGuard{}))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	get := func(session, inm string) *httptest.ResponseRecorder {
+		r := request(http.MethodGet, "/api/poster", "", "Session", session, "Account-Expect", `"`+session+`"`)
+		if inm != "" {
+			r.Header.Set("If-None-Match", inm)
+		}
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, r)
+		return rec
+	}
+	first := get("YWNjb3VudGFhY2NvdW50YWFj", "")
+	x := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || x == "" {
+		t.Fatalf("A's read answered %d ETag %q, want 200 with an ETag", first.Code, x)
+	}
+	if again := get("YWNjb3VudGFhY2NvdW50YWFj", x); again.Code != http.StatusNotModified {
+		t.Errorf("A's revalidation answered %d, want 304", again.Code)
+	}
+	b := get("YWNjb3VudGJhY2NvdW50YmFj", x)
+	if b.Code != http.StatusOK || b.Body.String() != "poster of YWNjb3VudGJhY2NvdW50YmFj" || b.Header().Get("ETag") == x {
+		t.Errorf("B's revalidation with A's ETag answered %d %q ETag %q, want 200 with B's body and validator", b.Code, b.Body, b.Header().Get("ETag"))
+	}
+}

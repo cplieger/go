@@ -343,9 +343,7 @@ func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
 	c.shape(ep, at)
 	c.textParts(ep, at, r.mount)
 	c.kindAndStatus(ep, at)
-	if ep.Cacheable && (r.mount || ep.Kind != Raw || ep.Method != http.MethodGet) {
-		c.fail("%s: Cacheable is set only on a Raw GET row the binder serves", at)
-	}
+	c.caching(ep, at, r.mount)
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
 	}
@@ -682,6 +680,20 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 	}
 }
 
+// caching checks Cacheable and SetsCredential, the marks that change what
+// the writer puts on an answer.
+func (c *tableChecker) caching(ep *Endpoint, at string, mount bool) {
+	if ep.Cacheable && (mount || ep.Kind != Raw || ep.Method != http.MethodGet) {
+		c.fail("%s: Cacheable is set only on a Raw GET row the binder serves", at)
+	}
+	if ep.SetsCredential && !mount && ep.Kind == JSON {
+		c.fail("%s: SetsCredential is set only on a Raw, Stream or Redirect row or a mount row, whose handler writes the credential", at)
+	}
+	if ep.SetsCredential && ep.Cacheable {
+		c.fail("%s: Cacheable and SetsCredential exclude each other, since a cached answer sets no credential", at)
+	}
+}
+
 func keyedProblem(ep *Endpoint) string {
 	switch {
 	case !ep.Keyed:
@@ -691,6 +703,8 @@ func keyedProblem(ep *Endpoint) string {
 		return "a Stream, since a kept answer cannot hold an event stream"
 	case ep.ShownOnce:
 		return "ShownOnce, since a replay would show its secret again"
+	case ep.SetsCredential:
+		return "SetsCredential, since a replay could not set the lost answer's credential"
 	case !isWrite(ep.Method):
 		return "a read, since only a write needs a key"
 	}

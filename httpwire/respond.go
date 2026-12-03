@@ -135,11 +135,13 @@ func (w *answerWriter) refuseBody() {
 
 // restoreHeader puts back the header the row started with, the binder's
 // and the app's middleware's, before a refusal replaces a handler's
-// answer: what the handler set or overwrote is undone.
+// answer: what the handler set or overwrote is undone, a hint it named
+// through SetAccountHint included.
 func (w *answerWriter) restoreHeader() {
 	h := w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
+	hintOf(w.r).unname()
 }
 
 // cappedBody notes when its reader hits the cap http.MaxBytesReader holds

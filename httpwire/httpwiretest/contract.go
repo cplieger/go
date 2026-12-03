@@ -58,9 +58,9 @@ func WithSameShape(s SameShape) Option {
 
 // Contract serves each case through api and fails t, naming the row, on any
 // answer outside the row's shapes in the document api was built with (a
-// status, body, media type, envelope, Wire-Version, this request's
-// X-Request-Id or Cache-Control, which a refusal sends as no-store; a refusal's request_id may name an earlier request, as a
-// replay's does, and a HEAD answer's body is not read), and fails every
+// status, body, media type or envelope; a refusal's request_id may name an
+// earlier request, as a replay's does, and a HEAD answer's body is not
+// read), and fails every
 // write row, mount rows included, whose union holds outcome_unknown and that
 // is not Keyed. docs/testing.md lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
@@ -211,18 +211,16 @@ type answer struct {
 }
 
 func (c *checker) serve(ep *httpwire.Endpoint, r *http.Request) *httptest.ResponseRecorder {
-	r, id := wirelink.RequestID(r)
 	rec := httptest.NewRecorder()
 	c.api.ServeHTTP(rec, r)
 	a := answer{rec: rec, fail: func(format string, args ...any) {
 		c.t.Errorf("httpwiretest: row %q, %s %s answered %d: %s", ep.Name, r.Method, r.URL.RequestURI(), rec.Code, fmt.Sprintf(format, args...))
 	}}
-	c.check(ep, r, id, a)
+	c.check(ep, r, a)
 	return rec
 }
 
-func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, id string, a answer) {
-	c.headers(id, a)
+func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	st := a.rec.Code
 	if c.conditionalAnswer(ep, r, a) {
 		return
@@ -242,30 +240,6 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, id string, a ans
 		a.fail("success status %d is not declared; the row declares %v", st, sortedKeys(statuses))
 	case r.Method != http.MethodHead:
 		c.refusal(ep, a)
-	}
-}
-
-// headers checks what every answer carries: this API's Wire-Version, this
-// request's X-Request-Id, and a Cache-Control, no-store on a refusal.
-func (c *checker) headers(id string, a answer) {
-	h := a.rec.Header()
-	switch v := h.Get("Wire-Version"); {
-	case v == "":
-		a.fail("no Wire-Version header")
-	case v != c.version:
-		a.fail("Wire-Version %q; the API's is %q", v, c.version)
-	}
-	switch got := h.Get(httpserver.HeaderRequestID); {
-	case got == "":
-		a.fail("no X-Request-Id header")
-	case got != id:
-		a.fail("X-Request-Id %q is not this request's id %q", got, id)
-	}
-	switch cc := h.Get("Cache-Control"); {
-	case cc == "":
-		a.fail("no Cache-Control header")
-	case a.rec.Code >= 400 && cc != "no-store":
-		a.fail("a refusal with Cache-Control %q; a refusal is no-store", cc)
 	}
 }
 

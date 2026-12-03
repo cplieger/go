@@ -130,14 +130,22 @@ type handlerAnswer struct{}
 
 func answerOf(ctx context.Context) string { s, _ := ctx.Value(handlerAnswer{}).(string); return s }
 
-func newDrive(t *testing.T) *driveFixture {
+func newDrive(t *testing.T) *driveFixture { t.Helper(); return newDriveWith(t, nil) }
+
+// newDriveWith is newDrive with edit applied to the table first.
+func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	t.Helper()
 	f := &driveFixture{release: make(chan struct{}), version: httpwire.WireVersion(apiDoc(t))}
 	c := newCase(t)
+	if edit != nil {
+		edit(c.tb)
+	}
 	f.catalog = c.tb.Catalog
 	c.tb.Mounts[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if code := r.Header.Get(hMount); code != "" {
-			f.refuse(w, r, httpserver.ErrorCode(code))
+			if !scripted(w, r, code) {
+				f.refuse(w, r, httpserver.ErrorCode(code))
+			}
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -171,6 +179,9 @@ func newDrive(t *testing.T) *driveFixture {
 			f.catalog.WriteError(w, r, e)
 			return
 		}
+		if scripted(w, r, answerOf(r.Context())) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
 	}))
@@ -180,7 +191,9 @@ func newDrive(t *testing.T) *driveFixture {
 		case "panic":
 			panic("stream failed")
 		default:
-			f.refuse(w, r, httpserver.ErrorCode(code))
+			if !scripted(w, r, code) {
+				f.refuse(w, r, httpserver.ErrorCode(code))
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -209,7 +222,11 @@ func newDrive(t *testing.T) *driveFixture {
 	})
 	c.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if code := r.Header.Get(hHold); code != "" {
+			switch code := r.Header.Get(hHold); code {
+			case "":
+			case "strip":
+				w = strippingWriter{w}
+			default:
 				f.refuse(w, r, httpserver.ErrorCode(code))
 				return
 			}

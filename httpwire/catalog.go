@@ -494,6 +494,10 @@ func logError(r *http.Request, msg string, args ...any) {
 	if r != nil {
 		ctx = r.Context()
 	}
+	logErrorContext(ctx, msg, args...)
+}
+
+func logErrorContext(ctx context.Context, msg string, args ...any) {
 	l, _ := ctx.Value(loggerKey{}).(*slog.Logger)
 	if l == nil {
 		l = slog.Default()

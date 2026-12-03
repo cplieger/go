@@ -101,13 +101,14 @@ type route struct {
 
 // ServeHTTP answers upgrade_required for a client below the floor, before
 // routing, then a row, or method_not_allowed with Allow when the path is a
-// row's under another method, or not_found. Every answer carries
-// Wire-Version, the request's X-Request-Id and Cache-Control: no-store,
-// except a Cacheable row's 2xx and 304; a mount row's handler starts from
-// no-store and owns what it sends.
+// row's under another method or a HEAD would reach a SetsCredential row,
+// or not_found. Every answer goes through commitWriter.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set(headerWireVersion, a.version)
-	r = withMark(withRequestID(w, r))
+	r, id := requestIDOf(r)
+	r = withMark(r)
+	cw := &commitWriter{ResponseWriter: w, hint: &hintCell{}, version: a.version, id: id}
+	w = cw
+	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
 	if a.logger != nil {
 		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
 	}
@@ -115,15 +116,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h, _ := a.mux.Handler(r)
-	if rt, ok := h.(*route); ok && rt.mount {
-		w.Header().Set("Cache-Control", "no-store")
-		a.mux.ServeHTTP(w, r)
-		return
-	}
-	cw := &cacheWriter{ResponseWriter: w}
-	w = cw
-	if rt, ok := h.(*route); ok {
-		cw.cacheable = rt.ep.Cacheable
+	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
+		cw.cacheable, cw.hint.setsCredential = rt.ep.Cacheable, rt.ep.SetsCredential
 		a.mux.ServeHTTP(w, r)
 		return
 	}
@@ -133,13 +127,6 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeNotFound, Message: "no route matches the path"})
-}
-
-// withRequestID gives the answer and r's context r's request id.
-func withRequestID(w http.ResponseWriter, r *http.Request) *http.Request {
-	r, id := requestIDOf(r)
-	w.Header().Set(httpserver.HeaderRequestID, id)
-	return r
 }
 
 // requestIDOf answers r's request id, the context's, else a valid inbound
@@ -154,9 +141,10 @@ func requestIDOf(r *http.Request) (out *http.Request, id string) {
 	return r.WithContext(httpserver.WithRequestID(r.Context(), id)), id
 }
 
-func isRoute(h http.Handler) bool {
-	_, ok := h.(*route)
-	return ok
+// headToCredential reports a HEAD the mux routes to a SetsCredential GET
+// row: HEAD never sets a credential.
+func headToCredential(r *http.Request, rt *route) bool {
+	return r.Method == http.MethodHead && rt.ep.SetsCredential
 }
 
 // allowMethods is sorted, as Allow lists them.
@@ -169,7 +157,8 @@ func (a *API) allowed(r *http.Request) string {
 	for _, m := range allowMethods {
 		probe := r.WithContext(r.Context())
 		probe.Method = m
-		if h, _ := a.mux.Handler(probe); isRoute(h) {
+		h, _ := a.mux.Handler(probe)
+		if rt, ok := h.(*route); ok && !headToCredential(probe, rt) {
 			allow = append(allow, m)
 		}
 	}
@@ -360,6 +349,9 @@ func (a *API) mountHandler(ep *Endpoint, mounted http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, e)
 			return
 		}
+		if _, _, ok := a.resolveHint(w, r, ep); !ok {
+			return
+		}
 		markRan(r)
 		mounted.ServeHTTP(w, r)
 	}))
@@ -528,36 +520,48 @@ func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// expected refuses a request whose Account-Expect is malformed or names
-// another account than the principal's hint, and a session's write naming
-// none, so a screen built for one account never acts as another.
+// expected resolves the request's account hint, then refuses a request
+// whose Account-Expect is malformed or names another account than it, and
+// a write naming none by a session or to a SetsCredential row, so a screen
+// built for one account never acts as another.
 func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
 	write := isWrite(ep.Method)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hint, session := "", false
-		if a.o.guard != nil {
-			hint, session = a.o.guard.AccountHint(r)
-		}
-		if !session {
-			hint = ""
-		} else if hint == "" || !isHintText(hint) {
-			a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with an empty or unprintable hint", "row", ep.Name)
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+		hint, session, ok := a.resolveHint(w, r, ep)
+		if !ok {
 			return
 		}
 		vs := r.Header.Values(headerAccountExpect)
-		ok := len(vs) == 0 && (!session || !write)
+		ok = len(vs) == 0 && (!write || !session && !ep.SetsCredential)
 		if len(vs) == 1 {
 			got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
 			ok = parsed && got == hint
 		}
 		if !ok {
-			w.Header().Set(headerAccountHint, sfString(hint))
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeAccountMismatch, Message: "the request was built for another account than the one signed in"})
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// resolveHint answers the principal's hint, "" for one that is not a
+// session, and makes it the answer's Account-Hint. A session with an empty
+// or unprintable hint is the Guard's bug: it answers internal_not_run and
+// reports false.
+func (a *API) resolveHint(w http.ResponseWriter, r *http.Request, ep *Endpoint) (hint string, session, ok bool) {
+	if a.o.guard != nil {
+		hint, session = a.o.guard.AccountHint(r)
+	}
+	if !session {
+		hint = ""
+	} else if hint == "" || !isHintText(hint) {
+		a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with an empty or unprintable hint", "row", ep.Name)
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+		return "", false, false
+	}
+	hintOf(r).resolve(hint)
+	return hint, session, true
 }
 
 // scoped carries the admitted request's credential and cursor owner in its

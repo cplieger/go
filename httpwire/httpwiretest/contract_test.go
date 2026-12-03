@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
@@ -77,34 +76,25 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		check string
 		want  []string
 	}{
-		"an extra field":                     {s: body(`"name"`, `"extra":1,"name"`), want: []string{"extra"}},
-		"a missing required field":           {s: body(`"state":"on",`, ""), want: []string{`"state"`, "required"}},
-		"a value off its enum":               {s: body(`"on"`, `"dim"`), want: []string{`"state"`, "enum"}},
-		"a string a byte over its bound":     {s: body(`"p"`, `"123456789"`), want: []string{`"name"`, "range"}},
-		"a null under a count of one":        {s: body(`["x"]`, "null"), want: []string{`"tags"`, "required"}},
-		"an array under its count":           {s: body(`["x"]`, "[]"), want: []string{`"tags"`, "range"}},
-		"a date-time with no offset":         {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{"does not decode"}},
-		"a date-time off RFC 3339":           {s: body(`"name"`, `"at":"2026-11-15 10:00","name"`), want: []string{"does not decode"}},
-		"a body cut short":                   {s: script{body: goodProbe[:20]}, want: []string{`at ""`, "malformed"}},
-		"a union case with another's field":  {s: body(`"radius":1`, `"radius":1,"side":2`), want: []string{"shape.side", "union"}},
-		"a union case with another's tag":    {s: body(`"circle"`, `"square"`), want: []string{"shape", "union"}},
-		"an undeclared success status":       {s: script{status: http.StatusAccepted, body: goodProbe}, want: []string{"202", "not declared"}},
-		"a code outside the union":           {s: script{refuse: "stale_version"}, want: []string{`"stale_version"`, "union"}},
-		"an envelope at another status":      {s: script{refuse: "probe_missing", status: http.StatusConflict}, want: []string{`"probe_missing"`, "404"}},
-		"a body that is no envelope":         {s: script{status: http.StatusNotFound, body: `{"error":"gone"}`}, want: []string{"envelope"}},
-		"an X-Request-Id of another request": {s: script{body: goodProbe, header: map[string]string{"X-Request-Id": "another-id"}}, want: []string{`X-Request-Id "another-id"`, "this request's"}},
+		"an extra field":                    {s: body(`"name"`, `"extra":1,"name"`), want: []string{"extra"}},
+		"a missing required field":          {s: body(`"state":"on",`, ""), want: []string{`"state"`, "required"}},
+		"a value off its enum":              {s: body(`"on"`, `"dim"`), want: []string{`"state"`, "enum"}},
+		"a string a byte over its bound":    {s: body(`"p"`, `"123456789"`), want: []string{`"name"`, "range"}},
+		"a null under a count of one":       {s: body(`["x"]`, "null"), want: []string{`"tags"`, "required"}},
+		"an array under its count":          {s: body(`["x"]`, "[]"), want: []string{`"tags"`, "range"}},
+		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{"does not decode"}},
+		"a date-time off RFC 3339":          {s: body(`"name"`, `"at":"2026-11-15 10:00","name"`), want: []string{"does not decode"}},
+		"a body cut short":                  {s: script{body: goodProbe[:20]}, want: []string{`at ""`, "malformed"}},
+		"a union case with another's field": {s: body(`"radius":1`, `"radius":1,"side":2`), want: []string{"shape.side", "union"}},
+		"a union case with another's tag":   {s: body(`"circle"`, `"square"`), want: []string{"shape", "union"}},
+		"an undeclared success status":      {s: script{status: http.StatusAccepted, body: goodProbe}, want: []string{"202", "not declared"}},
+		"a code outside the union":          {s: script{refuse: "stale_version"}, want: []string{`"stale_version"`, "union"}},
+		"an envelope at another status":     {s: script{refuse: "probe_missing", status: http.StatusConflict}, want: []string{`"probe_missing"`, "404"}},
+		"a body that is no envelope":        {s: script{status: http.StatusNotFound, body: `{"error":"gone"}`}, want: []string{"envelope"}},
 		"a request_id that is no request id": {
 			s:    script{status: http.StatusNotFound, body: `{"code":"probe_missing","message":"m","remediation":"r","request_id":"a b"}`},
 			want: []string{`request_id "a b"`, "not a valid request id"},
 		},
-		"no Cache-Control": {s: script{body: goodProbe, drop: []string{"Cache-Control"}}, want: []string{"no Cache-Control"}},
-		"a cacheable refusal": {
-			s: script{refuse: "probe_missing", header: map[string]string{"Cache-Control": "max-age=60"}}, want: []string{`Cache-Control "max-age=60"`, "no-store"},
-		},
-		"no Wire-Version":              {s: script{body: goodProbe, drop: []string{"Wire-Version"}}, want: []string{"Wire-Version"}},
-		"another Wire-Version":         {s: script{body: goodProbe, header: map[string]string{"Wire-Version": "0123456789abcdef"}}, want: []string{"Wire-Version", "0123456789abcdef"}},
-		"no X-Request-Id":              {s: script{body: goodProbe, drop: []string{"X-Request-Id"}}, want: []string{"no X-Request-Id"}},
-		"an invalid X-Request-Id":      {s: script{body: goodProbe, header: map[string]string{"X-Request-Id": "a b"}}, want: []string{`X-Request-Id "a b"`}},
 		"an envelope of another media": {s: script{refuse: "probe_missing", header: map[string]string{"Content-Type": "text/plain"}}, want: []string{"error envelope is"}},
 		"a JSON body of another media": {s: script{body: goodProbe, header: map[string]string{"Content-Type": "text/plain"}}, want: []string{"Content-Type"}},
 		"no body":                      {s: script{}, want: []string{"decode"}},
@@ -243,40 +233,6 @@ func TestContractPassesAReplayedRefusal(t *testing.T) {
 			t.Errorf("Contract failed a replayed refusal: %s", s)
 		}
 	})
-}
-
-// The answer's X-Request-Id is the case's own id when its request carries
-// one, in its context or as a valid inbound header.
-func TestContractTakesTheCasesOwnRequestID(t *testing.T) {
-	inbound := request(t, http.MethodGet, "/api/probe?missing", "")
-	inbound.Header.Set("X-Request-Id", "case-id")
-	inContext := request(t, http.MethodGet, "/api/probe?missing", "")
-	inContext = inContext.WithContext(httpserver.WithRequestID(inContext.Context(), "context-id"))
-	inContext.Header.Set("X-Request-Id", "case-id")
-	for name, tc := range map[string]struct {
-		r    *http.Request
-		want string
-	}{
-		"an inbound header":   {inbound, "case-id"},
-		"the request context": {inContext, "context-id"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newFixture(t, false)
-			r := record(t, func(tb testing.TB) {
-				httpwiretest.Contract(tb, f.api, []httpwiretest.Case{{Row: "probe.get", Request: tc.r}})
-			})
-			for _, s := range r.failures {
-				t.Errorf("Contract failed an answer under the case's id %q: %s", tc.want, s)
-			}
-			f.scripts["GET /api/probe?missing"] = script{refuse: "probe_missing", header: map[string]string{"X-Request-Id": "another-id"}}
-			r = record(t, func(tb testing.TB) {
-				httpwiretest.Contract(tb, f.api, []httpwiretest.Case{{Row: "probe.get", Request: tc.r}})
-			})
-			if !r.failed(`X-Request-Id "another-id"`, `"`+tc.want+`"`) {
-				t.Errorf("failures %q; want one naming the case's id %q", r.failures, tc.want)
-			}
-		})
-	}
 }
 
 // sameShapeCases cover every read row with Changes: jobs.mine, jobs.all with
