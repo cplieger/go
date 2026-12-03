@@ -74,36 +74,62 @@ func (s *slots) release() {
 	s.free++
 }
 
-// pace waits for the next Background start, Spacing after the last one. A
-// caller that leaves gives its start back when no later start was taken.
-func (g *Gate) pace(ctx context.Context) error {
+// start is a Background call's place in the spacing: at is the start it
+// took, prev the one before it, and the zero start is no place.
+type start struct{ at, prev time.Time }
+
+// pace waits for the next Background start, Spacing after the last one, and
+// returns the start it took. A caller that leaves gives its start back.
+func (g *Gate) pace(ctx context.Context) (start, error) {
 	g.mu.Lock()
 	now := time.Now()
-	at, prev := now, g.lastStart
-	if next := prev.Add(g.cfg.Spacing); !prev.IsZero() && next.After(at) {
-		at = next
+	s := start{at: now, prev: g.lastStart}
+	if next := s.prev.Add(g.cfg.Spacing); !s.prev.IsZero() && next.After(now) {
+		s.at = next
 	}
-	g.lastStart = at
+	g.lastStart = s.at
 	g.mu.Unlock()
-	d := at.Sub(now)
+	d := s.at.Sub(now)
 	if d <= 0 {
-		return nil
+		return s, nil
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	var err error
 	select {
 	case <-t.C:
-		return nil
+		return s, nil
 	case <-ctx.Done():
 		err = ctx.Err()
 	case <-g.stop:
 		err = g.stopErr
 	}
-	g.mu.Lock()
-	if g.lastStart.Equal(at) {
-		g.lastStart = prev
+	g.giveBack(s)
+	return start{}, err
+}
+
+// begin moves s to now once its call holds a slot, so the next start is
+// Spacing after the call's real start, when no later start was taken.
+func (g *Gate) begin(s *start) {
+	if s.at.IsZero() {
+		return
 	}
-	g.mu.Unlock()
-	return err
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if now := time.Now(); g.lastStart.Equal(s.at) && now.After(s.at) {
+		g.lastStart, s.at = now, now
+	}
+}
+
+// giveBack returns s, taken by a call that never started, when no later
+// start was taken.
+func (g *Gate) giveBack(s start) {
+	if s.at.IsZero() {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.lastStart.Equal(s.at) {
+		g.lastStart = s.prev
+	}
 }

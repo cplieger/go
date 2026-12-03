@@ -227,6 +227,60 @@ func TestPaceCancelled(t *testing.T) {
 	})
 }
 
+// TestPaceStartTakenWithSlot: a Background call that waits for a slot past
+// its paced start takes its start when it holds the slot, so the next one
+// waits Spacing from the call's real start.
+func TestPaceStartTakenWithSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 5 * time.Second }).Bind(secret("key-a"))
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Background, returns(nil))
+		var wg sync.WaitGroup
+		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
+		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
+		var second time.Duration
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = b.Call(t.Context(), callgate.Background, func(context.Context) error { second = time.Since(start); return nil })
+		}()
+		time.Sleep(30 * time.Second)
+		free1()
+		free2()
+		wg.Wait()
+		<-done
+		var third time.Duration
+		_ = b.Call(t.Context(), callgate.Background, func(context.Context) error { third = time.Since(start); return nil })
+		if second != 30*time.Second || third != 35*time.Second {
+			t.Errorf("Background starts at %v then %v, want 30s then 35s (Spacing from the real start)", second, third)
+		}
+	})
+}
+
+// TestPaceStartGivenBackOnRefusal: a Background call refused after its
+// paced wait gives its start back, so the next one is not paced from a start
+// that never ran.
+func TestPaceStartGivenBackOnRefusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Minute }).Bind(secret("key-a"))
+		_ = b.Call(t.Context(), callgate.Background, returns(nil))
+		paced := make(chan error, 1)
+		go func() { paced <- b.Call(t.Context(), callgate.Background, returns(nil)) }()
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: 9*time.Minute + 30*time.Second})))
+		refusal(t, <-paced, "upstream_held")
+		time.Sleep(30 * time.Second)
+		start := time.Now()
+		if called, err := ran(t, b, callgate.Background); !called || err != nil {
+			t.Fatalf("the next Background call: ran %v, err %v", called, err)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Errorf("the next Background call waited %v, want none (the refused call's start given back)", waited)
+		}
+	})
+}
+
 func TestTimeCap(t *testing.T) {
 	timeCap := func(c *callgate.Config) {
 		c.PoolOf = poolOf

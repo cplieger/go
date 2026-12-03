@@ -57,7 +57,7 @@ A gate in no group, or one built by `New`, treats a `ScopeGroup` answer as a hol
 
 ## The trial after a hold
 
-A group's backoff hold with no stated end is followed by a trial across the group, under the rule in [The trial after a hold](admission-and-learning.md#the-trial-after-a-hold): the first call of any member runs alone and every other member's call waits for its answer. A limit with no `Pool` on the trial, a `ScopeGroup` answer or the gate's own secondary, holds the group again, until its stated end or else on the backoff's next step. A primary limit holds that gate's pool alone and releases the group. A person's `Probe` of a held gate stays refused while any hold runs.
+A group's backoff hold with no stated end is followed by a trial across the group, under the rule in [The trial after a hold](admission-and-learning.md#the-trial-after-a-hold): the first call of any member runs alone and every other member's call waits for its answer. A limit with no `Pool` on the trial, a `ScopeGroup` answer or the gate's own secondary, holds the group again, until its stated end or else on the backoff's next step. A limit with a `Pool` releases the group: with a stated end it holds that gate's pool alone, and with none it holds that gate whole on its curve. A group limit with no stated end that meets the group's running hold owes a trial when that hold ends. A person's `Probe` of a held gate stays refused while the group's hold or the gate's whole-service hold runs.
 
 ## Bounds
 

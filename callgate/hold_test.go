@@ -151,6 +151,30 @@ func TestDownloadQuotaHoldsOnlyDownload(t *testing.T) {
 	})
 }
 
+// TestPoolHoldInsideOneCall: within one call, an attempt on a held pool is
+// refused inside Wrap before it is sent, after an attempt on another pool
+// was sent, and the other pool still sends.
+func TestPoolHoldInsideOneCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, b, rt, u := pooled(t)
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "download", RetryAfter: 6 * time.Hour})))
+		before := len(u.sends())
+		err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			if err := send(ctx, rt, http.MethodGet, "search", nil); err != nil {
+				return err
+			}
+			return send(ctx, rt, http.MethodGet, "download", nil)
+		})
+		refusedUntil(t, err, "upstream_held", start.Add(6*time.Hour))
+		if got := u.sends()[before:]; !slices.Equal(got, []string{"search"}) {
+			t.Errorf("sent %v, want the search attempt alone", got)
+		}
+		runsOn(t, b, rt, u, "search")
+		stateIs(t, g, callgate.StateHeld, start.Add(6*time.Hour))
+	})
+}
+
 // TestHoldOutlivesSuccess: a success ends no hold, since the upstream named
 // the hold's end; it only resets the curve the next hold starts from.
 func TestHoldOutlivesSuccess(t *testing.T) {

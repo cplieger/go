@@ -145,20 +145,25 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	if _, _, err := b.admit(ctx, c, false); err != nil {
 		return callEnd{result: refusalResult(err)}, err
 	}
+	var paced start
 	if c == Background {
-		if err := b.g.pace(ctx); err != nil {
+		var err error
+		if paced, err = b.g.pace(ctx); err != nil {
 			return callEnd{result: resultCanceled}, err
 		}
 	}
 	if c != Held {
 		if err := b.g.slots.acquire(ctx, c == Person || ctx.Value(priorityKey) != nil); err != nil {
+			b.g.giveBack(paced)
 			return callEnd{result: resultCanceled}, b.g.stopped(err)
 		}
 		defer b.g.slots.release()
 	}
+	b.g.begin(&paced)
 	// The waits may have outlived a hold or a release made meanwhile.
 	cfg, run, err := b.admit(ctx, c, true)
 	if err != nil {
+		b.g.giveBack(paced)
 		return callEnd{result: refusalResult(err)}, err
 	}
 	var end callEnd
@@ -166,6 +171,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	defer func() { b.g.endTrials(run, end.answer, end.result == resultOK) }()
 	if act {
 		if cerr := ctx.Err(); cerr != nil {
+			b.g.giveBack(paced)
 			end.result = resultCanceled
 			return end, cerr
 		}

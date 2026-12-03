@@ -275,11 +275,17 @@ func (gr *group) hold(a Answer, now time.Time, logger *slog.Logger, gate string)
 
 // holdLocked holds the group until the answer's stated end, else on its
 // backoff, which steps only on a fresh hold after the last one ended and
-// never on a success; gr.mu is held.
+// never on a success; an answer with no stated end owes a trial at the
+// hold's end; gr.mu is held.
 func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate string) {
 	end, stated := statedEnd(a, now)
 	if !stated {
 		if gr.until.After(now) {
+			// Meeting a running hold, an answer with no end owes the
+			// trial at that hold's end.
+			if gr.trial.after.Before(gr.until) {
+				gr.trial.after = gr.until
+			}
 			return
 		}
 		if !gr.lastEnd.IsZero() && now.Sub(gr.lastEnd) >= groupQuiet {

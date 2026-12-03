@@ -57,10 +57,16 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ### Ready for adoption, and to be reviewed
 
-The gates (`New`, `Config`, `Bind`, `Call`, `Probe`, `Forget`, `State`, `Reconfigure`, the disable store and `Cache`) are ready for adoption. The rest is to be reviewed in a later dev tag, and is not for adoption before that tag:
+These parts are ready for adoption:
+
+- the gates: `New`, `Config`, `Bind`, `Call`, `Probe`, `Forget`, `State`, `Reconfigure` and the disable store;
+- pool holds: `Config.PoolOf` and `Wrap`, which refuses an attempt on a held pool before it is sent while the other pools still send, so a download quota's 429 holds downloads alone;
+- `Cache`.
+
+The rest is to be reviewed in a later dev tag, and is not for adoption before that tag:
 
 - gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
-- the caps and reservations: `Wrap`, `WriteCap`, `TimeCap`, `Reserve` and `WithReservation`;
+- the caps and reservations: `WriteCap`, `TimeCap`, `Reserve` and `WithReservation`;
 - writes and open checks: `Act`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, in the root and in `callwire`.
 
 ## Rate limits and refused credentials

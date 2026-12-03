@@ -27,7 +27,7 @@ Two gates can share a credential. Each keeps its own state and its own disable r
 5. A credential in its refusal wait answers `upstream_credential_wait`.
 6. A `Background` call meets the cooldown (`upstream_cooling`) and the time cap (`upstream_paced`).
 7. After a hold with no stated end, the first call runs alone as a trial and the rest wait for its answer (below).
-8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls in order, each waiting `Spacing` after the previous `Background` start.
+8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls in order, each waiting `Spacing` after the previous `Background` start. A `Background` call's start is the moment it holds its slot, so one that waited for a slot past its paced time spaces the next from when it really started, and one that never starts (its caller left, or the second admission refused it) gives its start back.
 
 Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. Nothing was sent.
 
@@ -67,12 +67,13 @@ Every store call runs under the gate's records lock, never its state lock, so a 
 
 ## The trial after a hold
 
-Once a hold with no stated end has passed, the first call of any class runs alone as a trial and every other call waits for its answer. Any class may take it, so a gate whose callers are only people, or only `Held` long polls, is never stuck waiting for a `Background` read. `Probe` neither takes nor waits for the trial, and only a hold refuses it.
+Once a hold with no stated end has passed, the first call of any class runs alone as a trial and every other call waits for its answer. Any class may take it, so a gate whose callers are only people, or only `Held` long polls, is never stuck waiting for a `Background` read. `Probe` neither takes nor waits for the trial, and only a whole-service hold refuses it.
 
 - A call that got an answer, a success included, releases the gate. A limit with no stated end has held it again on the curve's next step, and the trial is owed again when that hold ends.
 - A call that got no answer (`Transient`, `Deferred`, its caller left, a panic) hands the trial to the next call.
 - A curve hold that another call or `Probe` starts while the trial runs owes its own trial, whatever the running trial answers.
 - A stated end owes no trial: a whole-service limit with a stated end, learned by any call or by `Probe`, releases the gate once that end passes, unless a curve hold runs past it. A pool's stated end leaves the owed trial in place.
+- A limit with no stated end that meets a running whole-service hold, stated or on the curve, adds no hold of its own but owes a trial when that hold ends, because its answer named no end.
 
 ## The connection test
 
@@ -93,7 +94,7 @@ The app owns its metrics and log lines, so callgate imports no metrics library.
 
 `Reconfigure(cfg)` replaces the gate's `Config`, validated as `New` validates it, or refuses it and keeps the old one. A call already admitted keeps the `Config` it was admitted under, and the next start reads the new one, so a `Spacing` change paces the next `Background` start at the new gap. `Service`, `Disables` and the `WriteCap.Store` the gate first ran with cannot change on a live gate, through a `Config` with no `WriteCap` too, and a `Config` changing one is refused naming the field.
 
-`New` refuses a `Disables` or `WriteCap.Store` that is not a pointer, map, channel or func, because the gate tells its store from a copy by identity, and two equal values are two stores.
+`New` and `Reconfigure` refuse a `Disables` or `WriteCap.Store` that is not a non-nil pointer, because the gate tells its store from a copy by identity, and two equal values are two stores.
 
 ## Bounds
 

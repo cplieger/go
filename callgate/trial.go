@@ -77,8 +77,8 @@ func (g *Gate) endTrials(run trials, a Answer, ok bool) {
 	}
 }
 
-// finish ends t's run; a released t clears its owed trial unless a hold
-// still runs past now.
+// finish ends t's run; a released t clears its owed trial unless a later
+// hold already owes the next one.
 func finish(t *trial, released bool, now time.Time) {
 	if t.running != nil {
 		close(t.running)

@@ -125,8 +125,8 @@ const (
 
 // New builds a gate. It refuses a Config with no Classify, Disables or
 // Service, a Service outside the code grammar, a Disables or WriteCap.Store
-// that is not a pointer, map, channel or func (a live gate tells its store
-// from a copy by identity), a TimeCap with no Window, a negative Cap or a
+// that is not a non-nil pointer (a live gate tells its store from a copy by
+// identity), a TimeCap with no Window, a negative Cap or a
 // PoolCap value not above 0, and a WriteCap with no Store, no window or a
 // window whose Limit or Window is not above 0.
 func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
@@ -192,14 +192,10 @@ func same(a, b any) bool {
 	return identifiable(va) && identifiable(vb) && va.Type() == vb.Type() && va.Pointer() == vb.Pointer()
 }
 
-// identifiable reports whether v is a non-nil value of a kind with an
-// identity, so same can tell it from a copy.
+// identifiable reports whether v is a non-nil pointer, the one kind of
+// store whose identity same tells from a copy.
 func identifiable(v reflect.Value) bool {
-	switch v.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.Func, reflect.UnsafePointer:
-		return !v.IsNil()
-	}
-	return false
+	return v.Kind() == reflect.Pointer && !v.IsNil()
 }
 
 // Bind binds credential, the zero Secret for a service with none, and makes

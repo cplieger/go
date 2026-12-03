@@ -325,6 +325,57 @@ func TestHalfOpenRead(t *testing.T) {
 		time.Sleep(time.Minute)
 		callsEnter(t, 2, b1, b2)
 	})
+	inBubble(t, "probe_stated_hold_then_trial_limit_owes_trial", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		curveHeld(t, b)
+		var entered atomic.Int32
+		release := make(chan struct{})
+		trial := entering(t, b, callgate.Background, &entered, release, limited(callgate.Answer{}))
+		synctest.Wait()
+		if _, err := g.Probe(t.Context(), secret("key-a"), returns(limited(callgate.Answer{RetryAfter: 10 * time.Minute}))); err == nil {
+			t.Fatal("a rate-limited Probe returned nil")
+		}
+		close(release)
+		<-trial
+		time.Sleep(10 * time.Minute)
+		other := g.Bind(secret("key-b"))
+		callsEnter(t, 1, other, other)
+	})
+	inBubble(t, "group_probe_stated_hold_then_trial_limit_owes_trial", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g1, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{})))
+		time.Sleep(time.Minute)
+		var entered atomic.Int32
+		release := make(chan struct{})
+		trial := entering(t, b1, callgate.Background, &entered, release, groupLimit(callgate.Answer{}))
+		synctest.Wait()
+		if _, err := g1.Probe(t.Context(), secret("key-a"), returns(groupLimit(callgate.Answer{RetryAfter: 10 * time.Minute}))); err == nil {
+			t.Fatal("a rate-limited Probe returned nil")
+		}
+		close(release)
+		<-trial
+		time.Sleep(10 * time.Minute)
+		callsEnter(t, 1, b2, b2)
+	})
+	inBubble(t, "burst_unstated_answer_after_stated_owes_trial", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		burst(t, b, b, limited(callgate.Answer{RetryAfter: 2 * time.Minute}), limited(callgate.Answer{}))
+		time.Sleep(2 * time.Minute)
+		callsEnter(t, 1, b, b)
+	})
+	inBubble(t, "group_burst_unstated_answer_after_stated_owes_trial", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		burst(t, b1, b2, groupLimit(callgate.Answer{RetryAfter: 2 * time.Minute}), groupLimit(callgate.Answer{}))
+		time.Sleep(2 * time.Minute)
+		callsEnter(t, 1, b1, b2)
+	})
 	inBubble(t, "group_trial_pool_limit_holds_pool_alone", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()

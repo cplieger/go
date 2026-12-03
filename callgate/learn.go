@@ -111,8 +111,10 @@ func (g *Gate) hold(cfg *Config, a Answer) {
 }
 
 // holdEnd is the pool a holds and the hold's end. One with no stated end
-// holds the whole service on the curve and owes a trial; a whole-service
-// stated end owes none unless a curve hold runs past it; g.mu is held.
+// holds the whole service on the curve and owes a trial, or, meeting a
+// running whole-service hold, owes the trial at that hold's end; a
+// whole-service stated end owes none unless a curve hold runs past it;
+// g.mu is held.
 func (g *Gate) holdEnd(cfg *Config, a Answer, secondary bool, now time.Time) (string, time.Time) {
 	pool := a.Pool
 	if secondary || cfg.PoolOf == nil {
@@ -123,7 +125,11 @@ func (g *Gate) holdEnd(cfg *Config, a Answer, secondary bool, now time.Time) (st
 	end, stated := statedEnd(a, now)
 	switch {
 	case !stated && g.holds[""].After(now):
-		// A burst's later answers meet the hold its first one started.
+		// A burst's later answers meet the hold its first one started; a
+		// stated one owed no trial, but this answer named no end.
+		if g.trial.after.Before(g.holds[""]) {
+			g.trial.after = g.holds[""]
+		}
 	case !stated:
 		pool, end = "", now.Add(curve(g.holdStep))
 		g.holdStep++

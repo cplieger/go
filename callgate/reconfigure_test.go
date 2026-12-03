@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/masked"
 )
 
 func TestReconfigureSpacing(t *testing.T) {
@@ -117,10 +118,46 @@ type valueStore struct{ *store }
 
 type valueWrites struct{ *writeStore }
 
+// mapStore, chanStore and funcStore are stores of kinds with an identity
+// other than a pointer's; New refuses them before any method runs.
+type (
+	mapStore  map[string]int
+	chanStore chan int
+	funcStore func()
+)
+
+func (mapStore) Disables(context.Context, string) ([]callgate.Record, error)  { return nil, nil }
+func (mapStore) PutDisable(context.Context, string, callgate.Record) error    { return nil }
+func (mapStore) DeleteDisable(context.Context, string, string) error          { return nil }
+func (mapStore) Hash(context.Context, masked.Secret) (string, error)          { return "", nil }
+func (mapStore) Verify(context.Context, string, masked.Secret) (bool, error)  { return false, nil }
+func (chanStore) Disables(context.Context, string) ([]callgate.Record, error) { return nil, nil }
+func (chanStore) PutDisable(context.Context, string, callgate.Record) error   { return nil }
+func (chanStore) DeleteDisable(context.Context, string, string) error         { return nil }
+func (chanStore) Hash(context.Context, masked.Secret) (string, error)         { return "", nil }
+func (chanStore) Verify(context.Context, string, masked.Secret) (bool, error) { return false, nil }
+func (funcStore) Disables(context.Context, string) ([]callgate.Record, error) { return nil, nil }
+func (funcStore) PutDisable(context.Context, string, callgate.Record) error   { return nil }
+func (funcStore) DeleteDisable(context.Context, string, string) error         { return nil }
+func (funcStore) Hash(context.Context, masked.Secret) (string, error)         { return "", nil }
+func (funcStore) Verify(context.Context, string, masked.Secret) (bool, error) { return false, nil }
+func (funcStore) CountSince(context.Context, time.Time) (int, time.Time, error) {
+	return 0, time.Time{}, nil
+}
+func (funcStore) AddWrite(context.Context, time.Time) error    { return nil }
+func (funcStore) PruneBefore(context.Context, time.Time) error { return nil }
+
 func TestStoresMustBePointers(t *testing.T) {
 	window := []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}
 	for name, mod := range map[string]func(*callgate.Config){
-		"disables": func(c *callgate.Config) { c.Disables = valueStore{newStore()} },
+		"disables":             func(c *callgate.Config) { c.Disables = valueStore{newStore()} },
+		"disables_nil_pointer": func(c *callgate.Config) { c.Disables = (*store)(nil) },
+		"disables_map":         func(c *callgate.Config) { c.Disables = mapStore{} },
+		"disables_chan":        func(c *callgate.Config) { c.Disables = make(chanStore) },
+		"disables_func":        func(c *callgate.Config) { c.Disables = funcStore(func() {}) },
+		"write_store_func": func(c *callgate.Config) {
+			c.WriteCap = &callgate.WriteCap{Store: funcStore(func() {}), Windows: window}
+		},
 		"write_store": func(c *callgate.Config) {
 			c.WriteCap = &callgate.WriteCap{Store: valueWrites{&writeStore{}}, Windows: window}
 		},
