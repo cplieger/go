@@ -165,6 +165,7 @@ When `Serve` returns before `ctx` is cancelled, for example because the listener
 - [Single-page apps and the outage page](docs/spa.md) covers `SPA`, its manifest, pages, policy and caching, the test helpers and `OutagePage`.
 - [Server and shutdown](docs/server.md) covers timeouts, shutdown order and the ops listener with its three forms of host check: none, a fixed `Hosts` list or a live `HostPolicy`.
 - [Upstream images](docs/imagecache.md) covers `imagecache`: its options, what it keeps, serving and 304, its codes, eviction, restart and shutdown.
+- [Upgrading](docs/migrating.md) lists, newest first, what each breaking v2 release asks you to change.
 
 ## Credits
 
