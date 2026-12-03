@@ -63,7 +63,7 @@
         },
         "responses": { "204": { "description": "No Content" } },
         "summary": "Replace one entry.",
-        "x-idempotency": { "concurrent": "join", "kept": "success_and_effectful_refusals", "scope": "credential,operation", "window_s": 600 }
+        "x-idempotency": { "concurrent": "join", "kept": "success_and_refusals", "scope": "credential,operation", "window_s": 600 }
       }
     },
     "/v1/events": {

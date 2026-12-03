@@ -84,7 +84,9 @@ const SlotGrace = 30 * 24 * time.Hour
 // holds its exclusive lock from before New returns. A store reads no
 // clock: every call is handed the binder's time, by which it judges each
 // slot's end, and every slot-writing transaction raises the store's mark
-// to that time. Every call honours its context's deadline.
+// to that time. Every time the binder hands a store, a KeptAnswer's
+// Expires included, is a whole millisecond, and the store answers it
+// unchanged. Every call honours its context's deadline.
 type IdempotencyStore interface {
 	// Load answers slot k's record or tombstone before the slot's end.
 	Load(ctx context.Context, k IdempotencyKey, now time.Time) (KeptAnswer, bool, error)
@@ -185,7 +187,7 @@ func PolicyOf(ep *Endpoint) (p IdempotencyPolicy, ok bool) {
 		WindowS:    int64(ep.Window / time.Second),
 		Scope:      "credential,operation",
 		Concurrent: "join",
-		Kept:       "success_and_effectful_refusals",
+		Kept:       "success_and_refusals",
 		Result:     ep.Result,
 	}, true
 }

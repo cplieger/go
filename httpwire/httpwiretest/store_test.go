@@ -57,3 +57,13 @@ func (*memStore) Mark(context.Context) (time.Time, error) { return time.Time{}, 
 func (*memStore) LatestExpiry(context.Context) (time.Time, bool, error) {
 	return time.Time{}, false, nil
 }
+
+// keepRefusal commits err's kept answer as a handler's effect's
+// transaction would, then returns err.
+func (s *memStore) keepRefusal(ctx context.Context, err error) error {
+	c, ok := httpwire.Idempotency(ctx)
+	if ans, kept, _ := httpwire.KeepAnswer(ctx, nil, err); ok && kept {
+		_, _, _ = s.Confirm(ctx, c.Key, ans, true, c.Now)
+	}
+	return err
+}

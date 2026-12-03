@@ -151,8 +151,9 @@ func (kr *keyedRun) keepOnce() {
 
 // KeepAnswer encodes, inside a Keyed row's handler, the answer its binder
 // would write for resp and err, for the handler to commit in its effect's
-// transaction when kept is true. kept is false for an answer the kept rule
-// does not keep and outside a Keyed handler. An answer past the row's
+// transaction when kept is true; a success or non-NoEffect refusal left
+// uncommitted answers outcome_unknown. kept is false for an answer the
+// kept rule does not keep and outside a Keyed handler. An answer past the row's
 // MaxAnswer answers tooLarge, wrapping ErrAnswerTooLarge: the handler
 // rolls back and returns it, and the run answers internal_not_run
 // whatever the handler returns. A second KeepAnswer in one run panics.

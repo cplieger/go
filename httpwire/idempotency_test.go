@@ -316,7 +316,7 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 // policy is a Keyed operation's x-idempotency: the window in seconds, the
 // fixed scope, join and kept members, and extra (result).
 func policy(windowS int, extra map[string]any) map[string]any {
-	p := map[string]any{"window_s": windowS, "scope": "credential,operation", "concurrent": "join", "kept": "success_and_effectful_refusals"}
+	p := map[string]any{"window_s": windowS, "scope": "credential,operation", "concurrent": "join", "kept": "success_and_refusals"}
 	maps.Copy(p, extra)
 	return p
 }
@@ -377,8 +377,8 @@ func TestNewHoldsThePublishedIdempotencyPolicy(t *testing.T) {
 		want  string
 	}{
 		"another window":     {nil, member("window_s", 60), `row "jobs.quick": the document's x-idempotency`},
-		"the table's window": {func(tb *httpwire.Table) { tb.Window = time.Hour }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_effectful_refusals","scope":"credential,operation","window_s":3600}`},
-		"a missing result":   {func(tb *httpwire.Table) { row(tb, "jobs.quick").Result = "jobs.read" }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_effectful_refusals","result":"jobs.read","scope"`},
+		"the table's window": {func(tb *httpwire.Table) { tb.Window = time.Hour }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_refusals","scope":"credential,operation","window_s":3600}`},
+		"a missing result":   {func(tb *httpwire.Table) { row(tb, "jobs.quick").Result = "jobs.read" }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_refusals","result":"jobs.read","scope"`},
 		"another scope":      {nil, member("scope", "credential"), `row "jobs.quick"`},
 		"an extra member":    {nil, member("ttl", 5), `row "jobs.quick"`},
 		"no policy":          {nil, func(op map[string]any) { delete(op, "x-idempotency") }, `row "jobs.quick": the document's x-idempotency is null`},

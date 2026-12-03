@@ -162,7 +162,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 			_, _, tooLarge := httpwire.KeepAnswer(ctx, job{ID: big}, nil)
 			return job{}, tooLarge
 		}
-		return keepJSON(ctx, f.store, job{ID: "new"}, f.handlerError(answerOf(ctx)))
+		return keepJSON(ctx, f.store, job{ID: "new"}, keepRefusal(ctx, f.store, f.handlerError(answerOf(ctx))))
 	})
 	c.binds["settings.save"] = httpwire.Bind("settings.save", func(ctx context.Context, _ httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 		return httpwire.None{}, f.handlerError(answerOf(ctx))

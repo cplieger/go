@@ -255,7 +255,7 @@
         "summary": "Start a job",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 86400,
           "result": "jobs.list"

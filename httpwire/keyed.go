@@ -160,17 +160,27 @@ func bindStore(s IdempotencyStore, now time.Time, log *slog.Logger) (mark time.T
 }
 
 func latest(a, b time.Time) time.Time {
-	a, b = a.Round(0), b.Round(0)
+	a, b = wholeMilli(a), wholeMilli(b)
 	if b.After(a) {
 		return b
 	}
 	return a
 }
 
+// wholeMilli rounds t up to a whole millisecond with no monotonic reading,
+// so every time the binder hands a store survives a millisecond column.
+func wholeMilli(t time.Time) time.Time {
+	t = t.Round(0)
+	if d := t.Truncate(time.Millisecond); d.Before(t) {
+		return d.Add(time.Millisecond)
+	}
+	return t
+}
+
 func newKeyedRuns(o IdempotencyOptions, l idemLimits, mark time.Time) *keyedRuns {
 	return &keyedRuns{
 		claims: map[[32]byte]*claim{}, byCred: map[[32]byte]int{}, spares: map[[32]byte]int{}, store: o.Store, observe: o.Observer,
-		stale: map[string]bool{}, lim: l, last: mark.Round(0), swept: time.Now(),
+		stale: map[string]bool{}, lim: l, last: wholeMilli(mark), swept: time.Now(),
 	}
 }
 
@@ -583,7 +593,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 	defer cancel()
 	end, _ := ctx.Deadline()
 	s.setEnd(c, end)
-	kr := &keyedRun{a: a, ep: ep, d: d, call: IdempotencyCall{Key: k, Fingerprint: c.fp, Now: now, Expires: now.Add(budget + ep.Window)}}
+	kr := &keyedRun{a: a, ep: ep, d: d, call: IdempotencyCall{Key: k, Fingerprint: c.fp, Now: now, Expires: now.Add((budget + ep.Window).Truncate(time.Millisecond))}}
 	kr.r = r.WithContext(context.WithValue(ctx, idemCallKey{}, kr))
 	published := false
 	defer func() {
@@ -636,13 +646,14 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 }
 
 // settle reads the run's outcome from one Confirm, inserting a kept
-// refusal, and answers the record this run wrote, internal_not_run when
-// none was written after KeepAnswer refused an answer past MaxAnswer, or
-// outcome_unknown for anything else the store does not establish.
+// typed-stage or NoEffect refusal, and answers the record this run wrote,
+// internal_not_run when none was written after KeepAnswer refused an
+// answer past MaxAnswer, or outcome_unknown for anything else the store
+// does not establish.
 func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 	s, ep, r := a.idem, kr.ep, kr.r
 	ans, captured := buf.answer()
-	insert := captured && ans.Status >= http.StatusBadRequest && keepable(ep, &ans, buf.typed)
+	insert, owed := a.insertRule(ep, &ans, captured, buf.typed)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
 	defer cancel()
 	at := s.now()
@@ -651,13 +662,32 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) settled {
 		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row's answer is larger than MaxAnswer, so its run committed nothing", "row", ep.Name)
 		return settled{err: &Error{Code: codeNotRun, Message: "the answer was too large to keep, so nothing was committed"}}
 	}
-	if !a.ranOwn(kr, buf, &got, found && err == nil, at, err) {
+	if !a.ranOwn(kr, owed, &got, found && err == nil, at, err) {
 		return settled{err: unknownOutcome()}
 	}
 	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes())) {
 		a.log().ErrorContext(r.Context(), "httpwire: the committed record differs from the handler's answer, which the record replaces", "row", ep.Name)
 	}
 	return settled{rec: &got}
+}
+
+// insertRule reports whether settlement inserts ans, a typed-stage or
+// NoEffect kept refusal, and owed, the log line for a missing record the
+// handler should have committed. An effectful refusal is the handler's to
+// commit with its effect: an insert after the effect could be lost to a
+// restart and the run repeated.
+func (a *API) insertRule(ep *Endpoint, ans *KeptAnswer, captured, typed bool) (insert bool, owed string) {
+	switch {
+	case !captured:
+		return false, ""
+	case ans.Status < http.StatusBadRequest:
+		return false, "httpwire: handler returned success without a confirmed replay record"
+	case !keepable(ep, ans, typed):
+		return false, ""
+	case typed || a.noEffect(ans.Code):
+		return true, ""
+	}
+	return false, "httpwire: handler returned an effectful refusal without a confirmed replay record"
 }
 
 // confirm is st's Confirm with a panic answered as its error, so a run
@@ -672,16 +702,17 @@ func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *Ke
 }
 
 // ranOwn reports whether Confirm's answer got is a live record this run
-// wrote, logging each disagreement between the store and the binder.
-func (a *API) ranOwn(kr *keyedRun, buf *answerBuffer, got *KeptAnswer, found bool, at time.Time, err error) bool {
+// wrote, logging each disagreement between the store and the binder; owed
+// is the log line for no record when the handler owed one.
+func (a *API) ranOwn(kr *keyedRun, owed string, got *KeptAnswer, found bool, at time.Time, err error) bool {
 	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
 	case err != nil:
 		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not confirm an answer", "row", row, "error", err)
 		return false
 	case !found:
-		if !buf.failed && buf.status < http.StatusBadRequest {
-			a.log().ErrorContext(ctx, "httpwire: handler returned success without a confirmed replay record", "row", row)
+		if owed != "" {
+			a.log().ErrorContext(ctx, owed, "row", row)
 		}
 		return false
 	case got.Unconfirmed, !at.Before(got.Expires):
@@ -721,8 +752,7 @@ func cmpStatus(s int) int {
 
 // replay answers a record: idempotency_record_expired past its Expires,
 // idempotency_key_reused under another fingerprint, else its status, kept
-// headers and body. Wire-Version
-// and X-Request-Id are this request's, set before.
+// headers and body; commitWriter sets Wire-Version and X-Request-Id.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, ans *KeptAnswer, joined bool) {
 	switch {
 	case !a.idem.now().Before(ans.Expires):
@@ -752,6 +782,12 @@ func (a *API) staleRefusal(r *http.Request, ep *Endpoint, ans *KeptAnswer) bool 
 		a.log().ErrorContext(r.Context(), "httpwire: a kept refusal's code is not in the row's union, so its record answers idempotency_record_stale", "row", ep.Name, "code", ans.Code)
 	}
 	return true
+}
+
+// noEffect reports whether the catalog flags code NoEffect.
+func (a *API) noEffect(code httpserver.ErrorCode) bool {
+	spec, ok := a.table.Catalog.Lookup(code)
+	return ok && spec.NoEffect
 }
 
 func (a *API) reused(w http.ResponseWriter, r *http.Request, ep *Endpoint) {

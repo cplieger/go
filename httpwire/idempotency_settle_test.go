@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -252,5 +254,87 @@ func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
 				t.Errorf("logs %q lack the answer past MaxAnswer", kf.log.all())
 			}
 		})
+	}
+}
+
+// partialJobs adds job_partial, a code whose refusal follows an effect, to
+// jobs.quick's union.
+func partialJobs(tb *httpwire.Table) {
+	if err := tb.Catalog.Add("job_partial", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Read the job first."}); err != nil {
+		panic(err)
+	}
+	q := row(tb, "jobs.quick")
+	q.Codes = append(q.Codes, "job_partial")
+}
+
+func TestAnEffectfulRefusalIsKeptOnlyAsItsHandlerCommits(t *testing.T) {
+	partial := &httpwire.Error{Code: "job_partial", Message: "half the job ran"}
+	t.Run("an uncommitted one is an unknown outcome", func(t *testing.T) {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, partialJobs)
+		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			return jobAnswer{}, partial
+		}
+		first := kf.quickJob(testKey("p"))
+		again := kf.quickJob(testKey("p"))
+		if codeOf(t, first) != "outcome_unknown" || codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
+			t.Errorf("the run and a resend answered %q and %q after %d runs, want outcome_unknown twice after 1", first.Body, again.Body, kf.runsOf("jobs.quick"))
+		}
+		if ans, ok := kf.store.lastConfirm(); !ok || ans.Code != "job_partial" {
+			t.Errorf("Confirm was handed %+v, want the job_partial refusal", ans)
+		}
+		if !kf.log.has("ERROR", "handler returned an effectful refusal without a confirmed replay record") {
+			t.Errorf("logs %q lack the effectful refusal without a record", kf.log.all())
+		}
+	})
+	t.Run("a committed one replays after a restart", func(t *testing.T) {
+		s := newMemStore()
+		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, partialJobs)
+		kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			return jobAnswer{}, keepRefusal(ctx, s, partial)
+		}
+		first := kf.quickJob(testKey("q"))
+		if codeOf(t, first) != "job_partial" {
+			t.Fatalf("the run answered %q, want job_partial", first.Body)
+		}
+		restarted := newKeyed(t, httpwire.IdempotencyOptions{Store: s.again()}, partialJobs)
+		rec := restarted.quickJob(testKey("q"))
+		if rec.Body.String() != first.Body.String() || restarted.runsOf("jobs.quick") != 0 {
+			t.Errorf("after a restart a resend answered %q after %d runs, want %q replayed with no run", rec.Body, restarted.runsOf("jobs.quick"), first.Body)
+		}
+	})
+}
+
+// milliStore keeps every time to the millisecond, as a SQL column does.
+type milliStore struct{ *memStore }
+
+func (s milliStore) commit(c httpwire.IdempotencyCall, a httpwire.KeptAnswer) bool {
+	a.Expires = a.Expires.Truncate(time.Millisecond)
+	return s.memStore.commit(c, a)
+}
+
+func (s milliStore) Confirm(ctx context.Context, k httpwire.IdempotencyKey, a httpwire.KeptAnswer, insert bool, now time.Time) (httpwire.KeptAnswer, bool, error) {
+	a.Expires = a.Expires.Truncate(time.Millisecond)
+	got, found, err := s.memStore.Confirm(ctx, k, a, insert, now)
+	got.Expires = got.Expires.Truncate(time.Millisecond)
+	return got, found, err
+}
+
+func TestAMillisecondStoreConfirmsItsOwnRun(t *testing.T) {
+	s := &milliStore{newMemStore()}
+	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+	var call httpwire.IdempotencyCall
+	kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		call, _ = httpwire.Idempotency(ctx)
+		return jobAnswer{ID: "m"}, nil
+	}
+	first := kf.quickJob(testKey("m"))
+	again := kf.quickJob(testKey("m"))
+	if first.Code != http.StatusOK || again.Body.String() != first.Body.String() || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("the run answered %d %q and a resend %q after %d runs, want the success replayed after 1", first.Code, first.Body, again.Body, kf.runsOf("jobs.quick"))
+	}
+	for name, at := range map[string]time.Time{"Now": call.Now, "Expires": call.Expires} {
+		if !at.Equal(at.Truncate(time.Millisecond)) {
+			t.Errorf("the call's %s %v is not a whole millisecond", name, at)
+		}
 	}
 }

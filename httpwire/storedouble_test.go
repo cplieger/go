@@ -148,6 +148,20 @@ func keepJSON[R any](ctx context.Context, s committer, resp R, err error) (R, er
 	return resp, nil
 }
 
+// keepRefusal commits err's kept answer as a handler's effect's
+// transaction would, then returns it; a nil err or s commits nothing.
+func keepRefusal(ctx context.Context, s committer, err error) error {
+	if err == nil || s == nil {
+		return err
+	}
+	if c, ok := httpwire.Idempotency(ctx); ok {
+		if ans, kept, _ := httpwire.KeepAnswer(ctx, nil, err); kept {
+			s.commit(c, ans)
+		}
+	}
+	return err
+}
+
 // commit is a handler's write in its effect's transaction.
 func (s *memStore) commit(c httpwire.IdempotencyCall, a httpwire.KeptAnswer) bool {
 	s.mu.Lock()

@@ -147,6 +147,7 @@ type fixture struct {
 	scripts map[string]script
 	seen    map[principal]int // jobs.all calls by credential
 	jobs    []job
+	store   *memStore
 	mu      sync.Mutex
 }
 
@@ -178,7 +179,7 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		scripts: fixtureScripts(), seen: map[principal]int{},
 		jobs: []job{{"a1", "alice"}, {"a2", "alice"}, {"b1", "bob"}, {"b2", "bob"}, {"c1", "carol"}, {"d1", "dave"}},
 	}
-	f.catalog = httpwire.NewCatalog()
+	f.catalog, f.store = httpwire.NewCatalog(), newMemStore()
 	for code, status := range map[httpserver.ErrorCode]int{
 		"probe_missing": http.StatusNotFound, "job_missing": http.StatusNotFound,
 		"auth_required": http.StatusUnauthorized, "auth_forbidden": http.StatusForbidden,
@@ -204,7 +205,7 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithFeed(fixtureFeed{}),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store}),
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -275,8 +276,8 @@ func (f *fixture) bindings() []httpwire.Binding {
 				}
 			}
 		})),
-		httpwire.Bind("jobs.run", func(context.Context, httpwire.Call[none, none, runBody, none]) (job, error) {
-			return job{}, &httpwire.Error{Code: "job_missing", Message: "no such job"}
+		httpwire.Bind("jobs.run", func(ctx context.Context, _ httpwire.Call[none, none, runBody, none]) (job, error) {
+			return job{}, f.store.keepRefusal(ctx, &httpwire.Error{Code: "job_missing", Message: "no such job"})
 		}),
 		httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
