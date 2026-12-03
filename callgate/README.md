@@ -4,7 +4,7 @@
 
 callgate gives your Go app one gate per upstream service, which every call to that service passes. The gate waits out rate limits, stops sending a refused credential and tells you whether a failed write may have run.
 
-It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient) and [masked](https://github.com/cplieger/go/tree/main/masked) modules and is licensed under Apache-2.0.
+It replaces the backoff, pause and disable rules each client otherwise writes for itself. It depends on the [httpclient](https://github.com/cplieger/go/tree/main/httpclient), [masked](https://github.com/cplieger/go/tree/main/masked) and [errcode](https://github.com/cplieger/go/tree/main/errcode) modules and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -51,7 +51,7 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, `Cooldowns`, and the write cap's `Reserve` and `WithReservation`.
 - Reads: `Cache` and its options, `Checker` and `ReadSource` for an item's open check.
 - Errors: `*RefusedError` with its `Code` and `Until`, `ErrReleased`, `ErrRemoved`, `ErrClosed` and `ErrActionClass`.
-- The `callwire` package: `Refusal` builds a refusal's httpwire error, `CodeSpecs` declares the codes, `ReadSource` answers an open check's source.
+- The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal and an open check through httpwire, so an app that serves no API never requires httpwire or httpserver.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
 
@@ -67,7 +67,7 @@ The rest is to be reviewed in a later dev tag, and is not for adoption before th
 
 - gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
 - the caps and reservations: `WriteCap`, `TimeCap`, `Reserve` and `WithReservation`;
-- writes and open checks: `Act`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, in the root and in `callwire`.
+- writes and open checks: `Act`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, here and in the callwire module.
 
 ## Rate limits and refused credentials
 
@@ -93,7 +93,7 @@ callgate has no retry loop, status table, budget reserve, counter shared across 
 - [Writes and their outcome](docs/actions.md): `Act`, `Settle`, cooldowns.
 - [The write cap and the time cap](docs/write-cap.md): reservations, response time.
 - [The cache and open checks](docs/cache-and-open-checks.md): `Cache`, `Checker`.
-- [Refusal codes on the wire](docs/codes.md): codes and `callwire`.
+- [Refusal codes](docs/codes.md): the codes a refusal carries.
 - [Unsupported by design](docs/non-goals.md): what is left out.
 
 ## Contributing

@@ -7,8 +7,8 @@ import (
 	"github.com/cplieger/go/errcode"
 )
 
-// The codes a RefusedError carries; callwire.CodeSpecs declares every one an
-// app's handler answers.
+// The codes a RefusedError carries; the callwire module's CodeSpecs declares
+// every one an app's handler answers.
 const (
 	CodeHeld               errcode.Code = "upstream_held"
 	CodeCooling            errcode.Code = "upstream_cooling"

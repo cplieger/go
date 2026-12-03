@@ -1,6 +1,7 @@
 package callgate_test
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,18 +12,42 @@ import (
 	"testing"
 )
 
-// TestRootLinksNoWireModule keeps httpwire and httpserver out of the root
-// package's build, so a program that only calls an upstream never links an
-// API server; callwire holds everything that needs them.
+// TestRootLinksNoWireModule keeps httpwire and httpserver out of the
+// module's build, so a program that only calls an upstream never links an
+// API server; the callwire module holds everything that needs them.
 func TestRootLinksNoWireModule(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", ".").Output()
+	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", "./...").Output()
 	if err != nil {
 		t.Fatalf("go list -deps: %v", err)
 	}
 	for dep := range strings.FieldsSeq(string(out)) {
 		for _, banned := range []string{"github.com/cplieger/go/httpwire", "github.com/cplieger/go/httpserver"} {
 			if dep == banned || strings.HasPrefix(dep, banned+"/") {
-				t.Errorf("the callgate package depends on %s", dep)
+				t.Errorf("the callgate module depends on %s", dep)
+			}
+		}
+	}
+}
+
+// TestModuleRequiresNoWireModule keeps httpwire and httpserver out of the
+// module's requirements, so an app that adopts only the gate inherits
+// neither version; the callwire module requires them.
+func TestModuleRequiresNoWireModule(t *testing.T) {
+	out, err := exec.CommandContext(t.Context(), "go", "mod", "edit", "-json").Output()
+	if err != nil {
+		t.Fatalf("go mod edit -json: %v", err)
+	}
+	var mod struct{ Require []struct{ Path string } }
+	if err := json.Unmarshal(out, &mod); err != nil {
+		t.Fatalf("go mod edit -json: %v", err)
+	}
+	if len(mod.Require) == 0 {
+		t.Fatal("go.mod lists no requirement; the check read nothing")
+	}
+	for _, r := range mod.Require {
+		for _, banned := range []string{"github.com/cplieger/go/httpwire", "github.com/cplieger/go/httpserver"} {
+			if r.Path == banned || strings.HasPrefix(r.Path, banned+"/") {
+				t.Errorf("callgate's go.mod requires %s", r.Path)
 			}
 		}
 	}
