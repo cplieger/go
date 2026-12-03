@@ -59,7 +59,7 @@ export const archiveExportEndpoint = {
   path: "/api/archive",
   codes: archiveExportCodes,
   statuses: [200],
-  request(): EndpointSpec {
+  request(): EndpointSpec<200, "GET"> {
     return {
       method: "GET",
       path: "/api/archive",
@@ -101,7 +101,7 @@ export const authSsoEndpoint = {
   path: "/api/auth/sso",
   codes: authSsoCodes,
   statuses: [303],
-  request(): EndpointSpec {
+  request(): EndpointSpec<never, "GET"> {
     return {
       method: "GET",
       path: "/api/auth/sso",
@@ -121,13 +121,29 @@ export const authSsoEndpoint = {
 
 export interface CoversGetArgs {
   readonly id: string;
-  /** The ETag of the copy held, sent as If-None-Match; a 304 answers notModified. */
-  readonly ifNoneMatch?: string;
 }
 
 const coversGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
 
 export type CoversGetError = (typeof coversGetCodes)[number];
+
+function coversGetRequest(args: CoversGetArgs, ifNoneMatch: string): ConditionalSpec<200> | undefined;
+function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: undefined): EndpointSpec<200, "GET"> | undefined;
+function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): ConditionalSpec<200> | EndpointSpec<200, "GET"> | undefined;
+function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): ConditionalSpec<200> | EndpointSpec<200, "GET"> | undefined {
+  if (unsafeSegment(args.id)) {
+    return undefined;
+  }
+  return {
+    method: "GET",
+    path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
+    operation: "covers.get",
+    answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
+    ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
+    codes: coversGetCodes,
+    noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run"],
+  };
+}
 
 /**
  * Read a cover
@@ -140,20 +156,7 @@ export const coversGetEndpoint = {
   path: "/api/covers/{id}",
   codes: coversGetCodes,
   statuses: [200],
-  request(args: CoversGetArgs): ConditionalSpec | undefined {
-    if (unsafeSegment(args.id)) {
-      return undefined;
-    }
-    return {
-      method: "GET",
-      path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(args.id))}`,
-      operation: "covers.get",
-      answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
-      ...(args.ifNoneMatch === undefined ? {} : { ifNoneMatch: args.ifNoneMatch }),
-      codes: coversGetCodes,
-      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run"],
-    };
-  },
+  request: coversGetRequest,
   decode: (v: unknown, status: number): globalThis.Blob => {
     if (status !== 200) {
       throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
@@ -167,10 +170,10 @@ export const coversGetEndpoint = {
  *
  * Reads a note's cover image, or answers that the held one is current.
  */
-export function coversGet(args: CoversGetArgs & { readonly ifNoneMatch?: undefined }, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200>>;
-export function coversGet(args: CoversGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified>;
-export function coversGet(args: CoversGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified> {
-  return clientRequest<globalThis.Blob, CoversGetError, 200>(coversGetEndpoint.request(args), coversGetEndpoint.decode, opts);
+export function coversGet(args: CoversGetArgs, ifNoneMatch?: undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200>>;
+export function coversGet(args: CoversGetArgs, ifNoneMatch: string | undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified>;
+export function coversGet(args: CoversGetArgs, ifNoneMatch?: string, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified> {
+  return clientRequest<globalThis.Blob, CoversGetError, 200>(coversGetEndpoint.request(args, ifNoneMatch), coversGetEndpoint.decode, opts);
 }
 
 const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
@@ -188,7 +191,7 @@ export const eventsStreamEndpoint = {
   path: "/api/events",
   codes: eventsStreamCodes,
   statuses: [200],
-  request(): EndpointSpec {
+  request(): EndpointSpec<200, "GET"> {
     return {
       method: "GET",
       path: "/api/events",
@@ -225,7 +228,7 @@ export const filesGetEndpoint = {
   path: "/api/files/{name}",
   codes: filesGetCodes,
   statuses: [200],
-  request(args: FilesGetArgs): EndpointSpec | undefined {
+  request(args: FilesGetArgs): EndpointSpec<200, "GET"> | undefined {
     if (unsafeSegment(args.name)) {
       return undefined;
     }
@@ -275,7 +278,7 @@ export const jobsImportEndpoint = {
   codes: jobsImportCodes,
   statuses: [202],
   idempotencyWindowMs: 86400000,
-  request(args: JobsImportArgs): EndpointSpec {
+  request(args: JobsImportArgs): EndpointSpec<202, "POST"> {
     return {
       method: "POST",
       path: "/api/jobs/import",
@@ -323,7 +326,7 @@ export const jobsStartEndpoint = {
   codes: jobsStartCodes,
   statuses: [202],
   idempotencyWindowMs: 600000,
-  request(args: JobsStartArgs): EndpointSpec {
+  request(args: JobsStartArgs): EndpointSpec<202, "POST"> {
     return {
       method: "POST",
       path: "/api/jobs",
@@ -366,7 +369,7 @@ export const keysRotateEndpoint = {
   path: "/api/keys/rotate",
   codes: keysRotateCodes,
   statuses: [200],
-  request(): EndpointSpec {
+  request(): EndpointSpec<200, "POST"> {
     return {
       method: "POST",
       path: "/api/keys/rotate",
@@ -413,7 +416,7 @@ export const notesImportEndpoint = {
   codes: notesImportCodes,
   statuses: [200],
   idempotencyWindowMs: 600000,
-  request(args: NotesImportArgs): EndpointSpec {
+  request(args: NotesImportArgs): EndpointSpec<200, "POST"> {
     return {
       method: "POST",
       path: "/api/notes/import",
@@ -462,7 +465,7 @@ export const notesListEndpoint = {
   path: "/api/notes",
   codes: notesListCodes,
   statuses: [200],
-  request(args: NotesListArgs): EndpointSpec {
+  request(args: NotesListArgs): EndpointSpec<200, "GET"> {
     return {
       method: "GET",
       path: "/api/notes" + qs([["label", args.label], ["cursor", args.cursor], ["limit", args.limit]]),
@@ -508,7 +511,7 @@ export const notesReadEndpoint = {
   path: "/api/notes/{id}",
   codes: notesReadCodes,
   statuses: [200],
-  request(args: NotesReadArgs): EndpointSpec | undefined {
+  request(args: NotesReadArgs): EndpointSpec<200, "GET"> | undefined {
     if (unsafeSegment(args.id)) {
       return undefined;
     }
@@ -553,7 +556,7 @@ export const notesRecentEndpoint = {
   path: "/api/notes/recent",
   codes: notesRecentCodes,
   statuses: [200, 204],
-  request(): EndpointSpec {
+  request(): EndpointSpec<200 | 204, "GET"> {
     return {
       method: "GET",
       path: "/api/notes/recent",
@@ -603,7 +606,7 @@ export const notesRemoveEndpoint = {
   path: "/api/notes/{id}",
   codes: notesRemoveCodes,
   statuses: [204],
-  request(args: NotesRemoveArgs): EndpointSpec | undefined {
+  request(args: NotesRemoveArgs): EndpointSpec<204, "DELETE"> | undefined {
     if (unsafeSegment(args.id)) {
       return undefined;
     }
@@ -660,7 +663,7 @@ export const notesSaveEndpoint = {
   path: "/api/notes/{id}",
   codes: notesSaveCodes,
   statuses: [200],
-  request(args: NotesSaveArgs): EndpointSpec | undefined {
+  request(args: NotesSaveArgs): EndpointSpec<200, "PUT"> | undefined {
     if (unsafeSegment(args.id)) {
       return undefined;
     }
@@ -717,7 +720,7 @@ export const usersRegisterEndpoint = {
   path: "/api/users",
   codes: usersRegisterCodes,
   statuses: [201, 200],
-  request(args: UsersRegisterArgs): EndpointSpec {
+  request(args: UsersRegisterArgs): EndpointSpec<201 | 200, "POST"> {
     return {
       method: "POST",
       path: "/api/users",

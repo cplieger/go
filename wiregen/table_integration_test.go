@@ -51,10 +51,11 @@ func TestTableClientAgainstTransport(t *testing.T) {
 	}
 }
 
-// A conditional row's function takes an optional ifNoneMatch, which its
-// spec carries only when given, and its result type holds the 304 arm the
-// transport answers for it (client-contract rule 4); a row that is not
-// conditional takes no ifNoneMatch and its result has no such arm.
+// A conditional row's function takes the validator as its own optional
+// argument after the arguments object, which its spec carries only when
+// given, and its result type holds the 304 arm the transport answers for it
+// (client-contract rule 6); a row that is not conditional takes no
+// validator and its result has no such arm.
 func TestConditionalClient(t *testing.T) {
 	newReg := func() *testRegistry {
 		r := tableRegistry(t, derivedTable(t))
@@ -69,7 +70,7 @@ const last = () => recorded[recorded.length - 1];
 
 useWire(WIRE_VERSION);
 respondWith(() => ({ status: 304, headers: [["Wire-Version", WIRE_VERSION]] }));
-const held = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
+const held = await coversGet({ id: "a" }, "\"v1\"");
 log("given", held);
 log("given.spec", last());
 if (held.ok && "notModified" in held) {
@@ -79,11 +80,11 @@ if (held.ok && "notModified" in held) {
 log("omitted", await coversGet({ id: "a" }));
 log("omitted.spec", last());
 respondWith(() => ({ status: 304, headers: [] }));
-log("headerless", await coversGet({ id: "a", ifNoneMatch: "\"v1\"" }));
+log("headerless", await coversGet({ id: "a" }, "\"v1\""));
 respondWith(() => ({ status: 304 }));
-log("unmarked", await coversGet({ id: "a", ifNoneMatch: "\"v1\"" }));
+log("unmarked", await coversGet({ id: "a" }, "\"v1\""));
 respondWith(() => marked({ status: 200, body: "jpeg", headers: [["Content-Type", "image/jpeg"]] }));
-const fresh = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
+const fresh = await coversGet({ id: "a" }, "\"v1\"");
 log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob : fresh);
 `
 	var codes, noEffect []byte
@@ -121,6 +122,14 @@ log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob 
 			"api-client.ts": transportTS(t),
 			"main.ts": `import { filesGet } from "./client.gen.js";
 export const r = filesGet({ name: "a", ifNoneMatch: "x" });
+`,
+		}), "ifNoneMatch")
+	})
+	t.Run("no ifNoneMatch in the arguments object", func(t *testing.T) {
+		tscRefuses(t, httpwireProject(t, newReg(), map[string]string{
+			"api-client.ts": transportTS(t),
+			"main.ts": `import { coversGet } from "./client.gen.js";
+export const r = coversGet({ id: "a", ifNoneMatch: "x" });
 `,
 		}), "ifNoneMatch")
 	})
@@ -203,7 +212,7 @@ const json: [string, string] = ["Content-Type", "application/json"];
 const unlisted = { code: "not_listed", message: "No.", remediation: "Ask an admin.", request_id: "req-3" };
 const malformed = { ...missing, retry_after_ms: -1 };
 const read = () => notesRead({ id: "n1" });
-const cover = () => coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
+const cover = () => coversGet({ id: "a" }, "\"v1\"");
 const write = () => notesRemove({ id: "n1" });
 const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: string; code?: string }>, Served][] = [
   ["read.bundle", read, { status: 200, body: note, headers: [json, ["Wire-Version", WIRE_VERSION]] }],

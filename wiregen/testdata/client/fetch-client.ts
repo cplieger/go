@@ -17,23 +17,25 @@ export type AnswerShape =
   | { readonly body: "json" }
   | { readonly body: "bytes"; readonly types: readonly string[] };
 
-export interface EndpointSpec {
-  readonly method: HttpMethod;
+// S is the spec's declared 2xx statuses and M its method, both literals in
+// a generated descriptor, so a direct clientRequest call infers its result.
+export interface EndpointSpec<S extends number = number, M extends HttpMethod = HttpMethod> {
+  readonly method: M;
   readonly path: string;
   readonly operation: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: { readonly kind: "json"; readonly value: unknown };
-  readonly answers: Readonly<Record<number, AnswerShape>>;
+  readonly answers: Readonly<Record<S, AnswerShape>>;
   readonly ifNoneMatch?: undefined;
   readonly codes: readonly string[];
   readonly noEffect: readonly string[];
 }
 
-// A conditional GET's spec: only a request sent with If-None-Match may be
-// answered NotModified, so only this spec's result type holds that arm.
-export type ConditionalSpec = Omit<EndpointSpec, "method" | "ifNoneMatch"> & {
-  readonly method: "GET";
-  readonly ifNoneMatch?: string;
+// A conditional GET's spec, which always carries its validator: only a
+// request sent with If-None-Match may be answered NotModified, so only this
+// spec's result type holds that arm.
+export type ConditionalSpec<S extends number = number> = Omit<EndpointSpec<S, "GET">, "ifNoneMatch"> & {
+  readonly ifNoneMatch: string;
 };
 
 export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode" | "unexpected";
@@ -224,20 +226,20 @@ function parse(text: string): unknown {
 }
 
 export function clientRequest<T, E extends string, S extends number = number>(
-  spec: EndpointSpec | undefined,
+  spec: EndpointSpec<S> | undefined,
   decode: Decoder<T>,
   opts: KeyedRequestOpts,
 ): Promise<KeyedResult<T, E, S>>;
 export function clientRequest<T, E extends string, S extends number = number>(
-  spec: ConditionalSpec | undefined,
-  decode: Decoder<T>,
-  opts?: RequestOpts,
-): Promise<ClientResult<T, E, S> | NotModified>;
-export function clientRequest<T, E extends string, S extends number = number>(
-  spec: EndpointSpec | undefined,
+  spec: EndpointSpec<S> | undefined,
   decode: Decoder<T>,
   opts?: RequestOpts,
 ): Promise<ClientResult<T, E, S>>;
+export function clientRequest<T, E extends string, S extends number = number>(
+  spec: ConditionalSpec<S> | EndpointSpec<S, "GET"> | undefined,
+  decode: Decoder<T>,
+  opts?: RequestOpts,
+): Promise<ClientResult<T, E, S> | NotModified>;
 export async function clientRequest<T, E extends string>(
   spec: EndpointSpec | ConditionalSpec | undefined,
   decode: Decoder<T>,

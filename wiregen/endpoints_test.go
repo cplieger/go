@@ -205,7 +205,7 @@ func TestNumberPathArgumentUnchecked(t *testing.T) {
 	e := get("user", "/api/users/{key}")
 	e.Params, e.Response = typ[client.RequiredQuery](), typ[client.Item]()
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-	if !strings.Contains(out, "  request(args: UserArgs): EndpointSpec {\n") {
+	if !strings.Contains(out, "  request(args: UserArgs): EndpointSpec<200, \"GET\"> {\n") {
 		t.Errorf("request() of a number placeholder may answer no spec:\n%s", out)
 	}
 	if strings.Contains(out, "unsafeSegment") {
@@ -348,7 +348,7 @@ func TestSuccessesEmit(t *testing.T) {
 		"function decodeBlob(v: unknown): globalThis.Blob {",
 		"globalThis.Promise<ClientResult<globalThis.Blob | undefined, ThumbError, 200 | 204>>",
 		"export const feedEndpoint = {",
-		"  statuses: [200, 204],\n  request(): EndpointSpec {\n",
+		"  statuses: [200, 204],\n  request(): EndpointSpec<200 | 204, \"GET\"> {\n",
 		"  decode: (_v: unknown, status: number): undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 303:\n        return undefined;\n" +

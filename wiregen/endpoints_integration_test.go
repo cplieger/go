@@ -5,6 +5,8 @@ package wiregen_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -249,7 +251,7 @@ void listHolders({ kind: ["film"] });
 			return strings.Replace(ts, "  readonly codes: readonly string[];\n", "", 1)
 		}},
 		{"transport without answers", importing(""), "answers", func(ts string) string {
-			return strings.Replace(ts, "  readonly answers: Readonly<Record<number, AnswerShape>>;\n", "", 1)
+			return strings.Replace(ts, "  readonly answers: Readonly<Record<S, AnswerShape>>;\n", "", 1)
 		}},
 		{"transport without clientRequest", importing(""), "clientRequest", func(ts string) string {
 			return strings.ReplaceAll(ts, "export function clientRequest<", "export function clientRequestV3<")
@@ -345,7 +347,9 @@ console.log(JSON.stringify({
   "jobs.start": jobsStartEndpoint.request({ body: { kind: "x" } }),
   "users.register": usersRegisterEndpoint.request({ body: { name: "n" } }),
   "archive.export": archiveExportEndpoint.request(),
-  "covers.get": coversGetEndpoint.request({ id: "c1", ifNoneMatch: "\"v1\"" }),
+  "covers.get": coversGetEndpoint.request({ id: "c1" }, "\"v1\""),
+  "covers.get untagged": coversGetEndpoint.request({ id: "c1" }),
+  "covers.get narrowed": coversGetEndpoint.request(Object.assign({ id: "c1" }, { ifNoneMatch: "\"v1\"" }) as { id: string }),
   "auth.sso": authSsoEndpoint.request(),
   "events.stream": eventsStreamEndpoint.request(),
   "keys.rotate": keysRotateEndpoint.request(),
@@ -357,8 +361,10 @@ console.log(JSON.stringify({
 // contract's EndpointSpec, member by member: method, path and operation (the
 // operationId), headers when any, a body only on a JSON-request row, answers
 // per declared 2xx status from its kind and media types (a redirect row has
-// none: rule 1 refuses an entry outside 2xx), ifNoneMatch when given, the
-// union as codes and, as noEffect, its codes the catalog flags NoEffect.
+// none: rule 1 refuses an entry outside 2xx), ifNoneMatch only from the
+// validator argument, the union as codes and, as noEffect, its codes the
+// catalog flags NoEffect. It checks the members it owns and the removed ones,
+// so a member a later contract adds fails no case here.
 func TestEndpointSpecShape(t *testing.T) {
 	d := derivedTable(t)
 	r := tableRegistry(t, d)
@@ -396,25 +402,40 @@ func TestEndpointSpecShape(t *testing.T) {
 		"keys.rotate":    `{"method": "POST", "path": "/api/keys/rotate", "answers": ` + json200 + `}`,
 		"files.get":      `{"method": "GET", "path": "/api/files/a.txt", "answers": ` + bytes200(`["application/octet-stream"]`) + `}`,
 	}
-	for name, spec := range want {
-		t.Run(name, func(t *testing.T) {
+	untagged := `{"method": "GET", "path": "/api/covers/c1", "answers": ` + bytes200(`["image/jpeg", "image/png"]`) + `}`
+	want["covers.get untagged"], want["covers.get narrowed"] = untagged, untagged
+	for key, spec := range want {
+		t.Run(key, func(t *testing.T) {
 			var w map[string]any
 			if err := json.Unmarshal([]byte(spec), &w); err != nil {
 				t.Fatal(err)
 			}
+			name, _, _ := strings.Cut(key, " ")
 			w["operation"], w["codes"], w["noEffect"] = name, codes[name], noEffect[name]
-			for k, v := range w {
-				if !reflect.DeepEqual(got[name][k], v) {
-					t.Errorf("%s = %v, want %v", k, got[name][k], v)
-				}
-			}
-			for k, v := range got[name] {
-				if _, ok := w[k]; !ok {
-					t.Errorf("unexpected member %s = %v", k, v)
-				}
-			}
+			checkSpecMembers(t, got[key], w)
 		})
 	}
+	t.Run("a member the contract adds later", func(t *testing.T) {
+		// The projection is what lets a later contract member land without
+		// editing every case: a spec carrying one more member still matches.
+		var rec recordingT
+		spec := maps.Clone(got["notes.remove"])
+		spec["route"] = "DELETE /api/notes/{id}"
+		var w map[string]any
+		if err := json.Unmarshal([]byte(want["notes.remove"]), &w); err != nil {
+			t.Fatal(err)
+		}
+		w["operation"], w["codes"], w["noEffect"] = "notes.remove", codes["notes.remove"], noEffect["notes.remove"]
+		checkSpecMembers(&rec, spec, w)
+		if len(rec.errs) > 0 {
+			t.Errorf("an added member failed the projection: %v", rec.errs)
+		}
+		spec["idempotencyWindowMs"] = 1000
+		checkSpecMembers(&rec, spec, w)
+		if len(rec.errs) != 1 {
+			t.Errorf("a removed member gave %v, want one error", rec.errs)
+		}
+	})
 	t.Run("jobs.start's no-effect code", func(t *testing.T) {
 		// Pins the derivation to a non-empty list: the fixture's own job_busy
 		// is NoEffect in its catalog.
@@ -424,15 +445,64 @@ func TestEndpointSpecShape(t *testing.T) {
 	})
 }
 
-// resultNarrowingMain must type-check: a GET given its validator narrows
-// status 304 to the transport's NotModified, directly through the descriptor
-// too; one called without it, and every other row, answers its declared 2xx
-// literals with data (client-contract "ClientResult").
-const resultNarrowingMain = `import { clientRequest, type NotModified } from "./api-client.js";
-import { coversGet, coversGetEndpoint, usersRegister } from "./client.gen.js";
+// specOwned are the EndpointSpec members a descriptor writes today: each
+// is compared with the case's want, and absent when the want has none.
+var specOwned = []string{"method", "path", "operation", "headers", "body", "answers", "ifNoneMatch", "codes", "noEffect"}
 
-export async function run(): Promise<void> {
-  const tagged = await coversGet({ id: "a", ifNoneMatch: "\"v1\"" });
+// specRemoved are members earlier clients wrote that the contract dropped;
+// none may come back.
+var specRemoved = []string{"raw", "contentTypes", "idempotencyWindowMs"}
+
+// checkSpecMembers compares spec's owned members with want's and reports any
+// removed member and an Idempotency-Key header, which the transport sets.
+func checkSpecMembers(t errorReporter, spec, want map[string]any) {
+	for _, k := range specOwned {
+		v, ok := want[k]
+		if !ok {
+			if g, has := spec[k]; has {
+				t.Errorf("%s = %v, want it absent", k, g)
+			}
+			continue
+		}
+		if !reflect.DeepEqual(spec[k], v) {
+			t.Errorf("%s = %v, want %v", k, spec[k], v)
+		}
+	}
+	for _, k := range specRemoved {
+		if g, has := spec[k]; has {
+			t.Errorf("removed member %s = %v is back", k, g)
+		}
+	}
+	if h, ok := spec["headers"].(map[string]any); ok {
+		if _, has := h["Idempotency-Key"]; has {
+			t.Errorf("headers carry Idempotency-Key, which the transport sets")
+		}
+	}
+}
+
+// errorReporter is the part of testing.T checkSpecMembers reports through.
+type errorReporter interface {
+	Errorf(format string, args ...any)
+}
+
+// recordingT collects what checkSpecMembers reports, so a case can assert
+// on the projection itself.
+type recordingT struct{ errs []string }
+
+func (r *recordingT) Errorf(format string, args ...any) {
+	r.errs = append(r.errs, fmt.Sprintf(format, args...))
+}
+
+// resultNarrowingMain must type-check: a GET given its validator narrows
+// status 304 to the transport's NotModified, through the wrapper and
+// directly through the descriptor; one called without it, and every other
+// row, answers its declared 2xx literals with data, which a direct call
+// infers from the descriptor's answers (client-contract "ClientResult").
+const resultNarrowingMain = `import { clientRequest, type NotModified } from "./api-client.js";
+import { coversGet, coversGetEndpoint, notesRemoveEndpoint, usersRegister, usersRegisterEndpoint } from "./client.gen.js";
+
+export async function run(maybe: string | undefined): Promise<void> {
+  const tagged = await coversGet({ id: "a" }, "\"v1\"");
   if (tagged.ok) {
     if (tagged.status === 304) {
       const held: NotModified = tagged;
@@ -447,18 +517,42 @@ export async function run(): Promise<void> {
     const fresh: [200, globalThis.Blob] = [untagged.status, untagged.data];
     void fresh;
   }
-  const spec = coversGetEndpoint.request({ id: "a", ifNoneMatch: "\"v1\"" });
-  if (spec !== undefined) {
-    const direct = await clientRequest<globalThis.Blob, string, 200>(spec, coversGetEndpoint.decode);
-    if (direct.ok && direct.status === 304) {
+  const either = await coversGet({ id: "a" }, maybe);
+  if (either.ok && either.status === 304) {
+    const held: NotModified = either;
+    void held;
+  }
+  const direct = await clientRequest(coversGetEndpoint.request({ id: "a" }, "\"v1\""), coversGetEndpoint.decode);
+  if (direct.ok) {
+    if (direct.status === 304) {
       const held: NotModified = direct;
       void held;
+    } else {
+      const fresh: [200, globalThis.Blob] = [direct.status, direct.data];
+      void fresh;
     }
+  }
+  const plain = await clientRequest(coversGetEndpoint.request({ id: "a" }), coversGetEndpoint.decode);
+  if (plain.ok) {
+    const fresh: [200, globalThis.Blob] = [plain.status, plain.data];
+    void fresh;
   }
   const made = await usersRegister({ body: { name: "n" } });
   if (made.ok) {
     const status: 201 | 200 = made.status;
     void status;
+  }
+  const inferred = await clientRequest(usersRegisterEndpoint.request({ body: { name: "n" } }), usersRegisterEndpoint.decode);
+  if (inferred.ok) {
+    const status: 201 | 200 = inferred.status;
+    void status;
+  }
+  const removal = notesRemoveEndpoint.request({ id: "a" });
+  if (removal !== undefined) {
+    const method: "DELETE" = removal.method;
+    const answered: keyof typeof removal.answers = 204;
+    void method;
+    void answered;
   }
 }
 `
@@ -466,7 +560,8 @@ export async function run(): Promise<void> {
 // TestResultNarrowing: the generated functions' result types follow the
 // client contract's ClientResult<T, E, S> and NotModified, so a caller
 // discriminates by status: only a conditional GET sent with its validator
-// has a 304 arm, and a success's status is the row's 2xx literals.
+// has a 304 arm, and a success's status is the row's 2xx literals, which a
+// direct clientRequest call infers from the descriptor without being told.
 func TestResultNarrowing(t *testing.T) {
 	newReg := func() *testRegistry {
 		r := tableRegistry(t, derivedTable(t))
@@ -485,6 +580,19 @@ func TestResultNarrowing(t *testing.T) {
 const r = await coversGet({ id: "a" });
 export const held = r.ok && r.status === 304;
 `,
+		// The validator is its own argument, so an object holding one,
+		// passed as the arguments type, sends none and types no 304.
+		"no 304 through a narrowed arguments object": `import { coversGet } from "./client.gen.js";
+const tagged = { id: "a", ifNoneMatch: "\"v1\"" };
+const narrowed: { id: string } = tagged;
+const r = await coversGet(narrowed);
+export const held = r.ok && r.status === 304;
+`,
+		"no 304 on a direct untagged call": `import { clientRequest } from "./api-client.js";
+import { coversGetEndpoint } from "./client.gen.js";
+const r = await clientRequest(coversGetEndpoint.request({ id: "a" }), coversGetEndpoint.decode);
+export const held = r.ok && r.status === 304;
+`,
 		"no 304 on a write": `import { notesRemove } from "./client.gen.js";
 const r = await notesRemove({ id: "a" });
 export const held = r.ok && r.status === 304;
@@ -493,11 +601,40 @@ export const held = r.ok && r.status === 304;
 const r = await usersRegister({ body: { name: "n" } });
 export const other = r.ok && r.status === 204;
 `,
+		"no status outside a direct call's answers": `import { clientRequest } from "./api-client.js";
+import { usersRegisterEndpoint } from "./client.gen.js";
+const r = await clientRequest(usersRegisterEndpoint.request({ body: { name: "n" } }), usersRegisterEndpoint.decode);
+export const other = r.ok && r.status === 204;
+`,
+		"no method but the row's": `import { notesRemoveEndpoint } from "./client.gen.js";
+const s = notesRemoveEndpoint.request({ id: "a" });
+export const other = s !== undefined && s.method === "GET";
+`,
 	}
 	for name, main := range refused {
 		t.Run(name, func(t *testing.T) {
 			tscRefuses(t, httpwireProject(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main}), "TS2367")
 		})
+	}
+}
+
+// TestConditionalOnlyTable: a table whose only client row is a conditional
+// GET compiles under noUnusedLocals, so the client imports only the
+// transport types it references.
+func TestConditionalOnlyTable(t *testing.T) {
+	d := derivedTable(t)
+	r := tableRegistry(t, d)
+	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
+	for _, ep := range tableRows(d) {
+		if ep.Name != "covers.get" {
+			r.DocumentOnly = append(r.DocumentOnly, ep.Name)
+		}
+	}
+	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": `import { coversGet } from "./client.gen.js";
+export const r = coversGet({ id: "a" }, "\"v1\"");
+`})
+	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
+		t.Errorf("tsc: %v\n%s", err, out)
 	}
 }
 

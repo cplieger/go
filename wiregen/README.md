@@ -161,6 +161,7 @@ wiregen reads your types from source with `go/packages` and applies the field ru
 - [Type mapping](docs/type-mapping.md) shows how each Go type becomes TypeScript and a schema, with strict mode, enums, bounds, unions and mappings.
 - [Generated files](docs/generated-files.md) covers the files `Generate` writes, its errors, the validators and events modules, the check that keeps the committed files current and the deadset edges.
 - [Typed HTTP client](docs/http-client.md) covers generating from an httpwire table, what a row may hold, the generated client, the transport module and the OpenAPI document.
+- [Migrating](docs/migrating.md) lists what to change before upgrading to each breaking release.
 - [Property-test arbitraries](docs/arbitraries.md) describes the fast-check module and how its values are drawn.
 
 ## Contributing
