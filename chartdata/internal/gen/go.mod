@@ -15,7 +15,7 @@ require (
 	github.com/cplieger/go/masked v1.0.0 // indirect
 	github.com/cplieger/go/measure/v2 v2.1.0 // indirect
 	github.com/cplieger/go/sealed v1.0.0-dev.5 // indirect
-	github.com/cplieger/go/sse/v2 v2.3.0-dev.16 // indirect
+	github.com/cplieger/go/sse/v2 v2.3.0-dev.25 // indirect
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/textsafe v1.1.0 // indirect
 	github.com/cplieger/go/urlform v1.2.0 // indirect
