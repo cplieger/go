@@ -1213,23 +1213,10 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 		emitConditionalOverloads(w, fn, argsType, args.optional(), plain, returns)
 	}
 	w.WriteString("export function " + fn + "(" + sig + optsParam + "): globalThis.Promise<" + returns + "> {\n")
-	if !args.mayRefuse() {
-		w.WriteString("  return clientRequest<" + typeArgs + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
-		w.WriteString("}\n\n")
-		return
-	}
-	w.WriteString("  const spec = " + desc + ".request(" + call + ");\n")
-	w.WriteString("  if (spec === undefined) {\n")
-	if e.keyed {
-		// A keyed result names its attempt, so the action's owner can settle
-		// this refusal like any other result of the attempt.
-		w.WriteString("    const s = opts.attempt.state;\n")
-		w.WriteString("    return globalThis.Promise.resolve<" + returns + ">({ ok: false, failure: \"invalid\", status: 0, attempt: { key: s.key, binding: { ...s.binding }, revision: s.revision } });\n")
-	} else {
-		w.WriteString("    return globalThis.Promise.resolve<" + plain + ">({ ok: false, failure: \"invalid\", status: 0 });\n")
-	}
-	w.WriteString("  }\n")
-	w.WriteString("  return clientRequest<" + typeArgs + ">(spec, " + desc + ".decode, opts);\n")
+	// A request() that refused an argument answers undefined, which the
+	// transport turns into invalid: only its result is registered as the
+	// attempt's, so a Keyed action can settle from it (client-contract rule 1).
+	w.WriteString("  return clientRequest<" + typeArgs + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
 }
 

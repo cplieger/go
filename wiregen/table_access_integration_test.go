@@ -61,27 +61,59 @@ func recordedClient(t *testing.T, r *testRegistry, main string, opts ...wiregen.
 }
 
 // keyedState is a pending ActionState as client-contract's "The action
-// state" declares it, with the attempt a Keyed call passes.
+// state" declares it, with the attempt a Keyed call passes; tsc reads it.
 const keyedState = `const binding = { wire: "0123456789abcdef", destination: "http://fixture.test", operation: "jobs.start", request: "d" };
 const state = {
   key: "00000000-0000-4000-8000-000000000000", account: "acct", binding, revision: 3,
-  phase: "pending" as const, resends: 0, out: "send" as const, unknownSeen: false, retry: false,
+  phase: "pending" as const, resends: 0, out: "send" as const, nonce: "n-1", unknownSeen: false, retry: false,
 };
 const attempt = { state, request: { binding } };
 `
 
-const keyedMain = `import { recorded, recordedOpts, respondWith } from "./api-client.ts";
-import { jobsStart, notesSave } from "./client.gen.ts";
-` + keyedState + `respondWith(() => ({ status: 202, body: { id: "j1" } }));
-console.log(JSON.stringify(await jobsStart({ body: { kind: "x" } }, { attempt })));
+// keyedPrelude prepares attempts through the recording transport, as an
+// initiator does with httpwire's prepare, and prints a result's own
+// settlement fields.
+const keyedPrelude = `import { outcomeOf, prepare, recorded, recordedOpts, respondWith, useWire, type Prepared } from "./api-client.ts";
+import { jobsStart, jobsStartEndpoint, notesSave, notesSaveEndpoint } from "./client.gen.ts";
+const WIRE = "0123456789abcdef";
+useWire(WIRE);
+const pending = (request: Prepared, phase: "pending" | "done" = "pending") => ({
+  state: {
+    key: "00000000-0000-4000-8000-000000000000", account: "acct", binding: request.binding, revision: 3,
+    phase, resends: 0, out: "send" as const, nonce: "n-1", unknownSeen: false, retry: false,
+  },
+  request,
+});
+type Shown = { ok: boolean; status: number; failure?: string; attempt?: { key: string; account: string; binding: { operation: string }; revision: number; nonce: string } };
+const show = (r: Shown | undefined): string => r === undefined ? "none" : JSON.stringify({
+  ok: r.ok, status: r.status, failure: r.failure,
+  attempt: r.attempt && { key: r.attempt.key, account: r.attempt.account, operation: r.attempt.binding.operation, revision: r.attempt.revision, nonce: r.attempt.nonce },
+});
+const startArgs = { body: { kind: "x" } };
+const start = pending(await prepare(jobsStartEndpoint.request(startArgs), WIRE));
+const saveArgs = { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.7" };
+const save = pending(await prepare(notesSaveEndpoint.request(saveArgs)!, WIRE));
+`
+
+const keyedMain = keyedPrelude + `respondWith(() => ({ status: 202, body: { id: "j1" } }));
+const started = await jobsStart(startArgs, { attempt: start });
+console.log(show(started));
 console.log(JSON.stringify(recorded.at(-1)?.headers ?? null));
-console.log(recordedOpts.at(-1)?.attempt === attempt);
-console.log(JSON.stringify(await notesSave({ id: "..", body: { text: "t" }, ifMatch: "0123456789abcdef.7" }, { attempt })));
-console.log(JSON.stringify(await notesSave({ id: "n1", body: { text: "t" }, ifMatch: "W/x" }, { attempt })));
+console.log(recordedOpts.at(-1)?.attempt === start);
+console.log(show(await notesSave({ ...saveArgs, id: ".." }, { attempt: save })));
+console.log(show(await notesSave({ ...saveArgs, ifMatch: "W/x" }, { attempt: save })));
+console.log(show(await notesSave(saveArgs, { attempt: start })));
+console.log(show(await notesSave(saveArgs, { attempt: pending(save.request, "done") })));
 console.log(recorded.length);
 respondWith(() => ({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.8" } }));
-console.log((await notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.7" }, { attempt })).ok);
+console.log((await notesSave(saveArgs, { attempt: save })).ok);
 console.log(JSON.stringify(recorded.at(-1)?.headers));
+const body = { text: "before" };
+const edit = pending(await prepare(notesSaveEndpoint.request({ ...saveArgs, body })!, WIRE));
+body.text = "after";
+await notesSave({ ...saveArgs, body }, { attempt: edit });
+console.log(JSON.stringify(recorded.at(-1)?.body));
+console.log(recorded.length);
 `
 
 // keyedSave makes notes.save Keyed too, so a Keyed row has a path argument
@@ -97,19 +129,32 @@ func keyedSave(tbl *httpwire.Table) {
 // TestKeyedRowSendsNoKey: a Keyed row's function takes the action's attempt
 // and no key, since Idempotency-Key is among the names the transport sets
 // from the attempt's state (client-contract rule 1); every result of a
-// keyed call names the attempt, a refused argument's invalid included.
+// keyed call names the attempt, a refused argument's invalid included, and
+// sends the request prepared for it.
 func TestKeyedRowSendsNoKey(t *testing.T) {
 	t.Run("the attempt", func(t *testing.T) {
 		_, out := recordedClient(t, tableRegistry(t, derivedTable(t, keyedSave)), keyedMain)
-		attempt := `"attempt":{"key":"00000000-0000-4000-8000-000000000000","binding":{"wire":"0123456789abcdef","destination":"http://fixture.test","operation":"jobs.start","request":"d"},"revision":3}`
-		invalid := `{"ok":false,"failure":"invalid","status":0,` + attempt + `}`
+		stamp := func(op string) string {
+			return `"attempt":{"key":"00000000-0000-4000-8000-000000000000","account":"acct","operation":"` + op + `","revision":3,"nonce":"n-1"}`
+		}
+		invalid := `{"ok":false,"status":0,"failure":"invalid",`
 		want := []string{
-			`{"ok":true,"status":202,"data":{"id":"j1"},"headers":{},` + attempt + `}`,
+			`{"ok":true,"status":202,` + stamp("jobs.start") + `}`,
 			"null",
 			"true",
-			invalid, invalid, "1",
+			// A refused argument and an attempt prepared for another
+			// operation are invalid, sent nowhere, stamped with the attempt;
+			// a state not pending names none (client-contract rule 1).
+			invalid + stamp("notes.save") + `}`,
+			invalid + stamp("notes.save") + `}`,
+			invalid + stamp("jobs.start") + `}`,
+			`{"ok":false,"status":0,"failure":"invalid"}`,
+			"1",
 			"true",
 			`{"If-Match":"\"0123456789abcdef.7\""}`,
+			// The prepared bytes go, not the value edited since.
+			`{"kind":"json","value":{"text":"before"}}`,
+			"3",
 		}
 		if got := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); !slices.Equal(got, want) {
 			t.Errorf("node output:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -157,6 +202,32 @@ export const r = jobsStart({ body: { kind: "x" } });
 			t.Errorf("the client imports @cplieger/httpwire with no row using it:\n%s", client)
 		}
 	})
+}
+
+const settleMain = keyedPrelude + `const refused = await notesSave({ ...saveArgs, id: ".." }, { attempt: save });
+console.log(show(outcomeOf(refused)?.attempt === undefined ? undefined : { ok: false, status: 0, attempt: outcomeOf(refused)?.attempt }));
+console.log(outcomeOf({ ...refused }) === undefined);
+const unstamped = await notesSave({ ...saveArgs, id: ".." }, { attempt: { state: { ...save.state, nonce: undefined }, request: save.request } });
+console.log(outcomeOf(unstamped)?.attempt === undefined);
+console.log(recorded.length);
+`
+
+// TestKeyedRefusalSettles: a Keyed call's refused argument comes back as a
+// result the transport registered with the attempt (key, account, binding,
+// revision and nonce), so outcomeOf finds it; a copy of it and a pending
+// state without a nonce name no attempt (client-contract "ClientResult").
+func TestKeyedRefusalSettles(t *testing.T) {
+	_, out := recordedClient(t, tableRegistry(t, derivedTable(t, keyedSave)), settleMain)
+	want := strings.Join([]string{
+		`{"ok":false,"status":0,"attempt":{"key":"00000000-0000-4000-8000-000000000000","account":"acct","operation":"notes.save","revision":3,"nonce":"n-1"}}`,
+		"true",
+		"true",
+		"0",
+		"",
+	}, "\n")
+	if out != want {
+		t.Errorf("node output:\n%s\nwant:\n%s", out, want)
+	}
 }
 
 const expectMain = `import { recordedOpts, respondWith } from "./api-client.ts";

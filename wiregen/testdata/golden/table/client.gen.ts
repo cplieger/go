@@ -170,11 +170,7 @@ export const coversGetEndpoint = {
 export function coversGet(args: CoversGetArgs & { readonly ifNoneMatch?: undefined }, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200>>;
 export function coversGet(args: CoversGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified>;
 export function coversGet(args: CoversGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified> {
-  const spec = coversGetEndpoint.request(args);
-  if (spec === undefined) {
-    return globalThis.Promise.resolve<ClientResult<globalThis.Blob, CoversGetError, 200>>({ ok: false, failure: "invalid", status: 0 });
-  }
-  return clientRequest<globalThis.Blob, CoversGetError, 200>(spec, coversGetEndpoint.decode, opts);
+  return clientRequest<globalThis.Blob, CoversGetError, 200>(coversGetEndpoint.request(args), coversGetEndpoint.decode, opts);
 }
 
 const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
@@ -256,11 +252,7 @@ export const filesGetEndpoint = {
  * Reads a stored file.
  */
 export function filesGet(args: FilesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, FilesGetError, 200>> {
-  const spec = filesGetEndpoint.request(args);
-  if (spec === undefined) {
-    return globalThis.Promise.resolve<ClientResult<globalThis.Blob, FilesGetError, 200>>({ ok: false, failure: "invalid", status: 0 });
-  }
-  return clientRequest<globalThis.Blob, FilesGetError, 200>(spec, filesGetEndpoint.decode, opts);
+  return clientRequest<globalThis.Blob, FilesGetError, 200>(filesGetEndpoint.request(args), filesGetEndpoint.decode, opts);
 }
 
 export interface JobsImportArgs {
@@ -543,11 +535,7 @@ export const notesReadEndpoint = {
  * Reads one note.
  */
 export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesReadError, 200>> {
-  const spec = notesReadEndpoint.request(args);
-  if (spec === undefined) {
-    return globalThis.Promise.resolve<ClientResult<Note, NotesReadError, 200>>({ ok: false, failure: "invalid", status: 0 });
-  }
-  return clientRequest<Note, NotesReadError, 200>(spec, notesReadEndpoint.decode, opts);
+  return clientRequest<Note, NotesReadError, 200>(notesReadEndpoint.request(args), notesReadEndpoint.decode, opts);
 }
 
 const notesRecentCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"] as const;
@@ -642,11 +630,7 @@ export const notesRemoveEndpoint = {
  * Removes a note.
  */
 export function notesRemove(args: NotesRemoveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<undefined, NotesRemoveError, 204>> {
-  const spec = notesRemoveEndpoint.request(args);
-  if (spec === undefined) {
-    return globalThis.Promise.resolve<ClientResult<undefined, NotesRemoveError, 204>>({ ok: false, failure: "invalid", status: 0 });
-  }
-  return clientRequest<undefined, NotesRemoveError, 204>(spec, notesRemoveEndpoint.decode, opts);
+  return clientRequest<undefined, NotesRemoveError, 204>(notesRemoveEndpoint.request(args), notesRemoveEndpoint.decode, opts);
 }
 
 export interface NotesSaveArgs {
@@ -711,11 +695,7 @@ export const notesSaveEndpoint = {
  * Saves a note read at its tag.
  */
 export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError, 200>> {
-  const spec = notesSaveEndpoint.request(args);
-  if (spec === undefined) {
-    return globalThis.Promise.resolve<ClientResult<Note, NotesSaveError, 200>>({ ok: false, failure: "invalid", status: 0 });
-  }
-  return clientRequest<Note, NotesSaveError, 200>(spec, notesSaveEndpoint.decode, opts);
+  return clientRequest<Note, NotesSaveError, 200>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
 }
 
 export interface UsersRegisterArgs {
