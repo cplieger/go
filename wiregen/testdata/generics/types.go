@@ -5,7 +5,7 @@ package generics
 import (
 	"encoding/json"
 
-	"github.com/cplieger/go/wiregen/v2/testdata/generics/other"
+	"github.com/cplieger/go/wiregen/v3/testdata/generics/other"
 )
 
 // Peer is a struct a test registers and passes as a type argument.

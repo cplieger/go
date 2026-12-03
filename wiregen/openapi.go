@@ -12,10 +12,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // OpenAPIInfo is the OpenAPI document's info object and its security
-// schemes, which Endpoint.Security names.
+// schemes, which endpoint.Security names.
 type OpenAPIInfo struct {
 	SecuritySchemes map[string]SecurityScheme
 	Title           string
@@ -26,7 +28,7 @@ type OpenAPIInfo struct {
 // SecurityScheme is one OpenAPI security scheme
 // (https://spec.openapis.org/oas/v3.1.0#security-scheme-object): Type is
 // "http", with Scheme ("bearer", say), "apiKey", with In ("header", "query"
-// or "cookie") and Name, or "mutualTLS".
+// or "cookie") and Name, or "mutualTLS", with none of the three.
 type SecurityScheme struct {
 	Type        string
 	Scheme      string
@@ -45,6 +47,8 @@ const (
 	kwName        = "name"
 	kwSchema      = "schema"
 	kwContent     = "content"
+	kwPattern     = "pattern"
+	inHeader      = "header"
 	schemaString  = "string"
 	schemaNull    = "null"
 	schemaObject  = "object"
@@ -56,9 +60,6 @@ const (
 // maxBytesKeyword is the schema extension carrying a MaxBytes bound in UTF-8
 // bytes; maxLength beside it counts code points, so it is only a coarse form.
 const maxBytesKeyword = "x-max-bytes"
-
-// headerPattern is the printable ASCII a declared header's value holds.
-const headerPattern = `^[\x20-\x7E]*$`
 
 // direction is which way a schema's value crosses: encoding/json writes a
 // response and decodes a request, and the two differ in presence and null.
@@ -82,6 +83,9 @@ func (g *generator) validateOpenAPI() error {
 	if g.OpenAPI.Title == "" || g.OpenAPI.Version == "" {
 		return errors.New("wiregen: WithOpenAPIFiles needs Registry.OpenAPI's Title and Version")
 	}
+	if err := validateServers(g.o.servers); err != nil {
+		return err
+	}
 	for _, key := range slices.Sorted(maps.Keys(g.Mappings)) {
 		if g.Mappings[key].Schema == nil {
 			return fmt.Errorf("wiregen: mapping %s has no Schema, which the OpenAPI document needs", key)
@@ -90,58 +94,45 @@ func (g *generator) validateOpenAPI() error {
 	return nil
 }
 
-// validateSecurity checks every scheme and every scheme name an endpoint
-// lists.
+// validateSecurity checks every declared scheme and its name, a component
+// name (https://spec.openapis.org/oas/v3.1.0#components-object); a row's
+// requirements name only the schemes checkTableSchemes requires.
 func (g *generator) validateSecurity() error {
 	for _, name := range slices.Sorted(maps.Keys(g.OpenAPI.SecuritySchemes)) {
+		if !isComponentNamePart(name) {
+			return fmt.Errorf("wiregen: security scheme %q: the name holds a character outside ASCII letters, digits, '.', '-' and '_' (https://spec.openapis.org/oas/v3.1.0#components-object)", name)
+		}
 		s := g.OpenAPI.SecuritySchemes[name]
 		if err := validateSecurityScheme(&s); err != nil {
 			return fmt.Errorf("wiregen: security scheme %q: %w", name, err)
 		}
 	}
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
-		for _, req := range e.Security {
-			if err := g.validateRequirement(req); err != nil {
-				return fmt.Errorf("wiregen: endpoint %s %w", e.Name, err)
-			}
-		}
-	}
 	return nil
 }
 
-// validateRequirement checks one security requirement: each scheme
-// declared, and its role list free of empty and repeated roles.
-func (g *generator) validateRequirement(req SecurityRequirement) error {
-	for _, name := range slices.Sorted(maps.Keys(req)) {
-		if _, ok := g.OpenAPI.SecuritySchemes[name]; !ok {
-			return fmt.Errorf("names security scheme %q, which OpenAPI.SecuritySchemes does not declare", name)
-		}
-		seen := map[string]bool{}
-		for _, role := range req[name] {
-			switch {
-			case role == "":
-				return fmt.Errorf("security scheme %q lists an empty role", name)
-			case seen[role]:
-				return fmt.Errorf("security scheme %q lists role %q twice", name, role)
-			}
-			seen[role] = true
-		}
-	}
-	return nil
-}
-
+// validateSecurityScheme refuses a scheme missing a field its type needs or
+// setting one its type does not have, which the document would carry and
+// the OAS 3.1 schema refuses.
 func validateSecurityScheme(s *SecurityScheme) error {
 	switch s.Type {
 	case "http":
 		if s.Scheme == "" {
 			return errors.New("type http needs a Scheme")
 		}
+		if s.In != "" || s.Name != "" {
+			return errors.New("type http takes no In or Name")
+		}
 	case "apiKey":
-		if s.Name == "" || (s.In != "header" && s.In != "query" && s.In != "cookie") {
+		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != "cookie") {
 			return errors.New("type apiKey needs a Name and In of header, query or cookie")
 		}
+		if s.Scheme != "" {
+			return errors.New("type apiKey takes no Scheme")
+		}
 	case "mutualTLS":
+		if s.Scheme != "" || s.In != "" || s.Name != "" {
+			return errors.New("type mutualTLS takes no Scheme, In or Name")
+		}
 	default:
 		return fmt.Errorf("type %q is not http, apiKey or mutualTLS", s.Type)
 	}
@@ -161,7 +152,7 @@ type docBuilder struct {
 func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	b := &docBuilder{g: g, engine: engine}
 	b.differs = b.differingTypes()
-	b.used = b.usedDirections()
+	b.used = engine.usedDirections()
 	schemas, err := b.componentSchemas()
 	if err != nil {
 		return "", err
@@ -175,8 +166,8 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		components["securitySchemes"] = sec
 	}
 	paths := map[string]any{}
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		item, _ := paths[e.Path].(map[string]any)
 		if item == nil {
 			item = map[string]any{}
@@ -189,6 +180,12 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: g.OpenAPI.Description}),
 		"paths":      paths,
 		"components": components,
+	}
+	if len(g.o.servers) > 0 {
+		doc["servers"] = serversValue(g.o.servers)
+	}
+	if g.Table != nil && g.Table.ClientHeader != "" {
+		doc["x-client-floor"] = g.Table.ClientHeader
 	}
 	var out strings.Builder
 	enc := json.NewEncoder(&out)
@@ -204,27 +201,66 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	if err := checkRefs(written, written, ""); err != nil {
 		return "", err
 	}
+	// The binder starts from this document, so one it cannot read (a
+	// Mapping's schema keyword or pattern outside its closed set) fails here
+	// rather than at the app's start.
+	if _, err := httpwire.ParseSchema([]byte(out.String())); err != nil {
+		return "", fmt.Errorf("wiregen: the OpenAPI document is not one httpwire reads: %w", err)
+	}
 	return out.String(), nil
 }
+
+// schemaMaps are the JSON Schema keywords whose value maps payload names,
+// never keywords, to schemas (JSON Schema 2020-12, 8.2.4 and 10.3.2), so a
+// "$ref" key there names a member.
+var schemaMaps = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "dependentSchemas": true}
+
+// pointerToken escapes k as one JSON pointer reference token (RFC 6901).
+var pointerToken = strings.NewReplacer("~", "~0", "/", "~1")
 
 // checkRefs refuses a "$ref" anywhere in v, at JSON pointer at in doc, that
 // is not a string or does not resolve inside doc.
 func checkRefs(doc, v any, at string) error {
 	switch v := v.(type) {
 	case map[string]any:
-		if err := checkRef(doc, v, at); err != nil {
-			return err
-		}
-		for _, k := range slices.Sorted(maps.Keys(v)) {
-			if err := checkRefs(doc, v[k], at+"/"+strings.NewReplacer("~", "~0", "/", "~1").Replace(k)); err != nil {
-				return err
-			}
-		}
+		return checkObjectRefs(doc, v, at)
 	case []any:
 		for i, e := range v {
 			if err := checkRefs(doc, e, at+"/"+strconv.Itoa(i)); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// checkObjectRefs is checkRefs on the object m at JSON pointer at: its own
+// $ref, then each member, a schemaMaps member's keys read as names.
+func checkObjectRefs(doc any, m map[string]any, at string) error {
+	if err := checkRef(doc, m, at); err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		kAt := at + "/" + pointerToken.Replace(k)
+		var err error
+		if names, ok := m[k].(map[string]any); ok && schemaMaps[k] {
+			err = checkNamedRefs(doc, names, kAt)
+		} else {
+			err = checkRefs(doc, m[k], kAt)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkNamedRefs runs checkRefs over each schema of names, a schemaMaps
+// value at JSON pointer at, never reading a name as a keyword.
+func checkNamedRefs(doc any, names map[string]any, at string) error {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		if err := checkRefs(doc, names[name], at+"/"+pointerToken.Replace(name)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -239,10 +275,10 @@ func checkRef(doc any, m map[string]any, at string) error {
 	}
 	ref, ok := raw.(string)
 	if !ok {
-		return fmt.Errorf("wiregen: the $ref at %s is not a string; a Mappings Schema or an Extensions value gives every $ref wiregen does not write", cmp.Or(at, "/"))
+		return fmt.Errorf("wiregen: the $ref at %s is not a string; a Mappings Schema gives every $ref wiregen does not write", cmp.Or(at, "/"))
 	}
 	if !resolvesIn(doc, ref) {
-		return fmt.Errorf("wiregen: the OpenAPI document's $ref %q at %s names nothing in the document; a Mappings Schema or an Extensions value gives every $ref wiregen does not write", ref, cmp.Or(at, "/"))
+		return fmt.Errorf("wiregen: the OpenAPI document's $ref %q at %s names nothing in the document; a Mappings Schema gives every $ref wiregen does not write", ref, cmp.Or(at, "/"))
 	}
 	return nil
 }
@@ -345,7 +381,7 @@ func omitEmpty(m map[string]any) map[string]any {
 // fields, or through a type they reference.
 func (b *docBuilder) differingTypes() map[string]bool {
 	differs := map[string]bool{}
-	for _, ti := range b.engine.types {
+	for _, ti := range b.engine.docTypes {
 		if !reflect.DeepEqual(b.typeSchemas(ti, dirResponse), b.typeSchemas(ti, dirRequest)) {
 			differs[ti.Name] = true
 		}
@@ -359,7 +395,7 @@ func (b *docBuilder) differingTypes() map[string]bool {
 func (b *docBuilder) spreadDiffers(differs map[string]bool) {
 	for changed := true; changed; {
 		changed = false
-		for _, ti := range b.engine.types {
+		for _, ti := range b.engine.docTypes {
 			if !differs[ti.Name] && ti.refsAny(differs) {
 				differs[ti.Name], changed = true, true
 			}
@@ -392,35 +428,6 @@ func refsAny(f *fieldInfo, set map[string]bool) bool {
 	return false
 }
 
-// usedDirections returns the directions each type's component is emitted
-// in: those it is reached in from the endpoints' bodies, events and
-// ErrorEnvelope, then the response form of every other type that is not only
-// an endpoint's parameters, which become parameters instead. The walk visits
-// every field of each form it emits, so every $ref resolves.
-func (b *docBuilder) usedDirections() map[string]map[direction]bool {
-	used := map[string]map[direction]bool{}
-	params := map[string]bool{}
-	for i := range b.g.Endpoints {
-		e := &b.g.Endpoints[i]
-		b.engine.reach(used, e.Request, dirRequest)
-		b.engine.reach(used, e.Response, dirResponse)
-		for _, s := range e.ExtraSuccesses {
-			b.engine.reach(used, s.Response, dirResponse)
-		}
-		params[e.Params.Name], params[e.Query.Name] = true, true
-	}
-	for _, ev := range b.g.Events {
-		b.engine.reach(used, ev.Data, dirResponse)
-	}
-	b.engine.reach(used, b.g.ErrorEnvelope, dirResponse)
-	for _, wt := range b.g.Types {
-		if len(used[wt.Name]) == 0 && !params[wt.Name] {
-			b.engine.reach(used, wt, dirResponse)
-		}
-	}
-	return used
-}
-
 // componentSchemas renders every component schema, refusing two that share a
 // name.
 func (b *docBuilder) componentSchemas() (map[string]any, error) {
@@ -431,7 +438,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 			return nil, err
 		}
 	}
-	for _, ti := range b.engine.types {
+	for _, ti := range b.engine.docTypes {
 		for _, d := range b.componentDirections(ti.Name) {
 			for name, s := range b.typeSchemas(ti, d) {
 				if err := c.add(name, b.g.typeLabel(ti.Name), s); err != nil {
@@ -622,19 +629,16 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text, and
 			// reads back only that.
-			pattern := "^(0|[1-9][0-9]*)$"
+			pattern := httpwire.PatternJSONUint
 			if r[0] < 0 {
-				pattern = "^-?(0|[1-9][0-9]*)$"
+				pattern = httpwire.PatternJSONInt
 			}
-			s["propertyNames"] = map[string]any{"pattern": pattern}
+			s["propertyNames"] = map[string]any{kwPattern: pattern}
 		}
 	default:
 		s = map[string]any{kwType: scalarTypes[f.Kind]}
-		if f.Kind == kindUint {
-			s["minimum"] = 0
-		}
 	}
-	f.Bounds.addKeywords(s)
+	f.checkedBounds().addKeywords(s)
 	return s
 }
 
@@ -655,7 +659,7 @@ func nullable(s map[string]any) map[string]any {
 }
 
 // operation renders e's operation object.
-func (b *docBuilder) operation(e *Endpoint) map[string]any {
+func (b *docBuilder) operation(e *endpoint) map[string]any {
 	op := omitEmpty(map[string]any{"operationId": e.Name, "summary": e.Summary, kwDescription: e.Description})
 	if params := b.parameters(e); len(params) > 0 {
 		op["parameters"] = params
@@ -666,23 +670,23 @@ func (b *docBuilder) operation(e *Endpoint) map[string]any {
 			kwContent:  map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(e.Request.Name, dirRequest)}},
 		}
 	}
-	responses := map[string]any{strconv.Itoa(e.successStatus()): b.successResponse(e)}
-	for _, s := range e.ExtraSuccesses {
-		responses[strconv.Itoa(s.Status)] = b.extraResponse(e, s)
+	responses := map[string]any{}
+	for i, s := range e.successes() {
+		responses[strconv.Itoa(s.Status)] = b.successResponse(e, s, i == 0)
+	}
+	if e.conditional {
+		responses[strconv.Itoa(http.StatusNotModified)] = map[string]any{kwDescription: http.StatusText(http.StatusNotModified)}
 	}
 	maps.Copy(responses, b.errorResponses(e))
 	op["responses"] = responses
 	op["security"] = securityValue(e.Security)
-	if len(e.Servers) > 0 {
-		op["servers"] = serversValue(e.Servers)
-	}
 	maps.Copy(op, e.Extensions)
 	return op
 }
 
 // securityValue renders an operation's security: one requirement object per
 // alternative, in order, a nil role list as [].
-func securityValue(reqs []SecurityRequirement) []any {
+func securityValue(reqs []securityRequirement) []any {
 	out := make([]any, 0, len(reqs))
 	for _, req := range reqs {
 		alt := make(map[string]any, len(req))
@@ -716,7 +720,7 @@ func serversValue(servers []Server) []any {
 }
 
 // parameters renders e's path, query and header parameters in that order.
-func (b *docBuilder) parameters(e *Endpoint) []any {
+func (b *docBuilder) parameters(e *endpoint) []any {
 	var out []any
 	if e.Params != (Type{}) {
 		ti := b.engine.byName[e.Params.Name]
@@ -728,69 +732,65 @@ func (b *docBuilder) parameters(e *Endpoint) []any {
 		ti := b.engine.byName[e.Query.Name]
 		for i := range ti.Fields {
 			f := &ti.Fields[i]
-			out = append(out, map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.valueSchema(f, dirRequest)})
+			p := map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.valueSchema(f, dirRequest)}
+			if f.Kind == kindSlice {
+				// The client sends a list as one name=value per element,
+				// which httpwire.New requires the parameter to state.
+				p["style"], p["explode"] = "form", true
+			}
+			out = append(out, p)
 		}
 	}
-	for _, h := range e.Headers {
-		p := map[string]any{
-			kwName: h.Name, "in": "header", kwRequired: h.Required,
-			kwSchema: map[string]any{kwType: schemaString, "minLength": h.MinBytes, "maxLength": h.MaxBytes, "pattern": headerPattern},
-		}
-		if h.Description != "" {
-			p[kwDescription] = h.Description
-		}
-		out = append(out, p)
+	for _, h := range e.wireHeaders {
+		out = append(out, map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema})
 	}
 	return out
 }
 
-// successResponse renders e's 2xx or redirect response.
-func (b *docBuilder) successResponse(e *Endpoint) map[string]any {
-	resp := map[string]any{kwDescription: http.StatusText(e.successStatus())}
-	switch e.Kind {
-	case KindJSON:
-		b.addJSONBody(resp, e.Response, e.Array)
-	case KindRaw:
-		resp[kwContent] = map[string]any{e.ContentType: map[string]any{}}
-	case KindEventStream:
+// successResponse renders one of e's 2xx or redirect responses: a JSON body,
+// the primary's raw body or stream, a redirect's Location, or a description
+// alone for a bodiless status.
+func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[string]any {
+	resp := map[string]any{kwDescription: http.StatusText(s.Status)}
+	switch {
+	case e.Kind == endpointJSON:
+		b.addJSONBody(resp, s)
+	case e.Kind == endpointRaw && primary:
+		content := map[string]any{}
+		for _, ct := range e.ContentTypes {
+			content[ct] = map[string]any{}
+		}
+		resp[kwContent] = content
+	case e.Kind == endpointEventStream && primary:
 		media := map[string]any{kwSchema: map[string]any{kwType: schemaString}}
-		if len(b.g.Events) > 0 {
+		if evs := b.g.eventsOf(e); len(evs) > 0 {
 			events := map[string]any{}
-			for _, ev := range b.g.Events {
+			for _, ev := range evs {
 				events[ev.Name] = b.bodyRef(ev.Data.Name, dirResponse)
 			}
 			media["x-events"] = events
 		}
 		resp[kwContent] = map[string]any{"text/event-stream": media}
-	case KindRedirect:
+	case e.Kind == endpointRedirect:
 		resp["headers"] = locationHeader()
 	}
 	return resp
 }
 
-// extraResponse renders one of e's extra success responses: a JSON body, a
-// redirect's Location, or a description alone for a bodiless status.
-func (b *docBuilder) extraResponse(e *Endpoint, s Success) map[string]any {
-	resp := map[string]any{kwDescription: http.StatusText(s.Status)}
-	switch e.Kind {
-	case KindJSON:
-		b.addJSONBody(resp, s.Response, s.Array)
-	case KindRedirect:
-		resp["headers"] = locationHeader()
-	}
-	return resp
-}
-
-// addJSONBody sets resp's JSON content to body, or to an array of body when
-// array is set; a zero body leaves resp without content.
-func (b *docBuilder) addJSONBody(resp map[string]any, body Type, array bool) {
-	if body == (Type{}) {
+// addJSONBody sets resp's JSON content to s's Response, or to an array of it
+// when s.Array is set; a zero Response leaves resp without content.
+func (b *docBuilder) addJSONBody(resp map[string]any, s success) {
+	if s.Response == (Type{}) {
 		return
 	}
-	schema := b.bodyRef(body.Name, dirResponse)
-	if array {
+	schema := b.bodyRef(s.Response.Name, dirResponse)
+	if s.Array {
+		items := schema
+		if s.NullElem {
+			items = nullable(items)
+		}
 		// encoding/json writes a nil slice as null.
-		schema = nullable(map[string]any{kwType: schemaArray, "items": schema})
+		schema = nullable(map[string]any{kwType: schemaArray, "items": items})
 	}
 	resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: schema}}
 }
@@ -802,8 +802,8 @@ func locationHeader() map[string]any {
 
 // errorResponses renders e's errors grouped by status, each code's
 // extensions under x-error-codes.
-func (b *docBuilder) errorResponses(e *Endpoint) map[string]any {
-	byStatus := map[int][]ErrorRef{}
+func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
+	byStatus := map[int][]errorRef{}
 	for _, er := range e.Errors {
 		byStatus[er.Status] = append(byStatus[er.Status], er)
 	}
@@ -813,7 +813,7 @@ func (b *docBuilder) errorResponses(e *Endpoint) map[string]any {
 		names := make([]string, 0, len(refs))
 		for _, er := range refs {
 			ext := map[string]any{}
-			maps.Copy(ext, er.Extensions)
+			maps.Copy(ext, er.entry)
 			codes[er.Code] = ext
 			names = append(names, er.Code)
 		}
@@ -821,8 +821,8 @@ func (b *docBuilder) errorResponses(e *Endpoint) map[string]any {
 			kwDescription:   http.StatusText(status) + ": " + strings.Join(names, ", "),
 			"x-error-codes": codes,
 		}
-		if b.g.ErrorEnvelope != (Type{}) {
-			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(b.g.ErrorEnvelope.Name, dirResponse)}}
+		if b.g.errorEnvelope != (Type{}) {
+			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(b.g.errorEnvelope.Name, dirResponse)}}
 		}
 		out[strconv.Itoa(status)] = resp
 	}

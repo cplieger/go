@@ -12,8 +12,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/oracle"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/oracle"
 )
 
 // The oracle is encoding/json itself: for values drawn over the fixture
@@ -21,7 +22,7 @@ import (
 // same value and validate against the emitted schema of its direction, and a
 // request body it writes must decode back into the Go type unchanged.
 
-const oraclePkg = "github.com/cplieger/go/wiregen/v2/testdata/oracle"
+const oraclePkg = "github.com/cplieger/go/wiregen/v3/testdata/oracle"
 
 var oracleMappings = map[string]wiregen.Mapping{
 	oraclePkg + ".Stamp":  {TS: "number", Decoder: "reqNum", Schema: map[string]any{"type": "integer"}},
@@ -36,29 +37,23 @@ type oracleCase struct {
 	request  []reflect.Type
 }
 
-func newOracleCase(response, request []reflect.Type, more ...wiregen.Type) oracleCase {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+func newOracleCase(tb testing.TB, response, request []reflect.Type, more ...wiregen.Type) oracleCase {
+	var rows []httpwire.Endpoint
+	for i, t := range response {
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("get%d", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i), Response: t})
+	}
+	for i, t := range request {
+		rows = append(rows, httpwire.Endpoint{Name: fmt.Sprintf("put%d", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i), Request: t})
+	}
+	r := withRows(tb, newTestRegistry(), rows...)
 	r.Types = more
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[oracle.Color](), wiregen.TextEnum[oracle.Level]()}
 	r.Mappings = oracleMappings
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "oracle", Version: "0"}
-	for i, t := range response {
-		r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
-			Name: fmt.Sprintf("get%d", i), Method: "GET", Path: fmt.Sprintf("/r/%d", i),
-			Kind: wiregen.KindJSON, Response: wiregen.TypeOf(t),
-		})
-	}
-	for i, t := range request {
-		r.Endpoints = append(r.Endpoints, wiregen.Endpoint{
-			Name: fmt.Sprintf("put%d", i), Method: "PUT", Path: fmt.Sprintf("/q/%d", i),
-			Kind: wiregen.KindJSON, Request: wiregen.TypeOf(t),
-		})
-	}
 	return oracleCase{reg: r, response: response, request: request}
 }
 
-func fixtureCase() oracleCase {
-	return newOracleCase(
+func fixtureCase(tb testing.TB) oracleCase {
+	return newOracleCase(tb,
 		[]reflect.Type{reflect.TypeFor[oracle.Resp](), reflect.TypeFor[oracle.Inner]()},
 		[]reflect.Type{reflect.TypeFor[oracle.Req]()},
 	)
@@ -377,7 +372,7 @@ func FuzzOracle_encodingJSONRoundTrip(f *testing.F) {
 	for seed := range uint64(8) {
 		f.Add(seed)
 	}
-	o, err := startOracle(f, fixtureCase())
+	o, err := startOracle(f, fixtureCase(f))
 	if err != nil {
 		f.Fatalf("generate: %v", err)
 	}
@@ -396,13 +391,13 @@ func TestOracle_acceptedOrRefusedByField(t *testing.T) {
 		field string
 	}{
 		"embedded pointer to an unexported struct in a request": {
-			newOracleCase(nil, []reflect.Type{reflect.TypeFor[oracle.SeedReqEmbedPtr]()}), "SeedReqEmbedPtr.hidden.H",
+			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedReqEmbedPtr]()}), "SeedReqEmbedPtr.hidden.H",
 		},
 		"a mapped type under ,string": {
-			newOracleCase([]reflect.Type{reflect.TypeFor[oracle.SeedQuotedMapped]()}, nil), "SeedQuotedMapped.M",
+			newOracleCase(t, []reflect.Type{reflect.TypeFor[oracle.SeedQuotedMapped]()}, nil), "SeedQuotedMapped.M",
 		},
 		"a text marshaler with no UnmarshalText in a request": {
-			newOracleCase(nil, []reflect.Type{reflect.TypeFor[oracle.SeedTextNoUnmarshal]()}), "SeedTextNoUnmarshal.L",
+			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedTextNoUnmarshal]()}), "SeedTextNoUnmarshal.L",
 		},
 	}
 	for name, tc := range cases {
@@ -425,7 +420,7 @@ func TestOracle_acceptedOrRefusedByField(t *testing.T) {
 // does: a key it never leaves out is required, and a key it never writes as
 // null is not nullable.
 func TestOracle_presenceIsTight(t *testing.T) {
-	o, err := startOracle(t, fixtureCase())
+	o, err := startOracle(t, fixtureCase(t))
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -527,25 +522,30 @@ func (g *valueGen) time() reflect.Value {
 	return reflect.ValueOf(t)
 }
 
-func (g *valueGen) int(bits int, unsigned bool) uint64 {
+// int draws an integer of a kind of the given bits within the range its
+// schema states: the kind's, clipped to JavaScript's safe integers.
+func (g *valueGen) int(bits int, unsigned bool) int64 {
+	const safe = 1<<53 - 1
+	lo, hi := int64(-safe), int64(safe)
+	switch {
+	case unsigned && bits < 53:
+		lo, hi = 0, 1<<bits-1
+	case unsigned:
+		lo = 0
+	case bits < 53:
+		lo, hi = -1<<(bits-1), 1<<(bits-1)-1
+	}
 	switch g.r.IntN(6) {
 	case 0:
 		return 0
 	case 1:
 		return 1
 	case 2:
-		if unsigned {
-			return math.MaxUint64 >> (64 - bits)
-		}
-		return uint64(math.MaxInt64 >> (64 - bits))
+		return hi
 	case 3:
-		if unsigned {
-			return 2
-		}
-		minInt := int64(math.MinInt64) >> (64 - bits)
-		return uint64(minInt)
+		return lo
 	}
-	return g.r.Uint64() >> (64 - bits)
+	return lo + g.r.Int64N(hi-lo) + g.r.Int64N(2)
 }
 
 // canZero reports whether t's zero value encodes: no special type, whose
@@ -628,9 +628,9 @@ func (g *valueGen) fill(v reflect.Value) {
 	case reflect.Bool:
 		v.SetBool(g.r.IntN(2) == 0)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		v.SetInt(int64(g.int(t.Bits(), false)))
+		v.SetInt(g.int(t.Bits(), false))
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		v.SetUint(g.int(t.Bits(), true))
+		v.SetUint(uint64(g.int(t.Bits(), true)))
 	case reflect.Float32, reflect.Float64:
 		pool := []float64{0, math.Copysign(0, -1), 1.5, 1e21, 5e-324, -math.MaxFloat64, g.r.NormFloat64() * 1e6}
 		v.SetFloat(pool[g.r.IntN(len(pool))])

@@ -1,122 +1,82 @@
 # Typed HTTP client
 
-This page is for a developer whose front end calls a Go JSON API. It shows how to put your HTTP endpoints in the registry, so wiregen writes a typed client and an OpenAPI document from the same table your server binds its routes from.
+This page is for a developer whose front end calls a Go JSON API. It shows how to hand wiregen your httpwire table, so wiregen writes a typed client and an OpenAPI document from the same table your server binds its routes from. The table is the one route list: a registry with no `Table` writes types, decoders and events only, and no client.
 
-## The endpoint table
+## Generating from an httpwire table
 
-The table is authoritative: build the server's routes, the client and the document from the same values, so no second route list can drift from it.
+`Registry.Table` takes the table `httpwire.Derive` answers, the one the server's `httpwire.New` binds, so the generator and the binder read one derivation. `Generate` leaves it unchanged and turns each row, each mount's rows last, into one operation and, for a `JSON` or `Raw` row, one client function:
 
-```go
-type Endpoint struct {
-    Extensions  map[string]any // OpenAPI x- members of the operation
-    Params      Type           // the path placeholders' struct
-    Query       Type           // the query string's struct
-    Request     Type           // the JSON request body
-    Response    Type           // the JSON response body; zero: none
-    Name        string         // a TS identifier: the function's name
-    Method      string         // GET, POST, PUT, PATCH or DELETE
-    Path        string         // "/api/items/{id}"
-    ContentType string         // the 2xx media type; KindRaw only, and required there
-    Summary     string
-    Description string
-    Headers     []Header
-    Errors      []ErrorRef
-    Security    []SecurityRequirement // the operation's alternatives, in order; nil: public
-    Servers     []Server              // the servers it answers on; nil: the document's
-    ExtraSuccesses []Success          // the success statuses it answers besides Status
-    Status      int                   // the primary success status; zero: the kind's default
-    Array       bool     // the body is a JSON array of Response
-    Kind        Kind     // KindJSON, KindRaw, KindEventStream or KindRedirect
-}
+- its name, method, `Summary` and `Description` as the row states them, and its path as the table's `Prefix` then the row's `Path`, the full path `httpwire.New` serves; `Params`, `Query` and `Request` as the types of the row's `reflect.Type`s.
+- its successes: the row's primary, `Status` and `Response`, then each of the row's `Successes` in order. A slice response of a named element type is a JSON array of that element; a slice of pointers (`[]*T`) types, decodes and documents each element as `T` or `null`, as `encoding/json` writes a nil element.
+- its kind: `httpwire.JSON` answers JSON, `Raw` a body of one of the row's `ContentTypes`, `Stream` `text/event-stream` and `Redirect` a redirect.
+- its errors: the row's derived `Errors`, in their order, each at its catalog status, its entry `{"status", "no_effect", "remediation"}` from `Catalog.Lookup` in that status's response, at `responses["<status>"]["x-error-codes"]["<code>"]`. A code the catalog lacks is refused naming the row and the code.
+- a stream row's `Events`, each its own: `responses["200"].content["text/event-stream"]["x-events"]` lists that row's events, and the events module every client row's (all but `DocumentOnly` rows). One event name on two rows must carry one data type.
 
-type Success struct {
-    Response Type // the JSON body; zero: none
-    Status   int  // required
-    Array    bool // the body is a JSON array of Response
-}
+Every error body is `httpwire.Envelope`, and every type a row names joins the registry as if listed in `Types`. A registry with a `Table` sets no `Events`, and needs `WithOpenAPIFiles`, since the binder validates every request against the document and its hash is the client's `WIRE_VERSION`. `OpenAPI.SecuritySchemes` declares the two schemes the access classes name: `session`, an `apiKey` in a cookie whose name the app picks, and `key`, an `http` `bearer` scheme. [A table's access and headers](#a-tables-access-and-headers) and [A table's client constants](#a-tables-client-constants) list what else a row adds.
 
-type ErrorRef struct {
-    Extensions map[string]any // OpenAPI x- members of the code's entry
-    Code       string         // errcode.Code's grammar: a-z, 0-9, _
-    Status     int            // 400 to 599
-}
+An app serving two tables, such as its product API and a host's own, runs `Generate` once per table, each with its own TS directory and document, and passes each server its own document: a document lists only its table's rows, and `httpwire.New` refuses one whose operations and rows differ. `WithServers` writes the document's root `servers`, the addresses that table's listener answers on, such as an ops listener on its own port; no operation carries servers of its own. The TypeScript client still calls same-origin paths.
 
-// SecurityRequirement maps each scheme a request must satisfy together to its
-// role list; nil emits [], and an empty requirement makes security optional.
-type SecurityRequirement map[string][]string
+## What a row may hold
 
-type Server struct {
-    Variables   map[string]ServerVariable // one per {name} in URL
-    URL         string
-    Description string
-}
-
-type ServerVariable struct {
-    Default     string // required; one of Enum when Enum is set
-    Description string
-    Enum        []string
-}
-
-type Header struct {
-    Name, Arg, Description string // Arg: the TS argument's name
-    MinBytes, MaxBytes     int    // printable ASCII, so bytes are characters
-    Required               bool
-}
-```
-
-Every type the table names is generated as if listed in `Types`.
-
-- `Params` holds the path placeholders: its fields' wire names are exactly the `Path`'s `{name}` segments, each required. `Params` and `Query` hold only string, number, boolean and enum fields.
-- `Kind` is required:
-  - `KindJSON` answers `Response` as JSON, or no body when `Response` is zero.
-  - `KindRaw` answers a body of `ContentType`, which the client reads as a `Blob`.
-  - `KindEventStream` answers `text/event-stream` carrying `Registry.Events`.
-  - `KindRedirect` answers a redirect a browser navigation follows.
-- `Status` is the primary success status. Zero is 200, 204 for a `KindJSON` endpoint with no `Response`, and 302 for a redirect. A redirect's is 301, 302, 303, 307 or 308. Any other kind's is a 2xx other than 205, and 204 exactly when there is no body.
-- `ExtraSuccesses` lists the other success statuses an endpoint answers, each with its own body. Each `Status` is required and differs from the primary's and from the others'. What each kind allows:
-  - `KindJSON`: a 2xx other than 205 with a `Response`, or a 204 with none.
-  - `KindRaw`: only a 204 with no body, because the transport reads every 2xx of a raw endpoint as a `Blob`.
-  - `KindEventStream`: only a 204 with no body, which an `EventSource` reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
-  - `KindRedirect`: another redirect status, with no body.
-- A code means one thing across the registry, so every endpoint listing it gives the same `Status` and `Extensions`.
+- `Params` holds the path placeholders: its fields' wire names are exactly the `Path`'s `{name}` segments, each required. `Params` and `Query` hold string, number, boolean, enum and `time.Time` fields. A `Query` field may also be a list: a slice type of one of those with a `MaxItems() int` method of at least 1 (see [Bounds](type-mapping.md#bounds)), optional through `omitempty` and never behind a pointer. The client takes it as a readonly array and sends one `name=value` per element, in order; the document's parameter is an array with `maxItems` and `style: form`, `explode: true`, which the binder decodes occurrence by occurrence.
+- A `Raw` row's `ContentTypes` are `type/subtype` media types, each listed once, which the client reads as a `Blob`.
+- With no `Status`, the primary answers its kind's default: 200, 204 for a `JSON` row with no `Response`, and 302 for a redirect. Every later success states its `Status`, and no status is listed twice. What each kind allows:
+  - `JSON`: a 2xx other than 205 with a `Response`, or a 204 with none.
+  - `Raw`: a first success answering a `ContentTypes` body at a 2xx other than 204 and 205, then only a 204 with no body, because the transport reads every 2xx of a raw row as a `Blob`.
+  - `Stream`: a first success of 200, the only status an `EventSource` reads a stream from, then only a 204 with no body, which it reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
+  - `Redirect`: 301, 302, 303, 307 or 308, with no body.
+- The row's name is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its dot-separated parts, each part after the first starting with a capital: `notes.read` is `notesRead`. That name must be a valid TypeScript identifier and no reserved word, and no two rows may share it.
 
 ## The generated client
 
-`client.gen.ts` holds, for each endpoint:
+`client.gen.ts` holds, for each endpoint, under its TypeScript name (`notesRead` below):
 
-- `<Name>Args`, a readonly interface of its path parameters, query fields, `body` and header arguments. A parameter or query field keeps its field's JSDoc, and a header argument takes its `Description` as JSDoc.
-- `<Name>Error`, the union of its error codes.
-- `<name>Endpoint`, a descriptor `{method, path, codes, request(args), decode}`, whose `request` returns the transport's `EndpointSpec`: placeholders percent-encoded, the query folded into `path` with undefined values skipped, `raw: true` on a raw endpoint, the body, the declared headers when given, and `codes`, the error union's members.
-- and for `KindJSON` and `KindRaw` endpoints, a function returning `globalThis.Promise<ApiResult<T, <Name>Error>>`.
+- `NotesReadArgs`, a readonly interface of its path parameters, query fields, `body` and the formatted header arguments a row's fields give it. A parameter or query field keeps its field's JSDoc.
+- `NotesReadError`, the union of its error codes.
+- `notesReadEndpoint`, a descriptor `{name, method, path, codes, statuses, request(args), decode}`. `path` is the template with its `{name}` placeholders, and `statuses` the success statuses, the primary first. `request` returns the transport's `EndpointSpec`, or `undefined` when an argument is refused (below): placeholders percent-encoded, the query folded into `path` with undefined values skipped and a list sent as one `name=value` per element, `operation` (the row's name, its `operationId`), the formatted headers when given, a JSON body as `{kind: "json", value}`, `answers`, `ifNoneMatch` when given, `codes`, the error union's members, and `noEffect`, the members whose catalog entry is `NoEffect`, in the union's order. `answers` maps each 2xx success status to its body: `{body: "json"}`, `{body: "none"}`, or `{body: "bytes", types}` with a raw endpoint's media types (`text/event-stream` for a stream). A redirect row's `answers` is empty, since a transport answers no status outside 2xx; its `statuses` keep the redirects a navigation follows. `decode(v, status)` decodes the body the answer's status declares and throws a `TypeError` on any other status.
+- and for a `JSON` or `Raw` row, a function `notesRead(args, opts)` returning `globalThis.Promise<ClientResult<T, NotesReadError, S>>`, where `S` is the union of the row's success statuses as literals, so a caller narrows a success by its `status`.
 
 ```ts
-export interface CreateItemArgs {
-  readonly body: Create;
-  readonly idempotencyKey?: string;
+export interface NotesSaveArgs {
+  readonly id: string;
+  readonly body: NoteEdit;
 }
 
-export function createItem(args: CreateItemArgs, opts?: ClientOpts): globalThis.Promise<ApiResult<Item, CreateItemError>> {
-  return clientRequest<Item, CreateItemError>(createItemEndpoint.request(args), createItemEndpoint.decode, opts);
+export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError, 200>> {
+  return clientRequest<Note, NotesSaveError, 200>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
 }
 ```
 
-An event-stream or redirect endpoint gets its descriptor only, whose `request` names the URL to open or navigate to. The arguments object may be omitted when every member is optional. `ClientOpts` carries an optional `signal`.
+An event-stream or redirect endpoint gets its descriptor only, whose `request` names the URL to open or navigate to. The arguments object may be omitted when every member is optional. `ClientOpts` carries an optional `signal`, `timeoutMs` and `expect`, the account the screen was built for, which the function passes to the transport unchanged. A `Keyed` row's function takes `opts: KeyedOpts` instead, `ClientOpts` plus a required `attempt: {state: ActionState; request: Prepared}`, the action it sends, and returns `KeyedResult<T, E, S>`.
+
+`ENDPOINTS` maps each endpoint's `Name` to its descriptor, sorted by name, so a test's fake server can answer every endpoint from the descriptors alone:
+
+```ts
+export const ENDPOINTS = {
+  "notes.read": notesReadEndpoint,
+  "notes.save": notesSaveEndpoint,
+} as const;
+```
 
 ### Several success statuses
 
-An endpoint with `ExtraSuccesses` decodes the body that the answer's status declares. Its descriptor's `decode` takes the status and switches on it, the primary first, then each extra in order. Any other status throws a `TypeError`, which the transport reports as a decode failure. `T` is the union of the declared bodies in that order, with `undefined` for the bodiless status and each type listed once. This endpoint answers 201 for a new identity and 200 for an existing one:
+A row with several successes decodes the body that the answer's status declares. Its descriptor's `decode` switches on the status, the primary first, then the row's `Successes` in order. Any other status throws a `TypeError`, which the transport reports as a decode failure. `T` is the union of the declared bodies in that order, with `undefined` for the bodiless status and each type listed once. This endpoint answers 201 for a new identity and 200 for an existing one:
 
 ```go
 {
-    Name: "register", Method: http.MethodPost, Path: "/v1/register", Kind: wiregen.KindJSON,
-    Request: wiregen.TypeRef[wire.Register](), Response: wiregen.TypeRef[wire.Identity](), Status: http.StatusCreated,
-    ExtraSuccesses: []wiregen.Success{{Status: http.StatusOK, Response: wiregen.TypeRef[wire.Identity]()}},
+    Name: "users.register", Method: http.MethodPost, Path: "/users",
+    Request:  reflect.TypeFor[wire.Register](),
+    Status:   http.StatusCreated,
+    Response: reflect.TypeFor[wire.Identity](),
+    Successes: []httpwire.Success{
+        {Status: http.StatusOK, Response: reflect.TypeFor[wire.Identity]()},
+    },
 },
 ```
 
 ```ts
-export const registerEndpoint = {
-  // method, path, codes and request as above
+export const usersRegisterEndpoint = {
+  // name, method, path, codes, statuses ([201, 200]) and request as above
   decode: (v: unknown, status: number): Identity => {
     switch (status) {
       case 201:
@@ -130,47 +90,85 @@ export const registerEndpoint = {
 } as const;
 ```
 
-`register` returns `ApiResult<Identity, RegisterError>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ApiResult<Nudge | undefined, …>`. An endpoint without `ExtraSuccesses` keeps a `decode` that ignores the status.
+`usersRegister` returns `ClientResult<Identity, UsersRegisterError, 201 | 200>`, since both bodies are `Identity`. An endpoint answering a `Nudge` at 200 and nothing at 204 returns `ClientResult<Nudge | undefined, …, 200 | 204>`. An endpoint with one success checks its one status the same way, and a bodiless one returns `undefined`.
 
-## Declared headers
+## A table's access and headers
 
-A `Header` is a typed string argument of its endpoint's function, named `Arg`, which the descriptor puts in `EndpointSpec.headers` under `Name`. It is also a header parameter in the OpenAPI document with `minLength`, `maxLength` and a printable-ASCII pattern. An endpoint without the header has no such argument, so `tsc` refuses a call that passes one.
+A row's fields also give its operation, its arguments and its descriptor:
+
+- `security` from its `Access` class, over the schemes `session` (an `apiKey` in a cookie) and `key` (an `http` `bearer` scheme), which `OpenAPI.SecuritySchemes` must declare: `Public` is `[]`, `Session` `[{"session": []}]`, `Key` `[{"key": [scope]}]` (`[]` with no scope), and `Scoped` `[{"session": []}, {"key": [scope]}]`.
+- `x-access`, the `Access` as `{"class": "public" | "session" | "key" | "scoped", "scope"?, "recent_auth"?, "person_only"?, "https"?, "passive"?}`, a flag present only when set.
+- `x-idempotency` on a `Keyed` row, `httpwire.PolicyOf`'s policy for it, the one `httpwire.New` holds the document to: `window_s` (the derived window in whole seconds), `scope: "credential,operation"`, `concurrent: "join"`, `kept: "success_and_effectful_refusals"`, and `max_kept` and `result` when the row sets them. The row's descriptor, and so its `ENDPOINTS` entry, carries the same window as `idempotencyWindowMs`, `window_s` times 1000. The window is the longest the server keeps the first answer; whether a resend inside it is safe depends on the store, as [Callers that are not browsers](#callers-that-are-not-browsers) says.
+- `x-person-only` `{"actions": [...], "description"}` on a `PersonOnly` row or one listing `PersonActions`; `x-shown-once: true` on a `ShownOnce` row.
+- `x-reasons` `{"<code>": {"listed": [...], "open"?: true}}` from `Reasons`, and in the client `export interface NotesSaveReasons { readonly <code>: "a" | "b"; }`, an open set's type ending `| (string & {})`, so it takes any string while an editor still offers the listed ones.
+- `x-client-floor`, the table's `ClientHeader`, at the document root.
+- header parameters: `Idempotency-Key`, required on a `Keyed` row, 3 to 512 printable bytes (an RFC 9651 String around a key of 1 to 255 characters); `If-Match`, required on an `IfMatch` row, a string; `If-None-Match`, optional on a `Conditional` row, printable ASCII; `Wire-Version`, optional on every write, 16 printable bytes; and the `ClientHeader`, optional on every row, mount rows included.
+
+An `IfMatch` row's function takes `ifMatch`, the tag a read answered. `request()` formats it with `ifMatchHeader` from `@cplieger/httpwire`, imported only when a row uses it, and answers `undefined` when the formatter refuses the value; the function then returns `{ok: false, failure: "invalid", status: 0}` and sends nothing, a `Keyed` row's carrying the `attempt` (its state's `key`, `binding` and `revision`). A `Keyed` row's key is no argument: the transport sends `Idempotency-Key` from the attempt's state. `Wire-Version` is the transport's and the client floor header a script's, so neither is an argument either.
+
+A path argument is one segment, so `request()` also answers `undefined` for a string or enum placeholder that is empty, `.` or `..`, which a URL parser drops or pops ([WHATWG URL](https://url.spec.whatwg.org/#path-state)), or that holds a lone surrogate, which `encodeURIComponent` throws on; the function returns the same `invalid` result. Every other value is sent through `encodeURIComponent`, so `a.b`, `...` and `%2E` reach the binder as written. A number or boolean placeholder is never refused.
+
+A `Conditional` row (a `Raw` GET whose 200 carries an `ETag`) also answers a bodiless `304` in the document. Its function takes an optional `ifNoneMatch`, the `ETag` of the copy the page holds, which `request()` puts in the spec's `ifNoneMatch` only when given; its `request()` returns the transport's `ConditionalSpec`. Called with `ifNoneMatch`, its function's result is `ClientResult<…> | NotModified`, the arm the transport answers a 304 with; called without it, the result has no 304 arm, and no other row's result holds one.
+
+## A table's client constants
+
+After `ENDPOINTS`, a table's client exports, each `as const`:
+
+- `ERROR_CODES`: each code of every row's union once, with its catalog `status` and `remediation`, `unsupported_media_type` at 415 among them on any row taking a body. A test's fake server answers its envelopes from it.
+- `KINDS`: each of `Table.Kinds` to its source; `LOGGED_SOURCES`: each of `Table.Sources` with `Log`; `CHANGES`: each row with `Changes`, by row name, so a view knows which kinds to watch after a read.
+- `FEED_VERSION`: on a table with `Sources` and a row named `events.stream`, `feedwire.Version` from the `sse/v2` module the build resolves. That row's operation carries the same value as `x-feed: {"version": N}`, so a change of frame format changes the wire version too. An app passes `FEED_VERSION` to `createFeed`, which refuses a parser of another format.
+
+Every client exports `WIRE_VERSION`, the document's `wiregen.WireVersion` (`httpwire.WireVersion`: the first 16 hex characters of the SHA-256 of its normal form, which drops `summary`, `description`, `info` and each `x-error-codes` remediation). The transport compares it with each answer's `Wire-Version`, so an open page learns of a new build. The document is rendered before the client, which holds its hash.
 
 ## Validation
 
 The table is validated before any file is written, and each failure is a named error from `Generate`. It rejects:
 
-- a name that is not a valid TypeScript identifier, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
-- an unknown method, a missing or unknown kind, or two endpoints with one method and path, placeholder names aside.
+- an empty name or one with an empty dot-separated part, a name whose TypeScript name is not a valid, unreserved identifier, two names with one TypeScript name, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
+- an unknown method, a kind httpwire does not define, or two rows with one method and path, placeholder names aside.
 - two paths that differ only in placeholder names, such as `/a/{id}` and `/a/{name}`, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a path that does not start with `/`, holds a character outside RFC 3986's path characters or a `%` not followed by two hex digits, or has a malformed, nested or repeated placeholder.
-- `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar.
+- `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar; a list in `Params`, a query list behind a pointer, of pointers or of a non-scalar, or one whose type has no `MaxItems`.
 - two arguments of one name, such as a query field named `body` beside a body.
-- a `Request` on a GET, a `Response` or `Array` on a non-JSON kind, a `ContentType` anywhere but a raw endpoint, an event-stream or redirect endpoint that is not a GET, or a redirect with headers.
-- a success status that does not fit the kind.
-- an extra success whose status is zero, does not fit the kind, repeats the primary's or another extra's, has a body its status or kind cannot carry or lacks one its status needs, or sets `Array` without a `Response`. Each error names the endpoint, the status and the fix.
-- a header whose name is not an RFC 9110 token, whose `Arg` is not an identifier, or whose byte bounds are inverted, or a header or `Arg` declared twice.
-- an error code outside `errcode.Code`'s grammar (one or more of `a-z`, `0-9` and `_`, so `2fa_required` is a code), is listed twice, has a status outside 400 to 599, or differs from another endpoint's listing, or an extension key that does not start with `x-`.
+- a `Request` on a GET, `ContentTypes` anywhere but a `Raw` row or none on one, a content type that is no media type, carries parameters or is listed twice, or a `Stream` or `Redirect` row that is not a GET.
+- a success after the first with no status, a status listed twice, a status that does not fit the kind or its place (an event stream's first success other than 200), or a body its status or kind cannot carry or none where its status needs one. Each error names the row, the status and the fix.
+- a `Table` beside `Events`, without `WithOpenAPIFiles`, underived (a row with no `Errors`, or no `Catalog`), with a code its catalog lacks, with an event name of two data types, without the `session` and `key` security schemes, or with a `ClientHeader` naming `Idempotency-Key`, `If-Match`, `If-None-Match` or `Wire-Version`, or with a row declaring `Headers`, whose header parameters wiregen does not write yet.
+- an error code outside `errcode.Code`'s grammar (one or more of `a-z`, `0-9` and `_`, so `2fa_required` is a code), or one listed twice on one row.
+- a `WithServers` server with no URL, a placeholder no variable defines, a variable its URL does not use, a variable with no `Default` or one outside its `Enum`, or a URL or value holding a query, fragment, space, control character, double quote, any of ``<>\^`|``, a brace in a value or a `%` that starts no percent-encoding ([OAS 3.2.0](https://spec.openapis.org/oas/v3.2.0#server-variable-object)), or whose URL, with the defaults or any enum value substituted, does not parse as a URL reference or is absolute and names no host.
+- a security scheme whose name holds a character outside ASCII letters, digits, `.`, `-` and `_`, or that sets a field its type does not have: `In` or `Name` on `http`, `Scheme` on `apiKey`, any of the three on `mutualTLS` ([OAS 3.1.0](https://spec.openapis.org/oas/v3.1.0#security-scheme-object)).
 
 ## Transport module
 
-The module at `WithTransportImport` is yours. It must export:
+The generated client calls `@cplieger/reactive/fetch`, which implements this contract; `WithTransportImport` names another module. Any module the client imports must export:
 
-- `type EndpointSpec = {method, path, raw?: true, body?, headers?, codes: readonly string[]}`.
-- `type ApiResult<T, E extends string>`, in whatever envelope shape your app uses.
-- `clientRequest<T, E extends string>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal}): Promise<ApiResult<T, E>>`.
+- `type EndpointSpec = {method, path, operation: string, headers?, body?: {kind: "json", value: unknown}, answers: Readonly<Record<number, AnswerShape>>, codes: readonly string[], noEffect: readonly string[]}`, and `ConditionalSpec`, a GET spec that may carry `ifNoneMatch?: string`, where `type AnswerShape = {body: "none"} | {body: "json"} | {body: "bytes", types: readonly string[]}`.
+- `type ClientResult<T, E extends string, S extends number = number>`: on success `{ok: true, status: S, data: T, headers}`; on an error envelope whose code is in `spec.codes`, `{ok: false, failure: "http", status, code: E, envelope, headers}`; otherwise `{ok: false, failure, status, envelope?, headers?}`, where `failure` is `network`, `timeout`, `cancelled`, `invalid` or `decode`.
+- `type Expect = {account: string; generation: number}`, and the action-state types `ActionState` and `Prepared`.
+- `type NotModified = {ok: true; status: 304; notModified: true; headers}`.
+- `type KeyedResult<T, E extends string, S extends number = number>`: a `ClientResult<T, E, S>` arm with a required `attempt: {key, binding, revision}`.
+- `clientRequest<T, E extends string, S extends number = number>(spec: EndpointSpec, decode: (v: unknown, status: number) => T, opts?: {signal?: AbortSignal; timeoutMs?: number; expect?: Expect; attempt?: {state: ActionState; request: Prepared}}): Promise<ClientResult<T, E, S>>`, with an overload taking a `ConditionalSpec` returning `Promise<ClientResult<T, E, S> | NotModified>` and one whose `opts.attempt` is required returning `Promise<KeyedResult<T, E, S>>`.
 
-`clientRequest` sends the request, decodes a 2xx body with `decode(body, response.status)` (a `Blob` for a raw endpoint, `undefined` for no body), reports a `decode` that throws as a decode failure, and maps an error body's code to `E` when `spec.codes` lists it. An endpoint with `ExtraSuccesses` reads the status and throws on an undeclared one. A transport whose `decode` takes only the body still compiles for every other endpoint, and `tsc` refuses it for an endpoint with `ExtraSuccesses`. A module importing only the types is enough when the table has no `KindJSON` or `KindRaw` endpoint.
+`clientRequest` sends the request, adds `Wire-Version` on every method but GET and, with `opts.attempt`, `Idempotency-Key` from the attempt's state, and decodes a 2xx body with `decode(body, response.status)`, reading it as `spec.answers` declares for that status: a `Blob` for `bytes`, the parsed JSON for `json`, `undefined` for `none`. A `types` entry carries no parameters, and the transport compares a media type by type and subtype alone. A `decode` that throws, which includes an undeclared status, is a `decode` failure, and so is an error body that is no envelope or whose code `spec.codes` does not list. A spec carrying `ifNoneMatch` is sent with it as `If-None-Match`, and a 304 to it answers `{ok: true, status: 304, notModified: true, headers}` before any success check or body read; a 304 to any other spec is a `decode` failure. A failure is returned, never thrown. A module exporting only `EndpointSpec` is enough when the table has no `JSON` or `Raw` row.
+
+## Callers that are not browsers
+
+A CLI, a script or an agent calling the API reads the same document, and these rules keep it working across server upgrades without running a write twice:
+
+- On a write that is not `Keyed`, send no `Wire-Version` unless you reload on a mismatch. The value is the hash of the whole document's normal form, so any change to the wire gives a new one. A write that names an old value answers `wire_mismatch` (409), which tells a browser page to reload; a request that names none is never refused for its version. A long-running caller that sends the value it was built with gets `wire_mismatch` on every write after the next upgrade. The `@cplieger/reactive/fetch` transport sends it, because a page reloads; a TypeScript caller that does not reload generates its client with `WithTransportImport` naming a transport that leaves it out. Never resend such a write by code: when its answer is lost, read the outcome instead.
+- Branch on the envelope's `code`, never on the status or the `message`. Several codes share one status, and the message is text for a person, which may change without a new wire version. Each status's response lists its codes under `x-error-codes`, each with that status and whether the refused request had no effect.
+- A caller that resends a `Keyed` write on its own sends the `Wire-Version` of the document it was built from, so a server whose policy changed answers `wire_mismatch` instead of the caller trusting an old `window_s`. It resends only with the same `Idempotency-Key`, under the same credential, to the same server, and well inside `window_s` seconds of the first send.
+- A resend inside the window is safe only while the server still holds the first answer. Within `window_s` a server holding it joins the run in flight or replays its answer; one that lost it runs the write again. httpwire v1.0.0-dev.8's default store keeps answers in the process's memory: a restart drops every one, and a row's `MaxKept` (`max_kept` in `x-idempotency`) evicts a credential's oldest answers past that count. So when the first answer may be gone (the server restarted, or the caller sent more than `max_kept` writes on the row since), read the outcome instead of resending, unless the app documents a store that keeps answers across restarts.
+- A Go caller of a `Keyed` row on an httpwire release that exports `Dispatch` and `MayResend` sends through `httpwire.Dispatch`, which sends each attempt once, and resends only when `httpwire.MayResend` holds for the first send's policy, time, credential and wire version; it keeps the original request, base URL, credential and wire version for every resend.
 
 ## The OpenAPI document
 
 `WithOpenAPIFiles` writes the table as an OpenAPI 3.1 document, in the JSON Schema 2020-12 dialect:
 
-- each endpoint is an operation, `operationId` its name, with its `Summary`, `Description` and `Extensions`.
-- its path, query and header parameters, and its request body as a reference to the request form of its type.
-- its success responses, each at its status: a JSON schema, a raw body's media type, `text/event-stream` with `x-events` naming each event's data schema, a redirect's `Location` header, or no content for a bodiless extra success.
-- its errors grouped by status, each with the `ErrorEnvelope` schema and `x-error-codes` mapping each code to its extensions.
-- `security` from `Endpoint.Security`, one Security Requirement Object per alternative, in order, each scheme with its role list (`[{"session": []}, {"apiKey": ["chats:read"]}]`), `[]` for a public endpoint, and `OpenAPI.SecuritySchemes` as `components.securitySchemes`. A role list holds the role names, such as an API key's scopes, that OAS 3.1 allows for the `http`, `apiKey` and `mutualTLS` schemes wiregen declares.
-- `servers` from `Endpoint.Servers`, when set, overriding the document's for that operation. The TypeScript client still calls same-origin paths.
+- each row is an operation, `operationId` its name, with its `Summary`, `Description` and the `x-` members [A table's access and headers](#a-tables-access-and-headers) lists.
+- its path, query and header parameters (a query list as an array with `maxItems`, `style: form` and `explode: true`), and its request body as a reference to the request form of its type.
+- its success responses, each at its status: a JSON schema, one content entry per media type of a raw body, `text/event-stream` with `x-events` naming each event's data schema, a redirect's `Location` header, or no content for a bodiless success.
+- its errors grouped by status, each with the `Envelope` schema and `x-error-codes` mapping each code to its catalog entry.
+- `security` from the row's `Access` class, one Security Requirement Object per alternative, in order, each scheme with its role list (`[{"session": []}, {"key": ["chats:read"]}]`), `[]` for a public row, and `OpenAPI.SecuritySchemes` as `components.securitySchemes`. A role list holds an API key's scope, which OAS 3.1 allows for the `http` scheme.
+- the root `servers` from `WithServers`, when given. The TypeScript client still calls same-origin paths.
 
 [Type mapping](type-mapping.md#null-and-presence) covers how each type becomes a component.

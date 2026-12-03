@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 // Windows resolves ".." lexically before it opens a path, so an OpenAPI path
@@ -48,7 +48,7 @@ func TestDeadsetEdges_RootClimbingOutOfASymlinkIsLexicalOnWindows(t *testing.T) 
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(src, "gowire", "wire.go"), wireSource)
-	pkg := "github.com/cplieger/go/wiregen/v2/" + filepath.Base(root) + "/web/src/gowire"
+	pkg := "github.com/cplieger/go/wiregen/v3/" + filepath.Base(root) + "/web/src/gowire"
 	hop := filepath.Join(src, "hop")
 	if err := os.Symlink(filepath.Join(root, "web"), hop); err != nil {
 		t.Fatal(err)

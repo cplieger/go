@@ -1,0 +1,3686 @@
+{
+  "components": {
+    "schemas": {
+      "Envelope": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "upstream": {
+            "$ref": "#/components/schemas/Upstream"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "remediation",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "FieldError": {
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "Job": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "JobStart": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "KeySecret": {
+        "properties": {
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
+      "List_Note": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "offset": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "prev_cursor": {
+            "type": "string"
+          },
+          "total": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "total"
+        ],
+        "type": "object"
+      },
+      "Note": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "tag"
+        ],
+        "type": "object"
+      },
+      "NoteBody": {
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "NoteChanged": {
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "Registration": {
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "Upstream": {
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          },
+          "status": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "service",
+          "message"
+        ],
+        "type": "object"
+      },
+      "User": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "fixture_session",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "title": "Fixture",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/archive": {
+      "get": {
+        "description": "Exports an archive.",
+        "operationId": "archive.export",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/gzip": {},
+              "application/zip": {}
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Export",
+        "x-access": {
+          "class": "session"
+        }
+      }
+    },
+    "/api/auth/sso": {
+      "get": {
+        "description": "Redirects to the identity provider.",
+        "operationId": "auth.sso",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "See Other",
+            "headers": {
+              "Location": {
+                "required": true,
+                "schema": {
+                  "format": "uri-reference",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [],
+        "summary": "Sign in elsewhere",
+        "x-access": {
+          "class": "public"
+        }
+      }
+    },
+    "/api/covers/{id}": {
+      "get": {
+        "description": "Reads a note's cover image, or answers that the held one is current.",
+        "operationId": "covers.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string",
+              "x-max-bytes": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {},
+              "image/png": {}
+            },
+            "description": "OK"
+          },
+          "304": {
+            "description": "Not Modified"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read a cover",
+        "x-access": {
+          "class": "session"
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "description": "Streams the note events.",
+        "operationId": "events.stream",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-events": {
+                  "heartbeat": {
+                    "$ref": "#/components/schemas/NoteChanged"
+                  },
+                  "job_done": {
+                    "$ref": "#/components/schemas/Job"
+                  },
+                  "note_changed": {
+                    "$ref": "#/components/schemas/NoteChanged"
+                  }
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Too Many Requests: held_limit",
+            "x-error-codes": {
+              "held_limit": {
+                "no_effect": true,
+                "remediation": "Wait for an open request or stream to end, then retry.",
+                "status": 429
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Events",
+        "x-access": {
+          "class": "session"
+        },
+        "x-feed": {
+          "version": 1
+        }
+      }
+    },
+    "/api/files/{name}": {
+      "get": {
+        "description": "Reads a stored file.",
+        "operationId": "files.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "maxLength": 255,
+              "type": "string",
+              "x-max-bytes": 255
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: upgrade_required",
+            "x-error-codes": {
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read a file",
+        "x-access": {
+          "class": "session"
+        }
+      }
+    },
+    "/api/jobs": {
+      "post": {
+        "description": "Starts a job.",
+        "operationId": "jobs.start",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 3,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
+            "x-error-codes": {
+              "bad_body": {
+                "no_effect": false,
+                "remediation": "Fix the request body as the fields describe, then resend it.",
+                "status": 400
+              },
+              "idempotency_key_invalid": {
+                "no_effect": false,
+                "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "idempotency_key_required": {
+                "no_effect": false,
+                "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
+            "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": false,
+                "remediation": "Use a key with the scope this needs.",
+                "status": 403
+              },
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: job_busy, idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "x-error-codes": {
+              "idempotency_answer_too_large": {
+                "no_effect": false,
+                "remediation": "The request completed; its result is no longer replayable.",
+                "status": 409
+              },
+              "idempotency_in_flight": {
+                "no_effect": true,
+                "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer.",
+                "status": 409
+              },
+              "job_busy": {
+                "no_effect": true,
+                "remediation": "Wait for the running job to end, then start again.",
+                "status": 409
+              },
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large: body_too_large",
+            "x-error-codes": {
+              "body_too_large": {
+                "no_effect": false,
+                "remediation": "Send a smaller request body.",
+                "status": 413
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: unsupported_media_type",
+            "x-error-codes": {
+              "unsupported_media_type": {
+                "no_effect": true,
+                "remediation": "Send the body as JSON, with Content-Type: application/json.",
+                "status": 415
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity: idempotency_key_reused",
+            "x-error-codes": {
+              "idempotency_key_reused": {
+                "no_effect": false,
+                "remediation": "Use a new Idempotency-Key for a different request.",
+                "status": 422
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Too Many Requests: held_limit, rate_limited",
+            "x-error-codes": {
+              "held_limit": {
+                "no_effect": true,
+                "remediation": "Wait for an open request or stream to end, then retry.",
+                "status": 429
+              },
+              "rate_limited": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 429
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: idempotency_store_full, store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "idempotency_store_full": {
+                "no_effect": true,
+                "remediation": "Wait for earlier keyed requests to expire, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "key": [
+              "operate"
+            ]
+          }
+        ],
+        "summary": "Start a job",
+        "x-access": {
+          "class": "scoped",
+          "scope": "operate"
+        },
+        "x-idempotency": {
+          "concurrent": "join",
+          "kept": "success_and_effectful_refusals",
+          "scope": "credential,operation",
+          "window_s": 600
+        }
+      }
+    },
+    "/api/jobs/import": {
+      "post": {
+        "description": "Starts an import, kept a day.",
+        "operationId": "jobs.import",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 3,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
+            "x-error-codes": {
+              "bad_body": {
+                "no_effect": false,
+                "remediation": "Fix the request body as the fields describe, then resend it.",
+                "status": 400
+              },
+              "idempotency_key_invalid": {
+                "no_effect": false,
+                "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "idempotency_key_required": {
+                "no_effect": false,
+                "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "x-error-codes": {
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "x-error-codes": {
+              "idempotency_answer_too_large": {
+                "no_effect": false,
+                "remediation": "The request completed; its result is no longer replayable.",
+                "status": 409
+              },
+              "idempotency_in_flight": {
+                "no_effect": true,
+                "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer.",
+                "status": 409
+              },
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large: body_too_large",
+            "x-error-codes": {
+              "body_too_large": {
+                "no_effect": false,
+                "remediation": "Send a smaller request body.",
+                "status": 413
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: unsupported_media_type",
+            "x-error-codes": {
+              "unsupported_media_type": {
+                "no_effect": true,
+                "remediation": "Send the body as JSON, with Content-Type: application/json.",
+                "status": 415
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity: idempotency_key_reused",
+            "x-error-codes": {
+              "idempotency_key_reused": {
+                "no_effect": false,
+                "remediation": "Use a new Idempotency-Key for a different request.",
+                "status": 422
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Too Many Requests: held_limit",
+            "x-error-codes": {
+              "held_limit": {
+                "no_effect": true,
+                "remediation": "Wait for an open request or stream to end, then retry.",
+                "status": 429
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: idempotency_store_full, store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "idempotency_store_full": {
+                "no_effect": true,
+                "remediation": "Wait for earlier keyed requests to expire, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Import jobs",
+        "x-access": {
+          "class": "session"
+        },
+        "x-idempotency": {
+          "concurrent": "join",
+          "kept": "success_and_effectful_refusals",
+          "max_kept": 1000,
+          "scope": "credential,operation",
+          "window_s": 86400
+        }
+      }
+    },
+    "/api/keys/rotate": {
+      "post": {
+        "description": "Rotates the API key and answers it once.",
+        "operationId": "keys.rotate",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeySecret"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, person_required, host_not_allowed",
+            "x-error-codes": {
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              },
+              "person_required": {
+                "no_effect": false,
+                "remediation": "Do this from a signed-in session; an API key cannot.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: wire_mismatch",
+            "x-error-codes": {
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Rotate the key",
+        "x-access": {
+          "class": "session",
+          "person_only": true,
+          "recent_auth": true
+        },
+        "x-person-only": {
+          "actions": [
+            "key_rotate"
+          ],
+          "description": "Reachable only by a person's session, stepped up where the row asks for recent authentication or the action steps up, or by the owner over the app's admin socket; never by an API key."
+        },
+        "x-shown-once": true
+      }
+    },
+    "/api/notes": {
+      "get": {
+        "description": "Lists the notes, a page at a time.",
+        "operationId": "notes.list",
+        "parameters": [
+          {
+            "explode": true,
+            "in": "query",
+            "name": "label",
+            "required": false,
+            "schema": {
+              "items": {
+                "maxLength": 32,
+                "type": "string",
+                "x-max-bytes": 32
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 1416,
+              "type": "string",
+              "x-max-bytes": 1416
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/List_Note"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_query, cursor_invalid, idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "bad_query": {
+                "no_effect": false,
+                "remediation": "Fix the query parameters as the fields describe, then resend the request.",
+                "status": 400
+              },
+              "cursor_invalid": {
+                "no_effect": false,
+                "remediation": "Read the list again from its first page, without a cursor.",
+                "status": 400
+              },
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "List notes",
+        "x-access": {
+          "class": "session"
+        }
+      }
+    },
+    "/api/notes/import": {
+      "post": {
+        "description": "Imports notes, which the list then shows.",
+        "operationId": "notes.import",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 3,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
+            "x-error-codes": {
+              "bad_body": {
+                "no_effect": false,
+                "remediation": "Fix the request body as the fields describe, then resend it.",
+                "status": 400
+              },
+              "idempotency_key_invalid": {
+                "no_effect": false,
+                "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "idempotency_key_required": {
+                "no_effect": false,
+                "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "x-error-codes": {
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "x-error-codes": {
+              "idempotency_answer_too_large": {
+                "no_effect": false,
+                "remediation": "The request completed; its result is no longer replayable.",
+                "status": 409
+              },
+              "idempotency_in_flight": {
+                "no_effect": true,
+                "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer.",
+                "status": 409
+              },
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large: body_too_large",
+            "x-error-codes": {
+              "body_too_large": {
+                "no_effect": false,
+                "remediation": "Send a smaller request body.",
+                "status": 413
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: unsupported_media_type",
+            "x-error-codes": {
+              "unsupported_media_type": {
+                "no_effect": true,
+                "remediation": "Send the body as JSON, with Content-Type: application/json.",
+                "status": 415
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unprocessable Entity: idempotency_key_reused",
+            "x-error-codes": {
+              "idempotency_key_reused": {
+                "no_effect": false,
+                "remediation": "Use a new Idempotency-Key for a different request.",
+                "status": 422
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Too Many Requests: held_limit",
+            "x-error-codes": {
+              "held_limit": {
+                "no_effect": true,
+                "remediation": "Wait for an open request or stream to end, then retry.",
+                "status": 429
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: idempotency_store_full, store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "idempotency_store_full": {
+                "no_effect": true,
+                "remediation": "Wait for earlier keyed requests to expire, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Import notes",
+        "x-access": {
+          "class": "session"
+        },
+        "x-idempotency": {
+          "concurrent": "join",
+          "kept": "success_and_effectful_refusals",
+          "result": "notes.list",
+          "scope": "credential,operation",
+          "window_s": 600
+        }
+      }
+    },
+    "/api/notes/recent": {
+      "get": {
+        "description": "Lists the latest notes, or none.",
+        "operationId": "notes.recent",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Note"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Recent notes",
+        "x-access": {
+          "class": "session"
+        }
+      }
+    },
+    "/api/notes/{id}": {
+      "delete": {
+        "description": "Removes a note.",
+        "operationId": "notes.remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string",
+              "x-max-bytes": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "x-error-codes": {
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: wire_mismatch",
+            "x-error-codes": {
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Remove a note",
+        "x-access": {
+          "class": "session"
+        }
+      },
+      "get": {
+        "description": "Reads one note.",
+        "operationId": "notes.read",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string",
+              "x-max-bytes": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: note_missing, not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              },
+              "note_missing": {
+                "no_effect": false,
+                "remediation": "Read the note list again; this note is gone.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read a note",
+        "x-access": {
+          "class": "session"
+        }
+      },
+      "put": {
+        "description": "Saves a note read at its tag.",
+        "operationId": "notes.save",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "type": "string",
+              "x-max-bytes": 64
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_body, if_match_invalid, idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "bad_body": {
+                "no_effect": false,
+                "remediation": "Fix the request body as the fields describe, then resend it.",
+                "status": 400
+              },
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "if_match_invalid": {
+                "no_effect": false,
+                "remediation": "Send If-Match as the quoted tag a read of the row returned.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": false,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "x-error-codes": {
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: note_missing, not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              },
+              "note_missing": {
+                "no_effect": false,
+                "remediation": "Read the note list again; this note is gone.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: wire_mismatch",
+            "x-error-codes": {
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Precondition Failed: stale_version",
+            "x-error-codes": {
+              "stale_version": {
+                "no_effect": false,
+                "remediation": "Read the row again, reapply the change, and resend with the new tag.",
+                "status": 412
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large: body_too_large",
+            "x-error-codes": {
+              "body_too_large": {
+                "no_effect": false,
+                "remediation": "Send a smaller request body.",
+                "status": 413
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: unsupported_media_type",
+            "x-error-codes": {
+              "unsupported_media_type": {
+                "no_effect": true,
+                "remediation": "Send the body as JSON, with Content-Type: application/json.",
+                "status": 415
+              }
+            }
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Precondition Required: if_match_required",
+            "x-error-codes": {
+              "if_match_required": {
+                "no_effect": false,
+                "remediation": "Read the row, then resend with If-Match set to the tag the read returned.",
+                "status": 428
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Save a note",
+        "x-access": {
+          "class": "session"
+        },
+        "x-reasons": {
+          "bad_body": {
+            "listed": [
+              "text"
+            ],
+            "open": true
+          },
+          "note_missing": {
+            "listed": [
+              "deleted",
+              "archived"
+            ]
+          }
+        }
+      }
+    },
+    "/api/users": {
+      "post": {
+        "description": "Registers a user, or answers the one already registered.",
+        "operationId": "users.register",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": false,
+            "schema": {
+              "maxLength": 16,
+              "minLength": 16,
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Registration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: bad_body, idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "bad_body": {
+                "no_effect": false,
+                "remediation": "Fix the request body as the fields describe, then resend it.",
+                "status": 400
+              },
+              "idempotency_key_unsupported": {
+                "no_effect": false,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "x-error-codes": {
+              "cross_origin_refused": {
+                "no_effect": true,
+                "remediation": "Send the request from a page served by this server's own origin.",
+                "status": 403
+              },
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: wire_mismatch",
+            "x-error-codes": {
+              "wire_mismatch": {
+                "no_effect": false,
+                "remediation": "Reload the client: the server's API changed since it loaded.",
+                "status": 409
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Request Entity Too Large: body_too_large",
+            "x-error-codes": {
+              "body_too_large": {
+                "no_effect": false,
+                "remediation": "Send a smaller request body.",
+                "status": 413
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unsupported Media Type: unsupported_media_type",
+            "x-error-codes": {
+              "unsupported_media_type": {
+                "no_effect": true,
+                "remediation": "Send the body as JSON, with Content-Type: application/json.",
+                "status": 415
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [],
+        "summary": "Register",
+        "x-access": {
+          "class": "public"
+        }
+      }
+    }
+  },
+  "x-client-floor": "Fixture-Version"
+}

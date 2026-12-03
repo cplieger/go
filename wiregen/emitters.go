@@ -14,7 +14,6 @@ const (
 	tsBoolean      = "boolean"
 	tsString       = "string"
 	tsNumber       = "number"
-	tsVoid         = "void"
 	tsUndefined    = "undefined"
 
 	helperDecodeArray  = "decodeArray"
@@ -35,7 +34,8 @@ func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
 }
 
 // emitEnumTypes writes the `export type X = "a" | "b";` string-union aliases,
-// deduplicated and sorted by TS name. Dedup iterates Go names in sorted order
+// then ENUM_VALUES listing each one's values, deduplicated and sorted by TS
+// name. Dedup iterates Go names in sorted order
 // so a TS-name collision has a deterministic winner (the first Go name in
 // sort order), matching emitEnumConsts' dedup order.
 func (g *generator) emitEnumTypes(w *strings.Builder) {
@@ -55,13 +55,28 @@ func (g *generator) emitEnumTypes(w *strings.Builder) {
 	for _, name := range enumNames {
 		def := g.enums[name]
 		w.WriteString("export type " + g.tsEnumName(name) + " = ")
-		for i, v := range def.values {
-			if i > 0 {
-				w.WriteString(" | ")
-			}
-			w.WriteString("\"" + tsStringLiteral(v) + "\"")
-		}
+		writeQuoted(w, def.values, " | ")
 		w.WriteString(";\n\n")
+	}
+	if len(enumNames) == 0 {
+		return
+	}
+	w.WriteString("export const " + enumValuesIdent + " = {\n")
+	for _, name := range enumNames {
+		w.WriteString("  " + tsLiteralKey(g.tsEnumName(name)) + ": [")
+		writeQuoted(w, g.enums[name].values, ", ")
+		w.WriteString("],\n")
+	}
+	w.WriteString("} as const;\n\n")
+}
+
+// writeQuoted writes values as TS string literals joined by sep.
+func writeQuoted(w *strings.Builder, values []string, sep string) {
+	for i, v := range values {
+		if i > 0 {
+			w.WriteString(sep)
+		}
+		w.WriteString("\"" + tsStringLiteral(v) + "\"")
 	}
 }
 
@@ -244,12 +259,7 @@ func (g *generator) emitEnumConsts(w *strings.Builder, used *usedIdents) {
 		emitted[constN] = true
 		def := g.enums[name]
 		w.WriteString("const " + constN + " = [")
-		for i, v := range def.values {
-			if i > 0 {
-				w.WriteString(", ")
-			}
-			w.WriteString("\"" + tsStringLiteral(v) + "\"")
-		}
+		writeQuoted(w, def.values, ", ")
 		w.WriteString("] as const;\n")
 	}
 	if len(emitted) > 0 {
@@ -334,7 +344,7 @@ func (g *generator) emitFieldDecodes(w *strings.Builder, outType, lead string, f
 // no bound check sees.
 func (g *generator) reqExpr(f *fieldInfo, path string, used *usedIdents) string {
 	wn := tsStringLiteral(f.WireName)
-	decode := f.Bounds.validatorCheck(g.reqDecode(f, path, used), "\""+path+"."+wn+"\"", used)
+	decode := f.checkedBounds().validatorCheck(g.reqDecode(f, path, used), "\""+path+"."+wn+"\"", used)
 	if f.nullable() && !f.optional() {
 		return ownRead(wn, used) + " === null ? null : " + decode
 	}
@@ -454,8 +464,8 @@ func (g *generator) emitOptionalField(w *strings.Builder, f *fieldInfo, path str
 // field (decodeArray/decodeRecord prefix the element index/key themselves).
 func (g *generator) elemDecoderExpr(elem *fieldInfo, wn, path string, used *usedIdents) string {
 	dec := g.elemDecode(elem, wn, path, used)
-	if elem.Bounds != nil {
-		dec = "(v) => " + elem.Bounds.validatorCheck("("+dec+")(v)", "\""+path+"."+wn+"\"", used)
+	if b := elem.checkedBounds(); b != nil {
+		dec = "(v) => " + b.validatorCheck("("+dec+")(v)", "\""+path+"."+wn+"\"", used)
 	}
 	if elem.nullable() {
 		dec = "(v) => v === null ? null : (" + dec + ")(v)"
@@ -507,7 +517,12 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		return tsIdentityCast
 	}
 	ts := elem.TSType
-	return "(v) => { if (typeof v !== \"" + ts + "\") throw new globalThis.TypeError(\"expected " + ts + "\"); return v as " + ts + "; }"
+	check := "typeof v !== \"" + ts + "\""
+	if ts == tsNumber {
+		// JSON.parse reads 1e400 as Infinity, which reqNum refuses too.
+		check += " || !globalThis.Number.isFinite(v)"
+	}
+	return "(v) => { if (" + check + ") throw new globalThis.TypeError(\"expected " + ts + "\"); return v as " + ts + "; }"
 }
 
 // --- arbitraries generation ---
@@ -838,8 +853,8 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 	case kindRaw:
 		return arbJSON
 	}
-	if f.Bounds != nil {
-		return arbBoundedPrim(f.TSType, f.Bounds)
+	if b := f.checkedBounds(); b != nil {
+		return arbBoundedPrim(f.TSType, b)
 	}
 	return arbPrim(f.TSType)
 }
@@ -935,9 +950,10 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 // decodeEventFrame, which decodes one frame and throws on an unknown name.
 func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString(g.o.headerComment)
+	events := g.clientEvents()
 	decoders := map[string]bool{}
 	types := map[string]bool{}
-	for _, ev := range g.Events {
+	for _, ev := range events {
 		decoders[g.decoderName(ev.Data.Name)] = true
 		types[g.tsName(ev.Data.Name)] = true
 	}
@@ -946,21 +962,21 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString("import type { Decoder } from \"" + g.validatorsSpec(g.o.eventsFilename) + "\";\n\n")
 
 	w.WriteString("export type EventFrame =")
-	for _, ev := range g.Events {
+	for _, ev := range events {
 		w.WriteString("\n  | { readonly event: \"" + tsStringLiteral(ev.Name) + "\"; readonly data: " + g.tsName(ev.Data.Name) + " }")
 	}
 	w.WriteString(";\n\n")
 	w.WriteString("export type EventName = EventFrame[\"event\"];\n\n")
 
 	w.WriteString("export const EVENT_DECODERS: { readonly [K in EventName]: Decoder<globalThis.Extract<EventFrame, { readonly event: K }>[\"data\"]> } = {\n")
-	for _, ev := range g.Events {
-		w.WriteString("  " + tsPropName(ev.Name) + ": " + g.decoderName(ev.Data.Name) + ",\n")
+	for _, ev := range events {
+		w.WriteString("  " + tsLiteralKey(ev.Name) + ": " + g.decoderName(ev.Data.Name) + ",\n")
 	}
 	w.WriteString("};\n\n")
 
 	w.WriteString("export function decodeEventFrame(event: string, data: unknown): EventFrame {\n")
 	w.WriteString("  switch (event) {\n")
-	for _, ev := range g.Events {
+	for _, ev := range events {
 		lit := "\"" + tsStringLiteral(ev.Name) + "\""
 		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + g.decoderName(ev.Data.Name) + "(data) };\n")
 	}

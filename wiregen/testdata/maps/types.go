@@ -129,11 +129,11 @@ type HasSL struct {
 	SL SL `json:"sl"`
 }
 
-// Slug is a lowercase word.
+// Slug is a short word.
 type Slug string
 
-// Pattern bounds a slug to lowercase letters.
-func (Slug) Pattern() string { return "^[a-z]+$" }
+// MaxBytes bounds a slug.
+func (Slug) MaxBytes() int { return 64 }
 
 // Slugs maps a name to a slug.
 type Slugs map[string]Slug

@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/wiregen/v2/testdata/openapi"
+	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 )
 
 // FuzzOpenAPI_encodingsValidate holds the emitted schemas to encoding/json:
@@ -17,14 +17,17 @@ import (
 func FuzzOpenAPI_encodingsValidate(f *testing.F) {
 	f.Add(false, uint8(255), "", int64(0), false, uint16(0), uint8(0))
 	f.Add(true, uint8(0), "é", int64(-1), true, uint16(499), uint8(3))
-	f.Add(true, uint8(3), strings.Repeat("é", 255), int64(1<<62), false, uint16(7), uint8(1))
+	f.Add(true, uint8(3), strings.Repeat("é", 255), int64(1<<53-1), false, uint16(7), uint8(1))
 	f.Add(false, uint8(1), "a\"b\u2028", int64(42), true, uint16(1000), uint8(255))
-	doc := mustGen(f, fullReg().openapiFile)
+	doc := mustGen(f, fullReg(f).openapiFile)
 	detailSchema := compiled(f, doc, "#/components/schemas/Detail")
 	createSchema := compiled(f, doc, "#/components/schemas/CreateInput")
 	f.Fuzz(func(t *testing.T, hasItem bool, items uint8, name string, id int64, high bool, limit uint16, files uint8) {
 		if !utf8.ValidString(name) || len(name) > 510 || strings.Contains(name, "/") {
 			return // outside Name's bounds, which the binder refuses
+		}
+		if id > 1<<53-1 || id < -(1<<53-1) {
+			return // outside the range the schema states for an int64
 		}
 		level := openapi.LevelLow
 		if high {

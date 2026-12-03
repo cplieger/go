@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // Type names a registered Go type by package path and name. An
@@ -57,13 +59,18 @@ type Const struct {
 	Value  int
 }
 
-// Registry is the wire contract: the types, enums, unions, endpoints and
-// events to generate from. Generate reads it and never modifies it. Every
-// type an endpoint, an event, a union or ErrorEnvelope names is generated as
-// if listed in Types.
+// Registry is the wire contract: the table, types, enums, unions and events
+// to generate from. Generate reads it and never modifies it. Every type a
+// row, an event or a union names is generated as if listed in
+// Types. A registry with no Table writes types only, and no client.
 type Registry struct {
-	// ErrorEnvelope is every non-2xx JSON body; zero when none is declared.
-	ErrorEnvelope Type
+	// Table is an app's derived httpwire table (the result of
+	// httpwire.Derive): each row, mount rows included, generates one
+	// endpoint, its union in Derive's order with each code's catalog entry,
+	// and every error body is httpwire.Envelope. A Registry with a Table sets
+	// no Events, and Generate needs
+	// [WithOpenAPIFiles], since the binder starts from the document.
+	Table *httpwire.Table
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
 	OpenAPI OpenAPIInfo
@@ -90,8 +97,13 @@ type Registry struct {
 	Types     []Type
 	Unions    []Union
 	Constants []Const
-	Endpoints []Endpoint
-	// Events are the frames of the event-stream endpoints, by name.
+	// DocumentOnly names rows written into the OpenAPI document and left out
+	// of every TS file: no descriptor, function, ENDPOINTS, ERROR_CODES or
+	// CHANGES entry, type or event that only they reach, and no TS name
+	// claimed. A name that is no row is refused.
+	DocumentOnly []string
+	// Events are the frames a types-only registry writes into the events
+	// module, by name; a Table gives its stream rows' own.
 	Events []Event
 }
 
@@ -158,6 +170,7 @@ type options struct {
 	deadsetRoot         string
 	deadsetEdgesFile    string
 	openAPIFiles        []string
+	servers             []Server
 	requireJSONTags     bool
 }
 
@@ -197,14 +210,15 @@ func WithArbitrariesImport(module string) Option {
 }
 
 // WithTransportImport sets the specifier of the transport module the
-// generated client calls into; required when endpoints are registered. The
+// generated client calls into (default "@cplieger/reactive/fetch"). The
 // module's contract is docs/http-client.md "Transport module".
 func WithTransportImport(module string) Option {
 	return func(o *options) { o.transportImport = module }
 }
 
 // WithClientFile names the generated client file, inside the TS directory
-// (default "client.gen.ts"), written when endpoints are registered.
+// (default "client.gen.ts"), written when the Table has a row the client
+// module writes.
 func WithClientFile(name string) Option { return func(o *options) { o.clientFilename = name } }
 
 // WithTypesFile names the generated types file, inside the TS directory
@@ -251,6 +265,14 @@ func WithOpenAPIFiles(paths ...string) Option {
 	return func(o *options) { o.openAPIFiles = slices.Clone(paths) }
 }
 
+// WithServers makes the OpenAPI document list servers as its root servers
+// (https://spec.openapis.org/oas/v3.1.0#openapi-object), the addresses the
+// table's listener answers on; none, the default, writes no servers member.
+// Generate refuses a URL or variable OAS 3.2.0's server grammar refuses.
+func WithServers(servers ...Server) Option {
+	return func(o *options) { o.servers = slices.Clone(servers) }
+}
+
 // WithDeadsetEdges makes Generate write deadset-edges.json at targetRoot, the
 // directory deadset analyses, relative to the working directory
 // (https://github.com/cplieger/deadset-spec/blob/dev/docs/edges.md). It pairs
@@ -292,6 +314,7 @@ func (o *options) resolve() {
 		{&o.clientFilename, "client.gen.ts"},
 		{&o.validatorsFilename, "validators.gen.ts"},
 		{&o.arbitrariesImport, "fast-check"},
+		{&o.transportImport, "@cplieger/reactive/fetch"},
 	}
 	for _, d := range defaults {
 		if *d.field == "" {
@@ -331,15 +354,32 @@ type generator struct {
 	typeNames map[string]string
 	enums     map[string]enumDef
 	// typeRoles names the first role an endpoint, event, union or
-	// ErrorEnvelope gives each type, listed in Types or not, for the errors
+	// the error envelope gives each type, listed in Types or not, for the errors
 	// that refuse it.
 	typeRoles map[string]string
 	// instances spells each registered instantiation, keyed by the wire
 	// name nameInstances renamed it to.
 	instances map[string]typeSpelling
-	files     []genFile // every output, content unrendered
+	// streamEvents holds each table stream row's own events; nil without a
+	// Table, when every stream lists every event.
+	streamEvents map[string][]Event
+	documentOnly map[string]bool
+	// endpoints are the table's rows as the generator reads them, and
+	// errorEnvelope its every error body.
+	endpoints     []endpoint
+	errorEnvelope Type
+	// edges are the generated edges the edges file holds, which Check
+	// compares; set by renderDeadsetEdges.
+	edges map[string]edge
+	files []genFile // every output, content unrendered
+	// wireVersion is the hash of the document this run writes, which the
+	// client holds; buildGenFiles sets it before rendering any file.
+	wireVersion string
 	Registry
 	o options
+	// registered counts the leading Types the registry, or a Table's
+	// envelope, lists; registerTypes appends the referenced ones after them.
+	registered int
 }
 
 // enumDef is one registered enum's package and wire members, in declaration
@@ -369,12 +409,17 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	}
 	g.Enums = slices.Clone(r.Enums)
 	g.Types = slices.Clone(r.Types)
-	g.Endpoints = slices.Clone(r.Endpoints)
-	for i := range g.Endpoints {
-		// eachType rewrites these slots in place; shared, they would rewrite the caller's Registry.
-		g.Endpoints[i].ExtraSuccesses = slices.Clone(g.Endpoints[i].ExtraSuccesses)
-	}
 	g.Events = slices.Clone(r.Events)
+	if err := g.fromTable(); err != nil {
+		return nil, err
+	}
+	// Every file lists endpoints and events by name, so reordering them in
+	// source changes no output and so no WIRE_VERSION.
+	slices.SortStableFunc(g.endpoints, func(a, b endpoint) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
+	if err := g.checkDocumentOnly(); err != nil {
+		return nil, err
+	}
 	if err := g.validate(); err != nil {
 		return nil, err
 	}
@@ -389,9 +434,6 @@ func (g *generator) validate() error {
 	}
 	if err := g.registerNames(); err != nil {
 		return err
-	}
-	if len(g.Endpoints) > 0 && g.o.transportImport == "" {
-		return errors.New("wiregen: WithTransportImport must be set when endpoints are registered")
 	}
 	if err := g.validateConstants(); err != nil {
 		return err
@@ -495,10 +537,11 @@ func (g *generator) registerNames() error {
 }
 
 // registerTypes fills typeNames from Types, then appends each type the
-// endpoints, events, unions and ErrorEnvelope name that Types lacks, and
+// endpoints, events, unions and the error envelope name that Types lacks, and
 // records each referenced type's first role. It returns the bare names taken,
 // for the enums to share.
 func (g *generator) registerTypes() (map[string]string, error) {
+	g.registered = len(g.Types)
 	g.typeNames = make(map[string]string, len(g.Types))
 	g.typeRoles = map[string]string{}
 	seen := make(map[string]string, len(g.Types)+len(g.Enums))
@@ -537,19 +580,19 @@ type typeReference struct {
 }
 
 // referencedTypes lists the types the endpoints, events, unions and
-// ErrorEnvelope name, in registry order.
+// error envelope name, endpoints and events by name.
 func (g *generator) referencedTypes() []typeReference {
 	var refs []typeReference
-	for i := range g.Endpoints {
-		e := &g.Endpoints[i]
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		for _, f := range []struct {
 			role string
 			wt   Type
-		}{{roleParams, e.Params}, {roleQuery, e.Query}, {"Request", e.Request}, {"Response", e.Response}} {
+		}{{roleParams, e.Params}, {roleQuery, e.Query}, {"Request", e.Request}} {
 			refs = append(refs, typeReference{role: "endpoint " + e.Name + " " + f.role + " type", wt: f.wt})
 		}
-		for _, s := range e.ExtraSuccesses {
-			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s extra success %d Response type", e.Name, s.Status), wt: s.Response})
+		for _, s := range e.successes() {
+			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s success %d Response type", e.Name, s.Status), wt: s.Response})
 		}
 	}
 	for _, ev := range g.Events {
@@ -561,7 +604,7 @@ func (g *generator) referencedTypes() []typeReference {
 			refs = append(refs, typeReference{role: fmt.Sprintf("union case %q payload type", c), wt: u.PayloadTypes[c]})
 		}
 	}
-	return append(refs, typeReference{role: "ErrorEnvelope type", wt: g.ErrorEnvelope})
+	return append(refs, typeReference{role: "error envelope type", wt: g.errorEnvelope})
 }
 
 // eventsIdents are the names the events module exports.
@@ -652,6 +695,7 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 		if doc, err = g.renderOpenAPI(engine); err != nil {
 			return nil, err
 		}
+		g.wireVersion = WireVersion([]byte(doc))
 	}
 	files := slices.Clone(g.files)
 	render := map[string]func(*strings.Builder){
@@ -679,13 +723,24 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 	return files, nil
 }
 
-// validateConstants rejects a constant whose TSName has no TS-identifier
-// character, which would emit an empty name.
+// validateConstants rejects a constant whose TS name, its TSName stripped to
+// identifier characters, is empty, reserved or another constant's.
 func (g *generator) validateConstants() error {
+	claimed := map[string]string{}
+	var errs []error
 	for _, c := range g.Constants {
-		if sanitizeTSIdent(c.TSName) == "" {
-			return fmt.Errorf("wiregen: constant %q with value %d has no TS-identifier-safe characters in its TSName", c.TSName, c.Value)
+		id := sanitizeTSIdent(c.TSName)
+		prev, taken := claimed[id]
+		switch {
+		case id == "":
+			errs = append(errs, fmt.Errorf("wiregen: constant %q with value %d has no TS-identifier-safe characters in its TSName", c.TSName, c.Value))
+		case tsReservedWords[id]:
+			errs = append(errs, fmt.Errorf("wiregen: constant %q gives the TS name %q, which is reserved", c.TSName, id))
+		case taken:
+			errs = append(errs, fmt.Errorf("wiregen: constants %q and %q both give the TS name %q", prev, c.TSName, id))
+		default:
+			claimed[id] = c.TSName
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

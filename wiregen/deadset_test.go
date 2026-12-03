@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 // wireSource is the Go package of edgesProject's target root. Status is read
@@ -103,7 +103,7 @@ func edgesProject(t *testing.T, manifest string) (root, pkg string) {
 	if manifest != "" {
 		writeFile(t, filepath.Join(root, "web", "package.json"), manifest)
 	}
-	return root, "github.com/cplieger/go/wiregen/v2/" + filepath.Base(root) + "/wire"
+	return root, "github.com/cplieger/go/wiregen/v3/" + filepath.Base(root) + "/wire"
 }
 
 func wireRegistry(pkg string, types ...string) *wiregen.Registry {
@@ -391,7 +391,7 @@ func TestDeadsetEdges_SkipsPackagesOutsideTheRoot(t *testing.T) {
 // writes that field's edge, and Generate accepts the root.
 func TestDeadsetEdges_EmbedFromInsideTheRootGetsItsEdge(t *testing.T) {
 	p := moduleTempDir(t)
-	mod := "github.com/cplieger/go/wiregen/v2/" + filepath.Base(p)
+	mod := "github.com/cplieger/go/wiregen/v3/" + filepath.Base(p)
 	for _, d := range []string{"outer", filepath.Join("inner", "base"), filepath.Join("inner", "web", "src", "wire")} {
 		if err := os.MkdirAll(filepath.Join(p, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -421,7 +421,7 @@ func TestDeadsetEdges_RefusesARootWithoutRegisteredPackages(t *testing.T) {
 	root, _ := edgesProject(t, `{"name": "app"}`)
 	r := &wiregen.Registry{Types: []wiregen.Type{wiregen.TypeRef[basic.Address]()}}
 	doc, err := generateEdges(t, root, r)
-	if err == nil || !strings.Contains(err.Error(), resolved(t, root)) || !strings.Contains(err.Error(), "github.com/cplieger/go/wiregen/v2/testdata/basic") {
+	if err == nil || !strings.Contains(err.Error(), resolved(t, root)) || !strings.Contains(err.Error(), "github.com/cplieger/go/wiregen/v3/testdata/basic") {
 		t.Errorf("Generate = %v, want a refusal naming the root %s and the package testdata/basic", err, root)
 	}
 	if doc != "" {
@@ -593,36 +593,6 @@ func TestDeadsetEdges_RemovedTypeDropsItsEdges(t *testing.T) {
 	}
 }
 
-// A type an endpoint names only as an extra success's body gets its edges,
-// as one named as the endpoint's Response does.
-func TestDeadsetEdges_PairsATypeNamedOnlyByAnExtraSuccess(t *testing.T) {
-	root, pkg := edgesProject(t, `{"name": "app"}`)
-	r := wireRegistry(pkg, "User")
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "getUser", Method: "GET", Path: "/api/user", Kind: wiregen.KindJSON,
-		Response:       wiregen.Type{PkgPath: pkg, Name: "User"},
-		ExtraSuccesses: []wiregen.Success{{Status: 203, Response: wiregen.Type{PkgPath: pkg, Name: "Other"}}},
-	}}
-	err := r.Generate(t.Context(), wiregen.WithTSDir(filepath.Join(root, "web", "src", "wire")),
-		wiregen.WithDeadsetEdges(root), wiregen.WithTransportImport("./api-client.js"))
-	if err != nil {
-		t.Fatalf("Generate: %v", err)
-	}
-	doc, err := os.ReadFile(filepath.Join(root, "deadset-edges.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, edges := readEdges(t, string(doc))
-	for id, want := range map[string][2]string{
-		"wiregen/Other":      {"go://" + pkg + "#Other", "ts://app/src/wire/types.gen.ts#Other"},
-		"wiregen/Other/Note": {"go://" + pkg + "#Other.Note", "ts://app/src/wire/types.gen.ts#Other.note"},
-	} {
-		if got := [2]string{edges[id].Provides, edges[id].UsedBy}; got != want {
-			t.Errorf("%s = %q, want %q", id, got, want)
-		}
-	}
-}
-
 // Regenerating over its own output, with hand edges beside it and the
 // registry in another order, writes the same bytes.
 func TestDeadsetEdges_RegenerationIsIdempotent(t *testing.T) {
@@ -721,8 +691,7 @@ func TestDeadsetEdges_RepairsAnEmptyDocument(t *testing.T) {
 	}
 }
 
-// Generate reads back whatever it wrote, a document past deadset's 1 MiB cap
-// (deadset-spec contract/config.schema.json x-max-bytes) included.
+// Generate reads back a large document it wrote and leaves it unchanged.
 func TestDeadsetEdges_ReadsBackALargeDocument(t *testing.T) {
 	root, pkg := edgesProject(t, `{"name": "app"}`)
 	long := strings.Repeat("x", 1<<20)
@@ -739,8 +708,8 @@ func TestDeadsetEdges_ReadsBackALargeDocument(t *testing.T) {
 // symbol-ref.md "The TypeScript scope" spells the package and the path in
 // the scope; a byte neither may hold raw is percent-encoded with uppercase
 // hex (RFC 3986 section 2.1): in the package, any outside TS_PACKAGE's
-// letters, digits, '.', '_' and '-', a scoped name keeping '@' and '/'; in
-// the path, whitespace, '#', which ends the scope, and '%' itself.
+// letters, digits, '.', '_' and '-', a scoped name keeping '@' and '/'. The
+// path's set is TestDeadsetRefForm's.
 func TestDeadsetEdges_PercentEncodesTheScope(t *testing.T) {
 	for name, tc := range map[string]struct{ manifest, tsDir, want string }{
 		"a space in the path":        {`{"name": "app"}`, "my wire", "ts://app/src/my%20wire/types.gen.ts#User"},

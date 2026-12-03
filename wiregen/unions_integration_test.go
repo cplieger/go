@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 )
 
 // The union decoders type-check under tsc and, under node, decode each case,
@@ -226,7 +226,7 @@ for (const body of bodies) {
 // The bounded decoders of the full document's registry type-check, and
 // node runs them.
 func TestBoundedDecoders_typeCheck(t *testing.T) {
-	out := runTS(t, fullReg(), map[string]string{
+	out := runTS(t, fullReg(t), map[string]string{
 		"api-client.ts": transportTS(t),
 		"main.ts": `import { decodeCreate } from "./decoders.gen.js";
 try {

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
-	"github.com/cplieger/go/wiregen/v2/testdata/edges"
-	"github.com/cplieger/go/wiregen/v2/testdata/unions"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3/testdata/edges"
+	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // newArbRegistry is the arbitraries emitter's fixture: every field shape the
@@ -48,7 +48,7 @@ func newArbRegistry() *testRegistry {
 	r.Mappings = map[string]wiregen.Mapping{
 		// A mapping to a non-primitive TS type is the one shape wiregen has no
 		// model for, so it is the shape the fixture has to carry.
-		"github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID": {TS: "Record<string, string>"},
+		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "Record<string, string>"},
 	}
 	return r
 }
@@ -258,7 +258,7 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		{
 			name: "MapOfMap",
 			typ:  wiregen.TypeRef[edges.MapOfMap](),
-			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.double({ noNaN: true, noDefaultInfinity: true }), " + dict + "), " + dict + "),",
+			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: -9007199254740991, max: 9007199254740991 }), " + dict + "), " + dict + "),",
 		},
 	}
 	for _, tc := range cases {

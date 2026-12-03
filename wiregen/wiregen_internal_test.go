@@ -12,9 +12,9 @@ import (
 // --- shared internal test helpers ---
 
 const (
-	basicPkg    = "github.com/cplieger/go/wiregen/v2/testdata/basic"
-	edgesPkg    = "github.com/cplieger/go/wiregen/v2/testdata/edges"
-	crossrefPkg = "github.com/cplieger/go/wiregen/v2/testdata/crossref"
+	basicPkg    = "github.com/cplieger/go/wiregen/v3/testdata/basic"
+	edgesPkg    = "github.com/cplieger/go/wiregen/v3/testdata/edges"
+	crossrefPkg = "github.com/cplieger/go/wiregen/v3/testdata/crossref"
 )
 
 // checkContains and checkNotContains are the generated-output checks in
@@ -230,5 +230,28 @@ func TestIsValidTSIdent(t *testing.T) {
 		if got := isValidTSIdent(c.in); got != c.want {
 			t.Errorf("isValidTSIdent(%q) = %v, want %v", c.in, got, c.want)
 		}
+	}
+}
+
+// TestValidateEndpointErrorsGrammar: a code passes exactly when
+// errcode.Code's grammar accepts it, whatever its first byte.
+func TestValidateEndpointErrorsGrammar(t *testing.T) {
+	for _, code := range []string{"2fa_required", "9lives", "_leading_underscore", "a"} {
+		t.Run("accepts "+code, func(t *testing.T) {
+			if err := validateEndpointErrors(&endpoint{Name: "a", Errors: []errorRef{{Code: code, Status: 403}}}); err != nil {
+				t.Errorf("validateEndpointErrors() = %v, want nil", err)
+			}
+		})
+	}
+	for name, code := range map[string]string{
+		"upper case": "Not_Found", "hyphen": "not-found", "quote": `a"b`,
+		"backslash": `a\b`, "newline": "a\nb", "empty": "",
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			err := validateEndpointErrors(&endpoint{Name: "a", Errors: []errorRef{{Code: code, Status: 404}}})
+			if err == nil || !strings.Contains(err.Error(), "one or more of a-z, 0-9 and _") {
+				t.Errorf("validateEndpointErrors(%q) = %v, want the grammar error", code, err)
+			}
+		})
 	}
 }

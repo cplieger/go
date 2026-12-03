@@ -13,8 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 var update = flag.Bool("update", false, "update golden files")
@@ -177,7 +178,7 @@ func TestGenerateToDir(t *testing.T) {
 // beside it alike, on every platform: Windows refuses filesafe's
 // mode-proving option, so the folders are created like os.MkdirAll.
 func TestGenerate_CreatesMissingOutputFolders(t *testing.T) {
-	r := fullReg()
+	r := fullReg(t)
 	dir := t.TempDir()
 	openapi := filepath.Join(dir, "api", "v1", "openapi.json")
 	err := r.Generate(t.Context(), append(r.opts,
@@ -221,7 +222,7 @@ func moduleTempDir(t *testing.T) string {
 //
 // Serial (no t.Parallel): t.Chdir changes process state.
 func TestGenerate_RelativeOpenAPIPathsAreTheWorkingDirectorys(t *testing.T) {
-	r := fullReg()
+	r := fullReg(t)
 	dir := moduleTempDir(t)
 	t.Chdir(dir)
 	err := r.Generate(t.Context(), append(r.opts,
@@ -246,7 +247,7 @@ func TestGenerate_RelativeOpenAPIPathsAreTheWorkingDirectorys(t *testing.T) {
 //
 // Serial (no t.Parallel): t.Chdir and t.Setenv change process state.
 func TestGenerate_RelativeOpenAPIPathsResolveAsTheOSDoes(t *testing.T) {
-	r := fullReg()
+	r := fullReg(t)
 	base := moduleTempDir(t)
 	real := filepath.Join(base, "real", "sub")
 	if err := os.MkdirAll(real, 0o755); err != nil {
@@ -300,6 +301,27 @@ func TestGenerateConstants(t *testing.T) {
 	}
 	if !strings.Contains(out, "export const MODE_FLAG_BRACKETED_PASTE = 1;") {
 		t.Errorf("missing MODE_FLAG_BRACKETED_PASTE constant, got:\n%s", out)
+	}
+}
+
+// A constant's TS name is its TSName with every character no identifier
+// holds removed; that name must be an unreserved identifier no other constant
+// gives.
+func TestConstantNames(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		consts []wiregen.Const
+		wants  []string
+	}{
+		{"reserved word", []wiregen.Const{{TSName: "class", Value: 1}}, []string{`constant "class"`, "reserved"}},
+		{"reserved after stripping", []wiregen.Const{{TSName: "de-lete", Value: 1}}, []string{`constant "de-lete"`, `"delete"`}},
+		{"two names, one identifier", []wiregen.Const{{TSName: "A-B", Value: 1}, {TSName: "AB", Value: 2}}, []string{`"A-B"`, `"AB"`, `TS name "AB"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRegistry()
+			r.Constants = tc.consts
+			requireGenerateError(t, r, tc.wants...)
+		})
 	}
 }
 
@@ -403,7 +425,7 @@ func TestMappings(t *testing.T) {
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasCustomMapped]()}
 	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
+		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
 	}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  id: string;") {
@@ -427,7 +449,7 @@ func TestMappings_CollectionElement(t *testing.T) {
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasMappedSlice]()}
 	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
+		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
 	}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  ids: string[];") {
@@ -449,7 +471,7 @@ func TestMappingsWithoutDecoder(t *testing.T) {
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasCustomMapped]()}
 	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID": {TS: "string"},
+		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string"},
 	}
 	dec := mustGen(t, r.decodersFile)
 	if !strings.Contains(dec, `id: reqRaw(o, "id", "$.has_custom_mapped") as string,`) {
@@ -491,9 +513,11 @@ func TestOptions_FileNames(t *testing.T) {
 		wiregen.WithTypesFile("my_types.ts"), wiregen.WithDecodersFile("my_decoders.ts"), wiregen.WithEventsFile("my_events.ts"), wiregen.WithConstantsFile("my_consts.ts"),
 	)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	r.Events = []wiregen.Event{r.event("addr", "Address")}
 	r.Constants = []wiregen.Const{{TSName: "X", Value: 1}}
-	r.Endpoints = []wiregen.Endpoint{{Name: "getAddr", Method: "GET", Path: "/api/addr", Kind: wiregen.KindJSON, Response: wiregen.TypeRef[basic.Address]()}}
+	withRows(t, r, httpwire.Endpoint{Name: "getAddr", Method: "GET", Path: "/api/addr", Response: typ[basic.Address]()}, httpwire.Endpoint{
+		Name: "events", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
+		Events: []httpwire.Event{{Name: "addr", Data: typ[basic.Address]()}},
+	})
 	dir := t.TempDir()
 	if err := r.generate(t.Context(), dir); err != nil {
 		t.Fatalf("Generate failed: %v", err)
@@ -667,9 +691,26 @@ func TestGolden_Decoders(t *testing.T) {
 	goldenCompare(t, "testdata/golden/decoders.gen.ts", mustGen(t, goldenRegistry().decodersFile))
 }
 
+// goldenWriteMode reports whether -update asks to rewrite the goldens. CI
+// compares them and never writes them, so the flag is refused there before
+// anything is written or deleted.
+func goldenWriteMode() (bool, error) {
+	if !*update {
+		return false, nil
+	}
+	if os.Getenv("CI") != "" {
+		return false, errors.New("-update is refused in CI, which compares the goldens and never writes them")
+	}
+	return true, nil
+}
+
 func goldenCompare(t *testing.T, path, got string) {
 	t.Helper()
-	if *update {
+	write, err := goldenWriteMode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if write {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -768,7 +809,7 @@ func TestGenerate_ContextCancellation(t *testing.T) {
 // --- TypeRef registration ---
 func TestTypeRef(t *testing.T) {
 	if wt := wiregen.TypeRef[basic.User](); wt.Name != "User" ||
-		wt.PkgPath != "github.com/cplieger/go/wiregen/v2/testdata/basic" {
+		wt.PkgPath != "github.com/cplieger/go/wiregen/v3/testdata/basic" {
 		t.Errorf("TypeRef[User]() = %+v, want {basic, User}", wt)
 	}
 	if wt := wiregen.TypeRef[*basic.Address](); wt.Name != "Address" {
@@ -781,7 +822,7 @@ func TestTypeRef(t *testing.T) {
 // A Types entry no role names is refused as a registered type, with the
 // hints a Types entry can take.
 func TestGenerate_UnknownTypeErrors(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v2/testdata/basic"
+	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/basic"
 	for _, tc := range []struct{ name, typeName, want string }{
 		{"missing", "NonExistentType", "wiregen: type NonExistentType not found in package " + pkg},
 		{"a constant", "StatusActive", "wiregen: StatusActive in " + pkg + " is not a type"},
@@ -803,7 +844,7 @@ func TestGenerate_UnknownTypeErrors(t *testing.T) {
 // both configuration errors, each with its own remedy in the message.
 func TestGenerate_RejectsDuplicateTypeNames(t *testing.T) {
 	const (
-		crossrefPkg = "github.com/cplieger/go/wiregen/v2/testdata/crossref"
+		crossrefPkg = "github.com/cplieger/go/wiregen/v3/testdata/crossref"
 		depPkg      = crossrefPkg + "/dep"
 	)
 	cases := []struct {
@@ -906,5 +947,34 @@ func TestGenerate_ConstantsOnly(t *testing.T) {
 	}
 	if !strings.Contains(string(content), "export const BAR = -1;") {
 		t.Errorf("missing BAR, got:\n%s", content)
+	}
+}
+
+// GitHub Actions sets CI for every step
+// (https://docs.github.com/actions/reference/variables-reference), and CI
+// compares goldens, never writes them. Serial (no t.Parallel): it sets the
+// update flag and t.Setenv changes process state.
+func TestGoldenUpdateRefusedInCI(t *testing.T) {
+	saved := *update
+	t.Cleanup(func() { *update = saved })
+	for _, c := range []struct {
+		name          string
+		update        bool
+		ci            string
+		write, refuse bool
+	}{
+		{name: "no update flag in CI compares", ci: "true"},
+		{name: "no update flag outside CI compares"},
+		{name: "the update flag outside CI writes", update: true, write: true},
+		{name: "the update flag in CI is refused", update: true, ci: "true", refuse: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			*update = c.update
+			t.Setenv("CI", c.ci)
+			write, err := goldenWriteMode()
+			if write != c.write || (err != nil) != c.refuse {
+				t.Errorf("goldenWriteMode() = %v, %v; want write %v, refused %v", write, err, c.write, c.refuse)
+			}
+		})
 	}
 }

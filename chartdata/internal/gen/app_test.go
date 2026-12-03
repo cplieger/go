@@ -9,7 +9,7 @@ import (
 	"github.com/cplieger/go/chartdata"
 	"github.com/cplieger/go/chartdata/internal/gen"
 	"github.com/cplieger/go/chartdata/internal/gen/app"
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 )
 
 // interfaces maps each exported interface, type alias and union in a

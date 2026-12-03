@@ -16,6 +16,8 @@
             "type": "string"
           },
           "total": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": "integer"
           }
         },
@@ -28,6 +30,8 @@
       "Peer": {
         "properties": {
           "id": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
             "type": "integer"
           },
           "name": {

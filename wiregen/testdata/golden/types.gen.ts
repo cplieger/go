@@ -2,6 +2,10 @@
 
 export type Status = "active" | "inactive" | "banned";
 
+export const ENUM_VALUES = {
+  Status: ["active", "inactive", "banned"],
+} as const;
+
 /** Address represents a physical mailing address. */
 export interface Address {
   street: string;

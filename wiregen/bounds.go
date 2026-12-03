@@ -7,13 +7,13 @@ import (
 	"go/constant"
 	"go/types"
 	"math"
-	"regexp"
 	"strconv"
 )
 
 // bounds are the limits a field type declares through its bound methods.
 // The binder calls the same methods, so the schema keywords and the
-// generated validator checks have one source.
+// generated validator checks have one source. pattern is never an app's: only
+// the ,string option sets it, to one of httpwire's fixed patterns.
 type bounds struct {
 	pattern  string
 	min, max int64
@@ -22,6 +22,9 @@ type bounds struct {
 	maxItems int
 	hasRange bool
 	hasCount bool
+	// list: the count is MaxItems, a query list's bound, which has no
+	// lower end (httpwire refuses a minItems on a list parameter).
+	list bool
 }
 
 // boundMethod is one method wiregen reads a bound from: its name and the
@@ -34,8 +37,8 @@ type boundMethod struct {
 var boundMethods = []boundMethod{
 	{"Range", []types.BasicKind{types.Int64, types.Int64}},
 	{"MaxBytes", []types.BasicKind{types.Int}},
-	{"Pattern", []types.BasicKind{types.String}},
 	{"Count", []types.BasicKind{types.Int, types.Int}},
+	{"MaxItems", []types.BasicKind{types.Int}}, // after Count, which set refuses beside it
 }
 
 // namedBounds reads t's bound methods. Each must have a value receiver, its
@@ -58,6 +61,19 @@ func (e *astEngine) namedBounds(t *types.Named) (b *bounds, refusals []string) {
 		}
 	}
 	return b, refusals
+}
+
+// patternRefusal is why a wire type may not declare Pattern() string: the
+// binder's ParseSchema admits only httpwire's fixed patterns
+// (httpwire.IsWirePattern), so no app pattern reaches a document.
+const patternRefusal = "declares Pattern, which no check reads: a document carries only httpwire's fixed patterns, so make a fixed set of values an enum and any other shape an encoding.TextUnmarshaler with MaxBytes"
+
+// declaresPattern reports whether t has a Pattern() string method, under
+// either receiver.
+func declaresPattern(t *types.Named) bool {
+	obj, _, _ := types.LookupFieldOrMethod(t, true, t.Obj().Pkg(), "Pattern")
+	fn, ok := obj.(*types.Func)
+	return ok && boundSignature(fn.Signature(), []types.BasicKind{types.String})
 }
 
 // boundValues returns the constants method m of t returns; ok is false when
@@ -138,16 +154,6 @@ func funcDeclAt(files []*ast.File, fn *types.Func) *ast.FuncDecl {
 
 // set records method name's values, returning why they are not a bound.
 func (b *bounds) set(name string, vals []constant.Value) string {
-	if name == "Pattern" {
-		b.pattern = constant.StringVal(vals[0])
-		if b.pattern == "" {
-			return "Pattern is empty"
-		}
-		if _, err := regexp.Compile(b.pattern); err != nil {
-			return "Pattern is not a Go regexp, so no Go binder can check it: " + err.Error()
-		}
-		return ""
-	}
 	ints := make([]int64, 0, len(vals))
 	for _, v := range vals {
 		n, exact := constant.Int64Val(v)
@@ -169,6 +175,8 @@ func (b *bounds) set(name string, vals []constant.Value) string {
 		b.maxBytes = int(ints[0])
 	case "Count":
 		return b.setCount(ints[0], ints[1])
+	case "MaxItems":
+		return b.setMaxItems(ints[0])
 	}
 	return ""
 }
@@ -179,6 +187,18 @@ func (b *bounds) setCount(lo, hi int64) string {
 		return fmt.Sprintf("Count %d to %d is not 0 <= lo <= hi", lo, hi)
 	}
 	b.hasCount, b.minItems, b.maxItems = true, int(lo), int(hi)
+	return ""
+}
+
+// setMaxItems records a query list's MaxItems, returning why it is not one.
+func (b *bounds) setMaxItems(n int64) string {
+	switch {
+	case b.hasCount:
+		return "declares both Count and MaxItems; a JSON array takes Count, a query list MaxItems"
+	case n < 1 || n > math.MaxInt32:
+		return fmt.Sprintf("MaxItems %d is below 1 or past int32; a query list takes at least one value", n)
+	}
+	b.hasCount, b.list, b.maxItems = true, true, int(n)
 	return ""
 }
 
@@ -194,25 +214,50 @@ func (b *bounds) addKeywords(s map[string]any) {
 		s["maxLength"], s[maxBytesKeyword] = b.maxBytes, b.maxBytes
 	}
 	if b.pattern != "" {
-		s["pattern"] = b.pattern
+		s[kwPattern] = b.pattern
 	}
 	if b.hasCount {
-		s["minItems"], s["maxItems"] = b.minItems, b.maxItems
+		if !b.list {
+			s["minItems"] = b.minItems
+		}
+		s["maxItems"] = b.maxItems
 	}
 }
 
 // misfit returns why b cannot bound a field of fi's shape, or "": Range bounds
-// an integer, MaxBytes and Pattern a string, Count a slice.
+// an integer, MaxBytes a string, Count and MaxItems a slice.
 func (b *bounds) misfit(fi *fieldInfo) string {
 	switch {
+	case b.list && fi.Kind != kindSlice:
+		return "declares MaxItems, which bounds a query list, a slice type"
 	case b.hasRange && fi.Kind != kindInt && fi.Kind != kindUint:
 		return "declares Range, which bounds an integer type"
-	case (b.maxBytes > 0 || b.pattern != "") && fi.Kind != kindString:
-		return "declares MaxBytes or Pattern, which bound a string type"
+	case b.maxBytes > 0 && fi.Kind != kindString:
+		return "declares MaxBytes, which bounds a string type"
 	case b.hasCount && fi.Kind != kindSlice:
 		return "declares Count, which bounds a slice type"
 	}
 	return ""
+}
+
+// checkedBounds is the bounds the schema and the decoder check: an integer's
+// declared Range narrowed to its IntRange, or that range when it declares
+// none. Every other field's Bounds is returned as is.
+func (fi *fieldInfo) checkedBounds() *bounds {
+	r := fi.IntRange
+	if r == nil || (fi.Kind != kindInt && fi.Kind != kindUint) {
+		return fi.Bounds
+	}
+	c := bounds{}
+	if fi.Bounds != nil {
+		c = *fi.Bounds
+	}
+	lo, hi := r[0], r[1]
+	if c.hasRange {
+		lo, hi = max(lo, c.min), min(hi, c.max)
+	}
+	c.hasRange, c.min, c.max = true, lo, hi
+	return &c
 }
 
 // validatorCheck returns the TS expression that checks the value expr

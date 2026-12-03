@@ -8,6 +8,13 @@ export type FrameType = "series" | "bins" | "categories" | "boxes" | "points" | 
 
 export type ReadState = "complete" | "partial" | "blind" | "unread" | "unsupported" | "excluded";
 
+export const ENUM_VALUES = {
+  FrameAxis: ["time", "value"],
+  FrameEventKind: ["append", "replace", "reset", "set"],
+  FrameType: ["series", "bins", "categories", "boxes", "points", "grid", "calendar", "tree", "flow", "events", "states", "value"],
+  ReadState: ["complete", "partial", "blind", "unread", "unsupported", "excluded"],
+} as const;
+
 /**
  * FrameEvent changes a frame already drawn, sent on the app's own event
  * stream. Key names the frame the page drew; each kind sets only its own
