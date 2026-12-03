@@ -18,17 +18,19 @@ import (
 // TestPrinting checks that no printer shows a key (the Sealer godoc: "no
 // printer shows its keys"; masked's docs): maskedtest.Unmasked finds no
 // text field in a Sealer or a KeyFile beyond the key ids, the path, the
-// lock file's, the key directory's and the key file's Lstat, and maskedtest.Leak finds no form of a key, its HMAC pads
-// included (RFC 2104 §2), in fmt's and encoding/json's renderings of a
-// Sealer, a KeyFile holding an uninstalled write, and their KeyIDs.
+// lease, the key directory and the key file's Lstat, and maskedtest.Leak
+// finds no form of a key, its HMAC pads included (RFC 2104 §2), in fmt's
+// and encoding/json's renderings of a Sealer, a KeyFile holding an
+// uninstalled write, and their KeyIDs.
 func TestPrinting(t *testing.T) {
 	t.Run("fields", func(t *testing.T) {
 		allow := maskedtest.Allow{
-			Types: []reflect.Type{reflect.TypeFor[filesafe.Lease](), reflect.TypeFor[KeyIDs](), reflect.TypeFor[os.Root]()},
+			Types: []reflect.Type{reflect.TypeFor[filesafe.Lease](), reflect.TypeFor[os.Root]()},
 			Fields: []maskedtest.Field{
 				{In: reflect.TypeFor[ringKey](), Name: "id"},
 				{In: reflect.TypeFor[KeyFile](), Name: "path"},
 				{In: reflect.TypeFor[pendingWrite](), Name: "at"},
+				{In: reflect.TypeFor[fileState](), Name: "installed"},
 			},
 		}
 		for _, line := range maskedtest.Unmasked(allow, reflect.TypeFor[*Sealer](), reflect.TypeFor[*KeyFile]()) {
@@ -43,12 +45,12 @@ func TestPrinting(t *testing.T) {
 		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
 			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
 		}
-		if !f.st.rec.set() {
+		if !f.st.pending.set() {
 			t.Fatal("the KeyFile holds no uninstalled write")
 		}
 		keys := append(installed, readKeyLines(t, path)...)
 		s := f.Sealer()
-		for name, v := range map[string]any{"KeyFile": f, "Sealer": s, "Sealer value": *s, "KeyIDs": s.KeyIDs(), "record": f.st.rec} {
+		for name, v := range map[string]any{"KeyFile": f, "Sealer": s, "Sealer value": *s, "KeyIDs": s.KeyIDs(), "pending write": f.st.pending} {
 			var out []string
 			for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
 				out = append(out, fmt.Sprintf(verb, v))

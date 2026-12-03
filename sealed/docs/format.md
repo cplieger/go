@@ -39,25 +39,6 @@ The file is written only as a whole, through filesafe's atomic write, so it is n
 
 Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0600 in the key file's directory, which must exist. It is empty, nothing reads or writes its content, and it is not part of the format. A backup copies the key file alone, and a restored key file without a lock file gets a new one at its first open.
 
-## The write record
-
-While a key file write has no durable verdict, the write record `<path>.pending` sits beside the key file. It holds key ids, never a key:
-
-```abnf
-write-record   = record-version prior-line attempted-line [attempted-line]
-record-version = %s"sealed-key-write/v1" LF
-prior-line     = %s"prior" 0*2(SP id) LF
-attempted-line = %s"attempted" 1*2(SP id) LF
-id             = 32lhex                 ; a key's id, current first
-```
-
-- The `prior` line holds the ids of the ring the `KeyFile` had installed, and is bare before a first `Create`.
-- Each `attempted` line holds the ids of a ring a write may have left at the path, the earlier first. The last line is the write being made.
-- The ids on one line differ, and the two `attempted` lines differ, so one record state has one spelling. A record is at most 244 bytes.
-- It is written through filesafe's atomic write at 0600 before each key file write, and removed once that write is durable. A reader opens it as it opens the key file, refuses it with `ErrUnsafeKeyFile` or `ErrKeyFileFormat` as it refuses a key file, and never reads past 512 bytes.
-
-An open that finds a record compares it with the key file's ids. When an `attempted` line names them, the open writes the key file again with the same bytes and serves it only once that write is durable. Otherwise the record names no file at the path, and the open removes it.
-
 ## Sealed values
 
 An expiring value, made by `Seal`:

@@ -200,7 +200,7 @@ func TestForeignKeyFile(t *testing.T) {
 			}
 			writeKeyFile(t, filepath.Join(base, "fixtures"), "sealed-key/v1\n", 0o600)
 		}, func(t *testing.T, base string) {
-			if err := os.Link(filepath.Join(base, "fixtures", "sealing.key"), filepath.Join(base, "foreign", "sealing.key")); err != nil {
+			if err := linkFixture(filepath.Join(base, "fixtures", "sealing.key"), filepath.Join(base, "foreign", "sealing.key")); err != nil {
 				t.Errorf("link the key file in: %v", err)
 			}
 		})
@@ -241,6 +241,95 @@ func TestForeignKeyFile(t *testing.T) {
 		}
 		checkNoLease(t, path)
 	})
+}
+
+// linkFixture puts the root-made fixture src at dst, a name in a directory
+// another user controls, without writing through that name.
+func linkFixture(src, dst string) error { return os.Link(src, dst) }
+
+// TestLinkFixture checks that linkFixture never writes over what another
+// user put at its name: link(2) fails with EEXIST when the new name exists,
+// so a canary there keeps its inode and bytes.
+func TestLinkFixture(t *testing.T) {
+	src := writeKeyFile(t, privateDir(t), "sealed-key/v1\n", 0o600)
+	dst := filepath.Join(privateDir(t), "sealing.key")
+	if err := os.WriteFile(dst, []byte("canary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Lstat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := linkFixture(src, dst); !errors.Is(err, syscall.EEXIST) {
+		t.Errorf("linkFixture over the canary = %v, want EEXIST", err)
+	}
+	after, err := os.Lstat(dst)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("Lstat(the canary) = %v; want the same file", err)
+	}
+	if data, err := os.ReadFile(dst); err != nil || string(data) != "canary\n" {
+		t.Errorf("the canary holds %q, %v; want it unchanged", data, err)
+	}
+}
+
+// TestReadOnlyKeyDir checks a key directory the app's user cannot write
+// (open(2) EACCES on a new name in it) holding a key file and its lock
+// file: OpenKeyFile cannot write the key file again, so it answers
+// ErrNotDurable matching fs.ErrPermission, with no key and no lease, and
+// the key file is left as it was. Root writes there whatever the mode, so a
+// root suite runs it as nobody (runAsNobody).
+func TestReadOnlyKeyDir(t *testing.T) {
+	child := os.Getenv(nobodyChild) != ""
+	if !child && os.Geteuid() == 0 {
+		runAsNobody(t, "TestReadOnlyKeyDir", func(t *testing.T, base string) {
+			dir := filepath.Join(base, "ro")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
+			if err := os.WriteFile(path+lockSuffix, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{dir, path, path + lockSuffix} {
+				if err := os.Chown(name, nobodyUID, nobodyUID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+		}, func(*testing.T, string) {})
+		return
+	}
+	var dir string
+	if child {
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("Getwd: %v", err)
+		}
+		dir = filepath.Join(wd, "ro")
+	} else {
+		dir = privateDir(t)
+		path := writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
+		if err := os.WriteFile(path+lockSuffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	}
+	path := filepath.Join(dir, "sealing.key")
+	before, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenKeyFile(t.Context(), path)
+	checkRefusal(t, f, err, path, []error{ErrNotDurable, fs.ErrPermission}, []error{ErrUnsafeKeyFile})
+	checkNoLease(t, path)
+	if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) {
+		t.Errorf("Lstat(the key file) = %v; want the same file", err)
+	}
 }
 
 // TestForeignKeyDirTaken checks a key directory another user took at 0700

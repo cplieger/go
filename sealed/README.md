@@ -78,11 +78,11 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 Put the key file in a directory only your app's user can enter, and pass its absolute path. `Create` makes that directory, one level, at 0700, and needs its parent to be readable by the app's user. An open never makes the key file or a directory.
 
-Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added, at 0600, and never removes it. One process holds the key file at a time, from `OpenKeyFile` to `Close`, and a second one waits until its context ends, then gets `ErrKeyFileInUse`. So `Rotate` and `Retire` run in the serving process. Close the `KeyFile` last at shutdown.
+Beside the key file, the module keeps an empty lock file, the key file's name with `.lock` added, at 0600, and never removes it. While the key directory and the lock file stay in place, one process holds the key file at a time, from `OpenKeyFile` to `Close`. A second one waits until its context ends, then gets `ErrKeyFileInUse`. So `Rotate` and `Retire` run in the serving process. Close the `KeyFile` last at shutdown.
 
 Copy the key file to a protected backup after every `Create`, `Rotate` and `Retire`, and keep each copy while an archive needs its keys. Restore one only while the app is stopped, in the steps [Durability and backups](docs/durability.md) gives. Losing every copy of a key loses every value sealed under it, exports included.
 
-A key-file write the filesystem does not report durable installs nothing and answers `ErrNotDurable`, and a `.pending` record beside the key file makes the next open write that file again before serving it. Retry once the disk is fixed. The key file needs a writable filesystem on one host. Windows, AIX and Solaris refuse a key file, and `New` and `NewEphemeral` work there too. [The key file](docs/key-file.md) covers the lease, rotation, every error, and the filesystems and systems that work.
+A key-file write the filesystem does not report durable installs nothing and answers `ErrNotDurable`, and every open writes the key file again and serves its keys only once that write is durable. The key file needs a writable key directory on one host. Windows, AIX and Solaris refuse a key file, and `New` and `NewEphemeral` work there too. [The key file](docs/key-file.md) covers the lease, rotation, every error, and the filesystems and systems that work.
 
 ## Values
 

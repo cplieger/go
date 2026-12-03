@@ -229,15 +229,15 @@ func TestCreate(t *testing.T) {
 			checkNoKey(t, f.Sealer())
 		})
 	}
-	// With no record of its own write, whatever is at the path is not this
+	// With no uninstalled write of its own, whatever is at the path is not this
 	// KeyFile's, so a read that cannot tell what it is still answers
 	// ErrKeyExists, as the Create godoc says of any file at the path.
 	t.Run("a file at the path its read cannot open", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := openKeyless(t, path)
 		writeKeyFile(t, filepath.Dir(path), text, 0o600)
-		stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
-			return nil, nil, openRefused(p, syscall.EIO)
+		stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+			return nil, nil, openRefused(name, syscall.EIO)
 		})
 		before := statePath(t, path)
 		checkErr(t, f.Create(t.Context()), path, []error{ErrKeyExists, syscall.EIO}, nil)
@@ -734,7 +734,10 @@ func TestKeyDirWidened(t *testing.T) {
 		}
 		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 	})
-	t.Run("Create retried, with mode 0750 after its directory step", func(t *testing.T) {
+	// A key directory moved away and replaced by a symlink to it leaves the
+	// lock file's path naming the lock file the lease holds, so the lease
+	// check passes: the symlink is the refusal, not a changed directory.
+	t.Run("Create retried, with the key directory a symlink to itself moved", func(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		path := filepath.Join(dir, "sealing.key")
 		f := openKeyless(t, path)
@@ -743,39 +746,36 @@ func TestKeyDirWidened(t *testing.T) {
 			t.Fatalf("Create = %v, want ErrNotDurable", err)
 		}
 		*on = false
-		widen := true
-		stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-			res, err := filesafe.EnsurePrivateDir(d, opts...)
-			if widen && err == nil {
-				if cerr := os.Chmod(d, 0o750); cerr != nil {
-					t.Errorf("chmod the key directory: %v", cerr)
-				}
-			}
-			return res, err
-		})
-		before := statePath(t, path)
-		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}, []error{ErrKeyExists, ErrKeyFileChanged, ErrNotDurable})
-		checkUnchanged(t, path, before)
+		written := lineIDs(readKeyLines(t, path))
+		if err := os.Rename(dir, dir+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(dir+".moved", dir); err != nil {
+			t.Fatal(err)
+		}
+		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrSymlinkTarget}, []error{ErrKeyFileChanged, ErrKeyExists})
 		checkNoKey(t, f.Sealer())
 		checkLeaseHeld(t, path)
-		widen = false
-		if err := os.Chmod(dir, 0o700); err != nil {
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(dir+".moved", dir); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.Create(t.Context()); err != nil {
-			t.Fatalf("Create with the directory private again = %v, want nil over its own write", err)
+			t.Fatalf("Create with the directory back = %v, want nil", err)
 		}
-		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+		checkSeals(t, f.Sealer(), written)
 	})
 }
 
 // TestKeyDirSwitched checks that Rotate, Retire and a Create retried over
 // its own write publish only into the key directory the KeyFile opened,
 // though each call resolves the path again (path_resolution(7)): an
-// ancestor symlink pointed elsewhere after the read, the key directory
-// made again after the lease check, or moved or made again during Create's
-// directory step, is ErrKeyFileChanged, nothing is written in either
-// directory, and the write goes ahead once the path names its directory.
+// ancestor symlink pointed elsewhere after the read, or the key directory
+// made again after the lease check, is ErrKeyFileChanged, nothing is
+// written in either directory, and the write goes ahead once the path names
+// its directory.
 func TestKeyDirSwitched(t *testing.T) {
 	for _, start := range []struct {
 		name  string
@@ -815,9 +815,9 @@ func TestKeyDirSwitched(t *testing.T) {
 			other := writeKeyFile(t, filepath.Join(base, "two", "keys"), keyFileText(t, "two keys"), 0o600)
 			mineBefore, otherBefore := statePath(t, mine), statePath(t, other)
 			switched := false
-			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
-				file, fi, err := filesafe.OpenRegularNoFollow(p)
-				if !switched && p == path {
+			stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+				file, fi, err := filesafe.OpenRegularInRootNoFollow(root, name)
+				if !switched && name == filepath.Base(path) {
 					switched = true
 					point("two")
 				}
@@ -856,66 +856,6 @@ func TestKeyDirSwitched(t *testing.T) {
 			checkErr(t, start.write(f, t.Context()), dir, []error{ErrKeyFileChanged}, []error{ErrUnsafeKeyFile})
 			checkUnchanged(t, path, before)
 			checkSeals(t, f.Sealer(), ids)
-		})
-	}
-	// The directory step can race a move: after it, the path must still
-	// name the directory holding the KeyFile's write.
-	for _, step := range []struct {
-		name  string
-		after bool
-		named func(dir, path string) string
-	}{
-		{"made again during", false, func(dir, _ string) string { return dir }},
-		{"moved away after", true, func(_, path string) string { return path }},
-	} {
-		t.Run("Create retried with the key directory "+step.name+" its directory step", func(t *testing.T) {
-			dir := filepath.Join(privateDir(t), "keys")
-			path := filepath.Join(dir, "sealing.key")
-			moved := filepath.Join(dir+".away", "sealing.key")
-			f := openKeyless(t, path)
-			on := notDurable(t)
-			if err := f.Create(t.Context()); !errors.Is(err, ErrNotDurable) {
-				t.Fatalf("Create = %v, want ErrNotDurable", err)
-			}
-			*on = false
-			before := statePath(t, path)
-			switched := false
-			stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-				var res filesafe.PrivateDirResult
-				var err error
-				if step.after {
-					res, err = filesafe.EnsurePrivateDir(d, opts...)
-				}
-				if !switched {
-					switched = true
-					if rerr := os.Rename(d, d+".away"); rerr != nil {
-						t.Errorf("move the key directory: %v", rerr)
-					}
-				}
-				if !step.after {
-					res, err = filesafe.EnsurePrivateDir(d, opts...)
-				}
-				return res, err
-			})
-			checkErr(t, f.Create(t.Context()), step.named(dir, path), []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable, ErrUnsafeKeyFile})
-			checkUnchanged(t, moved, before)
-			if !step.after {
-				if names, err := os.ReadDir(dir); err != nil || len(names) != 0 {
-					t.Errorf("ReadDir(the directory made at the key path) = %v, %v; want it empty", names, err)
-				}
-				if err := os.Remove(dir); err != nil {
-					t.Fatal(err)
-				}
-			}
-			checkNoKey(t, f.Sealer())
-			checkLeaseHeld(t, moved)
-			if err := os.Rename(dir+".away", dir); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.Create(t.Context()); err != nil {
-				t.Fatalf("Create with the directory back = %v, want nil over its own write", err)
-			}
-			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 		})
 	}
 }
@@ -983,8 +923,8 @@ func TestKeyDirWidenedInLeaseWait(t *testing.T) {
 // own while the key path names no directory or an empty one (rename(2)
 // moves a directory with its entries, os.Root follows it, flock(2) keeps
 // the lock): Create, Rotate and Retire answer ErrKeyFileChanged and make
-// or write nothing at the path, and the retry writes over that write once
-// the directory is back.
+// or write nothing at the path, and the retry installs that write once the
+// directory is back.
 func TestKeyDirMoved(t *testing.T) {
 	moveAway := func(t *testing.T, dir string) {
 		t.Helper()
@@ -1068,7 +1008,7 @@ func TestKeyDirMoved(t *testing.T) {
 		})
 	}
 	// A read of the moved file that refuses its mode cannot show it gone,
-	// so the record stays through it.
+	// so the KeyFile keeps its write through it.
 	t.Run("Retire after Rotate, with the path naming no directory and its file's mode widened", func(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		path := filepath.Join(dir, "sealing.key")
@@ -1106,8 +1046,8 @@ func TestKeyDirMoved(t *testing.T) {
 			return func() {}
 		}, moveBack, namesPath},
 		// A read of the moved file that refuses its mode cannot show it
-		// gone, as on the unmoved path (the Create godoc), so the record
-		// stays.
+		// gone, as on the unmoved path (the Create godoc), so the KeyFile
+		// keeps its write.
 		{"no directory, its write's mode widened", func(t *testing.T, dir string) func() {
 			moveAway(t, dir)
 			moved := filepath.Join(dir+".away", "sealing.key")
@@ -1150,10 +1090,10 @@ func TestKeyDirMoved(t *testing.T) {
 			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 		})
 	}
-	// With the installed file put back, the moved directory holds no write
-	// of the KeyFile's, but the record stays until a durable rewrite of that
-	// file clears it, as TestRecordReconcile checks with the path unmoved.
-	t.Run("Retire after Rotate, with the installed file put back and the path naming no directory", func(t *testing.T) {
+	// A copy of the installed file put back is another file than either
+	// one the KeyFile knows (stat(2) st_ino), so once the directory is
+	// back Retire answers ErrKeyFileChanged over it and writes nothing.
+	t.Run("Retire after Rotate, with a copy of the installed file put back and the path naming no directory", func(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		path := filepath.Join(dir, "sealing.key")
 		f := createKeyFile(t, path)
@@ -1170,34 +1110,47 @@ func TestKeyDirMoved(t *testing.T) {
 		moveAway(t, dir)
 		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
 		moveBack(t, dir)
+		before := statePath(t, path)
 		w := logWrites(t)
-		if err := f.Retire(t.Context()); err != nil {
-			t.Fatalf("Retire with the directory back = %v, want nil", err)
+		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		if n := len(w.writes("sealing.key")); n != 0 {
+			t.Errorf("Retire wrote the key file %d times, want none", n)
 		}
-		if n := w.writes(path); n != 1 {
-			t.Errorf("Retire wrote the key file %d times, want 1: the installed file, again", n)
-		}
-		checkNoRecord(t, path)
+		checkUnchanged(t, path, before)
 		checkSeals(t, f.Sealer(), ids)
 	})
-	// Once the moved directory shows the write gone, with nothing at its
-	// name or another key file there, the record goes, and with it Create's
-	// lease: Create makes its key in the directory the path names, and a
-	// copy of the written file put back later is not a write of the
-	// KeyFile's, so Retire answers ErrKeyFileChanged over it.
+	// A KeyFile writes only through the directory it opened, so while the
+	// path names another, whatever the moved directory holds, Create
+	// answers ErrKeyFileChanged, keeps the lease and makes no key in the
+	// directory the path names. Once the directory is back, a removed write
+	// is the absence before it, so the retry creates a key, and another key
+	// file is ErrKeyFileChanged and ErrKeyExists, the lease given up. A copy
+	// of the written file put back is another file than the one written
+	// (stat(2) st_ino), so Retire answers ErrKeyFileChanged over it.
 	for _, gone := range []struct {
 		name   string
 		change func(t *testing.T, moved string)
+		// retried checks Create's answer once the directory is back.
+		retried func(t *testing.T, f *KeyFile, path string, err error)
 	}{
 		{"its write removed", func(t *testing.T, moved string) {
 			if err := os.Remove(moved); err != nil {
 				t.Fatal(err)
 			}
+		}, func(t *testing.T, f *KeyFile, path string, err error) {
+			if err != nil {
+				t.Fatalf("Create with the directory back = %v, want a new key", err)
+			}
+			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 		}},
 		{"another key file in place of its write", func(t *testing.T, moved string) {
 			if _, err := filesafe.WriteFile(t.Context(), moved, []byte(keyFileText(t, "two keys")), filesafe.WithMode(0o600)); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
+		}, func(t *testing.T, f *KeyFile, path string, err error) {
+			checkErr(t, err, path, []error{ErrKeyFileChanged, ErrKeyExists}, []error{ErrNotDurable})
+			checkNoKey(t, f.Sealer())
+			checkNoLease(t, path)
 		}},
 	} {
 		t.Run("Create retried with its directory moved away and "+gone.name, func(t *testing.T) {
@@ -1212,11 +1165,14 @@ func TestKeyDirMoved(t *testing.T) {
 			*on = false
 			moveAway(t, dir)
 			gone.change(t, moved)
-			if err := f.Create(t.Context()); err != nil {
-				t.Fatalf("Create = %v, want a new key in the directory the path names", err)
+			checkErr(t, f.Create(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
+			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("Lstat(the key path's directory) = %v; want none made", err)
 			}
-			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
-			checkNoLease(t, moved)
+			checkNoKey(t, f.Sealer())
+			checkLeaseHeld(t, moved)
+			moveBack(t, dir)
+			gone.retried(t, f, path, f.Create(t.Context()))
 		})
 		for _, away := range aways {
 			t.Run("Retire after Rotate, with the path naming "+away.name+" and "+gone.name, func(t *testing.T) {
@@ -1248,7 +1204,7 @@ func TestKeyDirMoved(t *testing.T) {
 // TestKeyFileCopy checks a KeyFile copied by value, which its godoc says not
 // to do and go vet's copylocks flags: the copy shares the original's state,
 // so after the original's Create wrote a file it could not install, the
-// copy's Create writes over that file, the lease stays held throughout, and
+// copy's Create installs that file, the lease stays held throughout, and
 // both hand out a Sealer of the installed key. The copy is made through
 // reflect, which vet does not see.
 func TestKeyFileCopy(t *testing.T) {
@@ -1317,8 +1273,9 @@ func TestSealExpiryAcrossRotate(t *testing.T) {
 // docs: "False means the data is present at Path but may not survive";
 // filesafe's docs/durability.md: a caller treats it "as a failure to act on, by
 // retrying or alerting"): nothing is installed, the lease is kept so no
-// other KeyFile opens the file, a retry writes over it, and only that file:
-// any other at the path is ErrKeyExists.
+// other KeyFile opens the file, a retry writes that file again and installs
+// it, and only that file: any other at the path is ErrKeyFileChanged, from
+// Create matching ErrKeyExists too.
 func TestNotDurable(t *testing.T) {
 	t.Run("Create", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
@@ -1369,9 +1326,8 @@ func TestNotDurable(t *testing.T) {
 		if err := f.Rotate(t.Context()); err != nil {
 			t.Fatalf("Rotate once durable: %v", err)
 		}
-		got := f.Sealer().KeyIDs()
-		if got.Previous != ids.Current || got.Current == uninstalled.Current || got != lineIDs(readKeyLines(t, path)) {
-			t.Errorf("KeyIDs after the retry = %+v; want a new current key over %s, not the uninstalled %s", got, ids.Current, uninstalled.Current)
+		if got := f.Sealer().KeyIDs(); got != uninstalled || got != lineIDs(readKeyLines(t, path)) {
+			t.Errorf("KeyIDs after the retry = %+v; want the uninstalled %+v, written again and installed", got, uninstalled)
 		}
 	})
 	t.Run("Retire", func(t *testing.T) {
@@ -1396,20 +1352,18 @@ func TestNotDurable(t *testing.T) {
 			t.Errorf("the previous key's value = %v, %v; want it open, not current", cur, err)
 		}
 		*on = false
-		// The KeyFile still holds the previous key, so Rotate's answer is
-		// ErrRotationPending, whose advice, Retire, is the retry.
+		// Retire's write is unproven at the path, so another call answers
+		// ErrNotDurable and writes nothing: the retry is Retire's.
 		before := statePath(t, path)
-		if err := f.Rotate(t.Context()); !errors.Is(err, ErrRotationPending) || errors.Is(err, ErrNotDurable) {
-			t.Errorf("Rotate over the uninstalled Retire = %v, want ErrRotationPending alone", err)
-		}
+		checkErr(t, f.Rotate(t.Context()), path, []error{ErrNotDurable}, []error{ErrRotationPending})
 		checkUnchanged(t, path, before)
 		if err := f.Retire(t.Context()); err != nil {
 			t.Fatalf("Retire once durable: %v", err)
 		}
 		checkSeals(t, f.Sealer(), KeyIDs{Current: ids.Current})
 	})
-	// The record names the one file f wrote, so a file shown to be another
-	// drops it and the lease (the Create and ErrKeyExists godocs): a key
+	// f knows the one file it wrote, so a file shown to be another drops
+	// that write and the lease (the Create and ErrKeyExists godocs): a key
 	// file holding other keys, a file this release does not read, one
 	// another user could read or replace holding other keys, a copy of f's
 	// file on another inode, a final symlink and a directory (open(2)
@@ -1477,20 +1431,20 @@ func TestNotDurable(t *testing.T) {
 			*on = false
 			tc.place(t, path)
 			before := statePath(t, path)
-			is := append([]error{ErrKeyExists}, tc.is...)
+			is := append([]error{ErrKeyFileChanged, ErrKeyExists}, tc.is...)
 			checkErr(t, f.Create(t.Context()), path, is, nil)
 			checkUnchanged(t, path, before)
 			if f.st.src.lease != nil {
 				t.Error("the KeyFile holds the lease after ErrKeyExists")
 			}
 			checkNoLease(t, path)
-			checkErr(t, f.Create(t.Context()), path, is, nil)
+			checkErr(t, f.Create(t.Context()), path, append([]error{ErrKeyExists}, tc.is...), nil)
 			checkUnchanged(t, path, before)
 			checkNoKey(t, f.Sealer())
 		})
 	}
 	// A lock file made again at the path is one another KeyFile can lease
-	// (flock(2) locks an open file), so f's lease and record go: f cannot
+	// (flock(2) locks an open file), so f's lease and write go: f cannot
 	// show that no other holder served its file, and Create answers
 	// ErrKeyExists over it.
 	t.Run("another lock file beside the uninstalled write", func(t *testing.T) {
@@ -1528,8 +1482,8 @@ func TestNotDurable(t *testing.T) {
 			t.Errorf("a new OpenKeyFile's KeyIDs = %+v, want the file's %+v", got, want)
 		}
 	})
-	// A retry whose re-read cannot tell what is at the path keeps the lease
-	// and the record, as age-keygen's O_EXCL open answers its own error,
+	// A retry whose read cannot tell what is at the path keeps the lease
+	// and its write, as age-keygen's O_EXCL open answers its own error,
 	// never "exists", for an open that failed otherwise.
 	for _, tc := range []struct {
 		name  string
@@ -1542,12 +1496,12 @@ func TestNotDurable(t *testing.T) {
 		}},
 		{"a failing open", func(t *testing.T) (context.Context, error) {
 			failing := true
-			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+			stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 				if failing {
 					failing = false
-					return nil, nil, openRefused(p, syscall.EIO)
+					return nil, nil, openRefused(name, syscall.EIO)
 				}
-				return filesafe.OpenRegularNoFollow(p)
+				return filesafe.OpenRegularInRootNoFollow(root, name)
 			})
 			return t.Context(), syscall.EIO
 		}},
@@ -1555,12 +1509,12 @@ func TestNotDurable(t *testing.T) {
 		// owner: the refusal is the open's, as TestUnsafeKeyFile pins.
 		{"a refused open of its own file", func(t *testing.T) (context.Context, error) {
 			failing := true
-			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+			stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 				if failing {
 					failing = false
-					return nil, nil, openRefused(p, syscall.EACCES)
+					return nil, nil, openRefused(name, syscall.EACCES)
 				}
-				return filesafe.OpenRegularNoFollow(p)
+				return filesafe.OpenRegularInRootNoFollow(root, name)
 			})
 			return t.Context(), fs.ErrPermission
 		}},
@@ -1585,9 +1539,9 @@ func TestNotDurable(t *testing.T) {
 		})
 	}
 	// A retry that finds f's own file, the same inode with the same keys,
-	// refused for its mode or owner alone keeps the lease and the record:
+	// refused for its mode or owner alone keeps the lease and its write:
 	// metadata is no evidence of another file, and a person can repair it.
-	// Its answer is the refusal, and once repaired a retry writes over it.
+	// Its answer is the refusal, and once repaired a retry installs it.
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, path string) (repair func())
@@ -1613,11 +1567,11 @@ func TestNotDurable(t *testing.T) {
 				return os.Geteuid()
 			}
 			t.Cleanup(func() { geteuid = oldEUID })
-			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
-				if foreign && p == path {
-					return nil, nil, openRefused(p, syscall.EACCES)
+			stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+				if foreign && name == filepath.Base(path) {
+					return nil, nil, openRefused(name, syscall.EACCES)
 				}
-				return filesafe.OpenRegularNoFollow(p)
+				return filesafe.OpenRegularInRootNoFollow(root, name)
 			})
 			return func() { foreign = false }
 		}, []error{ErrUnsafeKeyFile, fs.ErrPermission}},
@@ -1643,8 +1597,8 @@ func TestNotDurable(t *testing.T) {
 		})
 	}
 	// A retry whose read ends before the size its open reported cannot tell
-	// what is at the path (TestKeyFileShrunk), so it keeps the lease and the
-	// record, at a line boundary and within a line.
+	// what is at the path (TestKeyFileShrunk), so it keeps the lease and its
+	// write, at a line boundary and within a line.
 	for _, tc := range []struct {
 		name string
 		cut  func(data string) int
@@ -1673,11 +1627,11 @@ func TestNotDurable(t *testing.T) {
 			checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
 		})
 	}
-	// A retry whose read fails and whose Lstat then finds no file either
-	// (lstat(2) ENOTDIR: the key directory replaced by a file) answers the
-	// read's error and keeps the lease and the record, so once the directory
-	// is back a retry writes over its own file.
-	t.Run("Create retried with its read and Lstat failing", func(t *testing.T) {
+	// A key directory replaced by a file during a retry's read (lstat(2):
+	// the path names a regular file) is refused like a key directory that
+	// is not one, filesafe.ErrNotDirectory, and the retry keeps the lease
+	// and its write, so once the directory is back it installs that write.
+	t.Run("Create retried with its key directory replaced by a file during the read", func(t *testing.T) {
 		dir := filepath.Join(privateDir(t), "keys")
 		path := filepath.Join(dir, "sealing.key")
 		f := openKeyless(t, path)
@@ -1686,12 +1640,13 @@ func TestNotDurable(t *testing.T) {
 			t.Fatalf("Create = %v, want ErrNotDurable", err)
 		}
 		*on = false
+		written := lineIDs(readKeyLines(t, path))
 		before := statePath(t, path)
 		moved := dir + ".moved"
 		failing := true
-		stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
-			if !failing || p != path {
-				return filesafe.OpenRegularNoFollow(p)
+		stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+			if !failing || name != filepath.Base(path) {
+				return filesafe.OpenRegularInRootNoFollow(root, name)
 			}
 			failing = false
 			if err := os.Rename(dir, moved); err != nil {
@@ -1700,9 +1655,9 @@ func TestNotDurable(t *testing.T) {
 			if err := os.WriteFile(dir, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return nil, nil, openRefused(p, syscall.EIO)
+			return nil, nil, openRefused(name, syscall.EIO)
 		})
-		checkErr(t, f.Create(t.Context()), path, []error{syscall.EIO}, []error{ErrKeyExists})
+		checkErr(t, f.Create(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotDirectory}, []error{ErrKeyExists, ErrKeyFileChanged})
 		if err := os.Remove(dir); err != nil {
 			t.Fatal(err)
 		}
@@ -1714,7 +1669,7 @@ func TestNotDurable(t *testing.T) {
 		if err := f.Create(t.Context()); err != nil {
 			t.Fatalf("Create with the directory back = %v, want nil over its own write", err)
 		}
-		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+		checkSeals(t, f.Sealer(), written)
 	})
 	// Retire with one key installed and a Rotate's uninstalled file at the
 	// path, whose previous key a reopen adopts, cannot answer that no
@@ -1745,9 +1700,10 @@ func TestNotDurable(t *testing.T) {
 			t.Errorf("a new OpenKeyFile's KeyIDs = %+v, want the uninstalled %+v over %s", got, uninstalled, ids.Current)
 		}
 	})
-	// Once the path holds the installed file again, put back by a person, no
-	// write of f's is left there, and Retire has nothing to retire.
-	t.Run("Retire with the installed file put back", func(t *testing.T) {
+	// A copy of the installed file put back by a person is another file than
+	// the installed one (stat(2) st_ino), so Retire answers
+	// ErrKeyFileChanged over it and writes nothing.
+	t.Run("Retire with a copy of the installed file put back", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
@@ -1760,9 +1716,9 @@ func TestNotDurable(t *testing.T) {
 		if _, err := filesafe.WriteFile(t.Context(), path, []byte(installed), filesafe.WithMode(0o600)); err != nil {
 			t.Fatalf("put the installed file back: %v", err)
 		}
-		if err := f.Retire(t.Context()); err != nil {
-			t.Errorf("Retire = %v, want nil: the path holds the installed key alone", err)
-		}
+		before := statePath(t, path)
+		checkErr(t, f.Retire(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrNotDurable})
+		checkUnchanged(t, path, before)
 		checkSeals(t, f.Sealer(), ids)
 	})
 	t.Run("Rotate retried after Retire refused", func(t *testing.T) {
@@ -1779,7 +1735,7 @@ func TestNotDurable(t *testing.T) {
 	// After a non-durable Rotate, a Retire or Rotate whose lease, directory
 	// or file check is refused or cannot tell writes nothing and answers that
 	// error, never ErrKeyFileChanged (the Rotate and Retire godocs). The lease
-	// and the record are kept, so once the check passes Retire answers
+	// and the write are kept, so once the check passes Retire answers
 	// ErrNotDurable and Rotate writes.
 	for _, tc := range []struct {
 		name string
@@ -1841,11 +1797,11 @@ func TestNotDurable(t *testing.T) {
 		}, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}},
 		{"the key file's open failing", func(t *testing.T, path string) (context.Context, string, func()) {
 			failing := true
-			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
-				if failing && p == path {
-					return nil, nil, openRefused(p, syscall.EIO)
+			stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+				if failing && name == filepath.Base(path) {
+					return nil, nil, openRefused(name, syscall.EIO)
 				}
-				return filesafe.OpenRegularNoFollow(p)
+				return filesafe.OpenRegularInRootNoFollow(root, name)
 			})
 			return t.Context(), path, func() { failing = false }
 		}, []error{syscall.EIO}},
@@ -1881,10 +1837,11 @@ func TestNotDurable(t *testing.T) {
 			checkRotateRetry(t, f, path, ids)
 		})
 	}
-	// A retry whose write fails before its rename leaves f's uninstalled
-	// write at the path (filesafe's WriteError: the data did not reach the
-	// final path), so it answers that error, write(2)'s ENOSPC here, and
-	// keeps the lease and the record; a later retry writes over that file.
+	// A retry writes f's uninstalled file again; that write failing before
+	// its rename leaves the file at the path (filesafe's WriteError: the
+	// data did not reach the final path), unproven, so the retry answers
+	// ErrNotDurable wrapping write(2)'s ENOSPC and keeps the lease; a later
+	// retry installs the file.
 	for _, tc := range []struct {
 		name  string
 		start func(t *testing.T, path string) *KeyFile
@@ -1922,13 +1879,13 @@ func TestNotDurable(t *testing.T) {
 			*on = false
 			before := statePath(t, path)
 			failing := true
-			stubWriteFile(t, func(ctx context.Context, p string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-				if failing && p == path {
+			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+				if failing && name == filepath.Base(path) {
 					return filesafe.Result{}, &filesafe.WriteError{Phase: filesafe.PhaseTempWrite, Err: syscall.ENOSPC}
 				}
-				return filesafe.WriteFile(ctx, p, data, opts...)
+				return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 			})
-			checkErr(t, tc.write(f, t.Context()), path, []error{syscall.ENOSPC}, []error{ErrKeyExists, ErrKeyFileChanged, ErrNotDurable})
+			checkErr(t, tc.write(f, t.Context()), path, []error{ErrNotDurable, syscall.ENOSPC}, []error{ErrKeyExists, ErrKeyFileChanged})
 			checkUnchanged(t, path, before)
 			if got := f.Sealer().KeyIDs(); got != ids {
 				t.Errorf("KeyIDs = %+v, want %+v kept", got, ids)
@@ -1942,7 +1899,8 @@ func TestNotDurable(t *testing.T) {
 
 // checkRotateRetry checks a KeyFile holding the one key ids names, with its
 // uninstalled Rotate at path: Retire answers ErrNotDurable, a Rotate installs
-// a new key over ids.Current, and Retire then installs that key alone.
+// that write's new key over ids.Current, and Retire then installs that key
+// alone.
 func checkRotateRetry(t *testing.T, f *KeyFile, path string, ids KeyIDs) {
 	t.Helper()
 	if err := f.Retire(t.Context()); !errors.Is(err, ErrNotDurable) {
@@ -1974,12 +1932,12 @@ func TestCloseDuringWrite(t *testing.T) {
 		f := createKeyFile(t, path)
 		old := f.Sealer().KeyIDs().Current
 		entered, release := make(chan struct{}), make(chan struct{})
-		stubWriteFile(t, func(ctx context.Context, p string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-			if p == path {
+		stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+			if name == filepath.Base(path) {
 				close(entered)
 				<-release
 			}
-			return filesafe.WriteFile(ctx, p, data, opts...)
+			return filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 		})
 		rotated := make(chan error, 1)
 		go func() { rotated <- f.Rotate(t.Context()) }()
@@ -2141,10 +2099,10 @@ func TestCloseDuringWrite(t *testing.T) {
 			f := tc.setup(t, path)
 			before := statePath(t, path)
 			entered, release := make(chan struct{}), make(chan struct{})
-			stubOpenRegularNoFollow(t, func(p string) (*os.File, os.FileInfo, error) {
+			stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 				close(entered)
 				<-release
-				return filesafe.OpenRegularNoFollow(p)
+				return filesafe.OpenRegularInRootNoFollow(root, name)
 			})
 			written := make(chan error, 1)
 			go func() { written <- tc.write(f)(t.Context()) }()
@@ -2181,8 +2139,8 @@ func parentUnreadable(dir string) error {
 // against filesafe's ErrParentNotSynced (an entry never synced into its
 // parent "can vanish in a crash", filesafe's docs/durability.md; the
 // directory is left for a retry): a failed parent sync is ErrNotDurable, an
-// unreadable parent fs.ErrPermission, neither writes a key, and a KeyFile
-// over its own write keeps the lease and record until the write is gone.
+// unreadable parent fs.ErrPermission, and neither writes a key. A KeyFile
+// over its own write runs no directory step.
 func TestCreateDirNotDurable(t *testing.T) {
 	keyDir := func(t *testing.T) (dir, path string) {
 		dir = filepath.Join(privateDir(t), "keys")
@@ -2241,7 +2199,7 @@ func TestCreateDirNotDurable(t *testing.T) {
 			}
 		})
 	}
-	// written returns a KeyFile holding the record of a Create whose write
+	// written returns a KeyFile holding the uninstalled write of a Create
 	// filesafe did not report durable.
 	written := func(t *testing.T, path string) *KeyFile {
 		t.Helper()
@@ -2253,62 +2211,42 @@ func TestCreateDirNotDurable(t *testing.T) {
 		*on = false
 		return f
 	}
-	for _, tc := range []struct {
-		name   string
-		answer func(dir string) error
-		is     []error
-	}{
-		{"directory refused", func(dir string) error {
-			return fmt.Errorf("%w: %s (mode 0750)", filesafe.ErrModeTooOpen, dir)
-		}, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen}},
-		{"parent sync failed", parentNotSynced, []error{ErrNotDurable, filesafe.ErrParentNotSynced}},
-		{"parent unreadable", parentUnreadable, []error{fs.ErrPermission}},
-	} {
-		t.Run("from keyless, written, "+tc.name, func(t *testing.T) {
-			dir, path := keyDir(t)
-			f := written(t, path)
-			failing := true
-			stubEnsurePrivateDir(t, func(d string, opts ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-				if failing {
-					return filesafe.PrivateDirResult{}, tc.answer(d)
-				}
-				return filesafe.EnsurePrivateDir(d, opts...)
-			})
-			checkErr(t, f.Create(t.Context()), dir, tc.is, []error{ErrKeyExists})
-			checkInUse(t, path)
-			failing = false
-			if err := f.Create(t.Context()); err != nil {
-				t.Errorf("Create with the directory healthy = %v, want nil over its own write", err)
-			}
-		})
-	}
-	t.Run("from keyless, written, directory removed, mkdir fails", func(t *testing.T) {
-		dir, path := keyDir(t)
+	// A retry over the KeyFile's own write works in the directory it opened,
+	// so it runs no directory step, whose answer cannot change its own.
+	t.Run("from keyless, written, retried with the directory step failing", func(t *testing.T) {
+		_, path := keyDir(t)
 		f := written(t, path)
-		if err := os.RemoveAll(dir); err != nil {
-			t.Fatal(err)
-		}
+		w := statePath(t, path)
 		stubEnsurePrivateDir(t, func(d string, _ ...filesafe.PrivateDirOption) (filesafe.PrivateDirResult, error) {
-			return filesafe.PrivateDirResult{}, &fs.PathError{Op: "mkdir", Path: d, Err: syscall.ENOSPC}
+			t.Errorf("the retry called EnsurePrivateDir(%s)", d)
+			return filesafe.PrivateDirResult{}, parentNotSynced(d)
 		})
-		checkErr(t, f.Create(t.Context()), dir, []error{syscall.ENOSPC}, []error{ErrKeyExists, ErrNotDurable})
-		if f.st.src.lease != nil || f.st.rec.set() {
-			t.Errorf("the KeyFile holds lease %v and record %+v; want neither", f.st.src.lease != nil, f.st.rec.attempted)
-		}
-	})
-	t.Run("from keyless, written, directory removed, then healthy", func(t *testing.T) {
-		dir, path := keyDir(t)
-		f := written(t, path)
-		if err := os.RemoveAll(dir); err != nil {
-			t.Fatal(err)
-		}
 		if err := f.Create(t.Context()); err != nil {
-			t.Fatalf("Create = %v, want a new lease and key", err)
+			t.Fatalf("Create over its own write = %v, want nil", err)
 		}
-		if covered, err := f.st.src.lease.Covers(); err != nil || !covered {
-			t.Errorf("the new lease covers the path: %v, %v", covered, err)
+		if got := statePath(t, path).data; got != w.data {
+			t.Errorf("the path holds %q, want the written file's bytes %q", got, w.data)
 		}
 		checkSeals(t, f.Sealer(), lineIDs(readKeyLines(t, path)))
+	})
+	// A removed key directory takes the write with it, and the opened
+	// directory is no longer the path's: the retry answers ErrKeyFileChanged,
+	// makes no directory, and keeps the lease, so the KeyFile is closed and
+	// the path opened again.
+	t.Run("from keyless, written, directory removed", func(t *testing.T) {
+		dir, path := keyDir(t)
+		f := written(t, path)
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		checkErr(t, f.Create(t.Context()), path, []error{ErrKeyFileChanged}, []error{ErrKeyExists, ErrNotDurable})
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Lstat(the key directory) = %v; want none made", err)
+		}
+		if f.st.src.lease == nil {
+			t.Error("the KeyFile gave up the lease")
+		}
+		checkNoKey(t, f.Sealer())
 	})
 	t.Run("from keyless, written, directory made again, parent sync fails", func(t *testing.T) {
 		dir, path := keyDir(t)
@@ -2326,8 +2264,8 @@ func TestCreateDirNotDurable(t *testing.T) {
 			return filesafe.PrivateDirResult{}, parentNotSynced(d)
 		})
 		checkErr(t, f.Create(t.Context()), dir, []error{ErrNotDurable, filesafe.ErrParentNotSynced}, []error{ErrKeyExists})
-		if f.st.src.lease != nil || f.st.rec.set() {
-			t.Errorf("the KeyFile holds lease %v and record %+v; want neither", f.st.src.lease != nil, f.st.rec.attempted)
+		if f.st.src.lease != nil {
+			t.Error("the KeyFile holds the lease")
 		}
 		checkNoLease(t, path)
 	})

@@ -11,7 +11,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - The key file is refused when another user could read or replace it, and it is written at 0600 in a private directory.
 - Keys are held in memory as `masked` secrets, so no `fmt` verb, `log/slog` handler or JSON encoder shows one. No field holds a derived key or a cipher. Each call copies the key it uses and derives its keys into new memory, which the module never zeroes, so those bytes stay in memory until the garbage collector reuses it.
 - A key-file error names the path and the line number, never a key, a line's text or a purpose.
-- Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it. The write record beside the key file holds ids only.
+- Key ids and MAC tags are not secret. An id is an HKDF output of its key and reveals nothing of it.
 
 ## What it assumes
 
@@ -19,7 +19,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - The owner and the mode bits say who else can reach them. The module does not read ACLs, so an ACL that lets another user read the key file or enter its directory, as macOS and ZFS NFSv4 datasets allow, is not refused.
 - A backup of the key file is kept as safe as the file itself, since it holds the same keys.
 - The clock is right. `Seal` and `Open` read `time.Now` themselves. Setting the clock back by an hour lengthens every live value's life by an hour, as it does for any expiring cookie.
-- One process on one host holds the key file, as [The key file](key-file.md) describes.
+- One process on one host holds the key file, as [The key file](key-file.md#one-process-holds-the-file) describes. Its key directory, the directories above it and its lock file stay in place while a process holds it or waits for it.
 
 ## Limits
 
