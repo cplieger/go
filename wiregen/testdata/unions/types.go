@@ -62,6 +62,12 @@ type Tree struct {
 	Children []Tree `json:"children,omitempty"`
 }
 
+// ProtoTag is a union tagged by a field named __proto__.
+type ProtoTag struct {
+	Tag string `json:"__proto__"`
+	N   int    `json:"n,omitempty"`
+}
+
 // Untagged has no field a union could be tagged by.
 type Untagged struct {
 	Kind *string `json:"kind,omitempty"`

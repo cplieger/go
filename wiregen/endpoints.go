@@ -1040,7 +1040,7 @@ func (g *generator) emitEndpointsMap(w *strings.Builder) {
 	w.WriteString("/** Every endpoint's descriptor, keyed by its name. */\n")
 	w.WriteString("export const ENDPOINTS = {\n")
 	for _, e := range g.clientEndpoints() {
-		w.WriteString("  \"" + tsStringLiteral(e.Name) + "\": " + descriptorName(e.tsName()) + ",\n")
+		w.WriteString("  " + tsQuotedKey(e.Name) + ": " + descriptorName(e.tsName()) + ",\n")
 	}
 	w.WriteString("} as const;\n")
 }
@@ -1188,7 +1188,7 @@ func emitReasons(w *strings.Builder, e *endpoint, name string) {
 			// which a bare string would absorb.
 			alts = append(alts, "(string & {})")
 		}
-		w.WriteString("  readonly " + er.Code + ": " + strings.Join(alts, " | ") + ";\n")
+		w.WriteString("  readonly " + tsPropName(er.Code) + ": " + strings.Join(alts, " | ") + ";\n")
 	}
 	w.WriteString("}\n\n")
 }

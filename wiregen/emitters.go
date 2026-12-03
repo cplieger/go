@@ -63,7 +63,7 @@ func (g *generator) emitEnumTypes(w *strings.Builder) {
 	}
 	w.WriteString("export const " + enumValuesIdent + " = {\n")
 	for _, name := range enumNames {
-		w.WriteString("  " + g.tsEnumName(name) + ": [")
+		w.WriteString("  " + tsLiteralKey(g.tsEnumName(name)) + ": [")
 		writeQuoted(w, g.enums[name].values, ", ")
 		w.WriteString("],\n")
 	}
@@ -969,7 +969,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 
 	w.WriteString("export const EVENT_DECODERS: { readonly [K in EventName]: Decoder<globalThis.Extract<EventFrame, { readonly event: K }>[\"data\"]> } = {\n")
 	for _, ev := range g.Events {
-		w.WriteString("  " + tsPropName(ev.Name) + ": " + g.decoderName(ev.Data.Name) + ",\n")
+		w.WriteString("  " + tsLiteralKey(ev.Name) + ": " + g.decoderName(ev.Data.Name) + ",\n")
 	}
 	w.WriteString("};\n\n")
 

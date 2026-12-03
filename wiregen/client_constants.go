@@ -100,7 +100,7 @@ func writeRecord(w *strings.Builder, doc, name string, keys, values []string) {
 	}
 	w.WriteString("export const " + name + " = {\n")
 	for i, k := range keys {
-		w.WriteString("  " + tsQuote(k) + ": " + values[i] + ",\n")
+		w.WriteString("  " + tsQuotedKey(k) + ": " + values[i] + ",\n")
 	}
 	w.WriteString("} as const;\n")
 }

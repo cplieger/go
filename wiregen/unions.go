@@ -524,7 +524,7 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 			body.WriteString("  refuseKeys(o, [" + strings.Join(quoted, ", ") + "], \"" + path + "\");\n")
 		}
 		outType := "globalThis.Extract<" + tn + ", { " + tsPropName(ti.Union.tag) + ": " + lit + " }>"
-		g.emitFieldDecodes(&body, outType, tsPropName(ti.Union.tag)+": tag", ti.caseFields(uc)[1:], path, used)
+		g.emitFieldDecodes(&body, outType, tsLiteralKey(ti.Union.tag)+": tag", ti.caseFields(uc)[1:], path, used)
 		w.WriteString("    case " + lit + ": {\n")
 		for line := range strings.SplitSeq(strings.TrimSuffix(body.String(), "\n"), "\n") {
 			w.WriteString("    " + line + "\n")

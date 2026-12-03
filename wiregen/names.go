@@ -165,6 +165,16 @@ func tsLiteralKey(wireName string) string {
 	return tsPropName(wireName)
 }
 
+// tsQuotedKey renders key as a quoted object-literal key, computed for
+// "__proto__", which quoted sets the prototype as a bare key does.
+func tsQuotedKey(key string) string {
+	q := "\"" + tsStringLiteral(key) + "\""
+	if key == protoKey {
+		return "[" + q + "]"
+	}
+	return q
+}
+
 // setOwn renders the statement giving out the own property wireName; an
 // assignment to "__proto__" would call the prototype setter instead.
 func setOwn(wireName, expr string) string {
@@ -189,12 +199,12 @@ func sanitizeTSIdent(s string) string {
 }
 
 // tsReservedWords are the identifiers a generated binding (a renamed type,
-// an endpoint function) must never take: the ES keywords, the strict-mode
-// reserved words (generated files are ES modules), module-level `await`, the
-// restricted names `eval` and `arguments`, the predefined type names no
-// interface or type alias may take (TS2427, TS2457), the decoder's locals
-// (`o`, `out`, `v`), and the two globals the generated code reads bare,
-// `undefined` and `globalThis`, through which it names every other.
+// an endpoint function, a constant) must never take: the ES keywords, the
+// strict-mode reserved words (generated files are ES modules), module-level
+// `await`, the restricted names `eval` and `arguments`, the predefined type
+// names no interface or type alias may take (TS2427, TS2457), the decoder's
+// locals (`o`, `out`, `v`), and the two globals the generated code reads
+// bare, `undefined` and `globalThis`, through which it names every other.
 var tsReservedWords = map[string]bool{
 	// ES keywords
 	"break": true, "case": true, "catch": true, "class": true, "const": true,

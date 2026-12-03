@@ -304,6 +304,27 @@ func TestGenerateConstants(t *testing.T) {
 	}
 }
 
+// A constant's TS name is its TSName with every character no identifier
+// holds removed; that name must be an unreserved identifier no other constant
+// gives.
+func TestConstantNames(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		consts []wiregen.Const
+		wants  []string
+	}{
+		{"reserved word", []wiregen.Const{{TSName: "class", Value: 1}}, []string{`constant "class"`, "reserved"}},
+		{"reserved after stripping", []wiregen.Const{{TSName: "de-lete", Value: 1}}, []string{`constant "de-lete"`, `"delete"`}},
+		{"two names, one identifier", []wiregen.Const{{TSName: "A-B", Value: 1}, {TSName: "AB", Value: 2}}, []string{`"A-B"`, `"AB"`, `TS name "AB"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRegistry()
+			r.Constants = tc.consts
+			requireGenerateError(t, r, tc.wants...)
+		})
+	}
+}
+
 func TestGenerateConstants_Empty(t *testing.T) {
 	r := newRegistry()
 	dir := t.TempDir()
