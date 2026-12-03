@@ -261,7 +261,6 @@
           "kept": "success_and_effectful_refusals",
           "scope": "credential,operation",
           "window_s": 86400,
-          "max_kept": 1000,
           "result": "jobs.list"
         }
       }

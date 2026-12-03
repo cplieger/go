@@ -1,38 +1,15 @@
 package httpwire_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
 )
-
-// sharedStore keeps answers across binders, as one store does across a
-// release.
-type sharedStore struct {
-	kept map[httpwire.IdempotencyKey]httpwire.KeptAnswer
-	mu   sync.Mutex
-}
-
-func (s *sharedStore) Load(_ context.Context, k httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, ok := s.kept[k]
-	return a, ok, nil
-}
-
-func (s *sharedStore) Save(_ context.Context, k httpwire.IdempotencyKey, a httpwire.KeptAnswer) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.kept[k] = a
-	return nil
-}
 
 // tightKeyed builds the Keyed fixture over a document whose JobBody caps
 // size at 5, as a later release tightening a range would.
@@ -65,13 +42,13 @@ func tightKeyed(t *testing.T, store httpwire.IdempotencyStore) *keyedFixture {
 // invalid_body, kept, so its resend replays it and the handler never runs.
 func TestTypedStageAfterTheComparison(t *testing.T) {
 	const body = `{"kind":"a","size":9}`
-	store := &sharedStore{kept: map[httpwire.IdempotencyKey]httpwire.KeptAnswer{}}
+	store := newMemStore()
 	before := newKeyed(t, httpwire.IdempotencyOptions{Store: store}, nil)
 	first := before.do(http.MethodPost, "/api/jobs/quick", body, testKey("kept"))
 	if first.Code != http.StatusOK {
 		t.Fatalf("the first release answered %d %s", first.Code, first.Body)
 	}
-	after := tightKeyed(t, store)
+	after := tightKeyed(t, store.again())
 	t.Run("the live record replays", func(t *testing.T) {
 		rec := after.do(http.MethodPost, "/api/jobs/quick", body, testKey("kept"))
 		if rec.Code != http.StatusOK || rec.Body.String() != first.Body.String() || after.runsOf("jobs.quick") != 0 {

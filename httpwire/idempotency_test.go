@@ -117,7 +117,8 @@ type keyedFixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
 	log     *logSink
-	version string // the document's Wire-Version, which every keyed write names
+	store   *memStore // the store when the options named none
+	version string    // the document's Wire-Version, which every keyed write names
 	quick   func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error)
 	retry   *httpwire.Binding // serves jobs.retry when set
 	runs    map[string]int
@@ -181,8 +182,8 @@ func (kf *keyedFixture) jobs(row string) httpwire.Binding {
 	return httpwire.Bind(row, func(ctx context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 		kf.ran(row)
 		kf.mu.Lock()
-		if k, _, ok := httpwire.Idempotency(ctx); ok {
-			kf.keys = append(kf.keys, k)
+		if c, ok := httpwire.Idempotency(ctx); ok {
+			kf.keys = append(kf.keys, c.Key)
 		}
 		n, quick := kf.runs[row], kf.quick
 		kf.mu.Unlock()
@@ -262,6 +263,10 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 		doc = publishPolicies(t, doc, tb)
 	}
 	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}}
+	if io.Store == nil {
+		kf.store = newMemStore()
+		io.Store = kf.store
+	}
 	observer := io.Observer
 	io.Observer = func(e httpwire.IdempotencyEvent) {
 		kf.mu.Lock()
@@ -289,7 +294,7 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 }
 
 // policy is a Keyed operation's x-idempotency: the window in seconds, the
-// fixed scope, join and kept members, and extra (max_kept, result).
+// fixed scope, join and kept members, and extra (result).
 func policy(windowS int, extra map[string]any) map[string]any {
 	p := map[string]any{"window_s": windowS, "scope": "credential,operation", "concurrent": "join", "kept": "success_and_effectful_refusals"}
 	maps.Copy(p, extra)
@@ -298,7 +303,7 @@ func policy(windowS int, extra map[string]any) map[string]any {
 
 // publishPolicies writes into doc each Keyed row's policy as the client
 // generator publishes it: the row's window, else the table's, else 10
-// minutes, with max_kept and result when the row sets them.
+// minutes, with result when the row sets it.
 func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 	t.Helper()
 	var d map[string]any
@@ -311,9 +316,6 @@ func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 		}
 		window := cmp.Or(ep.Window, tb.Window, 10*time.Minute)
 		extra := map[string]any{}
-		if ep.MaxKept > 0 {
-			extra["max_kept"] = ep.MaxKept
-		}
 		if ep.Result != "" {
 			extra["result"] = ep.Result
 		}
@@ -356,7 +358,6 @@ func TestNewHoldsThePublishedIdempotencyPolicy(t *testing.T) {
 	}{
 		"another window":     {nil, member("window_s", 60), `row "jobs.quick": the document's x-idempotency`},
 		"the table's window": {func(tb *httpwire.Table) { tb.Window = time.Hour }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_effectful_refusals","scope":"credential,operation","window_s":3600}`},
-		"a missing max_kept": {func(tb *httpwire.Table) { row(tb, "jobs.quick").MaxKept = 2 }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_effectful_refusals","max_kept":2,"scope"`},
 		"a missing result":   {func(tb *httpwire.Table) { row(tb, "jobs.quick").Result = "jobs.read" }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_effectful_refusals","result":"jobs.read","scope"`},
 		"another scope":      {nil, member("scope", "credential"), `row "jobs.quick"`},
 		"an extra member":    {nil, member("ttl", 5), `row "jobs.quick"`},
@@ -799,7 +800,8 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 	kf.retry = &retry
 	kf.api, err = httpwire.New(tb, kf.bindings(), httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{}), httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }), httpwire.WithHold(kf.hold))
+		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }), httpwire.WithHold(kf.hold),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

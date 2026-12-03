@@ -8,21 +8,61 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/cplieger/go/httpserver/v2"
 )
 
 // IdempotencyKey is the slot a kept answer is held under: the key one
-// credential sent on one row.
+// credential sent on one row. Credential is a non-secret identifier
+// namespaced by its kind (session:, key:), never token or key material.
 type IdempotencyKey struct {
 	Credential string
 	Row        string
 	Key        string
 }
 
-// KeptAnswer is a Keyed row's settled answer, which a resend with the same key
-// and fingerprint is answered with until Expires.
+// replayRevision leads every slot hash, so records of another revision
+// are never found. Each hash takes a distinct count of parts, which
+// lengthPrefixed keeps apart.
+const replayRevision = "httpwire-replay-2"
+
+// Sum is the slot's digest, which every record, hold and claim is keyed by.
+func (k IdempotencyKey) Sum() [32]byte {
+	return replayHash(k.Credential, k.Row, k.Key)
+}
+
+// HolderSum is the digest of a row's key across credentials, which a
+// store maps to the Sum of the slot holding it.
+func HolderSum(row, key string) [32]byte {
+	return replayHash(row, key)
+}
+
+// CredentialSum is the digest a credential's count of claims is kept
+// under; no record or holder carries it.
+func CredentialSum(cred string) [32]byte {
+	return replayHash(cred)
+}
+
+func replayHash(parts ...string) [32]byte {
+	return sha256.Sum256([]byte(lengthPrefixed(append([]string{replayRevision}, parts...)...)))
+}
+
+// KeptAnswer is a Keyed row's settled answer, frozen once, which a resend
+// with the same key and fingerprint is answered with until Expires. Every
+// value a store answers is owned by the caller.
 type KeptAnswer struct {
+	// Expires ends the replay; from it until Expires plus SlotGrace the
+	// record is a tombstone, answered idempotency_record_expired.
 	Expires     time.Time
 	ContentType string
+	ETag        string
+	Location    string
+	// Code is a refusal's envelope code; empty on a success.
+	Code httpserver.ErrorCode
+	// Scope names what the answer discloses, for a row's ReplayCheck.
+	Scope string
+	// RunID is the request id of the run that produced the answer.
+	RunID string
 	// Body is nil when Oversize.
 	Body []byte
 	// RetryAfter is a kept refusal's; zero on a success.
@@ -31,22 +71,42 @@ type KeptAnswer struct {
 	// a refusal.
 	Status      int
 	Fingerprint [32]byte
+	// BodySum is the SHA-256 of the whole body, kept when Body is not.
+	BodySum [32]byte
 	// Oversize marks an answer kept without its body: its resend answers
 	// idempotency_answer_too_large and never runs the handler.
 	Oversize bool
+	// Unconfirmed marks a record the store holds but will not replay, since
+	// its own state no longer stands behind it: it answers
+	// idempotency_record_stale.
+	Unconfirmed bool
 }
 
-// IdempotencyStore keeps settled answers; a request in flight is joined in
-// memory. A store that writes the key in the work's transaction reads it
-// with Idempotency in the handler, answers it from Load, and makes Save a
-// no-op. A Load error answers internal_error. A Save error is logged and
-// the answer kept in this process's memory until Expires. That memory
-// admits a new key by the default bounds over the answers it holds, not
-// the runs in flight, so runs whose saves all fail can pass those bounds by
-// their number; no kept answer is dropped to hold them.
+// SlotGrace is how long past its Expires a slot stays held, as a
+// tombstone: the slot's end is Expires plus SlotGrace.
+const SlotGrace = 30 * 24 * time.Hour
+
+// IdempotencyStore keeps settled answers for one serving process, which
+// holds its exclusive lock from before New returns. A store reads no
+// clock: every call is handed the binder's time, by which it judges each
+// slot's end, and every slot-writing transaction raises the store's mark
+// to that time. Every call honours its context's deadline.
 type IdempotencyStore interface {
-	Load(ctx context.Context, k IdempotencyKey) (KeptAnswer, bool, error)
-	Save(ctx context.Context, k IdempotencyKey, a KeptAnswer) error
+	// Load answers slot k's record or tombstone before the slot's end.
+	Load(ctx context.Context, k IdempotencyKey, now time.Time) (KeptAnswer, bool, error)
+	// Holder answers the Sum of the slot holding (row, key) before its end.
+	Holder(ctx context.Context, row, key string, now time.Time) (slot [32]byte, found bool, err error)
+	// Confirm reads slot k in one write transaction: a record there is
+	// answered as committed; with none and insert set, it writes a under
+	// the insert rule and answers it; else it answers not found.
+	Confirm(ctx context.Context, k IdempotencyKey, a KeptAnswer, insert bool, now time.Time) (KeptAnswer, bool, error)
+	// Sweep deletes every entry past its slot's end, and only those.
+	Sweep(ctx context.Context, now time.Time) error
+	// Mark answers the greatest time a slot write was handed.
+	Mark(ctx context.Context) (time.Time, error)
+	// LatestExpiry answers the greatest Expires over every entry, unfiltered
+	// by time; found is false for an empty store.
+	LatestExpiry(ctx context.Context) (latest time.Time, found bool, err error)
 }
 
 // IdempotencyOutcome is what a keyed request met instead of a first run.
@@ -69,22 +129,16 @@ type IdempotencyEvent struct {
 // IdempotencyOptions configures every Keyed row. Each zero value is its
 // default; New refuses a value outside its bound.
 type IdempotencyOptions struct {
-	// Store keeps settled answers; nil is the in-memory store.
+	// Store keeps settled answers; a table with a Keyed row needs one, a
+	// pointer no other New was given.
 	Store IdempotencyStore
 	// Observer is told of each outcome other than a first run.
 	Observer func(IdempotencyEvent)
 	// MaxAnswer is the largest body kept: 64 KiB when zero, else 1 KiB to
 	// 1 MiB. A larger answer is sent whole and kept as Oversize.
 	MaxAnswer int
-	// MaxBytes bounds the in-memory store's kept bodies: 64 MiB when zero,
-	// else 1 MiB to 1 GiB. A body that would pass it is kept as Oversize.
-	MaxBytes int
-	// MaxBytesPerCredential bounds one credential's kept bodies in memory:
-	// MaxBytes / 8 when zero, raised to MaxAnswer, else MaxAnswer to
-	// MaxBytes. A credential at it gets idempotency_store_full.
-	MaxBytesPerCredential int
-	// MaxPerCredential bounds one credential's kept answers and runs in
-	// flight in memory: 1,000 when zero, else 1 to 10,000.
+	// MaxPerCredential bounds one credential's runs in flight: 1,000 when
+	// zero, else 1 to 10,000.
 	MaxPerCredential int
 }
 
@@ -93,15 +147,27 @@ func WithIdempotency(o IdempotencyOptions) Option {
 	return func(opts *options) { opts.idem = o }
 }
 
-// Idempotency answers, inside a Keyed row's handler, the slot its answer
-// is kept under and the request's fingerprint, so a store can write the key
-// in the work's own transaction. ok is false anywhere else.
-func Idempotency(ctx context.Context) (k IdempotencyKey, fingerprint [32]byte, ok bool) {
-	c, ok := ctx.Value(idemCallKey{}).(*idemCall)
+// IdempotencyCall is what a Keyed row's handler needs to commit its record
+// in its effect's transaction.
+type IdempotencyCall struct {
+	// Expires is the record's, the binder's time at admission plus the
+	// run's budget plus the row's Window.
+	Expires time.Time
+	// Now is the binder's time at admission, by which an insert judges an
+	// entry's end.
+	Now         time.Time
+	Key         IdempotencyKey
+	Fingerprint [32]byte
+}
+
+// Idempotency answers, inside a Keyed row's handler, its slot, fingerprint,
+// Expires and the binder's time; ok is false anywhere else.
+func Idempotency(ctx context.Context) (c IdempotencyCall, ok bool) {
+	ic, ok := ctx.Value(idemCallKey{}).(*IdempotencyCall)
 	if !ok {
-		return IdempotencyKey{}, [32]byte{}, false
+		return IdempotencyCall{}, false
 	}
-	return c.key, c.fp, true
+	return *ic, true
 }
 
 // IdempotencyPolicy is a Keyed row's published policy, its OpenAPI
@@ -113,7 +179,6 @@ type IdempotencyPolicy struct {
 	Result     string `json:"result,omitempty"`
 	// WindowS is the row's Window in whole seconds, rounded down.
 	WindowS int64 `json:"window_s"`
-	MaxKept int   `json:"max_kept,omitempty"`
 }
 
 // PolicyOf answers a Keyed row's published policy, read from the row as
@@ -128,17 +193,11 @@ func PolicyOf(ep *Endpoint) (p IdempotencyPolicy, ok bool) {
 		Scope:      "credential,operation",
 		Concurrent: "join",
 		Kept:       "success_and_effectful_refusals",
-		MaxKept:    ep.MaxKept,
 		Result:     ep.Result,
 	}, true
 }
 
 type idemCallKey struct{}
-
-type idemCall struct {
-	key IdempotencyKey
-	fp  [32]byte
-}
 
 // The length bounds of an Idempotency-Key, in base64url characters inside its
 // RFC 9651 String, the quotes not counted. A UUID is 36 such characters.
@@ -149,46 +208,29 @@ const (
 
 const (
 	headerIdempotencyKey = "Idempotency-Key"
-	// maxEntries is the in-memory store's full mark for kept answers and
-	// runs; past it each credential gets a share, and twice it is the ceiling.
+	// maxEntries bounds the runs in flight across credentials.
 	maxEntries = 10_000
 )
 
 // idemLimits are IdempotencyOptions with each default filled in.
 type idemLimits struct {
-	maxAnswer    int
-	maxBytes     int
-	perCredBytes int
-	perCred      int
+	maxAnswer int
+	perCred   int
 }
 
 // limits checks o against each bound, answering every refusal.
 func (o IdempotencyOptions) limits() (l idemLimits, problems []string) {
 	l = idemLimits{
 		maxAnswer: cmp.Or(o.MaxAnswer, 64<<10),
-		maxBytes:  cmp.Or(o.MaxBytes, 64<<20),
 		perCred:   cmp.Or(o.MaxPerCredential, 1000),
 	}
-	l.perCredBytes = cmp.Or(o.MaxBytesPerCredential, max(l.maxBytes/8, l.maxAnswer))
 	bound := func(name string, set bool, v, lo, hi int64, unit string) {
 		if set && (v < lo || v > hi) {
 			problems = append(problems, fmt.Sprintf("%s %d is outside %d to %d%s", name, v, lo, hi, unit))
 		}
 	}
 	bound("MaxAnswer", o.MaxAnswer != 0, int64(o.MaxAnswer), 1<<10, 1<<20, " bytes")
-	bound("MaxBytes", o.MaxBytes != 0, int64(o.MaxBytes), 1<<20, 1<<30, " bytes")
-	bound("MaxBytesPerCredential", o.MaxBytesPerCredential != 0, int64(o.MaxBytesPerCredential), int64(l.maxAnswer), int64(l.maxBytes), " bytes (MaxAnswer to MaxBytes)")
 	bound("MaxPerCredential", o.MaxPerCredential != 0, int64(o.MaxPerCredential), 1, maxEntries, "")
-	if o.Store != nil {
-		for _, f := range []struct {
-			name string
-			set  bool
-		}{{"MaxBytes", o.MaxBytes != 0}, {"MaxBytesPerCredential", o.MaxBytesPerCredential != 0}, {"MaxPerCredential", o.MaxPerCredential != 0}} {
-			if f.set {
-				problems = append(problems, f.name+" bounds only the in-memory store, and Store is set")
-			}
-		}
-	}
 	return l, problems
 }
 

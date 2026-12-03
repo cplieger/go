@@ -133,7 +133,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted,
 				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"},
-				Keyed: true, Window: 24 * time.Hour, MaxKept: 1000, Result: "jobs.list",
+				Keyed: true, Window: 24 * time.Hour, Result: "jobs.list",
 				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
 			},
 			{
@@ -250,7 +250,7 @@ var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "ho
 
 var keyedCodes = []httpserver.ErrorCode{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
-	"idempotency_store_full", "idempotency_answer_too_large", "held_limit",
+	"idempotency_store_full", "idempotency_answer_too_large", "idempotency_record_expired", "idempotency_record_stale", "held_limit",
 }
 
 func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slices.Concat(parts...) }
@@ -593,8 +593,6 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 		"window under minute":  {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 59 * time.Second }), []string{`row "jobs.start"`, "Window"}},
 		"window over 7 days":   {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = 7*24*time.Hour + time.Second }), []string{`row "jobs.start"`, "Window"}},
 		"negative window":      {edit("jobs.start", func(e *httpwire.Endpoint) { e.Window = -time.Hour }), []string{`row "jobs.start"`, "Window"}},
-		"max kept not keyed":   {edit("settings.save", func(e *httpwire.Endpoint) { e.MaxKept = 10 }), []string{`row "settings.save"`, "MaxKept"}},
-		"negative max kept":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.MaxKept = -1 }), []string{`row "jobs.start"`, "MaxKept"}},
 		"result not keyed":     {edit("settings.save", func(e *httpwire.Endpoint) { e.Result = "jobs.list" }), []string{`row "settings.save"`, "Result"}},
 		"result names nothing": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "jobs.gone" }), []string{`row "jobs.start"`, `"jobs.gone"`}},
 		"result is a write":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "settings.save" }), []string{`row "jobs.start"`, `"settings.save"`}},

@@ -59,10 +59,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	c.options()
 	schema := c.document()
 	s := c.sealer()
-	lim, problems := o.idem.limits()
-	for _, p := range problems {
-		c.fail("WithIdempotency: %s", p)
-	}
+	lim, keyed := c.idempotency()
 	if len(c.errs) > 0 {
 		return nil, errors.Join(c.errs...)
 	}
@@ -71,9 +68,13 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 			return nil, fmt.Errorf("httpwire: WithSpoolDir: %w", err)
 		}
 	}
+	mark, err := bindKeyedStore(keyed, &o)
+	if err != nil {
+		return nil, err
+	}
 	a := &API{
 		table: d, logger: o.logger, schema: schema, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
-		idem: newKeyedRuns(o.idem, lim, d),
+		idem: newKeyedRuns(o.idem, lim, mark),
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
@@ -628,6 +629,29 @@ func (c *newChecker) options() {
 	}
 }
 
+// idempotency checks WithIdempotency's bounds and, on a table with a Keyed
+// row, its store, answering the filled limits and whether a row is Keyed.
+func (c *newChecker) idempotency() (l idemLimits, keyed bool) {
+	l, problems := c.o.idem.limits()
+	keyed = slices.ContainsFunc(c.t.Endpoints, func(ep Endpoint) bool { return ep.Keyed })
+	if p := storeProblem(c.o.idem.Store); keyed && p != "" {
+		problems = append(problems, p)
+	}
+	for _, p := range problems {
+		c.fail("WithIdempotency: %s", p)
+	}
+	return l, keyed
+}
+
+// bindKeyedStore binds a Keyed table's store, answering its mark; a table
+// with no Keyed row binds nothing.
+func bindKeyedStore(keyed bool, o *options) (time.Time, error) {
+	if !keyed {
+		return time.Time{}, nil
+	}
+	return bindStore(o.idem.Store, time.Now(), cmp.Or(o.logger, slog.Default()))
+}
+
 // principal names the first row that needs a principal option missing.
 func (c *newChecker) principal() {
 	ep := c.firstRow(func(ep *Endpoint) bool { return ep.Access.Class != Public })
@@ -819,9 +843,6 @@ func publishedPolicy(ep *Endpoint) map[string]any {
 		"scope":      p.Scope,
 		"concurrent": p.Concurrent,
 		"kept":       p.Kept,
-	}
-	if p.MaxKept > 0 {
-		v["max_kept"] = json.Number(strconv.Itoa(p.MaxKept))
 	}
 	if p.Result != "" {
 		v["result"] = p.Result

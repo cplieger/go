@@ -138,6 +138,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithSpoolDir(f.dir),
 		httpwire.WithLogger(slog.New(f.log)),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -359,7 +360,8 @@ func TestNewChecksRequestTypes(t *testing.T) {
 			httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
 			httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
 			httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
-			httpwire.WithSpoolDir(t.TempDir()))
+			httpwire.WithSpoolDir(t.TempDir()),
+			httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}))
 		return err
 	}
 	edit := func(t *testing.T, path, method string, f func(op map[string]any)) []byte {

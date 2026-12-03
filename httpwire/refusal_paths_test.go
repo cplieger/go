@@ -40,6 +40,7 @@ var reasonOf = map[httpserver.ErrorCode]string{"job_busy": "running", "auth_bad_
 type driveFixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
+	store   *memStore
 	release chan struct{}
 	version string // the document's Wire-Version
 	outage  string
@@ -187,7 +188,8 @@ func newDrive(t *testing.T) *driveFixture {
 		defer f.mu.Unlock()
 		return f.outage
 	})
-	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{MaxPerCredential: 1, MaxAnswer: 1 << 10})
+	f.store = newMemStore()
+	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxPerCredential: 1, MaxAnswer: 1 << 10})
 	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 	api := c.mustBuild(t)
 	f.api = api
@@ -423,8 +425,8 @@ func driveRowFeatures(d *drove) {
 	driveKeyed(d)
 }
 
-// driveKeyed draws a Keyed write's codes; the store keeps one answer per
-// credential and at most 1 KiB of it.
+// driveKeyed draws a Keyed write's codes; a credential runs one request at
+// a time and the store keeps at most 1 KiB of an answer.
 func driveKeyed(d *drove) {
 	const row = "jobs.start"
 	d.send(row, "unsupported_media_type", func(tg *rowTarget) {
@@ -442,8 +444,12 @@ func driveKeyed(d *drove) {
 		tg.body, tg.header = `{"kind":"b"}`, []string{"Idempotency-Key", testKey("r"), hCred, "s:reused"}
 	})
 
-	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", testKey("1"), hCred, "s:full"))
-	d.send(row, "idempotency_store_full", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey("2"), hCred, "s:full"} })
+	seeded := func(key string, a httpwire.KeptAnswer) func(*rowTarget) {
+		d.f.store.put(httpwire.IdempotencyKey{Credential: "s:seeded", Row: row, Key: strings.Trim(testKey(key), `"`)}, a)
+		return func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey(key), hCred, "s:seeded"} }
+	}
+	d.send(row, "idempotency_record_expired", seeded("expired", httpwire.KeptAnswer{Status: http.StatusAccepted, Expires: time.Now().Add(-time.Second)}))
+	d.send(row, "idempotency_record_stale", seeded("stale", httpwire.KeptAnswer{Unconfirmed: true, Expires: time.Now().Add(time.Hour)}))
 
 	big := func(tg *rowTarget) {
 		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", testKey("b"), hCred, "s:big"}
@@ -467,6 +473,7 @@ func driveKeyed(d *drove) {
 	}
 	d.send(row, "held_limit", wait(hHold, "held_limit"))
 	d.send(row, "idempotency_in_flight", wait())
+	d.send(row, "idempotency_store_full", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey("2"), hCred, "s:wait"} })
 	close(d.f.release)
 	if rec := <-done; rec.Code != http.StatusAccepted {
 		d.t.Errorf("the blocked claimant answered %d %s, want its run's answer", rec.Code, rec.Body)

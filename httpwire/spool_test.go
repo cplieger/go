@@ -93,6 +93,7 @@ func spoolOptions(t testing.TB, dir string, h http.HandlerFunc, l *slog.Logger, 
 		httpwire.WithHold(held),
 		httpwire.WithSpoolDir(dir),
 		httpwire.WithLogger(l),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
 	}
 }
 
@@ -312,7 +313,7 @@ func TestKeyedRawRefusalKeptByItsCode(t *testing.T) {
 			}
 			tb, bs, opts := spoolOptions(t, t.TempDir(), h, slog.New(&logSink{}))
 			catalog = tb.Catalog
-			api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{MaxAnswer: kib}))...)
+			api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore(), MaxAnswer: kib}))...)
 			if err != nil {
 				t.Fatalf("New: %v", err)
 			}

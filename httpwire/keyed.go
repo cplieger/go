@@ -3,7 +3,13 @@ package httpwire
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"hash"
+	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync"
@@ -12,25 +18,32 @@ import (
 	"github.com/cplieger/go/httpserver/v2"
 )
 
-// defaultRowDeadline ends a Keyed handler's context when neither the route
-// nor the server sets a deadline.
-const defaultRowDeadline = 2 * time.Minute
+// defaultRowBudget is a Keyed run's budget when the server sets no
+// WriteTimeout.
+const defaultRowBudget = 2 * time.Minute
+
+// storeTimeout bounds each store call the binder makes outside a request.
+const storeTimeout = 10 * time.Second
+
+// sweepEvery is how often the binder asks its store to sweep.
+const sweepEvery = time.Hour
 
 // keyedRuns holds every Keyed row's runs in flight, which a request with
-// the same slot joins, beside the store of settled answers. The join is in
-// memory whatever the store.
+// the same slot joins, beside the store of settled answers.
 type keyedRuns struct {
-	claims map[IdempotencyKey]*claim
-	byCred map[string]int
-	store  IdempotencyStore
-	// mem is the store when it is the default one, else the fallback that
-	// keeps an answer the store failed to save.
-	mem      *memStore
-	observe  func(IdempotencyEvent)
-	logged   map[string]bool // rows whose oversize answer with no Result was logged
+	claims  map[[32]byte]*claim // by IdempotencyKey.Sum
+	byCred  map[[32]byte]int    // claims by CredentialSum
+	store   IdempotencyStore
+	observe func(IdempotencyEvent)
+	logged  map[string]bool // rows whose oversize answer with no Result was logged
+	stale   map[string]bool // rows whose stale record was logged
+	// last is the binder's time: never behind the store's mark or any
+	// time the binder handed out.
+	last     time.Time
+	swept    time.Time // monotonic
 	lim      idemLimits
 	mu       sync.Mutex
-	fallback bool
+	sweeping bool
 }
 
 // claim is one run in flight. kept is set before done closes, and stays
@@ -47,63 +60,134 @@ type claimState uint8
 const (
 	claimMine claimState = iota + 1
 	claimJoin
-	claimKept
 	claimReused
 	claimFull
 )
 
-func newKeyedRuns(o IdempotencyOptions, l idemLimits, t *Table) *keyedRuns {
-	maxKept := map[string]int{}
-	for i := range t.Endpoints {
-		if ep := &t.Endpoints[i]; ep.MaxKept > 0 {
-			maxKept[ep.Name] = ep.MaxKept
-		}
+// boundStores holds every store a successful New was given, for the
+// process's life: one store value has one admission authority.
+var boundStores = struct {
+	m  map[IdempotencyStore]bool
+	mu sync.Mutex
+}{m: map[IdempotencyStore]bool{}}
+
+// storeProblem names what makes s unusable as a Keyed table's store.
+func storeProblem(s IdempotencyStore) string {
+	v := reflect.ValueOf(s)
+	switch {
+	case s == nil || v.Kind() == reflect.Pointer && v.IsNil():
+		return "a table with a Keyed row needs IdempotencyOptions.Store"
+	case v.Kind() != reflect.Pointer:
+		return "IdempotencyOptions.Store is a " + v.Type().String() + ", not a pointer"
+	case v.Type().Elem().Size() == 0:
+		return "IdempotencyOptions.Store points to a zero-size " + v.Type().Elem().String() + ", whose pointers may share an address"
 	}
-	s := &keyedRuns{claims: map[IdempotencyKey]*claim{}, byCred: map[string]int{}, store: o.Store, observe: o.Observer, logged: map[string]bool{}, lim: l}
-	s.mem = newMemStore(l.maxBytes, maxKept)
-	s.fallback = s.store != nil
-	if !s.fallback {
-		s.store = s.mem
-	}
-	return s
+	return ""
 }
 
-// claim answers what a request on slot k with fingerprint fp meets: a run
-// in flight to join or refuse by fingerprint, an answer held in memory,
-// the memory's bounds, or a new run of its own. The fallback's bounds
-// count only the answers it holds, so a store that saves caps no run.
-func (s *keyedRuns) claim(k IdempotencyKey, fp [32]byte) (*claim, *KeptAnswer, claimState) {
+// bindStore binds s for the process's life, refusing a store another New
+// bound, then reads its mark and sweeps it; on an error it binds nothing.
+// A failed sweep is logged, as the hourly one is.
+func bindStore(s IdempotencyStore, now time.Time, log *slog.Logger) (mark time.Time, err error) {
+	boundStores.mu.Lock()
+	if boundStores.m[s] {
+		boundStores.mu.Unlock()
+		return time.Time{}, errors.New("httpwire: IdempotencyOptions.Store is bound to another API")
+	}
+	boundStores.m[s] = true
+	boundStores.mu.Unlock()
+	defer func() {
+		if err != nil {
+			boundStores.mu.Lock()
+			delete(boundStores.m, s)
+			boundStores.mu.Unlock()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	if mark, err = s.Mark(ctx); err != nil {
+		return time.Time{}, fmt.Errorf("httpwire: the idempotency store's mark: %w", err)
+	}
+	if err := s.Sweep(ctx, latest(now, mark)); err != nil {
+		log.ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error", err)
+	}
+	return mark, nil
+}
+
+func latest(a, b time.Time) time.Time {
+	a, b = a.Round(0), b.Round(0)
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+func newKeyedRuns(o IdempotencyOptions, l idemLimits, mark time.Time) *keyedRuns {
+	return &keyedRuns{
+		claims: map[[32]byte]*claim{}, byCred: map[[32]byte]int{}, store: o.Store, observe: o.Observer,
+		logged: map[string]bool{}, stale: map[string]bool{}, lim: l, last: mark.Round(0), swept: time.Now(),
+	}
+}
+
+// now answers the binder's time: the greatest of the wall clock, the
+// latest time it answered and the store's mark, so it never runs back
+// over the store's history.
+func (s *keyedRuns) now() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.claims[k]; c != nil {
-		if c.fp != fp {
-			return nil, nil, claimReused
-		}
-		return c, nil, claimJoin
-	}
-	if a, ok, _ := s.mem.Load(context.Background(), k); ok {
-		return nil, &a, claimKept
-	}
-	claims, all := s.byCred, len(s.claims)
-	if s.fallback {
-		claims, all = nil, 0
-	}
-	if !s.mem.admit(k.Credential, claims, all, &s.lim) {
-		return nil, nil, claimFull
-	}
-	c := &claim{fp: fp, done: make(chan struct{})}
-	s.claims[k] = c
-	s.byCred[k.Credential]++
-	return c, nil, claimMine
+	s.last = latest(time.Now(), s.last)
+	return s.last
 }
 
-func (s *keyedRuns) release(k IdempotencyKey, c *claim, kept *KeptAnswer) {
+// sweepDue asks the store to sweep once sweepEvery has passed since the
+// last sweep, one sweep at a time.
+func (a *API) sweepDue(ctx context.Context) {
+	s := a.idem
+	s.mu.Lock()
+	due := !s.sweeping && time.Since(s.swept) >= sweepEvery
+	s.sweeping = s.sweeping || due
+	s.mu.Unlock()
+	if !due {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	if err := s.store.Sweep(ctx, s.now()); err != nil {
+		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error", err)
+	}
+	s.mu.Lock()
+	s.sweeping, s.swept = false, time.Now()
+	s.mu.Unlock()
+}
+
+// claim answers what a request on slot sum with fingerprint fp meets: a
+// run in flight to join or refuse by fingerprint, the bounds on runs in
+// flight, or a new run of its own.
+func (s *keyedRuns) claim(sum, cred, fp [32]byte) (*claim, claimState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.claims[sum]; c != nil {
+		if c.fp != fp {
+			return nil, claimReused
+		}
+		return c, claimJoin
+	}
+	if s.byCred[cred] >= s.lim.perCred || len(s.claims) >= maxEntries {
+		return nil, claimFull
+	}
+	c := &claim{fp: fp, done: make(chan struct{})}
+	s.claims[sum] = c
+	s.byCred[cred]++
+	return c, claimMine
+}
+
+func (s *keyedRuns) release(sum, cred [32]byte, c *claim, kept *KeptAnswer) {
 	s.mu.Lock()
 	c.kept = kept
-	delete(s.claims, k)
-	s.byCred[k.Credential]--
-	if s.byCred[k.Credential] == 0 {
-		delete(s.byCred, k.Credential)
+	delete(s.claims, sum)
+	s.byCred[cred]--
+	if s.byCred[cred] == 0 {
+		delete(s.byCred, cred)
 	}
 	s.mu.Unlock()
 	close(c.done)
@@ -131,8 +215,8 @@ func (s *keyedRuns) event(row string, o IdempotencyOutcome) {
 }
 
 // keyed runs a Keyed row's request at most once per slot: a request whose
-// slot holds an answer or a run in flight is answered with it, by
-// fingerprint first, and run answers a new one.
+// slot holds a record or a run in flight is answered from it, and run
+// answers a new one.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	fp, err := fingerprint(ep.Name, d)
 	if err != nil {
@@ -142,17 +226,15 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 	}
 	s := a.idem
 	k := IdempotencyKey{Credential: CredentialOf(r.Context()), Row: ep.Name, Key: d.key}
+	sum, cred := k.Sum(), CredentialSum(k.Credential)
 	for {
-		c, kept, state := s.claim(k, fp)
+		c, state := s.claim(sum, cred, fp)
 		switch state {
 		case claimReused:
 			a.reused(w, r, ep)
 			return
 		case claimFull:
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server keeps no more answers for this credential now", RetryAfter: time.Minute})
-			return
-		case claimKept:
-			a.replay(w, r, ep, fp, kept, false)
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now", RetryAfter: time.Minute})
 			return
 		case claimJoin:
 			if a.join(w, r, ep, fp, c) {
@@ -161,26 +243,33 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 			continue
 		case claimMine:
 		}
-		if !s.fallback || !a.loaded(w, r, ep, k, c) {
+		if !a.loaded(w, r, ep, k, c) {
 			a.runClaim(w, r, ep, k, c, d, run)
 		}
 		return
 	}
 }
 
-// loaded answers slot k from a store other than the default one, which
-// claim already read, reporting whether it answered. Its answer is handed
-// to the claim's waiters too.
+// loaded answers slot k from its record or tombstone in the store,
+// reporting whether it answered. Its answer is handed to the claim's
+// waiters too.
 func (a *API) loaded(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) bool {
-	kept, found, err := a.idem.store.Load(r.Context(), k)
+	s := a.idem
+	sum, cred := k.Sum(), CredentialSum(k.Credential)
+	a.sweepDue(r.Context())
+	kept, found, err := s.store.Load(r.Context(), k, s.now())
 	switch {
 	case err != nil:
-		a.idem.release(k, c, nil)
+		s.release(sum, cred, c, nil)
 		a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not load a key", "row", ep.Name, "error", err)
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return true
-	case found && time.Now().Before(kept.Expires):
-		a.idem.release(k, c, &kept)
+	case found && (kept.Unconfirmed || a.staleRefusal(r, ep, &kept)):
+		s.release(sum, cred, c, nil)
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeRecordStale, Message: "the server holds a record of this request it can no longer replay"})
+		return true
+	case found:
+		s.release(sum, cred, c, &kept)
 		a.replay(w, r, ep, c.fp, &kept, false)
 		return true
 	}
@@ -211,18 +300,21 @@ func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]
 }
 
 // runClaim runs the typed stage, then the handler, for slot k under the
-// row's deadline and keeps its answer by the kept rule, in the fallback
-// when the store fails to save it. The claim is released when the handler
-// returns, a panic included, which keeps nothing.
+// run's budget, and confirms its answer by the kept rule. The claim is
+// released when the handler returns, a panic included, which keeps
+// nothing.
 func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim, d *decoded, run http.HandlerFunc) {
+	s := a.idem
 	var kept *KeptAnswer
-	defer func() { a.idem.release(k, c, kept) }()
-	ctx, cancel := rowDeadline(r)
+	defer func() { s.release(k.Sum(), CredentialSum(k.Credential), c, kept) }()
+	now, budget := s.now(), runBudget(r)
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 	end, _ := ctx.Deadline()
-	a.idem.setEnd(c, end)
-	rec := &keepWriter{ResponseWriter: w, limit: a.idem.lim.maxAnswer}
-	r = r.WithContext(context.WithValue(ctx, idemCallKey{}, &idemCall{key: k, fp: c.fp}))
+	s.setEnd(c, end)
+	call := &IdempotencyCall{Key: k, Fingerprint: c.fp, Now: now, Expires: now.Add(budget + ep.Window)}
+	rec := &keepWriter{ResponseWriter: w, limit: s.lim.maxAnswer, sum: sha256.New()}
+	r = r.WithContext(context.WithValue(ctx, idemCallKey{}, call))
 	if e := a.typed(r, ep, d); e != nil {
 		rec.typed = e.Code != codeInternal
 		a.table.Catalog.WriteError(rec, r, e)
@@ -233,27 +325,46 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 	if !keep {
 		return
 	}
-	ans.Fingerprint = c.fp
-	ans.Expires = time.Now().Add(ep.Window)
+	ans.Fingerprint, ans.Expires, ans.RunID = c.fp, call.Expires, httpserver.RequestIDFromContext(r.Context())
 	if ans.Oversize && ep.Result == "" {
 		a.logOversize(r, ep)
 	}
-	if err := a.idem.store.Save(context.WithoutCancel(r.Context()), k, ans); err != nil {
-		a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not save an answer, which is kept in memory until it expires", "row", ep.Name, "error", err)
-		_ = a.idem.mem.Save(r.Context(), k, ans)
+	cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
+	defer ccancel()
+	got, found, err := s.store.Confirm(cctx, k, ans, true, s.now())
+	switch {
+	case err != nil:
+		a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not confirm an answer", "row", ep.Name, "error", err)
+	case !found:
+		a.log().ErrorContext(r.Context(), "httpwire: the idempotency store kept no record of a settled run", "row", ep.Name)
+	default:
+		kept = &got
 	}
-	kept = &ans
+}
+
+// runBudget is a Keyed run's fixed budget: the server's WriteTimeout, else
+// defaultRowBudget, never an inherited deadline, which may carry no
+// monotonic reading.
+func runBudget(r *http.Request) time.Duration {
+	if srv, ok := r.Context().Value(http.ServerContextKey).(*http.Server); ok && srv.WriteTimeout > 0 {
+		return srv.WriteTimeout
+	}
+	return defaultRowBudget
 }
 
 func (a *API) logOversize(r *http.Request, ep *Endpoint) {
-	s := a.idem
-	s.mu.Lock()
-	first := !s.logged[ep.Name]
-	s.logged[ep.Name] = true
-	s.mu.Unlock()
-	if first {
+	if a.idem.logOnce(a.idem.logged, ep.Name) {
 		a.log().ErrorContext(r.Context(), "httpwire: a Keyed row with no Result answered past MaxAnswer, so its resend cannot replay the result", "row", ep.Name)
 	}
+}
+
+// logOnce reports whether row is new to seen, marking it.
+func (s *keyedRuns) logOnce(seen map[string]bool, row string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first := !seen[row]
+	seen[row] = true
+	return first
 }
 
 // keptAnswer applies the kept rule to a run's answer: a success, and a
@@ -263,7 +374,11 @@ func (a *API) logOversize(r *http.Request, ep *Endpoint) {
 // only a code the handler chose from its union is kept.
 func (a *API) keptAnswer(ep *Endpoint, rec *keepWriter, ended bool) (KeptAnswer, bool) {
 	status := cmpStatus(rec.status)
-	ans := KeptAnswer{Status: status, ContentType: rec.contentType, Body: rec.body.Bytes(), Oversize: rec.over}
+	ans := KeptAnswer{
+		Status: status, ContentType: rec.contentType, ETag: rec.etag, Location: rec.location,
+		Body: rec.body.Bytes(), Oversize: rec.over,
+	}
+	copy(ans.BodySum[:], rec.sum.Sum(nil))
 	if rec.over {
 		ans.Body = nil
 	}
@@ -276,6 +391,7 @@ func (a *API) keptAnswer(ep *Endpoint, rec *keepWriter, ended bool) (KeptAnswer,
 			code = env.Code
 		}
 	}
+	ans.Code = code
 	if rec.typed {
 		return ans, true
 	}
@@ -296,12 +412,15 @@ func cmpStatus(s int) int {
 	return s
 }
 
-// replay answers a kept answer: idempotency_key_reused under another
-// fingerprint, idempotency_answer_too_large when it was kept with no body,
-// else its status, Content-Type, Retry-After and body. Wire-Version and
-// X-Request-Id are this request's, set before.
+// replay answers a record: idempotency_record_expired past its Expires, idempotency_key_reused
+// under another fingerprint, idempotency_answer_too_large when it was
+// kept with no body, else its status, kept headers and body. Wire-Version
+// and X-Request-Id are this request's, set before.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, ans *KeptAnswer, joined bool) {
 	switch {
+	case !a.idem.now().Before(ans.Expires):
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeRecordExpired, Message: "the request with this Idempotency-Key is past its replay window"})
+		return
 	case ans.Fingerprint != fp:
 		a.reused(w, r, ep)
 		return
@@ -323,6 +442,11 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [3
 		h.Set("Content-Type", ans.ContentType)
 		h.Set("X-Content-Type-Options", "nosniff")
 	}
+	for name, v := range map[string]string{"ETag": ans.ETag, "Location": ans.Location} {
+		if v != "" {
+			h.Set(name, v)
+		}
+	}
 	if ans.RetryAfter > 0 {
 		h.Set("Retry-After", strconv.FormatInt(int64((ans.RetryAfter+time.Second-1)/time.Second), 10))
 	}
@@ -330,27 +454,36 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [3
 	_, _ = w.Write(ans.Body)
 }
 
+// staleRefusal reports whether ans is a refusal whose code this table no
+// longer answers on ep, logging it once per row. A refusal with no code is
+// a Raw handler's own, which the kept rule keeps by its status.
+func (a *API) staleRefusal(r *http.Request, ep *Endpoint, ans *KeptAnswer) bool {
+	if ans.Status < http.StatusBadRequest || ans.Code == "" {
+		return false
+	}
+	if _, ok := a.table.Catalog.Lookup(ans.Code); ok && slices.Contains(ep.Errors, ans.Code) {
+		return false
+	}
+	if a.idem.logOnce(a.idem.stale, ep.Name) {
+		a.log().ErrorContext(r.Context(), "httpwire: a kept refusal's code is not in the row's union, so its record answers idempotency_record_stale", "row", ep.Name, "code", ans.Code)
+	}
+	return true
+}
+
 func (a *API) reused(w http.ResponseWriter, r *http.Request, ep *Endpoint) {
 	a.idem.event(ep.Name, OutcomeReused)
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeKeyReused, Message: "this Idempotency-Key was sent with a different request"})
 }
 
-// rowDeadline is r's context ending at the row's deadline: the route's,
-// else the server's WriteTimeout, else defaultRowDeadline.
+// rowDeadline is r's context ending at the earlier of its own deadline
+// and the run's budget.
 func rowDeadline(r *http.Request) (context.Context, context.CancelFunc) {
-	ctx := r.Context()
-	if _, ok := ctx.Deadline(); ok {
-		return context.WithCancel(ctx)
-	}
-	d := defaultRowDeadline
-	if srv, ok := ctx.Value(http.ServerContextKey).(*http.Server); ok && srv.WriteTimeout > 0 {
-		d = srv.WriteTimeout
-	}
-	return context.WithTimeout(ctx, d)
+	return context.WithTimeout(r.Context(), runBudget(r))
 }
 
 // keepWriter passes a run's answer through and keeps a copy of its status,
-// Content-Type, Retry-After and body up to limit bytes, and the code of a
+// Content-Type, ETag, Location, Retry-After, the body up to limit bytes and
+// the whole body's digest, and the code of a
 // refusal the catalog wrote, which the kept rule reads in place of a body
 // it may not have kept. typed marks the typed stage's refusal, which the
 // slot keeps though its code is NoEffect, since every copy of the request
@@ -359,6 +492,9 @@ type keepWriter struct {
 	http.ResponseWriter
 	code        httpserver.ErrorCode
 	contentType string
+	etag        string
+	location    string
+	sum         hash.Hash
 	body        bytes.Buffer
 	retryAfter  time.Duration
 	status      int
@@ -370,7 +506,7 @@ type keepWriter struct {
 func (w *keepWriter) WriteHeader(code int) {
 	if w.status == 0 && code >= http.StatusOK {
 		h := w.Header()
-		w.status, w.contentType = code, h.Get("Content-Type")
+		w.status, w.contentType, w.etag, w.location = code, h.Get("Content-Type"), h.Get("ETag"), h.Get("Location")
 		if s, err := strconv.ParseInt(h.Get("Retry-After"), 10, 32); err == nil && s > 0 {
 			w.retryAfter = time.Duration(s) * time.Second
 		}
@@ -382,6 +518,7 @@ func (w *keepWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
+	w.sum.Write(p)
 	if !w.over {
 		if w.body.Len()+len(p) > w.limit {
 			w.over = true

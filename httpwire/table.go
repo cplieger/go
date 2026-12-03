@@ -70,10 +70,7 @@ type Endpoint struct {
 	// Window is a Keyed row's idempotency window, 1 minute to 7 days; zero
 	// is the table's.
 	Window time.Duration
-	// MaxKept is a Keyed row's answers kept per credential; zero is no count
-	// bound.
-	MaxKept int
-	Kind    Kind
+	Kind   Kind
 
 	Keyed   bool // takes an Idempotency-Key
 	IfMatch bool // takes If-Match naming the Tag it was read at

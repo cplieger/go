@@ -103,8 +103,7 @@ func TestInFlightCarriesRetryAfter(t *testing.T) {
 			<-release
 			return jobAnswer{ID: "one"}, nil
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
-		defer cancel()
+		ctx := context.WithValue(t.Context(), http.ServerContextKey, &http.Server{WriteTimeout: 4 * time.Minute})
 		first := httptest.NewRecorder()
 		var wg sync.WaitGroup
 		wg.Go(func() {
@@ -113,7 +112,8 @@ func TestInFlightCarriesRetryAfter(t *testing.T) {
 		defer wg.Wait()
 		defer close(release)
 		time.Sleep(20 * time.Second)
-		// The waiter's 2 minute row deadline ends at 140 s, the first run's at 240 s.
+		// The first run's budget is its server's 4 minute WriteTimeout, ending
+		// at 240 s; the waiter's 2 minute default ends at 140 s.
 		rec := kf.quickJob(testKey("j"))
 		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_in_flight" || envelopeOf(t, rec).RetryAfterMS != 100_000 || rec.Header().Get("Retry-After") != "100" {
 			t.Errorf("waiter answered %d %s Retry-After %q, want idempotency_in_flight with retry_after_ms 100000", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
@@ -382,49 +382,4 @@ func TestUnknownOutcomeKeptAfterTheClientLeaves(t *testing.T) {
 			})
 		})
 	}
-}
-
-// txStore is a store whose answers the handler commits with its work;
-// Save writes nothing.
-type txStore struct {
-	answers map[httpwire.IdempotencyKey]httpwire.KeptAnswer
-	mu      sync.Mutex
-}
-
-func (s *txStore) Load(_ context.Context, k httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, ok := s.answers[k]
-	return a, ok, nil
-}
-
-func (*txStore) Save(context.Context, httpwire.IdempotencyKey, httpwire.KeptAnswer) error { return nil }
-
-func TestAnswerCommittedThroughIdempotencyIsReplayed(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := &txStore{answers: map[httpwire.IdempotencyKey]httpwire.KeptAnswer{}}
-		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: store}, nil)
-		kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			k, fp, ok := httpwire.Idempotency(ctx)
-			if !ok {
-				t.Error("Idempotency answered false inside a Keyed handler")
-			}
-			store.mu.Lock()
-			store.answers[k] = httpwire.KeptAnswer{
-				Fingerprint: fp, Status: http.StatusOK, ContentType: "application/json",
-				Body: []byte("{\"id\":\"tx\",\"pad\":\"\"}\n"), Expires: time.Now().Add(time.Hour),
-			}
-			store.mu.Unlock()
-			<-ctx.Done()
-			return jobAnswer{}, ctx.Err()
-		}
-		kf.quickJob(testKey("tx"))
-		rec := kf.quickJob(testKey("tx"))
-		if rec.Code != http.StatusOK || rec.Body.String() != "{\"id\":\"tx\",\"pad\":\"\"}\n" || kf.runsOf("jobs.quick") != 1 {
-			t.Errorf("resend answered %d %q after %d runs, want the committed answer and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
-		}
-		if _, _, ok := httpwire.Idempotency(t.Context()); ok {
-			t.Error("Idempotency answered true outside a handler")
-		}
-	})
 }

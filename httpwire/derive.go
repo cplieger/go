@@ -29,7 +29,7 @@ const (
 var (
 	keyedUnion = []httpserver.ErrorCode{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
-		codeStoreFull, codeTooLarge, "held_limit",
+		codeStoreFull, codeTooLarge, codeRecordExpired, codeRecordStale, "held_limit",
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, "stale_version"}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
@@ -672,9 +672,6 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 	}
 	if ep.Window != 0 && (!ep.Keyed || ep.Window < minWindow || ep.Window > maxWindow) {
 		c.fail("%s: Window %v is set only on a Keyed row, from 1 minute to 7 days", at, ep.Window)
-	}
-	if ep.MaxKept < 0 || ep.MaxKept != 0 && !ep.Keyed {
-		c.fail("%s: MaxKept %d is set only on a Keyed row, and never negative", at, ep.MaxKept)
 	}
 	if r := names[ep.Result]; ep.Result != "" && (!ep.Keyed || r == nil || r.Method != http.MethodGet) {
 		c.fail("%s: Result %q is set only on a Keyed row and names a GET row", at, ep.Result)

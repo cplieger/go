@@ -202,6 +202,7 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithFeed(fixtureFeed{}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)

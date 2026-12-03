@@ -125,7 +125,8 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 	}
 }
 
-// apiCase is one New call over the fixture, which a test edits first.
+// apiCase is one New call over the fixture, which a test edits first. Each
+// build has a fresh store unless opts names "idempotency".
 type apiCase struct {
 	tb    *httpwire.Table
 	binds map[string]httpwire.Binding
@@ -154,7 +155,7 @@ func (c *apiCase) build() (*httpwire.API, error) {
 	for _, name := range slices.Sorted(maps.Keys(c.binds)) {
 		bs = append(bs, c.binds[name])
 	}
-	var opts []httpwire.Option
+	opts := []httpwire.Option{httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()})}
 	for _, name := range slices.Sorted(maps.Keys(c.opts)) {
 		opts = append(opts, c.opts[name])
 	}
