@@ -2,6 +2,8 @@ package wiregen_test
 
 import (
 	"context"
+	"math"
+	"strconv"
 	"testing"
 
 	"github.com/cplieger/go/wiregen/v3"
@@ -79,3 +81,24 @@ func mustGen(t testing.TB, fn func(context.Context) (string, error)) string {
 	}
 	return out
 }
+
+// nativeIntBounds is the range wiregen gives a Go int on the target the
+// tests load under, which is the test binary's own unless a test sets
+// GOARCH: 32 bits, or 64 clipped to ±(2^53-1)
+// (https://go.dev/ref/spec#Numeric_types, ECMA-262 Number.MAX_SAFE_INTEGER).
+func nativeIntBounds() (lo, hi int64) {
+	if strconv.IntSize == 32 {
+		return math.MinInt32, math.MaxInt32
+	}
+	return -(1<<53 - 1), 1<<53 - 1
+}
+
+// pinGoldenTarget loads the fixtures for linux/amd64, so a golden holding a
+// machine-sized integer's bounds reads the same on every host.
+func pinGoldenTarget(t *testing.T) {
+	t.Setenv("GOOS", "linux")
+	t.Setenv("GOARCH", "amd64")
+}
+
+// itoa formats an int64 bound as the generated files write it.
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }

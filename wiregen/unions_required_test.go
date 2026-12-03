@@ -338,6 +338,7 @@ func TestUnionRequired_GoEncodingValidates(t *testing.T) {
 // TestGolden_UnionRequired pins the whole types, decoders and OpenAPI files
 // of a union with required fields.
 func TestGolden_UnionRequired(t *testing.T) {
+	pinGoldenTarget(t)
 	r := checkedReg()
 	goldenCompare(t, "testdata/golden/union-required.types.gen.ts", mustGen(t, r.typesFile))
 	goldenCompare(t, "testdata/golden/union-required.decoders.gen.ts", mustGen(t, r.decodersFile))

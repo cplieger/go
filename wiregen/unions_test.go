@@ -269,6 +269,7 @@ func commandUnion() wiregen.Union {
 // TestGolden_UnionTypes pins the whole types file of the enum-tagged,
 // string-tagged and payload-typed unions.
 func TestGolden_UnionTypes(t *testing.T) {
+	pinGoldenTarget(t)
 	r := unionReg()
 	r.Unions = append(r.Unions, commandUnion())
 	goldenCompare(t, "testdata/golden/unions.gen.ts", mustGen(t, r.typesFile))

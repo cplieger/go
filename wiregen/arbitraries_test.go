@@ -73,6 +73,7 @@ func TestGenerateArbitraries_DeterministicAcrossRuns(t *testing.T) {
 // TestGolden_Arbitraries pins the whole emitted artifact: the shape of a
 // generated file IS its contract, so a change to it is a reviewable diff.
 func TestGolden_Arbitraries(t *testing.T) {
+	pinGoldenTarget(t)
 	got := mustGen(t, newArbRegistry().arbitrariesFile)
 	goldenCompare(t, "testdata/golden/arbitraries.gen.ts", got)
 }
@@ -240,6 +241,7 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		arr  = `{ maxLength: 2, size: "small", depthIdentifier: "wiregen" }`
 		dict = `{ maxKeys: 2, size: "small", depthIdentifier: "wiregen" }`
 	)
+	lo, hi := nativeIntBounds()
 	cases := []struct {
 		typ  wiregen.Type
 		name string
@@ -258,7 +260,7 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		{
 			name: "MapOfMap",
 			typ:  wiregen.TypeRef[edges.MapOfMap](),
-			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: -9007199254740991, max: 9007199254740991 }), " + dict + "), " + dict + "),",
+			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: " + itoa(lo) + ", max: " + itoa(hi) + " }), " + dict + "), " + dict + "),",
 		},
 	}
 	for _, tc := range cases {

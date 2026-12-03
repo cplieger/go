@@ -51,7 +51,7 @@ The rules apply at any depth of slices and maps.
 
 ## Enums
 
-An enum is registered by its type, and its members are the constants of exactly that type declared in the type's own package, in source order. The package is loaded whether or not a registered struct lives there.
+An enum is registered by its type, and its members are the constants of exactly that type declared in the type's own package, in source order: by file name, then position in the file, both the file's own, so a `//line` directive moves no member. The package is loaded whether or not a registered struct lives there.
 
 - `StringEnum[T]()` registers a string type, whose members are the constants' values.
 - `TextEnum[T]()` registers a `uint8` type with a `MarshalText` method, whose members are the names `MarshalText` gives the constants. A constant `MarshalText` refuses, such as an unnamed zero, is no member.

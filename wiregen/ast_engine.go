@@ -563,8 +563,10 @@ func memberNames(ref EnumRef, consts []*types.Const) (names, goNames []string, e
 }
 
 // typedConsts returns the constants of exactly type t declared in pkg, by
-// file name, then offset. Raw token.Pos order would follow the order the file
-// set took the files in, which go/packages leaves to concurrent parsing.
+// physical file name, then offset. Raw token.Pos order would follow the order
+// the file set took the files in, which go/packages leaves to concurrent
+// parsing; a //line-adjusted position would follow whatever name the
+// directive gives, an absolute one sorting differently by checkout directory.
 func typedConsts(pkg *packages.Package, t types.Type) []*types.Const {
 	scope := pkg.Types.Scope()
 	var out []*types.Const
@@ -574,7 +576,7 @@ func typedConsts(pkg *packages.Package, t types.Type) []*types.Const {
 		}
 	}
 	slices.SortStableFunc(out, func(a, b *types.Const) int {
-		pa, pb := pkg.Fset.Position(a.Pos()), pkg.Fset.Position(b.Pos())
+		pa, pb := pkg.Fset.PositionFor(a.Pos(), false), pkg.Fset.PositionFor(b.Pos(), false)
 		return cmp.Or(cmp.Compare(pa.Filename, pb.Filename), cmp.Compare(pa.Offset, pb.Offset))
 	})
 	return out

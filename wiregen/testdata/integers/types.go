@@ -54,8 +54,9 @@ type Outside struct {
 
 // Machine holds the integer kinds whose width is the target's.
 type Machine struct {
-	I int  `json:"i"`
-	U uint `json:"u"`
+	I int     `json:"i"`
+	U uint    `json:"u"`
+	P uintptr `json:"p"`
 }
 
 // Floats holds float collection elements.

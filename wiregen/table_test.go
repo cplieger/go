@@ -804,6 +804,7 @@ func TestTableDeadsetEdges(t *testing.T) {
 // in one directory, so the golden client imports the decoders, validators
 // and types generated beside it and the set type-checks as a module.
 func TestGolden_Table(t *testing.T) {
+	pinGoldenTarget(t)
 	r := tableRegistry(t, derivedTable(t))
 	out := t.TempDir()
 	// The document is the one this Generate wrote, so a written file that

@@ -16,25 +16,22 @@ import (
 // Go spec and ECMA-262, so a golden regenerated over a wrong render fails
 // here and not only against itself.
 
-// safeInt is Number.MAX_SAFE_INTEGER (ECMA-262 21.1.2.6), the clip of an int
-// field with no bound of its own.
-const safeInt = "9007199254740991"
-
 // pageBody is a Page with total and its one peer's id set.
 func pageBody(total, id string) string {
 	return `{"items":[{"name":"a","id":` + id + `}],"total":` + total + `}`
 }
 
 // Page's total and Peer's id are ints with no bound, so the decoder and the
-// schema both admit ±(2^53-1) and refuse one past it, through the embedded
-// List[Peer] too.
+// schema both admit the target's int range (±(2^53-1) on a 64-bit target)
+// and refuse one past it, through the embedded List[Peer] too.
 func TestGenericEmbedBounds(t *testing.T) {
+	lo, hi := nativeIntBounds()
 	cases := []struct{ name, body, want string }{
-		{"in range", pageBody(safeInt, "-"+safeInt), "ok"},
-		{"total past 2^53-1", pageBody("9007199254740992", "1"), "$.page.total"},
-		{"total below -(2^53-1)", pageBody("-9007199254740992", "1"), "$.page.total"},
-		{"id past 2^53-1", pageBody("1", "9007199254740992"), "$.peer.id"},
-		{"id below -(2^53-1)", pageBody("1", "-9007199254740992"), "$.peer.id"},
+		{"in range", pageBody(itoa(hi), itoa(lo)), "ok"},
+		{"total past the top", pageBody(itoa(hi+1), "1"), "$.page.total"},
+		{"total below the bottom", pageBody(itoa(lo-1), "1"), "$.page.total"},
+		{"id past the top", pageBody("1", itoa(hi+1)), "$.peer.id"},
+		{"id below the bottom", pageBody("1", itoa(lo-1)), "$.peer.id"},
 	}
 	t.Run("decoder", func(t *testing.T) {
 		bodies := make([]string, 0, len(cases))

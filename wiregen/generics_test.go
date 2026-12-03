@@ -149,6 +149,7 @@ func TestGenerics_TSNameOverrideKeysTheDerivedName(t *testing.T) {
 // TestGolden_Generics pins the whole types, decoders and OpenAPI files of
 // genericsReg; the tests above pin its names independently.
 func TestGolden_Generics(t *testing.T) {
+	pinGoldenTarget(t)
 	r := genericsReg(t)
 	goldenCompare(t, "testdata/golden/generics.types.gen.ts", mustGen(t, r.typesFile))
 	goldenCompare(t, "testdata/golden/generics.decoders.gen.ts", mustGen(t, r.decodersFile))
@@ -165,6 +166,7 @@ func embedReg(extra ...wiregen.Type) *testRegistry {
 }
 
 func TestGolden_GenericEmbed(t *testing.T) {
+	pinGoldenTarget(t)
 	r := embedReg()
 	types := mustGen(t, r.typesFile)
 	body := ifaceBody(types, "Page")

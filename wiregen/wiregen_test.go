@@ -703,10 +703,12 @@ func goldenRegistry() *testRegistry {
 }
 
 func TestGolden_Types(t *testing.T) {
+	pinGoldenTarget(t)
 	goldenCompare(t, "testdata/golden/types.gen.ts", mustGen(t, goldenRegistry().typesFile))
 }
 
 func TestGolden_Decoders(t *testing.T) {
+	pinGoldenTarget(t)
 	goldenCompare(t, "testdata/golden/decoders.gen.ts", mustGen(t, goldenRegistry().decodersFile))
 }
 

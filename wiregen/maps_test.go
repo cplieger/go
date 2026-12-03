@@ -269,7 +269,8 @@ func TestMapType_IntegerKeys(t *testing.T) {
 	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
 		t.Errorf("Ranked = %s, want decimal property names", got)
 	}
-	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, "Ranked: fc.dictionary(fc.integer({ min: -9007199254740991, max: 9007199254740991 }).map(globalThis.String), ") {
+	lo, hi := nativeIntBounds()
+	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, "Ranked: fc.dictionary(fc.integer({ min: "+itoa(lo)+", max: "+itoa(hi)+" }).map(globalThis.String), ") {
 		t.Errorf("Ranked arbitrary does not draw integer keys:\n%s", arbs)
 	}
 }

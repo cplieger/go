@@ -1,9 +1,11 @@
 package wiregen
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -12,7 +14,9 @@ import (
 
 // The suite generates from the same fixture packages hundreds of times, and
 // a load runs the go command: one load per root set and target keeps the race run
-// inside go test's default timeout. A cancelled context still loads, so the
+// inside go test's default timeout. An unset GOOS or GOARCH is the test
+// binary's own, which go test built for the target the go command defaults
+// to, so a test pinning that target shares the default load. A cancelled context still loads, so the
 // cancellation tests see the real error.
 func init() {
 	load := loadPackages
@@ -22,7 +26,7 @@ func init() {
 		if ctx.Err() != nil {
 			return load(ctx, paths)
 		}
-		key := os.Getenv("GOOS") + "/" + os.Getenv("GOARCH") + "\x00" + strings.Join(paths, "\x00")
+		key := cmp.Or(os.Getenv("GOOS"), runtime.GOOS) + "/" + cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH) + "\x00" + strings.Join(paths, "\x00")
 		mu.Lock()
 		once, ok := cache[key]
 		if !ok {

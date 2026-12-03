@@ -108,6 +108,7 @@ func TestDecoders_OptionalByteSliceIsGuardedString(t *testing.T) {
 // asserts the exact emitted decoder expression so a regression in that branch
 // is caught.
 func TestDecoders_UncoveredEmitBranches(t *testing.T) {
+	lo, hi := nativeIntBounds()
 	cases := []struct {
 		name  string
 		types []wiregen.Type
@@ -125,7 +126,7 @@ func TestDecoders_UncoveredEmitBranches(t *testing.T) {
 		{
 			name:  "pointer collection element keeps null and typeof-guards the rest",
 			types: []wiregen.Type{wiregen.TypeRef[edges.MapOfPtrs]()},
-			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => checkRange(((v) => { if (typeof v !== "number" || !globalThis.Number.isFinite(v)) throw new globalThis.TypeError("expected number"); return v as number; })(v), -9007199254740991, 9007199254740991, "$.map_of_ptrs.scores"))(v), "$.map_of_ptrs.scores")`},
+			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => checkRange(((v) => { if (typeof v !== "number" || !globalThis.Number.isFinite(v)) throw new globalThis.TypeError("expected number"); return v as number; })(v), ` + itoa(lo) + `, ` + itoa(hi) + `, "$.map_of_ptrs.scores"))(v), "$.map_of_ptrs.scores")`},
 		},
 		{
 			name:  "nested collection element recurses with per-level validation",
@@ -276,10 +277,11 @@ func TestIntegerDecoders(t *testing.T) {
 	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Counts](), wiregen.TypeRef[integers.Inner]()}
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
 	const safe = "9007199254740991"
+	lo, hi := nativeIntBounds()
 	t.Run("schema", func(t *testing.T) {
 		counts := component(t, mustGen(t, r.openapiFile), "Counts")
 		for name, want := range map[string]string{
-			"i":      `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`,
+			"i":      `{"maximum":` + itoa(hi) + `,"minimum":` + itoa(lo) + `,"type":"integer"}`,
 			"i64":    `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`,
 			"u64":    `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`,
 			"i8":     `{"maximum":127,"minimum":-128,"type":"integer"}`,
@@ -321,7 +323,9 @@ func TestIntegerDecoders(t *testing.T) {
 		}
 		cases := []struct{ name, body, want string }{
 			{"base", with("i", "1"), "ok"},
-			{"int fraction", with("i", "1.5"), "$.counts.i: expected an integer from -" + safe},
+			{"int fraction", with("i", "1.5"), "$.counts.i: expected an integer from " + itoa(lo) + " to " + itoa(hi)},
+			{"int at its top", with("i", itoa(hi)), "ok"},
+			{"int past its top", with("i", itoa(hi+1)), "$.counts.i: expected an integer from " + itoa(lo)},
 			{"int64 at 2^53-1", with("i64", safe), "ok"},
 			{"int64 at -(2^53-1)", with("i64", "-"+safe), "ok"},
 			{"int64 at 2^53", with("i64", "9007199254740992"), "$.counts.i64: expected an integer"},
@@ -422,13 +426,15 @@ func TestMachineIntegerWidth(t *testing.T) {
 			if got := prop(t, machine, "i"); got != tc.i {
 				t.Errorf("i schema = %s, want %s", got, tc.i)
 			}
-			if got := prop(t, machine, "u"); got != tc.u {
-				t.Errorf("u schema = %s, want %s", got, tc.u)
+			for _, name := range []string{"u", "p"} {
+				if got := prop(t, machine, name); got != tc.u {
+					t.Errorf("%s schema = %s, want %s", name, got, tc.u)
+				}
 			}
 			if tc.past != "" {
-				got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295}`, `{"i":` + tc.past + `,"u":0}`})
-				if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") {
-					t.Errorf("verdicts = %q, want ok then the int32 range refusal", got)
+				got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295,"p":4294967295}`, `{"i":` + tc.past + `,"u":0,"p":0}`, `{"i":0,"u":0,"p":4294967296}`})
+				if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") || !strings.Contains(got[2], "$.machine.p: expected an integer from 0 to 4294967295") {
+					t.Errorf("verdicts = %q, want ok, then the int32 and uint32 range refusals", got)
 				}
 			}
 			q := newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[client.RequiredQuery](), Response: typ[client.Item]()})
