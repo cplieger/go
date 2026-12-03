@@ -3,6 +3,7 @@ package wiregen
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -10,7 +11,7 @@ import (
 )
 
 // The suite generates from the same fixture packages hundreds of times, and
-// a load runs the go command: one load per root set keeps the race run
+// a load runs the go command: one load per root set and target keeps the race run
 // inside go test's default timeout. A cancelled context still loads, so the
 // cancellation tests see the real error.
 func init() {
@@ -21,7 +22,7 @@ func init() {
 		if ctx.Err() != nil {
 			return load(ctx, paths)
 		}
-		key := strings.Join(paths, "\x00")
+		key := os.Getenv("GOOS") + "/" + os.Getenv("GOARCH") + "\x00" + strings.Join(paths, "\x00")
 		mu.Lock()
 		once, ok := cache[key]
 		if !ok {

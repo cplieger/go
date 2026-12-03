@@ -51,3 +51,15 @@ type Outside struct {
 	U Unreachable `json:"u"`
 	N Narrow      `json:"n"`
 }
+
+// Machine holds the integer kinds whose width is the target's.
+type Machine struct {
+	I int  `json:"i"`
+	U uint `json:"u"`
+}
+
+// Floats holds float collection elements.
+type Floats struct {
+	List   []float64          `json:"list"`
+	Values map[string]float64 `json:"values"`
+}

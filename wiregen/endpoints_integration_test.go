@@ -290,20 +290,21 @@ if (r.ok) {
 const unsafePathMain = `import { recorded } from "./api-client.js";
 import { notesRead } from "./client.gen.js";
 
-for (const id of ["..", ".", ""]) {
+for (const id of ["..", ".", "", "\uD800", "a\uDC00"]) {
   const before = recorded.length;
   const r = await notesRead({ id });
   console.log(JSON.stringify([id, r, recorded.length - before]));
 }
-for (const id of ["a.b", "...", "%2E"]) {
+for (const id of ["a.b", "...", "%2E", "\uD83D\uDE00"]) {
   await notesRead({ id });
   console.log(JSON.stringify([id, recorded[recorded.length - 1]?.path]));
 }
 `
 
 // TestUnsafePathArguments: a path argument the URL parser would drop or
-// pop (WHATWG URL dot-segment removal) answers invalid before any request,
-// and every other argument is sent as one percent-encoded segment.
+// pop (WHATWG URL dot-segment removal), or one encodeURIComponent throws on
+// (a lone surrogate, ECMA-262 Encode step 3.c), answers invalid before any
+// request, and every other argument is sent as one percent-encoded segment.
 func TestUnsafePathArguments(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
 	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
@@ -313,9 +314,12 @@ func TestUnsafePathArguments(t *testing.T) {
 		`["..",` + invalid + `,0]`,
 		`[".",` + invalid + `,0]`,
 		`["",` + invalid + `,0]`,
+		`["\ud800",` + invalid + `,0]`,
+		`["a\udc00",` + invalid + `,0]`,
 		`["a.b","/api/notes/a.b"]`,
 		`["...","/api/notes/..."]`,
 		`["%2E","/api/notes/%252E"]`,
+		`["😀","/api/notes/%F0%9F%98%80"]`,
 		"",
 	}, "\n")
 	if out != want {
@@ -610,4 +614,40 @@ func labelStrings(l table.Labels) []string {
 func positionOf(labels []string) string {
 	b, _ := json.Marshal(labels)
 	return "pos:" + string(b)
+}
+
+const pointerElementsMain = `import { respondWith } from "./api-client.js";
+import { itemsList } from "./client.gen.js";
+
+const r = await itemsList();
+if (r.ok) {
+  const admitsNull: null extends (typeof r.data)[number] ? true : false = true;
+  console.log(JSON.stringify([admitsNull, r.data]));
+}
+respondWith(() => ({ status: 200, body: null }));
+const empty = await itemsList();
+console.log(JSON.stringify(empty.ok && empty.data));
+`
+
+// TestPointerElementSuccess: encoding/json writes a nil element of a []*T
+// as null, so a []*Item success types, decodes and documents its elements
+// as Item or null, and a nil slice (null) still reads as [].
+func TestPointerElementSuccess(t *testing.T) {
+	r := newEndpointRegistry(t, httpwire.Endpoint{Name: "items.list", Method: http.MethodGet, Path: "/api/items", Response: typ[[]*client.Item]()})
+	t.Run("schema", func(t *testing.T) {
+		resp := operation(t, mustGen(t, r.openapiFile), "get", "/api/items")["responses"].(map[string]any)["200"].(map[string]any)
+		schema := resp["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		items, _ := json.Marshal(schema["items"])
+		if want := `{"anyOf":[{"$ref":"#/components/schemas/Item"},{"type":"null"}]}`; string(items) != want {
+			t.Errorf("items = %s, want %s", items, want)
+		}
+	})
+	t.Run("client", func(t *testing.T) {
+		main := strings.Replace(pointerElementsMain, "const r = await", `respondWith(() => ({ status: 200, body: [null, { id: "1", name: "x" }] }));
+const r = await`, 1)
+		out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": main})
+		if want := `[true,[null,{"id":"1","name":"x"}]]` + "\n[]\n"; out != want {
+			t.Errorf("node output:\n%s\nwant:\n%s", out, want)
+		}
+	})
 }

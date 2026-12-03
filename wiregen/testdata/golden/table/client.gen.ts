@@ -34,7 +34,7 @@ function qs(entries: readonly (readonly [string, string | number | boolean | rea
 }
 
 function unsafeSegment(v: string): boolean {
-  return v === "" || v === "." || v === "..";
+  return v === "" || v === "." || v === ".." || /\p{Cs}/u.test(v);
 }
 
 function decodeBlob(v: unknown): globalThis.Blob {

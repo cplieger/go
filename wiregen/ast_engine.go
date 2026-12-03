@@ -131,8 +131,11 @@ type astEngine struct {
 	// one that reaches itself is refused rather than expanded without end.
 	expanding map[string]bool
 	gen       *generator
-	types     []*typeInfo
-	refusals  []string
+	// sizes is the target's, from the loaded packages: int, uint and
+	// uintptr are 32 or 64 bits by GOARCH.
+	sizes    types.Sizes
+	types    []*typeInfo
+	refusals []string
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
@@ -159,6 +162,9 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	}
 	if err := packagesError(pkgs); err != nil {
 		return nil, err
+	}
+	if e.sizes = pkgs[0].TypesSizes; e.sizes == nil {
+		return nil, errors.New("wiregen: load packages: go/packages knows no type sizes for the target; set GOARCH to an architecture the gc compiler supports")
 	}
 	allPkgs := indexPackages(pkgs)
 	e.pkgs = allPkgs
@@ -358,7 +364,7 @@ func loadConfig(ctx context.Context) *packages.Config {
 		Context: ctx,
 		Mode: packages.NeedSyntax | packages.NeedFiles | packages.NeedTypes |
 			packages.NeedTypesInfo | packages.NeedName | packages.NeedImports |
-			packages.NeedDeps,
+			packages.NeedDeps | packages.NeedTypesSizes,
 		Env: append(defaultEnv(), "CGO_ENABLED=0"),
 	}
 }
@@ -1049,7 +1055,7 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 		case kindRefused:
 			fi.refuse("a " + ut.Name() + " has no JSON encoding")
 		case kindInt, kindUint:
-			fi.IntRange = integerRange(ut.Kind())
+			fi.IntRange = e.integerRange(ut.Kind())
 		}
 	case *types.Slice:
 		e.resolveSliceType(ut, fi)
@@ -1170,7 +1176,8 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 		fi.refuse(fullName + " " + why)
 	}
 	fi.Bounds = b
-	if c := fi.checkedBounds(); c.hasRange && c.min > c.max {
+	// A Range on a non-integer leaves IntRange nil; misfit refused it above.
+	if c := fi.checkedBounds(); fi.IntRange != nil && c.hasRange && c.min > c.max {
 		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range within JavaScript's safe integers", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
 	}
 }
@@ -1328,13 +1335,13 @@ func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	valFI := e.resolveFieldType(ut.Elem(), 0)
 	fi.Kind, fi.TSType, fi.Elem = kindMap, "{ [key: string]: "+valFI.memberTS()+" }", &valFI
 	fi.inheritRefusals("map value", &valFI)
-	planMapKey(ut.Key(), fi)
+	e.planMapKey(ut.Key(), fi)
 }
 
 // planMapKey applies encoding/json's map key rules to fi: a string key is used
 // as is, then MarshalText, then an integer's decimal text, and a key is read
 // back through UnmarshalText when it has one, else by the same rules.
-func planMapKey(key types.Type, fi *fieldInfo) {
+func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	b, basic := key.Underlying().(*types.Basic)
 	isString := basic && b.Info()&types.IsString != 0
 	isInt := basic && b.Info()&types.IsInteger != 0
@@ -1351,7 +1358,7 @@ func planMapKey(key types.Type, fi *fieldInfo) {
 		// A map key is not addressable, so a pointer receiver's MarshalText
 		// is never called, but its UnmarshalText reads the key back, and need
 		// not accept the decimal written.
-		fi.KeyRange = integerRange(b.Kind())
+		fi.KeyRange = e.integerRange(b.Kind())
 		if unmarshals {
 			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as a decimal integer but read through UnmarshalText, which need not accept it")
 		}
@@ -1366,9 +1373,22 @@ func planMapKey(key types.Type, fi *fieldInfo) {
 	}
 }
 
-// integerRange is the range of an integer kind, clipped to JavaScript's safe
-// integers, the widest range fc.integer draws.
-func integerRange(k types.BasicKind) *[2]int64 {
+// integerRange is kindRange for the target's width of a machine-sized kind.
+func (e *astEngine) integerRange(k types.BasicKind) *[2]int64 {
+	if e.sizes.Sizeof(types.Typ[k]) == 4 {
+		switch k {
+		case types.Int:
+			k = types.Int32
+		case types.Uint, types.Uintptr:
+			k = types.Uint32
+		}
+	}
+	return kindRange(k)
+}
+
+// kindRange is the range of an integer kind, a machine-sized one at 64 bits,
+// clipped to JavaScript's safe integers, the widest range fc.integer draws.
+func kindRange(k types.BasicKind) *[2]int64 {
 	const safe = maxSafeInteger
 	switch k {
 	case types.Int8:

@@ -104,7 +104,7 @@ func TestPackagesError_formatsErrorsWithAndWithoutPosition(t *testing.T) {
 // untagged number field. The tagged field must win, so the surviving field
 // carries the string type.
 func TestResolveNamedField_taggedFieldDominatesUntaggedAtEqualDepth(t *testing.T) {
-	e := &astEngine{gen: mustGenerator(t, &Registry{})}
+	e := &astEngine{gen: mustGenerator(t, &Registry{}), sizes: types.SizesFor("gc", "amd64")}
 	tagged := types.NewField(token.NoPos, nil, "Renamed", types.Typ[types.String], false)
 	untagged := types.NewField(token.NoPos, nil, "shared", types.Typ[types.Int], false)
 

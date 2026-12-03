@@ -176,12 +176,19 @@ type EmptyRange int
 // Range is empty.
 func (EmptyRange) Range() (lo, hi int64) { return 5, 1 }
 
+// TextRange is a string type declaring an empty Range.
+type TextRange string
+
+// Range is empty and bounds no integer.
+func (TextRange) Range() (lo, hi int64) { return 5, 1 }
+
 // Misbound gathers the refused bounds.
 type Misbound struct {
 	A BadRange   `json:"a"`
 	B PtrBound   `json:"b"`
 	C Computed   `json:"c"`
 	D EmptyRange `json:"d"`
+	E TextRange  `json:"e"`
 }
 
 // Inner's request and response schemas differ: P is optional only in a

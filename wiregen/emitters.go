@@ -517,7 +517,12 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		return tsIdentityCast
 	}
 	ts := elem.TSType
-	return "(v) => { if (typeof v !== \"" + ts + "\") throw new globalThis.TypeError(\"expected " + ts + "\"); return v as " + ts + "; }"
+	check := "typeof v !== \"" + ts + "\""
+	if ts == tsNumber {
+		// JSON.parse reads 1e400 as Infinity, which reqNum refuses too.
+		check += " || !globalThis.Number.isFinite(v)"
+	}
+	return "(v) => { if (" + check + ") throw new globalThis.TypeError(\"expected " + ts + "\"); return v as " + ts + "; }"
 }
 
 // --- arbitraries generation ---

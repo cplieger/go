@@ -705,7 +705,7 @@ func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[s
 	resp := map[string]any{kwDescription: http.StatusText(s.Status)}
 	switch {
 	case e.Kind == endpointJSON:
-		b.addJSONBody(resp, s.Response, s.Array)
+		b.addJSONBody(resp, s)
 	case e.Kind == endpointRaw && primary:
 		content := map[string]any{}
 		for _, ct := range e.ContentTypes {
@@ -728,16 +728,20 @@ func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[s
 	return resp
 }
 
-// addJSONBody sets resp's JSON content to body, or to an array of body when
-// array is set; a zero body leaves resp without content.
-func (b *docBuilder) addJSONBody(resp map[string]any, body Type, array bool) {
-	if body == (Type{}) {
+// addJSONBody sets resp's JSON content to s's Response, or to an array of it
+// when s.Array is set; a zero Response leaves resp without content.
+func (b *docBuilder) addJSONBody(resp map[string]any, s success) {
+	if s.Response == (Type{}) {
 		return
 	}
-	schema := b.bodyRef(body.Name, dirResponse)
-	if array {
+	schema := b.bodyRef(s.Response.Name, dirResponse)
+	if s.Array {
+		items := schema
+		if s.NullElem {
+			items = nullable(items)
+		}
 		// encoding/json writes a nil slice as null.
-		schema = nullable(map[string]any{kwType: schemaArray, "items": schema})
+		schema = nullable(map[string]any{kwType: schemaArray, "items": items})
 	}
 	resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: schema}}
 }

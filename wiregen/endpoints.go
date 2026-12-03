@@ -68,6 +68,7 @@ type success struct {
 	Response Type // zero: no body
 	Status   int  // zero on the first entry only: the kind's default
 	Array    bool // the body is a JSON array of Response
+	NullElem bool // with Array: an element may be null, a []*T's nil
 }
 
 // endpoint is one table row as the generator reads it; tableEndpoint alone
@@ -1017,8 +1018,9 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	if st.segments {
 		// WHATWG URL parsing drops a "." segment and pops a ".." one, and an
 		// empty segment routes to another path: none can name the argument.
+		// encodeURIComponent throws on a lone surrogate (ECMA-262 Encode).
 		w.WriteString("function unsafeSegment(v: string): boolean {\n")
-		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\";\n")
+		w.WriteString("  return v === \"\" || v === \".\" || v === \"..\" || /\\p{Cs}/u.test(v);\n")
 		w.WriteString("}\n\n")
 	}
 	if st.blob {
@@ -1388,7 +1390,7 @@ func (g *generator) endpointResult(e *endpoint, st *clientState) (tsType, decode
 			bodies[i] = successBody{tsType: "globalThis.Blob", call: "decodeBlob(v)"}
 			continue
 		}
-		bodies[i] = g.jsonBody(s.Response, s.Array, st)
+		bodies[i] = g.jsonBody(s, st)
 	}
 	return statusDispatch(successes, bodies)
 }
@@ -1399,9 +1401,10 @@ type successBody struct {
 	tsType, call string
 }
 
-// jsonBody returns the success body that decodes t as JSON, an array of t
-// when array is set, or the value undefined when t is zero.
-func (g *generator) jsonBody(t Type, array bool, st *clientState) successBody {
+// jsonBody returns the success body that decodes s's Response as JSON, an
+// array of it when s.Array is set, or the value undefined when it is zero.
+func (g *generator) jsonBody(s success, st *clientState) successBody {
+	t := s.Response
 	if t == (Type{}) {
 		return successBody{tsType: tsUndefined, call: tsUndefined}
 	}
@@ -1409,10 +1412,13 @@ func (g *generator) jsonBody(t Type, array bool, st *clientState) successBody {
 	dec := g.decoderName(t.Name)
 	st.used.typeRef(tn)
 	st.used.decoderRef(dec)
-	if array {
+	if s.Array {
 		// encoding/json writes a nil slice as null, so an array body reads it
 		// as [], as a required slice field does.
 		st.used.helper(helperDecodeArray)
+		if s.NullElem {
+			return successBody{tsType: "(" + tn + " | null)[]", call: "v === null ? [] : decodeArray(v, (el) => el === null ? null : " + dec + "(el), \"$\")"}
+		}
 		return successBody{tsType: tn + "[]", call: "v === null ? [] : decodeArray(v, " + dec + ", \"$\")"}
 	}
 	return successBody{tsType: tn, call: dec + "(v)"}

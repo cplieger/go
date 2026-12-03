@@ -123,6 +123,8 @@ func TestBoundRefusals(t *testing.T) {
 		openapiPkg + ".Misbound.B: " + openapiPkg + ".PtrBound has a pointer-receiver MaxBytes",
 		openapiPkg + ".Misbound.C: " + openapiPkg + ".Computed MaxBytes must be one return of constants",
 		openapiPkg + ".Misbound.D: " + openapiPkg + ".EmptyRange Range 5 to 1 is empty",
+		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange declares Range, which bounds an integer type",
+		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange Range 5 to 1 is empty",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)

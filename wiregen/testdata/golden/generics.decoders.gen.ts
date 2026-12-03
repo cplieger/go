@@ -76,7 +76,7 @@ export const decodeList_Peer: Decoder<List_Peer> = (v) => {
 export const decodeList_int: Decoder<List_int> = (v) => {
   const o = asObject(v, "$.list_int");
   const out: List_int = {
-    items: own(o, "items") === null ? [] : decodeArray(own(o, "items"), (v) => checkRange(((v) => { if (typeof v !== "number") throw new globalThis.TypeError("expected number"); return v as number; })(v), -9007199254740991, 9007199254740991, "$.list_int.items"), "$.list_int.items"),
+    items: own(o, "items") === null ? [] : decodeArray(own(o, "items"), (v) => checkRange(((v) => { if (typeof v !== "number" || !globalThis.Number.isFinite(v)) throw new globalThis.TypeError("expected number"); return v as number; })(v), -9007199254740991, 9007199254740991, "$.list_int.items"), "$.list_int.items"),
   };
   {
     const $v = own(o, "next");

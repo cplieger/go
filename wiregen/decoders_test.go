@@ -2,11 +2,14 @@ package wiregen_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/edges"
 	"github.com/cplieger/go/wiregen/v3/testdata/integers"
 )
@@ -122,7 +125,7 @@ func TestDecoders_UncoveredEmitBranches(t *testing.T) {
 		{
 			name:  "pointer collection element keeps null and typeof-guards the rest",
 			types: []wiregen.Type{wiregen.TypeRef[edges.MapOfPtrs]()},
-			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => checkRange(((v) => { if (typeof v !== "number") throw new globalThis.TypeError("expected number"); return v as number; })(v), -9007199254740991, 9007199254740991, "$.map_of_ptrs.scores"))(v), "$.map_of_ptrs.scores")`},
+			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => checkRange(((v) => { if (typeof v !== "number" || !globalThis.Number.isFinite(v)) throw new globalThis.TypeError("expected number"); return v as number; })(v), -9007199254740991, 9007199254740991, "$.map_of_ptrs.scores"))(v), "$.map_of_ptrs.scores")`},
 		},
 		{
 			name:  "nested collection element recurses with per-level validation",
@@ -371,5 +374,68 @@ func TestIntegerRangeOutsideKind(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)
 		}
+	}
+}
+
+// TestFloatElements: JSON.parse reads 1e400 as Infinity, which no Go float
+// holds and encoding/json refuses, so a float element of a slice or map is
+// refused as a float field is.
+func TestFloatElements(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Floats]()}
+	cases := []struct{ name, body, want string }{
+		{"finite", `{"list":[1.5],"values":{"a":-2}}`, "ok"},
+		{"list Infinity", `{"list":[1e400],"values":{}}`, "$.floats.list[0]: expected number"},
+		{"list -Infinity", `{"list":[-1e400],"values":{}}`, "$.floats.list[0]: expected number"},
+		{"map Infinity", `{"list":[],"values":{"a":1e400}}`, "expected number"},
+	}
+	bodies := make([]string, 0, len(cases))
+	for _, c := range cases {
+		bodies = append(bodies, c.body)
+	}
+	got := decodeVerdicts(t, r, "decodeFloats", bodies)
+	for i, c := range cases {
+		if ok := c.want == "ok"; ok && got[i] != "ok" || !ok && !strings.Contains(got[i], c.want) {
+			t.Errorf("%s: verdict %q, want %q", c.name, got[i], c.want)
+		}
+	}
+}
+
+// TestMachineIntegerWidth: int, uint and uintptr are 32 or 64 bits by
+// target (https://go.dev/ref/spec#Numeric_types), so their range comes from
+// the GOARCH the packages load under, clipped to JavaScript's safe integers.
+func TestMachineIntegerWidth(t *testing.T) {
+	const safe = "9007199254740991"
+	for _, tc := range []struct {
+		goarch, i, u string
+		past         string // the first int that does not fit, or ""
+	}{
+		{"386", `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`, `{"maximum":4294967295,"minimum":0,"type":"integer"}`, "2147483648"},
+		{"amd64", `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`, `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`, ""},
+	} {
+		t.Run(tc.goarch, func(t *testing.T) {
+			t.Setenv("GOARCH", tc.goarch)
+			r := newTestRegistry()
+			r.Types = []wiregen.Type{wiregen.TypeRef[integers.Machine]()}
+			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+			machine := component(t, mustGen(t, r.openapiFile), "Machine")
+			if got := prop(t, machine, "i"); got != tc.i {
+				t.Errorf("i schema = %s, want %s", got, tc.i)
+			}
+			if got := prop(t, machine, "u"); got != tc.u {
+				t.Errorf("u schema = %s, want %s", got, tc.u)
+			}
+			if tc.past != "" {
+				got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295}`, `{"i":` + tc.past + `,"u":0}`})
+				if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") {
+					t.Errorf("verdicts = %q, want ok then the int32 range refusal", got)
+				}
+			}
+			q := newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[client.RequiredQuery](), Response: typ[client.Item]()})
+			params, _ := json.Marshal(operation(t, mustGen(t, q.openapiFile), "get", "/api/admin/users")["parameters"])
+			if want := `"schema":` + tc.i; !strings.Contains(string(params), want) {
+				t.Errorf("query parameters = %s, want the key's schema %s", params, tc.i)
+			}
+		})
 	}
 }

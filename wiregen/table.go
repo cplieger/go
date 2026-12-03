@@ -218,10 +218,10 @@ func (g *generator) hasFeed() bool {
 }
 
 // tableSuccess is one success of a row: a slice body is an array of its
-// element, the shape encoding/json writes.
+// element, the shape encoding/json writes, a pointer element's nil as null.
 func tableSuccess(status int, body reflect.Type) success {
 	if body != nil && body.Kind() == reflect.Slice {
-		return success{Status: status, Response: TypeOf(body.Elem()), Array: true}
+		return success{Status: status, Response: TypeOf(body.Elem()), Array: true, NullElem: body.Elem().Kind() == reflect.Pointer}
 	}
 	return success{Status: status, Response: TypeOf(body)}
 }
