@@ -4,8 +4,8 @@ github.com/cplieger/go/filesafe v1.2.0 h1:gSl9nLKDhrWee2SvBX2CD8CJKVlrpG1OJ4Sz0v
 github.com/cplieger/go/filesafe v1.2.0/go.mod h1:ji4TnJD8S8kgKelJlCQxlHyX0UXQGTW1ylSBqH5xqhI=
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 h1:cY0c40shHSwzcNFfA/WSATVvnwyLWjCJGRD2ro6qiCs=
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16/go.mod h1:9hLy9zR2SLEC/2SNIjcJNbqDFlS54THthyUQ5gIB3rk=
-github.com/cplieger/go/httpwire v1.0.0-dev.8 h1:7ehr6kNi0ls1XsKc0yHoXbFbicQCE+iN4rTUjYT3xpQ=
-github.com/cplieger/go/httpwire v1.0.0-dev.8/go.mod h1:diwIEKUpTzyr5Y3ORasZ7OglqGY0k1Kuuo7iMM4jtec=
+github.com/cplieger/go/httpwire v1.0.0-dev.13 h1:th+g57tJo4iDxNiqEOic+Y6UYDdds7Iu/cTTSPelGs8=
+github.com/cplieger/go/httpwire v1.0.0-dev.13/go.mod h1:u6GxpbF0jS39CMG4IK5fJV27P1J1jVj93oAZevbebnw=
 github.com/cplieger/go/masked v1.0.0 h1:CwTyrN8Vwak5nrHPAT65WNVOZw/PwrwT8VPFlclOgoA=
 github.com/cplieger/go/masked v1.0.0/go.mod h1:jRx6ZGlfjrDaAQ5n8MTd023wl5rLuacKmtDbnJgrD+g=
 github.com/cplieger/go/measure/v2 v2.1.0 h1:kCxizoEeZs2BpBjH96MQemqVuepntQOapMa35M+GEdk=
