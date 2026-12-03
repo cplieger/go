@@ -119,6 +119,9 @@ func TestWithServers(t *testing.T) {
 		{"invalid UTF-8", wiregen.Server{URL: "http://h/\xff"}, `server "http://h/\xff" is not valid UTF-8`},
 		{"a default holding a query", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "a?b"}}}, `server "http://{h}/" variable "h" value "a?b" holds '?'`},
 		{"an enum value holding a brace", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "a", Enum: []string{"a", "b}"}}}}, `variable "h" value "b}" holds '}'`},
+		{"an unclosed IPv6 literal", wiregen.Server{URL: "http://["}, `server "http://[" is not a URL reference`},
+		{"a port that is no number", wiregen.Server{URL: "http://h:{port}/", Variables: map[string]wiregen.ServerVariable{"port": {Default: "web"}}}, `server "http://h:{port}/" is not a URL reference`},
+		{"an http URL with no host", wiregen.Server{URL: "http:///api"}, `server "http:///api" names no host`},
 		{"a default that is not UTF-8", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "\xff"}}}, `variable "h" value "\xff" is not valid UTF-8`},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
@@ -131,7 +134,8 @@ func TestWithServers(t *testing.T) {
 			requireGenerateError(t, withServers(t, wiregen.Server{URL: u}), fmt.Sprintf("server %q holds %q outside a placeholder", u, c))
 		})
 	}
-	t.Run("percent-encoding and an IPv6 zone are accepted", func(t *testing.T) {
-		mustGen(t, withServers(t, wiregen.Server{URL: "http://h/a%20b"}, wiregen.Server{URL: "http://[fe80::1%25eth0]/"}).openapiFile)
+	t.Run("percent-encoding, IPv6 literals and a relative URL are accepted", func(t *testing.T) {
+		mustGen(t, withServers(t, wiregen.Server{URL: "http://h/a%20b"}, wiregen.Server{URL: "http://[fe80::1%25eth0]/"},
+			wiregen.Server{URL: "http://[::1]:8119"}, wiregen.Server{URL: "/api"}).openapiFile)
 	})
 }

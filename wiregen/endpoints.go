@@ -6,6 +6,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -546,8 +547,8 @@ func validateServers(servers []Server) error {
 }
 
 // validateServer checks one server: a URL, every {name} in it a variable,
-// every variable used, and each default present and, beside an enum, one of
-// its values.
+// every variable used, each default present and, beside an enum, one of its
+// values, and the URL a usable reference with each value substituted.
 func validateServer(sv *Server) error {
 	if sv.URL == "" {
 		return errors.New("has a server with no URL")
@@ -566,16 +567,75 @@ func validateServer(sv *Server) error {
 		case len(v.Enum) > 0 && !slices.Contains(v.Enum, v.Default):
 			return fmt.Errorf("server %q variable %q has Default %q, which is not in its Enum", sv.URL, name, v.Default)
 		}
-		// A value is substituted into the URL, so it obeys the URL's literal
-		// rules, braces included.
-		for _, val := range append([]string{v.Default}, v.Enum...) {
-			if !utf8.ValidString(val) {
-				return fmt.Errorf("server %q variable %q value %q is not valid UTF-8", sv.URL, name, val)
+		if err := checkServerValues(sv.URL, name, &v); err != nil {
+			return err
+		}
+	}
+	for _, u := range serverExpansions(sv) {
+		if err := checkServerURL(sv.URL, u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkServerValues refuses a value of variable name of server raw that the
+// URL cannot hold: a value is substituted into the URL, so it obeys the
+// URL's literal rules, braces included.
+func checkServerValues(raw, name string, v *ServerVariable) error {
+	for _, val := range append([]string{v.Default}, v.Enum...) {
+		if !utf8.ValidString(val) {
+			return fmt.Errorf("server %q variable %q value %q is not valid UTF-8", raw, name, val)
+		}
+		if r, bad := badServerValue(val); bad {
+			return fmt.Errorf("server %q variable %q value %q holds %q: %s, and a value holds no brace", raw, name, val, r, serverRuneRule)
+		}
+	}
+	return nil
+}
+
+// serverExpansions are sv's URL with every variable at its default, then
+// with each other enum value of one variable, the rest at their defaults:
+// every value a client may substitute appears in one.
+func serverExpansions(sv *Server) []string {
+	names := slices.Sorted(maps.Keys(sv.Variables))
+	expand := func(name, val string) string {
+		pairs := make([]string, 0, 2*len(names))
+		for _, n := range names {
+			v := sv.Variables[n].Default
+			if n == name {
+				v = val
 			}
-			if r, bad := badServerValue(val); bad {
-				return fmt.Errorf("server %q variable %q value %q holds %q: %s, and a value holds no brace", sv.URL, name, val, r, serverRuneRule)
+			pairs = append(pairs, "{"+n+"}", v)
+		}
+		return strings.NewReplacer(pairs...).Replace(sv.URL)
+	}
+	out := []string{expand("", "")}
+	for _, n := range names {
+		for _, val := range sv.Variables[n].Enum {
+			if val != sv.Variables[n].Default {
+				out = append(out, expand(n, val))
 			}
 		}
+	}
+	return out
+}
+
+// checkServerURL refuses expanded, server raw's URL with its values
+// substituted, unless it parses as a URL reference (OAS 3.1 Server Object:
+// "a URL to the target host", relative to the document when relative) and,
+// when absolute, names a host.
+func checkServerURL(raw, expanded string) error {
+	as := ""
+	if expanded != raw {
+		as = fmt.Sprintf(" (as %q)", expanded)
+	}
+	u, err := url.Parse(expanded)
+	if err != nil {
+		return fmt.Errorf("server %q is not a URL reference%s: %w", raw, as, err)
+	}
+	if u.Scheme != "" && u.Host == "" {
+		return fmt.Errorf("server %q names no host%s", raw, as)
 	}
 	return nil
 }
@@ -624,12 +684,12 @@ func serverPlaceholders(sv *Server) (map[string]bool, error) {
 
 // serverLiteral refuses a character of rest before end (all of rest when end
 // is negative) that a server URL's literal text cannot hold.
-func serverLiteral(url, rest string, end int) error {
+func serverLiteral(raw, rest string, end int) error {
 	if end >= 0 {
 		rest = rest[:end]
 	}
 	if r, bad := badServerRune(rest); bad {
-		return fmt.Errorf("server %q holds %q outside a placeholder: %s", url, r, serverRuneRule)
+		return fmt.Errorf("server %q holds %q outside a placeholder: %s", raw, r, serverRuneRule)
 	}
 	return nil
 }

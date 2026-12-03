@@ -2,9 +2,11 @@ package wiregen_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
 // The expected values here come from httpwire.PolicyOf, the policy New
@@ -53,11 +55,40 @@ func TestIdempotencyPolicy(t *testing.T) {
 	})
 }
 
+// decodeJSON decodes s with its numbers kept exact.
 func decodeJSON(t *testing.T, s string) any {
 	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
 	var v any
-	if err := json.Unmarshal([]byte(s), &v); err != nil {
+	if err := dec.Decode(&v); err != nil {
 		t.Fatal(err)
 	}
 	return v
+}
+
+// TestIdempotencyPolicyExact: x-idempotency's integers are written exactly,
+// since New compares them by value (httpwire's publishedPolicy), so a
+// MaxKept past 2^53 neither rounds nor stops the app starting.
+func TestIdempotencyPolicyExact(t *testing.T) {
+	const maxKept = 9007199254740993
+	big := func(tbl *httpwire.Table) {
+		for i := range tbl.Endpoints {
+			if tbl.Endpoints[i].Name == "jobs.import" {
+				tbl.Endpoints[i].MaxKept = maxKept
+			}
+		}
+	}
+	d := derivedTable(t, big)
+	doc := mustGen(t, tableRegistry(t, d).openapiFile)
+	got := obj(operationOf(obj(decodeJSON(t, doc)), rowNamed(t, d, "jobs.import"))["x-idempotency"])
+	if n, _ := got["max_kept"].(json.Number); n != "9007199254740993" {
+		t.Errorf("max_kept = %v, want 9007199254740993", got["max_kept"])
+	}
+	tbl := table.Table()
+	big(tbl)
+	opts := append(productOptions(t), httpwire.WithSchema([]byte(doc)))
+	if _, err := httpwire.New(tbl, productBindings(), opts...); err != nil {
+		t.Errorf("New refused the generated document:\n%v", err)
+	}
 }

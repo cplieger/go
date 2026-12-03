@@ -28,7 +28,7 @@ type OpenAPIInfo struct {
 // SecurityScheme is one OpenAPI security scheme
 // (https://spec.openapis.org/oas/v3.1.0#security-scheme-object): Type is
 // "http", with Scheme ("bearer", say), "apiKey", with In ("header", "query"
-// or "cookie") and Name, or "mutualTLS".
+// or "cookie") and Name, or "mutualTLS", with none of the three.
 type SecurityScheme struct {
 	Type        string
 	Scheme      string
@@ -94,10 +94,14 @@ func (g *generator) validateOpenAPI() error {
 	return nil
 }
 
-// validateSecurity checks every declared scheme; a row's requirements name
-// only the schemes checkTableSchemes requires.
+// validateSecurity checks every declared scheme and its name, a component
+// name (https://spec.openapis.org/oas/v3.1.0#components-object); a row's
+// requirements name only the schemes checkTableSchemes requires.
 func (g *generator) validateSecurity() error {
 	for _, name := range slices.Sorted(maps.Keys(g.OpenAPI.SecuritySchemes)) {
+		if !isComponentNamePart(name) {
+			return fmt.Errorf("wiregen: security scheme %q: the name holds a character outside ASCII letters, digits, '.', '-' and '_' (https://spec.openapis.org/oas/v3.1.0#components-object)", name)
+		}
 		s := g.OpenAPI.SecuritySchemes[name]
 		if err := validateSecurityScheme(&s); err != nil {
 			return fmt.Errorf("wiregen: security scheme %q: %w", name, err)
@@ -106,17 +110,29 @@ func (g *generator) validateSecurity() error {
 	return nil
 }
 
+// validateSecurityScheme refuses a scheme missing a field its type needs or
+// setting one its type does not have, which the document would carry and
+// the OAS 3.1 schema refuses.
 func validateSecurityScheme(s *SecurityScheme) error {
 	switch s.Type {
 	case "http":
 		if s.Scheme == "" {
 			return errors.New("type http needs a Scheme")
 		}
+		if s.In != "" || s.Name != "" {
+			return errors.New("type http takes no In or Name")
+		}
 	case "apiKey":
 		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != "cookie") {
 			return errors.New("type apiKey needs a Name and In of header, query or cookie")
 		}
+		if s.Scheme != "" {
+			return errors.New("type apiKey takes no Scheme")
+		}
 	case "mutualTLS":
+		if s.Scheme != "" || s.In != "" || s.Name != "" {
+			return errors.New("type mutualTLS takes no Scheme, In or Name")
+		}
 	default:
 		return fmt.Errorf("type %q is not http, apiKey or mutualTLS", s.Type)
 	}
@@ -194,24 +210,57 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	return out.String(), nil
 }
 
+// schemaMaps are the JSON Schema keywords whose value maps payload names,
+// never keywords, to schemas (JSON Schema 2020-12, 8.2.4 and 10.3.2), so a
+// "$ref" key there names a member.
+var schemaMaps = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "dependentSchemas": true}
+
+// pointerToken escapes k as one JSON pointer reference token (RFC 6901).
+var pointerToken = strings.NewReplacer("~", "~0", "/", "~1")
+
 // checkRefs refuses a "$ref" anywhere in v, at JSON pointer at in doc, that
 // is not a string or does not resolve inside doc.
 func checkRefs(doc, v any, at string) error {
 	switch v := v.(type) {
 	case map[string]any:
-		if err := checkRef(doc, v, at); err != nil {
-			return err
-		}
-		for _, k := range slices.Sorted(maps.Keys(v)) {
-			if err := checkRefs(doc, v[k], at+"/"+strings.NewReplacer("~", "~0", "/", "~1").Replace(k)); err != nil {
-				return err
-			}
-		}
+		return checkObjectRefs(doc, v, at)
 	case []any:
 		for i, e := range v {
 			if err := checkRefs(doc, e, at+"/"+strconv.Itoa(i)); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// checkObjectRefs is checkRefs on the object m at JSON pointer at: its own
+// $ref, then each member, a schemaMaps member's keys read as names.
+func checkObjectRefs(doc any, m map[string]any, at string) error {
+	if err := checkRef(doc, m, at); err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		kAt := at + "/" + pointerToken.Replace(k)
+		var err error
+		if names, ok := m[k].(map[string]any); ok && schemaMaps[k] {
+			err = checkNamedRefs(doc, names, kAt)
+		} else {
+			err = checkRefs(doc, m[k], kAt)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkNamedRefs runs checkRefs over each schema of names, a schemaMaps
+// value at JSON pointer at, never reading a name as a keyword.
+func checkNamedRefs(doc any, names map[string]any, at string) error {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		if err := checkRefs(doc, names[name], at+"/"+pointerToken.Replace(name)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -226,10 +275,10 @@ func checkRef(doc any, m map[string]any, at string) error {
 	}
 	ref, ok := raw.(string)
 	if !ok {
-		return fmt.Errorf("wiregen: the $ref at %s is not a string; a Mappings Schema or an Extensions value gives every $ref wiregen does not write", cmp.Or(at, "/"))
+		return fmt.Errorf("wiregen: the $ref at %s is not a string; a Mappings Schema gives every $ref wiregen does not write", cmp.Or(at, "/"))
 	}
 	if !resolvesIn(doc, ref) {
-		return fmt.Errorf("wiregen: the OpenAPI document's $ref %q at %s names nothing in the document; a Mappings Schema or an Extensions value gives every $ref wiregen does not write", ref, cmp.Or(at, "/"))
+		return fmt.Errorf("wiregen: the OpenAPI document's $ref %q at %s names nothing in the document; a Mappings Schema gives every $ref wiregen does not write", ref, cmp.Or(at, "/"))
 	}
 	return nil
 }

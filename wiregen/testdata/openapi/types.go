@@ -203,3 +203,9 @@ type Wrapper struct {
 	I Inner      `json:"i"`
 	Q ItemParams `json:"q"`
 }
+
+// RefNamed has a payload member named "$ref", a property name like any
+// other inside a schema's properties.
+type RefNamed struct {
+	Ref string `json:"$ref"`
+}

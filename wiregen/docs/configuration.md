@@ -105,7 +105,7 @@ type OpenAPIInfo struct {
 }
 
 // SecurityScheme: Type "http" with Scheme, "apiKey" with In (header, query
-// or cookie) and Name, or "mutualTLS".
+// or cookie) and Name, or "mutualTLS" with none of the three.
 type SecurityScheme struct {
     Type, Scheme, In, Name, Description string
 }

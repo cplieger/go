@@ -465,6 +465,21 @@ func TestOpenAPIRefusals(t *testing.T) {
 			r.Mappings[openapiPkg+".Stamp"] = wiregen.Mapping{TS: "number"}
 		}, "mapping " + openapiPkg + ".Stamp has no Schema"},
 		{"one route twice", func(r *testRegistry) { row(t, r, "listItems").Path = "/api/events" }, "endpoints events and listItems are both GET /api/events"},
+		{"a scheme name outside the component grammar", func(r *testRegistry) {
+			r.OpenAPI.SecuritySchemes["bad/name"] = wiregen.SecurityScheme{Type: "mutualTLS"}
+		}, `security scheme "bad/name": the name holds a character outside ASCII letters, digits, '.', '-' and '_'`},
+		{"an http scheme with an In", func(r *testRegistry) {
+			r.OpenAPI.SecuritySchemes["key"] = wiregen.SecurityScheme{Type: "http", Scheme: "bearer", In: "header"}
+		}, `security scheme "key": type http takes no In or Name`},
+		{"an http scheme with a Name", func(r *testRegistry) {
+			r.OpenAPI.SecuritySchemes["key"] = wiregen.SecurityScheme{Type: "http", Scheme: "bearer", Name: "Authorization"}
+		}, `security scheme "key": type http takes no In or Name`},
+		{"an apiKey scheme with a Scheme", func(r *testRegistry) {
+			r.OpenAPI.SecuritySchemes["session"] = wiregen.SecurityScheme{Type: "apiKey", In: "cookie", Name: "s", Scheme: "bearer"}
+		}, `security scheme "session": type apiKey takes no Scheme`},
+		{"a mutualTLS scheme with fields", func(r *testRegistry) {
+			r.OpenAPI.SecuritySchemes["tls"] = wiregen.SecurityScheme{Type: "mutualTLS", In: "header"}
+		}, `security scheme "tls": type mutualTLS takes no Scheme, In or Name`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := fullReg(t)
@@ -622,4 +637,26 @@ func TestOpenAPI_refusesDanglingRef(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRefPropertyName: the keys of a schema's properties are payload names
+// (JSON Schema 2020-12, 10.3.2.1), so a member named "$ref" is no reference,
+// while a $ref inside a property's schema is still checked.
+func TestRefPropertyName(t *testing.T) {
+	t.Run("a member named $ref generates", func(t *testing.T) {
+		r := newTestRegistry()
+		r.Types = []wiregen.Type{wiregen.TypeRef[openapi.RefNamed]()}
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		doc := mustGen(t, r.openapiFile)
+		if got := prop(t, component(t, doc, "RefNamed"), "$ref"); got != `{"type":"string"}` {
+			t.Errorf("RefNamed.$ref = %s, want a string schema", got)
+		}
+	})
+	t.Run("a dangling $ref under properties is refused", func(t *testing.T) {
+		r := fullReg(t)
+		r.Mappings = map[string]wiregen.Mapping{openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{
+			"type": "object", "properties": map[string]any{"ms": map[string]any{"$ref": "#/components/schemas/Missing"}},
+		}}}
+		requireGenerateError(t, r, `$ref "#/components/schemas/Missing" at /components/schemas/Stamped/properties/at/properties/ms names nothing in the document; a Mappings Schema gives every $ref wiregen does not write`)
+	})
 }

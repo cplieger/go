@@ -1,6 +1,7 @@
 package wiregen
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -318,12 +319,15 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 }
 
 // policyValue is p as the JSON object its tags spell, so every member name
-// and constant value is httpwire's.
+// and constant value is httpwire's. Its integers stay json.Number: New
+// compares them exactly, and float64 rounds a MaxKept past 2^53.
 func policyValue(p *httpwire.IdempotencyPolicy) map[string]any {
 	// A struct of strings and integers always marshals and decodes.
 	b, _ := json.Marshal(p)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
 	var v map[string]any
-	_ = json.Unmarshal(b, &v)
+	_ = dec.Decode(&v)
 	return v
 }
 
