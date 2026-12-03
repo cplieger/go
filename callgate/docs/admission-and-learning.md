@@ -67,7 +67,7 @@ Every store call runs under the gate's records lock, never its state lock, so a 
 
 ## The trial after a hold
 
-Once a hold with no stated end has passed, the first call of any class runs alone as a trial and every other call waits for its answer. Any class may take it, so a gate whose callers are only people, or only `Held` long polls, is never stuck waiting for a `Background` read. `Probe` neither takes nor waits for the trial, and only a whole-service hold refuses it.
+Once a hold with no stated end has passed, the first call of any class runs alone as a trial and every other call waits for its answer. Any class may take it, so a gate whose callers are only people, or only `Held` long polls, is never stuck waiting for a `Background` read. `Probe` neither takes nor waits for the trial, and only a whole-service or group hold refuses it.
 
 - A call that got an answer, a success included, releases the gate. A limit with no stated end has held it again on the curve's next step, and the trial is owed again when that hold ends.
 - A call that got no answer (`Transient`, `Deferred`, its caller left, a panic) hands the trial to the next call.
@@ -77,7 +77,7 @@ Once a hold with no stated end has passed, the first call of any class runs alon
 
 ## The connection test
 
-`Probe(ctx, credential, fn)` runs `fn` as a `Person` call in the slots. A disable, a credential wait or a cooldown never refuses it, but a whole-service hold does. Of its failures it learns only a `Limited` answer. A pass is a success: it resets the credential's count, ends its wait and a cooldown, and deletes the records naming the credential, answering `cleared` true. So the person's Test button is how a disabled key comes back.
+`Probe(ctx, credential, fn)` runs `fn` as a `Person` call in the slots. A pool hold, a disable, a credential wait or a cooldown never refuses it, but a whole-service or group hold does. Of its failures it learns only a `Limited` answer. A pass is a success: it resets the credential's count, ends its wait and a cooldown, and deletes the records naming the credential, answering `cleared` true. So the person's Test button is how a disabled key comes back.
 
 ## State and the observer
 
