@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -11,26 +12,42 @@ import (
 )
 
 // The suite generates from the same fixture packages hundreds of times, and
-// a load runs the go command: one load per root set and target keeps the race run
-// inside go test's default timeout. A cancelled context still loads, so the
-// cancellation tests see the real error.
+// a load runs the go command: reusing a load per root set and target keeps
+// the race run inside go test's default timeout. Only the last loadsKept
+// loads stay, because every kept load holds a type-checked package graph and
+// keeping all of them ran a Windows runner's race binary out of memory. The
+// tests run serially, so nearly every reuse is of a recent load. A cancelled
+// context still loads, so the cancellation tests see the real error.
+const loadsKept = 8
+
 func init() {
+	type kept struct {
+		load func() ([]*packages.Package, error)
+		key  string
+	}
 	load := loadPackages
 	var mu sync.Mutex
-	cache := map[string]func() ([]*packages.Package, error){}
+	var recent []kept // the most recently used last
 	loadPackages = func(ctx context.Context, paths []string) ([]*packages.Package, error) {
 		if ctx.Err() != nil {
 			return load(ctx, paths)
 		}
 		key := os.Getenv("GOOS") + "/" + os.Getenv("GOARCH") + "\x00" + strings.Join(paths, "\x00")
 		mu.Lock()
-		once, ok := cache[key]
-		if !ok {
-			once = sync.OnceValues(func() ([]*packages.Package, error) { return load(context.Background(), paths) })
-			cache[key] = once
+		i := slices.IndexFunc(recent, func(k kept) bool { return k.key == key })
+		var k kept
+		if i >= 0 {
+			k = recent[i]
+			recent = slices.Delete(recent, i, i+1)
+		} else {
+			k = kept{key: key, load: sync.OnceValues(func() ([]*packages.Package, error) { return load(context.Background(), paths) })}
+			if len(recent) == loadsKept {
+				recent = slices.Delete(recent, 0, 1)
+			}
 		}
+		recent = append(recent, k)
 		mu.Unlock()
-		return once()
+		return k.load()
 	}
 }
 
