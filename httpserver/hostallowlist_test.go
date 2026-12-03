@@ -225,7 +225,7 @@ func TestLoopbackRequest(t *testing.T) {
 			}
 			p, invalid := httpserver.ParseHostList([]string{"localhost", "webterm.example.com"}, opts...)
 			if len(invalid) != 0 {
-				t.Fatalf("unexpected invalid entries: %v", invalid)
+				t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 			}
 			if !p.Allows(req) {
 				t.Errorf("WithLoopbackExempt=%v: HostPolicy.Allows refused a remote caller sending an allowlisted Host; the doc comment's rationale for LoopbackRequest is stale", exempt)
@@ -243,20 +243,25 @@ func TestParseHostList(t *testing.T) {
 		entries     []string
 		wantActive  bool
 		wantSize    int
-		wantInvalid []string
+		wantIndexes []int
 	}{
 		{"nil is inactive", nil, false, 0, nil},
 		{"all blank is inactive", []string{"  ", "", " \t "}, false, 0, nil},
 		{"valid entries", []string{"localhost", "192.168.1.5", "Webterm.Example.COM."}, true, 3, nil},
 		{"duplicate canonicalizes to one", []string{"example.com", "EXAMPLE.com:80", "example.com."}, true, 1, nil},
-		{"pasted url reported, gate active", []string{"http://example.com"}, true, 0, []string{"http://example.com"}},
-		{"lone port reported, gate active", []string{":9848"}, true, 0, []string{":9848"}},
-		{"mixed valid and invalid", []string{"good.example", "bad/entry", ":80", "  "}, true, 1, []string{"bad/entry", ":80"}},
+		{"pasted url reported by index, gate active", []string{"http://example.com"}, true, 0, []int{0}},
+		{"lone port reported by index, gate active", []string{":9848"}, true, 0, []int{0}},
+		// The indexes are zero-based indexes into entries, so the valid entry
+		// at 0 is absent and the trailing blank at 3 is not refused.
+		{"mixed valid and invalid", []string{"good.example", "bad/entry", ":80", "  "}, true, 1, []int{1, 2}},
+		// A blank element takes an index like any other, which is what a
+		// caller mapping an index back to its own configuration depends on.
+		{"a blank element still takes an index", []string{"good.example", "", "bad/entry"}, true, 1, []int{2}},
 		{
 			"collision shapes reported, never repaired",
 			[]string{"[allowed.example]", "allowed[.]example", "allowed.example:garbage:443", "example.com.."},
 			true, 0,
-			[]string{"[allowed.example]", "allowed[.]example", "allowed.example:garbage:443", "example.com.."},
+			[]int{0, 1, 2, 3},
 		},
 		{
 			// An entry spelled with a case-fold laundering rune is reported,
@@ -265,20 +270,20 @@ func TestParseHostList(t *testing.T) {
 			"case-fold laundering entries reported",
 			[]string{"\u212Aibana.example", "k\u0130bana.example"},
 			true, 0,
-			[]string{"\u212Aibana.example", "k\u0130bana.example"},
+			[]int{0, 1},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, invalid := httpserver.ParseHostList(tc.entries)
+			p, indexes := httpserver.ParseHostList(tc.entries)
 			if p.Active() != tc.wantActive {
 				t.Errorf("Active() = %v, want %v", p.Active(), tc.wantActive)
 			}
 			if p.Size() != tc.wantSize {
 				t.Errorf("Size() = %d, want %d", p.Size(), tc.wantSize)
 			}
-			if !slices.Equal(invalid, tc.wantInvalid) {
-				t.Errorf("invalid = %v, want %v", invalid, tc.wantInvalid)
+			if !slices.Equal(indexes, tc.wantIndexes) {
+				t.Errorf("invalidIndexes = %v, want %v", indexes, tc.wantIndexes)
 			}
 		})
 	}
@@ -315,7 +320,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 	t.Run("active gate: exact-match, canonicalization, XFH cannot smuggle", func(t *testing.T) {
 		p, invalid := httpserver.ParseHostList([]string{"localhost", "192.168.1.5", "::1", "Webterm.Example.COM."})
 		if len(invalid) != 0 {
-			t.Fatalf("unexpected invalid entries: %v", invalid)
+			t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 		}
 		h := p.Middleware()(ok)
 		cases := []struct {
@@ -359,7 +364,7 @@ func TestHostPolicyMiddleware(t *testing.T) {
 			t.Fatalf("want active empty policy, got active=%v size=%d", p.Active(), p.Size())
 		}
 		if len(invalid) != 2 {
-			t.Errorf("want 2 invalid entries, got %v", invalid)
+			t.Errorf("want 2 invalid entry indexes, got %v", invalid)
 		}
 		h := p.Middleware()(ok)
 		if got, _ := do(h, "anything.example:9848", "", ""); got != http.StatusForbidden {
@@ -451,7 +456,7 @@ func TestHostPolicyMiddleware_LogsRefusal(t *testing.T) {
 		opts = append([]httpserver.HostAllowlistOption{httpserver.WithHostAllowlistLogger(slog.New(h))}, opts...)
 		p, invalid := httpserver.ParseHostList([]string{"good.example"}, opts...)
 		if len(invalid) != 0 {
-			t.Fatalf("unexpected invalid entries: %v", invalid)
+			t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 		}
 		return p, h
 	}
@@ -765,7 +770,7 @@ func TestHostPolicyIPLiteralHosts(t *testing.T) {
 	p, invalid := httpserver.ParseHostList([]string{"app.example"},
 		httpserver.WithIPLiteralHosts(true), httpserver.WithHostAllowlistLogger(discardLogger()))
 	if len(invalid) != 0 {
-		t.Fatalf("unexpected invalid entries: %v", invalid)
+		t.Fatalf("unexpected invalid entry indexes: %v", invalid)
 	}
 	h := p.Middleware()(okHandler())
 	for _, tc := range cases {
