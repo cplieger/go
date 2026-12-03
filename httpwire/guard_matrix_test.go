@@ -70,6 +70,15 @@ type matrixGuard struct {
 	wrapped map[string]httpwire.Access
 }
 
+// Codes adds the accounts outage the guard answers for a store-down
+// principal.
+func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return append(guardCodes(a), "accounts_unavailable")
+}
+
 func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
 	a := ep.Access
 	g.mu.Lock()

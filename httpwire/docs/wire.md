@@ -34,7 +34,7 @@ Every refusal is one JSON object, decoded by the same rules in Go (`DecodeEnvelo
 | `upstream` | optional: `service` in the same grammar, `status` from 100 to 599, `message` at most 512 bytes |
 | `detail` | optional, the code's typed detail: a JSON object with at most 100 members per object and 100 items per array, nested at most 8 deep (the detail itself is 1), at most 4 KiB as RFC 8785 encodes it, and every string, member names included, one line of at most 512 bytes |
 
-A member present as `null` breaks its rule, and an unknown member is ignored. `internal_error` carries the message `internal error` and nothing else. `upstream.message` is another service's text: no code or remediation depends on it.
+A member present as `null` breaks its rule, and an unknown member is ignored. `internal_error` carries the message `internal error` and nothing else. A fault before a row's handler was called (a store lookup that panicked, a wiring bug, a reader's panic) answers `internal_not_run` (500, `no_effect`) instead, so `internal_error` always means the request may have run. `upstream.message` is another service's text: no code or remediation depends on it.
 
 `outcome_unknown` (502) answers a write whose effect is not known. On a `Keyed` row the binder answers it to a run whose outcome the store does not establish, to that run's waiters and to every later request on the key until the run's `Expires`, so the write never runs twice; it is httpwire's own code, never kept from a handler. It may have run: `httpwiretest.Contract` fails a write row whose union holds it and that is not `Keyed`. A client resends with the same `Idempotency-Key`, or reads the result first.
 

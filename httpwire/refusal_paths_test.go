@@ -41,6 +41,7 @@ type driveFixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
 	store   *memStore
+	log     *logSink
 	release chan struct{}
 	version string // the document's Wire-Version
 	outage  string
@@ -144,6 +145,9 @@ func newDrive(t *testing.T) *driveFixture {
 		return httpwire.None{}, f.handlerError(answerOf(ctx))
 	})
 	c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answerOf(r.Context()) == "panic" {
+			panic("archive failed")
+		}
 		if err := httpwire.RequirePerson(r.Context(), httpwire.PersonAccountsArchive); err != nil {
 			e, _ := err.(*httpwire.Error)
 			f.catalog.WriteError(w, r, e)
@@ -151,6 +155,17 @@ func newDrive(t *testing.T) *driveFixture {
 		}
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))
+	}))
+	c.binds["live.stream"] = httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch code := answerOf(r.Context()); code {
+		case "":
+		case "panic":
+			panic("stream failed")
+		default:
+			f.refuse(w, r, httpserver.ErrorCode(code))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
 	}))
 	c.binds["events.wait"] = httpwire.Bind("events.wait", func(ctx context.Context, _ httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
 		return httpwire.Answer(http.StatusNoContent, nudge{}), f.handlerError(answerOf(ctx))
@@ -194,7 +209,8 @@ func newDrive(t *testing.T) *driveFixture {
 	})
 	f.store = newMemStore()
 	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxPerCredential: 1, MaxAnswer: 1 << 10})
-	c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+	f.log = &logSink{}
+	c.opts["logger"] = httpwire.WithLogger(slog.New(f.log))
 	api := c.mustBuild(t)
 	f.api = api
 	return f
@@ -242,6 +258,9 @@ var driveTargets = map[string]rowTarget{
 // draw, each with why the union still holds it.
 var notDriven = map[string]map[httpserver.ErrorCode]string{
 	"*": {"host_not_allowed": "httpserver's host check answers it in front of the API"},
+	"jobs.start": {
+		"internal_error": "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
+	},
 	"auth.sso": {
 		"accounts_unavailable": "a DuringOutage Public row passes the outage and asks for no account; the code is every row's",
 		"internal_error":       "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
@@ -340,7 +359,9 @@ func TestEveryRefusalPathAnswersInsideTheRowsUnion(t *testing.T) {
 }
 
 // driveEveryRow draws the codes every row may answer, from the router, the
-// floor, maintenance, the outage, the guard and the binder's write checks.
+// floor, maintenance, the outage, the guard and the binder's write checks;
+// a fault before the handler answers internal_not_run, one after it
+// internal_error.
 func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 	tg := driveTargets[ep.Name]
 	write := tg.method != http.MethodGet
@@ -349,7 +370,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 	d.send(ep.Name, "upgrade_required", header("Fixture-Version", "0"))
 	driveQuiet(d, ep.Name, write, tg.method == http.MethodGet && ep.Kind == httpwire.Stream)
 	if !ep.DuringOutage {
-		for file, code := range map[string]httpserver.ErrorCode{"accounts": "accounts_unavailable", "store": "store_unavailable", "bogus": "internal_error"} {
+		for file, code := range map[string]httpserver.ErrorCode{"accounts": "accounts_unavailable", "store": "store_unavailable", "bogus": "internal_not_run"} {
 			if mount && file == "store" {
 				continue
 			}
@@ -371,6 +392,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 		if write {
 			d.send(ep.Name, "cross_origin_refused", header(hMount, "cross_origin_refused"))
 		}
+		d.send(ep.Name, "internal_error", header(hMount, "internal_error"))
 		return
 	}
 	if write {
@@ -379,11 +401,12 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 	for _, code := range guardCodes(ep.Access) {
 		d.send(ep.Name, code, header(hGuard, string(code)))
 	}
+	d.send(ep.Name, "internal_not_run", header(hGuard, "maintenance"))
 	if !ep.Keyed {
 		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
 	}
 	if ep.Access.Class != httpwire.Public {
-		d.send(ep.Name, "internal_error", header(hCred, "-"))
+		d.send(ep.Name, "internal_not_run", header(hCred, "-"))
 	}
 }
 
@@ -404,6 +427,11 @@ func driveQuiet(d *drove, row string, write, stream bool) {
 
 // driveRowFeatures draws the codes each row's own features bring.
 func driveRowFeatures(d *drove) {
+	d.send("jobs.list", "internal_error", header(hHandler, "stray"))
+	d.send("settings.save", "internal_error", header(hHandler, "stray"))
+	d.send("events.wait", "internal_error", header(hHandler, "stray"))
+	d.send("archive.export", "internal_error", header(hHandler, "panic"))
+	d.send("live.stream", "internal_error", header(hHandler, "panic"))
 	d.send("jobs.list", "bad_query", func(tg *rowTarget) { tg.path += "?state=" + strings.Repeat("s", 17) })
 	d.send("jobs.get", "invalid_path", func(tg *rowTarget) { tg.path = "/api/jobs/" + strings.Repeat("i", 65) })
 	d.send("jobs.get", "not_found", func(tg *rowTarget) { tg.path = "/api/jobs/%2E%2E" })
@@ -424,7 +452,7 @@ func driveRowFeatures(d *drove) {
 	d.send("archive.export", "auth_recent_auth_required", header(hPerson, "auth_recent_auth_required"))
 
 	d.send("events.wait", "held_limit", header(hHold, "held_limit"))
-	d.send("live.stream", "held_limit", header(hGuard, "held_limit"))
+	d.send("live.stream", "held_limit", header(hHandler, "held_limit"))
 
 	driveKeyed(d)
 }

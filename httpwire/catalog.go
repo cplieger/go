@@ -52,6 +52,7 @@ const (
 	codeStoreDown       = "store_unavailable"
 	codeInvalidPath     = "invalid_path"
 	internalMessage     = "internal error"
+	notRunMessage       = "the server failed before running the request"
 )
 
 // libraryCodes are the codes httpwire's own layers answer, each with its
@@ -244,17 +245,20 @@ func checkLine(s string) error {
 	return nil
 }
 
-// WriteError answers e as the error envelope at its code's catalog status, in
-// a table's handler or one outside any table, keeping the caller's headers but
-// Content-Type, X-Request-Id, Cache-Control (no-store) and, with a wait,
-// Retry-After. The body always decodes with DecodeEnvelope: text is capped to
-// its bounds, and internal_error carries only "internal error". A code missing
-// from the catalog or a detail not of its SetDetail type answers internal_error,
-// and a reason or upstream service outside the grammar is left out, each logged
-// at ERROR through the serving API's WithLogger, else slog.Default(); r may be nil.
+// WriteError answers e as the error envelope at its code's catalog status,
+// keeping the caller's headers but Content-Type, X-Request-Id, Cache-Control
+// (no-store) and, with a wait, Retry-After; the body always decodes with
+// DecodeEnvelope. A code missing from the catalog or a detail not of its
+// SetDetail type answers internal_error, and a bad reason or upstream
+// service is left out, each logged at ERROR; r may be nil. Inside an API,
+// before the row's handler is called, internal_error and a guard's code
+// outside its Guard.Codes answer internal_not_run.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)
+	if markOf(r).notRun(r, env.Code) {
+		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
+	}
 	noteCode(w, env.Code)
 	env.RequestID = requestID(r, h)
 	if h.Get(httpserver.HeaderRequestID) != env.RequestID {

@@ -351,14 +351,14 @@ func TestKeyedRawRefusalBeforeTheSpool(t *testing.T) {
 	}
 }
 
-func TestKeyedRawSpoolFailureIsInternalError(t *testing.T) {
+func TestKeyedRawSpoolFailureIsInternalNotRun(t *testing.T) {
 	sf := newSpool(t)
 	if err := os.Remove(sf.dir); err != nil {
 		t.Fatal(err)
 	}
 	rec := sf.send("archive", testKey("k1"), 0)
-	if codeOf(t, rec) != "internal_error" || sf.runs() != 0 {
-		t.Errorf("answer %d %s after %d runs, want internal_error and no run", rec.Code, rec.Body, sf.runs())
+	if codeOf(t, rec) != "internal_not_run" || sf.runs() != 0 {
+		t.Errorf("answer %d %s after %d runs, want internal_not_run and no run", rec.Code, rec.Body, sf.runs())
 	}
 	if !sf.log.has("ERROR", "spool", "archive.import") {
 		t.Errorf("log = %v, want an ERROR line naming the spool and the row", sf.log.all())

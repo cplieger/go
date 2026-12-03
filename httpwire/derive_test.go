@@ -81,7 +81,8 @@ func fixtureCatalog(t testing.TB) *httpwire.Catalog {
 }
 
 // guardCodes is a fixture guard's codes: every authenticated class may be
-// unauthenticated, a key may lack its scope, and a step-up may be due.
+// unauthenticated, a key may lack its scope, a key on a PersonOnly row is
+// refused, and a step-up may be due.
 func guardCodes(a httpwire.Access) []httpserver.ErrorCode {
 	var codes []httpserver.ErrorCode
 	switch a.Class {
@@ -91,6 +92,9 @@ func guardCodes(a httpwire.Access) []httpserver.ErrorCode {
 		codes = []httpserver.ErrorCode{"auth_required"}
 	case httpwire.Key, httpwire.Scoped:
 		codes = []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
+	}
+	if a.PersonOnly {
+		codes = append(codes, "person_required")
 	}
 	if a.RecentAuth {
 		codes = append(codes, "auth_recent_auth_required")
@@ -246,7 +250,7 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 }
 
-var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"}
+var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed"}
 
 var keyedCodes = []httpserver.ErrorCode{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",

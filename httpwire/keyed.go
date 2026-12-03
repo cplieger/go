@@ -94,6 +94,7 @@ type lookupResult struct {
 	found   bool
 	held    bool
 	failed  bool
+	broke   bool // a store call panicked
 	admit   bool
 }
 
@@ -212,16 +213,18 @@ func (a *API) sweepDue(ctx context.Context) {
 	if !due {
 		return
 	}
+	defer func() {
+		s.mu.Lock()
+		close(s.sweeping)
+		s.sweeping, s.swept = nil, time.Now()
+		s.dropHolds()
+		s.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
 	if err := s.store.Sweep(ctx, s.now()); err != nil {
 		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error", err)
 	}
-	s.mu.Lock()
-	close(s.sweeping)
-	s.sweeping, s.swept = nil, time.Now()
-	s.dropHolds()
-	s.mu.Unlock()
 }
 
 // sweepIdle waits until no sweep runs, answering the count of sweeps
@@ -431,8 +434,15 @@ func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Ide
 // record of the installer's slot, or of a waiting arrival's slot when the
 // holder names that one. Each call is bounded by storeTimeout beside the
 // request's context, and a sweep started during the lookup starts it
-// again, so no end is judged by a time a sweep has passed.
-func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) lookupResult {
+// again, so no end is judged by a time a sweep has passed. A panicking
+// store call answers broke, so the claim is still released.
+func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (out lookupResult) {
+	defer func() {
+		if v := recover(); v != nil {
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", "row", ep.Name, "panic", v, "stack", string(debug.Stack()))
+			out = lookupResult{broke: true}
+		}
+	}()
 	s := a.idem
 	a.sweepDue(r.Context())
 	ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
@@ -491,6 +501,8 @@ func (a *API) lookOnce(ctx context.Context, k IdempotencyKey, c *claim) (lookupR
 func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, fp [32]byte, c *claim, ev *lookupResult) bool {
 	sum := k.Sum()
 	switch {
+	case ev.broke:
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: notRunMessage})
 	case ev.failed:
 		a.table.Catalog.WriteError(w, r, &Error{
 			Code: codeStoreDown, Message: "the server could not read its data store, and nothing ran",
@@ -585,6 +597,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 			buf.typed = true
 			a.table.Catalog.WriteError(w, r, e)
 		default:
+			markRan(r)
 			run(w, r)
 		}
 	})
@@ -632,7 +645,7 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) (out settled, leaderBody [
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
 	defer cancel()
 	at := s.now()
-	got, found, err := s.store.Confirm(ctx, kr.call.Key, ans, insert, at)
+	got, found, err := confirm(ctx, s.store, kr.call.Key, &ans, insert, at)
 	if !a.ranOwn(kr, buf, &got, found && err == nil, at, err) {
 		return settled{err: unknownOutcome()}, nil
 	}
@@ -649,6 +662,17 @@ func (a *API) settle(kr *keyedRun, buf *answerBuffer) (out settled, leaderBody [
 		return settled{rec: &got}, buf.body.Bytes()
 	}
 	return settled{rec: &got}, nil
+}
+
+// confirm is st's Confirm with a panic answered as its error, so a run
+// whose settlement panics still settles.
+func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *KeptAnswer, insert bool, at time.Time) (got KeptAnswer, found bool, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("the store's Confirm panicked: %v\n%s", v, debug.Stack())
+		}
+	}()
+	return st.Confirm(ctx, k, *ans, insert, at)
 }
 
 // ranOwn reports whether Confirm's answer got is a live record this run

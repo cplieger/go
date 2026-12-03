@@ -303,7 +303,7 @@ func TestGuardRunsBeforeDecoding(t *testing.T) {
 	}
 }
 
-func TestEmptyCredentialIsInternalError(t *testing.T) {
+func TestEmptyCredentialIsInternalNotRun(t *testing.T) {
 	for name, opt := range map[string]func(c *orderCase){
 		"the credential": func(c *orderCase) {
 			c.opts["credential"] = httpwire.WithCredential(func(*http.Request) string { return "" })
@@ -320,8 +320,8 @@ func TestEmptyCredentialIsInternalError(t *testing.T) {
 			api := o.mustBuild(t)
 			rec := answer(api, request(http.MethodGet, "/api/jobs?zz=1", ""))
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusInternalServerError || env.Code != "internal_error" || len(env.Fields) != 0 {
-				t.Errorf("answer %d %s %v, want 500 internal_error before any decode", rec.Code, env.Code, env.Fields)
+			if rec.Code != http.StatusInternalServerError || env.Code != "internal_not_run" || len(env.Fields) != 0 {
+				t.Errorf("answer %d %s %v, want 500 internal_not_run before any decode", rec.Code, env.Code, env.Fields)
 			}
 			if len(o.guarded) != 1 || len(o.handled) != 0 {
 				t.Errorf("guarded %v, handled %v; want the guard once and no handler", o.guarded, o.handled)

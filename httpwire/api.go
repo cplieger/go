@@ -107,7 +107,7 @@ type route struct {
 // no-store and owns what it sends.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(headerWireVersion, a.version)
-	r = withRequestID(w, r)
+	r = withMark(withRequestID(w, r))
 	if a.logger != nil {
 		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
 	}
@@ -194,7 +194,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	}
 	h = a.scoped(ep, h)
 	if a.o.guard != nil {
-		h = a.o.guard.Wrap(ep, h)
+		h = guarded(a.o.guard, ep, h)
 	}
 	if a.o.outage != nil && !ep.DuringOutage {
 		h = a.outage(false, h)
@@ -299,6 +299,7 @@ func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding, d *decoded) 
 	if aw.ep.Keyed {
 		a.keyed(aw, r, aw.ep, d, b.handler.ServeHTTP)
 	} else {
+		markRan(r)
 		b.handler.ServeHTTP(aw, r)
 	}
 	aw.finish()
@@ -323,6 +324,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 		a.keyed(w, r, ep, d, run)
 		return
 	}
+	markRan(r)
 	run(w, r)
 }
 
@@ -347,9 +349,13 @@ func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 }
 
 // mountHandler is a mount row's wrap, outside the mount's own guard:
-// maintenance, the accounts outage, and the wire version on a write. Each refusal runs nothing and names nothing about the
-// principal.
-func (a *API) mountHandler(ep *Endpoint, h http.Handler) http.Handler {
+// maintenance, the accounts outage, and the wire version on a write. Each
+// refusal runs nothing and names nothing about the principal.
+func (a *API) mountHandler(ep *Endpoint, mounted http.Handler) http.Handler {
+	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		markRan(r)
+		mounted.ServeHTTP(w, r)
+	}))
 	if isWrite(ep.Method) {
 		h = a.wireCheck(false, h)
 	}

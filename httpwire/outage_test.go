@@ -107,8 +107,8 @@ func TestOutageNamingNoFileIsAWiringBug(t *testing.T) {
 	api := o.mustBuild(t)
 	for _, path := range []string{"/api/jobs", "/api/auth/keys"} {
 		rec := answer(api, request(http.MethodGet, path, ""))
-		if env := envelopeOf(t, rec); env.Code != "internal_error" {
-			t.Errorf("%s: answer %d %s, want internal_error", path, rec.Code, env.Code)
+		if env := envelopeOf(t, rec); env.Code != "internal_not_run" {
+			t.Errorf("%s: answer %d %s, want internal_not_run", path, rec.Code, env.Code)
 		}
 	}
 	if *mounted || len(o.handled) != 0 || !sink.has("ERROR", "WithOutage", "settings") {
