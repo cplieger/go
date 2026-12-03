@@ -102,19 +102,9 @@ These are deliberate non-goals:
 
 [Non-goals](docs/non-goals.md) gives the reason for each.
 
-## Moving from v1
+## Upgrading
 
-- Change every import of `github.com/cplieger/go/envx` to `github.com/cplieger/go/envx/v2`.
-- `Secret` and `SecretWithSource` return a `masked.Secret` from [masked](https://github.com/cplieger/go/tree/main/masked) where they returned a `string`. Hold the `masked.Secret` in your config and call `Reveal()` where the value is sent, such as in a header or a hash. Handle the error before the value: every error returns the zero `masked.Secret`, a blank `KEY_FILE` included, so an absent secret is a `*MissingError` (with `SecretSourceNone` from `SecretWithSource`), never `IsZero()` alone. Compare two with `Equal`, since `==` on a `masked.Secret` does not compile.
-- `SecretWithSource` returns a fourth value, `keySet`, between the channel and the error. Use it in place of your own check that `KEY` was also set.
-- Replace `envx.Source{Get: f}` with `envx.Source{Lookup: g}`, where `g` is `os.LookupEnv` or a map lookup such as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`.
-- A `KEY_FILE` that is present but empty or only whitespace now fails with `ErrBlankSecretFilePath`, whatever `KEY` holds. Remove every `KEY_FILE` entry your deployment does not use, such as `AUTH_TOKEN_FILE: ${TOKEN_PATH}` with `TOKEN_PATH` unset, which reaches the app as an empty value.
-- `IsBlankSecretFilePath` is removed. Delete the call, since the secret calls now refuse a blank `KEY_FILE` themselves.
-- Secret errors no longer carry the `KEY_FILE` path, and `errors.As` no longer finds an `*fs.PathError` in them. Match the operating system's reason with `errors.Is(err, fs.ErrNotExist)` or `errors.Is(err, fs.ErrPermission)`, and delete any code that strips the path from the message.
-- The `value` attribute of the `Bool`, `Int` and `Duration` warning is now the value quoted as a Go string and capped at 64 bytes, where it was the raw value. Update a log query or alert that matches the raw value.
-- `ParseError.Error()` now reads `environment variable APP_PORT: malformed value "80a": invalid syntax`, where it was `environment variable APP_PORT: strconv.Atoi: parsing "80a": invalid syntax`: the value quoted and capped at 64 bytes, then a fixed reason, never the parser's text. Read `Value` and `Err` instead of parsing the message.
-
-Everything else carries over from v1.1.0 unchanged.
+[Upgrading](docs/migrating.md) lists, newest first, what each v2 release changed and the edits an app makes, including the move from v1.
 
 ## Documentation
 
