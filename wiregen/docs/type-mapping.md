@@ -11,11 +11,12 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - A field `encoding/json` may leave out is optional in TypeScript, `key?: T`: a field tagged `omitzero`, a field tagged `omitempty` whose type `omitempty` can find empty (never a struct), and a field promoted through an embedded pointer, which is skipped when nil. Every other field is required.
 - A required pointer field and a pointer element of a slice or map are `T | null`, as `encoding/json` writes a nil one as `null`. An optional pointer field stays `key?: T`, its `null` read as absent. A nil slice, map or `[]byte` with no pointer above it reads as empty, so its type admits no `null`.
 - A string or string enum field tagged `wiregen:"const=<value>"` is typed as that one value, so a TypeScript union of types that each pin their own value on one field narrows on that field. A field `Type FrameType` tagged `json:"type" wiregen:"const=bins"` becomes `type: "bins"`; its decoder accepts `"bins"` alone, its schema is `{"type": "string", "const": "bins"}` and its arbitrary draws `"bins"`. The tag states what the field holds, and the Go code that builds the value must set it, so test that it does.
-- A map key is typed `string`. An integer key, one that is not an `encoding.TextMarshaler`, is decimal text on the wire, so the schema gives it `propertyNames` with a decimal pattern, which does not carry the key kind's range.
+- A map key is typed `string`. An integer key, one that is not an `encoding.TextMarshaler`, is decimal text on the wire, so the schema gives it `propertyNames` with the decimal pattern `httpwire.PatternJSONInt` (a signed key) or `httpwire.PatternJSONUint` (an unsigned one), which does not carry the key kind's range.
+- An integer type maps to `number`. Its decoder and schema hold the value to an integer within its Go kind's range, clipped to JavaScript's safe integers (`Number.MAX_SAFE_INTEGER`, 2^53-1, and its negative): an `int8` from -128 to 127, a `uint8` from 0 to 255, an `int64` from -(2^53-1) to 2^53-1, a `uint64` from 0 to 2^53-1. An `int`, `uint` or `uintptr` takes the width of the `GOARCH` the packages load under: 32 bits on `386` or `arm`, 64 bits (clipped) on `amd64` or `arm64`. A `Range` bound narrows that range. A float maps to a finite `number` with no bound, in a slice or map as well.
 - `time.Time` maps to `string`, and `json.Number` to `number`. A slice of `byte`, or of any other `uint8` type without a marshaler, maps to `string`, because JSON encodes it as base64.
 - `json.RawMessage` (and `jsontext.Value`, which it aliases from Go 1.27) maps to `unknown`. It is the one opaque type wiregen lets cross the wire.
 - A type implementing `encoding.TextMarshaler` with a value receiver maps to `string`, a fixed-size array included. Marshalers are found by their method signatures, promoted methods included, as `encoding/json` finds them.
-- `json:",string"` types the field as `string`, as `encoding/json` writes the value's JSON encoding as text. It applies to a boolean, number or string with no marshaler, under at most one pointer. The decoder and the schema's `pattern` hold the text to that encoding's grammar: `"5"` for an integer, `"true"` for a boolean, `"\"a\""` for a string.
+- `json:",string"` types the field as `string`, as `encoding/json` writes the value's JSON encoding as text. It applies to a boolean, number or string with no marshaler, under at most one pointer. The decoder and the schema's `pattern` (httpwire's `PatternJSONString`, `PatternJSONNumber`, `PatternJSONInt`, `PatternJSONUint` or `PatternJSONBool`) hold the text to that encoding's grammar: `"5"` for an integer, `"true"` for a boolean, `"\"a\""` for a string.
 - A map is `{ [key: string]: V }` in the TypeScript, because JSON object keys are strings.
 - Nested collections are checked at every level, and a malformed inner array or map throws with the element's path.
 
@@ -35,6 +36,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - a fixed-size array, a channel, a function, a complex number or an `unsafe.Pointer`.
 - a map whose key is not a string, an integer or an `encoding.TextMarshaler`.
 - a bound method wiregen cannot read, or one that does not fit the field (see below).
+- an integer type whose `Range` lies outside its kind's range within JavaScript's safe integers, which no value could meet.
 - a `wiregen` tag that is not `const=<value>` or names no value; a const on a field that is not a string or string enum, on a pointer, on a field `encoding/json` can leave out or on a bounded type; a const its enum has no member for; a `wiregen` tag on a flattened embed, which pins no field; and a const on a union's tag, whose value varies by case.
 
 In a type an endpoint's `Request`, `Params` or `Query` carries, or one those reach, it also refuses a field `encoding/json` cannot decode into:
@@ -58,20 +60,32 @@ A string enum with a marshaler, or an integer enum with `MarshalJSON`, is refuse
 
 Repeated values count once, two values with one wire name are refused, and an enum with no members is refused. Enum and struct names share one namespace. A field of an enum type that is not registered is a plain `string`. The TypeScript is a string union, the decoder checks membership with `reqOneOf`, and the OpenAPI component is `{"type": "string", "enum": [...]}`.
 
+The types file also exports `ENUM_VALUES`, a read-only object keyed by each enum's TypeScript name whose value is its members in source order, so an app's test can walk every member, for example to check each has a label:
+
+```ts
+export const ENUM_VALUES = {
+  Status: ["active", "inactive", "banned"],
+} as const;
+```
+
+A types file with no enum has no `ENUM_VALUES`.
+
 ## Bounds
 
 A field type can declare its own limits through methods with a value receiver whose body is one `return` of constants. wiregen reads the constants from source without running the code, and the server's binder can call the same methods, so each limit has one source.
 
 | Method | On | Schema | Generated check |
 | --- | --- | --- | --- |
-| `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: an integer from lo to hi |
+| `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: an integer from lo to hi, each end clipped to the kind's range |
 | `MaxBytes() int` | a string type | `x-max-bytes`, plus `maxLength` at the same number | `checkBytes`: at most that many UTF-8 bytes |
-| `Pattern() string` | a string type | `pattern` | `checkPattern`: an ECMA-262 match, unanchored like JSON Schema's |
 | `Count() (lo, hi int)` | a slice type | `minItems`, `maxItems` | `checkCount`: lo to hi items |
+| `MaxItems() int` | a slice type an endpoint's `Query` field holds | `maxItems`, no `minItems` | `checkCount`: at most that many items |
 
-A pattern is checked by Go's `regexp` in the binder and by ECMA-262 in the decoder, so write it in the syntax both share: no inline flags such as `(?i)`, no POSIX classes such as `[[:alpha:]]`, and `\p{L}` with braces. `Generate` refuses a pattern Go's `regexp` does not compile.
+A string's shape is never an app's pattern: it is a named format added to wiregen with a Go check, a TS check and one shared corpus. `Generate` refuses a wire type that declares `Pattern() string`, naming the field, because the only `pattern` keywords a document carries are httpwire's fixed ones (`httpwire.IsWirePattern`), which the binder's `ParseSchema` holds it to. A fixed set of values is an enum; another shape is an `encoding.TextUnmarshaler` with `MaxBytes`, checked on the server.
 
 `maxLength` counts code points, so a generic JSON Schema validator checks only a coarse form of `MaxBytes`. The generated decoder checks the exact byte count. A slice whose `Count` lower bound is 1 or more refuses `null`, in the decoder and in the schema, because `encoding/json` decodes `null` to an empty slice below the bound. Under a pointer, `null` is the nil pointer and stays allowed.
+
+`MaxItems` bounds a query list, one parameter repeated per value, which is what httpwire's binder reads it on; at least 1. A JSON array's bound is `Count`, so a type declaring both, or a `MaxItems` type that a body, a response, an event or a registered type reaches, is refused naming the field.
 
 A pointer-receiver bound method, one whose body is not a single return of constants, an empty range, or a method on the wrong kind of type, such as `Range` on a string, is refused with the field's path.
 
@@ -83,7 +97,7 @@ The decoders follow what `encoding/json` writes:
 - A required field is refused when its key is absent, and the error names the field's path. A field mapped with a `Decoder` leaves that check to the `Decoder`.
 - A required pointer field reads `null` as `null`, its key still refused absent.
 - A required slice or map with no pointer above it reads `null` as `[]` or `{}`, and a required `[]byte` reads it as `""`, unless a `Count` lower bound refuses it.
-- An array response, an endpoint or extra success with `Array` set, reads a `null` body as `[]`, as `encoding/json` writes a handler's nil slice.
+- An array response, a success with `Array` set, reads a `null` body as `[]`, as `encoding/json` writes a handler's nil slice.
 - A pointer element of a slice or map reads `null` as `null`. Any other nil element reads as empty, as a required field does.
 - A `json.RawMessage` field, required or optional, passes `null` through as data. A required field mapped with no `Decoder` passes it through too.
 - A decoder reads only the object's own properties: a key such as `constructor` that every JavaScript object inherits is absent unless the JSON sends it, and a `__proto__` key, in a map or as a field, is kept as an own property.
@@ -172,7 +186,7 @@ In a case that lists it, the field is present and not `null`, in both directions
 
 ## Named maps
 
-A registered named map type, `type Settings map[string]json.RawMessage`, is a body of its own: an open JSON object whose keys are not known in advance. It can be listed in `Types`, or named as an endpoint's `Request` or `Response`, an extra success's `Response`, an event's data, a union case's payload or the `ErrorEnvelope`. Its key and value follow the rules of a map field, so the value is any type wiregen reads, `json.RawMessage` included, and the key is a string, an integer or an `encoding.TextMarshaler`.
+A registered named map type, `type Settings map[string]json.RawMessage`, is a body of its own: an open JSON object whose keys are not known in advance. It can be listed in `Types`, or named as a row's `Request` or a success's `Response`, an event's data or a union case's payload. Its key and value follow the rules of a map field, so the value is any type wiregen reads, `json.RawMessage` included, and the key is a string, an integer or an `encoding.TextMarshaler`.
 
 - The types file carries `export type Settings = { [key: string]: unknown };`, with the type's doc comment.
 - The decoder refuses a body that is not an object and decodes each value with the value's decoder. `null` reads as `{}`, as for a map field, because encoding/json writes a nil map as `null`.
@@ -183,7 +197,7 @@ A union or an endpoint's `Params` or `Query` cannot be a named map, because both
 
 ## Generic types
 
-An instantiation of a generic struct or named map is registered as any other type is, `wiregen.TypeRef[wire.List[wire.Peer]]()`, and an endpoint, event, union or `ErrorEnvelope` can name it the same way. A hand-written `Type` spells it as `TypeRef` does, `Type{PkgPath: "example.com/wire", Name: "List[example.com/wire.Peer]"}`. The generic declaration alone, `List`, is refused, since only an instantiation has a JSON shape. Each instantiation generates one TypeScript type, one decoder and one OpenAPI component, however many fields and endpoints name it.
+An instantiation of a generic struct or named map is registered as any other type is, `wiregen.TypeRef[wire.List[wire.Peer]]()`, and a row, event or union can name it the same way. A hand-written `Type` spells it as `TypeRef` does, `Type{PkgPath: "example.com/wire", Name: "List[example.com/wire.Peer]"}`. The generic declaration alone, `List`, is refused, since only an instantiation has a JSON shape. Each instantiation generates one TypeScript type, one decoder and one OpenAPI component, however many fields and endpoints name it.
 
 Its name is the generic type's name followed by each type argument's name, in order, joined by `_`:
 
@@ -208,6 +222,17 @@ The name joins Go names with `_`, so it is a valid TypeScript identifier and edg
 A struct that embeds an instantiation, `type Page struct { List[Peer]; Total int }`, flattens the instantiation's fields as it flattens any embedded struct, and the instantiation itself needs no registration.
 
 Register the instantiation itself when it is the whole body, as a cursor page `List[T]` is for an endpoint that returns one page, and declare a struct that embeds it only to add fields beside it. The generic type then stays the one contract every list shares, no wrapper struct exists only to give a generated type its name, and, for a generic declared in the app's own tree, every list's edges pair with the one generic declaration. A generic from another module, such as httpwire's `List`, gets no edges, as [Deadset edges file](generated-files.md#deadset-edges-file) describes.
+
+## httpwire's types
+
+A registry with a `Table` generates the httpwire types its rows reach:
+
+- `Envelope`, every error response's body, with `FieldError` and `Upstream`, the optional `upstream` member naming the service behind a failure.
+- `List[T]`, a list row's answer, under its derived name (`List_Note`): `items`, `offset` and `total` required, `next_cursor` and `prev_cursor` optional strings.
+- `Page`, embedded in a list row's `Query`, flattened to its two parameters: `cursor`, an optional string of at most 1,416 bytes with no pattern, and `limit`, an optional integer from 1 to 200, each bound read from `Cursor`'s and `Limit`'s methods.
+- `Tag`, a `TextMarshaler`, so a field of it is a string with no pattern; an `IfMatch` row's function takes it back as its `ifMatch` argument.
+
+`Envelope`, `FieldError`, `Upstream` and each `List` instantiation are types and components under those names, keyed by bare name as every registered type is, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type.
 
 ## Mappings
 
@@ -235,7 +260,7 @@ A key may name one instantiation of a generic type, spelled as `Generate`'s erro
 
 Every generated identifier is valid TypeScript. The struct and enum name overrides are cleaned to a valid identifier, with a safe fallback when nothing valid is left.
 
-The generated modules import one another, so every name they bind shares one namespace: each type's and enum's TypeScript name, each decoder (`decode<Name>`), each enum's member list (`<NAME>S`), each arbitrary, each endpoint's bindings, the validators module's exports, and the fixed exports of the events, client and arbitraries modules. `Generate` refuses two of them with one name before writing anything. Rename one through `TSNameOverride` or `EnumTSNameOverride`. The generated code names every global it uses through `globalThis`, such as `globalThis.Object`, so a type may take a global's name. A keyword, a predefined type name such as `string`, `undefined` or `globalThis` takes the suffix `Val` as a type name and is refused as an endpoint name.
+The generated modules import one another, so every name they bind shares one namespace: each type's and enum's TypeScript name, each decoder (`decode<Name>`), each enum's member list (`<NAME>S`), each arbitrary, each endpoint's bindings, the validators module's exports, the types module's `ENUM_VALUES`, and the fixed exports of the events, client and arbitraries modules (the client's include `ENDPOINTS`, `ClientResult`, `ClientOpts`, `KeyedOpts` and the transport types it imports, `Expect`, `KeyedResult`, `ActionState`, `Prepared`, `ConditionalSpec` and `NotModified`, and with a table `ERROR_CODES`, `KINDS`, `LOGGED_SOURCES`, `CHANGES` and `FEED_VERSION`, beside the `WIRE_VERSION` of any run writing a document). `Generate` refuses two of them with one name before writing anything. Rename one through `TSNameOverride` or `EnumTSNameOverride`. The generated code names every global it uses through `globalThis`, such as `globalThis.Object`, so a type may take a global's name. A keyword, a predefined type name such as `string`, `undefined` or `globalThis` takes the suffix `Val` as a type name and is refused as an endpoint's TypeScript name.
 
 An OpenAPI component name holds only ASCII letters, digits, `.`, `-` and `_`, as [OpenAPI's Components Object](https://spec.openapis.org/oas/v3.1.0#components-object) requires, so when OpenAPI files are written `Generate` refuses a type or enum whose TypeScript name holds any other character, such as `Maß`. Rename it through `TSNameOverride` or `EnumTSNameOverride`.
 

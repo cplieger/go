@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 func FuzzGenerate(f *testing.F) {

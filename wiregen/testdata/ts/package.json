@@ -1,0 +1,9 @@
+{
+  "name": "wiregen-test-packages",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cplieger/httpwire": "1.0.0-dev.8",
+    "@typescript/native": "npm:typescript@7.0.2"
+  }
+}

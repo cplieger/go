@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 )
 
 // testRegistry pairs a registry with the options every render of it takes, so

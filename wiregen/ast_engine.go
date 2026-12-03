@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/cplieger/go/httpwire"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -53,6 +54,9 @@ type fieldInfo struct {
 	// KeyRange is an integer map key's range, which encoding/json writes and
 	// reads as decimal text; nil for a string or encoding.TextMarshaler key.
 	KeyRange *[2]int64
+	// IntRange is an integer value's Go kind range clipped to JavaScript's
+	// safe integers; checkedBounds narrows it by a declared Range.
+	IntRange *[2]int64
 	// Refusals are why this field cannot cross the wire; Generate fails
 	// listing every one.
 	Refusals []string
@@ -127,8 +131,13 @@ type astEngine struct {
 	// one that reaches itself is refused rather than expanded without end.
 	expanding map[string]bool
 	gen       *generator
-	types     []*typeInfo
-	refusals  []string
+	// sizes is the target's, from the loaded packages: int, uint and
+	// uintptr are 32 or 64 bits by GOARCH.
+	sizes types.Sizes
+	// types are the TS files' types, by TS name; docTypes, a superset, the
+	// document's, which also holds those only a DocumentOnly row reaches.
+	types, docTypes []*typeInfo
+	refusals        []string
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
@@ -156,6 +165,9 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	if err := packagesError(pkgs); err != nil {
 		return nil, err
 	}
+	if e.sizes = pkgs[0].TypesSizes; e.sizes == nil {
+		return nil, errors.New("wiregen: load packages: go/packages knows no type sizes for the target; set GOARCH to an architecture the gc compiler supports")
+	}
 	allPkgs := indexPackages(pkgs)
 	e.pkgs = allPkgs
 	if err := g.discoverEnums(allPkgs); err != nil {
@@ -180,6 +192,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		return nil, err
 	}
 	e.refuseUndecodable()
+	e.refuseBodyLists()
 	if len(e.refusals) > 0 {
 		slices.Sort(e.refusals)
 		return nil, fmt.Errorf("wiregen: %d field(s) cannot cross the wire with a checked shape:\n  %s",
@@ -190,7 +203,62 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	slices.SortStableFunc(e.types, func(a, b *typeInfo) int {
 		return cmp.Compare(g.tsName(a.Name), g.tsName(b.Name))
 	})
+	e.docTypes = e.types
+	e.types = e.clientTypes()
 	return e, nil
+}
+
+// clientTypes is the types the client rows, the client's events, the
+// unions, the error envelope and Types reach, in docTypes' order.
+func (e *astEngine) clientTypes() []*typeInfo {
+	reached := map[string]bool{}
+	for _, name := range e.gen.clientRoots() {
+		e.reachTS(reached, name)
+	}
+	return slices.DeleteFunc(slices.Clone(e.docTypes), func(ti *typeInfo) bool { return !reached[ti.Name] })
+}
+
+// reachTS adds name and every type its fields name to reached.
+func (e *astEngine) reachTS(reached map[string]bool, name string) {
+	ti := e.byName[name]
+	if ti == nil || reached[name] {
+		return
+	}
+	reached[name] = true
+	for _, top := range ti.graphFields() {
+		for f := top; f != nil; f = f.Elem {
+			if f.Kind == kindStruct || f.mapRef() {
+				e.reachTS(reached, f.GoTypeName)
+			}
+		}
+	}
+}
+
+// clientRoots names the types the TS files start from: the client rows'
+// bodies and arguments, the client's events, the unions, the error
+// envelope and the leading Types the registry lists itself.
+func (g *generator) clientRoots() []string {
+	var names []string
+	for _, ep := range g.clientEndpoints() {
+		names = append(names, ep.Params.Name, ep.Query.Name, ep.Request.Name)
+		for _, s := range ep.successes() {
+			names = append(names, s.Response.Name)
+		}
+	}
+	for _, ev := range g.clientEvents() {
+		names = append(names, ev.Data.Name)
+	}
+	for _, u := range g.Unions {
+		names = append(names, u.Type.Name)
+		for _, p := range u.PayloadTypes {
+			names = append(names, p.Name)
+		}
+	}
+	names = append(names, g.errorEnvelope.Name)
+	for _, wt := range g.Types[:g.registered] {
+		names = append(names, wt.Name)
+	}
+	return names
 }
 
 // refuseUndecodable refuses each field encoding/json cannot decode in a type
@@ -198,8 +266,8 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 // reach.
 func (e *astEngine) refuseUndecodable() {
 	used := map[string]map[direction]bool{}
-	for i := range e.gen.Endpoints {
-		ep := &e.gen.Endpoints[i]
+	for i := range e.gen.endpoints {
+		ep := &e.gen.endpoints[i]
 		for _, wt := range []Type{ep.Request, ep.Params, ep.Query} {
 			e.reach(used, wt, dirRequest)
 		}
@@ -209,6 +277,71 @@ func (e *astEngine) refuseUndecodable() {
 			e.refusals = append(e.refusals, ti.inRefusals(e.gen.goName(Type{PkgPath: e.gen.typeNames[ti.Name], Name: ti.Name}))...)
 		}
 	}
+}
+
+// usedDirections returns the directions each type's component is emitted
+// in: those it is reached in from the endpoints' bodies, events and
+// the error envelope, then the response form of every other type that is not only
+// an endpoint's parameters, which become parameters instead. The walk visits
+// every field of each form it emits, so every $ref resolves.
+func (e *astEngine) usedDirections() map[string]map[direction]bool {
+	used := map[string]map[direction]bool{}
+	params := map[string]bool{}
+	for i := range e.gen.endpoints {
+		ep := &e.gen.endpoints[i]
+		e.reach(used, ep.Request, dirRequest)
+		for _, s := range ep.Successes {
+			e.reach(used, s.Response, dirResponse)
+		}
+		params[ep.Params.Name], params[ep.Query.Name] = true, true
+	}
+	for _, ev := range e.gen.Events {
+		e.reach(used, ev.Data, dirResponse)
+	}
+	e.reach(used, e.gen.errorEnvelope, dirResponse)
+	for _, wt := range e.gen.Types {
+		if len(used[wt.Name]) == 0 && !params[wt.Name] {
+			e.reach(used, wt, dirResponse)
+		}
+	}
+	return used
+}
+
+// refuseBodyLists refuses a MaxItems list in any type a JSON body, an event
+// or a registered type reaches: httpwire reads MaxItems only on a query
+// list, and a JSON array's bound is Count. A Params or Query type nothing
+// else reaches is left to scalarFields, which checks its lists.
+func (e *astEngine) refuseBodyLists() {
+	used := e.usedDirections()
+	urlTypes := map[string]bool{}
+	for i := range e.gen.endpoints {
+		urlTypes[e.gen.endpoints[i].Params.Name], urlTypes[e.gen.endpoints[i].Query.Name] = true, true
+	}
+	for _, ti := range e.types {
+		if urlTypes[ti.Name] && len(used[ti.Name]) == 0 {
+			continue
+		}
+		name := e.gen.goName(Type{PkgPath: e.gen.typeNames[ti.Name], Name: ti.Name})
+		for i := range ti.Fields {
+			if carriesList(&ti.Fields[i]) {
+				e.refusals = append(e.refusals, name+"."+ti.Fields[i].GoName+": is a query list, but a JSON body carries it; a JSON array takes Count")
+			}
+		}
+		if ti.Map != nil && carriesList(ti.Map) {
+			e.refusals = append(e.refusals, name+": holds a query list, but a JSON body carries it; a JSON array takes Count")
+		}
+	}
+}
+
+// carriesList reports whether f, or a slice element or map value under it,
+// is bounded by MaxItems.
+func carriesList(f *fieldInfo) bool {
+	for ; f != nil; f = f.Elem {
+		if f.Bounds != nil && f.Bounds.list {
+			return true
+		}
+	}
+	return false
 }
 
 // inRefusals lists why encoding/json cannot decode ti, each prefixed with
@@ -288,7 +421,7 @@ func loadConfig(ctx context.Context) *packages.Config {
 		Context: ctx,
 		Mode: packages.NeedSyntax | packages.NeedFiles | packages.NeedTypes |
 			packages.NeedTypesInfo | packages.NeedName | packages.NeedImports |
-			packages.NeedDeps,
+			packages.NeedDeps | packages.NeedTypesSizes,
 		Env: append(defaultEnv(), "CGO_ENABLED=0"),
 	}
 }
@@ -359,7 +492,7 @@ func enumMembers(ref EnumRef, pkg *packages.Package) (names, consts []string, er
 	if kindErr := checkEnumKind(ref, tn.Type()); kindErr != nil {
 		return nil, nil, kindErr
 	}
-	names, consts, err = memberNames(ref, typedConsts(pkg.Types.Scope(), tn.Type()))
+	names, consts, err = memberNames(ref, typedConsts(pkg, tn.Type()))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -429,16 +562,21 @@ func memberNames(ref EnumRef, consts []*types.Const) (names, goNames []string, e
 	return names, goNames, nil
 }
 
-// typedConsts returns the constants of exactly type t declared at scope, in
-// source order.
-func typedConsts(scope *types.Scope, t types.Type) []*types.Const {
+// typedConsts returns the constants of exactly type t declared in pkg, by
+// file name, then offset. Raw token.Pos order would follow the order the file
+// set took the files in, which go/packages leaves to concurrent parsing.
+func typedConsts(pkg *packages.Package, t types.Type) []*types.Const {
+	scope := pkg.Types.Scope()
 	var out []*types.Const
 	for _, nm := range scope.Names() {
 		if c, ok := scope.Lookup(nm).(*types.Const); ok && types.Identical(c.Type(), t) {
 			out = append(out, c)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b *types.Const) int { return cmp.Compare(a.Pos(), b.Pos()) })
+	slices.SortStableFunc(out, func(a, b *types.Const) int {
+		pa, pb := pkg.Fset.Position(a.Pos()), pkg.Fset.Position(b.Pos())
+		return cmp.Or(cmp.Compare(pa.Filename, pb.Filename), cmp.Compare(pa.Offset, pb.Offset))
+	})
 	return out
 }
 
@@ -458,7 +596,7 @@ func wireName(ref EnumRef, c *types.Const) (name string, member bool, err error)
 
 // lookupType finds wt's struct or named map, setting exactly one of st and
 // mp; an instantiation is built from its origin in pkg. A type an endpoint,
-// event, union or ErrorEnvelope names is refused under that role, with no
+// event, union or the error envelope names is refused under that role, with no
 // hint a role cannot use.
 func (e *astEngine) lookupType(pkg *packages.Package, wt Type) (t types.Type, st *types.Struct, mp *types.Named, err error) {
 	role, named := e.gen.typeRoles[wt.Name]
@@ -578,8 +716,8 @@ const (
 // or a map: URL arguments are a plain struct's fields, which the client's
 // arguments and the document's parameters both read.
 func (e *astEngine) checkURLArguments() error {
-	for i := range e.gen.Endpoints {
-		ep := &e.gen.Endpoints[i]
+	for i := range e.gen.endpoints {
+		ep := &e.gen.endpoints[i]
 		for _, a := range []struct {
 			role string
 			wt   Type
@@ -858,12 +996,12 @@ func (fi *fieldInfo) quote() {
 // quoted value's kind: the JSON grammar of a string, number or boolean
 // (https://www.rfc-editor.org/rfc/rfc8259#section-6).
 var quotedPatterns = map[wireKind]string{
-	kindString: `^"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"$`,
-	kindEnum:   `^"(?:[^"\\\x00-\x1F]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"$`,
-	kindNumber: `^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`,
-	kindInt:    `^-?(?:0|[1-9][0-9]*)$`,
-	kindUint:   `^(?:0|[1-9][0-9]*)$`,
-	kindBool:   `^(?:true|false)$`,
+	kindString: httpwire.PatternJSONString,
+	kindEnum:   httpwire.PatternJSONString,
+	kindNumber: httpwire.PatternJSONNumber,
+	kindInt:    httpwire.PatternJSONInt,
+	kindUint:   httpwire.PatternJSONUint,
+	kindBool:   httpwire.PatternJSONBool,
 }
 
 // quotable reports whether encoding/json applies the ,string option to a
@@ -975,8 +1113,11 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 		e.resolveNamedType(ut, fi)
 	case *types.Basic:
 		fi.Kind, fi.TSType = basicKind(ut)
-		if fi.Kind == kindRefused {
+		switch fi.Kind {
+		case kindRefused:
 			fi.refuse("a " + ut.Name() + " has no JSON encoding")
+		case kindInt, kindUint:
+			fi.IntRange = e.integerRange(ut.Kind())
 		}
 	case *types.Slice:
 		e.resolveSliceType(ut, fi)
@@ -1005,6 +1146,10 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	}
 	key, fullName, registered := e.gen.namedRef(ut)
 
+	if declaresPattern(ut) {
+		fi.refuse(fullName + " " + patternRefusal)
+		return
+	}
 	if stdlibWireType(pkgPath, name, fi) {
 		return
 	}
@@ -1093,6 +1238,10 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 		fi.refuse(fullName + " " + why)
 	}
 	fi.Bounds = b
+	// A Range on a non-integer leaves IntRange nil; misfit refused it above.
+	if c := fi.checkedBounds(); fi.IntRange != nil && c.hasRange && c.min > c.max {
+		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range within JavaScript's safe integers", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
+	}
 }
 
 // needDecoder records an InRefusal when encoding/json cannot decode what
@@ -1248,13 +1397,13 @@ func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	valFI := e.resolveFieldType(ut.Elem(), 0)
 	fi.Kind, fi.TSType, fi.Elem = kindMap, "{ [key: string]: "+valFI.memberTS()+" }", &valFI
 	fi.inheritRefusals("map value", &valFI)
-	planMapKey(ut.Key(), fi)
+	e.planMapKey(ut.Key(), fi)
 }
 
 // planMapKey applies encoding/json's map key rules to fi: a string key is used
 // as is, then MarshalText, then an integer's decimal text, and a key is read
 // back through UnmarshalText when it has one, else by the same rules.
-func planMapKey(key types.Type, fi *fieldInfo) {
+func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 	b, basic := key.Underlying().(*types.Basic)
 	isString := basic && b.Info()&types.IsString != 0
 	isInt := basic && b.Info()&types.IsInteger != 0
@@ -1271,7 +1420,7 @@ func planMapKey(key types.Type, fi *fieldInfo) {
 		// A map key is not addressable, so a pointer receiver's MarshalText
 		// is never called, but its UnmarshalText reads the key back, and need
 		// not accept the decimal written.
-		fi.KeyRange = integerRange(b.Kind())
+		fi.KeyRange = e.integerRange(b.Kind())
 		if unmarshals {
 			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as a decimal integer but read through UnmarshalText, which need not accept it")
 		}
@@ -1286,9 +1435,22 @@ func planMapKey(key types.Type, fi *fieldInfo) {
 	}
 }
 
-// integerRange is the range of an integer kind, clipped to JavaScript's safe
-// integers, the widest range fc.integer draws.
-func integerRange(k types.BasicKind) *[2]int64 {
+// integerRange is kindRange for the target's width of a machine-sized kind.
+func (e *astEngine) integerRange(k types.BasicKind) *[2]int64 {
+	if e.sizes.Sizeof(types.Typ[k]) == 4 {
+		switch k {
+		case types.Int:
+			k = types.Int32
+		case types.Uint, types.Uintptr:
+			k = types.Uint32
+		}
+	}
+	return kindRange(k)
+}
+
+// kindRange is the range of an integer kind, a machine-sized one at 64 bits,
+// clipped to JavaScript's safe integers, the widest range fc.integer draws.
+func kindRange(k types.BasicKind) *[2]int64 {
 	const safe = maxSafeInteger
 	switch k {
 	case types.Int8:

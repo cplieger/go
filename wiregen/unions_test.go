@@ -5,8 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/unions"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
 // timingUnion is the enum-tagged Timing fixture's Union.
@@ -103,7 +104,7 @@ func TestUnion_Decoder(t *testing.T) {
 		`      refuseKeys(o, ["scale", "offset_ms"], "$.timing");`,
 		`      const out: globalThis.Extract<Timing, { kind: "shift" }> = {`,
 		`      refuseKeys(o, ["side"], "$.shape");`,
-		"import { own, asObject, reqNum, reqRaw, reqOneOf, decodeArray, refuseKeys, type Decoder }",
+		"import { own, asObject, reqNum, reqRaw, reqOneOf, decodeArray, refuseKeys, checkRange, type Decoder }",
 		`timing: decodeTiming(reqRaw(o, "timing", "$.holder")),`,
 	} {
 		if !strings.Contains(out, want) {
@@ -356,11 +357,7 @@ func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
 	u.PayloadTypes["rename"] = wiregen.TypeRef[unions.Nested]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Rename]()}
 	r.Unions = []wiregen.Union{u}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
-	r.Endpoints = []wiregen.Endpoint{{
-		Name: "send", Method: "POST", Path: "/api/command", Kind: wiregen.KindJSON,
-		Request: wiregen.TypeRef[unions.Command](),
-	}}
+	withRows(t, r, httpwire.Endpoint{Name: "send", Method: "POST", Path: "/api/command", Request: typ[unions.Command]()})
 	doc := mustGen(t, r.openapiFile)
 	// Nested is reached only through the rename payload of a request body, so
 	// its request form exists and the request case references it.
@@ -413,7 +410,7 @@ func TestUnion_PayloadRefusals(t *testing.T) {
 // to register it as an enum, whether or not it is registered as one or
 // listed in Types too.
 func TestUnion_PayloadTypeNotAStruct(t *testing.T) {
-	const role = `union case "create" payload type github.com/cplieger/go/wiregen/v2/testdata/unions.Kind`
+	const role = `union case "create" payload type github.com/cplieger/go/wiregen/v3/testdata/unions.Kind`
 	for _, tc := range []struct {
 		name  string
 		enums []wiregen.EnumRef
@@ -452,7 +449,7 @@ func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 	u.PayloadTypes["create"] = wiregen.TypeRef[unions.Custom]()
 	r.Unions = []wiregen.Union{u}
 	err := r.generate(t.Context(), t.TempDir())
-	want := `github.com/cplieger/go/wiregen/v2/testdata/unions.Custom: is the union case "create" payload type, but implements json.Marshaler`
+	want := `github.com/cplieger/go/wiregen/v3/testdata/unions.Custom: is the union case "create" payload type, but implements json.Marshaler`
 	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "Mappings") {
 		t.Errorf("Generate() error = %v, want %q and no Mappings hint", err, want)
 	}

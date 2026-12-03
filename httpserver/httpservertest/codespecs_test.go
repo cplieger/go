@@ -65,10 +65,11 @@ var fixtureCodes = []httpserver.ErrorCode{
 }
 
 func TestWrittenCodesFindsEachWriterShape(t *testing.T) {
-	got, err := writtenCodes(t.Context(), fixtureDir)
+	scan, err := scanCodes(t.Context(), fixtureDir)
 	if err != nil {
-		t.Fatalf("writtenCodes: %v", err)
+		t.Fatalf("scanCodes: %v", err)
 	}
+	got := scan.written
 	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, fixtureCodes) {
 		t.Errorf("written codes = %q, want %q", keys, fixtureCodes)
 	}
@@ -77,12 +78,48 @@ func TestWrittenCodesFindsEachWriterShape(t *testing.T) {
 	}
 }
 
+// fixtureStatuses are the constant statuses the app fixture writes its
+// status-checked codes with; every other code is given 400.
+var fixtureStatuses = map[httpserver.ErrorCode]int{
+	"literal_code": 404, "const_code": 409, "converted_code": 409, "responder_code": 410,
+	"shared_code": 409, "concat_code": 409, "paren_code": 409, "other_value_code": 410,
+}
+
 func specsFor(codes ...httpserver.ErrorCode) map[httpserver.ErrorCode]httpserver.CodeSpec {
 	m := make(map[httpserver.ErrorCode]httpserver.CodeSpec, len(codes))
 	for _, c := range codes {
-		m[c] = httpserver.CodeSpec{Status: 400}
+		status, ok := fixtureStatuses[c]
+		if !ok {
+			status = 400
+		}
+		m[c] = httpserver.CodeSpec{Status: status}
 	}
 	return m
+}
+
+const statusDir = "testdata/codespecs/status"
+
+func TestCheckCodeSpecsStatuses(t *testing.T) {
+	specs := map[httpserver.ErrorCode]httpserver.CodeSpec{
+		"matched_code": {Status: 404}, "wrapped_code": {Status: 409}, "split_code": {Status: 400},
+		"variable_code": {Status: 400}, "unset_code": {}, "after_code": {Status: 400}, "variadic_code": {Status: 400},
+	}
+	r := record(t, func(tb testing.TB) { CheckCodeSpecs(tb, statusDir, specs) })
+	if r.fatal != "" {
+		t.Fatalf("fatal = %q", r.fatal)
+	}
+	want := []string{
+		`status.go:25:54 writes code "split_code" with status 422, but its CodeSpec Status is 400`,
+		`status.go:27:41 writes code "unset_code" with status 418, but its CodeSpec Status is 0`,
+	}
+	if len(r.errors) != len(want) {
+		t.Fatalf("failures = %q, want exactly %q", r.errors, want)
+	}
+	for i, w := range want {
+		if !strings.HasSuffix(r.errors[i], w) {
+			t.Errorf("failure %d = %q, want it to end %q", i, r.errors[i], w)
+		}
+	}
 }
 
 func TestCheckCodeSpecs(t *testing.T) {

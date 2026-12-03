@@ -79,7 +79,7 @@ const arbModel = fc.letrec<{
   ),
   HasCustomMapped: fc.record(
     {
-      // opaque: github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID is consumer-mapped, so its shape is not in wiregen's model
+      // opaque: github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID is consumer-mapped, so its shape is not in wiregen's model
       id: fc.jsonValue().filter((v) => v !== null) as unknown as fc.Arbitrary<Record<string, string>>,
       name: fc.string(),
     },
@@ -135,7 +135,7 @@ const arbModel = fc.letrec<{
   ),
   MapVal: fc.record(
     {
-      x: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      x: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
     },
     { requiredKeys: ["x"] },
   ),
@@ -233,7 +233,7 @@ const arbModel = fc.letrec<{
     fc.record(
       {
         kind: fc.constant("shift" as const),
-        ms: fc.double({ noNaN: true, noDefaultInfinity: true }),
+        ms: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       },
       { requiredKeys: ["kind"] },
     ),
@@ -241,26 +241,26 @@ const arbModel = fc.letrec<{
       {
         kind: fc.constant("linear" as const),
         scale: fc.double({ noNaN: true, noDefaultInfinity: true }),
-        offset_ms: fc.double({ noNaN: true, noDefaultInfinity: true }),
+        offset_ms: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       },
       { requiredKeys: ["kind"] },
     ),
   ),
   User: fc.record(
     {
-      age: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      age: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       address: tie("Address"),
       name: fc.string(),
       email: fc.string(),
       status: arbStatus,
       tags: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
-      id: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      id: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
     },
     { requiredKeys: ["address", "name", "status", "id"] },
   ),
   WithEmbedding: fc.record(
     {
-      id: fc.double({ noNaN: true, noDefaultInfinity: true }),
+      id: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       created_at: fc.string(),
       name: fc.string(),
     },

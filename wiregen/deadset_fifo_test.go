@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 )
 
 // Opening a FIFO for reading blocks until a writer appears (fifo(7)), so a

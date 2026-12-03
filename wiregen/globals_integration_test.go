@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
 
 // fastCheckStub types the fast-check import loosely enough to compile the
@@ -42,7 +42,7 @@ var conflict = regexp.MustCompile(`(?m)^([\w.-]+\.ts)\(\d+,\d+\): error TS(?:230
 // shadowed at the top of each generated module, and the modules must still
 // compile.
 func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
-	r := fullReg()
+	r := fullReg(t)
 	r.Types = append(r.Types, wiregen.TypeRef[basic.HasMap](), wiregen.TypeRef[basic.HasRaw]())
 	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
 	dir := tsProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
@@ -58,7 +58,7 @@ func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--noEmit"); err != nil {
+	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Fatalf("tsc refuses the generated modules before any shadow: %v\n%s", err, out)
 	}
 	globals := libGlobals(t, dir)
@@ -90,7 +90,7 @@ func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
 			}
 		}
 		// The shadows are declared to be unused, so this run allows that.
-		out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--noEmit", "--noUnusedLocals", "false")
+		out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit", "--noUnusedLocals", "false")
 		if err == nil {
 			return
 		}
@@ -118,7 +118,7 @@ func declaresTopLevel(body, name string) bool {
 // declare at the top level, except those no module may redeclare.
 func libGlobals(t *testing.T, dir string) []string {
 	t.Helper()
-	out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--listFilesOnly")
+	out, err := tsc(t, dir, "-p", "tsconfig.json", "--listFilesOnly")
 	if err != nil {
 		t.Fatalf("tsc --listFilesOnly: %v\n%s", err, out)
 	}
@@ -151,10 +151,10 @@ func libGlobals(t *testing.T, dir string) []string {
 // the client compiles and runs with its types named AbortSignal, Promise,
 // Map and TypeError.
 func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
-	r := clientRegistry()
+	r := clientRegistry(t)
 	r.TSNameOverride = map[string]string{"Item": "AbortSignal", "Job": "Promise", "Position": "Map", "Tick": "TypeError"}
 	out := runTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
-	if !strings.Contains(out, `getItem {"ok":true,"data":{"id":"a/b","name":"n"}}`) {
+	if !strings.Contains(out, `getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`) {
 		t.Errorf("node output:\n%s", out)
 	}
 }

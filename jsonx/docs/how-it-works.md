@@ -66,4 +66,4 @@ Three results follow from the last rule. `9007199254740993.0`, which is 2^53+1 a
 
 ## Cost
 
-An exponent with too many digits saturates, so the work stays bounded by the input length. Tests pin that the allocation count of `Classify` and `ParseInt64` stays the same from a 512-byte input to a 64 KB one.
+An exponent with too many digits saturates, so the work stays bounded by the input length. Tests pin that the allocation count of `Classify` and `ParseInt64` does not grow with the length of the input.

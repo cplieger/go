@@ -1,0 +1,32 @@
+// Package status writes codes at statuses for CheckCodeSpecs' status check.
+package status
+
+import (
+	"net/http"
+
+	hs "github.com/cplieger/go/httpserver/v2"
+)
+
+// refuse is shaped like WriteError: its int sits right before the code.
+func refuse(w http.ResponseWriter, r *http.Request, status int, code hs.ErrorCode, msg string) {
+	hs.WriteError(w, r, status, code, msg)
+}
+
+// later takes its status after the code, so it is not status-checked.
+func later(_ http.ResponseWriter, _ hs.ErrorCode, _ int) {}
+
+// several takes its codes variadically, so none is status-checked.
+func several(_ int, _ ...hs.ErrorCode) {}
+
+func serve(w http.ResponseWriter, r *http.Request, status int) {
+	hs.WriteError(w, r, http.StatusNotFound, "matched_code", "m")
+	refuse(w, r, http.StatusConflict, "wrapped_code", "m")
+	hs.WriteError(w, r, http.StatusBadRequest, "split_code", "m")
+	hs.WriteError(w, r, http.StatusUnprocessableEntity, "split_code", "m")
+	hs.WriteError(w, r, status, "variable_code", "m")
+	hs.WriteError(w, r, http.StatusTeapot, "unset_code", "m")
+	later(w, "after_code", http.StatusTeapot)
+	several(http.StatusTeapot, "variadic_code")
+}
+
+var _ = serve

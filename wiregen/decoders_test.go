@@ -1,12 +1,17 @@
 package wiregen_test
 
 import (
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/basic"
-	"github.com/cplieger/go/wiregen/v2/testdata/edges"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/basic"
+	"github.com/cplieger/go/wiregen/v3/testdata/client"
+	"github.com/cplieger/go/wiregen/v3/testdata/edges"
+	"github.com/cplieger/go/wiregen/v3/testdata/integers"
 )
 
 // Tests for decoder emission: the primitive validators chosen per field, the
@@ -120,7 +125,7 @@ func TestDecoders_UncoveredEmitBranches(t *testing.T) {
 		{
 			name:  "pointer collection element keeps null and typeof-guards the rest",
 			types: []wiregen.Type{wiregen.TypeRef[edges.MapOfPtrs]()},
-			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => { if (typeof v !== "number") throw new globalThis.TypeError("expected number"); return v as number; })(v), "$.map_of_ptrs.scores")`},
+			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => checkRange(((v) => { if (typeof v !== "number" || !globalThis.Number.isFinite(v)) throw new globalThis.TypeError("expected number"); return v as number; })(v), -9007199254740991, 9007199254740991, "$.map_of_ptrs.scores"))(v), "$.map_of_ptrs.scores")`},
 		},
 		{
 			name:  "nested collection element recurses with per-level validation",
@@ -205,7 +210,7 @@ func TestDecoders_OptionalPassthroughKeepsNull(t *testing.T) {
 // decoder on it, then decodes through that decoder when one is mapped and
 // casts to the mapped TS type when not.
 func TestDecoders_OptionalMappedField(t *testing.T) {
-	const customID = "github.com/cplieger/go/wiregen/v2/testdata/basic.CustomID"
+	const customID = "github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID"
 	cases := []struct {
 		name    string
 		decoder string
@@ -257,5 +262,183 @@ func TestPathNameOverride_KeyedByGoName(t *testing.T) {
 	r.PathNameOverride = map[string]string{"Addr": "the_addr"}
 	if _, err := r.decodersFile(t.Context()); err == nil || !strings.Contains(err.Error(), `PathNameOverride["Addr"]`) {
 		t.Errorf("a PathNameOverride keyed by the TS name = %v, want it refused", err)
+	}
+}
+
+const integersPkg = "github.com/cplieger/go/wiregen/v3/testdata/integers"
+
+// Each integer decodes only as an integer within its declared Range, else
+// its Go kind's range (https://go.dev/ref/spec#Numeric_types), both clipped
+// to JavaScript's safe integers (ECMA-262 Number.MAX_SAFE_INTEGER), and the
+// schema states the same bounds.
+func TestIntegerDecoders(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Counts](), wiregen.TypeRef[integers.Inner]()}
+	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+	const safe = "9007199254740991"
+	t.Run("schema", func(t *testing.T) {
+		counts := component(t, mustGen(t, r.openapiFile), "Counts")
+		for name, want := range map[string]string{
+			"i":      `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`,
+			"i64":    `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`,
+			"u64":    `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`,
+			"i8":     `{"maximum":127,"minimum":-128,"type":"integer"}`,
+			"u8":     `{"maximum":255,"minimum":0,"type":"integer"}`,
+			"small":  `{"maximum":3,"minimum":-3,"type":"integer"}`,
+			"wide":   `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`,
+			"f":      `{"type":"number"}`,
+			"list":   `{"items":{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"},"type":["array","null"]}`,
+			"values": `{"additionalProperties":{"maximum":255,"minimum":0,"type":"integer"},"type":["object","null"]}`,
+		} {
+			if got := prop(t, counts, name); got != want {
+				t.Errorf("%s schema = %s, want %s", name, got, want)
+			}
+		}
+		if got := prop(t, component(t, mustGen(t, r.openapiFile), "Inner"), "n"); got != `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}` {
+			t.Errorf("inner n schema = %s", got)
+		}
+	})
+	t.Run("decoder", func(t *testing.T) {
+		base := map[string]any{
+			"values": map[string]any{"a": 1}, "inner": map[string]any{"n": 1}, "list": []any{1},
+			"i": 1, "i64": 1, "u64": 1, "wide": 1, "f": 1.5, "i8": 1, "u8": 1, "small": 1,
+		}
+		with := func(key, raw string) string {
+			b, err := json.Marshal(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := map[string]json.RawMessage{}
+			if err := json.Unmarshal(b, &m); err != nil {
+				t.Fatal(err)
+			}
+			m[key] = json.RawMessage(raw)
+			out, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(out)
+		}
+		cases := []struct{ name, body, want string }{
+			{"base", with("i", "1"), "ok"},
+			{"int fraction", with("i", "1.5"), "$.counts.i: expected an integer from -" + safe},
+			{"int64 at 2^53-1", with("i64", safe), "ok"},
+			{"int64 at -(2^53-1)", with("i64", "-"+safe), "ok"},
+			{"int64 at 2^53", with("i64", "9007199254740992"), "$.counts.i64: expected an integer"},
+			{"int64 at -2^53", with("i64", "-9007199254740992"), "$.counts.i64: expected an integer"},
+			{"uint64 below zero", with("u64", "-1"), "$.counts.u64: expected an integer from 0 to " + safe},
+			{"uint64 at 2^53-1", with("u64", safe), "ok"},
+			{"uint8 at 255", with("u8", "255"), "ok"},
+			{"uint8 at 256", with("u8", "256"), "expected an integer from 0 to 255, got 256"},
+			{"int8 at -128", with("i8", "-128"), "ok"},
+			{"int8 at -129", with("i8", "-129"), "expected an integer from -128 to 127, got -129"},
+			{"Range at 3", with("small", "3"), "ok"},
+			{"Range at 4", with("small", "4"), "expected an integer from -3 to 3, got 4"},
+			{"Range at -4", with("small", "-4"), "expected an integer from -3 to 3, got -4"},
+			{"wide Range clipped", with("wide", "9007199254740992"), "expected an integer from 0 to " + safe},
+			{"float fraction", with("f", "2.25"), "ok"},
+			{"nested at int32 max", with("inner", `{"n":2147483647}`), "ok"},
+			{"nested past int32 max", with("inner", `{"n":2147483648}`), "expected an integer from -2147483648 to 2147483647"},
+			{"element at 2^53-1", with("list", "["+safe+"]"), "ok"},
+			{"element at 2^53", with("list", "[9007199254740992]"), "expected an integer"},
+			{"element fraction", with("list", "[0.5]"), "expected an integer"},
+			{"map value at 255", with("values", `{"a":255}`), "ok"},
+			{"map value at 256", with("values", `{"a":256}`), "expected an integer from 0 to 255, got 256"},
+		}
+		bodies := make([]string, 0, len(cases))
+		for _, c := range cases {
+			bodies = append(bodies, c.body)
+		}
+		got := decodeVerdicts(t, r, "decodeCounts", bodies)
+		for i, c := range cases {
+			if ok := c.want == "ok"; ok && got[i] != "ok" || !ok && !strings.Contains(got[i], c.want) {
+				t.Errorf("%s: verdict %q, want %q", c.name, got[i], c.want)
+			}
+		}
+	})
+}
+
+// A Range no value of its kind meets within the safe integers is refused, as
+// no value could decode.
+func TestIntegerRangeOutsideKind(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Outside]()}
+	_, err := r.typesFile(t.Context())
+	if err == nil {
+		t.Fatal("Generate accepted an unsatisfiable Range")
+	}
+	for _, want := range []string{
+		integersPkg + ".Outside.U: " + integersPkg + ".Unreachable Range 1152921504606846976 to 2305843009213693952 lies outside -9007199254740991 to 9007199254740991",
+		integersPkg + ".Outside.N: " + integersPkg + ".Narrow Range 300 to 400 lies outside 0 to 255",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not contain %q:\n%v", want, err)
+		}
+	}
+}
+
+// TestFloatElements: JSON.parse reads 1e400 as Infinity, which no Go float
+// holds and encoding/json refuses, so a float element of a slice or map is
+// refused as a float field is.
+func TestFloatElements(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Floats]()}
+	cases := []struct{ name, body, want string }{
+		{"finite", `{"list":[1.5],"values":{"a":-2}}`, "ok"},
+		{"list Infinity", `{"list":[1e400],"values":{}}`, "$.floats.list[0]: expected number"},
+		{"list -Infinity", `{"list":[-1e400],"values":{}}`, "$.floats.list[0]: expected number"},
+		{"map Infinity", `{"list":[],"values":{"a":1e400}}`, "expected number"},
+	}
+	bodies := make([]string, 0, len(cases))
+	for _, c := range cases {
+		bodies = append(bodies, c.body)
+	}
+	got := decodeVerdicts(t, r, "decodeFloats", bodies)
+	for i, c := range cases {
+		if ok := c.want == "ok"; ok && got[i] != "ok" || !ok && !strings.Contains(got[i], c.want) {
+			t.Errorf("%s: verdict %q, want %q", c.name, got[i], c.want)
+		}
+	}
+}
+
+// TestMachineIntegerWidth: int, uint and uintptr are 32 or 64 bits by
+// target (https://go.dev/ref/spec#Numeric_types), so their range comes from
+// the GOARCH the packages load under, clipped to JavaScript's safe integers.
+func TestMachineIntegerWidth(t *testing.T) {
+	const safe = "9007199254740991"
+	for _, tc := range []struct {
+		goarch, i, u string
+		past         string // the first int that does not fit, or ""
+	}{
+		{"386", `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`, `{"maximum":4294967295,"minimum":0,"type":"integer"}`, "2147483648"},
+		{"amd64", `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`, `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`, ""},
+	} {
+		t.Run(tc.goarch, func(t *testing.T) {
+			// GOOS is pinned because darwin has no 386 port
+			// (https://go.dev/doc/install/source#environment).
+			t.Setenv("GOOS", "linux")
+			t.Setenv("GOARCH", tc.goarch)
+			r := newTestRegistry()
+			r.Types = []wiregen.Type{wiregen.TypeRef[integers.Machine]()}
+			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+			machine := component(t, mustGen(t, r.openapiFile), "Machine")
+			if got := prop(t, machine, "i"); got != tc.i {
+				t.Errorf("i schema = %s, want %s", got, tc.i)
+			}
+			if got := prop(t, machine, "u"); got != tc.u {
+				t.Errorf("u schema = %s, want %s", got, tc.u)
+			}
+			if tc.past != "" {
+				got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295}`, `{"i":` + tc.past + `,"u":0}`})
+				if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") {
+					t.Errorf("verdicts = %q, want ok then the int32 range refusal", got)
+				}
+			}
+			q := newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[client.RequiredQuery](), Response: typ[client.Item]()})
+			params, _ := json.Marshal(operation(t, mustGen(t, q.openapiFile), "get", "/api/admin/users")["parameters"])
+			if want := `"schema":` + tc.i; !strings.Contains(string(params), want) {
+				t.Errorf("query parameters = %s, want the key's schema %s", params, tc.i)
+			}
+		})
 	}
 }

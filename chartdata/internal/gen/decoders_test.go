@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/chartdata"
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 )
 
 // decodeFixtures runs every frame, count and read fixture, and the read-state

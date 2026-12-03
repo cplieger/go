@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/openapi"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 )
 
-const openapiPkg = "github.com/cplieger/go/wiregen/v2/testdata/openapi"
+const openapiPkg = "github.com/cplieger/go/wiregen/v3/testdata/openapi"
 
 // boundsReg registers Create, whose fields carry every bound method.
 func boundsReg() *testRegistry {
@@ -59,7 +59,7 @@ func TestBoundsByMethod(t *testing.T) {
 	t.Run("schema keywords", func(t *testing.T) {
 		for name, want := range map[string]string{
 			"limit": `{"maximum":500,"minimum":1,"type":"integer"}`,
-			"files": `{"items":{"maxLength":510,"pattern":"^[^/]*$","type":"string","x-max-bytes":510},"maxItems":3,"minItems":1,"type":"array"}`,
+			"files": `{"items":{"maxLength":510,"type":"string","x-max-bytes":510},"maxItems":3,"minItems":1,"type":"array"}`,
 		} {
 			if got := prop(t, create, name); got != want {
 				t.Errorf("%s schema = %s, want %s", name, got, want)
@@ -70,7 +70,7 @@ func TestBoundsByMethod(t *testing.T) {
 		out := mustGen(t, r.arbitrariesFile)
 		for _, want := range []string{
 			`limit: fc.integer({ min: 1, max: 500 }),`,
-			`files: fc.array(fc.stringMatching(new globalThis.RegExp("^[^/]*$", "u")).filter((s) => new globalThis.TextEncoder().encode(s).length <= 510), { minLength: 1, maxLength: 2, size: "small", depthIdentifier: "wiregen" }),`,
+			`files: fc.array(fc.string({ maxLength: 510 }).filter((s) => new globalThis.TextEncoder().encode(s).length <= 510), { minLength: 1, maxLength: 2, size: "small", depthIdentifier: "wiregen" }),`,
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("arbitraries missing %q:\n%s", want, out)
@@ -92,7 +92,6 @@ func TestBoundsByMethod(t *testing.T) {
 			{"256 two-byte runes", body(strings.Repeat("é", 256)), "expected at most 510 UTF-8 bytes, got 512"},
 			{"510 ASCII bytes", body(strings.Repeat("a", 510)), "ok"},
 			{"511 ASCII bytes", body(strings.Repeat("a", 511)), "got 511"},
-			{"pattern", body("a/b"), "expected a match of ^[^/]*$"},
 			{"no files", body(), "expected 1 to 3 items, got 0"},
 			{"null files", strings.Replace(body("a"), `"files":["a"]`, `"files":null`, 1), "$.create.files: expected array, got null"},
 			{"four files", body("a", "b", "c", "d"), "expected 1 to 3 items, got 4"},
@@ -124,7 +123,8 @@ func TestBoundRefusals(t *testing.T) {
 		openapiPkg + ".Misbound.B: " + openapiPkg + ".PtrBound has a pointer-receiver MaxBytes",
 		openapiPkg + ".Misbound.C: " + openapiPkg + ".Computed MaxBytes must be one return of constants",
 		openapiPkg + ".Misbound.D: " + openapiPkg + ".EmptyRange Range 5 to 1 is empty",
-		openapiPkg + ".Misbound.E: " + openapiPkg + ".RE2Only Pattern is not a Go regexp",
+		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange declares Range, which bounds an integer type",
+		openapiPkg + ".Misbound.E: " + openapiPkg + ".TextRange Range 5 to 1 is empty",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)

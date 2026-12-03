@@ -22,8 +22,9 @@ func String(key Key) string {
 // Bool returns the boolean value of the environment variable key, or fallback
 // when it is unset or empty. It accepts true/1/yes/on and false/0/no/off,
 // case-insensitive, with surrounding whitespace ignored. Any other value logs
-// one Warn through slog's default logger, carrying the trimmed value, and
-// returns fallback. Use BoolStrict for a key whose value may be sensitive.
+// one Warn through slog's default logger, carrying the trimmed value quoted
+// and capped at 64 bytes, and returns fallback. Use BoolStrict for a key whose
+// value may be sensitive.
 func Bool(key Key, fallback bool) bool {
 	return Source{}.Bool(key, fallback)
 }
@@ -76,8 +77,9 @@ func parseBool(v string) (bool, error) {
 }
 
 // warnMalformed logs a malformed value with the value itself, which the
-// operator needs to fix it. Secret never routes here.
+// operator needs to fix it, quoted so a line break cannot forge a record.
+// Secret never routes here.
 func warnMalformed(key Key, value, kind string, fallback any) {
 	slog.Warn("envx: malformed value, using fallback",
-		"key", string(key), "value", value, "kind", kind, "fallback", fallback)
+		"key", string(key), "value", quoteCapped(value, valueEchoMax), "kind", kind, "fallback", fallback)
 }

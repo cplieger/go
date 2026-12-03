@@ -49,9 +49,6 @@ type Name string
 // MaxBytes bounds a Name in UTF-8 bytes.
 func (Name) MaxBytes() int { return 510 }
 
-// Pattern refuses a slash.
-func (Name) Pattern() string { return `^[^/]*$` }
-
 // Limit is a bounded integer.
 type Limit int
 
@@ -124,19 +121,19 @@ type Tick struct {
 	Seq uint64 `json:"seq"`
 }
 
-// Kind tags a Shift.
-type Kind string
+// ShiftKind tags a Shift.
+type ShiftKind string
 
 // The shift kinds.
 const (
-	KindNone  Kind = "none"
-	KindShift Kind = "shift"
+	KindNone  ShiftKind = "none"
+	KindShift ShiftKind = "shift"
 )
 
 // Shift is a union tagged by a string enum.
 type Shift struct {
-	Kind Kind   `json:"kind"`
-	Ms   *int64 `json:"ms,omitempty"`
+	Kind ShiftKind `json:"kind"`
+	Ms   *int64    `json:"ms,omitempty"`
 }
 
 // Retime is a request carrying a union.
@@ -179,11 +176,11 @@ type EmptyRange int
 // Range is empty.
 func (EmptyRange) Range() (lo, hi int64) { return 5, 1 }
 
-// RE2Only's pattern is not one Go's regexp compiles.
-type RE2Only string
+// TextRange is a string type declaring an empty Range.
+type TextRange string
 
-// Pattern has an unclosed group.
-func (RE2Only) Pattern() string { return "(a" }
+// Range is empty and bounds no integer.
+func (TextRange) Range() (lo, hi int64) { return 5, 1 }
 
 // Misbound gathers the refused bounds.
 type Misbound struct {
@@ -191,7 +188,7 @@ type Misbound struct {
 	B PtrBound   `json:"b"`
 	C Computed   `json:"c"`
 	D EmptyRange `json:"d"`
-	E RE2Only    `json:"e"`
+	E TextRange  `json:"e"`
 }
 
 // Inner's request and response schemas differ: P is optional only in a
@@ -205,4 +202,10 @@ type Inner struct {
 type Wrapper struct {
 	I Inner      `json:"i"`
 	Q ItemParams `json:"q"`
+}
+
+// RefNamed has a payload member named "$ref", a property name like any
+// other inside a schema's properties.
+type RefNamed struct {
+	Ref string `json:"$ref"`
 }

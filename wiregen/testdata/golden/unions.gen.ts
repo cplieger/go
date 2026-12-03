@@ -2,6 +2,10 @@
 
 export type Kind = "identity" | "shift" | "linear";
 
+export const ENUM_VALUES = {
+  Kind: ["identity", "shift", "linear"],
+} as const;
+
 /** Command is a union whose tag selects the type its payload decodes as. */
 export type Command =
   | {

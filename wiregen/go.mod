@@ -1,15 +1,25 @@
-module github.com/cplieger/go/wiregen/v2
+module github.com/cplieger/go/wiregen/v3
 
 go 1.27.4
 
 require (
-	github.com/cplieger/go/filesafe v1.2.0-dev.4
+	github.com/cplieger/go/errcode v1.0.0-dev.1
+	github.com/cplieger/go/filesafe v1.2.0
+	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.15
+	github.com/cplieger/go/httpwire v1.0.0-dev.8
+	github.com/cplieger/go/sealed v1.0.0-dev.5
+	github.com/cplieger/go/sse/v2 v2.3.0-dev.25
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/tools v0.53.0
 )
 
 require (
+	github.com/cplieger/go/masked v1.0.0 // indirect
+	github.com/cplieger/go/ssrf v1.1.0 // indirect
+	github.com/cplieger/go/textsafe v1.1.0 // indirect
+	github.com/cplieger/go/urlform v1.2.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )

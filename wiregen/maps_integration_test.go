@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
-	"github.com/cplieger/go/wiregen/v2/testdata/edges"
-	"github.com/cplieger/go/wiregen/v2/testdata/maps"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/edges"
+	"github.com/cplieger/go/wiregen/v3/testdata/maps"
 )
 
 // The named map decoders and the client that sends and reads them
 // type-check under tsc, and under node decode each value with its decoder,
 // read null as empty and refuse a non-object or a bad value.
 func TestMapType_DecoderRuns(t *testing.T) {
-	out := runTS(t, mapReg(), map[string]string{
+	out := runTS(t, mapReg(t), map[string]string{
 		"api-client.ts": transportTS(t),
 		"main.ts": `import { decodeLabels, decodeSettings } from "./decoders.gen.js";
 import type { Labels, Settings } from "./types.gen.js";
@@ -97,7 +97,7 @@ func TestMapType_ArbitrariesTypeCheck(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if out, err := tool(t, dir, "tsc", "-p", "tsconfig.json", "--noEmit"); err != nil {
+			if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 				t.Fatalf("tsc: %v\n%s", err, out)
 			}
 		})
