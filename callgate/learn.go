@@ -71,15 +71,19 @@ func (c *cooling) reason(service string) string {
 
 // succeeded is a success under key: the upstream answered, so the
 // credential's count, the cooldown and both curves start over, and the gate
-// owes no trial read; g.mu is held.
+// owes no trial read unless a curve hold another call started still runs;
+// g.mu is held.
 func (g *Gate) succeeded(key [32]byte) {
 	if c := g.lookup(key); c != nil {
 		c.failures = 0
 	}
 	g.cool.until, g.cool.step = time.Time{}, 0
 	g.holdStep = 0
-	g.trial.after = time.Time{}
-	g.publish(time.Now())
+	now := time.Now()
+	if !g.trial.after.After(now) {
+		g.trial.after = time.Time{}
+	}
+	g.publish(now)
 }
 
 // hold is a Limited answer: it holds the pool the answer names until the end
@@ -95,8 +99,25 @@ func (g *Gate) hold(cfg *Config, a Answer) {
 		return
 	}
 	secondary := a.Pool == "" || a.Scope == ScopeGroup
+	pool, end := g.holdEnd(cfg, a, secondary, now)
+	maps.DeleteFunc(g.holds, func(_ string, u time.Time) bool { return !u.After(now) })
+	if end.After(g.holds[pool]) {
+		g.holds[pool] = end
+	}
+	if secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil && g.group.corroborate(g, a, now, g.logger) {
+		g.groupMoved = true
+	}
+	g.publish(now)
+}
+
+// holdEnd is the pool a holds and the hold's end. One with no stated end
+// holds the whole service on the curve and owes a trial; a whole-service
+// stated end owes none unless a curve hold runs past it; g.mu is held.
+func (g *Gate) holdEnd(cfg *Config, a Answer, secondary bool, now time.Time) (string, time.Time) {
 	pool := a.Pool
-	if secondary {
+	if secondary || cfg.PoolOf == nil {
+		// With no PoolOf no attempt names a pool, so only a whole-service
+		// hold refuses.
 		pool = ""
 	}
 	end, stated := statedEnd(a, now)
@@ -108,19 +129,11 @@ func (g *Gate) hold(cfg *Config, a Answer) {
 		g.holdStep++
 		g.trial.after = end
 	}
-	if cfg.PoolOf == nil {
-		// No attempt names a pool, so only a whole-service hold refuses.
-		pool = ""
-	}
 	end = capHold(end, now, g.logger, g.name)
-	maps.DeleteFunc(g.holds, func(_ string, u time.Time) bool { return !u.After(now) })
-	if end.After(g.holds[pool]) {
-		g.holds[pool] = end
+	if stated && pool == "" && !end.Before(g.trial.after) {
+		g.trial.after = time.Time{}
 	}
-	if secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil && g.group.corroborate(g, a, now, g.logger) {
-		g.groupMoved = true
-	}
-	g.publish(now)
+	return pool, end
 }
 
 // statedEnd is the end a Limited answer states: its RetryAfter, else its

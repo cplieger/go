@@ -57,13 +57,7 @@ A gate in no group, or one built by `New`, treats a `ScopeGroup` answer as a hol
 
 ## The trial after a hold
 
-A person's `Probe` of a held gate stays refused while any hold runs. Once a hold with no stated end has passed, the gate's own curve hold or the group's backoff, the first call after it runs alone as a trial and every other call of the gate, or of the group, waits for its answer:
-
-- A success, or an answer that is no limit, releases the gate or the group.
-- A limit holds it again on the next step, the group's hold included for a group trial.
-- A call that got no answer, because it was `Transient`, its caller left or it panicked, hands the trial to the next call.
-
-Any class may take the trial, so a gate whose callers are only people, or only `Held` long polls, is never stuck waiting for a `Background` read. A hold with a stated end owes no trial.
+A group's backoff hold with no stated end is followed by a trial across the group, under the rule in [The trial after a hold](admission-and-learning.md#the-trial-after-a-hold): the first call of any member runs alone and every other member's call waits for its answer. A limit with no `Pool` on the trial, a `ScopeGroup` answer or the gate's own secondary, holds the group again, until its stated end or else on the backoff's next step. A primary limit holds that gate's pool alone and releases the group. A person's `Probe` of a held gate stays refused while any hold runs.
 
 ## Bounds
 

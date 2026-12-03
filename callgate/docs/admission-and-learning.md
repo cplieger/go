@@ -61,9 +61,18 @@ Every store call runs under the gate's records lock, never its state lock, so a 
 - A whole-service hold comes from an answer whose `Pool` is empty, or set with no stated end. The gate holds every pool until `RetryAfter`, else `Reset`, else on the curve: one minute doubling per repeat to 15 minutes. `State()` reads `slowed`.
 - A stated end is honoured exactly. The answers of one burst that meet a running curve hold add nothing, so concurrent calls never step the curve twice.
 - Every hold is cut to 24 hours, and the cut is logged at WARN naming the gate.
-- After a curve hold ends, the first call of any class runs alone and every other call waits for its answer. `Probe` neither takes nor waits for this trial, and only a hold refuses it. An answer that is no limit releases the gate, and a limit holds it again on the next step. A call that got no answer (`Transient`, `Deferred`, its caller left, a panic) hands the trial to the next one. A stated end owes no trial, so a limit with a stated end also releases the gate once that end passes.
+- After a curve hold ends, one call runs first as a trial ([The trial after a hold](#the-trial-after-a-hold)).
 
 `Wrap(next)` is the per-attempt round tripper. An attempt whose `PoolOf` names a held pool, or names no pool while any pool is held, is refused `upstream_held` and sent nowhere. A refusal from `Wrap` teaches nothing, so a call that read one pool with a 200 and was then refused on a held one leaves the cooldown count as it was. The attempt sent before the refusal is still learned, because the classifier never saw it: no answer is a `Transient` answer, since it may have run; a 429 is a limit held for its own `Retry-After` on the attempt's own pool; a status httpclient retries is an unattributed `Transient` answer; any other status teaches nothing.
+
+## The trial after a hold
+
+Once a hold with no stated end has passed, the first call of any class runs alone as a trial and every other call waits for its answer. Any class may take it, so a gate whose callers are only people, or only `Held` long polls, is never stuck waiting for a `Background` read. `Probe` neither takes nor waits for the trial, and only a hold refuses it.
+
+- A call that got an answer, a success included, releases the gate. A limit with no stated end has held it again on the curve's next step, and the trial is owed again when that hold ends.
+- A call that got no answer (`Transient`, `Deferred`, its caller left, a panic) hands the trial to the next call.
+- A curve hold that another call or `Probe` starts while the trial runs owes its own trial, whatever the running trial answers.
+- A stated end owes no trial: a whole-service limit with a stated end, learned by any call or by `Probe`, releases the gate once that end passes, unless a curve hold runs past it. A pool's stated end leaves the owed trial in place.
 
 ## The connection test
 

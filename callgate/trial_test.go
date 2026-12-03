@@ -3,6 +3,7 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -34,6 +35,40 @@ func curveHeld(t *testing.T, b *callgate.Binding) {
 	t.Helper()
 	_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{})))
 	time.Sleep(time.Minute)
+}
+
+// callsEnter starts one Background call on each of bs and fails t unless
+// want of them run before any has answered.
+func callsEnter(t *testing.T, want int32, bs ...*callgate.Binding) {
+	t.Helper()
+	var entered atomic.Int32
+	release := make(chan struct{})
+	calls := make([]<-chan error, 0, len(bs))
+	for _, b := range bs {
+		calls = append(calls, entering(t, b, callgate.Background, &entered, release, nil))
+	}
+	synctest.Wait()
+	if n := entered.Load(); n != want {
+		t.Errorf("%d calls ran before any answered, want %d", n, want)
+	}
+	close(release)
+	for _, ch := range calls {
+		<-ch
+	}
+}
+
+// burst runs a call on b1 and one on b2 at once, answered first then second in order.
+func burst(t *testing.T, b1, b2 *callgate.Binding, first, second error) {
+	t.Helper()
+	var entered atomic.Int32
+	r1, r2 := make(chan struct{}), make(chan struct{})
+	c1 := entering(t, b1, callgate.Background, &entered, r1, first)
+	c2 := entering(t, b2, callgate.Background, &entered, r2, second)
+	synctest.Wait()
+	close(r1)
+	<-c1
+	close(r2)
+	<-c2
 }
 
 func TestHalfOpenRead(t *testing.T) {
@@ -192,6 +227,113 @@ func TestHalfOpenRead(t *testing.T) {
 		for _, ch := range calls {
 			<-ch
 		}
+	})
+	for _, end := range []struct {
+		name        string
+		gate, group error
+	}{
+		{"stated", limited(callgate.Answer{RetryAfter: 30 * time.Second}), groupLimit(callgate.Answer{RetryAfter: 30 * time.Second})},
+		{"ok", okErr(http.StatusNotFound), okErr(http.StatusNotFound)},
+		{"refused", refused(), refused()},
+		{"success", nil, nil},
+	} {
+		inBubble(t, "probe_hold_outlives_trial_"+end.name, func(t *testing.T) {
+			g := newGate(t, newStore())
+			b := g.Bind(secret("key-a"))
+			curveHeld(t, b)
+			var entered atomic.Int32
+			release := make(chan struct{})
+			trial := entering(t, b, callgate.Background, &entered, release, end.gate)
+			synctest.Wait()
+			if _, err := g.Probe(t.Context(), secret("key-a"), returns(limited(callgate.Answer{}))); err == nil {
+				t.Fatal("a rate-limited Probe returned nil")
+			}
+			close(release)
+			<-trial
+			time.Sleep(2 * time.Minute)
+			other := g.Bind(secret("key-b"))
+			callsEnter(t, 1, other, other)
+		})
+		inBubble(t, "group_probe_hold_outlives_trial_"+end.name, func(t *testing.T) {
+			var s callgate.Set
+			st := newStore()
+			g1, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+			_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+			_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{})))
+			time.Sleep(time.Minute)
+			var entered atomic.Int32
+			release := make(chan struct{})
+			trial := entering(t, b1, callgate.Background, &entered, release, end.group)
+			synctest.Wait()
+			if _, err := g1.Probe(t.Context(), secret("key-a"), returns(groupLimit(callgate.Answer{}))); err == nil {
+				t.Fatal("a rate-limited Probe returned nil")
+			}
+			close(release)
+			<-trial
+			time.Sleep(2 * time.Minute)
+			callsEnter(t, 1, b2, b2)
+		})
+	}
+	inBubble(t, "burst_stated_answer_owes_none", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		burst(t, b, b, limited(callgate.Answer{}), limited(callgate.Answer{RetryAfter: 2 * time.Minute}))
+		time.Sleep(2 * time.Minute)
+		callsEnter(t, 2, b, b)
+	})
+	inBubble(t, "burst_shorter_stated_answer_keeps_trial", func(t *testing.T) {
+		b := newGate(t, newStore()).Bind(secret("key-a"))
+		burst(t, b, b, limited(callgate.Answer{}), limited(callgate.Answer{RetryAfter: 30 * time.Second}))
+		time.Sleep(time.Minute)
+		callsEnter(t, 1, b, b)
+	})
+	inBubble(t, "probe_stated_limit_owes_none", func(t *testing.T) {
+		g := newGate(t, newStore())
+		b := g.Bind(secret("key-a"))
+		curveHeld(t, b)
+		holdByProbe(t, g)
+		time.Sleep(time.Hour)
+		callsEnter(t, 2, b, b)
+	})
+	inBubble(t, "group_burst_stated_answer_owes_none", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		burst(t, b1, b2, groupLimit(callgate.Answer{}), groupLimit(callgate.Answer{RetryAfter: 2 * time.Minute}))
+		time.Sleep(2 * time.Minute)
+		callsEnter(t, 2, b1, b2)
+	})
+	inBubble(t, "group_burst_shorter_stated_answer_keeps_trial", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		burst(t, b1, b2, groupLimit(callgate.Answer{}), groupLimit(callgate.Answer{RetryAfter: 30 * time.Second}))
+		time.Sleep(time.Minute)
+		callsEnter(t, 1, b1, b2)
+	})
+	inBubble(t, "group_probe_stated_limit_owes_none", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g1, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{})))
+		time.Sleep(time.Minute)
+		if _, err := g1.Probe(t.Context(), secret("key-a"), returns(groupLimit(callgate.Answer{RetryAfter: time.Minute}))); err == nil {
+			t.Fatal("a rate-limited Probe returned nil")
+		}
+		time.Sleep(time.Minute)
+		callsEnter(t, 2, b1, b2)
+	})
+	inBubble(t, "group_trial_pool_limit_holds_pool_alone", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{})))
+		time.Sleep(time.Minute)
+		_ = b1.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(10 * time.Minute)})))
+		callsEnter(t, 2, b2, b2)
 	})
 	inBubble(t, "group", func(t *testing.T) {
 		var s callgate.Set

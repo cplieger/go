@@ -115,12 +115,9 @@ func classOf(ctx context.Context) Class {
 // refusal, with fn never run, is ErrReleased or a *RefusedError. When ctx
 // ended and fn failed, Call returns ctx's error and learns nothing. A
 // Deferred answer comes back as an upstream_reserve *RefusedError wrapping
-// fn's error; every other error comes back as fn returned it. Once a hold
-// with no stated end has passed, the first call runs alone and the rest,
-// Probe excepted, wait for its answer: an answer that is no limit, or a
-// limit with a stated end, releases them; a limit with none holds again on
-// the next step; a call that got no answer (Transient, Deferred, its caller
-// left, a panic) hands the trial to the next call.
+// fn's error; every other error comes back as fn returned it. After a hold
+// with no stated end the first call runs alone as a trial, as
+// docs/admission-and-learning.md "The trial after a hold" states.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
 	end, err := b.run(ctx, c, false, fn)
 	b.g.observeCall(c, end.result, end.took)

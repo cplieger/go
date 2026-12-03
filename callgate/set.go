@@ -290,6 +290,10 @@ func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate s
 		gr.trial.after = end
 	}
 	end = capHold(end, now, logger, gate)
+	if stated && !end.Before(gr.trial.after) {
+		// A stated end owes no trial, unless a backoff hold runs past it.
+		gr.trial.after = time.Time{}
+	}
 	if end.After(gr.until) {
 		gr.until = end
 	}

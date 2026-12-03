@@ -9,15 +9,13 @@ import (
 )
 
 // Probe runs fn, the connection test of credential, as a Person call in the
-// slots. A disable, a credential wait or a cooldown never refuses it; a
-// whole-service hold does. It neither takes nor waits for the half-open
-// trial owed after a curve hold. Of its failures it learns only a Limited
-// answer.
-// A pass is a success: it ends the credential's wait and resets its count,
-// ends a cooldown, and deletes the records naming credential (cleared
-// true), so a disabled credential comes back. A failed fn returns its
-// error; a record that cannot be read, checked or deleted returns that
-// error and clears nothing.
+// slots. Only a whole-service hold refuses it, never a disable, a credential
+// wait or a cooldown. Of its failures it learns only a Limited answer. A
+// pass is a success: it ends the credential's wait and a cooldown, resets
+// its count and deletes the records naming credential (cleared true), so a
+// disabled credential comes back. A failed fn, or a record that cannot be
+// read, checked or deleted, returns that error and clears nothing. It
+// neither takes nor waits for the trial.
 func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(context.Context) error) (cleared bool, err error) {
 	result, took := resultError, time.Duration(0)
 	defer func() { g.observeCall(Person, result, took) }()

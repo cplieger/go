@@ -49,41 +49,42 @@ func (g *Gate) gateTrials(now time.Time, take bool) (wait <-chan struct{}, run t
 }
 
 // endTrials ends the trials run ran, with a its call's answer and ok its
-// success. A success or an answer other than a limit or no answer releases
-// them, and so does a limit with a stated end, which owes no trial; a limit
-// with none holds again on the next step, the group's included; a call that
-// got no answer (Transient, Deferred, its caller left, a panic) hands the
-// trial to the next call.
+// success. A call that got an answer releases them, and a released trial
+// clears only the trial it followed: a limit with no stated end has already
+// written the next one, the group's included, and so has a hold another
+// call or Probe started meanwhile. A call that got no answer (Transient,
+// Deferred, its caller left, a panic) hands the trial to the next call.
 func (g *Gate) endTrials(run trials, a Answer, ok bool) {
 	if !run.own && !run.group {
 		return
 	}
 	now := time.Now()
-	_, stated := statedEnd(a, now)
-	released := ok || a.Kind == OK || a.Kind == Refused || a.Kind == Limited && stated
+	released := ok || a.Kind == OK || a.Kind == Refused || a.Kind == Limited
 	g.mu.Lock()
 	defer g.unlock()
 	if run.own {
-		finish(&g.trial, released)
+		finish(&g.trial, released, now)
 	}
 	if run.group {
 		gr := g.group
-		if a.Kind == Limited && a.Scope == ScopeGate {
+		if a.Kind == Limited && a.Scope == ScopeGate && a.Pool == "" {
 			gr.hold(a, now, g.logger, g.name)
 			g.groupMoved = true
 		}
 		gr.mu.Lock()
-		finish(&gr.trial, released)
+		finish(&gr.trial, released, now)
 		gr.mu.Unlock()
 	}
 }
 
-func finish(t *trial, released bool) {
+// finish ends t's run; a released t clears its owed trial unless a hold
+// still runs past now.
+func finish(t *trial, released bool, now time.Time) {
 	if t.running != nil {
 		close(t.running)
 		t.running = nil
 	}
-	if released {
+	if released && !t.after.After(now) {
 		t.after = time.Time{}
 	}
 }
