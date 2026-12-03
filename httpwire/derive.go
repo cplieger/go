@@ -29,7 +29,8 @@ const (
 var (
 	keyedUnion = []httpserver.ErrorCode{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
-		codeStoreFull, codeTooLarge, codeRecordExpired, codeRecordStale, "held_limit",
+		codeStoreFull, codeTooLarge, codeRecordExpired, codeRecordStale,
+		codeOtherSlot, codeStoreDown, "held_limit",
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, "stale_version"}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
@@ -165,7 +166,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	u.addIf(admitsKey(ep.Access.Class), "rate_limited")
 	u.addIf(ep.Kind == Stream || ep.Held, "held_limit")
 	u.addIf(t.ClientHeader != "", codeUpgrade)
-	u.addIf(!ep.DuringOutage, "store_unavailable")
+	u.addIf(!ep.DuringOutage, codeStoreDown)
 	if guardCodes != nil {
 		u.add(guardCodes(ep.Access)...)
 	}

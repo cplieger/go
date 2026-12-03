@@ -435,7 +435,9 @@ func driveKeyed(d *drove) {
 	d.send(row, "bad_body", func(tg *rowTarget) { tg.body = `{` })
 	d.send(row, "invalid_body", func(tg *rowTarget) { tg.body = `{"kind":1}` })
 	d.send(row, "body_too_large", func(tg *rowTarget) { tg.body = `{"kind":"` + strings.Repeat("k", 64<<10) + `"}` })
-	d.send(row, "job_busy", header(hHandler, "job_busy", hCred, "s:busy"))
+	d.send(row, "job_busy", func(tg *rowTarget) {
+		tg.header = []string{"Idempotency-Key", testKey("busy"), hHandler, "job_busy", hCred, "s:busy"}
+	})
 	d.send(row, "idempotency_key_required", func(tg *rowTarget) { tg.header = nil })
 	d.send(row, "idempotency_key_invalid", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", "k"} })
 
@@ -450,6 +452,10 @@ func driveKeyed(d *drove) {
 	}
 	d.send(row, "idempotency_record_expired", seeded("expired", httpwire.KeptAnswer{Status: http.StatusAccepted, Expires: time.Now().Add(-time.Second)}))
 	d.send(row, "idempotency_record_stale", seeded("stale", httpwire.KeptAnswer{Unconfirmed: true, Expires: time.Now().Add(time.Hour)}))
+	seeded("other", httpwire.KeptAnswer{Status: http.StatusAccepted, Expires: time.Now().Add(time.Hour)})
+	d.send(row, "idempotency_credential_changed", func(tg *rowTarget) {
+		tg.header = []string{"Idempotency-Key", testKey("other"), hCred, "s:another"}
+	})
 
 	big := func(tg *rowTarget) {
 		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", testKey("b"), hCred, "s:big"}

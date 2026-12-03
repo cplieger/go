@@ -12,19 +12,23 @@ import (
 // memStore is an in-memory IdempotencyStore for tests: the insert rule,
 // holders, tombstones until the slot's end and the mark, judged by the
 // time each call is handed. Load and Confirm count their calls and keep
-// the last time each was handed. Two memStores from again share one
+// the last time each was handed; onHolder and onLoad, when set, run first
+// in each call, outside its lock. Two memStores from again share one
 // state, as two releases over one file do.
 type memStore struct{ *storeState }
 
 type storeState struct {
 	records  map[[32]byte]httpwire.KeptAnswer
 	holders  map[[32]byte]holderEntry
+	onHolder func(ctx context.Context, key string)
+	onLoad   func(ctx context.Context, key string)
 	mark     time.Time
 	loadAt   time.Time
 	confirms []httpwire.KeptAnswer
 	sweeps   []time.Time
 	mu       sync.Mutex
 	loads    int
+	lookups  int // Holder calls
 }
 
 type holderEntry struct {
@@ -54,7 +58,33 @@ func (s *memStore) raise(now time.Time) {
 	}
 }
 
-func (s *memStore) Load(_ context.Context, k httpwire.IdempotencyKey, now time.Time) (httpwire.KeptAnswer, bool, error) {
+// hook runs f, when set, on ctx and key outside s's lock.
+func (s *memStore) hook(f *func(context.Context, string), ctx context.Context, key string) {
+	s.mu.Lock()
+	h := *f
+	s.mu.Unlock()
+	if h != nil {
+		h(ctx, key)
+	}
+}
+
+func (s *memStore) setHooks(onHolder, onLoad func(context.Context, string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onHolder, s.onLoad = onHolder, onLoad
+}
+
+func (s *memStore) counts() (lookups, loads int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lookups, s.loads
+}
+
+func (s *memStore) Load(ctx context.Context, k httpwire.IdempotencyKey, now time.Time) (httpwire.KeptAnswer, bool, error) {
+	s.hook(&s.onLoad, ctx, k.Key)
+	if err := ctx.Err(); err != nil {
+		return httpwire.KeptAnswer{}, false, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loads++
@@ -66,9 +96,14 @@ func (s *memStore) Load(_ context.Context, k httpwire.IdempotencyKey, now time.T
 	return owned(a), true, nil
 }
 
-func (s *memStore) Holder(_ context.Context, row, key string, now time.Time) ([32]byte, bool, error) {
+func (s *memStore) Holder(ctx context.Context, row, key string, now time.Time) ([32]byte, bool, error) {
+	s.hook(&s.onHolder, ctx, key)
+	if err := ctx.Err(); err != nil {
+		return [32]byte{}, false, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.lookups++
 	h, ok := s.holders[httpwire.HolderSum(row, key)]
 	if !ok || !now.Before(h.end) {
 		return [32]byte{}, false, nil
@@ -159,17 +194,29 @@ func (s *memStore) lastConfirm() (httpwire.KeptAnswer, bool) {
 	return s.confirms[len(s.confirms)-1], true
 }
 
-// put stores a under k as a handler's transaction would have.
+// put stores a and its holder under k as a handler's transaction would
+// have, whatever the insert rule says.
 func (s *memStore) put(k httpwire.IdempotencyKey, a httpwire.KeptAnswer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.records[k.Sum()] = owned(a)
+	s.holders[httpwire.HolderSum(k.Row, k.Key)] = holderEntry{slot: k.Sum(), end: slotEnd(&a)}
 }
 
 // faultStore is a memStore whose calls answer the errors set.
 type faultStore struct {
 	*memStore
-	load, confirm, mark, sweep error
+	holder, load, confirm, mark, sweep error
+}
+
+// Holder runs the memStore's call, its hook included, then answers the
+// holder error when set.
+func (s *faultStore) Holder(ctx context.Context, row, key string, now time.Time) ([32]byte, bool, error) {
+	slot, found, err := s.memStore.Holder(ctx, row, key, now)
+	if s.holder != nil {
+		return [32]byte{}, false, s.holder
+	}
+	return slot, found, err
 }
 
 func (s *faultStore) Load(ctx context.Context, k httpwire.IdempotencyKey, now time.Time) (httpwire.KeptAnswer, bool, error) {

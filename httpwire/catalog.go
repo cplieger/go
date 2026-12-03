@@ -48,6 +48,7 @@ const (
 	codeNotRun          = "internal_not_run"
 	codeAccountMismatch = "account_mismatch"
 	codeInvalidBody     = "invalid_body"
+	codeStoreDown       = "store_unavailable"
 	codeInvalidPath     = "invalid_path"
 	internalMessage     = "internal error"
 )
@@ -76,7 +77,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	"upgrade_required":            {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
 	"held_limit":                  {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
 	codePerson:                    {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
-	"store_unavailable":           {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
+	codeStoreDown:                 {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:                  {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	codeMaintenance:               {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then retry.", NoEffect: true},
 	codeOutcome:                   {Status: http.StatusBadGateway, Remediation: "Check the result before sending it again; the action may have run."},

@@ -370,7 +370,7 @@ func (a *API) outage(mount bool, next http.Handler) http.Handler {
 			return
 		case "store":
 			if !mount {
-				a.table.Catalog.WriteError(w, r, &Error{Code: "store_unavailable", Message: "the data store cannot open"})
+				a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreDown, Message: "the data store cannot open"})
 				return
 			}
 		default:

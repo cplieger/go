@@ -391,8 +391,8 @@ func TestStoreErrors(t *testing.T) {
 	t.Run("load", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: &faultStore{memStore: newMemStore(), load: errors.New("disk gone")}}, nil)
 		rec := kf.quickJob(testKey("l"))
-		if codeOf(t, rec) != "internal_error" || kf.runsOf("jobs.quick") != 0 || !kf.log.has("ERROR", "row=jobs.quick", "disk gone") {
-			t.Errorf("answered %d %s after %d runs, log %q; want internal_error, no run, an ERROR line", rec.Code, rec.Body, kf.runsOf("jobs.quick"), kf.log.all())
+		if codeOf(t, rec) != "store_unavailable" || kf.runsOf("jobs.quick") != 0 || !kf.log.has("ERROR", "row=jobs.quick", "disk gone") {
+			t.Errorf("answered %d %s after %d runs, log %q; want store_unavailable, no run, an ERROR line", rec.Code, rec.Body, kf.runsOf("jobs.quick"), kf.log.all())
 		}
 	})
 	t.Run("confirm", func(t *testing.T) {

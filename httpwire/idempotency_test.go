@@ -743,8 +743,8 @@ func TestFingerprint(t *testing.T) {
 	})
 	t.Run("another credential", func(t *testing.T) {
 		rec := post("/api/jobs/quick", `{"kind":"a","size":2}`, testKey("f"), "Credential", "k:2")
-		if rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 2 {
-			t.Errorf("answer %d %s, want a run of its own", rec.Code, rec.Body)
+		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_credential_changed" || kf.runsOf("jobs.quick") != 1 {
+			t.Errorf("answer %d %s after %d runs, want 409 idempotency_credential_changed and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 		}
 	})
 	t.Run("the request's path and query", func(t *testing.T) {

@@ -250,7 +250,8 @@ var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "ho
 
 var keyedCodes = []httpserver.ErrorCode{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
-	"idempotency_store_full", "idempotency_answer_too_large", "idempotency_record_expired", "idempotency_record_stale", "held_limit",
+	"idempotency_store_full", "idempotency_answer_too_large", "idempotency_record_expired", "idempotency_record_stale",
+	"idempotency_credential_changed", "store_unavailable", "held_limit",
 }
 
 func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slices.Concat(parts...) }
@@ -260,7 +261,7 @@ func TestUnionOfEachRow(t *testing.T) {
 		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
 		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
 		"jobs.start": join([]httpserver.ErrorCode{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
-			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden"}, everyRow),
+			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
 		"settings.save": join([]httpserver.ErrorCode{
 			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
 			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "auth_recent_auth_required",

@@ -28,39 +28,76 @@ const storeTimeout = 10 * time.Second
 // sweepEvery is how often the binder asks its store to sweep.
 const sweepEvery = time.Hour
 
-// keyedRuns holds every Keyed row's runs in flight, which a request with
-// the same slot joins, beside the store of settled answers.
+// The lookup-only claims an arrival past MaxPerCredential or maxEntries
+// may take, per credential and overall.
+const (
+	spareCred = 16
+	spareAll  = 1000
+)
+
+// keyedRuns holds every Keyed row's claims, one per (row, key), beside the
+// store of settled answers.
 type keyedRuns struct {
-	claims  map[[32]byte]*claim // by IdempotencyKey.Sum
-	byCred  map[[32]byte]int    // claims by CredentialSum
+	claims  map[[32]byte]*claim // by HolderSum
+	byCred  map[[32]byte]int    // counted claims by CredentialSum
+	spares  map[[32]byte]int    // lookup-only claims by CredentialSum
 	store   IdempotencyStore
 	observe func(IdempotencyEvent)
 	logged  map[string]bool // rows whose oversize answer with no Result was logged
 	stale   map[string]bool // rows whose stale record was logged
 	// last is the binder's time: never behind the store's mark or any
 	// time the binder handed out.
-	last     time.Time
-	swept    time.Time // monotonic
-	lim      idemLimits
-	mu       sync.Mutex
-	sweeping bool
+	last  time.Time
+	swept time.Time // monotonic
+	// sweeping is open while a sweep runs; sweepGen counts the sweeps
+	// started, so a lookup sees one that began during it.
+	sweeping   chan struct{}
+	lim        idemLimits
+	sweepGen   uint64
+	spareCount int
+	mu         sync.Mutex
 }
 
-// claim is one run in flight. kept is set before done closes, and stays
-// nil when the run kept nothing, so its waiters claim the slot again.
+// claim holds one (row, key) from its installation through its lookup
+// and, once admitted, its run. ev is set before looked closes; kept is set
+// before done closes, and stays nil when the run kept nothing, so its
+// waiters claim the key again.
 type claim struct {
-	done chan struct{}
-	kept *KeptAnswer
-	end  time.Time // the run's row deadline, under keyedRuns.mu
-	fp   [32]byte
+	looked  chan struct{}
+	done    chan struct{}
+	kept    *KeptAnswer
+	end     time.Time        // the run's row deadline, under keyedRuns.mu
+	waiting []IdempotencyKey // arrivals waiting on the lookup, under keyedRuns.mu
+	ev      lookupResult
+	slot    [32]byte
+	fp      [32]byte
+	cred    [32]byte
+	looking bool // under keyedRuns.mu
+	spare   bool // a lookup-only claim, never admitted
+}
+
+// lookupResult is what one lookup read for its (row, key) at the binder's
+// time at: a record under recSlot, a holder naming another slot, a store
+// that did not answer, or nothing, which admits the installer.
+type lookupResult struct {
+	at      time.Time
+	rec     KeptAnswer
+	recSlot [32]byte
+	holder  [32]byte
+	found   bool
+	held    bool
+	failed  bool
+	admit   bool
 }
 
 type claimState uint8
 
 const (
 	claimMine claimState = iota + 1
+	claimWait
 	claimJoin
 	claimReused
+	claimOtherSlot
 	claimFull
 )
 
@@ -124,7 +161,7 @@ func latest(a, b time.Time) time.Time {
 
 func newKeyedRuns(o IdempotencyOptions, l idemLimits, mark time.Time) *keyedRuns {
 	return &keyedRuns{
-		claims: map[[32]byte]*claim{}, byCred: map[[32]byte]int{}, store: o.Store, observe: o.Observer,
+		claims: map[[32]byte]*claim{}, byCred: map[[32]byte]int{}, spares: map[[32]byte]int{}, store: o.Store, observe: o.Observer,
 		logged: map[string]bool{}, stale: map[string]bool{}, lim: l, last: mark.Round(0), swept: time.Now(),
 	}
 }
@@ -144,8 +181,11 @@ func (s *keyedRuns) now() time.Time {
 func (a *API) sweepDue(ctx context.Context) {
 	s := a.idem
 	s.mu.Lock()
-	due := !s.sweeping && time.Since(s.swept) >= sweepEvery
-	s.sweeping = s.sweeping || due
+	due := s.sweeping == nil && time.Since(s.swept) >= sweepEvery
+	if due {
+		s.sweeping = make(chan struct{})
+		s.sweepGen++
+	}
 	s.mu.Unlock()
 	if !due {
 		return
@@ -156,41 +196,117 @@ func (a *API) sweepDue(ctx context.Context) {
 		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error", err)
 	}
 	s.mu.Lock()
-	s.sweeping, s.swept = false, time.Now()
+	close(s.sweeping)
+	s.sweeping, s.swept = nil, time.Now()
 	s.mu.Unlock()
 }
 
-// claim answers what a request on slot sum with fingerprint fp meets: a
-// run in flight to join or refuse by fingerprint, the bounds on runs in
-// flight, or a new run of its own.
-func (s *keyedRuns) claim(sum, cred, fp [32]byte) (*claim, claimState) {
+// sweepIdle waits until no sweep runs, answering the count of sweeps
+// started.
+func (s *keyedRuns) sweepIdle(ctx context.Context) (uint64, error) {
+	for {
+		s.mu.Lock()
+		ch, gen := s.sweeping, s.sweepGen
+		s.mu.Unlock()
+		if ch == nil {
+			return gen, nil
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+}
+
+func (s *keyedRuns) sweptSince(gen uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.claims[sum]; c != nil {
-		if c.fp != fp {
+	return s.sweepGen != gen
+}
+
+// claim answers what an arrival for k on (row, key) hs meets: a lookup in
+// flight to wait on, an admitted run to join or refuse by slot and
+// fingerprint, or a claim of its own, counted toward its credential's
+// bounds or taken from the reserve; past both it is full.
+func (s *keyedRuns) claim(hs, fp [32]byte, k IdempotencyKey) (*claim, claimState) {
+	sum, cred := k.Sum(), CredentialSum(k.Credential)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.claims[hs]; c != nil {
+		switch {
+		case c.looking:
+			c.waiting = append(c.waiting, k)
+			return c, claimWait
+		case c.slot != sum:
+			return nil, claimOtherSlot
+		case c.fp != fp:
 			return nil, claimReused
 		}
 		return c, claimJoin
 	}
-	if s.byCred[cred] >= s.lim.perCred || len(s.claims) >= maxEntries {
+	c := &claim{slot: sum, fp: fp, cred: cred, looking: true, looked: make(chan struct{}), done: make(chan struct{})}
+	switch {
+	case s.byCred[cred] < s.lim.perCred && len(s.claims)-s.spareCount < maxEntries:
+		s.byCred[cred]++
+	case s.spares[cred] < spareCred && s.spareCount < spareAll:
+		c.spare = true
+		s.spares[cred]++
+		s.spareCount++
+	default:
 		return nil, claimFull
 	}
-	c := &claim{fp: fp, done: make(chan struct{})}
-	s.claims[sum] = c
-	s.byCred[cred]++
+	s.claims[hs] = c
 	return c, claimMine
 }
 
-func (s *keyedRuns) release(sum, cred [32]byte, c *claim, kept *KeptAnswer) {
+// waiterOn answers the key of an arrival waiting on c whose slot is slot.
+func (s *keyedRuns) waiterOn(c *claim, slot [32]byte) (IdempotencyKey, bool) {
 	s.mu.Lock()
-	c.kept = kept
-	delete(s.claims, sum)
-	s.byCred[cred]--
-	if s.byCred[cred] == 0 {
-		delete(s.byCred, cred)
+	defer s.mu.Unlock()
+	for _, k := range c.waiting {
+		if k.Sum() == slot {
+			return k, true
+		}
+	}
+	return IdempotencyKey{}, false
+}
+
+// endLookup publishes c's lookup to its waiters. An admitted claim stays
+// for its run; any other is released.
+func (s *keyedRuns) endLookup(hs [32]byte, c *claim, ev *lookupResult, admitted bool) {
+	s.mu.Lock()
+	c.ev, c.looking, c.waiting = *ev, false, nil
+	if !admitted {
+		s.drop(hs, c)
 	}
 	s.mu.Unlock()
+	close(c.looked)
+	if !admitted {
+		close(c.done)
+	}
+}
+
+func (s *keyedRuns) release(hs [32]byte, c *claim, kept *KeptAnswer) {
+	s.mu.Lock()
+	c.kept = kept
+	s.drop(hs, c)
+	s.mu.Unlock()
 	close(c.done)
+}
+
+// drop removes c and its count; the caller holds s.mu.
+func (s *keyedRuns) drop(hs [32]byte, c *claim) {
+	delete(s.claims, hs)
+	counts := s.byCred
+	if c.spare {
+		counts = s.spares
+		s.spareCount--
+	}
+	counts[c.cred]--
+	if counts[c.cred] == 0 {
+		delete(counts, c.cred)
+	}
 }
 
 func (s *keyedRuns) setEnd(c *claim, end time.Time) {
@@ -214,9 +330,10 @@ func (s *keyedRuns) event(row string, o IdempotencyOutcome) {
 	}
 }
 
-// keyed runs a Keyed row's request at most once per slot: a request whose
-// slot holds a record or a run in flight is answered from it, and run
-// answers a new one.
+// keyed runs a Keyed row's request at most once per slot. One claim per
+// (row, key) is installed before the lookup; an arrival meeting a lookup
+// in flight is answered from what it read, and one meeting a run joins or
+// is refused by slot and fingerprint.
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	fp, err := fingerprint(ep.Name, d)
 	if err != nil {
@@ -224,56 +341,146 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
-	s := a.idem
 	k := IdempotencyKey{Credential: CredentialOf(r.Context()), Row: ep.Name, Key: d.key}
-	sum, cred := k.Sum(), CredentialSum(k.Credential)
-	for {
-		c, state := s.claim(sum, cred, fp)
-		switch state {
-		case claimReused:
-			a.reused(w, r, ep)
-			return
-		case claimFull:
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now", RetryAfter: time.Minute})
-			return
-		case claimJoin:
-			if a.join(w, r, ep, fp, c) {
-				return
-			}
-			continue
-		case claimMine:
-		}
-		if !a.loaded(w, r, ep, k, c) {
-			a.runClaim(w, r, ep, k, c, d, run)
-		}
-		return
+	for done := false; !done; {
+		done = a.arrive(w, r, ep, k, fp, d, run)
 	}
 }
 
-// loaded answers slot k from its record or tombstone in the store,
-// reporting whether it answered. Its answer is handed to the claim's
-// waiters too.
-func (a *API) loaded(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) bool {
+// arrive answers one arrival of request k on its (row, key), reporting
+// false when the claim it met settled nothing for it, so it claims again.
+func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, fp [32]byte, d *decoded, run http.HandlerFunc) bool {
 	s := a.idem
-	sum, cred := k.Sum(), CredentialSum(k.Credential)
-	a.sweepDue(r.Context())
-	kept, found, err := s.store.Load(r.Context(), k, s.now())
-	switch {
-	case err != nil:
-		s.release(sum, cred, c, nil)
-		a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not load a key", "row", ep.Name, "error", err)
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
+	hs := HolderSum(k.Row, k.Key)
+	c, state := s.claim(hs, fp, k)
+	switch state {
+	case claimReused:
+		a.reused(w, r, ep)
 		return true
-	case found && (kept.Unconfirmed || a.staleRefusal(r, ep, &kept)):
-		s.release(sum, cred, c, nil)
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeRecordStale, Message: "the server holds a record of this request it can no longer replay"})
+	case claimOtherSlot:
+		a.otherSlot(w, r)
 		return true
-	case found:
-		s.release(sum, cred, c, &kept)
-		a.replay(w, r, ep, c.fp, &kept, false)
+	case claimFull:
+		a.storeFull(w, r)
+		return true
+	case claimJoin:
+		return a.join(w, r, ep, fp, c)
+	case claimWait:
+		select {
+		case <-c.looked:
+			return a.fromLookup(w, r, ep, k, fp, c, &c.ev)
+		case <-r.Context().Done():
+			return true
+		}
+	case claimMine:
+	}
+	ev := a.lookup(r, ep, k, c)
+	if ev.admit && !c.spare {
+		s.endLookup(hs, c, &ev, true)
+		a.runClaim(w, r, ep, k, hs, c, d, run, ev.at)
 		return true
 	}
-	return false
+	s.endLookup(hs, c, &ev, false)
+	return a.fromLookup(w, r, ep, k, fp, c, &ev)
+}
+
+// lookup reads c's (row, key) at one binder time: its holder, then the
+// record of the installer's slot, or of a waiting arrival's slot when the
+// holder names that one. Each call is bounded by storeTimeout beside the
+// request's context, and a sweep started during the lookup starts it
+// again, so no end is judged by a time a sweep has passed.
+func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) lookupResult {
+	s := a.idem
+	a.sweepDue(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
+	defer cancel()
+	for {
+		gen, err := s.sweepIdle(ctx)
+		var ev lookupResult
+		if err == nil {
+			ev, err = a.lookOnce(ctx, k, c)
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			if r.Context().Err() == nil {
+				a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not look up a key", "row", ep.Name, "error", err)
+			}
+			return lookupResult{failed: true}
+		}
+		if !s.sweptSince(gen) {
+			return ev
+		}
+	}
+}
+
+func (a *API) lookOnce(ctx context.Context, k IdempotencyKey, c *claim) (lookupResult, error) {
+	s := a.idem
+	ev := lookupResult{at: s.now()}
+	slot, held, err := s.store.Holder(ctx, k.Row, k.Key, ev.at)
+	if err != nil {
+		return ev, err
+	}
+	ev.holder, ev.held = slot, held
+	load := k
+	if held && slot != c.slot {
+		var waiting bool
+		if load, waiting = s.waiterOn(c, slot); !waiting {
+			return ev, nil
+		}
+	}
+	rec, found, err := s.store.Load(ctx, load, ev.at)
+	if err != nil {
+		return ev, err
+	}
+	if found {
+		ev.rec, ev.recSlot, ev.found = rec, load.Sum(), true
+	}
+	ev.admit = !found && (!ev.held || ev.holder == c.slot)
+	return ev, nil
+}
+
+// fromLookup answers request k with fingerprint fp from the lookup ev of
+// claim c, reporting whether it answered: a lookup that admitted its
+// installer, or one that read no record of k's own slot under a holder
+// naming it, answers nothing, so the caller claims again.
+func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, fp [32]byte, c *claim, ev *lookupResult) bool {
+	sum := k.Sum()
+	switch {
+	case ev.failed:
+		a.table.Catalog.WriteError(w, r, &Error{
+			Code: codeStoreDown, Message: "the server could not read its data store, and nothing ran",
+			remediation: "Resend with the same Idempotency-Key.",
+		})
+	case ev.found && ev.recSlot == sum:
+		a.answerRecord(w, r, ep, fp, &ev.rec)
+	case ev.held && ev.holder != sum:
+		a.otherSlot(w, r)
+	case ev.admit && c.spare:
+		a.storeFull(w, r)
+	default:
+		return false
+	}
+	return true
+}
+
+// answerRecord replays a stored record, or answers idempotency_record_stale
+// for one the store marks Unconfirmed or the table can no longer replay.
+func (a *API) answerRecord(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, kept *KeptAnswer) {
+	if kept.Unconfirmed || a.staleRefusal(r, ep, kept) {
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeRecordStale, Message: "the server holds a record of this request it can no longer replay"})
+		return
+	}
+	a.replay(w, r, ep, fp, kept, false)
+}
+
+func (a *API) otherSlot(w http.ResponseWriter, r *http.Request) {
+	a.table.Catalog.WriteError(w, r, &Error{Code: codeOtherSlot, Message: "this Idempotency-Key is held under another credential"})
+}
+
+func (a *API) storeFull(w http.ResponseWriter, r *http.Request) {
+	a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now", RetryAfter: time.Minute})
 }
 
 // join waits, through the hold, for the run in flight on c. It answers
@@ -300,14 +507,14 @@ func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]
 }
 
 // runClaim runs the typed stage, then the handler, for slot k under the
-// run's budget, and confirms its answer by the kept rule. The claim is
-// released when the handler returns, a panic included, which keeps
-// nothing.
-func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim, d *decoded, run http.HandlerFunc) {
+// run's budget from now, its lookup's time, and confirms its answer by the
+// kept rule. The claim is released when the handler returns, a panic
+// included, which keeps nothing.
+func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, hs [32]byte, c *claim, d *decoded, run http.HandlerFunc, now time.Time) {
 	s := a.idem
 	var kept *KeptAnswer
-	defer func() { s.release(k.Sum(), CredentialSum(k.Credential), c, kept) }()
-	now, budget := s.now(), runBudget(r)
+	defer func() { s.release(hs, c, kept) }()
+	budget := runBudget(r)
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 	end, _ := ctx.Deadline()
