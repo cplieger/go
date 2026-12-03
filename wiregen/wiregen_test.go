@@ -691,9 +691,26 @@ func TestGolden_Decoders(t *testing.T) {
 	goldenCompare(t, "testdata/golden/decoders.gen.ts", mustGen(t, goldenRegistry().decodersFile))
 }
 
+// goldenWriteMode reports whether -update asks to rewrite the goldens. CI
+// compares them and never writes them, so the flag is refused there before
+// anything is written or deleted.
+func goldenWriteMode() (bool, error) {
+	if !*update {
+		return false, nil
+	}
+	if os.Getenv("CI") != "" {
+		return false, errors.New("-update is refused in CI, which compares the goldens and never writes them")
+	}
+	return true, nil
+}
+
 func goldenCompare(t *testing.T, path, got string) {
 	t.Helper()
-	if *update {
+	write, err := goldenWriteMode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if write {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -930,5 +947,34 @@ func TestGenerate_ConstantsOnly(t *testing.T) {
 	}
 	if !strings.Contains(string(content), "export const BAR = -1;") {
 		t.Errorf("missing BAR, got:\n%s", content)
+	}
+}
+
+// GitHub Actions sets CI for every step
+// (https://docs.github.com/actions/reference/variables-reference), and CI
+// compares goldens, never writes them. Serial (no t.Parallel): it sets the
+// update flag and t.Setenv changes process state.
+func TestGoldenUpdateRefusedInCI(t *testing.T) {
+	saved := *update
+	t.Cleanup(func() { *update = saved })
+	for _, c := range []struct {
+		name          string
+		update        bool
+		ci            string
+		write, refuse bool
+	}{
+		{name: "no update flag in CI compares", ci: "true"},
+		{name: "no update flag outside CI compares"},
+		{name: "the update flag outside CI writes", update: true, write: true},
+		{name: "the update flag in CI is refused", update: true, ci: "true", refuse: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			*update = c.update
+			t.Setenv("CI", c.ci)
+			write, err := goldenWriteMode()
+			if write != c.write || (err != nil) != c.refuse {
+				t.Errorf("goldenWriteMode() = %v, %v; want write %v, refused %v", write, err, c.write, c.refuse)
+			}
+		})
 	}
 }

@@ -67,7 +67,7 @@ for _, d := range drift {
 - `DriftMissing`: a file `Generate` writes does not exist, the whole TS directory included.
 - `DriftExtra`: a file below the TS directory that `Generate` does not write opens with the run's header comment, such as the client file left behind after the table lost its last client row, or an output renamed with `WithClientFile`.
 
-`Check` returns an error for whatever `Generate` refuses, and for an output path that holds something other than a regular file. A TS file is named by its path under the `WithTSDir` directory as given, and any other by its path with symlinks resolved. A file a generator never commits, such as the decoders beside a types-only contract, is listed missing and is the caller's to skip.
+`Check` returns an error for whatever `Generate` refuses, for an output path that holds something other than a regular file, and for an edges file over the 16 MiB cap deadset reads when it compares it. An output named through a directory symlink inside the TS directory is matched by its file, so it is never also listed extra under its target's name. A TS file is named by its path under the `WithTSDir` directory as given, and any other by its path with symlinks resolved. A file a generator never commits, such as the decoders beside a types-only contract, is listed missing and is the caller's to skip.
 
 Run `Generate` once per table, each run with its own TS directory and document: a product table and a host table give two documents and two `WIRE_VERSION`s, and each server is handed its own.
 

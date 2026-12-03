@@ -801,7 +801,11 @@ func TestGolden_Table(t *testing.T) {
 		}
 		got[e.Name()] = string(b)
 	}
-	if *update {
+	write, err := goldenWriteMode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if write {
 		if err := os.RemoveAll(dir); err != nil {
 			t.Fatal(err)
 		}

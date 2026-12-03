@@ -136,6 +136,25 @@ func TestCheck(t *testing.T) {
 			t.Errorf("the document: %v", err)
 		}
 	})
+	t.Run("an output under an in-root directory symlink is no extra", func(t *testing.T) {
+		tsDir := filepath.Join(t.TempDir(), "wire")
+		if err := os.MkdirAll(filepath.Join(tsDir, "real"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("real", filepath.Join(tsDir, "alias")); err != nil {
+			t.Fatal(err)
+		}
+		r := newTestRegistry(wiregen.WithOpenAPIFiles(filepath.Join(t.TempDir(), "openapi.json")), wiregen.WithTypesFile(filepath.Join("alias", "types.ts")))
+		r.Table = derivedTable(t)
+		r.OpenAPI = fixtureInfo()
+		if err := r.generate(t.Context(), tsDir); err != nil {
+			t.Fatalf("Generate: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(tsDir, "real", "types.ts")); err != nil {
+			t.Fatalf("Generate wrote no types file through the alias: %v", err)
+		}
+		wantDrift(t, check(t, r, tsDir))
+	})
 	t.Run("a directory in an output's place is an error", func(t *testing.T) {
 		r, tsDir, _ := checkTree(t)
 		p := filepath.Join(tsDir, "types.gen.ts")
@@ -268,6 +287,19 @@ func TestCheck_DeadsetEdges(t *testing.T) {
 		got := run(t, r, opts)
 		want := wiregen.Drift{File: resolvedName(t, filepath.Join(root, "deadset-edges.json")), Kind: wiregen.DriftMissing}
 		wantDrift(t, got, want)
+	})
+	t.Run("an edges file grown past the cap after the render is refused", func(t *testing.T) {
+		root, r, opts := setup(t)
+		p := filepath.Join(root, "deadset-edges.json")
+		grow := func() {
+			if err := os.Truncate(p, edgesCap+1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := wiregen.CheckBetween(t.Context(), r, grow, opts...)
+		if err == nil || !strings.Contains(err.Error(), "16777216") {
+			t.Errorf("Check = %v, want the edges file refused over the 16777216-byte cap", err)
+		}
 	})
 	t.Run("Check writes nothing", func(t *testing.T) {
 		root, r, opts := setup(t)

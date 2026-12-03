@@ -12,4 +12,4 @@ After a change that alters the generated TypeScript on purpose, regenerate the g
 go test -run TestGolden -update
 ```
 
-Review the regenerated files under `testdata/golden/` before you commit them. The diff shows how the change alters the generated TypeScript and the OpenAPI document. `testdata/golden/table/` holds every file one `Generate` writes for the fixture table, so the set imports itself.
+`-update` is refused when `CI` is set, so CI only compares the goldens. Review the regenerated files under `testdata/golden/` before you commit them. The diff shows how the change alters the generated TypeScript and the OpenAPI document. `testdata/golden/table/` holds every file one `Generate` writes for the fixture table, so the set imports itself.

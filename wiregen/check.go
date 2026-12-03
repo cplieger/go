@@ -67,6 +67,11 @@ func (r *Registry) Check(ctx context.Context, opts ...Option) ([]Drift, error) {
 	if err != nil {
 		return nil, err
 	}
+	return g.drift(ctx, files)
+}
+
+// drift compares the rendered files with the files on disk.
+func (g *generator) drift(ctx context.Context, files []genFile) ([]Drift, error) {
 	root, err := os.OpenRoot(g.o.tsDir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -112,12 +117,19 @@ func (g *generator) compare(root *os.Root, f genFile) (Drift, error) {
 		stat = func() (fs.FileInfo, error) { return root.Stat(f.name) }
 		open = func() (*os.File, error) { return root.Open(f.name) }
 	}
-	data, ok, err := readRegular(stat, open)
+	// One byte past the expected content is enough to call a file stale.
+	limit := int64(len(f.content)) + 1
+	if f.role == roleDeadsetEdges {
+		limit = edgesMaxBytes + 1
+	}
+	data, ok, err := readRegular(stat, open, limit)
 	switch {
 	case err != nil:
 		return Drift{}, fmt.Errorf("wiregen: check the %s file %s: %w", f.role, d.File, err)
 	case !ok:
 		d.Kind = DriftMissing
+	case f.role == roleDeadsetEdges && int64(len(data)) == limit:
+		return Drift{}, overEdgesCap(d.File)
 	case f.role == roleDeadsetEdges && !sameEdges(data, g.edges):
 		d.Kind = DriftStale
 	case f.role != roleDeadsetEdges && string(data) != f.content:
@@ -126,10 +138,10 @@ func (g *generator) compare(root *os.Root, f genFile) (Drift, error) {
 	return d, nil
 }
 
-// readRegular reads a file, ok false when it does not exist. Opening a FIFO
-// blocks until a writer appears (fifo(7)), so the mode is checked before the
-// open and again on the opened file.
-func readRegular(stat func() (fs.FileInfo, error), open func() (*os.File, error)) (data []byte, ok bool, err error) {
+// readRegular reads at most limit bytes of a file, ok false when it does not
+// exist. Opening a FIFO blocks until a writer appears (fifo(7)), so the mode
+// is checked before the open and again on the opened file.
+func readRegular(stat func() (fs.FileInfo, error), open func() (*os.File, error), limit int64) (data []byte, ok bool, err error) {
 	fi, err := stat()
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -148,7 +160,7 @@ func readRegular(stat func() (fs.FileInfo, error), open func() (*os.File, error)
 	if opened, statErr := f.Stat(); statErr != nil || !opened.Mode().IsRegular() {
 		return nil, false, errors.New("not a regular file")
 	}
-	data, err = io.ReadAll(f)
+	data, err = io.ReadAll(io.LimitReader(f, limit))
 	return data, err == nil, err
 }
 
@@ -175,27 +187,23 @@ func sameEdges(data []byte, want map[string]edge) bool {
 
 // extras lists each regular file below root that this run does not write
 // and that opens with its header comment, which every generated TS file
-// opens with.
+// opens with. Outputs are matched by file identity, as an output named
+// through a directory symlink is walked under its target's name.
 func (g *generator) extras(ctx context.Context, root *os.Root, files []genFile) ([]Drift, error) {
-	written := map[string]bool{}
-	for _, f := range files {
-		if f.ts {
-			written[filepath.ToSlash(f.name)] = true
-		}
+	written, err := g.writtenTS(root, files)
+	if err != nil {
+		return nil, err
 	}
 	header := []byte(g.o.headerComment)
 	var out []Drift
-	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		if !d.Type().IsRegular() || written[p] {
-			return nil
-		}
-		generated, err := opensWith(root, filepath.FromSlash(p), header)
+		generated, err := stray(root, written, p, d, header)
 		if err != nil {
 			return err
 		}
@@ -208,6 +216,40 @@ func (g *generator) extras(ctx context.Context, root *os.Root, files []genFile) 
 		return nil, fmt.Errorf("wiregen: check %s for stray generated files: %w", g.o.tsDir, err)
 	}
 	return out, nil
+}
+
+// writtenTS stats each TS output that exists below root.
+func (g *generator) writtenTS(root *os.Root, files []genFile) ([]fs.FileInfo, error) {
+	var written []fs.FileInfo
+	for _, f := range files {
+		if !f.ts {
+			continue
+		}
+		fi, err := root.Stat(f.name)
+		switch {
+		case err == nil:
+			written = append(written, fi)
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, fmt.Errorf("wiregen: check the %s file %s: %w", f.role, filepath.Join(g.o.tsDir, f.name), err)
+		}
+	}
+	return written, nil
+}
+
+// stray reports whether the walked entry d at p is a regular file that is
+// none of the written outputs and opens with header.
+func stray(root *os.Root, written []fs.FileInfo, p string, d fs.DirEntry, header []byte) (bool, error) {
+	if !d.Type().IsRegular() {
+		return false, nil
+	}
+	fi, err := d.Info()
+	if err != nil {
+		return false, err
+	}
+	if slices.ContainsFunc(written, func(w fs.FileInfo) bool { return os.SameFile(w, fi) }) {
+		return false, nil
+	}
+	return opensWith(root, filepath.FromSlash(p), header)
 }
 
 func opensWith(root *os.Root, name string, prefix []byte) (bool, error) {
