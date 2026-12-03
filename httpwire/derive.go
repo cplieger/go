@@ -134,6 +134,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	u.add(ep.Codes...)
 	write := isWrite(ep.Method)
 	if mount {
+		u.add(codeKeyUnsupported)
 		u.addIf(t.ClientHeader != "", codeUpgrade)
 		u.addIf(write, writeUnion...)
 		u.addIf(admitsKey(ep.Access.Class), "rate_limited")
@@ -349,7 +350,7 @@ func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
 		c.fail("%s: %s", at, p)
 	}
 	c.rowSchemes(ep.Access, at)
-	c.keyed(ep, at, names)
+	c.keyed(ep, at, names, r.mount)
 	if ep.Held && ep.Kind != JSON {
 		c.fail("%s: a Held row is a JSON row", at)
 	}
@@ -667,8 +668,10 @@ func scopeProblem(a Access) string {
 	return ""
 }
 
-func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint) {
-	if p := keyedProblem(ep); p != "" {
+func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint, mount bool) {
+	if ep.Keyed && mount {
+		c.fail("%s: a Keyed row is not a mount row, since its handler decodes the request outside the binder's fingerprint and slot", at)
+	} else if p := keyedProblem(ep); p != "" {
 		c.fail("%s: a Keyed row is not %s", at, p)
 	}
 	if ep.Window != 0 && (!ep.Keyed || ep.Window < minWindow || ep.Window > maxWindow) {

@@ -49,7 +49,7 @@ A JSON body is one JSON value no larger than the row's `MaxBody` (the table's, 6
 
 ## Mounted handlers
 
-A `Mount` serves rows that decode and guard themselves, such as an account library's sign-in routes. The binder registers them on its own mux, behind the client floor like every request, under one wrap: maintenance, the accounts outage (a store outage leaves them served), the wire version on a write, and the `Wire-Version` header on every answer. It adds no decoding, guard, cross-origin check or key rate, since the admitted principal exists only inside the mount.
+A `Mount` serves rows that decode and guard themselves, such as an account library's sign-in routes. The binder registers them on its own mux, behind the client floor like every request, under one wrap: maintenance, the accounts outage (a store outage leaves them served), the wire version on a write, an `Idempotency-Key` refused with `idempotency_key_unsupported`, and the `Wire-Version` header on every answer. It adds no decoding, guard, cross-origin check or key rate, since the admitted principal exists only inside the mount. A mount row takes no part in idempotency: httpwire has no fingerprint or slot for a request it does not decode, so Derive refuses `Keyed`, `Window` and `Result` on one, and nothing a mount answers is kept.
 
 ## Answers and errors
 

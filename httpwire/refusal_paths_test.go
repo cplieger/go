@@ -414,6 +414,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 			d.send(ep.Name, "cross_origin_refused", header(hMount, "cross_origin_refused"))
 		}
 		d.send(ep.Name, "internal_error", header(hMount, "internal_error"))
+		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
 		return
 	}
 	if write {

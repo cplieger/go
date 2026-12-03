@@ -243,15 +243,6 @@ func TestContractPassesAReplayedRefusal(t *testing.T) {
 			t.Errorf("Contract failed a replayed refusal: %s", s)
 		}
 	})
-	t.Run("a mount's imitated replay", func(t *testing.T) {
-		f := newFixture(t, false)
-		r := record(t, func(tb testing.TB) {
-			httpwiretest.Contract(tb, f.api, []httpwiretest.Case{keyedCase(t, "keyed.run", "/api/keyed/run?replay", "", `"k1"`, "second-id")})
-		})
-		for _, s := range r.failures {
-			t.Errorf("Contract failed a replayed refusal: %s", s)
-		}
-	})
 }
 
 // The answer's X-Request-Id is the case's own id when its request carries

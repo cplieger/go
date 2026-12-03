@@ -350,10 +350,15 @@ func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 }
 
 // mountHandler is a mount row's wrap, outside the mount's own guard:
-// maintenance, the accounts outage, and the wire version on a write. Each
-// refusal runs nothing and names nothing about the principal.
+// maintenance, the accounts outage, the wire version on a write, and an
+// Idempotency-Key, since a mount row keeps no answer. Each refusal runs
+// nothing and names nothing about the principal.
 func (a *API) mountHandler(ep *Endpoint, mounted http.Handler) http.Handler {
 	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, e := idempotencyKeyOf(r, ep); e != nil {
+			a.table.Catalog.WriteError(w, r, e)
+			return
+		}
 		markRan(r)
 		mounted.ServeHTTP(w, r)
 	}))

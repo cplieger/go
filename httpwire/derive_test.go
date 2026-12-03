@@ -293,8 +293,8 @@ func TestUnionOfEachRow(t *testing.T) {
 		"events.wait":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
 		"live.stream":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
 		"auth.sso":       join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow),
-		"auth.keys":      join([]httpserver.ErrorCode{"auth_required", "auth_forbidden", "upgrade_required", "rate_limited"}, everyRow),
-		"auth.keyCreate": join([]httpserver.ErrorCode{"auth_required", "auth_bad_request", "upgrade_required", "wire_mismatch", "cross_origin_refused"}, everyRow),
+		"auth.keys":      join([]httpserver.ErrorCode{"auth_required", "auth_forbidden", "idempotency_key_unsupported", "upgrade_required", "rate_limited"}, everyRow),
+		"auth.keyCreate": join([]httpserver.ErrorCode{"auth_required", "auth_bad_request", "idempotency_key_unsupported", "upgrade_required", "wire_mismatch", "cross_origin_refused"}, everyRow),
 	}
 	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
 	if err != nil {
@@ -324,7 +324,7 @@ func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
-	want = join([]httpserver.ErrorCode{"auth_required", "auth_forbidden", "rate_limited"}, everyRow)
+	want = join([]httpserver.ErrorCode{"auth_required", "auth_forbidden", "idempotency_key_unsupported", "rate_limited"}, everyRow)
 	if e := row(got, "auth.keys").Errors; !slices.Equal(e, want) {
 		t.Errorf("mount Errors = %v, want %v", e, want)
 	}
@@ -618,6 +618,9 @@ func TestDeriveRefusesKeyedAndHeldRows(t *testing.T) {
 		"result names nothing": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "jobs.gone" }), []string{`row "jobs.start"`, `"jobs.gone"`}},
 		"result is a write":    {edit("jobs.start", func(e *httpwire.Endpoint) { e.Result = "settings.save" }), []string{`row "jobs.start"`, `"settings.save"`}},
 		"keyed read":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "jobs.get"`, "Keyed", "read"}},
+		"keyed mount":          {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Keyed = true }), []string{`row "auth.keyCreate"`, "Keyed", "mount"}},
+		"window on mount":      {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Window = time.Hour }), []string{`row "auth.keyCreate"`, "Window", "Keyed row"}},
+		"result on mount":      {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Result = "auth.keys" }), []string{`row "auth.keyCreate"`, "Result", "Keyed row"}},
 		"held raw":             {edit("archive.export", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "archive.export"`, "Held"}},
 		"held stream":          {edit("live.stream", func(e *httpwire.Endpoint) { e.Held = true }), []string{`row "live.stream"`, "Held"}},
 	})

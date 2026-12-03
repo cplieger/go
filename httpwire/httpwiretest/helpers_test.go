@@ -134,7 +134,6 @@ type script struct {
 	body    string
 	drop    []string             // headers removed
 	refuse  httpserver.ErrorCode // a code the catalog writes as the answer
-	keptID  string               // the refusal's request_id in place of this request's, as a replay keeps
 	want    string               // the request body the script answers; another is a 418
 	status  int                  // the status written; zero keeps the refusal's
 	noJSONC bool                 // write no application/json Content-Type
@@ -170,9 +169,6 @@ func fixtureScripts() map[string]script {
 		"HEAD /api/probe?missing":     {status: http.StatusNotFound},
 		"GET /api/probe?forbidden":    {refuse: "auth_required"},
 		"GET /api/probe/list?limit=2": {body: `{"items":[{"id":"a1","owner":"alice"},{"id":"a2","owner":"alice"}],"next_cursor":"n","offset":0,"total":6}`},
-		// Imitates a mount's replay: the refusal keeps the first request's id
-		// while the header is this request's.
-		"POST /api/keyed/run?replay": {refuse: "probe_missing", keptID: "first-id"},
 	}
 }
 
@@ -237,9 +233,6 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	stream.Kind, stream.Events = httpwire.Stream, []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[job]()}}
 	run := row("jobs.run", http.MethodPost, "/jobs/run", "Run a job", session)
 	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []httpserver.ErrorCode{"job_missing"}, true
-	krun := row("keyed.run", http.MethodPost, "/keyed/run", "Run a keyed probe", session)
-	krun.Codes, krun.Keyed = []httpserver.ErrorCode{"probe_missing"}, true
-
 	pget := row("probe.get", http.MethodGet, "/probe", "Read the probe", public)
 	pget.Response, pget.Codes = reflect.TypeFor[probe](), []httpserver.ErrorCode{"probe_missing"}
 	pmake := row("probe.make", http.MethodPost, "/probe", "Make a probe", public)
@@ -260,10 +253,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},
-		Mounts: []httpwire.Mount{
-			{Handler: f, Rows: []httpwire.Endpoint{pget, pmake, pdrop, pfile, paway, pitem, plist}},
-			{Handler: f, Rows: []httpwire.Endpoint{krun}},
-		},
+		Mounts:    []httpwire.Mount{{Handler: f, Rows: []httpwire.Endpoint{pget, pmake, pdrop, pfile, paway, pitem, plist}}},
 	}
 }
 
@@ -360,11 +350,8 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body := []byte(s.body)
 	w.Header().Set("Cache-Control", "no-store")
 	if s.refuse != "" {
-		rec, kept := httptest.NewRecorder(), r
-		if s.keptID != "" {
-			kept = r.WithContext(httpserver.WithRequestID(r.Context(), s.keptID))
-		}
-		f.catalog.WriteError(rec, kept, &httpwire.Error{Code: s.refuse, Message: "refused"})
+		rec := httptest.NewRecorder()
+		f.catalog.WriteError(rec, r, &httpwire.Error{Code: s.refuse, Message: "refused"})
 		rec.Header().Del(httpserver.HeaderRequestID)
 		maps.Copy(w.Header(), rec.Header())
 		status, body = rec.Code, rec.Body.Bytes()

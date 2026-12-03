@@ -43,6 +43,28 @@ func mountReached(c *apiCase) *bool {
 	return &reached
 }
 
+// A mount row takes no part in idempotency, so it refuses a key before its
+// handler runs, on a read and a write alike.
+func TestAMountRowRefusesAnIdempotencyKey(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			c := newCase(t)
+			reached := mountReached(c)
+			api := c.mustBuild(t)
+			req := httptest.NewRequest(method, "/api/auth/keys", strings.NewReader(`{"name":"x"}`))
+			req.Header.Set("Idempotency-Key", testKey("mount"))
+			rec := httptest.NewRecorder()
+			api.ServeHTTP(rec, req)
+			if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Code != "idempotency_key_unsupported" {
+				t.Errorf("answer %d %s, want 400 idempotency_key_unsupported", rec.Code, env.Code)
+			}
+			if *reached {
+				t.Error("the mount's handler ran")
+			}
+		})
+	}
+}
+
 func TestEveryAnswerCarriesWireVersionAndRequestID(t *testing.T) {
 	c := newCase(t)
 	mountReached(c)
