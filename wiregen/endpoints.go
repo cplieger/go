@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -53,8 +54,8 @@ func (k endpointKind) String() string {
 	}
 }
 
-// errorRef is one error an endpoint may answer. Code joins the endpoint's TS
-// error union and its descriptor's codes. A code means one thing across the
+// errorRef is one error an endpoint may answer. Code is in errcode.Code's
+// grammar and joins the endpoint's TS error union and its descriptor's codes. A code means one thing across the
 // table, so every endpoint listing it gives the same Status.
 type errorRef struct {
 	// entry is the code's catalog entry, its x-error-codes members.
@@ -722,13 +723,13 @@ func badServerRune(s string) (rune, bool) {
 	return 0, false
 }
 
-// validateEndpointErrors refuses a code that is not lower snake case or is
+// validateEndpointErrors refuses a code outside errcode.Code's grammar or one
 // listed twice; the catalog gives each code its one status.
 func validateEndpointErrors(e *endpoint) error {
 	seen := map[string]bool{}
 	for _, er := range e.Errors {
-		if !isErrorCode(er.Code) {
-			return fmt.Errorf("wiregen: endpoint %s has error code %q, which must be lower snake case ([a-z][a-z0-9_]*)", e.Name, er.Code)
+		if !errcode.Code(er.Code).Valid() {
+			return fmt.Errorf("wiregen: endpoint %s has error code %q, which must be one or more of a-z, 0-9 and _", e.Name, er.Code)
 		}
 		if seen[er.Code] {
 			return fmt.Errorf("wiregen: endpoint %s lists error %s twice", e.Name, er.Code)
@@ -736,20 +737,6 @@ func validateEndpointErrors(e *endpoint) error {
 		seen[er.Code] = true
 	}
 	return nil
-}
-
-// isErrorCode reports whether code is lower snake case.
-func isErrorCode(code string) bool {
-	if code == "" || code[0] < 'a' || code[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(code); i++ {
-		c := code[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 func isAlnum(c byte) bool {
@@ -1139,7 +1126,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString("\"" + er.Code + "\"")
+		w.WriteString(jsString(er.Code))
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")

@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/cplieger/go/httpserver/v2/internal/httpfield"
 )
 
 // StaticOption configures StaticHandler.
@@ -244,7 +242,7 @@ func serveGzip(w http.ResponseWriter, r *http.Request, etag string, gz gzAsset) 
 	// with the identity body.
 	gzEtag := gzipETag(etag)
 	h.Set("ETag", gzEtag)
-	if httpfield.IfNoneMatch(r.Header, gzEtag) {
+	if IfNoneMatch(r.Header, gzEtag) {
 		w.WriteHeader(http.StatusNotModified)
 		return true
 	}

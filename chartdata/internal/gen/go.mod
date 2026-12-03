@@ -8,6 +8,7 @@ require (
 )
 
 require (
+	github.com/cplieger/go/errcode v1.0.0-dev.1 // indirect
 	github.com/cplieger/go/filesafe v1.2.0 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.13 // indirect
 	github.com/cplieger/go/httpwire v1.0.0-dev.8 // indirect

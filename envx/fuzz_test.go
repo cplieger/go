@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode/utf8"
 )
@@ -97,7 +99,7 @@ func FuzzKeyValidation(f *testing.F) {
 			if err != nil {
 				t.Fatalf("echoed name %q is not a Go quoted string: %v; the cap split an escape", echoed, err)
 			}
-			// Under the cap the message names the key EXACTLY — the contract a
+			// Under the cap the message names the key EXACTLY, the contract a
 			// caller reads to find the offending literal.
 			if full := strconv.Quote(s); len(full) <= keyEchoMax {
 				if echoed != full {
@@ -120,7 +122,7 @@ func FuzzKeyValidation(f *testing.F) {
 }
 
 // FuzzBool asserts Bool never panics on arbitrary env values and always
-// returns one of {true, false, fallback-consistent} — i.e. a recognized
+// returns one of {true, false, fallback-consistent}, i.e. a recognized
 // spelling decides, anything else yields the fallback.
 func FuzzBool(f *testing.F) {
 	silenceWarns(f)
@@ -218,31 +220,54 @@ func FuzzDuration(f *testing.F) {
 	})
 }
 
-// FuzzSecretPath asserts the KEY_FILE path guard never panics and never opens
-// a traversal path, and pins the blank-pointer invariant: whenever
-// IsBlankSecretFilePath reports the pointer blank, the file channel can never have
-// delivered a secret — a blank KEY_FILE either resolves elsewhere or fails.
+// FuzzSecretPath drives KEY_FILE through an injected Source, so no fuzzed
+// path reaches the filesystem, and checks three invariants for any value: a
+// blank KEY_FILE refuses with ErrBlankSecretFilePath and opens nothing; a
+// rejected path is never opened; and no error carries KEY_FILE's value or an
+// error of the opener's. The last prefixes the fuzzed value with a marker no
+// envx message contains, as a name the path rule accepts on every platform.
 func FuzzSecretPath(f *testing.F) {
-	silenceWarns(f)
-	for _, s := range []string{"", "/run/secrets/token", "../etc/passwd", "a/../../b", "/dev/null", " ", "   ", "\t\n"} {
+	for _, s := range []string{"", "token", "dir", "/run/secrets/token", "../etc/passwd", "a/../../b", "//x", "x/", " ", "   ", "\t\n", "\u00a0"} {
 		f.Add(s)
 	}
+	files := fstest.MapFS{
+		"token": {Data: []byte("s3cret\n")},
+		"dir/x": {Data: []byte("x")},
+	}
+	resolve := func(path string) (SecretSource, []string, error) {
+		o := &fakeOpener{files: files}
+		env := map[string]string{"ENVX_FUZZ_SEC": "from-env", "ENVX_FUZZ_SEC_FILE": path}
+		_, src, _, err := Source{Lookup: mapLookup(env), Open: o.Open}.SecretWithSource("ENVX_FUZZ_SEC")
+		return src, o.names, err
+	}
+	// The marker must name a file the path rule accepts on every platform, or the
+	// marked resolve below stops before the open and checks no opener error.
+	const marker = "qzxv-"
+	if _, opened, _ := resolve(marker + "token"); !slices.Equal(opened, []string{marker + "token"}) {
+		f.Fatalf("the marked KEY_FILE opened %q, want %q: the path rule refused the marker", opened, marker+"token")
+	}
 	f.Fuzz(func(t *testing.T, p string) {
-		if p == "" || strings.ContainsRune(p, 0) {
-			// setenv rejects NUL; the empty pointer selects no file channel at all
-			// and is pinned by the table tests instead.
-			t.Skip()
+		src, opened, err := resolve(p)
+		if src != SecretSourceFile {
+			t.Errorf("source = %q for a present KEY_FILE %q, want %q", src, p, SecretSourceFile)
 		}
-		t.Setenv("ENVX_FUZZ_SEC_FILE", p)
-		v, src, err := SecretWithSource("ENVX_FUZZ_SEC")
-		if IsBlankSecretFilePath("ENVX_FUZZ_SEC") && src == SecretSourceFile && err == nil {
-			t.Errorf("blank pointer %q delivered a secret from the file channel (value length %d)", p, len(v.Reveal()))
+		if strings.TrimSpace(p) == "" {
+			if !errors.Is(err, ErrBlankSecretFilePath) || len(opened) != 0 {
+				t.Errorf("blank KEY_FILE %q: err = %v, opened %q; want ErrBlankSecretFilePath and nothing opened", p, err, opened)
+			}
+		}
+		if errors.Is(err, ErrSecretFilePathRejected) && len(opened) != 0 {
+			t.Errorf("rejected KEY_FILE %q was opened as %q", p, opened)
+		}
+
+		if _, _, err = resolve(marker + p); err != nil {
+			assertErrorOmits(t, err, "qzxv")
 		}
 	})
 }
 
 // FuzzIntStrict pins the strict/tolerant consistency contract: for any value,
-// IntStrict and Int agree on what parses — a valid strict result is exactly
+// IntStrict and Int agree on what parses: a valid strict result is exactly
 // the value Int returns, a strict error is exactly the case Int falls back
 // on, and the three-state return is internally consistent.
 func FuzzIntStrict(f *testing.F) {

@@ -1,7 +1,10 @@
 package envx
 
 import (
+	"log/slog"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,14 +17,14 @@ func wantKeyPanic(k Key) string {
 }
 
 // mustPanicWith asserts fn panics with exactly the wanted message. The exact
-// match matters: the message IS the diagnostic contract — it must name the
+// match matters: the message IS the diagnostic contract, so it must name the
 // offending string.
 func mustPanicWith(t *testing.T, want string, fn func()) {
 	t.Helper()
 	defer func() {
 		r := recover()
 		if r == nil {
-			t.Error("no panic; a malformed key must panic on first use")
+			t.Errorf("no panic, want one with %q", want)
 			return
 		}
 		got, ok := r.(string)
@@ -37,7 +40,7 @@ func mustPanicWith(t *testing.T, want string, fn func()) {
 }
 
 // TestMalformedKeyPanicMessage pins the diagnostic for a key that is not a
-// variable name — a typo, or a dynamically built name that came out wrong.
+// variable name: a typo, or a dynamically built name that came out wrong.
 // Without the panic such a key reads as permanently unset and the caller gets
 // its default forever, which is the silent failure the validation exists to
 // convert into a deterministic one.
@@ -81,8 +84,8 @@ func TestStringTakesNoFallback(t *testing.T) {
 }
 
 // TestMalformedKeyPanicsInEveryGetter sweeps the panic across the whole
-// getter surface — the fallback-taking family, the strict family, the
-// require/secret family, and every Source method — for the two swap shapes
+// getter surface (the fallback-taking family, the strict family, the
+// require/secret family, and every Source method) for the two swap shapes
 // every getter can receive (a non-name value and the empty string). No getter
 // may read anything, log anything, or fall back on a malformed key.
 func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
@@ -96,8 +99,8 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 		"DurationStrict":        func(k Key) { _, _, _ = DurationStrict(k) },
 		"Require":               func(k Key) { _, _ = Require(k) },
 		"Secret":                func(k Key) { _, _ = Secret(k) },
-		"SecretWithSource":      func(k Key) { _, _, _ = SecretWithSource(k) },
-		"IsBlankSecretFilePath": func(k Key) { _ = IsBlankSecretFilePath(k) },
+		"SecretWithSource":      func(k Key) { _, _, _, _ = SecretWithSource(k) },
+		"SecretFilePath":        func(k Key) { _, _, _ = SecretFilePath(k) },
 		"Source.String":         func(k Key) { Source{}.String(k) },
 		"Source.Bool":           func(k Key) { Source{}.Bool(k, false) },
 		"Source.Int":            func(k Key) { Source{}.Int(k, 0) },
@@ -105,10 +108,15 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 		"Source.BoolStrict":     func(k Key) { _, _, _ = Source{}.BoolStrict(k) },
 		"Source.IntStrict":      func(k Key) { _, _, _ = Source{}.IntStrict(k) },
 		"Source.DurationStrict": func(k Key) { _, _, _ = Source{}.DurationStrict(k) },
+		"Source.Secret":         func(k Key) { _, _ = Source{}.Secret(k) },
+		"Source.SecretWithSource": func(k Key) {
+			_, _, _, _ = Source{}.SecretWithSource(k)
+		},
+		"Source.SecretFilePath": func(k Key) { _, _, _ = Source{}.SecretFilePath(k) },
 	}
 	for name, get := range getters {
 		for _, k := range []Key{"127.0.0.1:7681", ""} {
-			t.Run(name+"/"+strconv.Quote(string(k)), func(t *testing.T) {
+			t.Run(name+" "+strconv.Quote(string(k)), func(t *testing.T) {
 				rec := captureWarns(t)
 				mustPanicWith(t, wantKeyPanic(k), func() { get(k) })
 				if len(rec.msgs) != 0 {
@@ -121,29 +129,29 @@ func TestMalformedKeyPanicsInEveryGetter(t *testing.T) {
 
 // TestKeyNameGrammar pins the boundary of the name rule
 // ([A-Za-z_][A-Za-z0-9_]*) on the shapes a mistyped or mis-built key actually
-// takes — addresses, paths, durations, flags — plus the grammar's own edges.
+// takes (addresses, paths, durations, flags) plus the grammar's own edges.
 // String carries the sweep: it is the widest-used getter and the only one with
 // no parse and no Warn, so a non-panic outcome asserts exactly one thing.
 func TestKeyNameGrammar(t *testing.T) {
-	invalid := []Key{
-		" ",
-		"  APP_KEY", // padded: a name is never trimmed into validity
-		"APP_KEY ",
-		":8080",
-		"/run/secrets/token",
-		"6h",
-		"1PORT", // leading digit
-		"APP-KEY",
-		"APP KEY",
-		"APP.KEY",
-		"${APP_KEY}",
-		"APP=1",
-		"🚀",
-		"APP\nKEY",
-		"pas\x00nul",
+	invalid := map[string]Key{
+		"a space":          " ",
+		"leading padding":  "  APP_KEY", // a name is never trimmed into validity
+		"trailing padding": "APP_KEY ",
+		"an address":       ":8080",
+		"a secret path":    "/run/secrets/token",
+		"a duration":       "6h",
+		"a leading digit":  "1PORT",
+		"a hyphen":         "APP-KEY",
+		"an inner space":   "APP KEY",
+		"a dot":            "APP.KEY",
+		"an interpolation": "${APP_KEY}",
+		"an assignment":    "APP=1",
+		"an emoji":         "🚀",
+		"a line break":     "APP\nKEY",
+		"a NUL":            "pas\x00nul",
 	}
-	for _, k := range invalid {
-		t.Run("invalid/"+strconv.Quote(string(k)), func(t *testing.T) {
+	for name, k := range invalid {
+		t.Run("invalid: "+name, func(t *testing.T) {
 			mustPanicWith(t, wantKeyPanic(k), func() { String(k) })
 		})
 	}
@@ -153,7 +161,7 @@ func TestKeyNameGrammar(t *testing.T) {
 		"AZaz_09", // every endpoint of the three character ranges
 	}
 	for _, k := range valid {
-		t.Run("valid/"+strconv.Quote(string(k)), func(t *testing.T) {
+		t.Run("valid "+strconv.Quote(string(k)), func(t *testing.T) {
 			defer func() {
 				if r := recover(); r != nil {
 					t.Errorf("String(%q) panicked on a valid name: %v", k, r)
@@ -162,4 +170,45 @@ func TestKeyNameGrammar(t *testing.T) {
 			_ = String(k)
 		})
 	}
+}
+
+// TestEcho_formatting_allocates_independently_of_the_value pins that quoting a
+// value for a panic, a Warn or a ParseError costs what the 64-byte echo costs,
+// however long the value: strconv.Quote of the whole value, or a parser's
+// error text, which quotes the input again, would allocate in proportion to a
+// value an injected Source can make as long as it likes.
+func TestEcho_formatting_allocates_independently_of_the_value(t *testing.T) {
+	huge := strings.Repeat("\xff", 1<<20) // each byte quotes as four
+	_, durationErr := time.ParseDuration(huge)
+	_, intErr := strconv.Atoi(huge)
+	// The Warn's attribute is built before slog asks the handler whether it
+	// is enabled, so discarding the record still measures the echo.
+	installDefaultLogger(t, slog.DiscardHandler)
+	for name, format := range map[string]func(){
+		"a malformed-value Warn":        func() { warnMalformed("K", huge, "integer", 0) },
+		"an invalid key's panic":        func() { defer func() { _ = recover() }(); Key(huge).validate() },
+		"a ParseError of a duration":    func() { _ = (&ParseError{Key: "K", Value: huge, Err: durationErr}).Error() },
+		"a ParseError of an integer":    func() { _ = (&ParseError{Key: "K", Value: huge, Err: intErr}).Error() },
+		"a ParseError of another cause": func() { _ = (&ParseError{Key: "K", Value: huge, Err: errFakeIO}).Error() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := bytesAllocatedPerCall(format); got > 64<<10 {
+				t.Errorf("formatting a %d byte value allocated %d bytes a call, want at most 64 KiB", len(huge), got)
+			}
+		})
+	}
+}
+
+// bytesAllocatedPerCall is the heap f allocates, averaged over a few calls
+// (https://pkg.go.dev/runtime#MemStats, TotalAlloc).
+func bytesAllocatedPerCall(f func()) uint64 {
+	const calls = 8
+	f()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for range calls {
+		f()
+	}
+	runtime.ReadMemStats(&after)
+	return (after.TotalAlloc - before.TotalAlloc) / calls
 }

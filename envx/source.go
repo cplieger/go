@@ -2,32 +2,58 @@ package envx
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 	"time"
 )
 
-// Source reads environment variables through an injected getter, so a
-// run(os.Args, os.Getenv) test seam keeps the typed getters:
-//
-//	env := envx.Source{Get: getenv}
-//
-// The zero Source reads the process environment, and the package-level getters,
-// strict getters and Require are its methods, so both forms share every rule.
-// The secret calls are package-level only, because they also read files.
+// Source reads environment variables and secret files through an injected
+// environment, so a run(os.Args, os.LookupEnv) test seam keeps every getter
+// and the secret calls, as envx.Source{Lookup: lookupenv}. The zero Source
+// reads the process environment and the operating system's files, and every
+// package-level function is its method. A panic in Lookup, Open or the file
+// Open returns propagates, as does one in an Is or Unwrap method of their
+// errors, such as a nil *fs.PathError's; [ErrSecretFileUnreadable] says what
+// envx keeps of those errors.
 type Source struct {
-	// Get returns the named variable's value, empty when unset, as os.Getenv
-	// does. nil means os.Getenv.
-	Get func(string) string
+	// Lookup returns the named variable's value and whether it is present, as
+	// os.LookupEnv does; a value with ok false panics. nil means os.LookupEnv.
+	// A secret call reads KEY and KEY_FILE once each before it decides, so
+	// Lookup answers from one stable environment for the call, as the process
+	// does unless the app calls os.Setenv meanwhile. A map fits as
+	// func(k string) (string, bool) { v, ok := m[k]; return v, ok }.
+	Lookup func(string) (string, bool)
+	// Open opens the file KEY_FILE names, once the path has passed
+	// SecretFilePath's checks, and returns a file or an error, as fs.FS.Open
+	// does. nil opens it read-only without blocking on a FIFO. Of an error
+	// from Open or the file, envx keeps only what ErrSecretFileUnreadable
+	// lists, so no path or file byte in its text, fields or type reaches the
+	// caller. A syscall.Errno is kept as its value, so Open must return only
+	// genuine reason codes, never one derived from the path or the content.
+	Open func(string) (fs.File, error)
 }
 
-// getenv is every Source method's one read path, so none skips key validation.
-func (s Source) getenv(key Key) string {
+// lookup is every Source method's one read path, so none skips key validation
+// or the os.LookupEnv contract, whose ok false comes with an empty value
+// (https://pkg.go.dev/os#LookupEnv): a secret call would otherwise read a
+// KEY_FILE so reported as absent and fall through to KEY.
+func (s Source) lookup(key Key) (string, bool) {
 	key.validate()
-	if s.Get == nil {
-		return os.Getenv(string(key))
+	if s.Lookup == nil {
+		return os.LookupEnv(string(key))
 	}
-	return s.Get(string(key))
+	v, ok := s.Lookup(string(key))
+	if !ok && v != "" {
+		panic("envx: Source.Lookup answered " + string(key) + " with a value and ok false; answer ok true for a present variable, as os.LookupEnv does")
+	}
+	return v, ok
+}
+
+// getenv is lookup without presence, for the getters where empty is unset.
+func (s Source) getenv(key Key) string {
+	v, _ := s.lookup(key)
+	return v
 }
 
 // String is the package-level [String] over s.

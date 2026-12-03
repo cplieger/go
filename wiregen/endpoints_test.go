@@ -86,8 +86,9 @@ func TestEndpoints_Validation(t *testing.T) {
 	}
 }
 
-// TestEndpointErrorsValidated: a code is lower snake case and listed once
-// per row; the union lists the row's codes in order.
+// TestEndpointErrorsValidated: a code is listed once per row, a code
+// errcode.Code's grammar accepts generates whatever its first byte, and the
+// union lists the row's codes in order.
 func TestEndpointErrorsValidated(t *testing.T) {
 	withErrors := func(codes ...httpserver.ErrorCode) httpwire.Endpoint {
 		e := get("a", "/api/a")
@@ -96,6 +97,23 @@ func TestEndpointErrorsValidated(t *testing.T) {
 	}
 	t.Run("listed twice", func(t *testing.T) {
 		requireGenerateError(t, newEndpointRegistry(t, withErrors("gone", "gone")), "lists error gone twice")
+	})
+	t.Run("digit-leading codes keep their spelling and order", func(t *testing.T) {
+		r := newEndpointRegistry(t, withErrors("3fa_required", "2fa_required"))
+		for _, code := range []httpserver.ErrorCode{"3fa_required", "2fa_required"} {
+			if err := r.Table.Catalog.Add(code, httpserver.CodeSpec{Status: 403, Remediation: "Sign in again."}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if out := mustGen(t, r.clientFile); !strings.Contains(out, `const aCodes = ["3fa_required", "2fa_required"] as const;`) {
+			t.Errorf("client missing the codes tuple:\n%s", out)
+		}
+		resp, _ := operation(t, mustGen(t, r.openapiFile), "get", "/api/a")["responses"].(map[string]any)
+		forbidden, _ := resp["403"].(map[string]any)
+		codes, _ := forbidden["x-error-codes"].(map[string]any)
+		if codes["2fa_required"] == nil || codes["3fa_required"] == nil {
+			t.Errorf("403 x-error-codes = %v, want both codes", codes)
+		}
 	})
 	t.Run("union lists the codes in order", func(t *testing.T) {
 		out := mustGen(t, newEndpointRegistry(t, withErrors("gone", "internal_error")).clientFile)
