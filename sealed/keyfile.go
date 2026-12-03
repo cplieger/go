@@ -470,12 +470,12 @@ func (f *KeyFile) Close() error {
 
 // Create writes a key file holding one new random key where nothing is at
 // the path, installed in f once filesafe reports it durable. It makes a
-// missing directory, one level, at 0700, takes the lease, and writes the
-// file at 0600. It answers ErrKeyExists, writing nothing, when f holds a key
-// or a file is at the path, except one f wrote and did not install: a retry
+// missing directory (one level, 0700), takes the lease and writes the file
+// at 0600. It answers ErrKeyExists, writing nothing, when f holds a key or a
+// file is at the path, except one f wrote and did not install: a retry
 // writes over it, or answers the error of a read or check that refuses it,
-// or ErrKeyFileChanged while the path names no directory or another than
-// the one holding it. A new key opens nothing sealed before it.
+// or, making nothing, ErrKeyFileChanged while the path names no directory or
+// another than the one holding it. A new key opens nothing sealed before it.
 func (f *KeyFile) Create(ctx context.Context) error {
 	if f.path == "" {
 		return errNoPath
@@ -514,41 +514,45 @@ func (f *KeyFile) create(ctx context.Context) error {
 
 // prepareCreate is create's steps before its write: the key directory, a
 // lease that covers the path, and nothing at the path but f's uninstalled
-// write, whose ids it returns.
+// write, whose ids it returns. A held lease is checked before the directory
+// step, which would make a directory where the path names none.
 func (f *KeyFile) prepareCreate(ctx context.Context) (KeyIDs, error) {
 	st := f.st
 	dir := filepath.Dir(f.path)
-	_, derr := ensurePrivateDir(dir)
 	if st.src.lease != nil {
-		if err := f.checkHeld(ctx, dir, derr); err != nil {
+		if err := f.checkHeld(ctx, dir); err != nil {
 			return KeyIDs{}, err
 		}
 	}
-	if derr != nil {
-		return KeyIDs{}, dirErr(dir, derr)
+	if _, err := ensurePrivateDir(dir); err != nil {
+		return KeyIDs{}, dirErr(dir, err)
 	}
 	if st.src.lease == nil {
 		if err := f.takeKeyDir(ctx, dir); err != nil {
 			return KeyIDs{}, err
 		}
+	} else if err := checkPinned(st.root, dir); err != nil {
+		// The directory step can race a move: the path must still name
+		// the directory holding f's write.
+		if merr := f.movedErr(err); merr != nil {
+			return KeyIDs{}, merr
+		}
+		return KeyIDs{}, err
 	}
 	return f.checkAbsent(ctx)
 }
 
 // checkHeld is prepareCreate's check of the lease f holds beside its
-// uninstalled write, after derr, the key directory step's error. It keeps
-// the lease and the record, answering why, while the path may still lead
-// to that write or a step cannot tell; it releases both, answering nil,
-// once the path names f's directory with another lock file, or names none
-// or another while f's directory holds nothing or another file at f's name.
-func (f *KeyFile) checkHeld(ctx context.Context, dir string, derr error) error {
+// uninstalled write. It keeps the lease and the record, answering why,
+// while the path may still lead to that write or a step cannot tell; it
+// releases both, answering nil, once the path names f's directory with
+// another lock file, or names none or another while f's directory holds
+// nothing or another file at f's name.
+func (f *KeyFile) checkHeld(ctx context.Context, dir string) error {
 	st := f.st
 	covered, err := leaseCovers(st.src.lease)
 	if err != nil {
-		if derr != nil {
-			return dirErr(dir, derr)
-		}
-		return fmt.Errorf("sealed: %s: %w", f.lockPath(), err)
+		return f.coversErr(dir, err)
 	}
 	perr := checkPinned(st.root, dir)
 	merr := f.movedErr(perr)
