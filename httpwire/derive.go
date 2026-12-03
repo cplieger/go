@@ -30,9 +30,9 @@ var (
 	keyedUnion = []httpserver.ErrorCode{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
 		codeStoreFull, codeTooLarge, codeRecordExpired, codeRecordStale,
-		codeOtherSlot, codeStoreDown, "held_limit",
+		codeOtherSlot, codeStoreDown, codeOutcome, "held_limit",
 	}
-	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, "stale_version"}
+	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
 	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotFound, "method_not_allowed"}
 )

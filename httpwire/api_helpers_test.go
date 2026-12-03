@@ -76,8 +76,9 @@ type (
 	noH = httpwire.None
 )
 
-// fixtureBindings binds every row of fixtureTable, by name.
-func fixtureBindings() map[string]httpwire.Binding {
+// fixtureBindings binds fixtureTable; jobs.start commits its success to
+// the store store answers when it runs.
+func fixtureBindings(store func() committer) map[string]httpwire.Binding {
 	return map[string]httpwire.Binding{
 		"jobs.list": httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 			return []job{{ID: "a"}}, nil
@@ -85,8 +86,8 @@ func fixtureBindings() map[string]httpwire.Binding {
 		"jobs.get": httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 			return job{ID: "one"}, nil
 		}),
-		"jobs.start": httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
-			return job{ID: "new"}, nil
+		"jobs.start": httpwire.Bind("jobs.start", func(ctx context.Context, _ httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
+			return keepJSON(ctx, store(), job{ID: "new"}, nil)
 		}),
 		"settings.save": httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 			return httpwire.None{}, nil
@@ -132,6 +133,7 @@ type apiCase struct {
 	binds map[string]httpwire.Binding
 	opts  map[string]httpwire.Option
 	extra []httpwire.Binding
+	store *memStore // the last build's store
 }
 
 // docVersion is the Wire-Version of the document at path, which a Keyed
@@ -147,7 +149,9 @@ func docVersion(t testing.TB, path string) string {
 
 func newCase(t *testing.T) *apiCase {
 	t.Helper()
-	return &apiCase{tb: fixtureTable(t), binds: fixtureBindings(), opts: fixtureOptions(t)}
+	c := &apiCase{tb: fixtureTable(t), opts: fixtureOptions(t)}
+	c.binds = fixtureBindings(func() committer { return c.store })
+	return c
 }
 
 func (c *apiCase) build() (*httpwire.API, error) {
@@ -155,7 +159,8 @@ func (c *apiCase) build() (*httpwire.API, error) {
 	for _, name := range slices.Sorted(maps.Keys(c.binds)) {
 		bs = append(bs, c.binds[name])
 	}
-	opts := []httpwire.Option{httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()})}
+	c.store = newMemStore()
+	opts := []httpwire.Option{httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: c.store})}
 	for _, name := range slices.Sorted(maps.Keys(c.opts)) {
 		opts = append(opts, c.opts[name])
 	}

@@ -36,7 +36,7 @@ Every refusal is one JSON object, decoded by the same rules in Go (`DecodeEnvelo
 
 A member present as `null` breaks its rule, and an unknown member is ignored. `internal_error` carries the message `internal error` and nothing else. `upstream.message` is another service's text: no code or remediation depends on it.
 
-`outcome_unknown` (502) answers a write whose effect is not known: the server sent it on to another service and lost the answer. It may have run, so it is kept like a success: `httpwiretest.Contract` fails a write row whose union holds it and that is not `Keyed`. On a `Keyed` row, a resend with the same `Idempotency-Key` replays it instead of running the write again. A client reads the result before it sends a new request.
+`outcome_unknown` (502) answers a write whose effect is not known. On a `Keyed` row the binder answers it to a run whose outcome the store does not establish, to that run's waiters and to every later request on the key until the run's `Expires`, so the write never runs twice; it is httpwire's own code, never kept from a handler. It may have run: `httpwiretest.Contract` fails a write row whose union holds it and that is not `Keyed`. A client resends with the same `Idempotency-Key`, or reads the result first.
 
 ## Request bodies
 

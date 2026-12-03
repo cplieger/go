@@ -42,6 +42,7 @@ const (
 	codeTooLarge        = "idempotency_answer_too_large"
 	codeBadHeader       = "bad_header"
 	codeOutcome         = "outcome_unknown"
+	codeStale           = "stale_version"
 	codeRecordStale     = "idempotency_record_stale"
 	codeRecordExpired   = "idempotency_record_expired"
 	codeOtherSlot       = "idempotency_credential_changed"
@@ -65,7 +66,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeCursor:                    {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
 	codeIfMatchReq:                {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},
 	codeIfMatchBad:                {Status: http.StatusBadRequest, Remediation: "Send If-Match as the quoted tag a read of the row returned.", NoEffect: true},
-	"stale_version":               {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag."},
+	codeStale:                     {Status: http.StatusPreconditionFailed, Remediation: "Read the row again, reapply the change, and resend with the new tag."},
 	codeWire:                      {Status: http.StatusConflict, Remediation: "Reload the client: the server's API changed since it loaded.", NoEffect: true},
 	codeKeyInvalid:                {Status: http.StatusBadRequest, Remediation: `Send the key as a quoted string: Idempotency-Key: "<key>".`, NoEffect: true},
 	codeKeyRequired:               {Status: http.StatusBadRequest, Remediation: `Resend with an Idempotency-Key header: Idempotency-Key: "<key>".`, NoEffect: true},
@@ -80,7 +81,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeStoreDown:                 {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:                  {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	codeMaintenance:               {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then retry.", NoEffect: true},
-	codeOutcome:                   {Status: http.StatusBadGateway, Remediation: "Check the result before sending it again; the action may have run."},
+	codeOutcome:                   {Status: http.StatusBadGateway, Remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first."},
 	codeRecordStale:               {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
 	codeRecordExpired:             {Status: http.StatusUnprocessableEntity, Remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", NoEffect: true},
 	codeOtherSlot:                 {Status: http.StatusConflict, Remediation: "This key belongs to another sign-in; read the outcome before acting again.", NoEffect: true},

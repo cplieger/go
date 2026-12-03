@@ -3,15 +3,13 @@ package httpwire
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"hash"
 	"log/slog"
 	"net/http"
 	"reflect"
+	"runtime/debug"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -59,13 +57,14 @@ type keyedRuns struct {
 }
 
 // claim holds one (row, key) from its installation through its lookup
-// and, once admitted, its run. ev is set before looked closes; kept is set
-// before done closes, and stays nil when the run kept nothing, so its
-// waiters claim the key again.
+// and, once admitted, its run. ev is set before looked closes and out
+// before done closes. A run settled with no record of its own leaves its
+// claim as a hold until the run's Expires, counted as the run was.
 type claim struct {
 	looked  chan struct{}
 	done    chan struct{}
-	kept    *KeptAnswer
+	out     settled
+	until   time.Time        // a hold's end, under keyedRuns.mu
 	end     time.Time        // the run's row deadline, under keyedRuns.mu
 	waiting []IdempotencyKey // arrivals waiting on the lookup, under keyedRuns.mu
 	ev      lookupResult
@@ -73,7 +72,15 @@ type claim struct {
 	fp      [32]byte
 	cred    [32]byte
 	looking bool // under keyedRuns.mu
+	held    bool // under keyedRuns.mu
 	spare   bool // a lookup-only claim, never admitted
+}
+
+// settled is a run's published outcome: the record that answers it, or
+// the refusal that does.
+type settled struct {
+	rec *KeptAnswer
+	err *Error
 }
 
 // lookupResult is what one lookup read for its (row, key) at the binder's
@@ -96,6 +103,7 @@ const (
 	claimMine claimState = iota + 1
 	claimWait
 	claimJoin
+	claimHeld
 	claimReused
 	claimOtherSlot
 	claimFull
@@ -172,8 +180,22 @@ func newKeyedRuns(o IdempotencyOptions, l idemLimits, mark time.Time) *keyedRuns
 func (s *keyedRuns) now() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.nowLocked()
+}
+
+func (s *keyedRuns) nowLocked() time.Time {
 	s.last = latest(time.Now(), s.last)
 	return s.last
+}
+
+// dropHolds releases every hold past its end; the caller holds s.mu.
+func (s *keyedRuns) dropHolds() {
+	now := s.nowLocked()
+	for hs, c := range s.claims {
+		if c.held && !now.Before(c.until) {
+			s.drop(hs, c)
+		}
+	}
 }
 
 // sweepDue asks the store to sweep once sweepEvery has passed since the
@@ -198,6 +220,7 @@ func (a *API) sweepDue(ctx context.Context) {
 	s.mu.Lock()
 	close(s.sweeping)
 	s.sweeping, s.swept = nil, time.Now()
+	s.dropHolds()
 	s.mu.Unlock()
 }
 
@@ -226,13 +249,16 @@ func (s *keyedRuns) sweptSince(gen uint64) bool {
 }
 
 // claim answers what an arrival for k on (row, key) hs meets: a lookup in
-// flight to wait on, an admitted run to join or refuse by slot and
+// flight to wait on, a hold, an admitted run to join or refuse by slot and
 // fingerprint, or a claim of its own, counted toward its credential's
 // bounds or taken from the reserve; past both it is full.
 func (s *keyedRuns) claim(hs, fp [32]byte, k IdempotencyKey) (*claim, claimState) {
 	sum, cred := k.Sum(), CredentialSum(k.Credential)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if c := s.claims[hs]; c != nil && c.held && !s.nowLocked().Before(c.until) {
+		s.drop(hs, c)
+	}
 	if c := s.claims[hs]; c != nil {
 		switch {
 		case c.looking:
@@ -240,6 +266,8 @@ func (s *keyedRuns) claim(hs, fp [32]byte, k IdempotencyKey) (*claim, claimState
 			return c, claimWait
 		case c.slot != sum:
 			return nil, claimOtherSlot
+		case c.held:
+			return c, claimHeld
 		case c.fp != fp:
 			return nil, claimReused
 		}
@@ -287,10 +315,17 @@ func (s *keyedRuns) endLookup(hs [32]byte, c *claim, ev *lookupResult, admitted 
 	}
 }
 
-func (s *keyedRuns) release(hs [32]byte, c *claim, kept *KeptAnswer) {
+// publish settles c's run with out. A record of the run's own releases
+// the claim; a hold stays until until. Either way out is published before
+// any release.
+func (s *keyedRuns) publish(hs [32]byte, c *claim, out settled, hold bool, until time.Time) {
 	s.mu.Lock()
-	c.kept = kept
-	s.drop(hs, c)
+	c.out = out
+	if hold {
+		c.held, c.until = true, until
+	} else {
+		s.drop(hs, c)
+	}
 	s.mu.Unlock()
 	close(c.done)
 }
@@ -341,6 +376,10 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
+	if r.Context().Err() != nil {
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: "the request ended before it was run"})
+		return
+	}
 	k := IdempotencyKey{Credential: CredentialOf(r.Context()), Row: ep.Name, Key: d.key}
 	for done := false; !done; {
 		done = a.arrive(w, r, ep, k, fp, d, run)
@@ -364,7 +403,11 @@ func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Ide
 		a.storeFull(w, r)
 		return true
 	case claimJoin:
-		return a.join(w, r, ep, fp, c)
+		a.join(w, r, ep, fp, c)
+		return true
+	case claimHeld:
+		a.unknown(w, r)
+		return true
 	case claimWait:
 		select {
 		case <-c.looked:
@@ -483,70 +526,161 @@ func (a *API) storeFull(w http.ResponseWriter, r *http.Request) {
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now", RetryAfter: time.Minute})
 }
 
-// join waits, through the hold, for the run in flight on c. It answers
-// false when that run kept nothing, so the caller claims the slot again.
-func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, c *claim) bool {
-	done := true
+// join waits, through the hold, for the run in flight on c and answers
+// its published outcome, never claiming again.
+func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, c *claim) {
 	a.o.hold(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := rowDeadline(r)
 		defer cancel()
 		select {
 		case <-c.done:
-			if c.kept == nil {
-				done = false
+			if c.out.rec != nil {
+				a.replay(w, r, ep, fp, c.out.rec, true)
 				return
 			}
-			a.replay(w, r, ep, fp, c.kept, true)
+			a.table.Catalog.WriteError(w, r, c.out.err)
 		case <-ctx.Done():
 			if r.Context().Err() == nil {
 				a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: a.idem.untilEnd(c)})
 			}
 		}
 	})).ServeHTTP(w, r)
-	return done
+}
+
+func (a *API) unknown(w http.ResponseWriter, r *http.Request) {
+	a.table.Catalog.WriteError(w, r, unknownOutcome())
+}
+
+func unknownOutcome() *Error {
+	return &Error{Code: codeOutcome, Message: "the server cannot tell whether the request with this Idempotency-Key ran"}
 }
 
 // runClaim runs the typed stage, then the handler, for slot k under the
-// run's budget from now, its lookup's time, and confirms its answer by the
-// kept rule. The claim is released when the handler returns, a panic
-// included, which keeps nothing.
+// run's budget from now, its lookup's time, into a buffer, settles every
+// exit by one Confirm, publishes the outcome to c's waiters, then answers
+// the leader. A panic past the handler still publishes, as a hold, so no
+// waiter is left on c.
 func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, hs [32]byte, c *claim, d *decoded, run http.HandlerFunc, now time.Time) {
 	s := a.idem
-	var kept *KeptAnswer
-	defer func() { s.release(hs, c, kept) }()
 	budget := runBudget(r)
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 	end, _ := ctx.Deadline()
 	s.setEnd(c, end)
-	call := &IdempotencyCall{Key: k, Fingerprint: c.fp, Now: now, Expires: now.Add(budget + ep.Window)}
-	rec := &keepWriter{ResponseWriter: w, limit: s.lim.maxAnswer, sum: sha256.New()}
-	r = r.WithContext(context.WithValue(ctx, idemCallKey{}, call))
-	if e := a.typed(r, ep, d); e != nil {
-		rec.typed = e.Code != codeInternal
-		a.table.Catalog.WriteError(rec, r, e)
-	} else {
-		run(rec, r)
-	}
-	ans, keep := a.keptAnswer(ep, rec, ctx.Err() != nil)
-	if !keep {
+	kr := &keyedRun{a: a, ep: ep, d: d, call: IdempotencyCall{Key: k, Fingerprint: c.fp, Now: now, Expires: now.Add(budget + ep.Window)}}
+	kr.r = r.WithContext(context.WithValue(ctx, idemCallKey{}, kr))
+	published := false
+	defer func() {
+		if !published {
+			s.publish(hs, c, settled{err: unknownOutcome()}, true, kr.call.Expires)
+		}
+	}()
+	buf := newAnswerBuffer(kr.r.Context(), kr, ep.Kind != JSON)
+	var internal *Error
+	a.runBuffered(buf, kr.r, func(w http.ResponseWriter, r *http.Request) {
+		switch e := a.typed(r, ep, d); {
+		case e != nil && e.Code == codeInternal:
+			internal = e
+		case e != nil:
+			buf.typed = true
+			a.table.Catalog.WriteError(w, r, e)
+		default:
+			run(w, r)
+		}
+	})
+	if internal != nil {
+		published = true
+		s.publish(hs, c, settled{err: internal}, false, time.Time{})
+		a.table.Catalog.WriteError(w, r, internal)
 		return
 	}
-	ans.Fingerprint, ans.Expires, ans.RunID = c.fp, call.Expires, httpserver.RequestIDFromContext(r.Context())
-	if ans.Oversize && ep.Result == "" {
+	out, body := a.settle(kr, buf)
+	published = true
+	s.publish(hs, c, out, out.rec == nil, kr.call.Expires)
+	switch {
+	case out.rec == nil:
+		a.table.Catalog.WriteError(w, r, out.err)
+	case out.rec.Oversize && body == nil:
+		a.table.Catalog.WriteError(w, r, tooLargeToReplay(ep))
+	default:
+		writeKept(w, out.rec, body)
+	}
+}
+
+// runBuffered runs the typed stage and handler into buf. A panic is logged
+// and fails the capture, so settlement reads only what the store committed.
+func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFunc) {
+	defer func() {
+		if v := recover(); v != nil {
+			if v != http.ErrAbortHandler {
+				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", "row", buf.run.ep.Name, "panic", v, "stack", string(debug.Stack()))
+			}
+			buf.failed = true
+		}
+	}()
+	run(buf, r)
+}
+
+// settle reads the run's outcome from one Confirm, inserting a kept
+// refusal, and answers the record this run wrote, with the leader's body
+// (an Oversize record's frozen candidate when it matches), or
+// outcome_unknown for anything the store does not establish.
+func (a *API) settle(kr *keyedRun, buf *answerBuffer) (out settled, leaderBody []byte) {
+	s, ep, r := a.idem, kr.ep, kr.r
+	ans, captured := buf.answer()
+	insert := captured && ans.Status >= http.StatusBadRequest && keepable(ep, &ans, buf.typed)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
+	defer cancel()
+	at := s.now()
+	got, found, err := s.store.Confirm(ctx, kr.call.Key, ans, insert, at)
+	if !a.ranOwn(kr, buf, &got, found && err == nil, at, err) {
+		return settled{err: unknownOutcome()}, nil
+	}
+	if captured && (got.Status != buf.status && buf.status != 0 || !bytes.Equal(got.Body, buf.body.Bytes()) && !got.Oversize) {
+		a.log().ErrorContext(r.Context(), "httpwire: the committed record differs from the handler's answer, which the record replaces", "row", ep.Name)
+	}
+	if !got.Oversize {
+		return settled{rec: &got}, got.Body
+	}
+	if ep.Result == "" {
 		a.logOversize(r, ep)
 	}
-	cctx, ccancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeTimeout)
-	defer ccancel()
-	got, found, err := s.store.Confirm(cctx, k, ans, true, s.now())
+	if captured && buf.over && sameKept(&got, buf) {
+		return settled{rec: &got}, buf.body.Bytes()
+	}
+	return settled{rec: &got}, nil
+}
+
+// ranOwn reports whether Confirm's answer got is a live record this run
+// wrote, logging each disagreement between the store and the binder.
+func (a *API) ranOwn(kr *keyedRun, buf *answerBuffer, got *KeptAnswer, found bool, at time.Time, err error) bool {
+	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
 	case err != nil:
-		a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not confirm an answer", "row", ep.Name, "error", err)
+		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not confirm an answer", "row", row, "error", err)
+		return false
 	case !found:
-		a.log().ErrorContext(r.Context(), "httpwire: the idempotency store kept no record of a settled run", "row", ep.Name)
-	default:
-		kept = &got
+		if !buf.failed && buf.status < http.StatusBadRequest {
+			a.log().ErrorContext(ctx, "httpwire: handler returned success without a confirmed replay record", "row", row)
+		}
+		return false
+	case got.Unconfirmed, !at.Before(got.Expires):
+		return false
+	case got.RunID != httpserver.RequestIDFromContext(ctx) || got.Fingerprint != kr.call.Fingerprint || !got.Expires.Equal(kr.call.Expires):
+		a.log().ErrorContext(ctx, "httpwire: the idempotency store holds another run's record for a settled run", "row", row)
+		return false
 	}
+	return true
+}
+
+// sameKept reports whether the leader's buffered answer is the Oversize
+// record got: its status, kept headers and digest.
+func sameKept(got *KeptAnswer, buf *answerBuffer) bool {
+	h := buf.header
+	var sum [32]byte
+	copy(sum[:], buf.sum.Sum(nil))
+	return got.Status == cmpStatus(buf.status) && got.ContentType == h.Get("Content-Type") && got.ETag == h.Get("ETag") &&
+		got.Location == h.Get("Location") && got.BodySum == sum
 }
 
 // runBudget is a Keyed run's fixed budget: the server's WriteTimeout, else
@@ -574,44 +708,6 @@ func (s *keyedRuns) logOnce(seen map[string]bool, row string) bool {
 	return first
 }
 
-// keptAnswer applies the kept rule to a run's answer: a success, and a
-// refusal whose code has NoEffect false. Once the handler's context had
-// ended, a refusal the binder wrote for it (internal_error, or a code
-// outside the row's union) may be a rollback the resend must run again, so
-// only a code the handler chose from its union is kept.
-func (a *API) keptAnswer(ep *Endpoint, rec *keepWriter, ended bool) (KeptAnswer, bool) {
-	status := cmpStatus(rec.status)
-	ans := KeptAnswer{
-		Status: status, ContentType: rec.contentType, ETag: rec.etag, Location: rec.location,
-		Body: rec.body.Bytes(), Oversize: rec.over,
-	}
-	copy(ans.BodySum[:], rec.sum.Sum(nil))
-	if rec.over {
-		ans.Body = nil
-	}
-	if status < http.StatusBadRequest {
-		return ans, true
-	}
-	code := rec.code
-	if code == "" {
-		if env, err := DecodeEnvelope(ans.Body); err == nil {
-			code = env.Code
-		}
-	}
-	ans.Code = code
-	if rec.typed {
-		return ans, true
-	}
-	if ended && (code == codeInternal || !slices.Contains(ep.Errors, code)) {
-		return KeptAnswer{}, false
-	}
-	if spec, ok := a.table.Catalog.Lookup(code); ok && spec.NoEffect {
-		return KeptAnswer{}, false
-	}
-	ans.RetryAfter = rec.retryAfter
-	return ans, true
-}
-
 func cmpStatus(s int) int {
 	if s == 0 {
 		return http.StatusOK
@@ -619,8 +715,8 @@ func cmpStatus(s int) int {
 	return s
 }
 
-// replay answers a record: idempotency_record_expired past its Expires, idempotency_key_reused
-// under another fingerprint, idempotency_answer_too_large when it was
+// replay answers a record: idempotency_record_expired past its Expires,
+// idempotency_key_reused under another fingerprint, idempotency_answer_too_large when it was
 // kept with no body, else its status, kept headers and body. Wire-Version
 // and X-Request-Id are this request's, set before.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, ans *KeptAnswer, joined bool) {
@@ -633,32 +729,22 @@ func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [3
 		return
 	case ans.Oversize:
 		a.idem.event(ep.Name, OutcomeOversize)
-		e := &Error{Code: codeTooLarge, Message: "the request completed, and its answer is too large to replay"}
-		if ep.Result != "" {
-			e.remediation = "The request completed; read its result with " + ep.Result + "."
-		}
-		a.table.Catalog.WriteError(w, r, e)
+		a.table.Catalog.WriteError(w, r, tooLargeToReplay(ep))
 		return
 	case joined:
 		a.idem.event(ep.Name, OutcomeJoined)
 	default:
 		a.idem.event(ep.Name, OutcomeReplayed)
 	}
-	h := w.Header()
-	if ans.ContentType != "" {
-		h.Set("Content-Type", ans.ContentType)
-		h.Set("X-Content-Type-Options", "nosniff")
+	writeKept(w, ans, ans.Body)
+}
+
+func tooLargeToReplay(ep *Endpoint) *Error {
+	e := &Error{Code: codeTooLarge, Message: "the request completed, and its answer is too large to replay"}
+	if ep.Result != "" {
+		e.remediation = "The request completed; read its result with " + ep.Result + "."
 	}
-	for name, v := range map[string]string{"ETag": ans.ETag, "Location": ans.Location} {
-		if v != "" {
-			h.Set(name, v)
-		}
-	}
-	if ans.RetryAfter > 0 {
-		h.Set("Retry-After", strconv.FormatInt(int64((ans.RetryAfter+time.Second-1)/time.Second), 10))
-	}
-	w.WriteHeader(ans.Status)
-	_, _ = w.Write(ans.Body)
+	return e
 }
 
 // staleRefusal reports whether ans is a refusal whose code this table no
@@ -686,73 +772,4 @@ func (a *API) reused(w http.ResponseWriter, r *http.Request, ep *Endpoint) {
 // and the run's budget.
 func rowDeadline(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), runBudget(r))
-}
-
-// keepWriter passes a run's answer through and keeps a copy of its status,
-// Content-Type, ETag, Location, Retry-After, the body up to limit bytes and
-// the whole body's digest, and the code of a
-// refusal the catalog wrote, which the kept rule reads in place of a body
-// it may not have kept. typed marks the typed stage's refusal, which the
-// slot keeps though its code is NoEffect, since every copy of the request
-// meets it.
-type keepWriter struct {
-	http.ResponseWriter
-	code        httpserver.ErrorCode
-	contentType string
-	etag        string
-	location    string
-	sum         hash.Hash
-	body        bytes.Buffer
-	retryAfter  time.Duration
-	status      int
-	limit       int
-	over        bool
-	typed       bool
-}
-
-func (w *keepWriter) WriteHeader(code int) {
-	if w.status == 0 && code >= http.StatusOK {
-		h := w.Header()
-		w.status, w.contentType, w.etag, w.location = code, h.Get("Content-Type"), h.Get("ETag"), h.Get("Location")
-		if s, err := strconv.ParseInt(h.Get("Retry-After"), 10, 32); err == nil && s > 0 {
-			w.retryAfter = time.Duration(s) * time.Second
-		}
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *keepWriter) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.WriteHeader(http.StatusOK)
-	}
-	w.sum.Write(p)
-	if !w.over {
-		if w.body.Len()+len(p) > w.limit {
-			w.over = true
-			w.body.Reset()
-		} else {
-			w.body.Write(p)
-		}
-	}
-	return w.ResponseWriter.Write(p)
-}
-
-func (w *keepWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-// noteCode tells the keepWriter under w, found through Unwrap, the code of
-// the refusal about to be written, unless the answer has already started.
-func noteCode(w http.ResponseWriter, code httpserver.ErrorCode) {
-	for w != nil {
-		if k, ok := w.(*keepWriter); ok {
-			if k.status == 0 {
-				k.code = code
-			}
-			return
-		}
-		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		if !ok {
-			return
-		}
-		w = u.Unwrap()
-	}
 }

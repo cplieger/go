@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"sync"
 	"time"
 
@@ -120,13 +121,41 @@ func (s *memStore) insert(k httpwire.IdempotencyKey, a httpwire.KeptAnswer, now 
 	if old, ok := s.records[sum]; ok && now.Before(slotEnd(&old)) {
 		return false
 	}
-	if !now.Before(a.Expires) {
+	if !now.Before(slotEnd(&a)) {
 		return false
 	}
 	s.records[sum] = owned(a)
 	s.holders[hs] = holderEntry{slot: sum, end: slotEnd(&a)}
 	s.raise(now)
 	return true
+}
+
+// committer is a store a Keyed handler's transaction writes its record to.
+type committer interface {
+	commit(c httpwire.IdempotencyCall, a httpwire.KeptAnswer) bool
+}
+
+// keepJSON commits a Keyed JSON handler's success as its effect's
+// transaction would, then returns it; a nil s commits nothing.
+func keepJSON[R any](ctx context.Context, s committer, resp R, err error) (R, error) {
+	if err != nil || s == nil {
+		return resp, err
+	}
+	if c, ok := httpwire.Idempotency(ctx); ok {
+		if ans, kept := httpwire.KeepAnswer(ctx, resp, nil); kept {
+			s.commit(c, ans)
+		}
+	}
+	return resp, nil
+}
+
+// keepRaw commits what a Keyed Raw handler wrote to w, as keepJSON does.
+func keepRaw(w http.ResponseWriter, r *http.Request, s committer) {
+	if c, ok := httpwire.Idempotency(r.Context()); ok && s != nil {
+		if ans, kept := httpwire.KeepWritten(w); kept {
+			s.commit(c, ans)
+		}
+	}
 }
 
 // commit is a handler's write in its effect's transaction.

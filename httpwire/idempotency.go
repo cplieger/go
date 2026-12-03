@@ -163,11 +163,11 @@ type IdempotencyCall struct {
 // Idempotency answers, inside a Keyed row's handler, its slot, fingerprint,
 // Expires and the binder's time; ok is false anywhere else.
 func Idempotency(ctx context.Context) (c IdempotencyCall, ok bool) {
-	ic, ok := ctx.Value(idemCallKey{}).(*IdempotencyCall)
+	kr, ok := runOf(ctx)
 	if !ok {
 		return IdempotencyCall{}, false
 	}
-	return *ic, true
+	return kr.call, true
 }
 
 // IdempotencyPolicy is a Keyed row's published policy, its OpenAPI

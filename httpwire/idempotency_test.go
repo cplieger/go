@@ -118,6 +118,7 @@ type keyedFixture struct {
 	catalog *httpwire.Catalog
 	log     *logSink
 	store   *memStore // the store when the options named none
+	commit  committer // the store a handler's transaction writes to
 	version string    // the document's Wire-Version, which every keyed write names
 	quick   func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error)
 	retry   *httpwire.Binding // serves jobs.retry when set
@@ -129,7 +130,10 @@ type keyedFixture struct {
 	held    int  // requests inside the hold now
 	holdCap int  // past it the hold answers held_limit; 0 is no cap
 	refuse  bool // the hold answers held_limit
-	mu      sync.Mutex
+	// noCommit stops the jobs rows committing their successes, so a run
+	// settles with no record of its own.
+	noCommit bool
+	mu       sync.Mutex
 }
 
 func (kf *keyedFixture) ran(row string) {
@@ -185,42 +189,46 @@ func (kf *keyedFixture) jobs(row string) httpwire.Binding {
 		if c, ok := httpwire.Idempotency(ctx); ok {
 			kf.keys = append(kf.keys, c.Key)
 		}
-		n, quick := kf.runs[row], kf.quick
+		n, quick, store := kf.runs[row], kf.quick, kf.commit
+		if kf.noCommit {
+			store = nil
+		}
 		kf.mu.Unlock()
 		if quick != nil {
-			return quick(ctx, c)
+			ans, err := quick(ctx, c)
+			return keepJSON(ctx, store, ans, err)
 		}
-		return jobAnswer{ID: c.Body.Kind + "-" + strconv.Itoa(n)}, nil
+		return keepJSON(ctx, store, jobAnswer{ID: c.Body.Kind + "-" + strconv.Itoa(n)}, nil)
 	})
 }
 
 func (kf *keyedFixture) bindings() []httpwire.Binding {
-	retry := httpwire.Bind("jobs.retry", func(_ context.Context, c httpwire.Call[retryParams, retryQuery, jobBody, noH]) (jobAnswer, error) {
+	retry := httpwire.Bind("jobs.retry", func(ctx context.Context, c httpwire.Call[retryParams, retryQuery, jobBody, noH]) (jobAnswer, error) {
 		kf.ran("jobs.retry")
-		return jobAnswer{ID: string(c.Params.ID) + "-" + string(c.Query.Mode)}, nil
+		return keepJSON(ctx, kf.commit, jobAnswer{ID: string(c.Params.ID) + "-" + string(c.Query.Mode)}, nil)
 	})
 	if kf.retry != nil {
 		retry = *kf.retry
 	}
 	return []httpwire.Binding{
 		httpwire.Bind("users.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]account, error) { return nil, nil }),
-		httpwire.Bind("users.register", func(_ context.Context, c httpwire.Call[noP, noQ, regBody, noH]) (httpwire.Status[account], error) {
+		httpwire.Bind("users.register", func(ctx context.Context, c httpwire.Call[noP, noQ, regBody, noH]) (httpwire.Status[account], error) {
 			kf.ran("users.register")
 			kf.mu.Lock()
 			defer kf.mu.Unlock()
 			if kf.users[c.Body.Name] {
-				return httpwire.Answer(http.StatusOK, account{Name: c.Body.Name}), nil
+				return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusOK, account{Name: c.Body.Name}), nil)
 			}
 			kf.users[c.Body.Name] = true
-			return httpwire.Answer(http.StatusCreated, account{Name: c.Body.Name, Created: true}), nil
+			return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusCreated, account{Name: c.Body.Name, Created: true}), nil)
 		}),
 		httpwire.Bind("jobs.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) { return nil, nil }),
 		kf.jobs("jobs.start"),
 		kf.jobs("jobs.quick"),
 		retry,
-		httpwire.Bind("notes.save", func(context.Context, httpwire.Call[noP, noQ, noteText, noH]) (httpwire.None, error) {
+		httpwire.Bind("notes.save", func(ctx context.Context, _ httpwire.Call[noP, noQ, noteText, noH]) (httpwire.None, error) {
 			kf.ran("notes.save")
-			return httpwire.None{}, nil
+			return keepJSON(ctx, kf.commit, httpwire.None{}, nil)
 		}),
 		httpwire.Bind("notes.touch", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 			kf.ran("notes.touch")
@@ -267,6 +275,7 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 		kf.store = newMemStore()
 		io.Store = kf.store
 	}
+	kf.commit, _ = io.Store.(committer)
 	observer := io.Observer
 	io.Observer = func(e httpwire.IdempotencyEvent) {
 		kf.mu.Lock()
@@ -566,13 +575,13 @@ func TestRegisterAnswers201Or200Replayed(t *testing.T) {
 func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		return jobAnswer{}, &httpwire.Error{Code: "outcome_unknown", Message: "the queue did not answer", RetryAfter: 7 * time.Second}
+		return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 7 * time.Second}
 	}
 	id1, id2 := httpserver.NewRequestID(), httpserver.NewRequestID()
 	first := kf.quickJob(testKey("r"), httpserver.HeaderRequestID, id1)
 	replay := kf.quickJob(testKey("r"), httpserver.HeaderRequestID, id2)
 	for name, got := range map[string][2]string{
-		"status":         {strconv.Itoa(replay.Code), strconv.Itoa(http.StatusBadGateway)},
+		"status":         {strconv.Itoa(replay.Code), strconv.Itoa(http.StatusServiceUnavailable)},
 		"body":           {replay.Body.String(), first.Body.String()},
 		"Content-Type":   {replay.Header().Get("Content-Type"), "application/json"},
 		"nosniff":        {replay.Header().Get("X-Content-Type-Options"), "nosniff"},
@@ -586,7 +595,7 @@ func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 		}
 	}
 	if kf.runsOf("jobs.quick") != 1 {
-		t.Errorf("%d runs, want the effectful refusal kept and replayed", kf.runsOf("jobs.quick"))
+		t.Errorf("%d runs, want the row's own refusal kept and replayed", kf.runsOf("jobs.quick"))
 	}
 	if first.Header().Get("Wire-Version") == "" {
 		t.Error("no Wire-Version on the first answer")
@@ -604,7 +613,7 @@ func TestReplayWritesKeptHeadersAndFreshWireHeaders(t *testing.T) {
 func TestReplayedRefusalKeepsTheFirstRequestID(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		return jobAnswer{}, &httpwire.Error{Code: "outcome_unknown", Message: "the queue did not answer"}
+		return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full"}
 	}
 	first := httpserver.NewRequestID()
 	if got := envelopeOf(t, kf.quickJob(testKey("r"), httpserver.HeaderRequestID, first)).RequestID; got != first {
@@ -659,9 +668,9 @@ func TestWhatIsKept(t *testing.T) {
 		code httpserver.ErrorCode
 		runs int
 	}{
-		{"full", "queue_full", 2},
+		{"full", "queue_full", 1},
 		{"lost", "outcome_unknown", 1},
-		{"broken", "internal_error", 1},
+		{"broken", "outcome_unknown", 1},
 		{"ok", "", 1},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -675,34 +684,29 @@ func TestWhatIsKept(t *testing.T) {
 	}
 }
 
-// The kept rule reads a refusal's code, not its kept body, so a refusal
-// past MaxAnswer is kept or run again by its code's NoEffect alone.
-func TestKeptRuleReadsTheCodePastMaxAnswer(t *testing.T) {
+// A JSON row's answer is captured whole within MaxAnswer, so one past it,
+// a refusal of the row's own included, fails the capture: the run answers
+// outcome_unknown and holds the slot.
+func TestAJSONAnswerPastMaxAnswerFailsTheCapture(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: kib}, nil)
 	fields := make([]httpwire.FieldError, 10)
 	for i := range fields {
 		fields[i] = httpwire.FieldError{Path: "items[" + strconv.Itoa(i) + "]", Code: "invalid", Message: strings.Repeat("m", 200)}
 	}
-	kf.quick = func(_ context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		return jobAnswer{}, &httpwire.Error{Code: httpserver.ErrorCode(c.Body.Kind), Message: "the queue refused the items", Fields: fields}
-	}
-	for _, tc := range []struct {
-		code, resend httpserver.ErrorCode
-		runs         int
-	}{
-		{"queue_full", "queue_full", 2},
-		{"outcome_unknown", "idempotency_answer_too_large", 1},
+	for name, answer := range map[string]func() (jobAnswer, error){
+		"a refusal": func() (jobAnswer, error) {
+			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue refused the items", Fields: fields}
+		},
+		"a success": func() (jobAnswer, error) { return jobAnswer{Pad: strings.Repeat("p", 2*kib)}, nil },
 	} {
-		t.Run(string(tc.code), func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) { return answer() }
 			before := kf.runsOf("jobs.quick")
-			body, key := `{"kind":"`+string(tc.code)+`","size":1}`, testKey(string(tc.code))
-			first := kf.do(http.MethodPost, "/api/jobs/quick", body, key)
-			if codeOf(t, first) != tc.code || first.Body.Len() <= kib {
-				t.Fatalf("first answer %q of %d bytes, want %s past %d bytes", codeOf(t, first), first.Body.Len(), tc.code, kib)
-			}
-			rec := kf.do(http.MethodPost, "/api/jobs/quick", body, key)
-			if codeOf(t, rec) != tc.resend || kf.runsOf("jobs.quick")-before != tc.runs {
-				t.Errorf("resend answered %d %q after %d runs, want %q after %d", rec.Code, codeOf(t, rec), kf.runsOf("jobs.quick")-before, tc.resend, tc.runs)
+			key := testKey(strings.ReplaceAll(name, " ", "_"))
+			first := kf.quickJob(key)
+			again := kf.quickJob(key)
+			if codeOf(t, first) != "outcome_unknown" || codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick")-before != 1 {
+				t.Errorf("answered %q, then %q after %d runs, want outcome_unknown twice after 1", codeOf(t, first), codeOf(t, again), kf.runsOf("jobs.quick")-before)
 			}
 		})
 	}
@@ -793,15 +797,17 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 	tb := keyedTable(t)
 	row(tb, "jobs.retry").Query = reflect.TypeFor[Q]()
 	kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, version: httpwire.WireVersion(doc), runs: map[string]int{}, users: map[string]bool{}}
-	retry := httpwire.Bind("jobs.retry", func(context.Context, httpwire.Call[retryParams, Q, jobBody, noH]) (jobAnswer, error) {
+	kf.store = newMemStore()
+	kf.commit = kf.store
+	retry := httpwire.Bind("jobs.retry", func(ctx context.Context, _ httpwire.Call[retryParams, Q, jobBody, noH]) (jobAnswer, error) {
 		kf.ran("jobs.retry")
-		return jobAnswer{ID: strconv.Itoa(kf.runsOf("jobs.retry"))}, nil
+		return keepJSON(ctx, kf.commit, jobAnswer{ID: strconv.Itoa(kf.runsOf("jobs.retry"))}, nil)
 	})
 	kf.retry = &retry
 	kf.api, err = httpwire.New(tb, kf.bindings(), httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{}), httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
 		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }), httpwire.WithHold(kf.hold),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}))
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: kf.store}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -841,19 +847,20 @@ func TestFingerprintHoldsEachQueryValueAsSent(t *testing.T) {
 
 func TestOversizeAnswerIsACompletion(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: 1024}, nil)
-	pad := strings.Repeat("p", 2000)
-	kf.quick = func(_ context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-		return jobAnswer{ID: c.Body.Kind, Pad: pad}, nil
+	kf.noCommit = true
+	kf.quick = func(ctx context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		call, _ := httpwire.Idempotency(ctx)
+		ans, _ := httpwire.KeepAnswer(ctx, jobAnswer{ID: c.Body.Kind}, nil)
+		ans.Oversize, ans.Body = true, nil
+		kf.store.commit(call, ans)
+		return jobAnswer{ID: c.Body.Kind}, nil
 	}
 	for _, tc := range []struct{ target, row, remediation string }{
 		{"/api/jobs", "jobs.start", "The request completed; read its result with jobs.read."},
 		{"/api/jobs/quick", "jobs.quick", "The request completed; its result is no longer replayable."},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
-			first := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, testKey("big"))
-			if first.Code/100 != 2 || !strings.Contains(first.Body.String(), pad) {
-				t.Fatalf("first answer %d of %d bytes, want the whole body", first.Code, first.Body.Len())
-			}
+			kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, testKey("big"))
 			rec := kf.do(http.MethodPost, tc.target, `{"kind":"a","size":1}`, testKey("big"))
 			if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_answer_too_large" || kf.runsOf(tc.row) != 1 {
 				t.Fatalf("resend %d %s after %d runs, want 409 idempotency_answer_too_large and no second run", rec.Code, rec.Body, kf.runsOf(tc.row))
@@ -879,8 +886,8 @@ func TestOversizeAnswerIsACompletion(t *testing.T) {
 	}
 }
 
-// MaxAnswer is the largest body kept, so an answer of exactly that size
-// replays and one a byte longer is kept without its body.
+// MaxAnswer is the largest JSON answer kept, so an answer of exactly that
+// size replays and one a byte longer fails the capture.
 func TestMaxAnswerIsTheLargestBodyKept(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: kib}, nil)
 	padded(kf, 0)
@@ -903,9 +910,12 @@ func TestMaxAnswerIsTheLargestBodyKept(t *testing.T) {
 		}
 	})
 	t.Run("a byte over MaxAnswer", func(t *testing.T) {
-		_, again, runs := send(t, testKey("over"), kib+1)
-		if codeOf(t, again) != "idempotency_answer_too_large" || runs != 0 {
-			t.Errorf("resend answered %d %s after %d runs, want idempotency_answer_too_large and no run", again.Code, again.Body, runs)
+		padded(kf, kib+1-frame)
+		first := kf.quickJob(testKey("over"))
+		before := kf.runsOf("jobs.quick")
+		again := kf.quickJob(testKey("over"))
+		if codeOf(t, first) != "outcome_unknown" || codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != before {
+			t.Errorf("answered %q, then %q after %d more runs, want outcome_unknown twice and no second run", codeOf(t, first), codeOf(t, again), kf.runsOf("jobs.quick")-before)
 		}
 	})
 }

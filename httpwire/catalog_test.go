@@ -72,7 +72,7 @@ func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 // words an app replaces, and never added a second time by an app.
 func TestOutcomeUnknownIsTheLibrarysCode(t *testing.T) {
 	c := httpwire.NewCatalog()
-	want := httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Check the result before sending it again; the action may have run."}
+	want := httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first."}
 	if got, ok := c.Lookup("outcome_unknown"); !ok || got != want {
 		t.Errorf("Lookup = %+v, %v; want %+v", got, ok, want)
 	}

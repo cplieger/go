@@ -70,7 +70,8 @@ type requestKindFixture struct {
 	api     *httpwire.API
 	log     *logSink
 	dir     string
-	version string   // the document's Wire-Version
+	version string // the document's Wire-Version
+	store   *memStore
 	deleted []string // the body each runners.delete run read
 	imports int
 	mu      sync.Mutex
@@ -97,7 +98,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &requestKindFixture{dir: t.TempDir(), log: &logSink{}, version: httpwire.WireVersion(doc)}
+	f := &requestKindFixture{dir: t.TempDir(), log: &logSink{}, version: httpwire.WireVersion(doc), store: newMemStore()}
 	bindings := []httpwire.Binding{
 		httpwire.BindRaw("runners.delete", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
@@ -120,11 +121,12 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 			w.Header().Set("Content-Type", "text/vtt")
 			_, _ = io.WriteString(w, "WEBVTT "+b.Name)
 		})),
-		httpwire.Bind("snapshot.import", func(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
+		httpwire.Bind("snapshot.import", func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
 			f.mu.Lock()
 			f.imports++
 			f.mu.Unlock()
-			return readUpload(c)
+			ans, err := readUpload(c)
+			return keepJSON(ctx, f.store, ans, err)
 		}),
 		httpwire.Bind("snapshot.check", func(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
 			return readUpload(c)
@@ -138,7 +140,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithSpoolDir(f.dir),
 		httpwire.WithLogger(slog.New(f.log)),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store}),
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)

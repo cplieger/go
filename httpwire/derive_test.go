@@ -251,7 +251,7 @@ var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "ho
 var keyedCodes = []httpserver.ErrorCode{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
 	"idempotency_store_full", "idempotency_answer_too_large", "idempotency_record_expired", "idempotency_record_stale",
-	"idempotency_credential_changed", "store_unavailable", "held_limit",
+	"idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit",
 }
 
 func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slices.Concat(parts...) }

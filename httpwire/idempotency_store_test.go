@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -290,6 +291,7 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 			w.Header().Set("Location", "/api/archives/1")
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte("imported"))
+			keepRaw(w, r, s)
 		}
 		tb, bs, opts := spoolOptions(t, t.TempDir(), h, slog.New(&logSink{}))
 		api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s}))...)
@@ -329,18 +331,30 @@ func TestStoreRecordsTheKeptAnswer(t *testing.T) {
 	t.Run("a refusal keeps its code", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			return jobAnswer{}, &httpwire.Error{Code: "outcome_unknown", Message: "the queue did not answer"}
+			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue is full"}
 		}
 		kf.quickJob(testKey("r"))
-		if ans, ok := kf.store.lastConfirm(); !ok || ans.Code != "outcome_unknown" || ans.Status != http.StatusBadGateway {
-			t.Errorf("Confirm was handed %+v, want the refusal with Code outcome_unknown", ans)
+		if ans, ok := kf.store.lastConfirm(); !ok || ans.Code != "queue_full" || ans.Status != http.StatusServiceUnavailable {
+			t.Errorf("Confirm was handed %+v, want the refusal with Code queue_full", ans)
 		}
 	})
-	t.Run("an answer past MaxAnswer keeps its digest", func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{MaxAnswer: kib}, nil)
-		padded(kf, 2*kib)
-		first := kf.quickJob(testKey("o"))
-		ans, ok := kf.store.lastConfirm()
+	t.Run("a Raw answer past MaxAnswer keeps its digest", func(t *testing.T) {
+		s := newMemStore()
+		h := func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte(strings.Repeat("o", 2*kib)))
+			keepRaw(w, r, s)
+		}
+		tb, bs, opts := spoolOptions(t, t.TempDir(), h, slog.New(&logSink{}))
+		api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s, MaxAnswer: kib}))...)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		first := httptest.NewRecorder()
+		api.ServeHTTP(first, keyedRequest(http.MethodPost, "/api/import", "archive", testKey("o"), "Content-Type", "application/octet-stream",
+			"Wire-Version", docVersion(t, "testdata/openapi/spool.json")))
+		ans, ok := s.lastConfirm()
 		if !ok || !ans.Oversize || ans.Body != nil || ans.BodySum != sha256.Sum256(first.Body.Bytes()) {
 			t.Errorf("Confirm was handed Oversize %v, %d body bytes, BodySum %x; want Oversize, no body and the sent body's digest", ans.Oversize, len(ans.Body), ans.BodySum)
 		}
@@ -416,7 +430,7 @@ func TestAnswerCommittedThroughIdempotencyIsReplayed(t *testing.T) {
 			}
 			if !kf.store.commit(c, httpwire.KeptAnswer{
 				Fingerprint: c.Fingerprint, Status: http.StatusOK, ContentType: "application/json",
-				Body: []byte("{\"id\":\"tx\",\"pad\":\"\"}\n"), Expires: c.Expires,
+				Body: []byte("{\"id\":\"tx\",\"pad\":\"\"}\n"), Expires: c.Expires, RunID: httpserver.RequestIDFromContext(ctx),
 			}) {
 				t.Error("the handler's insert failed")
 			}

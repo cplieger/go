@@ -132,9 +132,13 @@ func newDrive(t *testing.T) *driveFixture {
 	})
 	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(ctx context.Context, c httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
 		if c.Body.Kind == "big" {
+			call, _ := httpwire.Idempotency(ctx)
+			ans, _ := httpwire.KeepAnswer(ctx, job{ID: "new"}, nil)
+			ans.Oversize, ans.Body = true, nil
+			f.store.commit(call, ans)
 			return job{ID: big}, nil
 		}
-		return job{ID: "new"}, f.handlerError(answerOf(ctx))
+		return keepJSON(ctx, f.store, job{ID: "new"}, f.handlerError(answerOf(ctx)))
 	})
 	c.binds["settings.save"] = httpwire.Bind("settings.save", func(ctx context.Context, _ httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 		return httpwire.None{}, f.handlerError(answerOf(ctx))
@@ -460,10 +464,11 @@ func driveKeyed(d *drove) {
 	big := func(tg *rowTarget) {
 		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", testKey("b"), hCred, "s:big"}
 	}
-	if rec := answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"big"}`, "Idempotency-Key", testKey("b"), hCred, "s:big")); rec.Code != http.StatusAccepted {
-		d.t.Errorf("the oversize first run answered %d, want it sent whole", rec.Code)
-	}
+	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"big"}`, "Idempotency-Key", testKey("b"), hCred, "s:big"))
 	d.send(row, "idempotency_answer_too_large", big)
+	d.send(row, "outcome_unknown", func(tg *rowTarget) {
+		tg.header = []string{"Idempotency-Key", testKey("lib"), hHandler, "store_unavailable", hCred, "s:lib"}
+	})
 
 	answer(d.f, request(http.MethodPost, "/api/jobs", `{"kind":"a"}`, "Idempotency-Key", testKey("k"), hKey, "key-1", hCred, "k:1"))
 	d.send(row, "rate_limited", header(hKey, "key-1", hCred, "k:1"))

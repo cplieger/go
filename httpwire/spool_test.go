@@ -37,9 +37,11 @@ func spoolTable(t testing.TB) *httpwire.Table {
 type spoolFixture struct {
 	api     *httpwire.API
 	log     *logSink
-	version string        // the document's Wire-Version
-	gate    chan struct{} // when set, each run waits for it to close
-	started chan struct{} // receives once per run that reached the gate
+	version string // the document's Wire-Version
+	store   *memStore
+	write   func(http.ResponseWriter) // when set, answers in place of the import
+	gate    chan struct{}             // when set, each run waits for it to close
+	started chan struct{}             // receives once per run that reached the gate
 	panics  bool
 	dir     string
 	bodies  []string
@@ -52,8 +54,12 @@ func (sf *spoolFixture) handler(w http.ResponseWriter, r *http.Request) {
 	sf.mu.Lock()
 	sf.bodies = append(sf.bodies, string(b))
 	sf.seen = append(sf.seen, dirNames(sf.dir))
-	panics, gate := sf.panics, sf.gate
+	panics, gate, write := sf.panics, sf.gate, sf.write
 	sf.mu.Unlock()
+	if write != nil {
+		write(w)
+		return
+	}
 	if gate != nil {
 		sf.started <- struct{}{}
 		<-gate
@@ -67,6 +73,7 @@ func (sf *spoolFixture) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain")
 	_, _ = w.Write([]byte("imported " + string(b)))
+	keepRaw(w, r, sf.store)
 }
 
 func (sf *spoolFixture) runs() int {
@@ -99,9 +106,9 @@ func spoolOptions(t testing.TB, dir string, h http.HandlerFunc, l *slog.Logger, 
 
 func newSpool(t *testing.T, hold ...func(http.Handler) http.Handler) *spoolFixture {
 	t.Helper()
-	sf := &spoolFixture{dir: t.TempDir(), log: &logSink{}, version: docVersion(t, "testdata/openapi/spool.json"), started: make(chan struct{}, 2)}
+	sf := &spoolFixture{dir: t.TempDir(), log: &logSink{}, version: docVersion(t, "testdata/openapi/spool.json"), started: make(chan struct{}, 2), store: newMemStore()}
 	tb, bs, opts := spoolOptions(t, sf.dir, sf.handler, slog.New(sf.log), hold...)
-	api, err := httpwire.New(tb, bs, opts...)
+	api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: sf.store}))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -257,15 +264,15 @@ func TestKeyedRawBodyOverTheCap(t *testing.T) {
 func TestKeyedRawPanicLeavesNoSpoolFile(t *testing.T) {
 	sf := newSpool(t)
 	sf.panics = true
-	if rec := sf.send("archive", testKey("k1"), 0); rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
-		t.Errorf("a panicking run answered %d %q, want 500 internal_error", rec.Code, rec.Body)
+	if rec := sf.send("archive", testKey("k1"), 0); rec.Code != http.StatusBadGateway || codeOf(t, rec) != "outcome_unknown" {
+		t.Errorf("a panicking run answered %d %q, want 502 outcome_unknown", rec.Code, rec.Body)
 	}
 	if got := dirNames(sf.dir); len(got) != 0 {
 		t.Errorf("directory after a panic = %v, want it empty", got)
 	}
 	sf.panics = false
-	if rec := sf.send("archive", testKey("k1"), 0); rec.Code != http.StatusOK || sf.runs() != 2 {
-		t.Errorf("a resend after the panic answered %d after %d runs, want a second run", rec.Code, sf.runs())
+	if rec := sf.send("archive", testKey("k1"), 0); codeOf(t, rec) != "outcome_unknown" || sf.runs() != 1 {
+		t.Errorf("a resend after the panic answered %d after %d runs, want outcome_unknown from the hold and no second run", rec.Code, sf.runs())
 	}
 }
 
@@ -277,10 +284,9 @@ func (w unwrapWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 type opaqueWriter struct{ http.ResponseWriter }
 
-// A Raw handler's refusal is kept by the code of the answer it started:
-// the code the catalog wrote through a wrap that unwraps, whatever its
-// size, else the code its kept body holds within MaxAnswer; past it the
-// code is unread and the refusal is kept as too large to replay.
+// A Raw handler's refusal with no code of its own is kept by its status,
+// past MaxAnswer as too large to replay; a library code it writes, through
+// any wrap, is never kept, so its run holds the slot.
 func TestKeyedRawRefusalKeptByItsCode(t *testing.T) {
 	var catalog *httpwire.Catalog
 	cases := map[string]struct {
@@ -289,15 +295,18 @@ func TestKeyedRawRefusalKeptByItsCode(t *testing.T) {
 		resend int
 		runs   int
 	}{
-		"past MaxAnswer through a wrap that unwraps": {func(w http.ResponseWriter, r *http.Request) {
+		"a library code through a wrap that unwraps": {func(w http.ResponseWriter, r *http.Request) {
 			catalog.WriteError(unwrapWriter{w}, r, &httpwire.Error{Code: "held_limit", Message: strings.Repeat("m", 2000)})
-		}, http.StatusTooManyRequests, http.StatusTooManyRequests, 2},
-		"within MaxAnswer through a wrap that does not": {func(w http.ResponseWriter, r *http.Request) {
+		}, http.StatusBadGateway, http.StatusBadGateway, 1},
+		"a library code through a wrap that does not": {func(w http.ResponseWriter, r *http.Request) {
 			catalog.WriteError(opaqueWriter{w}, r, &httpwire.Error{Code: "held_limit", Message: "wait"})
-		}, http.StatusTooManyRequests, http.StatusTooManyRequests, 2},
-		"past MaxAnswer through a wrap that does not": {func(w http.ResponseWriter, r *http.Request) {
-			catalog.WriteError(opaqueWriter{w}, r, &httpwire.Error{Code: "held_limit", Message: strings.Repeat("m", 2000)})
-		}, http.StatusTooManyRequests, http.StatusConflict, 1},
+		}, http.StatusBadGateway, http.StatusBadGateway, 1},
+		"a refusal of its own": {func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "the upstream failed", http.StatusBadGateway)
+		}, http.StatusBadGateway, http.StatusBadGateway, 1},
+		"a refusal of its own past MaxAnswer": {func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, strings.Repeat("u", 2000), http.StatusBadGateway)
+		}, http.StatusBadGateway, http.StatusConflict, 1},
 		"a refusal of its own, then the catalog's": {func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "the upstream failed", http.StatusBadGateway)
 			catalog.WriteError(w, r, &httpwire.Error{Code: "held_limit", Message: "wait"})
@@ -393,6 +402,7 @@ func TestKeyedRawJoinGetsTheRunsAnswer(t *testing.T) {
 func TestKeyedRawReplayIsTheBytesSent(t *testing.T) {
 	var runs int
 	buf := make([]byte, 6)
+	s := newMemStore()
 	h := func(w http.ResponseWriter, r *http.Request) {
 		runs++
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -400,9 +410,10 @@ func TestKeyedRawReplayIsTheBytesSent(t *testing.T) {
 		_, _ = w.Write(append(buf[:0], "first "...))
 		_, _ = w.Write(append(buf[:0], "second"...))
 		copy(buf, "after ")
+		keepRaw(w, r, s)
 	}
 	tb, bs, opts := spoolOptions(t, t.TempDir(), h, slog.New(&logSink{}))
-	api, err := httpwire.New(tb, bs, opts...)
+	api, err := httpwire.New(tb, bs, append(opts, httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s}))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

@@ -670,7 +670,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["not_found"],
+                      "enum": ["job_missing", "not_found"],
                       "type": "string"
                     },
                     "message": {

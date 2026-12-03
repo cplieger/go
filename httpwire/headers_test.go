@@ -143,6 +143,7 @@ type headerAPI struct {
 	version  string         // the document's Wire-Version
 	headers  []agentHeaders // each JSON handler's Call.Headers
 	sessions []string       // each Raw or Stream handler's Grelot-Session
+	store    *memStore
 	acts     int
 	mu       sync.Mutex
 }
@@ -191,19 +192,19 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "event: seen\ndata: {\"at\":1}\n\n")
 		})),
-		"agents.act": httpwire.Bind("agents.act", func(_ context.Context, c httpwire.Call[noP, noQ, agentBody, agentHeaders]) (agentAct, error) {
+		"agents.act": httpwire.Bind("agents.act", func(ctx context.Context, c httpwire.Call[noP, noQ, agentBody, agentHeaders]) (agentAct, error) {
 			h.record(c.Headers)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.acts++
-			return agentAct{ID: string(c.Headers.Session) + "-" + strconv.Itoa(h.acts)}, nil
+			return keepJSON(ctx, h.store, agentAct{ID: string(c.Headers.Session) + "-" + strconv.Itoa(h.acts)}, nil)
 		}),
 	}
 }
 
 // buildHeaderAPI builds tb over doc, swap replacing the bindings it names.
 func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Binding) (*headerAPI, error) {
-	h := &headerAPI{version: httpwire.WireVersion(doc)}
+	h := &headerAPI{version: httpwire.WireVersion(doc), store: newMemStore()}
 	binds := h.bindings()
 	maps.Copy(binds, swap)
 	var bs []httpwire.Binding
@@ -216,7 +217,7 @@ func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Bin
 		httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
 		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: newMemStore()}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: h.store}),
 	)
 	h.api = api
 	return h, err
@@ -429,12 +430,13 @@ func actWith[H any](t *testing.T) (*httpwire.API, func() int) {
 	row(tb, "agents.act").Headers = reflect.TypeFor[H]()
 	var mu sync.Mutex
 	runs := 0
+	var h *headerAPI
 	h, err := buildHeaderAPI(tb, headerDoc(t), map[string]httpwire.Binding{
-		"agents.act": httpwire.Bind("agents.act", func(context.Context, httpwire.Call[noP, noQ, agentBody, H]) (agentAct, error) {
+		"agents.act": httpwire.Bind("agents.act", func(ctx context.Context, _ httpwire.Call[noP, noQ, agentBody, H]) (agentAct, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			runs++
-			return agentAct{ID: strconv.Itoa(runs)}, nil
+			return keepJSON(ctx, h.store, agentAct{ID: strconv.Itoa(runs)}, nil)
 		}),
 	})
 	if err != nil {

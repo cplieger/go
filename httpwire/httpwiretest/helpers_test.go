@@ -230,7 +230,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	stream := row("live.stream", http.MethodGet, "/stream", "Stream", session)
 	stream.Kind, stream.Events = httpwire.Stream, []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[job]()}}
 	run := row("jobs.run", http.MethodPost, "/jobs/run", "Run a job", session)
-	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []httpserver.ErrorCode{"outcome_unknown"}, true
+	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []httpserver.ErrorCode{"job_missing"}, true
 	krun := row("keyed.run", http.MethodPost, "/keyed/run", "Run a keyed probe", session)
 	krun.Codes, krun.Keyed = []httpserver.ErrorCode{"probe_missing"}, true
 
@@ -280,7 +280,7 @@ func (f *fixture) bindings() []httpwire.Binding {
 			}
 		})),
 		httpwire.Bind("jobs.run", func(context.Context, httpwire.Call[none, none, runBody, none]) (job, error) {
-			return job{}, &httpwire.Error{Code: "outcome_unknown", Message: "the queue did not answer"}
+			return job{}, &httpwire.Error{Code: "job_missing", Message: "no such job"}
 		}),
 		httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
