@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -140,16 +141,17 @@ func TestASweepThatPanicsEnds(t *testing.T) {
 	})
 }
 
-// A Confirm that panics after the handler ran settles as outcome_unknown,
-// for the run as for its slot (replay-record "Settlement").
+// A Confirm that panics after the handler committed settles the run as
+// outcome_unknown, and a resend replays the committed record.
 func TestAConfirmThatPanicsAnswersOutcomeUnknown(t *testing.T) {
 	s := &panicStore{memStore: newMemStore(), confirm: true}
 	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-	if rec := kf.quickJob(testKey("c")); rec.Code != http.StatusBadGateway || codeOf(t, rec) != "outcome_unknown" {
-		t.Errorf("the run answered %d %s, want 502 outcome_unknown", rec.Code, rec.Body)
+	first := kf.quickJob(testKey("c"))
+	if first.Code != http.StatusBadGateway || codeOf(t, first) != "outcome_unknown" {
+		t.Errorf("the run answered %d %s, want 502 outcome_unknown", first.Code, first.Body)
 	}
-	if rec := kf.quickJob(testKey("c")); codeOf(t, rec) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
-		t.Errorf("the resend answered %d %s after %d runs, want outcome_unknown and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
+	if rec := kf.quickJob(testKey("c")); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "outcome_unknown") || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("the resend answered %d %s after %d runs, want the committed record and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 	}
 }
 

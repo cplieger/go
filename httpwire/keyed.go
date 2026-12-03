@@ -65,6 +65,7 @@ type claim struct {
 	out     settled
 	until   time.Time        // a hold's end, under keyedRuns.mu
 	end     time.Time        // the run's row deadline, under keyedRuns.mu
+	runID   string           // the run's request id, under keyedRuns.mu
 	waiting []IdempotencyKey // arrivals waiting on the lookup, under keyedRuns.mu
 	ev      lookupResult
 	slot    [32]byte
@@ -356,9 +357,9 @@ func (s *keyedRuns) drop(hs [32]byte, c *claim) {
 	}
 }
 
-func (s *keyedRuns) setEnd(c *claim, end time.Time) {
+func (s *keyedRuns) setRun(c *claim, end time.Time, runID string) {
 	s.mu.Lock()
-	c.end = end
+	c.end, c.runID = end, runID
 	s.mu.Unlock()
 }
 
@@ -418,7 +419,7 @@ func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Ide
 		a.join(w, r, ep, fp, c)
 		return true
 	case claimHeld:
-		a.unknown(w, r)
+		a.held(w, r, ep, k, hs, fp, c)
 		return true
 	case claimWait:
 		select {
@@ -571,6 +572,50 @@ func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]
 	})).ServeHTTP(w, r)
 }
 
+// held answers request k on c's hold from k's slot: the record c's run
+// wrote, which a Confirm that failed after the handler committed never
+// read, replays and releases the hold; else outcome_unknown keeps it.
+func (a *API) held(w http.ResponseWriter, r *http.Request, ep *Endpoint, k IdempotencyKey, hs, fp [32]byte, c *claim) {
+	rec, ok := a.heldRecord(r, ep, k, c)
+	if !ok {
+		a.unknown(w, r)
+		return
+	}
+	s := a.idem
+	s.mu.Lock()
+	if s.claims[hs] == c {
+		s.drop(hs, c)
+	}
+	s.mu.Unlock()
+	a.answerRecord(w, r, ep, fp, &rec)
+}
+
+// heldRecord loads k's slot within storeTimeout, reporting whether it
+// holds a confirmed record with c's run's RunID, fingerprint and Expires.
+// A failed or panicking Load reports false.
+func (a *API) heldRecord(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (rec KeptAnswer, ok bool) {
+	defer func() {
+		if v := recover(); v != nil {
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", "row", ep.Name, "panic", v, "stack", string(debug.Stack()))
+			rec, ok = KeptAnswer{}, false
+		}
+	}()
+	s := a.idem
+	ctx, cancel := context.WithTimeout(r.Context(), storeTimeout)
+	defer cancel()
+	rec, found, err := s.store.Load(ctx, k, s.now())
+	if err != nil {
+		if r.Context().Err() == nil {
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not load a held key's record", "row", ep.Name, "error", err)
+		}
+		return KeptAnswer{}, false
+	}
+	s.mu.Lock()
+	runID, until := c.runID, c.until
+	s.mu.Unlock()
+	return rec, found && !rec.Unconfirmed && rec.RunID == runID && rec.Fingerprint == c.fp && rec.Expires.Equal(until)
+}
+
 func (a *API) unknown(w http.ResponseWriter, r *http.Request) {
 	markSlot(r)
 	a.table.Catalog.WriteError(w, r, unknownOutcome())
@@ -592,7 +637,7 @@ func (a *API) runClaim(w http.ResponseWriter, r *http.Request, ep *Endpoint, k I
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 	end, _ := ctx.Deadline()
-	s.setEnd(c, end)
+	s.setRun(c, end, httpserver.RequestIDFromContext(ctx))
 	kr := &keyedRun{a: a, ep: ep, d: d, call: IdempotencyCall{Key: k, Fingerprint: c.fp, Now: now, Expires: now.Add((budget + ep.Window).Truncate(time.Millisecond))}}
 	kr.r = r.WithContext(context.WithValue(ctx, idemCallKey{}, kr))
 	published := false

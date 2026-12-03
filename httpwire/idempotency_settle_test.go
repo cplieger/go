@@ -137,6 +137,50 @@ func TestSettlementHoldsTheSlot(t *testing.T) {
 	}
 }
 
+func TestAHeldKeyReplaysTheRecordItsRunCommitted(t *testing.T) {
+	s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
+	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+	kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+		return jobAnswer{ID: "one"}, nil
+	}
+	first := kf.quickJob(testKey("r"))
+	s.confirm = nil
+	again := kf.quickJob(testKey("r"))
+	if codeOf(t, first) != "outcome_unknown" {
+		t.Errorf("the run answered %d %q, want outcome_unknown from the failed Confirm", first.Code, first.Body)
+	}
+	if again.Code != http.StatusOK || again.Body.String() != quickOne || kf.runsOf("jobs.quick") != 1 {
+		t.Errorf("a resend answered %d %q after %d runs, want the committed record %q after 1", again.Code, again.Body, kf.runsOf("jobs.quick"), quickOne)
+	}
+}
+
+// With MaxPerCredential 1, a second key runs only once the replay has
+// released the first key's hold.
+func TestAHeldKeysReplayReleasesTheHold(t *testing.T) {
+	s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
+	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s, MaxPerCredential: 1}, nil)
+	kf.quickJob(testKey("a"))
+	s.confirm = nil
+	if full := kf.quickJob(testKey("b")); codeOf(t, full) != "idempotency_store_full" {
+		t.Fatalf("a second key under the hold answered %q, want idempotency_store_full", full.Body)
+	}
+	kf.quickJob(testKey("a"))
+	if rec := kf.quickJob(testKey("b")); rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 2 {
+		t.Errorf("the second key answered %d %q after %d runs, want its run once the hold was released", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
+	}
+}
+
+func TestAHeldKeyWhoseLoadFailsIsAnUnknownOutcome(t *testing.T) {
+	s := &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}
+	kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+	kf.quickJob(testKey("u"))
+	s.load = errors.New("disk gone")
+	again := kf.quickJob(testKey("u"))
+	if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 || !kf.log.has("ERROR", "held key", "disk gone") {
+		t.Errorf("a resend answered %q after %d runs, log %q; want outcome_unknown after 1 and an ERROR line", again.Body, kf.runsOf("jobs.quick"), kf.log.all())
+	}
+}
+
 func TestAPanicAfterCommitAnswersTheRecord(t *testing.T) {
 	kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 	kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
