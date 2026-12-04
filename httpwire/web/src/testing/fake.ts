@@ -36,6 +36,10 @@ export interface FakeServerOptions {
   readonly wireVersion: string;
   /** Each code's status and remediation; `refuse` of a code missing here needs its own status. */
   readonly errorCodes?: Readonly<Record<string, ErrorCodeSpec>>;
+  /** The signed-in session's account hint, printable ASCII; absent or `""` when signed out. */
+  readonly account?: string;
+  /** The rows that set or clear the session, as a `SetsCredential` row does. */
+  readonly setsCredential?: readonly string[];
 }
 
 /** One request the fake routed to a row. */
@@ -70,6 +74,8 @@ export interface AnswerOptions {
   readonly headers?: Readonly<Record<string, string>>;
   /** Answer only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
+  /** On a `setsCredential` row, the account the answer leaves signed in, `""` signed out. */
+  readonly accountHint?: string;
 }
 
 /**
@@ -104,6 +110,8 @@ export interface FakeServer {
   stream(): FakeStream;
   /** Each request routed to a row, in order. */
   readonly calls: readonly FakeCall[];
+  /** The session's account hint, `""` signed out; set it to sign in or out as another tab would. */
+  account: string;
 }
 
 // The stream row changefeed's Endpoints names.
@@ -118,6 +126,9 @@ const EPOCH = /^[0-9a-f]{32}$/;
 const WIRE = /^[0-9a-f]{16}$/;
 // Statuses the Fetch standard answers with a null body.
 const BODILESS = new Set([204, 205, 304]);
+const ACCOUNT_EXPECT = "Account-Expect";
+const ACCOUNT_HINT = "Account-Hint";
+const ALLOW_METHODS = ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"];
 
 type Params = Readonly<Record<string, string>>;
 type Matcher = (pathname: string) => Record<string, string> | undefined;
@@ -129,7 +140,7 @@ interface Route {
 
 interface Registered {
   readonly params: Params | undefined;
-  readonly respond: (requestId: string) => Response;
+  readonly respond: (requestId: string, hint: string) => Response;
 }
 
 function segment(s: string): string | undefined {
@@ -173,6 +184,23 @@ function compile(path: string): { match: Matcher; literals: number } {
     return got.length === parts.length ? params : undefined;
   };
   return { match, literals };
+}
+
+// RFC 9651 section 3.3.3: printable ASCII is all an sf-string holds.
+function hintText(s: string): string {
+  if (!/^[\x20-\x7e]*$/.test(s)) {
+    throw new Error(`fake server: account hint ${JSON.stringify(s)} is not printable ASCII`);
+  }
+  return s;
+}
+
+function sfString(s: string): string {
+  return `"${s.replace(/[\\"]/g, "\\$&")}"`;
+}
+
+function parseSFString(v: string): string | undefined {
+  const m = /^"((?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\["\\])*)"$/.exec(v);
+  return m?.[1]?.replace(/\\(["\\])/g, "$1");
 }
 
 function holds(want: Params | undefined, got: Params): boolean {
@@ -388,7 +416,6 @@ class Stream implements FakeStream {
       },
     });
     headers.set("Content-Type", "text/event-stream");
-    headers.set("Cache-Control", "no-cache, no-transform");
     return new Response(body, { status: 200, headers });
   }
 }
@@ -415,6 +442,13 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const calls: FakeCall[] = [];
   let requests = 0;
   let stream: Stream | undefined;
+  let session = hintText(o.account ?? "");
+  const credentialRows = new Set(o.setsCredential);
+  for (const name of credentialRows) {
+    if (!Object.hasOwn(o.endpoints, name)) {
+      throw new Error(`fake server: setsCredential names no row ${name}`);
+    }
+  }
 
   const own = (ep: GeneratedEndpoint<unknown>): void => {
     if (o.endpoints[ep.name] !== ep) {
@@ -424,12 +458,60 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const register = (name: string, r: Registered): void => {
     registered.set(name, [r, ...(registered.get(name) ?? [])]);
   };
-  const headers = (requestId: string, extra?: Readonly<Record<string, string>>): Headers => {
-    const h = new Headers({ [WIRE_VERSION_HEADER]: o.wireVersion, [REQUEST_ID_HEADER]: requestId });
+  // httpwire's commitWriter: the hint once the principal is resolved, and no-store on every answer.
+  const headers = (
+    requestId: string,
+    hint: string | undefined,
+    extra?: Readonly<Record<string, string>>,
+  ): Headers => {
+    const h = new Headers({
+      [WIRE_VERSION_HEADER]: o.wireVersion,
+      [REQUEST_ID_HEADER]: requestId,
+      "Cache-Control": "no-store",
+    });
+    if (hint !== undefined) {
+      h.set(ACCOUNT_HINT, sfString(hint));
+    }
     for (const [k, v] of Object.entries(extra ?? {})) {
       h.set(k, v);
     }
     return h;
+  };
+  const envelope = (
+    code: string,
+    status: number,
+    requestId: string,
+    hint: string | undefined,
+    extra?: Readonly<Record<string, string>>,
+  ): Response => {
+    const env: ErrorEnvelope = {
+      code,
+      message: code,
+      remediation: o.errorCodes?.[code]?.remediation ?? "",
+      request_id: requestId,
+    };
+    const h = headers(requestId, hint, { "Content-Type": "application/json", ...extra });
+    return new Response(JSON.stringify(env), { status, headers: h });
+  };
+  // The methods some row answers on the path, a HEAD to a credential-setting GET excluded.
+  const allowed = (pathname: string): string =>
+    ALLOW_METHODS.filter((m) =>
+      routes.some(
+        (r) =>
+          r.ep.method === (m === "HEAD" ? "GET" : m) &&
+          !(m === "HEAD" && credentialRows.has(r.ep.name)) &&
+          r.match(pathname) !== undefined,
+      ),
+    ).join(", ");
+  // httpwire's API.expected: a malformed or unequal Account-Expect, or none on a write by a
+  // session or to a credential-setting row, is account_mismatch.
+  const expected = (req: Request, name: string): boolean => {
+    const v = req.headers.get(ACCOUNT_EXPECT);
+    if (v === null) {
+      const write = req.method !== "GET" && req.method !== "HEAD";
+      return !write || (session === "" && !credentialRows.has(name));
+    }
+    return parseSFString(v) === session;
   };
   const fail = (message: string): Promise<never> => {
     const err = new Error(`fake server: ${message}`);
@@ -454,20 +536,28 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       return fail(`${req.method} ${url.pathname} matches no row`);
     }
     const name = route.ep.name;
-    const text = await req.text();
-    calls.push(text === "" ? { name, url: req.url } : { name, url: req.url, body: readBody(text) });
     requests++;
     const requestId = `fake-${String(requests)}`;
+    if (req.method === "HEAD" && credentialRows.has(name)) {
+      return envelope("method_not_allowed", 405, requestId, undefined, {
+        Allow: allowed(url.pathname),
+      });
+    }
+    const text = await req.text();
+    calls.push(text === "" ? { name, url: req.url } : { name, url: req.url, body: readBody(text) });
+    if (!expected(req, name)) {
+      return envelope("account_mismatch", 409, requestId, session);
+    }
     const got = params;
     const hit = registered.get(name)?.find((r) => holds(r.params, got));
     if (hit !== undefined) {
-      const res = hit.respond(requestId);
+      const res = hit.respond(requestId, session);
       return req.method === "HEAD"
         ? new Response(null, { status: res.status, headers: res.headers })
         : res;
     }
     if (name === STREAM_ROW && stream !== undefined) {
-      return stream.serve(req, headers(requestId));
+      return stream.serve(req, headers(requestId, session));
     }
     return fail(`${name} has no answer for ${req.method} ${url.pathname}`);
   };
@@ -475,8 +565,18 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   return {
     fetch: fakeFetch,
     calls,
+    get account(): string {
+      return session;
+    },
+    set account(hint: string) {
+      session = hintText(hint);
+    },
     answer<T>(ep: GeneratedEndpoint<T>, data: T, a: AnswerOptions = {}): void {
       own(ep);
+      const named = a.accountHint === undefined ? undefined : hintText(a.accountHint);
+      if (named !== undefined && !credentialRows.has(ep.name)) {
+        throw new Error(`fake server: ${ep.name} sets no credential, so names no account hint`);
+      }
       const status = a.status ?? ep.statuses[0];
       if (status === undefined || !ep.statuses.includes(status)) {
         throw new Error(`fake server: ${ep.name} declares no status ${String(status)}`);
@@ -495,8 +595,11 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       }
       register(ep.name, {
         params: a.params,
-        respond: (id) => {
-          const h = headers(id, a.headers);
+        respond: (id, hint) => {
+          if (named !== undefined) {
+            session = named;
+          }
+          const h = headers(id, named ?? hint, a.headers);
           if (text === undefined) {
             return new Response(null, { status, headers: h });
           }
@@ -531,9 +634,9 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       }
       register(ep.name, {
         params: r.params,
-        respond: (id) => {
+        respond: (id, hint) => {
           const env: ErrorEnvelope = { ...base, request_id: id, ...extra };
-          const h = headers(id, { "Content-Type": "application/json" });
+          const h = headers(id, hint, { "Content-Type": "application/json" });
           return new Response(JSON.stringify(env), { status, headers: h });
         },
       });

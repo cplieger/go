@@ -669,3 +669,192 @@ describe("stream", () => {
     s.close();
   });
 });
+
+// httpwire's API.expected (api.go) and commitWriter (writer.go) are the server these hold the fake to.
+describe("the expected account", () => {
+  const signedIn = (account: string, setsCredential?: readonly string[]) =>
+    createFakeServer({
+      endpoints,
+      wireVersion: WIRE,
+      errorCodes,
+      account,
+      ...(setsCredential === undefined ? {} : { setsCredential }),
+    });
+  const expectHeader = (v: string | readonly string[]): Headers => {
+    const h = new Headers();
+    for (const x of typeof v === "string" ? [v] : v) {
+      h.append("Account-Expect", x);
+    }
+    return h;
+  };
+
+  it("names the resolved account in Account-Hint, with no-store, on every answer", async () => {
+    const f = signedIn("hintA");
+    f.answer(jobsGet, { id: "a", name: "Alpha" });
+    f.refuse(jobsGet, "job_missing", { params: { id: "b" } });
+    for (const path of ["/api/jobs/a", "/api/jobs/b"]) {
+      const r = await f.fetch(`https://x.invalid${path}`);
+      expect(r.headers.get("Account-Hint")).toBe('"hintA"');
+      expect(r.headers.get("Cache-Control")).toBe("no-store");
+    }
+    const out = fake();
+    out.answer(jobsGet, { id: "a", name: "Alpha" });
+    const r = await out.fetch("https://x.invalid/api/jobs/a");
+    expect(r.headers.get("Account-Hint")).toBe('""');
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("escapes a hint as an sf-string", async () => {
+    const f = signedIn('a"b\\c');
+    f.answer(jobsGet, { id: "a", name: "Alpha" });
+    const r = await f.fetch("https://x.invalid/api/jobs/a", {
+      headers: expectHeader('"a\\"b\\\\c"'),
+    });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Account-Hint")).toBe('"a\\"b\\\\c"');
+  });
+
+  it("serves a stream with no-store and the hint", async () => {
+    const f = signedIn("hintA");
+    f.stream();
+    const ctl = new AbortController();
+    const r = await f.fetch("https://x.invalid/api/events", { signal: ctl.signal });
+    expect(r.headers.get("Content-Type")).toBe("text/event-stream");
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect(r.headers.get("Account-Hint")).toBe('"hintA"');
+    ctl.abort();
+  });
+
+  it("passes a read without Account-Expect, and a sessionless write to a row setting no credential", async () => {
+    const f = signedIn("hintA");
+    f.answer(jobsGet, { id: "a", name: "Alpha" });
+    expect((await f.fetch("https://x.invalid/api/jobs/a")).status).toBe(200);
+    expect((await f.fetch("https://x.invalid/api/jobs/a", { method: "HEAD" })).status).toBe(200);
+    const out = fake();
+    out.answer(jobsSave, { id: "a", name: "Alpha" });
+    expect((await out.fetch("https://x.invalid/api/jobs", { method: "POST" })).status).toBe(200);
+  });
+
+  it("refuses a session's write without Account-Expect as account_mismatch", async () => {
+    const f = signedIn("hintA");
+    f.answer(jobsSave, { id: "a", name: "Alpha" });
+    const r = await f.fetch("https://x.invalid/api/jobs", { method: "POST", body: "{}" });
+    expect(r.status).toBe(409);
+    expect(r.headers.get("Content-Type")).toBe("application/json");
+    expect(r.headers.get("Wire-Version")).toBe(WIRE);
+    expect(r.headers.get("Account-Hint")).toBe('"hintA"');
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect(decodeEnvelope(await json(r))).toMatchObject({
+      code: "account_mismatch",
+      request_id: r.headers.get("X-Request-Id"),
+    });
+    expect(f.calls).toEqual([{ name: "jobs.save", url: "https://x.invalid/api/jobs", body: {} }]);
+  });
+
+  it.each([
+    ["another account", "hintA", '"hintB"'],
+    ["a bare token", "hintA", "hintA"],
+    ["two values", "hintA", ['"hintA"', '"hintA"']],
+    ["an unknown escape", "hintA", '"hint\\A"'],
+    ["a non-ASCII character", "hintA", '"hintÄ"'],
+    ["an account when signed out", "", '"hintA"'],
+    ["a bare empty value when signed out", "", ""],
+  ])("refuses an Account-Expect naming %s", async (_why, account, sent) => {
+    const f = createFakeServer({ endpoints, wireVersion: WIRE, errorCodes, account });
+    f.answer(jobsGet, { id: "a", name: "Alpha" });
+    let headers: Headers;
+    try {
+      headers = expectHeader(sent);
+    } catch {
+      return; // Headers refuses the value, so no request can carry it.
+    }
+    const r = await f.fetch("https://x.invalid/api/jobs/a", { headers });
+    expect(r.status).toBe(409);
+    expect(decodeEnvelope(await json(r))?.code).toBe("account_mismatch");
+  });
+
+  it("passes an Account-Expect naming the resolved account, signed in or out", async () => {
+    const f = signedIn("hintA");
+    f.answer(jobsSave, { id: "a", name: "Alpha" });
+    const r = await f.fetch("https://x.invalid/api/jobs", {
+      method: "POST",
+      headers: expectHeader('"hintA"'),
+    });
+    expect(r.status).toBe(200);
+    const out = fake();
+    out.answer(jobsSave, { id: "a", name: "Alpha" });
+    const r2 = await out.fetch("https://x.invalid/api/jobs", {
+      method: "POST",
+      headers: expectHeader('""'),
+    });
+    expect(r2.status).toBe(200);
+  });
+
+  it("needs Account-Expect on a write to a credential-setting row, signed out too", async () => {
+    const f = signedIn("", ["users.register"]);
+    f.answer(register, { id: "u", name: "Una" });
+    const bare = await f.fetch("https://x.invalid/api/users", { method: "POST" });
+    expect(bare.status).toBe(409);
+    const r = await f.fetch("https://x.invalid/api/users", {
+      method: "POST",
+      headers: expectHeader('""'),
+    });
+    expect(r.status).toBe(201);
+  });
+
+  it("names a sign-in's account on its answer and keeps it as the session", async () => {
+    const f = signedIn("", ["users.register"]);
+    f.answer(register, { id: "u", name: "Una" }, { accountHint: "hintB" });
+    f.answer(jobsGet, { id: "a", name: "Alpha" });
+    const r = await f.fetch("https://x.invalid/api/users", {
+      method: "POST",
+      headers: expectHeader('""'),
+    });
+    expect(r.headers.get("Account-Hint")).toBe('"hintB"');
+    expect(f.account).toBe("hintB");
+    const read = await f.fetch("https://x.invalid/api/jobs/a");
+    expect(read.headers.get("Account-Hint")).toBe('"hintB"');
+    f.account = "";
+    const out = await f.fetch("https://x.invalid/api/jobs/a");
+    expect(out.headers.get("Account-Hint")).toBe('""');
+  });
+
+  it("names the resolved account on a refusal of a credential-setting row", async () => {
+    const f = signedIn("hintA", ["users.register"]);
+    f.refuse(register, "taken", { status: 409 });
+    const r = await f.fetch("https://x.invalid/api/users", {
+      method: "POST",
+      headers: expectHeader('"hintA"'),
+    });
+    expect(r.status).toBe(409);
+    expect(r.headers.get("Account-Hint")).toBe('"hintA"');
+    expect(f.account).toBe("hintA");
+  });
+
+  it("refuses an account hint off a credential-setting row or outside printable ASCII", () => {
+    const f = signedIn("hintA", ["users.register"]);
+    expect(() => {
+      f.answer(jobsGet, { id: "a", name: "Alpha" }, { accountHint: "hintB" });
+    }).toThrow(/jobs\.get sets no credential/);
+    expect(() => {
+      f.answer(register, { id: "u", name: "Una" }, { accountHint: "hint\n" });
+    }).toThrow(/printable ASCII/);
+    expect(() => signedIn("hint\u00e9")).toThrow(/printable ASCII/);
+    expect(() => {
+      f.account = "a\tb";
+    }).toThrow(/printable ASCII/);
+    expect(() => signedIn("hintA", ["users.nope"])).toThrow(/no row users\.nope/);
+  });
+
+  it("answers HEAD to a credential-setting GET with method_not_allowed and no hint", async () => {
+    const f = signedIn("hintA", ["jobs.get"]);
+    f.answer(jobsGet, { id: "a", name: "Alpha" });
+    const r = await f.fetch("https://x.invalid/api/jobs/a", { method: "HEAD" });
+    expect(r.status).toBe(405);
+    expect(r.headers.get("Allow")).toBe("GET, PUT");
+    expect(r.headers.has("Account-Hint")).toBe(false);
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect(f.calls).toEqual([]);
+    expect((await f.fetch("https://x.invalid/api/jobs/a")).status).toBe(200);
+  });
+});
