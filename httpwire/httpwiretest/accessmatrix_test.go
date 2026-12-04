@@ -241,7 +241,7 @@ func (matrixGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
 func (g matrixGuard) AccountHint(r *http.Request) (string, bool) {
 	if g.Shape(r).Principal == httpwire.ShapeSession {
-		return "bWF0cml4bWF0cml4bWF0cm", true
+		return "T6xLiwe85DhxZKjS3SKxYA", true
 	}
 	return "", false
 }

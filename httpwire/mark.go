@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,12 +26,16 @@ const (
 // handlerMark is a request's stage, one cell per request that ServeHTTP
 // installs before any check, so every derived request shares it.
 type handlerMark struct {
+	// person is the code RequirePerson refused with, which the row's
+	// handler answers before any effect.
+	person   httpserver.ErrorCode
 	codes    []httpserver.ErrorCode // the guard's codes for the row, at stageGuard
 	mu       sync.Mutex
 	stage    markStage
 	answered bool // the guard answered
 	refused  bool // the guard's answer is a catalog refusal
 	entered  bool // the guard called next
+	write    bool // the routed row is a write the binder does not key
 }
 
 type markKey struct{}
@@ -43,7 +48,11 @@ func markOf(r *http.Request) *handlerMark {
 	if r == nil {
 		return nil
 	}
-	m, _ := r.Context().Value(markKey{}).(*handlerMark)
+	return markIn(r.Context())
+}
+
+func markIn(ctx context.Context) *handlerMark {
+	m, _ := ctx.Value(markKey{}).(*handlerMark)
 	return m
 }
 
@@ -69,7 +78,7 @@ func markRan(r *http.Request) { markOf(r).set(stageRan, nil) }
 // it is written, so next runs at most once and never after it; the guard's
 // own status, body or flush answers internal_not_run; and a next with no
 // mark, or by a scheme the row does not accept, answers internal_not_run.
-func guarded(g Guard, ep *Endpoint, c *Catalog, next http.Handler) http.Handler {
+func guarded(g Guard, ep *Endpoint, c *Catalog, offered []Scheme, next http.Handler) http.Handler {
 	codes := g.Codes(cloneAccess(ep.Access))
 	public := ep.Access.Class == Public
 	schemes, name := slices.Clone(ep.Access.Schemes), ep.Name
@@ -84,18 +93,62 @@ func guarded(g Guard, ep *Endpoint, c *Catalog, next http.Handler) http.Handler 
 			logError(r, "httpwire: the guard called next after answering or a second time, ignored", "row", name)
 			return
 		}
-		if s := g.Scheme(r); !public && !slices.Contains(schemes, s) {
+		s := g.Scheme(r)
+		if !public && !slices.Contains(schemes, s) {
 			logError(r, "httpwire: the guard admitted a request by a scheme the row does not accept, answered internal_not_run", "row", name, "scheme", s)
 			c.WriteError(w, r, &Error{Code: codeNotRun})
 			return
 		}
-		next.ServeHTTP(w, r)
+		if public {
+			next.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, onlyScheme(r, offered, s))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m := markOf(r)
 		m.set(stageGuard, codes)
 		inner.ServeHTTP(&guardWriter{ResponseWriter: w, m: m, c: c, r: r, row: name}, r)
 	})
+}
+
+// onlyScheme answers r without the credentials of every offered scheme
+// but admitted, so a handler reads the principal the guard admitted and no
+// other: their cookies, their headers and, for a bearer scheme,
+// Authorization.
+func onlyScheme(r *http.Request, offered []Scheme, admitted string) *http.Request {
+	var cookies, headers []string
+	for _, s := range offered {
+		switch {
+		case s.Name == admitted:
+		case s.Kind == SchemeAPIKeyCookie:
+			cookies = append(cookies, s.Param)
+		case s.Kind == SchemeAPIKeyHeader:
+			headers = append(headers, s.Param)
+		case s.Kind == SchemeBearer:
+			headers = append(headers, "Authorization")
+		}
+	}
+	if len(cookies) == 0 && len(headers) == 0 {
+		return r
+	}
+	r = r.Clone(r.Context())
+	for _, h := range headers {
+		r.Header.Del(h)
+	}
+	if len(cookies) > 0 && r.Header.Get("Cookie") != "" {
+		var kept []string
+		for _, ck := range r.Cookies() {
+			if !slices.Contains(cookies, ck.Name) {
+				kept = append(kept, ck.Name+"="+ck.Value)
+			}
+		}
+		r.Header.Del("Cookie")
+		if len(kept) > 0 {
+			r.Header.Set("Cookie", strings.Join(kept, "; "))
+		}
+	}
+	return r
 }
 
 // enter moves the mark from stageGuard to stageWire as the guard calls
@@ -196,6 +249,27 @@ func (w *guardWriter) SetWriteDeadline(t time.Time) error {
 
 func (w *guardWriter) EnableFullDuplex() error {
 	return http.NewResponseController(w.ResponseWriter).EnableFullDuplex()
+}
+
+// mayHaveRun reports whether code, answered for an unkeyed write whose
+// handler ran, could say nothing ran when its effect may have committed:
+// any code but the one RequirePerson refused with.
+func (m *handlerMark) mayHaveRun(code httpserver.ErrorCode) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.write && m.stage == stageRan && code != m.person
+}
+
+// personRefused records the code RequirePerson refused ctx's request with.
+func personRefused(ctx context.Context, code httpserver.ErrorCode) {
+	if m := markIn(ctx); m != nil {
+		m.mu.Lock()
+		m.person = code
+		m.mu.Unlock()
+	}
 }
 
 // notRun reports whether code, about to be written for r through c, must

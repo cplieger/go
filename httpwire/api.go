@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/textproto"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -112,7 +113,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h, _ := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
 		cw.hint.setsCredential = rt.ep.SetsCredential
-		markOf(r).set(stageWire, nil)
+		m := markOf(r)
+		m.set(stageWire, nil)
+		m.write = isWrite(rt.ep.Method) && !rt.ep.Keyed
 		if s := a.scripts[rt.ep.Name]; s != nil {
 			markRan(r)
 			s.ServeHTTP(w, r)
@@ -189,7 +192,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	default:
 		h = a.expected(ep, h)
 		if a.o.guard != nil {
-			h = guarded(a.o.guard, ep, a.table.Catalog, h)
+			h = guarded(a.o.guard, ep, a.table.Catalog, a.table.Schemes, h)
 		}
 	}
 	if a.o.outage != nil && !ep.DuringOutage {
@@ -269,6 +272,20 @@ type readCloser struct {
 	io.Closer
 }
 
+// headerValues is every value of the field name under any spelling of its
+// key, the canonical one first: net/http canonicalizes the wire's names,
+// but a middleware can set a map key in another case.
+func headerValues(h http.Header, name string) []string {
+	canon := textproto.CanonicalMIMEHeaderKey(name)
+	out := slices.Clone(h[canon])
+	for _, k := range slices.Sorted(maps.Keys(h)) {
+		if k != canon && strings.EqualFold(k, name) {
+			out = append(out, h[k]...)
+		}
+	}
+	return out
+}
+
 // handBody sets the body the handler reads: the JSON bytes the wire stage
 // read, an upload held to limit, or none.
 func handBody(aw *answerWriter, w http.ResponseWriter, r *http.Request, d *decoded, body []byte, upload bool, limit int) {
@@ -340,9 +357,14 @@ func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 		return
 	}
 	aw.finish()
-	if held {
-		hw.finish()
+	if !held {
+		return
 	}
+	if aw.ep.SetsCredential && hw.status < http.StatusBadRequest && !hintOf(r).isNamed() {
+		a.failRow(aw, "httpwire: a SetsCredential row's success named no account with SetAccountHint, answered internal_error")
+		return
+	}
+	hw.finish()
 }
 
 // runJSON runs a JSON row's handler and writes its answer, once per
@@ -373,7 +395,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 // client was built from; another write naming none passes.
 func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		vs := r.Header.Values(headerWireVersion)
+		vs := headerValues(r.Header, headerWireVersion)
 		if keyed && len(vs) == 0 {
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeWire, Message: "a keyed write must name the version of this API it was built for"})
 			return
@@ -526,7 +548,7 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 // floor requires it.
 func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	f := a.o.floor
-	values := r.Header.Values(a.table.ClientHeader)
+	values := headerValues(r.Header, a.table.ClientHeader)
 	if len(values) == 0 && f.Required != nil && f.Required(r) {
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeUpgrade, Message: f.Message("")})
 		return true
@@ -589,7 +611,7 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 	if !ok {
 		return false
 	}
-	vs := r.Header.Values(headerAccountExpect)
+	vs := headerValues(r.Header, headerAccountExpect)
 	ok = len(vs) == 0 && (!isWrite(ep.Method) || kind != principalSession && !ep.SetsCredential)
 	if len(vs) == 1 {
 		got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
@@ -611,8 +633,8 @@ func (a *API) resolveHint(w http.ResponseWriter, r *http.Request, ep *Endpoint) 
 	if g != nil {
 		hint, session := g.AccountHint(r)
 		switch {
-		case session && (hint == "" || !isHintText(hint)):
-			a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with an empty or unprintable hint", "row", ep.Name)
+		case session && !isAccountHint(hint):
+			a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with a hint that is not 128 bits of base64url", "row", ep.Name)
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
 			return "", principalNone, false
 		case session:
@@ -813,6 +835,9 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	o := c.o
 	if ep.Held && o.hold == nil {
 		c.fail("row %q: a Held row needs WithHold", ep.Name)
+	}
+	if ep.SetsCredential && ep.Access.Class == Public && o.guard == nil {
+		c.fail("row %q: a Public SetsCredential row needs WithGuard, which resolves the session its answer replaces", ep.Name)
 	}
 	if ep.Keyed && o.hold == nil {
 		c.fail("row %q: a Keyed row needs WithHold, which holds its join waiters", ep.Name)

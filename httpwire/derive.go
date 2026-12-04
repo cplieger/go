@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -790,6 +791,9 @@ func (c *tableChecker) personActions(ep *Endpoint, at string) {
 	if len(ep.PersonActions) > 0 && ep.Access.Class == Public {
 		c.fail("%s: a Public row lists no PersonActions", at)
 	}
+	if len(ep.PersonActions) > 0 && ep.Method == http.MethodGet {
+		c.fail("%s: a GET row lists no PersonActions, since a read decides no person-only action", at)
+	}
 	seen := map[string]bool{}
 	for _, a := range ep.PersonActions {
 		switch {
@@ -966,14 +970,20 @@ func (c *tableChecker) patterns(refs []rowRef) {
 
 // pathsMeet reports whether one request path can match both a and b,
 // which ServeMux accepts together when one is more specific: segment by
-// segment, two literals are equal or either is a wildcard.
+// segment, two literals are equal once unescaped, as ServeMux matches
+// them, or either is a wildcard.
 func pathsMeet(a, b string) bool {
 	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
 	if len(as) != len(bs) {
 		return false
 	}
 	for i := range as {
-		if as[i] != bs[i] && !strings.HasPrefix(as[i], "{") && !strings.HasPrefix(bs[i], "{") {
+		if strings.HasPrefix(as[i], "{") || strings.HasPrefix(bs[i], "{") {
+			continue
+		}
+		x, errA := url.PathUnescape(as[i])
+		y, errB := url.PathUnescape(bs[i])
+		if errA != nil || errB != nil || x != y {
 			return false
 		}
 	}

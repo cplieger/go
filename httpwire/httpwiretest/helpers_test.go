@@ -2,6 +2,8 @@ package httpwiretest_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"maps"
@@ -446,9 +448,16 @@ func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
 func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
 	if p := strings.Fields(r.Header.Get("Principal")); len(p) == 2 && p[0] == "session" {
-		return p[1], true
+		return hintOf(p[1]), true
 	}
 	return "", false
+}
+
+// hintOf is account's session hint: 128 bits of base64url, as access mints
+// one, derived from the name so a test can expect it.
+func hintOf(account string) string {
+	sum := sha256.Sum256([]byte(account))
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 func (fixtureGuard) Person(context.Context) error { return nil }
 
@@ -488,6 +497,6 @@ func setPrincipal(r *http.Request, p string) {
 	r.Header.Set("Principal", p)
 	r.Header.Del("Account-Expect")
 	if f := strings.Fields(p); len(f) == 2 && f[0] == "session" {
-		r.Header.Set("Account-Expect", `"`+f[1]+`"`)
+		r.Header.Set("Account-Expect", `"`+hintOf(f[1])+`"`)
 	}
 }

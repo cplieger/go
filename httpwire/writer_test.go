@@ -10,7 +10,7 @@ import (
 )
 
 // newHint is the account a scripted sign-in leaves signed in.
-const newHint = "bmV3aGludG5ld2hpbnRuZXdo"
+const newHint = "iY-iZvdl8qEDOy_uFNkAFg"
 
 // scripted answers the writer cases a handler's script names and reports
 // whether it answered: "strip" fights the writer's three headers and
@@ -137,7 +137,7 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)
 			mw := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Account-Hint", `"bWlkZGxld2FyZW1pZGRsZXdh"`)
+				w.Header().Set("Account-Hint", `"GCeNNWzHjTlMS4OcIz2OHA"`)
 				f.ServeHTTP(w, r)
 			})
 			if name == "a replay" {
@@ -150,8 +150,9 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 }
 
 // A SetsCredential handler names the account it leaves signed in through
-// SetAccountHint; a hint it sets itself is replaced by the resolved one,
-// and so is one named on a row that sets no credential, logged.
+// SetAccountHint; one that only sets Account-Hint itself names none, so its
+// success answers internal_error and sends no cookie, and a hint named on
+// a row that sets no credential is ignored and logged.
 func TestSetAccountHint(t *testing.T) {
 	sets := func(tb *httpwire.Table) { row(tb, "archive.export").SetsCredential = true }
 	for name, c := range map[string]struct {
@@ -162,7 +163,7 @@ func TestSetAccountHint(t *testing.T) {
 		logged bool
 	}{
 		"a sign-in":                      {sets, "sign-in", newHint, http.StatusOK, false},
-		"a hint the handler sets itself": {sets, "self-hint", driveHint, http.StatusOK, false},
+		"a hint the handler sets itself": {sets, "self-hint", driveHint, http.StatusInternalServerError, false},
 		"on a row setting no credential": {nil, "sign-in", driveHint, http.StatusOK, true},
 		"a sign-in failing to commit":    {sets, "sign-in-panic", driveHint, http.StatusInternalServerError, false},
 	} {
@@ -224,8 +225,11 @@ func TestAHeadNeverSetsACredential(t *testing.T) {
 	if got := rec.Header().Get("Allow"); got != "GET" {
 		t.Errorf("Allow = %q, want GET", got)
 	}
-	if rec := answer(f, request(http.MethodGet, "/api/sso", "")); rec.Code != http.StatusFound {
+	if rec := answer(f, request(http.MethodGet, "/api/sso", "", hHandler, "sign-out")); rec.Code != http.StatusFound {
 		t.Errorf("GET answered %d, want the row's 302", rec.Code)
+	}
+	if rec := answer(f, request(http.MethodGet, "/api/sso", "")); codeOf(t, rec) != "internal_error" {
+		t.Errorf("a GET naming no account answered %d %s, want internal_error: its credential change names no hint", rec.Code, rec.Body)
 	}
 	plain := newDrive(t)
 	if rec := answer(plain, request(http.MethodHead, "/api/sso", "")); rec.Code != http.StatusFound {

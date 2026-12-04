@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -295,6 +296,13 @@ func parseSFString(v string) (string, bool) {
 // sfString is s as an RFC 9651 sf-string, for an s of printable ASCII.
 func sfString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// isAccountHint reports whether s is a session's account hint: 128 bits
+// in canonical unpadded base64url, 22 characters.
+func isAccountHint(s string) bool {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	return err == nil && len(b) == 16
 }
 
 // isHintText reports whether s is printable ASCII, all an sf-string holds

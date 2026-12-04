@@ -189,6 +189,12 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 	}))
+	c.binds["auth.sso"] = httpwire.BindRaw("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answerOf(r.Context()) == "sign-out" {
+			httpwire.SetAccountHint(r.Context(), "")
+		}
+		http.Redirect(w, r, "/signed-in", http.StatusFound)
+	}))
 	c.binds["events.wait"] = httpwire.Bind("events.wait", func(ctx context.Context, _ httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
 		return httpwire.Answer(http.StatusNoContent, nudge{}), f.handlerError(answerOf(ctx))
 	})

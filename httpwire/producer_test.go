@@ -154,7 +154,7 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
 		h["wire-version"] = []string{"stale"}
-		h["account-hint"] = []string{`"bWlkZGxld2FyZW1pZGRsZXdh"`}
+		h["account-hint"] = []string{`"GCeNNWzHjTlMS4OcIz2OHA"`}
 		h["x-request-id"] = []string{"stripped"}
 		h.Set("Trailer", "Wire-Version, X-Kept")
 		h.Set("Content-Type", "application/zip")

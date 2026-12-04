@@ -319,8 +319,13 @@ func checkLine(s string) error {
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)
-	markOf(r).latch()
-	if markOf(r).notRun(r, c, env.Code) {
+	m := markOf(r)
+	m.latch()
+	switch {
+	case (env.Code == codeNotRun || c.PreLookup(env.Code)) && m.mayHaveRun(env.Code):
+		logError(r, "httpwire: a write whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
+		env, status = c.envelope(r, &Error{Code: codeInternal})
+	case m.notRun(r, c, env.Code):
 		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
 	}
 	noteCode(w, env.Code)

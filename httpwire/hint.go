@@ -43,6 +43,16 @@ func (c *hintCell) unname() {
 	c.mu.Unlock()
 }
 
+// isNamed reports whether the handler named its answer's hint.
+func (c *hintCell) isNamed() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.named != nil
+}
+
 func (c *hintCell) current() (string, bool) {
 	if c == nil {
 		return "", false
@@ -58,17 +68,19 @@ func (c *hintCell) current() (string, bool) {
 // SetAccountHint names hint, "" when signed out, as the account a
 // SetsCredential row's answer leaves signed in; the answer's Account-Hint
 // is hint from then on. It is the only way such a row names one: an
-// Account-Hint header a handler sets is replaced. Called anywhere else, or
-// with a hint that is not printable ASCII, it changes nothing and logs at
-// ERROR. A refusal that replaces the handler's answer drops it.
+// Account-Hint header a handler sets is replaced. Called anywhere else it
+// changes nothing and logs at
+// ERROR; so is a hint that is neither "" nor 128 bits of canonical
+// base64url. A refusal that replaces the handler's answer drops it, and a
+// SetsCredential row's success that names none answers internal_error.
 func SetAccountHint(ctx context.Context, hint string) {
 	c, _ := ctx.Value(hintKey{}).(*hintCell)
 	if c == nil || !c.setsCredential {
 		logErrorContext(ctx, "httpwire: SetAccountHint on a row that sets no credential, ignored")
 		return
 	}
-	if !isHintText(hint) {
-		logErrorContext(ctx, "httpwire: SetAccountHint named a hint that is not printable ASCII, ignored")
+	if hint != "" && !isAccountHint(hint) {
+		logErrorContext(ctx, "httpwire: SetAccountHint named a hint that is not 128 bits of base64url, ignored")
 		return
 	}
 	c.mu.Lock()

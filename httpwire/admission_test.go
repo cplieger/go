@@ -121,10 +121,10 @@ func TestTheExpectedAccountComparesThePrincipalKind(t *testing.T) {
 		code   httpserver.ErrorCode
 	}{
 		"a key expecting signed out":       {keyGuard{}, []string{"Account-Expect", `""`}, "account_mismatch"},
-		"a key expecting an account":       {keyGuard{}, []string{"Account-Expect", `"YWNjb3VudGFhY2NvdW50YWFj"`}, "account_mismatch"},
+		"a key expecting an account":       {keyGuard{}, []string{"Account-Expect", `"JLCKuuCV4XKvADNEiAJ3Cg"`}, "account_mismatch"},
 		"a key expecting none":             {keyGuard{}, nil, ""},
 		"anonymous expecting signed out":   {fixtureGuard{}, []string{"Account-Expect", `""`}, ""},
-		"anonymous expecting an account":   {fixtureGuard{}, []string{"Account-Expect", `"YWNjb3VudGFhY2NvdW50YWFj"`}, "account_mismatch"},
+		"anonymous expecting an account":   {fixtureGuard{}, []string{"Account-Expect", `"JLCKuuCV4XKvADNEiAJ3Cg"`}, "account_mismatch"},
 		"a key's write expecting none":     {keyGuard{}, []string{"Method", http.MethodPost}, ""},
 		"a key's write expecting sign out": {keyGuard{}, []string{"Method", http.MethodPost, "Account-Expect", `""`}, "account_mismatch"},
 	} {

@@ -448,10 +448,11 @@ func TestQuietAllCancelsRequestsRunningTenSecondsIn(t *testing.T) {
 			if !errors.Is(heldCtx.Err(), context.Canceled) || !errors.Is(writeCtx.Err(), context.Canceled) {
 				t.Errorf("long wait %v, write %v; want both cancelled", heldCtx.Err(), writeCtx.Err())
 			}
-			for name, ch := range map[string]<-chan *httptest.ResponseRecorder{"long wait": held, "write": write} {
-				if rec := <-ch; !isMaintenance(t, rec) {
-					t.Errorf("the cancelled %s answered %d %s, want maintenance", name, rec.Code, rec.Body)
-				}
+			if rec := <-held; !isMaintenance(t, rec) {
+				t.Errorf("the cancelled long wait answered %d %s, want maintenance", rec.Code, rec.Body)
+			}
+			if rec := <-write; codeOf(t, rec) != "internal_error" {
+				t.Errorf("the cancelled write answered %d %s, want internal_error: it may have run", rec.Code, rec.Body)
 			}
 			got.resume()
 		})
