@@ -58,7 +58,7 @@ const attempt = { state, request: { binding } };
 // keyedPrelude prepares attempts through the recording transport, as an
 // initiator does with httpwire's prepare, and prints a result's own
 // settlement fields.
-const keyedPrelude = `import { marked, outcomeOf, prepare, recorded, recordedOpts, respondWith, useWire, type Prepared } from "./api-client.ts";
+const keyedPrelude = `import { json, marked, outcomeOf, prepare, recorded, recordedOpts, respondWith, useWire, type Prepared } from "./api-client.ts";
 import { jobsStart, jobsStartEndpoint, notesSave, notesSaveEndpoint } from "./client.gen.ts";
 const WIRE = "0123456789abcdef";
 useWire(WIRE);
@@ -80,7 +80,7 @@ const saveArgs = { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.7" 
 const save = pending(await prepare(notesSaveEndpoint.request(saveArgs)!, WIRE));
 `
 
-const keyedMain = keyedPrelude + `respondWith(() => marked({ status: 202, body: { id: "j1" } }));
+const keyedMain = keyedPrelude + `respondWith(() => marked(json({ status: 202, body: { id: "j1" } })));
 const started = await jobsStart(startArgs, { attempt: start });
 console.log(show(started));
 console.log(JSON.stringify(recorded.at(-1)?.headers ?? null));
@@ -90,7 +90,7 @@ console.log(show(await notesSave({ ...saveArgs, ifMatch: "W/x" }, { attempt: sav
 console.log(show(await notesSave(saveArgs, { attempt: start })));
 console.log(show(await notesSave(saveArgs, { attempt: pending(save.request, "done") })));
 console.log(recorded.length);
-respondWith(() => marked({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.8" } }));
+respondWith(() => marked(json({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.8" } })));
 console.log((await notesSave(saveArgs, { attempt: save })).ok);
 console.log(JSON.stringify(recorded.at(-1)?.headers));
 const body = { text: "before" };
@@ -215,9 +215,9 @@ func TestKeyedRefusalSettles(t *testing.T) {
 	}
 }
 
-const expectMain = `import { marked, recordedOpts, respondWith } from "./api-client.ts";
+const expectMain = `import { json, marked, recordedOpts, respondWith } from "./api-client.ts";
 import { notesRead } from "./client.gen.ts";
-respondWith(() => marked({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.1" } }));
+respondWith(() => marked(json({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.1" } })));
 const expect = { account: "acct", generation: 2 };
 console.log((await notesRead({ id: "n1" }, { expect })).ok);
 console.log(recordedOpts.at(-1)?.expect === expect);

@@ -16,7 +16,7 @@ const get = notesReadEndpoint.request({ id: "n1" });
 if (get === undefined) {
   throw new Error("request() refused n1");
 }
-const head = { ...get, method: "HEAD" as const };
+const head = { ...get, method: "HEAD" as const, answers: { 200: { body: "none" } } as const };
 useWire(WIRE_VERSION);
 respondWith(() => ({ status: 200, headers: [["Wire-Version", other]] }));
 const r = await clientRequest<undefined, string, 200>(head, () => undefined);
@@ -31,7 +31,7 @@ const get = notesReadEndpoint.request({ id: "n1" });
 if (get === undefined) {
   throw new Error("request() refused n1");
 }
-const head = { ...get, method: "HEAD" as const };
+const head = { ...get, method: "HEAD" as const, answers: { 200: { body: "none" } } as const };
 let method: string | undefined;
 let wire: string | null = null;
 useFetch(((_url: URL, init?: RequestInit) => {
@@ -43,8 +43,8 @@ const r = await clientRequest<undefined, string, 200>(head, () => undefined);
 console.log(JSON.stringify({ ok: r.ok, status: r.status, method, wire, changed: wireChanges }));
 `
 
-// A HEAD spec, the GET descriptor's spec sent as HEAD (client-contract
-// "Safe rows": it keeps the GET route), is a read for both testdata
+// A HEAD spec, the GET descriptor's spec sent as HEAD with a bodiless
+// answer (client-contract "Safe rows": it keeps the GET route), is a read for both testdata
 // transports: it carries no Wire-Version, and a bodiless answer under a
 // well-formed other version is ok with the change reported (rule 5;
 // httpwire's isWrite in derive.go treats only GET and HEAD as reads).

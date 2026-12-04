@@ -1,7 +1,8 @@
 // A recording transport with the shape the generated client imports: it
 // records every request it sends (a keyed call's prepared one) and its
 // options, answers from the responder a test sets, and names a keyed call's
-// attempt in its registered result. It reads an
+// attempt in its registered result, judging answers as fetch-client.ts
+// does (client-contract rules 5 to 10). It reads an
 // answer only when it carries one well-formed Wire-Version, a write's equal
 // to the one it was sent under (client-contract rule 5); every other answer
 // is unexpected.
@@ -247,12 +248,18 @@ export function marked(a: Answer): Answer {
   return { ...a, headers: [...(a.headers ?? []), ["Wire-Version", wireVersion]] };
 }
 
+/** a with Content-Type application/json, as this API answers a JSON body. */
+export function json(a: Answer): Answer {
+  return { ...a, headers: [...(a.headers ?? []), ["Content-Type", "application/json"]] };
+}
+
 // The media type's essence, lowercase, without parameters (RFC 9110 8.3.1).
 function essence(type: string | null): string {
   return (type ?? "").split(";")[0]!.trim().toLowerCase();
 }
 
 const WIRE = /^[0-9a-f]{16}$/;
+const JSON_TYPE = "application/json";
 
 export function clientRequest<T, E extends string, S extends number = never, Sp extends EndpointSpec = EndpointSpec<S>>(
   spec: (Sp & Unerased<Sp>) | undefined,
@@ -296,6 +303,11 @@ export function clientRequest<T, E extends string>(
   };
   recorded.push(sent);
   recordedOpts.push(opts);
+  // The answer is judged by what went out; the responder or the caller may
+  // edit either spec meanwhile (client-contract rules 5 and 6).
+  const method = req.method;
+  const validator = spec.ifNoneMatch;
+  const answers = spec.answers;
   const answer = responder(sent);
   const headers = new Headers();
   for (const [name, value] of answer.headers ?? []) {
@@ -307,34 +319,43 @@ export function clientRequest<T, E extends string>(
   }
   if (wire !== sentWire) {
     wireChanges.push(wire);
-    if (!isRead(spec.method)) {
+    if (!isRead(method)) {
       return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
     }
   }
   if (answer.status === 304) {
     return Promise.resolve(
       stamp(
-        spec.ifNoneMatch !== undefined
+        validator !== undefined
           ? { ok: true, status: 304, notModified: true, headers }
           : { ok: false, failure: "decode", status: 304, headers },
       ),
     );
   }
-  if (answer.status >= 200 && answer.status < 300) {
-    const shape = spec.answers[answer.status];
+  const type = essence(headers.get("Content-Type"));
+  const decodeFailure = { ok: false, failure: "decode", status: answer.status, headers } as const;
+  const shape = answer.status >= 200 && answer.status < 300 ? answers[answer.status] : undefined;
+  if (shape !== undefined) {
     let body = answer.body;
-    if (shape?.body === "bytes") {
-      const type = headers.get("Content-Type");
-      if (!shape.types.includes(essence(type))) {
-        return Promise.resolve(stamp({ ok: false, failure: "decode", status: answer.status, headers }));
+    if (shape.body === "bytes") {
+      if (!shape.types.some((t) => essence(t) === type)) {
+        return Promise.resolve(stamp(decodeFailure));
       }
-      body = new Blob(answer.body === undefined ? [] : [answer.body as BlobPart], { type: type ?? "" });
+      body = new Blob(answer.body === undefined ? [] : [answer.body as BlobPart], { type: headers.get("Content-Type") ?? "" });
+    } else if (shape.body === "none" ? answer.body !== undefined : type !== JSON_TYPE) {
+      return Promise.resolve(stamp(decodeFailure));
     }
     try {
       return Promise.resolve(stamp({ ok: true, status: answer.status, data: decode(body, answer.status), headers }));
     } catch {
-      return Promise.resolve(stamp({ ok: false, failure: "decode", status: answer.status, headers }));
+      return Promise.resolve(stamp(decodeFailure));
     }
+  }
+  if (answer.status < 400 || answer.status > 599) {
+    return Promise.resolve(stamp(decodeFailure));
+  }
+  if (type !== JSON_TYPE) {
+    return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
   }
   const envelope = decodeEnvelope(answer.body);
   if (envelope === undefined) {

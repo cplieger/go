@@ -1,12 +1,10 @@
 // A transport over fetch with the contract the generated client imports:
-// a body goes as application/json, a write carries Wire-Version, a keyed
-// call sends its prepared request under its attempt's Idempotency-Key and
-// names the attempt in its registered result, a 2xx is
-// decoded with its status, and a non-2xx envelope decodeEnvelope accepts is
-// http when its code is in the row's union, refused otherwise. It reads an
-// answer only when it carries one well-formed Wire-Version, a write's equal
-// to the one it was sent under (client-contract rule 5); every other answer
-// is unexpected.
+// a write carries Wire-Version, a keyed call sends its prepared request
+// under its attempt's Idempotency-Key and names the attempt in its
+// registered result. An answer counts only under one well-formed
+// Wire-Version, a write's the one it was sent under (rule 5); then a
+// declared 2xx of its media type is decoded, and a JSON 4xx or 5xx envelope
+// is http or refused by the row's union (client-contract rules 6 to 10).
 
 import { decodeEnvelope, idempotencyKeyHeader, type ErrorEnvelope } from "@cplieger/httpwire";
 
@@ -225,6 +223,7 @@ let wireVersion = "";
 export const wireChanges: string[] = [];
 
 const WIRE = /^[0-9a-f]{16}$/;
+const JSON_TYPE = "application/json";
 
 /** Sends every later request through f, writes carrying version. */
 export function useFetch(f: typeof fetch, version: string): void {
@@ -296,16 +295,21 @@ async function exchange<T, E extends string>(
     }
     headers["Idempotency-Key"] = key;
   }
-  const init: RequestInit = { method: req.method, headers };
+  // The answer is judged by what went out; a caller may edit the spec while
+  // the request is outstanding (client-contract rules 5 and 6).
+  const method = req.method;
+  const validator = spec.ifNoneMatch;
+  const answers = spec.answers;
+  const init: RequestInit = { method, headers };
   if (req.body !== undefined) {
     headers["Content-Type"] = "application/json";
     init.body = req.body;
   }
-  if (!isRead(req.method)) {
+  if (!isRead(method)) {
     headers["Wire-Version"] = sentWire;
   }
-  if (spec.ifNoneMatch !== undefined) {
-    headers["If-None-Match"] = spec.ifNoneMatch;
+  if (validator !== undefined) {
+    headers["If-None-Match"] = validator;
   }
   if (opts?.signal !== undefined) {
     init.signal = opts.signal;
@@ -323,36 +327,46 @@ async function exchange<T, E extends string>(
   }
   if (wire !== sentWire) {
     wireChanges.push(wire);
-    if (!isRead(spec.method)) {
+    if (!isRead(method)) {
       return { ok: false, failure: "unexpected", status: res.status, headers: res.headers };
     }
   }
   if (res.status === 304) {
-    return spec.ifNoneMatch !== undefined
+    return validator !== undefined
       ? { ok: true, status: 304, notModified: true, headers: res.headers }
       : { ok: false, failure: "decode", status: 304, headers: res.headers };
   }
-  const shape = res.ok ? spec.answers[res.status] : undefined;
+  const type = essence(res.headers.get("Content-Type"));
+  const decodeFailure = { ok: false, failure: "decode", status: res.status, headers: res.headers } as const;
+  const shape = res.ok ? answers[res.status] : undefined;
   if (shape?.body === "bytes") {
-    const type = res.headers.get("Content-Type");
     const blob = await res.blob();
-    if (!shape.types.includes(essence(type))) {
-      return { ok: false, failure: "decode", status: res.status, headers: res.headers };
+    if (!shape.types.some((t) => essence(t) === type)) {
+      return decodeFailure;
     }
     try {
       return { ok: true, status: res.status, data: decode(blob, res.status), headers: res.headers };
     } catch {
-      return { ok: false, failure: "decode", status: res.status, headers: res.headers };
+      return decodeFailure;
     }
   }
   const text = new TextDecoder().decode(await res.arrayBuffer());
-  if (res.ok) {
+  if (shape !== undefined) {
+    if (shape.body === "none" ? text !== "" : type !== JSON_TYPE) {
+      return decodeFailure;
+    }
     try {
-      const v = text === "" ? undefined : parse(text);
+      const v = shape.body === "none" ? undefined : parse(text);
       return { ok: true, status: res.status, data: decode(v, res.status), headers: res.headers };
     } catch {
-      return { ok: false, failure: "decode", status: res.status, headers: res.headers };
+      return decodeFailure;
     }
+  }
+  if (res.status < 400 || res.status > 599) {
+    return decodeFailure;
+  }
+  if (type !== JSON_TYPE) {
+    return { ok: false, failure: "unexpected", status: res.status, headers: res.headers };
   }
   const envelope = decodeEnvelope(parse(text));
   if (envelope === undefined) {
