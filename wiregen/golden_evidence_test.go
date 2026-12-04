@@ -169,10 +169,12 @@ func TestGenericsDocument(t *testing.T) {
 		}
 		delete(listed, where)
 		entry := obj(obj(obj(op["responses"])[status])["x-error-codes"])[string(code)]
-		for member, want := range map[string]any{"status": float64(spec.Status), "no_effect": spec.NoEffect, "remediation": spec.Remediation} {
-			if got := obj(entry)[member]; got != want {
-				t.Errorf("%s %s = %v, want %v", where, member, got, want)
-			}
+		want := map[string]any{"status": float64(spec.Status), "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+		if r.Table.Catalog.PreLookup(code) {
+			want["pre_lookup"] = true
+		}
+		if !reflect.DeepEqual(entry, want) {
+			t.Errorf("%s x-error-codes entry = %v, want %v", where, entry, want)
 		}
 		if refused := s.CheckBody(row.Name, spec.Status, envelopeBody(t, string(code), "")); len(refused) != 0 {
 			t.Errorf("%s: a whole envelope is refused: %v", where, refused)

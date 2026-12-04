@@ -200,9 +200,12 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (endpoint, error) 
 		if !ok {
 			return endpoint{}, fmt.Errorf("wiregen: row %s: code %q is not in the table's Catalog", row.Name, code)
 		}
-		e.Errors = append(e.Errors, errorRef{Code: string(code), Status: spec.Status, entry: map[string]any{
-			"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation,
-		}})
+		entry := map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+		// The member appears only when true, as httpwire publishes the flag.
+		if t.Catalog.PreLookup(code) {
+			entry["pre_lookup"] = true
+		}
+		e.Errors = append(e.Errors, errorRef{Code: string(code), Status: spec.Status, entry: entry})
 	}
 	return e, nil
 }

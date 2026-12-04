@@ -424,7 +424,11 @@ func TestOpenAPIOperations(t *testing.T) {
 			if !ok {
 				t.Fatalf("catalog lacks %s", code)
 			}
-			return map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+			e := map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+			if c.PreLookup(code) {
+				e["pre_lookup"] = true
+			}
+			return e
 		}
 		envelope := map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Envelope"}}}
 		want := map[string]any{

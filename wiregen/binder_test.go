@@ -156,6 +156,29 @@ func paramOf(t *testing.T, op map[string]any, in, name string) map[string]any {
 func TestDocumentStartsBinder(t *testing.T) {
 	doc := generatedDoc(t, servedTable(), table.GuardCodes)
 	t.Run("the generated document", func(t *testing.T) {
+		// The served union holds the guard's PreLookup codes (table.Catalog),
+		// so New reads entries carrying pre_lookup, each where the catalog
+		// flags the code and nowhere else.
+		c := table.Catalog()
+		flagged := 0
+		for _, item := range obj(decodeDoc(t, string(doc))["paths"]) {
+			for _, op := range obj(item) {
+				for _, resp := range obj(obj(op)["responses"]) {
+					for code, entry := range obj(obj(resp)["x-error-codes"]) {
+						got, _ := obj(entry)["pre_lookup"].(bool)
+						if want := c.PreLookup(httpserver.ErrorCode(code)); got != want {
+							t.Errorf("%s: %s pre_lookup = %v, want %v", obj(op)["operationId"], code, got, want)
+						}
+						if got && code == "auth_required" {
+							flagged++
+						}
+					}
+				}
+			}
+		}
+		if flagged == 0 {
+			t.Error("no served row's union carries the guard's PreLookup auth_required")
+		}
 		opts := append(productOptions(t), httpwire.WithSchema(doc))
 		if _, err := httpwire.New(servedTable(), productBindings(), opts...); err != nil {
 			t.Fatalf("New refused the generated document:\n%v", err)

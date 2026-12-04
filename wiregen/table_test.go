@@ -339,16 +339,24 @@ func TestTableErrorCodesEntries(t *testing.T) {
 			for code, entry := range obj(obj(resp)["x-error-codes"]) {
 				s, ok := d.Catalog.Lookup(httpserver.ErrorCode(code))
 				want := map[string]any{"status": float64(s.Status), "no_effect": s.NoEffect, "remediation": s.Remediation}
+				if d.Catalog.PreLookup(httpserver.ErrorCode(code)) {
+					want["pre_lookup"] = true
+				}
 				if !ok || !reflect.DeepEqual(entry, want) {
 					t.Errorf("%s %s x-error-codes[%s] = %v, want %v", ep.Name, key, code, entry, want)
 				}
 			}
 		}
 	}
-	read := operationOf(doc, &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })])
-	entry := obj(obj(obj(read["responses"])["409"])["x-error-codes"])["job_busy"]
+	start := operationOf(doc, &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })])
+	entry := obj(obj(obj(start["responses"])["409"])["x-error-codes"])["job_busy"]
 	if want := map[string]any{"status": float64(409), "no_effect": true, "remediation": table.JobBusyRemediation}; !reflect.DeepEqual(entry, want) {
 		t.Errorf("jobs.start 409 job_busy = %v, want %v", entry, want)
+	}
+	// The guard's code is the fixture's PreLookup one (table.Catalog).
+	entry = obj(obj(obj(start["responses"])["401"])["x-error-codes"])["auth_required"]
+	if want := map[string]any{"status": float64(401), "no_effect": true, "pre_lookup": true, "remediation": "Sign in, then retry."}; !reflect.DeepEqual(entry, want) {
+		t.Errorf("jobs.start 401 auth_required = %v, want %v", entry, want)
 	}
 }
 
