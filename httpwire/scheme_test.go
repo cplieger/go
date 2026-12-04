@@ -85,10 +85,11 @@ func TestRowSchemes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New of a listener whose rows accept different schemes: %v", err)
 	}
-	for _, path := range []string{"/v1/enrol", "/v1/renew"} {
+	for path, scheme := range map[string]string{"/v1/enrol": "enrol_token", "/v1/renew": "host_cert"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, path, http.NoBody)
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Scheme", scheme)
 		api.ServeHTTP(rec, req)
 		if rec.Code != http.StatusNoContent {
 			t.Errorf("POST %s = %d %s, want 204", path, rec.Code, rec.Body)

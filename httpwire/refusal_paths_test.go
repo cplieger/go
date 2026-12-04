@@ -88,7 +88,10 @@ func (g driveGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler {
 }
 
 func (driveGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return guardCodes(a) }
-func (driveGuard) Shape(*http.Request) httpwire.Shape {
+func (driveGuard) Shape(r *http.Request) httpwire.Shape {
+	if _, session := driveHintOf(r); !session {
+		return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
+	}
 	return httpwire.Shape{Principal: httpwire.ShapeSession}
 }
 
@@ -98,6 +101,7 @@ func (driveGuard) Shapes() []httpwire.Shape {
 func (driveGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
 func (driveGuard) AccountHint(r *http.Request) (string, bool) { return driveHintOf(r) }
+func (driveGuard) Scheme(*http.Request) string                { return "session" }
 
 func (driveGuard) Person(ctx context.Context) error {
 	if code, _ := ctx.Value(personAnswer{}).(string); code != "" {

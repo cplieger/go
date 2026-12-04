@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func verdictOf(a httpwire.Access, p string) verdict {
 		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture"`)}
 	case p == "revoked":
 		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture", error="invalid_token"`)}
-	case isKey && a.Class == httpwire.Session:
+	case isKey && (a.Class == httpwire.Session || !slices.Contains(a.Schemes, "key")):
 		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture"`)}
 	case isKey && scopeRank[key] < scopeRank[a.Scope]:
 		return verdict{code: "auth_forbidden", header: challenge(`Bearer realm="fixture", error="insufficient_scope", scope="` + a.Scope + `"`)}
@@ -77,6 +78,14 @@ func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
 		return nil
 	}
 	return append(guardCodes(a), "accounts_unavailable")
+}
+
+// Scheme is a key's for a key principal, else the session's.
+func (matrixGuard) Scheme(r *http.Request) string {
+	if strings.HasPrefix(r.Header.Get(hPrincipal), "key:") {
+		return "key"
+	}
+	return "session"
 }
 
 func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {

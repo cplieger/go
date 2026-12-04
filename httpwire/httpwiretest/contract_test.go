@@ -424,6 +424,11 @@ func TestSameShapeWithNoGuard(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	f.api = api
+	// With no guard no request has a principal, so neither expects one.
+	unexpected := func(p string) func(*http.Request) *http.Request {
+		return func(r *http.Request) *http.Request { c := as(p)(r); c.Header.Del("Account-Expect"); return c }
+	}
+	users := httpwiretest.WithSameShape(httpwiretest.SameShape{A: unexpected(alice), B: unexpected(bob)})
 	r := record(t, func(tb testing.TB) {
 		httpwiretest.Contract(tb, api, []httpwiretest.Case{{Row: "probe.get", Request: request(t, http.MethodGet, "/api/probe", "")}}, users)
 	})

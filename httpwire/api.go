@@ -177,9 +177,16 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.keyRate(h)
 	}
 	h = a.scoped(ep, h)
-	h = a.expected(ep, h)
-	if a.o.guard != nil {
-		h = guarded(a.o.guard, ep, h)
+	switch {
+	case ep.Cacheable:
+		h = a.anonymous(h)
+	case ep.Access.Class == Public && a.o.guard == nil:
+		h = a.anonymous(a.expected(ep, h))
+	default:
+		h = a.expected(ep, h)
+		if a.o.guard != nil {
+			h = guarded(a.o.guard, ep, a.table.Catalog, h)
+		}
 	}
 	if a.o.outage != nil && !ep.DuringOutage {
 		h = a.outage(false, h)
@@ -319,7 +326,7 @@ func (a *API) mountHandler(ep *Endpoint, mounted http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, e)
 			return
 		}
-		if _, _, ok := a.resolveHint(w, r, ep); !ok {
+		if !a.accountExpected(w, r, ep) {
 			return
 		}
 		markRan(r)
@@ -489,48 +496,92 @@ func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// expected resolves the request's account hint, then refuses a request
-// whose Account-Expect is malformed or names another account than it, and
-// a write naming none by a session or to a SetsCredential row, so a screen
-// built for one account never acts as another.
+// expected refuses, through accountExpected, a request built for another
+// account than its principal's.
 func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
-	write := isWrite(ep.Method)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hint, session, ok := a.resolveHint(w, r, ep)
-		if !ok {
-			return
+		if a.accountExpected(w, r, ep) {
+			next.ServeHTTP(w, r)
 		}
-		vs := r.Header.Values(headerAccountExpect)
-		ok = len(vs) == 0 && (!write || !session && !ep.SetsCredential)
-		if len(vs) == 1 {
-			got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
-			ok = parsed && got == hint
-		}
-		if !ok {
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeAccountMismatch, Message: "the request was built for another account than the one signed in"})
-			return
+	})
+}
+
+// anonymous hands next the request with every credential it carries
+// removed: Cookie, Authorization and each table Scheme's header. A
+// Cacheable row runs so, with no guard, expected account or Account-Hint,
+// since a cache hands its answer to every account; so does a Public row of
+// an API with no guard, whose principal is none.
+func (a *API) anonymous(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.Clone(r.Context())
+		r.Header.Del("Cookie")
+		r.Header.Del("Authorization")
+		for _, s := range a.table.Schemes {
+			if s.Kind == SchemeAPIKeyHeader {
+				r.Header.Del(s.Param)
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-// resolveHint answers the principal's hint, "" for one that is not a
-// session, and makes it the answer's Account-Hint. A session with an empty
-// or unprintable hint is the Guard's bug: it answers internal_not_run and
-// reports false.
-func (a *API) resolveHint(w http.ResponseWriter, r *http.Request, ep *Endpoint) (hint string, session, ok bool) {
-	if a.o.guard != nil {
-		hint, session = a.o.guard.AccountHint(r)
+// principalKind is what Account-Expect is compared with: "" names no
+// principal, a session its own hint, and another principal, such as an API
+// key, has no hint any expectation could name.
+type principalKind uint8
+
+const (
+	principalNone principalKind = iota
+	principalSession
+	principalOther
+)
+
+// accountExpected resolves the request's principal and reports whether its
+// Account-Expect passes, answering account_mismatch when it does not: a
+// malformed or repeated field, one naming another account, any present
+// field for a principal that is neither a session nor none, and none on a
+// write by a session or to a SetsCredential row. So a screen built for one
+// account never acts as another.
+func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoint) bool {
+	hint, kind, ok := a.resolveHint(w, r, ep)
+	if !ok {
+		return false
 	}
-	if !session {
-		hint = ""
-	} else if hint == "" || !isHintText(hint) {
-		a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with an empty or unprintable hint", "row", ep.Name)
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
-		return "", false, false
+	vs := r.Header.Values(headerAccountExpect)
+	ok = len(vs) == 0 && (!isWrite(ep.Method) || kind != principalSession && !ep.SetsCredential)
+	if len(vs) == 1 {
+		got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
+		ok = parsed && (kind == principalSession && got == hint || kind == principalNone && got == "")
 	}
-	hintOf(r).resolve(hint)
-	return hint, session, true
+	if !ok {
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeAccountMismatch, Message: "the request was built for another account than the one signed in"})
+	}
+	return ok
+}
+
+// resolveHint answers the principal's hint and kind, from the guard's
+// AccountHint and Shape, and makes the hint, "" for any principal but a
+// session, the answer's Account-Hint. With no guard every request has no
+// principal. A session with an empty or unprintable hint is the Guard's bug:
+// it answers internal_not_run and reports false.
+func (a *API) resolveHint(w http.ResponseWriter, r *http.Request, ep *Endpoint) (hint string, kind principalKind, ok bool) {
+	g := a.o.guard
+	if g != nil {
+		hint, session := g.AccountHint(r)
+		switch {
+		case session && (hint == "" || !isHintText(hint)):
+			a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with an empty or unprintable hint", "row", ep.Name)
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+			return "", principalNone, false
+		case session:
+			hintOf(r).resolve(hint)
+			return hint, principalSession, true
+		case g.Shape(r).Principal != ShapeAnonymous:
+			kind = principalOther
+		}
+	}
+	hintOf(r).resolve("")
+	return "", kind, true
 }
 
 // scoped carries the admitted request's credential and cursor owner in its

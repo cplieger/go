@@ -685,8 +685,8 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 // caching checks Cacheable and SetsCredential, the marks that change what
 // the writer puts on an answer.
 func (c *tableChecker) caching(ep *Endpoint, at string, mount bool) {
-	if ep.Cacheable && (mount || ep.Kind != Raw || ep.Method != http.MethodGet) {
-		c.fail("%s: Cacheable is set only on a Raw GET row the binder serves", at)
+	if ep.Cacheable && (mount || ep.Kind != Raw || ep.Method != http.MethodGet || ep.Access.Class != Public) {
+		c.fail("%s: Cacheable is set only on a Public Raw GET row the binder serves, since a cache hands its answer to every account", at)
 	}
 	if ep.SetsCredential && !mount && ep.Kind == JSON {
 		c.fail("%s: SetsCredential is set only on a Raw, Stream or Redirect row or a mount row, whose handler writes the credential", at)

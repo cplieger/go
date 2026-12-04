@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -65,6 +66,9 @@ func (fixtureGuard) Shapes() []httpwire.Shape {
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 func (fixtureGuard) AccountHint(*http.Request) (string, bool)    { return "", false }
 func (fixtureGuard) Person(context.Context) error                { return nil }
+
+// Scheme is the request's Scheme header, else "session".
+func (fixtureGuard) Scheme(r *http.Request) string { return cmp.Or(r.Header.Get("Scheme"), "session") }
 
 type fixtureFeed struct{}
 

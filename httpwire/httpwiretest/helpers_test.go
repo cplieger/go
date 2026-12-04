@@ -432,6 +432,13 @@ func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
 }
 func (fixtureGuard) Person(context.Context) error { return nil }
 
+func (fixtureGuard) Scheme(r *http.Request) string {
+	if strings.HasPrefix(r.Header.Get("Principal"), "key") {
+		return "key"
+	}
+	return "session"
+}
+
 type fixtureFeed struct{}
 
 func (fixtureFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }

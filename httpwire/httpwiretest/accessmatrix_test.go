@@ -246,6 +246,16 @@ func (g matrixGuard) AccountHint(r *http.Request) (string, bool) {
 }
 func (matrixGuard) Person(context.Context) error { return nil }
 
+func (g matrixGuard) Scheme(r *http.Request) string {
+	switch p := r.Header.Get("Principal"); {
+	case strings.HasPrefix(p, "key "):
+		return "key"
+	case p == "session" || p == "recent" || p == "member":
+		return "session"
+	}
+	return ""
+}
+
 func newMatrixGuard(tb *httpwire.Table) matrixGuard {
 	want := map[string][]httpserver.ErrorCode{}
 	for name, cells := range matrixWant {

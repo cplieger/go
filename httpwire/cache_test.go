@@ -1,9 +1,11 @@
 package httpwire_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
@@ -139,10 +141,10 @@ func TestDeriveRefusesCacheable(t *testing.T) {
 	})
 }
 
-// A Cacheable row's 2xx and 304 carry no Account-Hint, since a cached hint
-// would be stale for the next account, and keep their policy; its refusals
-// and every other answer carry the hint and no-store, as does a Cacheable
-// success setting a cookie (RFC 9111 section 3).
+// A Cacheable row's answers carry no Account-Hint, since a cache hands
+// them to every account, and its 2xx and 304 keep their policy; its
+// refusals and a success setting a cookie are no-store (RFC 9111 section
+// 3), and every answer of another row carries the hint.
 func TestACacheableSuccessCarriesNoHint(t *testing.T) {
 	const kept = "private, max-age=86400"
 	for name, tc := range map[string]struct {
@@ -153,7 +155,7 @@ func TestACacheableSuccessCarriesNoHint(t *testing.T) {
 	}{
 		"a cacheable 200":               {true, "", kept, false, false},
 		"a cacheable 304":               {true, "304", kept, false, false},
-		"a cacheable refusal":           {true, "error", "no-store", false, true},
+		"a cacheable refusal":           {true, "error", "no-store", false, false},
 		"a cacheable 200 with a cookie": {true, "", "no-store", true, false},
 		"a 200 not cacheable":           {false, "", "no-store", false, true},
 	} {
@@ -183,55 +185,85 @@ func TestACacheableSuccessCarriesNoHint(t *testing.T) {
 	}
 }
 
-// accountGuard admits every request, its session the Session header names.
-type accountGuard struct{ fixtureGuard }
-
-func (accountGuard) AccountHint(r *http.Request) (string, bool) {
-	s := r.Header.Get("Session")
-	return s, s != ""
+// countingGuard counts the requests it is asked about, admitting each as
+// the session its Cookie names.
+type countingGuard struct {
+	fixtureGuard
+	calls *atomic.Int64
 }
 
-// A Cacheable row whose content differs by account puts the account in its
-// validator (the row author's duty), so a revalidation under another
-// account is a 200 of that account's body, never a 304 of the first's.
-func TestARevalidationUnderAnotherAccount(t *testing.T) {
+func (g countingGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.calls.Add(1); next.ServeHTTP(w, r) })
+}
+
+func (g countingGuard) AccountHint(r *http.Request) (string, bool) {
+	g.calls.Add(1)
+	c, err := r.Cookie("sid")
+	if err != nil {
+		return "", false
+	}
+	return c.Value, true
+}
+
+// A Cacheable row answers every account alike, since a cache hands its
+// answer to each: the guard is never asked, the handler sees no Cookie,
+// Authorization or scheme header, and two accounts read the same bytes
+// with no Account-Hint.
+func TestACacheableRowAnswersEveryAccountAlike(t *testing.T) {
 	tb := conditionalTable()
 	tb.Endpoints[0].Cacheable = true
+	tb.Schemes = []httpwire.Scheme{{Name: "key", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Api-Key"}}
 	h := func(w http.ResponseWriter, r *http.Request) {
-		account, _ := accountGuard{}.AccountHint(r)
-		etag := `"v1-` + account + `"`
-		w.Header().Set("ETag", etag)
-		if r.Header.Get("If-None-Match") == etag {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
+		w.Header().Set("ETag", `"v1"`)
 		w.Header().Set("Content-Type", "image/webp")
-		_, _ = w.Write([]byte("poster of " + account))
+		_, _ = w.Write([]byte("poster " + r.Header.Get("Cookie") + r.Header.Get("Authorization") + r.Header.Get("X-Api-Key")))
 	}
+	var calls atomic.Int64
 	api, err := httpwire.New(tb, []httpwire.Binding{httpwire.BindRaw("poster.get", http.HandlerFunc(h)), httpwire.BindRaw("poster.plain", http.HandlerFunc(h))},
-		httpwire.WithSchema(conditionalDoc(t)), httpwire.WithGuard(accountGuard{}))
+		httpwire.WithSchema(withAPIKeyScheme(t, conditionalDoc(t))), httpwire.WithGuard(countingGuard{calls: &calls}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	get := func(session, inm string) *httptest.ResponseRecorder {
-		r := request(http.MethodGet, "/api/poster", "", "Session", session, "Account-Expect", `"`+session+`"`)
-		if inm != "" {
-			r.Header.Set("If-None-Match", inm)
+	var bodies []string
+	for _, account := range []string{"YWNjb3VudGFhY2NvdW50YWFj", "YWNjb3VudGJhY2NvdW50YmFj"} {
+		r := request(http.MethodGet, "/api/poster", "", "Cookie", "sid="+account, "Authorization", "Bearer "+account, "X-Api-Key", account,
+			"Account-Expect", `"`+account+`"`)
+		rec := answer(api, r)
+		if rec.Code != http.StatusOK || rec.Header().Values("Account-Hint") != nil {
+			t.Errorf("%s's read answered %d Account-Hint %q, want 200 with none", account, rec.Code, rec.Header().Values("Account-Hint"))
 		}
-		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, r)
-		return rec
+		bodies = append(bodies, rec.Body.String())
 	}
-	first := get("YWNjb3VudGFhY2NvdW50YWFj", "")
-	x := first.Header().Get("ETag")
-	if first.Code != http.StatusOK || x == "" {
-		t.Fatalf("A's read answered %d ETag %q, want 200 with an ETag", first.Code, x)
+	if bodies[0] != "poster " || bodies[1] != bodies[0] {
+		t.Errorf("the two accounts read %q, want the same bytes, built from no credential", bodies)
 	}
-	if again := get("YWNjb3VudGFhY2NvdW50YWFj", x); again.Code != http.StatusNotModified {
-		t.Errorf("A's revalidation answered %d, want 304", again.Code)
+	if calls.Load() != 0 {
+		t.Errorf("the guard was asked %d times, want none", calls.Load())
 	}
-	b := get("YWNjb3VudGJhY2NvdW50YmFj", x)
-	if b.Code != http.StatusOK || b.Body.String() != "poster of YWNjb3VudGJhY2NvdW50YmFj" || b.Header().Get("ETag") == x {
-		t.Errorf("B's revalidation with A's ETag answered %d %q ETag %q, want 200 with B's body and validator", b.Code, b.Body, b.Header().Get("ETag"))
+}
+
+// Derive refuses Cacheable on a row that is not Public, whose answer
+// differs by account.
+func TestDeriveRefusesACacheableRowThatIsNotPublic(t *testing.T) {
+	tb := conditionalTable()
+	tb.Schemes = fixtureSchemes()
+	tb.Endpoints[0].Cacheable, tb.Endpoints[0].Access = true, session
+	if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), "Public Raw GET") {
+		t.Errorf("Derive = %v, want Cacheable refused on a Session row", err)
 	}
+}
+
+// withAPIKeyScheme is doc declaring the X-Api-Key scheme the table offers.
+func withAPIKeyScheme(t *testing.T, doc []byte) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(doc, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["components"] = map[string]any{"securitySchemes": map[string]any{"key": map[string]any{"type": "apiKey", "in": "header", "name": "X-Api-Key"}}}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
