@@ -648,6 +648,106 @@ export const r = coversGet({ id: "a" }, "\"v1\"");
 	}
 }
 
+// conditionalShapes is a conditional Raw GET of each arguments shape: a
+// required path argument, an all-optional query and no arguments at all.
+func conditionalShapes(t *testing.T) *testRegistry {
+	t.Helper()
+	row := func(name, path string) httpwire.Endpoint {
+		return httpwire.Endpoint{Name: name, Method: http.MethodGet, Path: path, Kind: httpwire.Raw, ContentTypes: []string{"image/png"}, Conditional: true}
+	}
+	read, list := row("cover.read", "/api/cover/{id}"), row("cover.list", "/api/covers")
+	read.Params, list.Query = typ[client.ItemParams](), typ[client.ListQuery]()
+	return newEndpointRegistry(t, read, list, row("cover.latest", "/api/latest"))
+}
+
+// TestConditionalArgShapes: a conditional row keeps its arguments slot
+// whatever its arguments' shape, so the validator is always the second
+// argument of its function and its request(); the tagged signature takes
+// an all-optional or empty slot as undefined, the untagged one lets it be
+// omitted. Wants: client-contract rule 6 (a 304 to a spec carrying
+// ifNoneMatch is NotModified, to any other decode).
+func TestConditionalArgShapes(t *testing.T) {
+	main := `import { recorded, respondWith, useWire } from "./api-client.js";
+import type { ConditionalSpec, EndpointSpec } from "./api-client.js";
+import { coverLatest, coverLatestEndpoint, coverList, coverListEndpoint, coverRead, coverReadEndpoint, WIRE_VERSION } from "./client.gen.js";
+
+const etag = "\"v1\"";
+const maybe = (): string | undefined => etag;
+export const tagged: (ConditionalSpec<200> | undefined)[] = [
+  coverReadEndpoint.request({ id: "a" }, etag),
+  coverListEndpoint.request(undefined, etag),
+  coverListEndpoint.request({ limit: 1 }, etag),
+  coverLatestEndpoint.request(undefined, etag),
+];
+export const plain: (EndpointSpec<200, "GET"> | undefined)[] = [
+  coverReadEndpoint.request({ id: "a" }),
+  coverListEndpoint.request(),
+  coverListEndpoint.request({ limit: 1 }),
+  coverLatestEndpoint.request(),
+  coverLatestEndpoint.request(undefined, undefined),
+];
+
+useWire(WIRE_VERSION);
+respondWith(() => ({ status: 304, headers: [["Wire-Version", WIRE_VERSION]] }));
+const calls: [string, () => Promise<{ readonly ok: boolean; readonly status: number }>][] = [
+  ["read", () => coverRead({ id: "a" }, etag)],
+  ["read untagged", () => coverRead({ id: "a" })],
+  ["list", () => coverList(undefined, etag)],
+  ["list untagged", () => coverList()],
+  ["list args", () => coverList({ limit: 2 }, maybe())],
+  ["list none", () => coverList(undefined, undefined)],
+  ["latest", () => coverLatest(undefined, etag)],
+  ["latest untagged", () => coverLatest()],
+  ["latest opts", () => coverLatest(undefined, maybe(), {})],
+];
+for (const [label, call] of calls) {
+  const r = await call();
+  const s = recorded[recorded.length - 1];
+  console.log(label, r.ok, r.status, s?.path, s !== undefined && "ifNoneMatch" in s ? s.ifNoneMatch : "-");
+}
+`
+	out := runHTTPWireTS(t, conditionalShapes(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": main})
+	want := strings.Join([]string{
+		`read true 304 /api/cover/a "v1"`,
+		`read untagged false 304 /api/cover/a -`,
+		`list true 304 /api/covers "v1"`,
+		`list untagged false 304 /api/covers -`,
+		`list args true 304 /api/covers?limit=2 "v1"`,
+		`list none false 304 /api/covers -`,
+		`latest true 304 /api/latest "v1"`,
+		`latest untagged false 304 /api/latest -`,
+		`latest opts true 304 /api/latest "v1"`,
+		"",
+	}, "\n")
+	if out != want {
+		t.Errorf("node output:\n%s\nwant:\n%s", out, want)
+	}
+	refused := map[string]struct{ main, want string }{
+		"a validator in an empty row's slot": {`import { coverLatest } from "./client.gen.js";
+export const r = coverLatest("\"v1\"");
+`, "TS2345"},
+		"a validator in an empty row's request slot": {`import { coverLatestEndpoint } from "./client.gen.js";
+export const s = coverLatestEndpoint.request("\"v1\"");
+`, "TS2769"},
+		"a validator in an all-optional row's slot": {`import { coverList } from "./client.gen.js";
+export const r = coverList("\"v1\"");
+`, "TS2559"},
+		"no 304 on an untagged all-optional call": {`import { coverList } from "./client.gen.js";
+const r = await coverList();
+export const held = r.ok && r.status === 304;
+`, "TS2367"},
+		"no 304 on an untagged empty call": {`import { coverLatest } from "./client.gen.js";
+const r = await coverLatest();
+export const held = r.ok && r.status === 304;
+`, "TS2367"},
+	}
+	for name, c := range refused {
+		t.Run(name, func(t *testing.T) {
+			tscRefuses(t, httpwireProject(t, conditionalShapes(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": c.main}), c.want)
+		})
+	}
+}
+
 // queryPathsMain prints the path notesList sends for each label list in
 // CASES, with the cursor at the same index of CURSORS when one is given.
 const queryPathsMain = `import { marked, recorded, respondWith } from "./api-client.ts";

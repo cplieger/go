@@ -891,6 +891,10 @@ const (
 	argIfNoneMatch = "ifNoneMatch"
 )
 
+// argsName is the arguments object's parameter in every generated function
+// and request().
+const argsName = "args"
+
 func (a *endpointArgs) empty() bool {
 	return len(a.params)+len(a.query) == 0 && a.body == "" && !a.ifMatch
 }
@@ -1189,11 +1193,11 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 
 	param := ""
 	if !args.empty() {
-		param = "args: " + argsType
+		param = argsName + ": " + argsType
 	}
 	doc := jsDoc(e.Summary, e.Description)
 	if e.conditional {
-		emitConditionalRequest(w, e, codes, args, param, st)
+		emitConditionalRequest(w, e, codes, args, argsType, st)
 	}
 	w.WriteString(doc)
 	w.WriteString("export const " + desc + " = {\n")
@@ -1240,16 +1244,17 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	errType := pascal(fn) + "Error"
 	desc := descriptorName(fn)
 	sig := param
-	call := "args"
+	call := argsName
 	switch {
 	case args.empty():
 		call = ""
 	case args.optional():
-		sig = "args: " + argsType + " = {}"
+		sig = argsName + ": " + argsType + " = {}"
 	}
+	slots := conditionalSlots(args, argsType)
 	if e.conditional {
-		sig = joinParams(sig, argIfNoneMatch+"?: string")
-		call = joinParams(call, argIfNoneMatch)
+		sig = joinParams(slots.impl, argIfNoneMatch+"?: string")
+		call = joinParams(slots.call, argIfNoneMatch)
 	}
 	resultType, optsParam := tsClientResult, "opts?: ClientOpts"
 	if e.keyed {
@@ -1261,7 +1266,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	returns := plain
 	if e.conditional {
 		returns += " | " + tsNotModified
-		emitConditionalOverloads(w, fn, argsParam(args, argsType), plain, returns)
+		emitConditionalOverloads(w, fn, slots, plain, returns)
 	}
 	w.WriteString("export function " + fn + "(" + sig + "): globalThis.Promise<" + returns + "> {\n")
 	// A request() that refused an argument answers undefined, which the
@@ -1276,15 +1281,16 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 // NotModified only to a request that sent If-None-Match. The validator is a
 // parameter of its own, not an arguments member, so no value typed as the
 // arguments object can carry one the result type does not show.
-func emitConditionalOverloads(w *strings.Builder, fn, argsParam, plain, returns string) {
-	w.WriteString("export function " + fn + "(" + joinParams(argsParam, argIfNoneMatch+"?: undefined, opts?: ClientOpts") + "): globalThis.Promise<" + plain + ">;\n")
-	w.WriteString("export function " + fn + "(" + joinParams(argsParam, argIfNoneMatch+": string | undefined, opts?: ClientOpts") + "): globalThis.Promise<" + returns + ">;\n")
+func emitConditionalOverloads(w *strings.Builder, fn string, slots argSlots, plain, returns string) {
+	w.WriteString("export function " + fn + "(" + slots.untagged + ", " + argIfNoneMatch + "?: undefined, opts?: ClientOpts): globalThis.Promise<" + plain + ">;\n")
+	w.WriteString("export function " + fn + "(" + slots.tagged + ", " + argIfNoneMatch + ": string | undefined, opts?: ClientOpts): globalThis.Promise<" + returns + ">;\n")
 }
 
 // emitConditionalRequest writes a conditional GET's request function, which
 // its descriptor holds: given a validator it returns the ConditionalSpec the
 // transport may answer NotModified for, without one the plain EndpointSpec.
-func emitConditionalRequest(w *strings.Builder, e *endpoint, codes string, args *endpointArgs, param string, st *clientState) {
+func emitConditionalRequest(w *strings.Builder, e *endpoint, codes string, args *endpointArgs, argsType string, st *clientState) {
+	slots := conditionalSlots(args, argsType)
 	statuses := answerStatuses(e)
 	plain := tsEndpointSpec + "<" + statuses + ", \"GET\">"
 	cond := tsConditionalSpec + "<" + statuses + ">"
@@ -1293,11 +1299,11 @@ func emitConditionalRequest(w *strings.Builder, e *endpoint, codes string, args 
 		refused = " | undefined"
 	}
 	name := requestName(e.tsName())
-	w.WriteString("function " + name + "(" + joinParams(param, argIfNoneMatch+": string") + "): " + cond + refused + ";\n")
-	w.WriteString("function " + name + "(" + joinParams(param, argIfNoneMatch+"?: undefined") + "): " + plain + refused + ";\n")
-	impl := "(" + joinParams(param, argIfNoneMatch+"?: string") + "): " + cond + " | " + plain + refused
-	w.WriteString("function " + name + impl + ";\n")
-	w.WriteString("function " + name + impl + " {\n")
+	either := "): " + cond + " | " + plain + refused
+	w.WriteString("function " + name + "(" + slots.tagged + ", " + argIfNoneMatch + ": string): " + cond + refused + ";\n")
+	w.WriteString("function " + name + "(" + slots.untagged + ", " + argIfNoneMatch + "?: undefined): " + plain + refused + ";\n")
+	w.WriteString("function " + name + "(" + slots.untagged + ", " + argIfNoneMatch + "?: string" + either + ";\n")
+	w.WriteString("function " + name + "(" + slots.impl + ", " + argIfNoneMatch + "?: string" + either + " {\n")
 	var body strings.Builder
 	emitRequestBody(&body, e, codes, args, st)
 	for line := range strings.Lines(body.String()) {
@@ -1306,16 +1312,26 @@ func emitConditionalRequest(w *strings.Builder, e *endpoint, codes string, args 
 	w.WriteString("}\n\n")
 }
 
-// argsParam is the arguments-object parameter of a function taking args of
-// type argsType: "" when it takes none, optional when every member is.
-func argsParam(args *endpointArgs, argsType string) string {
+// argSlots is a conditional row's arguments slot as each of its signatures
+// declares it, and what its function passes on to request().
+type argSlots struct {
+	tagged, untagged, impl, call string
+}
+
+// conditionalSlots keeps a conditional row's arguments slot whatever args
+// holds, so the validator is always the second argument: a signature taking
+// one cannot leave an optional slot before it (TS1016), and an empty slot is
+// still a slot. The untagged signatures let an optional or empty slot be
+// omitted.
+func conditionalSlots(args *endpointArgs, argsType string) argSlots {
 	switch {
 	case args.empty():
-		return ""
+		return argSlots{tagged: argsName + ": undefined", untagged: argsName + "?: undefined", impl: "_" + argsName + "?: undefined", call: "undefined"}
 	case args.optional():
-		return "args?: " + argsType
+		return argSlots{tagged: argsName + ": " + argsType + " | undefined", untagged: argsName + "?: " + argsType, impl: argsName + ": " + argsType + " = {}", call: argsName}
 	}
-	return "args: " + argsType
+	p := argsName + ": " + argsType
+	return argSlots{tagged: p, untagged: p, impl: p, call: argsName}
 }
 
 // joinParams joins two parameter or argument lists, either of which may be
