@@ -46,6 +46,56 @@ func editDoc(t *testing.T, f func(paths map[string]any)) []byte {
 	return b
 }
 
+// editSchemes answers doc after f edits its components.securitySchemes,
+// dropping the member when f leaves it empty.
+func editSchemes(t *testing.T, doc []byte, f func(schemes map[string]any)) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(doc, &m); err != nil {
+		t.Fatal(err)
+	}
+	components := m["components"].(map[string]any)
+	schemes := components["securitySchemes"].(map[string]any)
+	f(schemes)
+	if len(schemes) == 0 {
+		delete(components, "securitySchemes")
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// publicDoc is the fixture document of auth.sso alone, a Public row,
+// declaring no scheme.
+func publicDoc(t *testing.T) []byte {
+	t.Helper()
+	doc := editDoc(t, func(paths map[string]any) {
+		for p := range paths {
+			if p != "/api/sso" {
+				delete(paths, p)
+			}
+		}
+	})
+	return editSchemes(t, doc, func(s map[string]any) { clear(s) })
+}
+
+// acceptKey makes jobs.get admit keyScheme beside a session, in the table
+// and in its document.
+func acceptKey(t *testing.T, c *apiCase) {
+	t.Helper()
+	c.tb.Schemes = append(c.tb.Schemes, keyScheme)
+	row(c.tb, "jobs.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
+	doc := editDoc(t, func(paths map[string]any) {
+		get := paths["/api/jobs/{id}"].(map[string]any)["get"].(map[string]any)
+		get["security"] = []any{map[string]any{"session": []any{"read"}}, map[string]any{"key": []any{"read"}}}
+	})
+	c.opts["schema"] = httpwire.WithSchema(editSchemes(t, doc, func(s map[string]any) {
+		s["key"] = map[string]any{"type": "http", "scheme": "bearer"}
+	}))
+}
+
 // fixtureIfMatch is an If-Match the fixture's IfMatch row takes; its
 // handler compares no tag.
 const fixtureIfMatch = `"0000000000000000.0"`

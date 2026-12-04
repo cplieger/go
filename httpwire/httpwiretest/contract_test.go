@@ -403,6 +403,7 @@ func TestSameShapeWithNoGuard(t *testing.T) {
 	tb := f.table(false)
 	tb.Endpoints = slices.DeleteFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return !slices.Contains(probeRows, ep.Name) })
 	tb.Endpoints[0].Changes = []string{"jobs"}
+	tb.Schemes = nil
 	var doc map[string]any
 	raw, err := os.ReadFile("testdata/contract.json")
 	if err != nil {
@@ -417,6 +418,9 @@ func TestSameShapeWithNoGuard(t *testing.T) {
 			delete(paths, p)
 		}
 	}
+	// No probe row accepts a session, so the table and its document
+	// declare no scheme.
+	delete(doc["components"].(map[string]any), "securitySchemes")
 	if raw, err = json.Marshal(doc); err != nil {
 		t.Fatal(err)
 	}

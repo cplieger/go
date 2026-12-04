@@ -258,7 +258,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	plist.Query, plist.Response, plist.List = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true
 	return &httpwire.Table{
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
-		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}},
+		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
 		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pfile, paway, pitem, plist},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},

@@ -279,15 +279,29 @@ func TestNewSchemeDocuments(t *testing.T) {
 		t.Fatalf("New of each scheme kind as OpenAPI writes it: %v", err)
 	}
 	t.Run("a token beside a certificate", func(t *testing.T) {
-		tb := table()
-		row(tb, "host.renew").Access.Schemes = []string{"enrol_token", "host_cert"}
-		d := doc(func(_, renew map[string]any) {
+		tb := hostTable(t)
+		row(tb, "host.renew").Access = httpwire.Access{
+			Class: httpwire.Session, PersonOnly: true, Scope: "admin", Schemes: []string{"enrol_token", "host_cert"},
+		}
+		// Only the certificate is typed, so the document declares it alone.
+		certOnly := func(declared map[string]any) {
+			for name := range declared {
+				if name != "host_cert" {
+					delete(declared, name)
+				}
+			}
+		}
+		d := doc(func(declared, renew map[string]any) {
+			certOnly(declared)
 			renew["security"] = []any{map[string]any{}, map[string]any{"host_cert": []any{"admin"}}}
 		})
 		if _, err := newHost(tb, d); err != nil {
 			t.Fatalf("New of a row also admitting a request with no credential OpenAPI names: %v", err)
 		}
-		d = doc(func(_, renew map[string]any) { renew["security"] = []any{map[string]any{"host_cert": []any{"admin"}}} })
+		d = doc(func(declared, renew map[string]any) {
+			certOnly(declared)
+			renew["security"] = []any{map[string]any{"host_cert": []any{"admin"}}}
+		})
 		if _, err := newHost(tb, d); err == nil || !strings.Contains(err.Error(), `row "host.renew"`) {
 			t.Fatalf("New of the same row with no empty requirement = %v, want a refusal naming it", err)
 		}
@@ -311,6 +325,23 @@ func TestNewSchemeDocuments(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := newHost(table(), doc(edit)); err == nil {
 				t.Fatal("New accepted a document unlike the table")
+			}
+		})
+	}
+}
+
+// Derive refuses a table scheme no row accepts, typed or SchemeNone, so
+// the document declares exactly the schemes rows use.
+func TestDeriveRefusesASchemeNoRowAccepts(t *testing.T) {
+	for name, extra := range map[string]httpwire.Scheme{
+		"a typed scheme":   {Name: "spare_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Spare"},
+		"a SchemeNone one": {Name: "spare_peer", Kind: httpwire.SchemeNone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tb.Schemes = append(tb.Schemes, extra)
+			if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), "scheme \""+extra.Name+"\" is accepted by no row") {
+				t.Errorf("Derive = %v, want the unused scheme %s refused", err, extra.Name)
 			}
 		})
 	}

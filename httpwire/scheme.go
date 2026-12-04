@@ -106,6 +106,22 @@ func schemeProblem(s Scheme) string {
 	return ""
 }
 
+// usedSchemes refuses a table scheme no row names in Access.Schemes, so
+// the document declares exactly the schemes rows accept.
+func (c *tableChecker) usedSchemes(refs []rowRef) {
+	used := map[string]bool{}
+	for _, r := range refs {
+		for _, name := range r.ep.Access.Schemes {
+			used[name] = true
+		}
+	}
+	for _, s := range c.t.Schemes {
+		if !used[s.Name] {
+			c.fail("scheme %q is accepted by no row", s.Name)
+		}
+	}
+}
+
 // rowSchemes refuses an Access naming a scheme the table does not offer,
 // any scheme on a Public row, and none on another.
 func (c *tableChecker) rowSchemes(a Access, at string) {

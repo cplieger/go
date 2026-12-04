@@ -943,7 +943,7 @@ func (c *newChecker) successes(ep *Endpoint, op *operation) {
 
 // errorCodes holds each x-error-codes entry the document publishes to the
 // row and the catalog: a code of its union, at its status, with no_effect
-// and pre_lookup, where present, the catalog's flags, since a client
+// and pre_lookup the catalog's flags (absent is false), since a client
 // decides whether to resend from them.
 func (c *newChecker) errorCodes(ep *Endpoint, op *operation) {
 	for _, st := range slices.Sorted(maps.Keys(op.responses)) {
@@ -963,14 +963,18 @@ func (c *newChecker) errorCodes(ep *Endpoint, op *operation) {
 	}
 }
 
-// codeFlags holds a published entry's no_effect and pre_lookup, where
-// present, to the catalog's.
+// codeFlags holds a published entry's no_effect and pre_lookup to the
+// catalog's, an absent flag false.
 func (c *newChecker) codeFlags(ep *Endpoint, code string, e map[string]any, noEffect, preLookup bool) {
 	for _, flag := range []struct {
 		name string
 		want bool
 	}{{"no_effect", noEffect}, {"pre_lookup", preLookup}} {
-		if v, has := e[flag.name]; has && v != flag.want {
+		v, has := e[flag.name]
+		if !has {
+			v = false
+		}
+		if v != flag.want {
 			c.fail("row %q: the document publishes %q with %s %v, but the catalog's is %v", ep.Name, code, flag.name, v, flag.want)
 		}
 	}

@@ -32,7 +32,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	if err := c.SetPreLookup("auth_required"); err != nil {
 		t.Fatal(err)
 	}
-	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}}, Endpoints: []httpwire.Endpoint{
+	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}}, Endpoints: []httpwire.Endpoint{
 		row("act.unkeyed", http.MethodPost, "/act", "Act unkeyed", "outcome_unknown"),
 		keyed,
 		row("act.plain", http.MethodPost, "/act/plain", "Act plainly"),

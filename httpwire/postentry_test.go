@@ -95,6 +95,7 @@ func TestPolicyHeadersMatchInAnyCase(t *testing.T) {
 // schemes' credentials, so the handler cannot act as a second principal.
 func TestAHandlerSeesOnlyTheAdmittingCredential(t *testing.T) {
 	c := newCase(t)
+	acceptKey(t, c)
 	var cookie, auth string
 	c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, auth = r.Header.Get("Cookie"), r.Header.Get("Authorization")
@@ -116,14 +117,9 @@ func TestNewRefusesAPublicSetsCredentialRowWithNoGuard(t *testing.T) {
 	delete(c.opts, "floor")
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
 	c.tb.ClientHeader = ""
+	c.tb.Schemes = nil
 	c.binds = map[string]httpwire.Binding{"auth.sso": c.binds["auth.sso"]}
-	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		for p := range paths {
-			if p != "/api/sso" {
-				delete(paths, p)
-			}
-		}
-	}))
+	c.opts["schema"] = httpwire.WithSchema(publicDoc(t))
 	if _, err := c.build(); err == nil || !strings.Contains(err.Error(), "WithGuard") {
 		t.Errorf("New = %v, want a Public SetsCredential row refused with no guard", err)
 	}

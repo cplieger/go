@@ -56,14 +56,9 @@ func TestNewPublicTableNeedsNoPrincipalOptions(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
 	c.tb.ClientHeader = ""
+	c.tb.Schemes = nil
 	c.binds = map[string]httpwire.Binding{"auth.sso": c.binds["auth.sso"]}
-	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		for p := range paths {
-			if p != "/api/sso" {
-				delete(paths, p)
-			}
-		}
-	}))}
+	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(publicDoc(t))}
 	if _, err := c.build(); err != nil {
 		t.Fatalf("New of a Public table with only WithSchema: %v", err)
 	}

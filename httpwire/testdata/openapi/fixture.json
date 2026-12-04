@@ -56,10 +56,6 @@
       }
     },
     "securitySchemes": {
-      "key": {
-        "scheme": "bearer",
-        "type": "http"
-      },
       "session": {
         "in": "cookie",
         "name": "sid",

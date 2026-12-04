@@ -76,6 +76,7 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 	}
 	c.patterns(refs)
 	c.feedRow(refs)
+	c.usedSchemes(refs)
 	d.Window = cmp.Or(d.Window, defaultWindow)
 	for _, r := range refs {
 		if r.ep.Keyed && r.ep.Window == 0 {

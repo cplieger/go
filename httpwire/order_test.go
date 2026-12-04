@@ -320,11 +320,7 @@ func TestEmptyCredentialIsInternalNotRun(t *testing.T) {
 func keyRateCase(t *testing.T, interval time.Duration) *orderCase {
 	t.Helper()
 	o := newOrderCase(t)
-	row(o.tb, "jobs.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
-	o.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		get := paths["/api/jobs/{id}"].(map[string]any)["get"].(map[string]any)
-		get["security"] = []any{map[string]any{"session": []any{"read"}}, map[string]any{"key": []any{"read"}}}
-	}))
+	acceptKey(t, o.apiCase)
 	l, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{Burst: 1, Interval: interval})
 	if err != nil {
 		t.Fatal(err)

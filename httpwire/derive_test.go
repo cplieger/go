@@ -123,11 +123,15 @@ var (
 	public  = httpwire.Access{Class: httpwire.Public}
 )
 
-// fixtureSchemes are a session cookie and an API key as a bearer token, the
-// schemes every fixture table with a row that is not Public offers.
+// fixtureSchemes is the session cookie every fixture table with a row that
+// is not Public offers, and the rows accept.
 func fixtureSchemes() []httpwire.Scheme {
-	return []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}}
+	return []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}}
 }
+
+// keyScheme is an API key as a bearer token, for a table with a row
+// accepting one.
+var keyScheme = httpwire.Scheme{Name: "key", Kind: httpwire.SchemeBearer}
 
 // fixtureTable holds one row per feature; Derive accepts it.
 func fixtureTable(t *testing.T) *httpwire.Table {
@@ -550,6 +554,7 @@ func TestDeriveRefusesAccess(t *testing.T) {
 
 func TestDeriveAcceptsAccessForms(t *testing.T) {
 	tb := fixtureTable(t)
+	tb.Schemes = append(tb.Schemes, keyScheme)
 	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}})(tb)
 	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read"}})(tb)
 	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}})(tb)
