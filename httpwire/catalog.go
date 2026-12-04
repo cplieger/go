@@ -51,6 +51,7 @@ const (
 	codeStoreDown       = "store_unavailable"
 	codeInvalidPath     = "invalid_path"
 	codeBodyTooLarge    = "body_too_large"
+	codeUploadOverCap   = "upload_over_cap"
 	codeKeyUnsupported  = "idempotency_key_unsupported"
 	codeHeld            = "held_limit"
 	codeMethod          = "method_not_allowed"
@@ -66,6 +67,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	"bad_query":         {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
 	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
 	codeBodyTooLarge:    {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
+	codeUploadOverCap:   {Status: http.StatusRequestEntityTooLarge, Remediation: "The body went over its cap while the request ran, so part of it may have taken effect. Read the result, then send a smaller body."},
 	codeMediaType:       {Status: http.StatusUnsupportedMediaType, Remediation: "Send the body as JSON, with Content-Type: application/json.", NoEffect: true},
 	codeCursor:          {Status: http.StatusBadRequest, Remediation: "Read the list again from its first page, without a cursor.", NoEffect: true},
 	codeIfMatchReq:      {Status: http.StatusPreconditionRequired, Remediation: "Read the row, then resend with If-Match set to the tag the read returned.", NoEffect: true},

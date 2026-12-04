@@ -43,6 +43,7 @@ export const WIRE_CODES = [
   "too_many_auth_failures",
   "ui_unbuilt",
   "unsupported_media_type",
+  "upload_over_cap",
   "upgrade_required",
   "wire_mismatch",
 ] as const;

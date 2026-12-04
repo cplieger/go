@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -126,6 +127,9 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 			return readUpload(c)
 		}),
 		httpwire.Bind("snapshot.check", func(_ context.Context, c httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (importResult, error) {
+			f.mu.Lock()
+			f.imports++
+			f.mu.Unlock()
 			return readUpload(c)
 		}),
 	}
@@ -229,8 +233,9 @@ func TestRequestKinds(t *testing.T) {
 			t.Run(row.name+" over the cap is refused, "+name, func(t *testing.T) {
 				f := newRequestKinds(t)
 				rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", unannounced)
-				if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "body_too_large" {
-					t.Errorf("answer %d %s, want 413 body_too_large", rec.Code, rec.Body)
+				want := map[bool]string{false: "body_too_large", true: "upload_over_cap"}[unannounced]
+				if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != httpserver.ErrorCode(want) {
+					t.Errorf("answer %d %s, want 413 %s", rec.Code, rec.Body, want)
 				}
 				if lines := f.log.all(); len(lines) != 0 {
 					t.Errorf("log %v, want no line: the client sent too much, no bug ran", lines)

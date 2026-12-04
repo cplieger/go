@@ -150,7 +150,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	}
 	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, codeBodyTooLarge, codeInvalidBody)
 	u.addIf(ep.Params != nil, codeInvalidPath)
-	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBodyTooLarge)
+	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBodyTooLarge, codeUploadOverCap)
 	u.addIf(ep.Query != nil, "bad_query")
 	u.addIf(ep.Headers != nil, codeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)

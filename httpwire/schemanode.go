@@ -502,10 +502,9 @@ func counts(lo, hi int, of RangeUnit) *FieldRange {
 	return r
 }
 
-// exactNumber is num's exact value: an integer through int64 or uint64, and
-// anything else through float64, the type the decode reads it into. ok is
-// false for an integer outside both 64-bit types, or a number outside
-// float64's range.
+// exactNumber is num's exact value, from its decimal token: never rounded,
+// so a range is judged on what was sent. ok is false for an integer
+// outside both 64-bit types, or a number outside float64's range.
 func exactNumber(num json.Number) (r *big.Rat, isInt, ok bool) {
 	text := string(num)
 	if isIntegerText(num) {
@@ -516,11 +515,27 @@ func exactNumber(num json.Number) (r *big.Rat, isInt, ok bool) {
 			return new(big.Rat).SetUint64(u), true, true
 		}
 	}
-	f, err := strconv.ParseFloat(text, 64)
-	if err != nil {
+	if _, err := strconv.ParseFloat(text, 64); err != nil {
 		return nil, false, false
 	}
-	return new(big.Rat).SetFloat64(f), false, true
+	r, ok = exactDecimal(text)
+	return r, false, ok
+}
+
+// maxExponent bounds a decimal's exponent before big.Rat expands it: past
+// it, a value is beyond float64 at any mantissa a body can carry.
+const maxExponent = 1100
+
+// exactDecimal is a JSON number token's exact value, false when its
+// exponent is past maxExponent.
+func exactDecimal(text string) (*big.Rat, bool) {
+	if i := strings.IndexAny(text, "eE"); i >= 0 {
+		e, err := strconv.Atoi(strings.TrimPrefix(text[i+1:], "+"))
+		if err != nil || e > maxExponent || e < -maxExponent {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(text)
 }
 
 func (c *checker) checkNumber(n *node, num json.Number, path string) {

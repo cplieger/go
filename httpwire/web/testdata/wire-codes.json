@@ -40,5 +40,6 @@
   "ui_unbuilt",
   "unsupported_media_type",
   "upgrade_required",
+  "upload_over_cap",
   "wire_mismatch"
 ]

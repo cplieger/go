@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"strconv"
 
 	"github.com/cplieger/go/httpserver/v2"
 )
@@ -247,22 +245,19 @@ func codeMember(obj map[string]json.RawMessage, name string, limit int) (string,
 	return s, nil
 }
 
-// decodeInteger reads a JSON number as a JS reader does, as a float64, and
-// requires a whole value from lo to hi, so 1.5e3 is the integer 1500 in both
-// decoders.
+// decodeInteger requires a JSON number whose exact decimal value is a whole
+// number from lo to hi, so 1.5e3 is the integer 1500 and
+// 1.00000000000000001 is no integer.
 func decodeInteger(raw json.RawMessage, lo, hi float64) (int64, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '-' && (raw[0] < '0' || raw[0] > '9') {
 		return 0, errors.New("not a number")
 	}
-	f, err := strconv.ParseFloat(string(raw), 64)
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return 0, err
-	}
-	if f != math.Trunc(f) || f < lo || f > hi {
+	r, ok := exactDecimal(string(raw))
+	if !ok || !r.IsInt() || !r.Num().IsInt64() || r.Num().Int64() < int64(lo) || r.Num().Int64() > int64(hi) {
 		return 0, fmt.Errorf("%s is not an integer from %.0f to %.0f", raw, lo, hi)
 	}
-	return int64(f), nil
+	return r.Num().Int64(), nil
 }
 
 // isCode reports whether s is in the code grammar: one or more lowercase

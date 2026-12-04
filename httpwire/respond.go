@@ -18,7 +18,7 @@ const (
 
 // answerWriter carries a row's answer: it adds Feed-Position to a 2xx,
 // logs a success status a Raw, Stream or Redirect handler writes that its
-// row does not declare, and answers body_too_large in place of a handler's
+// row does not declare, and answers upload_over_cap in place of a handler's
 // answer once the handler read past the row's body cap.
 type answerWriter struct {
 	http.ResponseWriter
@@ -142,7 +142,7 @@ func (w *answerWriter) undeclared(code int) bool {
 func (w *answerWriter) refuseBody() {
 	w.restoreHeader()
 	w.wrote, w.dropped = true, true
-	w.a.table.Catalog.WriteError(w.ResponseWriter, w.r, tooLarge(w.body.limit))
+	w.a.table.Catalog.WriteError(w.ResponseWriter, w.r, overCap(w.body.limit))
 }
 
 // restoreHeader puts back the header the row started with, the binder's
@@ -174,4 +174,10 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 
 func tooLarge(limit int) *Error {
 	return &Error{Code: codeBodyTooLarge, Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
+}
+
+// overCap is the refusal of a body that passed its cap once the handler
+// read it: the handler ran, so it is never NoEffect.
+func overCap(limit int) *Error {
+	return &Error{Code: codeUploadOverCap, Message: "the body went over " + strconv.Itoa(limit) + " bytes while the request ran"}
 }

@@ -236,7 +236,7 @@ func (a *API) queryList(qv reflect.Value, ep *Endpoint, f *textField, given []st
 // UTF-8, the one encoding RFC 8259 section 8.1 allows between systems.
 func jsonMediaType(r *http.Request) *Error {
 	media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
+	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
 		return &Error{Code: codeMediaType, Message: "the body is not sent as application/json"}
 	}
 	if cs, ok := params["charset"]; ok && !strings.EqualFold(cs, "utf-8") {
@@ -250,7 +250,7 @@ func jsonMediaType(r *http.Request) *Error {
 // section 8.3.1).
 func uploadMediaType(r *http.Request, ep *Endpoint) (string, *Error) {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err == nil {
+	if err == nil && len(r.Header.Values("Content-Type")) == 1 {
 		for _, t := range ep.RequestTypes {
 			if media == mediaOf(t) {
 				return t, nil
@@ -303,7 +303,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 		w.value(ep.Request, raw, "")
 	}
 	for _, e := range a.schema.CheckBody(ep.Name, 0, b) {
-		w.add(e.Path, e.Code, e.Message)
+		w.addField(e)
 	}
 	if err != nil && len(w.out) == 0 {
 		w.add(jsonErrorPath(err), FieldCodeMalformed, "does not decode as this request's body")
@@ -314,7 +314,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 		}
 		for i := range w.out {
 			if code, ok := w.refusals[w.out[i].Path]; ok {
-				w.out[i].Code = code
+				w.out[i].Code, w.out[i].Range = code, nil
 			}
 		}
 		return nil, &Error{Code: codeInvalidBody, Message: "the body does not match this request", Fields: w.out}
@@ -533,7 +533,8 @@ func (w *boundWalk) object(t reflect.Type, m map[string]any, path string) {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(members)) {
-		ft, at := members[name], memberPath(path, name)
+		ft, at := members[name].t, memberPath(path, name)
+		unquote(m, name, members[name])
 		for ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
 		}
@@ -546,9 +547,16 @@ func (w *boundWalk) object(t reflect.Type, m map[string]any, path string) {
 	}
 }
 
+// jsonMember is a struct field as encoding/json reads it: its type, and quoted
+// for a ",string" option, whose number travels inside a JSON string.
+type jsonMember struct {
+	t      reflect.Type
+	quoted bool
+}
+
 // jsonMembers is struct t's fields by JSON name, as encoding/json reads
 // them: a field of t itself wins over one an embedded struct brings.
-func jsonMembers(t reflect.Type) map[string]reflect.Type {
+func jsonMembers(t reflect.Type) map[string]jsonMember {
 	out, embedded := ownMembers(t)
 	for _, et := range embedded {
 		for name, ft := range jsonMembers(et) {
@@ -562,12 +570,12 @@ func jsonMembers(t reflect.Type) map[string]reflect.Type {
 
 // ownMembers is struct t's own fields by JSON name, and the structs it
 // embeds untagged.
-func ownMembers(t reflect.Type) (map[string]reflect.Type, []reflect.Type) {
-	out := map[string]reflect.Type{}
+func ownMembers(t reflect.Type) (map[string]jsonMember, []reflect.Type) {
+	out := map[string]jsonMember{}
 	var embedded []reflect.Type
 	for f := range t.Fields() {
 		tag := f.Tag.Get("json")
-		name, _, _ := strings.Cut(tag, ",")
+		name, opts, _ := strings.Cut(tag, ",")
 		ft := f.Type
 		if f.Anonymous && name == "" && ft.Kind() == reflect.Pointer {
 			ft = ft.Elem()
@@ -577,8 +585,31 @@ func ownMembers(t reflect.Type) (map[string]reflect.Type, []reflect.Type) {
 		case f.Anonymous && name == "" && ft.Kind() == reflect.Struct:
 			embedded = append(embedded, ft)
 		case f.IsExported():
-			out[cmp.Or(name, f.Name)] = f.Type
+			out[cmp.Or(name, f.Name)] = jsonMember{t: f.Type, quoted: hasOption(opts, "string")}
 		}
 	}
 	return out, embedded
+}
+
+// unquote reads a ",string" integer member's text as the number it
+// carries, so its Range is checked like any integer's.
+func unquote(m map[string]any, name string, f jsonMember) {
+	if s, ok := m[name].(string); ok && f.quoted && isIntegerKind(f.t) && isDecimalInteger(s) {
+		m[name] = json.Number(s)
+	}
+}
+
+func isIntegerKind(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return true
+	}
+	return false
+}
+
+// isDecimalInteger reports s in the one spelling a ",string" integer takes;
+// another spelling is the schema's pattern to refuse.
+func isDecimalInteger(s string) bool {
+	d := strings.TrimPrefix(s, "-")
+	return d != "" && strings.Trim(d, "0123456789") == "" && (d == "0" || d[0] != '0')
 }

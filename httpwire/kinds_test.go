@@ -215,7 +215,7 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 			})
 			rec := answer(outerHeaders(api), chunked("123456789"))
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusRequestEntityTooLarge || env.Code != "body_too_large" || *runs != 1 {
+			if rec.Code != http.StatusRequestEntityTooLarge || env.Code != "upload_over_cap" || *runs != 1 {
 				t.Errorf("answer %d %s, handler ran %d times", rec.Code, env.Code, *runs)
 			}
 			if rec.Header().Get("X-Handler") != "" || rec.Header().Get("Content-Disposition") != "" || rec.Header().Get("Wire-Version") == "" {

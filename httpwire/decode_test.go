@@ -88,7 +88,7 @@ type (
 		Keys   keyList          `json:"keys,omitempty"`
 		Tags   tags             `json:"tags"`
 		N      itemNum          `json:"n"`
-		Copies int64            `json:"copies,string"`
+		Copies itemNum          `json:"copies,string"`
 		Size   bigNum           `json:"size"`
 		Even   parity           `json:"even,omitempty"`
 		Small  int8             `json:"small,omitempty"`
@@ -372,6 +372,8 @@ func TestDecodeBody(t *testing.T) {
 		"a field of another union case":      {withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), []string{"shape.side=union"}, true},
 		"a union tag naming no case":         {withItem(t, "shape", `{"type":"oval","radius":1}`), []string{"shape.type=union"}, true},
 		"a ,string integer off its grammar":  {withItem(t, "copies", `"5x"`), []string{"copies=pattern"}, true},
+		"a ,string integer over Range":       {withItem(t, "copies", `"101"`), []string{"copies=range"}, false},
+		"a ,string integer past int64":       {withItem(t, "copies", `"99999999999999999999"`), []string{"copies=range"}, false},
 		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots.x=pattern"}, true},
 		"an integer a unit over Range":       {withItem(t, "size", "9007199254740993"), []string{"size=range"}, true},
 		"a fraction under integer":           {withItem(t, "n", "1.5"), []string{"n=malformed"}, true},

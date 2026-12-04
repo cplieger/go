@@ -293,7 +293,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 	run := func(w http.ResponseWriter, r *http.Request) {
 		code, answer, err := b.run(r.Context(), d)
 		if c, ok := d.upload.(*cappedBody); ok && c.over && err != nil {
-			a.table.Catalog.WriteError(w, r, tooLarge(c.limit))
+			a.table.Catalog.WriteError(w, r, overCap(c.limit))
 			return
 		}
 		if err != nil {

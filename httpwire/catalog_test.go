@@ -27,6 +27,7 @@ var libraryCodes = map[httpserver.ErrorCode]struct {
 	"bad_query":                      {400, true},
 	"bad_header":                     {400, true},
 	"body_too_large":                 {413, true},
+	"upload_over_cap":                {413, false},
 	"unsupported_media_type":         {415, true},
 	"cursor_invalid":                 {400, true},
 	"if_match_required":              {428, true},
