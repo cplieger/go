@@ -3,6 +3,8 @@ package jobhttp
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // JobList is jobs.list's answer.
@@ -103,4 +105,52 @@ type Line struct {
 type PhaseAt struct {
 	Phase string    `json:"phase"`
 	At    time.Time `json:"at"`
+}
+
+// KindName is a kind filter, at most 64 bytes.
+type KindName string
+
+// MaxBytes bounds a KindName.
+func (KindName) MaxBytes() int { return 64 }
+
+// KeyName is an Idempotency-Key filter, at most 255 bytes.
+type KeyName string
+
+// MaxBytes bounds a KeyName.
+func (KeyName) MaxBytes() int { return 255 }
+
+// JobID is a job's id in a path, at most 64 bytes.
+type JobID string
+
+// MaxBytes bounds a JobID.
+func (JobID) MaxBytes() int { return 64 }
+
+// LineNumber is a batch line's index, 0 to 499.
+type LineNumber int
+
+// Range bounds a LineNumber.
+func (LineNumber) Range() (lo, hi int64) { return 0, 499 }
+
+// ListQuery is jobs.list's query. IdempotencyKey keeps the jobs the
+// request's own credential started under that key.
+type ListQuery struct {
+	Kind           KindName `json:"kind,omitempty"`
+	IdempotencyKey KeyName  `json:"idempotency_key,omitempty"`
+}
+
+// HistoryQuery is jobs.history's query.
+type HistoryQuery struct {
+	Kind KindName `json:"kind,omitempty"`
+	httpwire.Page
+}
+
+// JobParams names a job in a path.
+type JobParams struct {
+	ID JobID `json:"id"`
+}
+
+// LineParams names a batch line in a path.
+type LineParams struct {
+	ID JobID      `json:"id"`
+	N  LineNumber `json:"n"`
 }

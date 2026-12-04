@@ -2,9 +2,12 @@ package jobhttp
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"reflect"
 	"time"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/scheduler/v3"
 )
@@ -20,16 +23,56 @@ const (
 // started Job, its window StartWindow, its MaxKept StartMaxKept and its
 // result read jobs.list. body is the row's Request type, nil for none.
 func Start(name, path string, access httpwire.Access, body reflect.Type) httpwire.Endpoint {
-	return httpwire.Endpoint{}
+	return httpwire.Endpoint{
+		Name: name, Method: http.MethodPost, Path: path, Access: access,
+		Summary:     "Start a job",
+		Description: "Queues the job the request asks for and answers it, or the queued or running job of the same scope it joined; a resend with the same Idempotency-Key answers the job the first one started.",
+		Request:     body, Response: reflect.TypeFor[Job](),
+		Status: http.StatusAccepted, Keyed: true, Window: StartWindow, MaxKept: StartMaxKept, Result: RowList,
+		Codes: []httpserver.ErrorCode{codeQueueFull, codeCapacity, codeRecent},
+	}
 }
 
 // StartFunc builds the job a start request asks for from its body; the
-// binding sets its Trigger, Owner and Key.
+// binding sets its Kind, Trigger, Owner and Key.
 type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], error)
 
 // BindStart binds the start row name to e for the kind spec declares, the
-// spec e was configured with, answering the started job from r. It refuses
-// a kind with Kept 0, whose key would have no record to live in.
+// spec e was configured with, answering the started job from r, the Records
+// e was configured with. The job's Owner is the request's credential, and
+// its Key the request's idempotency slot, which the record holds so Keys
+// answers a resend from it after a restart. It refuses a kind with Kept 0,
+// whose key would have no record to live in.
 func BindStart[P, B any](e *scheduler.Executor[P], r scheduler.Records, name string, spec scheduler.KindSpec[P], trigger scheduler.Trigger, f StartFunc[P, B]) (httpwire.Binding, error) {
-	return httpwire.Binding{}, nil
+	switch {
+	case e == nil || r == nil || f == nil:
+		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs an executor, its records and a StartFunc")
+	case spec.Kept == 0:
+		return httpwire.Binding{}, errors.New("jobhttp: BindStart of kind " + string(spec.Kind) + ", which keeps no record for the start's key")
+	}
+	return httpwire.Bind(name, func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, B, httpwire.None]) (Job, error) {
+		j, err := f(ctx, c.Body)
+		if err != nil {
+			return Job{}, err
+		}
+		j.Kind, j.Trigger, j.Owner = spec.Kind, trigger, httpwire.CredentialOf(ctx)
+		j.Key = nil
+		if k, fp, ok := httpwire.Idempotency(ctx); ok {
+			j.Key = &scheduler.Key{Credential: k.Credential, Row: k.Row, Key: k.Key, Fingerprint: fp, Window: StartWindow}
+		}
+		s, err := e.Start(ctx, j)
+		if err != nil {
+			return Job{}, refusal(err)
+		}
+		rec, ok, err := r.Get(ctx, s.Job)
+		switch {
+		case err != nil:
+			return Job{}, storeRefusal(err)
+		case !ok:
+			return Job{}, unavailable()
+		}
+		out := jobOf(&rec, e.Live())
+		out.Joined = s.Joined
+		return out, nil
+	}), nil
 }

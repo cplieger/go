@@ -1,10 +1,91 @@
 package jobhttp
 
-import "github.com/cplieger/go/httpserver/v2"
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/scheduler/v3"
+)
+
+// The codes this package declares.
+const (
+	codeQueueFull       httpserver.ErrorCode = "queue_full"
+	codeCapacity        httpserver.ErrorCode = "job_capacity"
+	codeRecent          httpserver.ErrorCode = "job_recent"
+	codeUnknownJob      httpserver.ErrorCode = "job_unknown"
+	codeNotCancellable  httpserver.ErrorCode = "job_not_cancellable"
+	codeCommitting      httpserver.ErrorCode = "job_committing"
+	codeUnknownLine     httpserver.ErrorCode = "line_unknown"
+	codeUnknownProposal httpserver.ErrorCode = "proposal_unknown"
+)
 
 // CodeSpecs answers the codes the job rows and the start rows answer, for
 // Catalog.AddOwned. store_unavailable is the recovery gate's and is not
 // declared here.
 func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
-	return nil
+	return map[httpserver.ErrorCode]httpserver.CodeSpec{
+		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again.", NoEffect: true},
+		codeCapacity:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for older jobs to age out of the record store, then start the job again.", NoEffect: true},
+		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true},
+		codeUnknownJob:      {Status: http.StatusNotFound, Remediation: "List the jobs again; no job has this id.", NoEffect: true},
+		codeNotCancellable:  {Status: http.StatusConflict, Remediation: "Read the job again; it has ended.", NoEffect: true},
+		codeCommitting:      {Status: http.StatusConflict, Remediation: "The job is writing its result and will end shortly; read it after the Retry-After delay.", NoEffect: true},
+		codeUnknownLine:     {Status: http.StatusNotFound, Remediation: "Read the job again; it has no line of this number.", NoEffect: true},
+		codeUnknownProposal: {Status: http.StatusNotFound, Remediation: "Run the job that proposes it again; the proposal expired or was never held.", NoEffect: true},
+	}
+}
+
+// The Retry-After of the codes that carry a fixed one.
+const (
+	queueRetry     = 5 * time.Second
+	capacityRetry  = 60 * time.Second
+	committedRetry = 5 * time.Second
+)
+
+// refusal answers the code a scheduler error is answered with, or err as it
+// is for one no code names. A context error stays as it is: it is the
+// request's own ending.
+func refusal(err error) error {
+	switch {
+	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	case errors.Is(err, scheduler.ErrQueueFull):
+		return &httpwire.Error{Code: codeQueueFull, Message: "the job queue is full", RetryAfter: queueRetry}
+	case errors.Is(err, scheduler.ErrCapacity):
+		return &httpwire.Error{Code: codeCapacity, Message: "the record store has no room for another job", RetryAfter: capacityRetry}
+	case errors.Is(err, scheduler.ErrUnknownJob):
+		return &httpwire.Error{Code: codeUnknownJob, Message: "no job has this id"}
+	case errors.Is(err, scheduler.ErrNotCancellable):
+		return &httpwire.Error{Code: codeNotCancellable, Message: "the job has ended"}
+	case errors.Is(err, scheduler.ErrCommitting):
+		return &httpwire.Error{Code: codeCommitting, Message: "the job is committing its result", RetryAfter: committedRetry}
+	case errors.Is(err, scheduler.ErrUnknownLine):
+		return &httpwire.Error{Code: codeUnknownLine, Message: "the job has no line of this number"}
+	case errors.Is(err, scheduler.ErrCursorInvalid):
+		return &httpwire.Error{Code: "cursor_invalid", Message: "the cursor does not open for this list"}
+	case errors.Is(err, scheduler.ErrStoreUnavailable):
+		return unavailable()
+	}
+	if recent, ok := errors.AsType[*scheduler.RecentError](err); ok {
+		return &httpwire.Error{Code: codeRecent, Message: "the job ran recently", RetryAfter: max(time.Until(recent.Until), time.Second)}
+	}
+	return err
+}
+
+// storeRefusal answers a failed Records call: its sentinel's code, else
+// store_unavailable, since every other error of the store is a fault of it.
+func storeRefusal(err error) error {
+	r := refusal(err)
+	if r == err && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return unavailable()
+	}
+	return r
+}
+
+func unavailable() *httpwire.Error {
+	return &httpwire.Error{Code: "store_unavailable", Message: "the job record store is unavailable"}
 }

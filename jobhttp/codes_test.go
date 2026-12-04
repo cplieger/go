@@ -3,6 +3,7 @@ package jobhttp_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"testing"
@@ -48,10 +49,7 @@ func TestCodeSpecs(t *testing.T) {
 	}
 
 	// The package also writes codes httpwire's catalog declares.
-	written := map[httpserver.ErrorCode]httpserver.CodeSpec{}
-	for c, s := range specs {
-		written[c] = s
-	}
+	written := maps.Clone(specs)
 	catalog := httpwire.NewCatalog()
 	for _, c := range []httpserver.ErrorCode{"store_unavailable", "cursor_invalid"} {
 		s, ok := catalog.Lookup(c)
@@ -130,7 +128,7 @@ func TestCodesMapErrors(t *testing.T) {
 			return http.MethodPost, "/api/jobs/" + j.ID + "/cancel", ""
 		}, "job_committing", 409, 5 * time.Second},
 		{"line_unknown", func(t *testing.T, r *rig) (string, string, string) {
-			j := r.start(t, `{"target":"lines","items":2}`, "l1")
+			j := r.startBatch(t, `{"target":"lines","items":2}`, "l1")
 			return http.MethodPost, "/api/jobs/" + j.ID + "/lines/9/dismiss", ""
 		}, "line_unknown", 404, 0},
 		{"line_unknown wrapped by the store", func(_ *testing.T, r *rig) (string, string, string) {

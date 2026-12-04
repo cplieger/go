@@ -35,7 +35,12 @@ const (
 	modeReview   = "review"   // puts each line in review, ends with facts
 )
 
-const scanKind scheduler.Kind = "scan"
+// The fixture's kinds: scan waits for its slot; batch is a batch kind,
+// whose items take the slot instead, so its jobs never queue for it.
+const (
+	scanKind  scheduler.Kind = "scan"
+	batchKind scheduler.Kind = "batch"
+)
 
 // rig is one app over a store: an executor running the scan kind and the
 // fixture API serving it.
@@ -52,12 +57,10 @@ type rig struct {
 
 func scanSpec(r *rig) scheduler.KindSpec[payload] {
 	return scheduler.KindSpec[payload]{
-		Kind:     scanKind,
-		Slot:     "scan",
-		Kept:     time.Hour,
-		MaxItems: 10,
-		Items:    func(p payload) int { return p.Items },
-		Phases:   []scheduler.Phase{"reading", "writing"},
+		Kind:   scanKind,
+		Slot:   "scan",
+		Kept:   time.Hour,
+		Phases: []scheduler.Phase{"reading", "writing"},
 		Fresh: func(scope string) time.Duration {
 			if strings.HasPrefix(scope, "target:fresh") {
 				return time.Hour
@@ -68,6 +71,20 @@ func scanSpec(r *rig) scheduler.KindSpec[payload] {
 			r.mu.Lock()
 			r.runs++
 			r.mu.Unlock()
+			return r.work(ctx, run)
+		},
+	}
+}
+
+func batchSpec(r *rig) scheduler.KindSpec[payload] {
+	return scheduler.KindSpec[payload]{
+		Kind:     batchKind,
+		Slot:     "batch",
+		Kept:     time.Hour,
+		MaxItems: 10,
+		Items:    func(p payload) int { return p.Items },
+		Phases:   []scheduler.Phase{"reading", "writing"},
+		Run: func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
 			return r.work(ctx, run)
 		},
 	}
@@ -110,13 +127,15 @@ func (r *rig) work(ctx context.Context, run *scheduler.Run[payload]) scheduler.E
 		run.Reached("writing")
 		return scheduler.End{Result: scheduler.ResultPartial, Reasons: []scheduler.Reason{{Code: "needs_look"}}, Facts: json.RawMessage(`{"seen":2}`)}
 	}
-	for i := range j.Payload.Items {
-		_ = run.Item(ctx, i, func(context.Context) scheduler.Line { return scheduler.Line{State: scheduler.LineDone} })
+	if j.Kind == batchKind {
+		for i := range j.Payload.Items {
+			_ = run.Item(ctx, i, func(context.Context) scheduler.Line { return scheduler.Line{State: scheduler.LineDone} })
+		}
 	}
 	return scheduler.End{Result: scheduler.ResultOK}
 }
 
-// startScan is the fixture start row's StartFunc.
+// startScan is the fixture start rows' StartFunc.
 func startScan(_ context.Context, b wirefixture.ScanBody) (scheduler.Job[payload], error) {
 	return scheduler.Job[payload]{Scope: "target:" + string(b.Target), Payload: payload{Mode: string(b.Mode), Items: max(int(b.Items), 1)}}, nil
 }
@@ -125,7 +144,7 @@ func startScan(_ context.Context, b wirefixture.ScanBody) (scheduler.Job[payload
 func newRig(t *testing.T, store *memrecords.Store) *rig {
 	t.Helper()
 	r := &rig{t: t, store: store, release: make(chan struct{})}
-	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Records: store, Kinds: []scheduler.KindSpec[payload]{scanSpec(r)}})
+	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Records: store, Kinds: []scheduler.KindSpec[payload]{scanSpec(r), batchSpec(r)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,15 +181,25 @@ func (r *rig) build(t *testing.T) *httpwire.API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start, err := jobhttp.BindStart(r.ex, r.store, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, startScan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), start), fixtureOptions(t, r.store)...)
+	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, r.store)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return api
+}
+
+// starts binds the fixture's two start rows.
+func (r *rig) starts(t *testing.T) []httpwire.Binding {
+	t.Helper()
+	scan, err := jobhttp.BindStart(r.ex, r.store, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, startScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := jobhttp.BindStart(r.ex, r.store, wirefixture.BatchRow, batchSpec(r), scheduler.TriggerAPI, startScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []httpwire.Binding{scan, batch}
 }
 
 func fixtureOptions(t *testing.T, store scheduler.Records) []httpwire.Option {
@@ -183,7 +212,7 @@ func fixtureOptions(t *testing.T, store scheduler.Records) []httpwire.Option {
 		httpwire.WithCursorOwner(credential),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithFeed(fixedFeed{}),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(store, nil, wirefixture.StartRow)}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(store, nil, wirefixture.StartRow, wirefixture.BatchRow)}),
 	}
 }
 
@@ -208,9 +237,11 @@ type admitAll struct{}
 
 func (admitAll) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
 func (admitAll) Codes(a httpwire.Access) []httpserver.ErrorCode            { return wirefixture.GuardCodes(a) }
+
 func (admitAll) Shape(*http.Request) httpwire.Shape {
 	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
 }
+
 func (admitAll) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
 }
@@ -245,12 +276,23 @@ func (r *rig) do(method, target, body, cred, key string) *httptest.ResponseRecor
 	return rec
 }
 
-// start sends the fixture start row and answers the started job.
+// start sends the scan start row and answers the started job.
 func (r *rig) start(t *testing.T, body, key string) jobhttp.Job {
 	t.Helper()
-	rec := r.do(http.MethodPost, "/api/scans", body, "", key)
+	return r.startAt(t, "/api/scans", body, key)
+}
+
+// startBatch sends the batch start row and answers the started job.
+func (r *rig) startBatch(t *testing.T, body, key string) jobhttp.Job {
+	t.Helper()
+	return r.startAt(t, "/api/batches", body, key)
+}
+
+func (r *rig) startAt(t *testing.T, path, body, key string) jobhttp.Job {
+	t.Helper()
+	rec := r.do(http.MethodPost, path, body, "", key)
 	if rec.Code != http.StatusAccepted {
-		t.Fatalf("POST /api/scans %s = %d %s, want 202", body, rec.Code, rec.Body)
+		t.Fatalf("POST %s %s = %d %s, want 202", path, body, rec.Code, rec.Body)
 	}
 	return decode[jobhttp.Job](t, rec)
 }

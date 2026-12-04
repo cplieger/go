@@ -54,15 +54,11 @@ func TestNewRefusesHalfTheRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start, err := jobhttp.BindStart(r.ex, r.store, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, startScan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := httpwire.New(table, []httpwire.Binding{start}, fixtureOptions(t, r.store)...); err == nil {
+	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t, r.store)...); err == nil {
 		t.Error("New(the job rows with no Bindings) answered no error")
 	}
-	table.Endpoints = table.Endpoints[len(table.Endpoints)-1:]
-	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), start), fixtureOptions(t, r.store)...); err == nil {
+	table.Endpoints = table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write)):]
+	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, r.store)...); err == nil {
 		t.Error("New(Bindings with no job rows) answered no error")
 	}
 }
@@ -71,7 +67,7 @@ func TestJobsRowsContract(t *testing.T) {
 	r := newRig(t, memrecords.New())
 	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
 	queued := r.start(t, `{"target":"b","mode":"block"}`, "k2")
-	review := r.start(t, `{"target":"c","mode":"review","items":2}`, "k3")
+	review := r.startBatch(t, `{"target":"c","mode":"review","items":2}`, "k3")
 	r.unblock()
 	eventually(t, "every scan ends", func() bool {
 		return r.state(t, running.ID) == scheduler.StateEnded && r.state(t, queued.ID) == scheduler.StateEnded && r.state(t, review.ID) == scheduler.StateEnded
@@ -97,6 +93,7 @@ func TestJobsRowsContract(t *testing.T) {
 		{Row: "jobs.dismiss", Request: post("/api/jobs/" + review.ID + "/lines/7/dismiss")},
 		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k5")},
 		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k5")},
+		{Row: wirefixture.BatchRow, Request: request(http.MethodPost, "/api/batches", `{"target":"f","items":2}`, "", "k6")},
 	}
 	httpwiretest.Contract(t, blocked.api, cases)
 }
@@ -134,9 +131,14 @@ func TestJobsListLiveView(t *testing.T) {
 	if q.State != scheduler.StateQueued || q.Position == nil || *q.Position != r.ex.Live()[scheduler.ID(third.ID)].Position || q.Done != nil || q.Total != nil {
 		t.Errorf("the queued job = %+v, want queued at its live position with no counts", q)
 	}
-	if run.Lines == nil || run.Lines.Done+run.Lines.Skipped+run.Lines.Review != 0 {
-		t.Errorf("the running batch's line counts = %+v, want all zero", run.Lines)
+	if run.Lines != nil {
+		t.Errorf("the running scan carries line counts %+v, which only a batch has", run.Lines)
 	}
+	batch := r.startBatch(t, `{"target":"d","mode":"block","items":2}`, "k5")
+	if batch.Lines == nil || *batch.Lines != (jobhttp.LineCounts{}) {
+		t.Errorf("the started batch's line counts = %+v, want all zero", batch.Lines)
+	}
+	r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/cancel", "", "", "")
 	if body := r.do(http.MethodGet, "/api/jobs", "", "", "").Body.String(); strings.Contains(body, `"phases"`) || strings.Contains(body, `"facts"`) {
 		t.Errorf("jobs.list carries phases or facts: %s", body)
 	}
@@ -160,8 +162,8 @@ func TestJobsListLiveView(t *testing.T) {
 			t.Errorf("an ended job in the live view = %+v, want its end and no live counts", j)
 		}
 	}
-	if len(list.Jobs) != 3 {
-		t.Errorf("the live view holds %d ended jobs, want 3", len(list.Jobs))
+	if len(list.Jobs) != 4 {
+		t.Errorf("the live view holds %d ended jobs, want the 3 scans and the cancelled batch", len(list.Jobs))
 	}
 }
 
@@ -180,7 +182,7 @@ func TestJobsGetAndHistory(t *testing.T) {
 	r := newRig(t, memrecords.New())
 	var ids []string
 	for _, target := range []string{"a", "b", "c"} {
-		j := r.start(t, `{"target":"`+target+`","mode":"review","items":2}`, "k"+target)
+		j := r.startBatch(t, `{"target":"`+target+`","mode":"review","items":2}`, "k"+target)
 		eventually(t, "the scan ends", func() bool { return r.state(t, j.ID) == scheduler.StateEnded })
 		ids = append(ids, j.ID)
 	}
@@ -262,7 +264,7 @@ func TestCancelAndDismissRows(t *testing.T) {
 		t.Error("a repeat cancel of the queued job answered stopping")
 	}
 
-	batch := r.start(t, `{"target":"c","mode":"review","items":2}`, "k3")
+	batch := r.startBatch(t, `{"target":"c","mode":"review","items":2}`, "k3")
 	eventually(t, "the batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
 	dismiss := func(n string) int {
 		return r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/lines/"+n+"/dismiss", "", "", "").Code
@@ -288,7 +290,7 @@ func TestCancelAndDismissRows(t *testing.T) {
 
 func TestInstantsAreRFC3339WithFraction(t *testing.T) {
 	r := newRig(t, memrecords.New())
-	j := r.start(t, `{"target":"a","mode":"review","items":1}`, "k1")
+	j := r.startBatch(t, `{"target":"a","mode":"review","items":1}`, "k1")
 	eventually(t, "the scan ends", func() bool { return r.state(t, j.ID) == scheduler.StateEnded })
 	rec := r.record(t, j.ID)
 	var raw map[string]any

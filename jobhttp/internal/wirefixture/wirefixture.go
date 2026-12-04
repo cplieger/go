@@ -1,8 +1,9 @@
 // Package wirefixture is the table jobhttp's tests serve: the job rows and
-// one start row, from which wiregen writes testdata/openapi.gen.json.
+// two start rows, from which wiregen writes testdata/openapi.gen.json.
 package wirefixture
 
 import (
+	"net/http"
 	"reflect"
 
 	"github.com/cplieger/go/httpserver/v2"
@@ -10,8 +11,12 @@ import (
 	"github.com/cplieger/go/jobhttp"
 )
 
-// StartRow is the fixture's start row.
-const StartRow = "scans.start"
+// The fixture's start rows: a scan, which waits for its kind's slot, and
+// a batch, whose items take the slot one by one.
+const (
+	StartRow = "scans.start"
+	BatchRow = "batches.start"
+)
 
 // Target is a scan's target, at most 64 bytes.
 type Target string
@@ -50,12 +55,17 @@ func Table() (*httpwire.Table, error) {
 	if err := c.AddOwned(jobhttp.CodeSpecs()); err != nil {
 		return nil, err
 	}
+	if err := c.Add("auth_required", httpserver.CodeSpec{Status: http.StatusUnauthorized, Remediation: "Sign in, then resend the request."}); err != nil {
+		return nil, err
+	}
 	return &httpwire.Table{
-		Catalog:   c,
-		Prefix:    "/api",
-		Endpoints: append(jobhttp.Endpoints(Read, Write), jobhttp.Start(StartRow, "/scans", Write, reflect.TypeFor[ScanBody]())),
-		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "live"}},
-		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "job_counts", Source: "live"}},
+		Catalog: c,
+		Prefix:  "/api",
+		Endpoints: append(jobhttp.Endpoints(Read, Write),
+			jobhttp.Start(StartRow, "/scans", Write, reflect.TypeFor[ScanBody]()),
+			jobhttp.Start(BatchRow, "/batches", Write, reflect.TypeFor[ScanBody]())),
+		Sources: []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "live"}},
+		Kinds:   []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "job_counts", Source: "live"}},
 	}, nil
 }
 
