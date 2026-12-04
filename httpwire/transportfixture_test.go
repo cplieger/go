@@ -29,10 +29,18 @@ type transportFixture struct {
 }
 
 type transportAnswer struct {
-	Then *transportAnswer `json:"then"`
-	Kind string           `json:"kind"`
-	Code string           `json:"code"`
-	Body string           `json:"body"`
+	Then    *transportAnswer   `json:"then"`
+	Headers map[string]*string `json:"headers"`
+	Kind    string             `json:"kind"`
+	Code    string             `json:"code"`
+	Body    string             `json:"body"`
+}
+
+// keepsWire reports whether the answer carries the fixture's own Wire-Version,
+// as the fake writes it, rather than one a case overrides or removes.
+func (a *transportAnswer) keepsWire() bool {
+	_, ok := a.Headers["Wire-Version"]
+	return !ok
 }
 
 type transportCase struct {
@@ -53,11 +61,11 @@ type transportCase struct {
 		Key *string `json:"key"`
 	} `json:"opts"`
 	Exchanges []struct {
+		Answer  transportAnswer `json:"answer"`
 		Request struct {
 			Headers map[string]string `json:"headers"`
 			Method  string            `json:"method"`
 		} `json:"request"`
-		Answer transportAnswer `json:"answer"`
 	} `json:"exchanges"`
 	Want struct {
 		Sent      *bool  `json:"sent"`
@@ -98,6 +106,10 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 	}
 	for _, c := range f.Cases {
 		method, ok := methods[c.Spec.Operation]
+		// A synthesized HEAD descriptor reads its GET row (RFC 9110 section 9.3.2).
+		if c.Spec.Method == http.MethodHead && method == http.MethodGet {
+			method = http.MethodHead
+		}
 		if !ok || c.Spec.Method != method {
 			t.Errorf("%s: spec %s %q, the fixture's row is %q", c.Name, c.Spec.Method, c.Spec.Operation, method)
 			continue
@@ -183,7 +195,13 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 			w := c.Want
 			flags, _ := cat.Lookup(httpserver.ErrorCode(a.Code))
 			pre := flags.NoEffect && cat.PreLookup(httpserver.ErrorCode(a.Code))
-			if !ok || w.Failure != "http" || w.Code != a.Code || w.Status != spec.Status || w.NoEffect != flags.NoEffect || w.PreLookup != pre {
+			switch {
+			case w.Failure == "unexpected" && !a.keepsWire():
+				// An answer under another or no Wire-Version is no evidence of its code.
+				if !ok || w.Status != spec.Status {
+					t.Errorf("%s: refusing %q wants status %d, the catalog answers %d", c.Name, a.Code, w.Status, spec.Status)
+				}
+			case !ok || w.Failure != "http" || w.Code != a.Code || w.Status != spec.Status || w.NoEffect != flags.NoEffect || w.PreLookup != pre:
 				t.Errorf("%s: refusing %q wants %+v, the catalog answers %d noEffect %v preLookup %v", c.Name, a.Code, w, spec.Status, flags.NoEffect, pre)
 			}
 		}

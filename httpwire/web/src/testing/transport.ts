@@ -51,6 +51,10 @@ export interface TransportOptions {
   readonly abort?: "beforeSend" | "duringBody";
   /** A Keyed attempt's key, sent as `Idempotency-Key`. */
   readonly key?: string;
+  /** The app's `authLostCodes`. */
+  readonly authLostCodes?: readonly string[];
+  /** `onWireChanged` and `onAuthLost` throw when called. */
+  readonly throwingHooks?: true;
 }
 
 /** The request a transport sends: its method, path and the transport's own headers. */
@@ -67,26 +71,31 @@ export interface TransportRequest {
 }
 
 /**
- * What the server does with a request. `answer` and `refuse` go through the decoder-checked fake;
- * `raw` is written as is; `network` rejects as `fetch` does when no answer arrives;
- * `opaqueRedirect` is what `redirect: "manual"` shows script of a redirect; `cutAfter` sends its
- * body's first `bytes` bytes, then fails the read; `delay` gives `answer` after `ms`, or rejects
- * with the request signal's reason when it aborts first. Every body fails its read when the
- * request signal aborts.
+ * What the server does with a request. `answer` and `refuse` go through the decoder-checked fake,
+ * then `headers` over its own (null removes one); `raw` is written as is, `base64` as its bytes;
+ * `network` rejects as `fetch` does; `opaqueRedirect` is what `redirect: "manual"` shows script;
+ * `cutAfter` fails the read after `bytes` bytes, or with `stall` waits for the signal; `delay`
+ * answers after `ms` unless the signal aborts first. Every body fails once the signal aborts.
  */
 export type TransportAnswer =
   | {
       readonly kind: "answer";
       readonly status: number;
       readonly data?: unknown;
-      readonly headers?: Readonly<Record<string, string>>;
+      readonly headers?: Readonly<Record<string, string | null>>;
     }
-  | { readonly kind: "refuse"; readonly code: string; readonly retryAfterMs?: number }
+  | {
+      readonly kind: "refuse";
+      readonly code: string;
+      readonly retryAfterMs?: number;
+      readonly headers?: Readonly<Record<string, string | null>>;
+    }
   | {
       readonly kind: "raw";
       readonly status: number;
       readonly headers: Readonly<Record<string, string>>;
       readonly body: string;
+      readonly base64?: true;
     }
   | { readonly kind: "network" }
   | { readonly kind: "opaqueRedirect" }
@@ -96,6 +105,7 @@ export type TransportAnswer =
       readonly status: number;
       readonly headers: Readonly<Record<string, string>>;
       readonly body: string;
+      readonly stall?: true;
     }
   | { readonly kind: "delay"; readonly ms: number; readonly answer: TransportAnswer };
 
@@ -164,6 +174,18 @@ export interface TransportCase {
   readonly exchanges: readonly TransportExchange[];
   /** The result the transport must give. */
   readonly want: TransportWant;
+  /** How often the transport calls each hook and `console.error`; an absent count is 0. */
+  readonly calls?: TransportCalls;
+}
+
+/** The hook calls a case wants, and the throwing hooks reported with `console.error`. */
+export interface TransportCalls {
+  /** `onWireChanged` calls. */
+  readonly onWireChanged?: number;
+  /** `onAuthLost` calls. */
+  readonly onAuthLost?: number;
+  /** `console.error` reports. */
+  readonly reported?: number;
 }
 
 /** The rows, catalog and wire version a transport's cases run against, and the cases. */

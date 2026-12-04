@@ -65,6 +65,10 @@ describe("both entries in Node.js", () => {
       const s = serveTransportCase(c);
       for (const x of c.exchanges) {
         const res = await s.fetch(new URL(x.request.path, "http://api.test").href, {
+          mode: "same-origin",
+          cache: "no-store",
+          redirect: "manual",
+          credentials: "omit",
           method: x.request.method,
           headers: x.request.headers,
           ...(c.spec.body?.kind === "json" ? { body: JSON.stringify(c.spec.body.value) } : {}),

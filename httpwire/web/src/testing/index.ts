@@ -19,6 +19,7 @@ export type {
   TransportAnswer,
   TransportAnswerShape,
   TransportBody,
+  TransportCalls,
   TransportCase,
   TransportExchange,
   TransportFixture,

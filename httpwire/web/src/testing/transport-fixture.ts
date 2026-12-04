@@ -3,6 +3,7 @@ import type {
   TransportAnswer,
   TransportCase,
   TransportFixture,
+  TransportOptions,
   TransportRequest,
   TransportSpec,
 } from "./transport.js";
@@ -62,6 +63,13 @@ function decodeNudge(v: unknown, status: number): Nudge | undefined {
   return { kind: text(record(v), "kind") };
 }
 
+function decodeFile(v: unknown): Blob {
+  if (!(v instanceof Blob)) {
+    throw new TypeError("not a Blob");
+  }
+  return v;
+}
+
 const READ_CODES = ["not_found", "rate_limited"];
 const SAVE_CODES = [
   "bad_body",
@@ -80,6 +88,7 @@ const REGISTER_CODES = [
   "wire_mismatch",
 ];
 const WAIT_CODES = ["held_limit"];
+const FILE_CODES = ["not_found"];
 
 const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
   "notes.read": {
@@ -113,6 +122,14 @@ const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
     decode: decodeNudge,
     codes: WAIT_CODES,
     statuses: [200, 204],
+  },
+  "files.read": {
+    name: "files.read",
+    method: "GET",
+    path: "/api/files/{id}",
+    decode: decodeFile,
+    codes: FILE_CODES,
+    statuses: [200],
   },
 };
 
@@ -174,6 +191,18 @@ const waitSpec: TransportSpec = {
   preLookup: WAIT_CODES,
 };
 
+const fileSpec: TransportSpec = {
+  method: "GET",
+  path: "/api/files/f1",
+  operation: "files.read",
+  route: "GET /api/files/{id}",
+  answers: { 200: { body: "bytes", types: ["text/plain"] } },
+  declared: NONE,
+  codes: FILE_CODES,
+  noEffect: [],
+  preLookup: [],
+};
+
 const readRequest: TransportRequest = { method: "GET", path: "/api/notes/n1", headers: {} };
 const saveRequest: TransportRequest = {
   method: "PUT",
@@ -190,6 +219,7 @@ const registerRequest: TransportRequest = {
   },
 };
 const waitRequest: TransportRequest = { method: "GET", path: "/api/events/wait", headers: {} };
+const fileRequest: TransportRequest = { method: "GET", path: "/api/files/f1", headers: {} };
 
 const NOTE = { id: "n1", text: "first", tag: "0123456789abcdef.7" };
 const JSON_HEADERS = {
@@ -197,6 +227,119 @@ const JSON_HEADERS = {
   "Wire-Version": WIRE,
   "X-Request-Id": "req-1",
 };
+const TEXT_HEADERS = { "Content-Type": "text/plain", "Wire-Version": WIRE };
+// A well-formed version other than the bundle's, as a newer server stamps it.
+const NEWER = "fedcba9876543210";
+const WIRE_FORMS = {
+  absent: null,
+  malformed: "0123456789ABCDEF",
+  doubled: `${WIRE}, ${WIRE}`,
+  another: NEWER,
+} as const;
+
+// Rule 1's names the transport sets, each refused as a row header.
+const TRANSPORT_SET = [
+  "Content-Type",
+  "If-None-Match",
+  "Idempotency-Key",
+  "Wire-Version",
+  "Account-Expect",
+  "Authorization",
+  "Proxy-Authorization",
+  "Cookie",
+];
+
+// A refusal from an access-style guard with a code no row of this fixture declares.
+const SESSION_EXPIRED: TransportAnswer = {
+  kind: "raw",
+  status: 401,
+  headers: JSON_HEADERS,
+  body: '{"code":"session_expired","message":"session expired","remediation":"Sign in again.","request_id":"req-1"}',
+};
+
+const RATE_LIMITED = (ms: number | undefined): TransportCase["want"] => ({
+  ok: false,
+  failure: "http",
+  status: 429,
+  code: "rate_limited",
+  noEffect: true,
+  preLookup: true,
+  ...(ms === undefined ? {} : { retryAfterMs: ms }),
+});
+
+const invalidCase = (
+  name: string,
+  spec: TransportSpec,
+  opts?: TransportOptions,
+): TransportCase => ({
+  name,
+  spec,
+  ...(opts === undefined ? {} : { opts }),
+  exchanges: [],
+  want: { ok: false, failure: "invalid", status: 0 },
+});
+
+// Each answer kind under each Wire-Version form, on a read and a write: rule 5 accepts only the
+// bundle's version on a write and any well-formed one on a read.
+function wireCases(): TransportCase[] {
+  return Object.entries(WIRE_FORMS).flatMap(([form, v]): TransportCase[] => {
+    const another = v === NEWER;
+    const calls = another ? { calls: { onWireChanged: 1 } } : {};
+    const headers = { "Wire-Version": v };
+    return [
+      {
+        name: `a read's success with Wire-Version ${form}`,
+        spec: readSpec,
+        exchanges: [
+          { request: readRequest, answer: { kind: "answer", status: 200, data: NOTE, headers } },
+        ],
+        want: another
+          ? { ok: true, status: 200, data: NOTE }
+          : { ok: false, failure: "unexpected", status: 200 },
+        ...calls,
+      },
+      {
+        name: `a read's refusal with Wire-Version ${form}`,
+        spec: readSpec,
+        exchanges: [
+          { request: readRequest, answer: { kind: "refuse", code: "not_found", headers } },
+        ],
+        want: another
+          ? {
+              ok: false,
+              failure: "http",
+              status: 404,
+              code: "not_found",
+              noEffect: false,
+              preLookup: false,
+            }
+          : { ok: false, failure: "unexpected", status: 404 },
+        ...calls,
+      },
+      {
+        name: `a write's success with Wire-Version ${form}`,
+        spec: saveSpec("second"),
+        exchanges: [
+          {
+            request: saveRequest,
+            answer: { kind: "answer", status: 200, data: NOTE, headers },
+          },
+        ],
+        want: { ok: false, failure: "unexpected", status: 200 },
+        ...calls,
+      },
+      {
+        name: `a write's refusal with Wire-Version ${form}`,
+        spec: saveSpec("second"),
+        exchanges: [
+          { request: saveRequest, answer: { kind: "refuse", code: "stale_version", headers } },
+        ],
+        want: { ok: false, failure: "unexpected", status: 412 },
+        ...calls,
+      },
+    ];
+  });
+}
 
 /**
  * The shared contract cases of a transport, over four rows: a read whose tag a save sends as
@@ -304,7 +447,7 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
       want: { ok: true, status: 201, data: { id: "u1", name: "ada" } },
     },
     {
-      name: "register resent with its key replays 200",
+      name: "a lost reply resent with the same key replays 200",
       spec: registerSpec,
       opts: { key: KEY },
       exchanges: [
@@ -316,7 +459,7 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
       want: { ok: true, status: 200, data: { id: "u1", name: "ada" } },
     },
     {
-      name: "register while its first run is in flight",
+      name: "a second request under a key in flight is idempotency_in_flight",
       spec: registerSpec,
       opts: { key: KEY },
       exchanges: [
@@ -485,6 +628,573 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
       exchanges: [{ request: readRequest, answer: { kind: "answer", status: 200, data: NOTE } }],
       want: { ok: false, failure: "cancelled", status: 0, sent: true },
     },
+    {
+      name: "changed input under one key is idempotency_key_reused",
+      spec: { ...registerSpec, body: { kind: "json", value: { name: "bob" } } },
+      opts: { key: KEY },
+      exchanges: [
+        { request: registerRequest, answer: { kind: "refuse", code: "idempotency_key_reused" } },
+      ],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 422,
+        code: "idempotency_key_reused",
+        noEffect: true,
+        preLookup: false,
+      },
+    },
+    {
+      name: "a write's wire_mismatch under another version is unexpected",
+      spec: saveSpec("second"),
+      exchanges: [
+        {
+          request: saveRequest,
+          answer: { kind: "refuse", code: "wire_mismatch", headers: { "Wire-Version": NEWER } },
+        },
+      ],
+      want: { ok: false, failure: "unexpected", status: 409 },
+      calls: { onWireChanged: 1 },
+    },
+    ...wireCases(),
+    {
+      name: "a listed preLookup code is http with noEffect and preLookup",
+      spec: saveSpec("second"),
+      exchanges: [{ request: saveRequest, answer: { kind: "refuse", code: "bad_body" } }],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 400,
+        code: "bad_body",
+        noEffect: true,
+        preLookup: true,
+      },
+    },
+    {
+      name: "a code the catalog does not flag is http with neither",
+      spec: saveSpec("second"),
+      exchanges: [{ request: saveRequest, answer: { kind: "refuse", code: "not_found" } }],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 404,
+        code: "not_found",
+        noEffect: false,
+        preLookup: false,
+      },
+    },
+    {
+      name: "a proxy's HTML 502 is unexpected",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 502,
+            headers: { "Content-Type": "text/html" },
+            body: "<html><body>Bad Gateway</body></html>",
+          },
+        },
+      ],
+      want: { ok: false, failure: "unexpected", status: 502 },
+    },
+    {
+      name: "HTML on a JSON row's 200 is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: { ...JSON_HEADERS, "Content-Type": "text/html" },
+            body: "<html><body>Sign in</body></html>",
+          },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "a 304 to a read sent without If-None-Match is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "raw", status: 304, headers: { "Wire-Version": WIRE }, body: "" },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 304 },
+    },
+    {
+      name: "a 304 to a write is decode",
+      spec: saveSpec("second"),
+      exchanges: [
+        {
+          request: saveRequest,
+          answer: { kind: "raw", status: 304, headers: { "Wire-Version": WIRE }, body: "" },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 304 },
+    },
+    {
+      name: "a JSON row's 200 as text/plain is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "raw", status: 200, headers: TEXT_HEADERS, body: JSON.stringify(NOTE) },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "a JSON row's 200 that does not parse is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "raw", status: 200, headers: JSON_HEADERS, body: '{"id":"n1",' },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "a download in another media type is decode",
+      spec: fileSpec,
+      exchanges: [
+        {
+          request: fileRequest,
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: { ...TEXT_HEADERS, "Content-Type": "application/octet-stream" },
+            body: "hello",
+          },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "a 300 is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "raw", status: 300, headers: { "Wire-Version": WIRE }, body: "" },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 300 },
+    },
+    {
+      name: "a Public conditional read's 304 is notModified",
+      spec: { ...readSpec, ifNoneMatch: TAG },
+      exchanges: [
+        {
+          request: { ...readRequest, headers: { "If-None-Match": TAG } },
+          answer: { kind: "raw", status: 304, headers: { "Wire-Version": WIRE }, body: "" },
+        },
+      ],
+      want: { ok: true, status: 304, notModified: true },
+    },
+    {
+      name: "a 304 without Wire-Version is unexpected",
+      spec: { ...readSpec, ifNoneMatch: TAG },
+      exchanges: [
+        {
+          request: { ...readRequest, headers: { "If-None-Match": TAG } },
+          answer: { kind: "raw", status: 304, headers: {}, body: "" },
+        },
+      ],
+      want: { ok: false, failure: "unexpected", status: 304 },
+    },
+    invalidCase("swapped routes are invalid", { ...readSpec, route: "GET /api/events/wait" }),
+    invalidCase("a dot-segment path resolving to another row is invalid", {
+      ...readSpec,
+      path: "/api/notes/../events/wait",
+    }),
+    invalidCase(
+      "replay on a GET is invalid",
+      { ...readSpec, replay: { windowMs: 90_000 } },
+      {
+        key: KEY,
+      },
+    ),
+    invalidCase(
+      "a Raw descriptor with replay is invalid",
+      {
+        ...registerSpec,
+        answers: {
+          201: { body: "bytes", types: ["text/plain"] },
+          200: { body: "bytes", types: ["text/plain"] },
+        },
+      },
+      { key: KEY },
+    ),
+    invalidCase(
+      "replay beside ifNoneMatch is invalid",
+      { ...registerSpec, ifNoneMatch: TAG },
+      {
+        key: KEY,
+      },
+    ),
+    {
+      name: "a synthesized HEAD descriptor reads its GET route",
+      spec: { ...readSpec, method: "HEAD", answers: { 200: { body: "none" } } },
+      exchanges: [
+        {
+          request: { ...readRequest, method: "HEAD" },
+          answer: { kind: "answer", status: 200, data: NOTE },
+        },
+      ],
+      want: { ok: true, status: 200 },
+    },
+    invalidCase("a path on another origin is invalid", {
+      ...readSpec,
+      path: "//other.invalid/api/notes/n1",
+    }),
+    invalidCase("a path with userinfo is invalid", {
+      ...readSpec,
+      path: "https://user:pass@app.invalid/api/notes/n1",
+    }),
+    invalidCase("a row header named twice in any case is invalid", {
+      ...saveSpec("second"),
+      headers: { "If-Match": TAG, "if-match": TAG },
+    }),
+    ...TRANSPORT_SET.map((h) =>
+      invalidCase(`a row header named ${h} is invalid`, {
+        ...saveSpec("second"),
+        headers: { "If-Match": TAG, [h]: "x" },
+      }),
+    ),
+    invalidCase("ifNoneMatch on a PUT is invalid", { ...saveSpec("second"), ifNoneMatch: TAG }),
+    invalidCase(
+      "setsAccount with replay is invalid",
+      { ...registerSpec, setsAccount: true },
+      {
+        key: KEY,
+      },
+    ),
+    invalidCase("setsAccount in a none realm is invalid", {
+      ...saveSpec("second"),
+      setsAccount: true,
+    }),
+    invalidCase("an answer status outside 2xx is invalid", {
+      ...readSpec,
+      answers: { 200: { body: "json" }, 304: { body: "none" } },
+    }),
+    invalidCase(
+      "replay with a bytes body is invalid",
+      { ...registerSpec, body: { kind: "bytes", value: "ada", type: "text/plain" } },
+      { key: KEY },
+    ),
+    invalidCase("a header value Headers refuses is invalid", {
+      ...saveSpec("second"),
+      headers: { "If-Match": `${TAG}\n${TAG}` },
+    }),
+    invalidCase("a key on a spec without replay is invalid", readSpec, { key: KEY }),
+    invalidCase("a Keyed spec without a key is invalid", registerSpec),
+    {
+      name: "a download's JSON refusal is http",
+      spec: fileSpec,
+      exchanges: [{ request: fileRequest, answer: { kind: "refuse", code: "not_found" } }],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 404,
+        code: "not_found",
+        noEffect: false,
+        preLookup: false,
+      },
+    },
+    {
+      name: "a download cut after its headers is truncated",
+      spec: fileSpec,
+      exchanges: [
+        {
+          request: fileRequest,
+          answer: {
+            kind: "cutAfter",
+            bytes: 3,
+            status: 200,
+            headers: TEXT_HEADERS,
+            body: "hello world",
+          },
+        },
+      ],
+      want: { ok: false, failure: "truncated", status: 200 },
+    },
+    {
+      name: "a zero-byte download is ok",
+      spec: fileSpec,
+      exchanges: [
+        {
+          request: fileRequest,
+          answer: { kind: "raw", status: 200, headers: TEXT_HEADERS, body: "" },
+        },
+      ],
+      want: { ok: true, status: 200, data: "" },
+    },
+    {
+      name: "a download as text/plain; charset=utf-8 is ok",
+      spec: fileSpec,
+      exchanges: [
+        {
+          request: fileRequest,
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: { ...TEXT_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+            body: "hello",
+          },
+        },
+      ],
+      want: { ok: true, status: 200, data: "hello" },
+    },
+    {
+      name: "a timeout already fired is timeout, not sent",
+      spec: readSpec,
+      opts: { timeoutMs: 0 },
+      exchanges: [],
+      want: { ok: false, failure: "timeout", status: 0, sent: false },
+    },
+    {
+      name: "a cancel and a fired timeout before send is cancelled, not sent",
+      spec: readSpec,
+      opts: { abort: "beforeSend", timeoutMs: 0 },
+      exchanges: [],
+      want: { ok: false, failure: "cancelled", status: 0, sent: false },
+    },
+    {
+      name: "a write redirected is unexpected at status 0",
+      spec: saveSpec("second"),
+      exchanges: [{ request: saveRequest, answer: { kind: "opaqueRedirect" } }],
+      want: { ok: false, failure: "unexpected", status: 0 },
+    },
+    {
+      name: "a write with no answer is network, sent",
+      spec: saveSpec("second"),
+      exchanges: [{ request: saveRequest, answer: { kind: "network" } }],
+      want: { ok: false, failure: "network", status: 0, sent: true },
+    },
+    {
+      name: "a body stalled past its timeout is timeout, sent",
+      spec: readSpec,
+      opts: { timeoutMs: 30 },
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "cutAfter",
+            bytes: 8,
+            status: 200,
+            headers: JSON_HEADERS,
+            body: JSON.stringify(NOTE),
+            stall: true,
+          },
+        },
+      ],
+      want: { ok: false, failure: "timeout", status: 0, sent: true },
+    },
+    {
+      name: "a cancel during the body with a timeout pending is cancelled, sent",
+      spec: readSpec,
+      opts: { abort: "duringBody", timeoutMs: 10_000 },
+      exchanges: [{ request: readRequest, answer: { kind: "answer", status: 200, data: NOTE } }],
+      want: { ok: false, failure: "cancelled", status: 0, sent: true },
+    },
+    {
+      name: "invalid UTF-8 in a JSON success is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: JSON_HEADERS,
+            body: "eyJpZCI6Im4xIiwidGV4dCI6Iv8iLCJ0YWciOiJ0In0=",
+            base64: true,
+          },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "invalid UTF-8 in an envelope is unexpected",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 404,
+            headers: JSON_HEADERS,
+            body: "eyJjb2RlIjoibm90X2ZvdW5kIiwibWVzc2FnZSI6Im5vIP8gbm90ZSIsInJlbWVkaWF0aW9uIjoiQ2hlY2sgdGhlIHBhdGg7IG5vdGhpbmcgaXMgc2VydmVkIGF0IGl0LiIsInJlcXVlc3RfaWQiOiJyZXEtMSJ9",
+            base64: true,
+          },
+        },
+      ],
+      want: { ok: false, failure: "unexpected", status: 404 },
+    },
+    {
+      name: "9007199254740993 in a JSON success is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: JSON_HEADERS,
+            body: '{"id":"n1","text":"first","tag":"t","n":9007199254740993}',
+          },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "1.00000000000000001 in a JSON success is decode",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: JSON_HEADERS,
+            body: '{"id":"n1","text":"first","tag":"t","n":1.00000000000000001}',
+          },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "9007199254740991 in a JSON success is ok",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "answer", status: 200, data: { ...NOTE, n: 9_007_199_254_740_991 } },
+        },
+      ],
+      want: { ok: true, status: 200, data: NOTE },
+    },
+    {
+      name: "a 5xx labelled JSON that does not parse is unexpected",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "raw", status: 503, headers: JSON_HEADERS, body: '{"code":' },
+        },
+      ],
+      want: { ok: false, failure: "unexpected", status: 503 },
+    },
+    {
+      name: "onAuthLost on an http code in authLostCodes",
+      spec: readSpec,
+      opts: { authLostCodes: ["not_found"] },
+      exchanges: [{ request: readRequest, answer: { kind: "refuse", code: "not_found" } }],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 404,
+        code: "not_found",
+        noEffect: false,
+        preLookup: false,
+      },
+      calls: { onAuthLost: 1 },
+    },
+    {
+      name: "onAuthLost on a refused code in authLostCodes",
+      spec: readSpec,
+      opts: { authLostCodes: ["session_expired"] },
+      exchanges: [{ request: readRequest, answer: SESSION_EXPIRED }],
+      want: { ok: false, failure: "refused", status: 401, code: "session_expired" },
+      calls: { onAuthLost: 1 },
+    },
+    {
+      name: "a 401 outside authLostCodes calls no onAuthLost",
+      spec: readSpec,
+      opts: { authLostCodes: ["session_revoked"] },
+      exchanges: [{ request: readRequest, answer: SESSION_EXPIRED }],
+      want: { ok: false, failure: "refused", status: 401, code: "session_expired" },
+    },
+    {
+      name: "a throwing onAuthLost is reported and its result kept",
+      spec: readSpec,
+      opts: { authLostCodes: ["session_expired"], throwingHooks: true },
+      exchanges: [{ request: readRequest, answer: SESSION_EXPIRED }],
+      want: { ok: false, failure: "refused", status: 401, code: "session_expired" },
+      calls: { onAuthLost: 1, reported: 1 },
+    },
+    {
+      name: "a throwing onWireChanged is reported and its result kept",
+      spec: readSpec,
+      opts: { throwingHooks: true },
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "answer", status: 200, data: NOTE, headers: { "Wire-Version": NEWER } },
+        },
+      ],
+      want: { ok: true, status: 200, data: NOTE },
+      calls: { onWireChanged: 1, reported: 1 },
+    },
+    {
+      name: "Retry-After in seconds",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "refuse", code: "rate_limited", headers: { "Retry-After": "3" } },
+        },
+      ],
+      want: RATE_LIMITED(3000),
+    },
+    {
+      name: "Retry-After as a past HTTP-date is 0",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "refuse",
+            code: "rate_limited",
+            headers: { "Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT" },
+          },
+        },
+      ],
+      want: RATE_LIMITED(0),
+    },
+    {
+      name: "an unreadable Retry-After is absent",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: { kind: "refuse", code: "rate_limited", headers: { "Retry-After": "soon" } },
+        },
+      ],
+      want: RATE_LIMITED(undefined),
+    },
+    {
+      name: "retry_after_ms wins over Retry-After",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "refuse",
+            code: "rate_limited",
+            retryAfterMs: 1500,
+            headers: { "Retry-After": "3" },
+          },
+        },
+      ],
+      want: RATE_LIMITED(1500),
+    },
   ] satisfies readonly TransportCase[],
 };
 
@@ -509,7 +1219,7 @@ function aborted(signal: AbortSignal): Error {
 
 // A body read lazily, so a read after the request signal aborts fails as `fetch`'s does
 // (Fetch standard, "abort the fetch() call") even when the whole body was already written.
-function guarded(res: Response, signal: AbortSignal, cut?: number): Response {
+function guarded(res: Response, signal: AbortSignal, cut?: number, stall?: true): Response {
   const src = res.body;
   if (src === null) {
     return res;
@@ -527,6 +1237,13 @@ function guarded(res: Response, signal: AbortSignal, cut?: number): Response {
         if (signal.aborted) {
           ctl.error(aborted(signal));
           return;
+        }
+        if (left === 0 && stall === true) {
+          return new Promise<void>((resolve) => {
+            signal.addEventListener("abort", () => {
+              resolve();
+            });
+          });
         }
         if (left === 0) {
           ctl.error(new TypeError("transport fixture: body cut"));
@@ -547,6 +1264,42 @@ function guarded(res: Response, signal: AbortSignal, cut?: number): Response {
   return new Response(body, { status: res.status, headers: res.headers });
 }
 
+// Fetch standard "null body status": a Response with one of these carries no body.
+const NULL_BODY = new Set([101, 103, 204, 205, 304]);
+
+function rawBody(a: { readonly status: number; readonly body: string; readonly base64?: true }) {
+  if (a.base64 === true) {
+    return Uint8Array.from(atob(a.body), (ch) => ch.charCodeAt(0));
+  }
+  return a.body === "" && NULL_BODY.has(a.status) ? null : a.body;
+}
+
+function withHeaders(
+  res: Response,
+  over: Readonly<Record<string, string | null>> | undefined,
+): Response {
+  if (over === undefined) {
+    return res;
+  }
+  const h = new Headers(res.headers);
+  for (const [k, v] of Object.entries(over)) {
+    if (v === null) {
+      h.delete(k);
+    } else {
+      h.set(k, v);
+    }
+  }
+  return new Response(res.body, { status: res.status, headers: h });
+}
+
+// What the contract has every request go with: credentials "omit" being the `none` realm's.
+const INIT = {
+  mode: "same-origin",
+  cache: "no-store",
+  redirect: "manual",
+  credentials: "omit",
+} as const;
+
 function opaqueRedirect(): Response {
   const res = Response.error();
   Object.defineProperty(res, "type", { value: "opaqueredirect" });
@@ -555,8 +1308,9 @@ function opaqueRedirect(): Response {
 
 /**
  * A `fetch` that answers one case of `TRANSPORT_FIXTURE`, the case's exchanges in order, and
- * records what the transport sent. A request the next exchange does not name, or one past the
- * last, rejects and is reported through `reportError`, as the fake server does.
+ * records what the transport sent. A request the next exchange does not name, one past the last,
+ * or one not sent with the contract's `mode`, `cache`, `redirect` and `credentials` (a `none`
+ * realm's) rejects and is reported through `reportError`, as the fake server does.
  */
 export function serveTransportCase(c: TransportCase): ServedCase {
   const fixture = TRANSPORT_FIXTURE;
@@ -569,8 +1323,8 @@ export function serveTransportCase(c: TransportCase): ServedCase {
     switch (a.kind) {
       case "answer": {
         const fake = createFakeServer(fixture);
-        fake.answer(ep, a.data, { status: a.status, ...(a.headers ? { headers: a.headers } : {}) });
-        return fake.fetch(req).then((res) => guarded(res, req.signal));
+        fake.answer(ep, a.data, { status: a.status });
+        return fake.fetch(req).then((res) => guarded(withHeaders(res, a.headers), req.signal));
       }
       case "refuse": {
         const fake = createFakeServer(fixture);
@@ -579,11 +1333,11 @@ export function serveTransportCase(c: TransportCase): ServedCase {
           a.code,
           a.retryAfterMs === undefined ? {} : { retryAfterMs: a.retryAfterMs },
         );
-        return fake.fetch(req).then((res) => guarded(res, req.signal));
+        return fake.fetch(req).then((res) => guarded(withHeaders(res, a.headers), req.signal));
       }
       case "raw":
         return Promise.resolve(
-          guarded(new Response(a.body, { status: a.status, headers: a.headers }), req.signal),
+          guarded(new Response(rawBody(a), { status: a.status, headers: a.headers }), req.signal),
         );
       case "cutAfter":
         return Promise.resolve(
@@ -591,6 +1345,7 @@ export function serveTransportCase(c: TransportCase): ServedCase {
             new Response(a.body, { status: a.status, headers: a.headers }),
             req.signal,
             a.bytes,
+            a.stall,
           ),
         );
       case "network":
@@ -621,6 +1376,12 @@ export function serveTransportCase(c: TransportCase): ServedCase {
       return fail(
         `${c.name} answers ${x.request.method} ${x.request.path}, got ${req.method} ${path}`,
       );
+    }
+    for (const [k, v] of Object.entries(INIT)) {
+      const got = req[k as keyof typeof INIT];
+      if (got !== v) {
+        return fail(`${c.name} wants a request sent with ${k} ${v}, got ${got}`);
+      }
     }
     if (req.signal.aborted) {
       return Promise.reject(aborted(req.signal));
