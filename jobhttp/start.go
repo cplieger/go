@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // The policy every start row declares. The window is the record's: a keyed

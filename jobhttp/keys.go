@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // Keys answers the API's idempotency store: a start row's key is answered

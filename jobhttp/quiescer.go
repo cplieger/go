@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // Quiescer answers e's httpwire.Quiescer for a snapshot swap's Quiet list:

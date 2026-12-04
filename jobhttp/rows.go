@@ -2,7 +2,7 @@ package jobhttp
 
 import (
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // Endpoints answers the job rows for a table: jobs.list, jobs.get and
