@@ -89,7 +89,7 @@ func TestAccessSecurity(t *testing.T) {
 		"notes.read":     `[{"session":[]}]`,
 		"keys.scoped":    `[{"key":["read"]}]`,
 		"keys.any":       `[{"key":[]}]`,
-		"jobs.start":     `[{"session":["operate"]},{"key":["operate"]}]`,
+		"jobs.start":     `[{"key":["operate"]}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
@@ -142,13 +142,14 @@ func TestSchemesFromRows(t *testing.T) {
 		}
 	}
 	t.Run("New starts on the document", func(t *testing.T) {
-		tbl := table.Table()
+		tbl := servedTable()
 		moreSchemes(tbl)
 		bindings := append(productBindings(),
 			stub[none, none, none, table.Job]("peers.read"),
 			stub[none, none, none, table.Job]("peers.keyed"),
 			stub[none, none, none, table.Job]("tls.read"))
-		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, d).openapiFile))))
+		served := derivedTable(t, table.Unkeyed, moreSchemes)
+		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
 		if _, err := httpwire.New(tbl, bindings, opts...); err != nil {
 			t.Errorf("New refused the document:\n%v", err)
 		}
@@ -348,8 +349,10 @@ func TestWireVersionHeaderOnWrites(t *testing.T) {
 				}
 				return
 			}
-			if p == nil || p["required"] != false || jsonOf(t, p["schema"]) != want {
-				t.Errorf("Wire-Version = %v, want optional with schema %s", p, want)
+			// httpwire's wireCheck refuses a Keyed write naming no
+			// Wire-Version, and New wants the header required on its operation.
+			if p == nil || p["required"] != ep.Keyed || jsonOf(t, p["schema"]) != want {
+				t.Errorf("Wire-Version = %v, want required %v with schema %s", p, ep.Keyed, want)
 			}
 		})
 	}

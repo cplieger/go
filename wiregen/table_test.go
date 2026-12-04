@@ -929,10 +929,10 @@ func TestDocumentOnlyRows(t *testing.T) {
 		}
 	})
 	t.Run("New starts from the document", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t))
-		r.DocumentOnly = []string{"files.get", "jobs.start"}
+		r := tableRegistry(t, derivedTable(t, table.Unkeyed))
+		r.DocumentOnly = []string{"files.get", "users.register"}
 		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, r.openapiFile))))
-		if _, err := httpwire.New(table.Table(), productBindings(), opts...); err != nil {
+		if _, err := httpwire.New(servedTable(), productBindings(), opts...); err != nil {
 			t.Fatalf("New refused the document: %v", err)
 		}
 	})

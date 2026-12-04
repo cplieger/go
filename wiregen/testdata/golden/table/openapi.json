@@ -381,6 +381,23 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -540,6 +557,23 @@
                 "no_effect": false,
                 "remediation": "Resend with a method the Allow header lists.",
                 "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
               }
             }
           },
@@ -740,6 +774,23 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -925,6 +976,23 @@
                 "no_effect": false,
                 "remediation": "Resend with a method the Allow header lists.",
                 "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
               }
             }
           },
@@ -1114,6 +1182,23 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1189,7 +1274,7 @@
           {
             "in": "header",
             "name": "Wire-Version",
-            "required": false,
+            "required": true,
             "schema": {
               "maxLength": 16,
               "minLength": 16,
@@ -1351,11 +1436,11 @@
                 }
               }
             },
-            "description": "Conflict: job_busy, idempotency_in_flight, idempotency_answer_too_large, idempotency_credential_changed, wire_mismatch",
+            "description": "Conflict: job_busy, idempotency_in_flight, idempotency_credential_changed, wire_mismatch, account_mismatch",
             "x-error-codes": {
-              "idempotency_answer_too_large": {
-                "no_effect": false,
-                "remediation": "The request completed; its result is no longer replayable.",
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
                 "status": 409
               },
               "idempotency_credential_changed": {
@@ -1537,11 +1622,6 @@
         },
         "security": [
           {
-            "session": [
-              "operate"
-            ]
-          },
-          {
             "key": [
               "operate"
             ]
@@ -1554,7 +1634,7 @@
         },
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
         }
@@ -1579,7 +1659,7 @@
           {
             "in": "header",
             "name": "Wire-Version",
-            "required": false,
+            "required": true,
             "schema": {
               "maxLength": 16,
               "minLength": 16,
@@ -1736,11 +1816,11 @@
                 }
               }
             },
-            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, idempotency_credential_changed, wire_mismatch",
+            "description": "Conflict: idempotency_in_flight, idempotency_credential_changed, wire_mismatch, account_mismatch",
             "x-error-codes": {
-              "idempotency_answer_too_large": {
-                "no_effect": false,
-                "remediation": "The request completed; its result is no longer replayable.",
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
                 "status": 409
               },
               "idempotency_credential_changed": {
@@ -1921,7 +2001,7 @@
         },
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 86400
         }
@@ -2072,8 +2152,13 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
                 "no_effect": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
@@ -2313,6 +2398,23 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -2393,7 +2495,7 @@
           {
             "in": "header",
             "name": "Wire-Version",
-            "required": false,
+            "required": true,
             "schema": {
               "maxLength": 16,
               "minLength": 16,
@@ -2550,11 +2652,11 @@
                 }
               }
             },
-            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, idempotency_credential_changed, wire_mismatch",
+            "description": "Conflict: idempotency_in_flight, idempotency_credential_changed, wire_mismatch, account_mismatch",
             "x-error-codes": {
-              "idempotency_answer_too_large": {
-                "no_effect": false,
-                "remediation": "The request completed; its result is no longer replayable.",
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
                 "status": 409
               },
               "idempotency_credential_changed": {
@@ -2735,196 +2837,10 @@
         },
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "result": "notes.list",
           "scope": "credential,operation",
           "window_s": 600
-        }
-      }
-    },
-    "/api/notes/recent": {
-      "get": {
-        "description": "Lists the latest notes, or none.",
-        "operationId": "notes.recent",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Fixture-Version",
-            "required": false,
-            "schema": {
-              "pattern": "^[\\x20-\\x7E]*$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Note"
-                  },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "204": {
-            "description": "No Content"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
-            "x-error-codes": {
-              "idempotency_key_unsupported": {
-                "no_effect": true,
-                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
-                "status": 400
-              },
-              "upgrade_required": {
-                "no_effect": true,
-                "remediation": "Install the client release the message names.",
-                "status": 400
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Unauthorized: auth_required",
-            "x-error-codes": {
-              "auth_required": {
-                "no_effect": true,
-                "remediation": "Sign in, then retry.",
-                "status": 401
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Forbidden: host_not_allowed",
-            "x-error-codes": {
-              "host_not_allowed": {
-                "no_effect": false,
-                "remediation": "Use one of the server's configured host names.",
-                "status": 403
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Not Found: not_found",
-            "x-error-codes": {
-              "not_found": {
-                "no_effect": false,
-                "remediation": "Check the path; nothing is served at it.",
-                "status": 404
-              }
-            }
-          },
-          "405": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Method Not Allowed: method_not_allowed",
-            "x-error-codes": {
-              "method_not_allowed": {
-                "no_effect": false,
-                "remediation": "Resend with a method the Allow header lists.",
-                "status": 405
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Internal Server Error: internal_error, internal_not_run",
-            "x-error-codes": {
-              "internal_error": {
-                "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
-                "status": 500
-              },
-              "internal_not_run": {
-                "no_effect": true,
-                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
-                "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Recent notes",
-        "x-access": {
-          "class": "session"
         }
       }
     },
@@ -3076,8 +2992,13 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
                 "no_effect": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
@@ -3277,6 +3198,23 @@
                 "no_effect": false,
                 "remediation": "Resend with a method the Allow header lists.",
                 "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
               }
             }
           },
@@ -3532,8 +3470,13 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
                 "no_effect": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
@@ -3552,7 +3495,7 @@
             "description": "Precondition Failed: stale_version",
             "x-error-codes": {
               "stale_version": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Read the row again, reapply the change, and resend with the new tag.",
                 "status": 412
               }
@@ -3681,6 +3624,209 @@
               "archived"
             ]
           }
+        }
+      }
+    },
+    "/api/recent": {
+      "get": {
+        "description": "Lists the latest notes, or none.",
+        "operationId": "notes.recent",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Note"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": true,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": true,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error, internal_not_run",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Recent notes",
+        "x-access": {
+          "class": "session"
         }
       }
     },
@@ -3837,8 +3983,13 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
                 "no_effect": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",

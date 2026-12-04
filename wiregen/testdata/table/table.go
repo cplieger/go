@@ -5,6 +5,7 @@ package table
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
@@ -183,13 +184,13 @@ func Table() *httpwire.Table {
 				Params: reflect.TypeFor[NoteParams](), Access: session,
 			},
 			{
-				Name: "notes.recent", Method: http.MethodGet, Path: "/notes/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
+				Name: "notes.recent", Method: http.MethodGet, Path: "/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
 				Response: reflect.TypeFor[[]Note](), Access: session, Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Personal: true,
 			},
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeSession, SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
 			},
 			{
 				Name: "jobs.import", Method: http.MethodPost, Path: "/jobs/import", Summary: "Import jobs", Description: "Starts an import, kept a day.",
@@ -240,4 +241,10 @@ func Table() *httpwire.Table {
 			}},
 		}},
 	}
+}
+
+// Unkeyed drops t's Keyed rows, leaving the table httpwire's first train-1
+// tag starts: its New refuses a Keyed row.
+func Unkeyed(t *httpwire.Table) {
+	t.Endpoints = slices.DeleteFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Keyed })
 }

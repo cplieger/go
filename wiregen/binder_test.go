@@ -39,6 +39,12 @@ func (binderGuard) Shape(*http.Request) httpwire.Shape {
 	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
 }
 
+func (binderGuard) AccountHint(*http.Request) (string, bool) { return "", false }
+
+// Scheme answers the scheme every non-Public row of servedTable names:
+// httpwire answers internal_not_run when it is not one the row accepts.
+func (binderGuard) Scheme(*http.Request) string { return table.SchemeSession }
+
 func (binderGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
 }
@@ -49,6 +55,7 @@ type binderFeed struct{}
 
 func (binderFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
 
+// productBindings binds every row of servedTable.
 func productBindings() []httpwire.Binding {
 	return []httpwire.Binding{
 		stub[none, table.NotesQuery, none, httpwire.List[table.Note]]("notes.list"),
@@ -56,9 +63,6 @@ func productBindings() []httpwire.Binding {
 		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"),
 		stub[table.NoteParams, none, none, none]("notes.remove"),
 		stub[none, none, none, httpwire.Status[[]table.Note]]("notes.recent"),
-		stub[none, none, table.JobStart, table.Job]("jobs.start"),
-		stub[none, none, table.JobStart, table.Job]("jobs.import"),
-		stub[none, none, table.NoteBody, table.Note]("notes.import"),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
 		httpwire.BindRaw("archive.export", http.NotFoundHandler()),
 		httpwire.BindRaw("covers.get", http.NotFoundHandler()),
@@ -66,6 +70,13 @@ func productBindings() []httpwire.Binding {
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 		stub[none, none, none, table.KeySecret]("keys.rotate"),
 	}
+}
+
+// servedTable is the fixture table New starts at the pinned httpwire.
+func servedTable() *httpwire.Table {
+	tbl := table.Table()
+	table.Unkeyed(tbl)
+	return tbl
 }
 
 // productOptions are the options New requires of the fixture table, the
@@ -143,10 +154,10 @@ func paramOf(t *testing.T, op map[string]any, in, name string) map[string]any {
 }
 
 func TestDocumentStartsBinder(t *testing.T) {
-	doc := generatedDoc(t, table.Table(), table.GuardCodes)
+	doc := generatedDoc(t, servedTable(), table.GuardCodes)
 	t.Run("the generated document", func(t *testing.T) {
 		opts := append(productOptions(t), httpwire.WithSchema(doc))
-		if _, err := httpwire.New(table.Table(), productBindings(), opts...); err != nil {
+		if _, err := httpwire.New(servedTable(), productBindings(), opts...); err != nil {
 			t.Fatalf("New refused the generated document:\n%v", err)
 		}
 	})
@@ -192,7 +203,7 @@ func TestDocumentStartsBinder(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			bad := editOperation(t, doc, c.method, c.path, c.edit)
 			opts := append(productOptions(t), httpwire.WithSchema(bad))
-			_, err := httpwire.New(table.Table(), productBindings(), opts...)
+			_, err := httpwire.New(servedTable(), productBindings(), opts...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New(edited document) = %v, want an error containing %q", err, c.want)
 			}
@@ -213,6 +224,21 @@ func operationIDs(t *testing.T, doc []byte) []string {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// TestNewRefusesKeyedRow pins why the startup tests run servedTable: the
+// pinned httpwire's New refuses a table with a Keyed row (its api.go
+// idempotency check), naming the row.
+func TestNewRefusesKeyedRow(t *testing.T) {
+	bindings := append(productBindings(),
+		stub[none, none, table.JobStart, table.Job]("jobs.start"),
+		stub[none, none, table.JobStart, table.Job]("jobs.import"),
+		stub[none, none, table.NoteBody, table.Note]("notes.import"))
+	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, table.Table(), table.GuardCodes)))
+	_, err := httpwire.New(table.Table(), bindings, opts...)
+	if want := `row "jobs.start" is Keyed: this v1.0.0 dev tag serves no Keyed row`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("New(a table with Keyed rows) = %v, want an error containing %q", err, want)
+	}
 }
 
 func TestTablesGenerateApart(t *testing.T) {

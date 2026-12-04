@@ -389,8 +389,8 @@ type wireHeader struct {
 
 // rowHeaders are row's header parameters: the Idempotency-Key a Keyed row
 // takes, the If-Match an IfMatch row takes, the If-None-Match a Conditional
-// row may carry, the Wire-Version a write may carry and t's client floor
-// header.
+// row may carry, the Wire-Version a write may carry and a Keyed write must,
+// and t's client floor header.
 func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint) []wireHeader {
 	printable := func(lo, hi int) map[string]any {
 		return map[string]any{kwType: schemaString, "minLength": lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
@@ -406,7 +406,7 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint) []wireHeader {
 		hs = append(hs, wireHeader{name: headerIfNoneMatch, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
 	}
 	if row.Method != http.MethodGet {
-		hs = append(hs, wireHeader{name: headerWireVersion, schema: printable(wireVersionLen, wireVersionLen)})
+		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: printable(wireVersionLen, wireVersionLen)})
 	}
 	if t.ClientHeader != "" {
 		hs = append(hs, wireHeader{name: t.ClientHeader, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
