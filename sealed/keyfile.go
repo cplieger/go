@@ -587,8 +587,8 @@ func (f *KeyFile) create(ctx context.Context) error {
 
 // createAgain is a Create under the lease beside f's pending write, in the
 // directory that write went to, so it runs no directory step. It answers
-// done false, having released the lease, only when another lock file is at
-// the lock path: Create then runs as from no lease.
+// done false, having released the lease, only when f's directory no longer
+// holds the lock file f locked: Create then runs as from no lease.
 func (f *KeyFile) createAgain(ctx context.Context) (done bool, err error) {
 	st := f.st
 	b, lost, err := f.look(ctx)
@@ -689,8 +689,9 @@ func (f *KeyFile) takeLease(ctx context.Context) (*filesafe.Lease, error) {
 // checks the steps around the read: the lease, then the directory's
 // privacy and that the path still names it, since the read went through
 // it. A directory moved, refused or unchecked answers its error, keeping
-// f's pending write. lost reports another lock file at the lock path, so
-// another KeyFile may hold its lease (flock(2) locks an open file).
+// f's pending write. lost reports that f's directory no longer holds the
+// lock file f locked, so another KeyFile may hold a lease there (flock(2)
+// locks an open file).
 func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 	st := f.st
 	dir := filepath.Dir(f.path)
@@ -705,21 +706,15 @@ func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 	perr := checkPinned(st.root, dir)
 	merr := movedErr(f.path, perr)
 	switch {
-	case merr != nil && (covered || !f.lockAtPath()):
-		// A moved directory keeps its entries and the lock (rename(2)),
-		// so a retry once the path names it again finds f's write.
+	case merr != nil:
+		// A moved directory keeps its entries and f's lock (rename(2)), so
+		// a lock file at the path guards another directory, and a retry
+		// once the path names f's again finds f's write.
 		return keyBytes{}, false, merr
-	case merr == nil && perr != nil:
+	case perr != nil:
 		return keyBytes{}, false, perr
 	}
 	return b, !covered, nil
-}
-
-// lockAtPath reports whether anything is at f's lock path, or a lookup
-// there cannot tell.
-func (f *KeyFile) lockAtPath() bool {
-	_, err := os.Lstat(f.lockPath())
-	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // Rotate makes a new random key current and keeps the current key as the
