@@ -33,7 +33,7 @@ func transportTS(t *testing.T) string {
 	return string(b)
 }
 
-const clientMain = `import { marked, recorded, recordedOpts, respondWith } from "./api-client.js";
+const clientMain = `import { marked, recorded, recordedOpts, respondWith, type StorableSpec } from "./api-client.js";
 import {
   adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, poster,
   startJob, startJobEndpoint, thumbnail, usersRegister, waitEvents,
@@ -41,11 +41,13 @@ import {
 import type { StartJobError } from "./client.gen.js";
 import { decodeEventFrame } from "./events.gen.js";
 
-// The row shape @cplieger/httpwire/testing's fake server reads ENDPOINTS as.
+// The row shape @cplieger/httpwire/testing's fake server reads ENDPOINTS as,
+// with the request() a caller stores specs from.
 interface GeneratedEndpoint<T> {
   readonly name: string;
   readonly method: string;
   readonly path: string;
+  readonly request: (...args: never[]) => StorableSpec | undefined;
   readonly decode: (v: unknown, status: number) => T;
   readonly codes: readonly string[];
   readonly statuses: readonly number[];
@@ -508,7 +510,7 @@ func (r *recordingT) Errorf(format string, args ...any) {
 // directly through the descriptor; one called without it, and every other
 // row, answers its declared 2xx literals with data, which a direct call
 // infers from the descriptor's answers (client-contract "ClientResult").
-const resultNarrowingMain = `import { clientRequest, type NotModified } from "./api-client.js";
+const resultNarrowingMain = `import { clientRequest, type NotModified, type StorableSpec } from "./api-client.js";
 import { coversGet, coversGetEndpoint, notesRemoveEndpoint, usersRegister, usersRegisterEndpoint } from "./client.gen.js";
 
 export async function run(maybe: string | undefined): Promise<void> {
@@ -564,6 +566,30 @@ export async function run(maybe: string | undefined): Promise<void> {
     void method;
     void answered;
   }
+  // A stored spec: its validator erased from the type is still sent, so its
+  // result keeps the 304 arm; one list and one union hold a conditional GET
+  // beside a write.
+  const conditional = coversGetEndpoint.request({ id: "a" }, "\"v1\"");
+  if (conditional === undefined || removal === undefined) {
+    return;
+  }
+  const stored: Omit<typeof conditional, "ifNoneMatch"> = conditional;
+  const kept = await clientRequest(stored, coversGetEndpoint.decode);
+  if (kept.ok && kept.status === 304) {
+    const held: NotModified = kept;
+    void held;
+  }
+  const specs: StorableSpec[] = [conditional, removal];
+  const listed = await clientRequest(specs[0], coversGetEndpoint.decode);
+  // A listed spec's statuses widen to number, so the arm is checked by type.
+  const listedHeld: Extract<typeof listed, NotModified> = { ok: true, status: 304, notModified: true, headers: new Headers() };
+  void listedHeld;
+  const mixed = maybe === undefined ? removal : conditional;
+  const either2 = await clientRequest(mixed, coversGetEndpoint.decode);
+  if (either2.ok && either2.status !== 304) {
+    const status: 200 | 204 = either2.status;
+    void status;
+  }
 }
 `
 
@@ -583,6 +609,32 @@ func TestResultNarrowing(t *testing.T) {
 		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 			t.Errorf("tsc: %v\n%s", err, out)
 		}
+	})
+	// The fetch transport declares the same overloads, so the client and
+	// the stored specs type-check against it too.
+	t.Run("narrows through the fetch transport", func(t *testing.T) {
+		r := tableRegistry(t, derivedTable(t))
+		r.opts = append(r.opts, wiregen.WithTransportImport("./fetch-client.js"))
+		main := strings.ReplaceAll(resultNarrowingMain, "./api-client.js", "./fetch-client.js")
+		dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": main})
+		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
+			t.Errorf("tsc: %v\n%s", err, out)
+		}
+	})
+	// TS2339: data read on a success that may be the stored spec's 304.
+	t.Run("no data on an erased stored spec's 304", func(t *testing.T) {
+		main := `import { clientRequest } from "./api-client.js";
+import { coversGetEndpoint } from "./client.gen.js";
+const s = coversGetEndpoint.request({ id: "a" }, "\"v1\"");
+if (s !== undefined) {
+  const stored: Omit<typeof s, "ifNoneMatch"> = s;
+  const r = await clientRequest(stored, coversGetEndpoint.decode);
+  if (r.ok) {
+    void r.data;
+  }
+}
+`
+		tscRefuses(t, httpwireProject(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main}), "TS2339")
 	})
 	// TS2367: a comparison of types with no overlap, here status and 304.
 	refused := map[string]string{

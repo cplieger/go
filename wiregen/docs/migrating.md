@@ -7,7 +7,7 @@ Each breaking release of wiregen v3 lists here what to change before upgrading t
 ### Source
 
 - Pass a conditional row's validator as the second argument, after the arguments object: `coversGet({id}, etag)` in place of `coversGet({id, ifNoneMatch: etag})`, and `coversGetEndpoint.request({id}, etag)` likewise. The arguments interface no longer has an `ifNoneMatch` member. Called without the validator, the result has no `NotModified` arm.
-- A hand-written transport named by `WithTransportImport` exports `EndpointSpec<S, M>` and `ConditionalSpec<S>` with the 2xx statuses and the method as type parameters, `ConditionalSpec` with a required `ifNoneMatch`, and a `clientRequest` that infers `S` from the spec's `answers`.
+- A hand-written transport named by `WithTransportImport` exports `EndpointSpec<S, M>` and `ConditionalSpec<S>` with the 2xx statuses and the method as type parameters, `ConditionalSpec` with a required `ifNoneMatch`, `StorableSpec<S>`, the union of the two, and a `clientRequest` that infers `S` from the spec's `answers` and returns the `NotModified` arm for any spec whose type does not name `ifNoneMatch` as `undefined`, so a stored spec whose type dropped the validator keeps the 304 in its result.
 
 ### Wire
 

@@ -38,6 +38,18 @@ export type ConditionalSpec<S extends number = number> = Omit<EndpointSpec<S, "G
   readonly ifNoneMatch: string;
 };
 
+// Either spec, so one variable or list can hold a conditional GET beside a
+// write.
+export type StorableSpec<S extends number = number> = EndpointSpec<S> | ConditionalSpec<S>;
+
+// The 2xx statuses a spec's answers declare.
+type StatusOf<Sp> = Sp extends { readonly answers: infer A } ? Extract<keyof A, number> : never;
+
+// Positive evidence that a spec sends no validator: its type still names
+// ifNoneMatch, as undefined. A stored spec whose type dropped the member may
+// still carry one, so it falls to the overload whose result keeps NotModified.
+type Unerased<Sp> = "ifNoneMatch" extends keyof Sp ? unknown : { readonly ifNoneMatch: never };
+
 export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode" | "unexpected";
 
 export type ClientResult<T, E extends string, S extends number = number> =
@@ -123,7 +135,7 @@ type Saved = {
 const saved = new WeakMap<Prepared, Saved>();
 
 /** Snapshots spec for an action under the bundle version wire. */
-export function prepare(spec: EndpointSpec | ConditionalSpec, wire: string): Promise<Prepared> {
+export function prepare(spec: StorableSpec, wire: string): Promise<Prepared> {
   const req: Saved = {
     method: spec.method,
     path: spec.path,
@@ -172,7 +184,7 @@ function pendingAttempt(s: ActionState): Attempt | undefined {
 // What a call sends: the prepared request of a keyed call bound to its
 // state, this spec and the bundle, else the live spec; undefined is invalid.
 function requestOf(
-  spec: EndpointSpec | ConditionalSpec | undefined,
+  spec: StorableSpec | undefined,
   attempt: RequestOpts["attempt"],
   wire: string,
 ): Saved | undefined {
@@ -225,23 +237,23 @@ function parse(text: string): unknown {
   }
 }
 
-export function clientRequest<T, E extends string, S extends number = number>(
-  spec: EndpointSpec<S> | undefined,
+export function clientRequest<T, E extends string, S extends number = never, Sp extends EndpointSpec = EndpointSpec<S>>(
+  spec: (Sp & Unerased<Sp>) | undefined,
   decode: Decoder<T>,
   opts: KeyedRequestOpts,
-): Promise<KeyedResult<T, E, S>>;
-export function clientRequest<T, E extends string, S extends number = number>(
-  spec: EndpointSpec<S> | undefined,
+): Promise<KeyedResult<T, E, S | StatusOf<Sp>>>;
+export function clientRequest<T, E extends string, S extends number = never, Sp extends EndpointSpec = EndpointSpec<S>>(
+  spec: (Sp & Unerased<Sp>) | undefined,
   decode: Decoder<T>,
   opts?: RequestOpts,
-): Promise<ClientResult<T, E, S>>;
-export function clientRequest<T, E extends string, S extends number = number>(
-  spec: ConditionalSpec<S> | EndpointSpec<S, "GET"> | undefined,
+): Promise<ClientResult<T, E, S | StatusOf<Sp>>>;
+export function clientRequest<T, E extends string, S extends number = never, Sp extends StorableSpec = StorableSpec<S>>(
+  spec: Sp | undefined,
   decode: Decoder<T>,
   opts?: RequestOpts,
-): Promise<ClientResult<T, E, S> | NotModified>;
+): Promise<ClientResult<T, E, S | StatusOf<Sp>> | NotModified>;
 export async function clientRequest<T, E extends string>(
-  spec: EndpointSpec | ConditionalSpec | undefined,
+  spec: StorableSpec | undefined,
   decode: Decoder<T>,
   opts?: RequestOpts,
 ): Promise<ClientResult<T, E> | NotModified> {
@@ -267,7 +279,7 @@ function essence(type: string | null): string {
 }
 
 async function exchange<T, E extends string>(
-  spec: EndpointSpec | ConditionalSpec,
+  spec: StorableSpec,
   req: Saved,
   sentWire: string,
   decode: Decoder<T>,
