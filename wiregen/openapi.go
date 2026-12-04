@@ -36,6 +36,7 @@ const (
 	kwItems       = "items"
 	kwParameters  = "parameters"
 	kwPattern     = "pattern"
+	kwAddlProps   = "additionalProperties"
 	inHeader      = "header"
 	schemaString  = "string"
 	schemaNull    = "null"
@@ -150,7 +151,7 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 // Inside a Schema Object only these hold references; enum, const, default and
 // examples hold data, so a "$ref" there is a value.
 var (
-	schemaOne  = map[string]bool{kwItems: true, "additionalProperties": true, "not": true, "if": true, "then": true, "else": true, "contains": true, "propertyNames": true, "unevaluatedItems": true, "unevaluatedProperties": true, "contentSchema": true}
+	schemaOne  = map[string]bool{kwItems: true, kwAddlProps: true, "not": true, "if": true, "then": true, "else": true, "contains": true, "propertyNames": true, "unevaluatedItems": true, "unevaluatedProperties": true, "contentSchema": true}
 	schemaList = map[string]bool{"allOf": true, "anyOf": true, "oneOf": true, "prefixItems": true}
 	schemaMaps = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "dependentSchemas": true}
 )
@@ -574,9 +575,7 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		caseName := name + "." + uc.value
-		s := b.objectSchema(ti.caseFields(uc), d, map[string]any{ti.Union.tag: map[string]any{kwConst: uc.value}})
-		s["additionalProperties"] = false
-		out[caseName] = s
+		out[caseName] = b.objectSchema(ti.caseFields(uc), d, map[string]any{ti.Union.tag: map[string]any{kwConst: uc.value}})
 		refs = append(refs, map[string]any{kwRef: componentsRef + caseName})
 		mapping[uc.value] = componentsRef + caseName
 	}
@@ -587,9 +586,12 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 	return out
 }
 
-// objectSchema is the object schema of fields in direction d, override
-// replacing a property's schema by wire name. Required follows optional in
-// a response and optionalIn in a request (presence.go).
+// objectSchema is the closed object schema of fields in direction d,
+// override replacing a property's schema by wire name. Required follows
+// optional in a response and optionalIn in a request (presence.go). It states
+// additionalProperties false because JSON Schema 2020-12 section 10.3.2.3
+// reads an omitted one as open, while httpwire's binder and its detail
+// decoder refuse a member the struct lacks.
 func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map[string]any) map[string]any {
 	props := map[string]any{}
 	required := []any{}
@@ -602,7 +604,7 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 			required = append(required, f.WireName)
 		}
 	}
-	s := map[string]any{kwType: schemaObject, "properties": props}
+	s := map[string]any{kwType: schemaObject, "properties": props, kwAddlProps: false}
 	if len(required) > 0 {
 		s[kwRequired] = required
 	}
@@ -662,7 +664,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		if f.mapRef() {
 			return b.ref(f.GoTypeName, d)
 		}
-		s = map[string]any{kwType: schemaObject, "additionalProperties": b.elemSchema(f.Elem, d)}
+		s = map[string]any{kwType: schemaObject, kwAddlProps: b.elemSchema(f.Elem, d)}
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text, and
 			// reads back only that.

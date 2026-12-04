@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Envelope": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "type": "string"
@@ -43,6 +44,7 @@
         "type": "object"
       },
       "FieldError": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "type": "string"
@@ -65,6 +67,7 @@
         "type": "object"
       },
       "FieldRange": {
+        "additionalProperties": false,
         "properties": {
           "max": {
             "maximum": 9007199254740991,
@@ -86,6 +89,7 @@
         "type": "object"
       },
       "Holder": {
+        "additionalProperties": false,
         "properties": {
           "counts": {
             "$ref": "#/components/schemas/List_int"
@@ -101,6 +105,7 @@
         "type": "object"
       },
       "List_List_Peer": {
+        "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
@@ -121,6 +126,7 @@
         "type": "object"
       },
       "List_Peer": {
+        "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
@@ -141,6 +147,7 @@
         "type": "object"
       },
       "List_int": {
+        "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
@@ -163,6 +170,7 @@
         "type": "object"
       },
       "Pair_string_Peer": {
+        "additionalProperties": false,
         "properties": {
           "key": {
             "type": "string"
@@ -178,6 +186,7 @@
         "type": "object"
       },
       "Peer": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "maximum": 9007199254740991,
@@ -204,6 +213,7 @@
         "type": "string"
       },
       "Tree_int": {
+        "additionalProperties": false,
         "properties": {
           "kids": {
             "items": {
@@ -227,6 +237,7 @@
         "type": "object"
       },
       "Upstream": {
+        "additionalProperties": false,
         "properties": {
           "message": {
             "type": "string"

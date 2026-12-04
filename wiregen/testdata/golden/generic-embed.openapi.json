@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Page": {
+        "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
@@ -28,6 +29,7 @@
         "type": "object"
       },
       "Peer": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "maximum": 9007199254740991,

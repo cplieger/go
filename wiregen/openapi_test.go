@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -723,4 +725,61 @@ func TestDocumentRefsByRole(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+}
+
+// TestClosedObjects holds every struct component closed and a map open, and
+// the document's validator to the verdict httpwire's binder gives an unknown
+// member (objectSchema says why they must agree).
+func TestClosedObjects(t *testing.T) {
+	docs := map[string]string{
+		"table":          string(generatedDoc(t, servedTable(), table.GuardCodes)),
+		"generics":       mustGen(t, genericsReg(t).openapiFile),
+		"generic-embed":  mustGen(t, embedReg().openapiFile),
+		"union-required": mustGen(t, checkedReg().openapiFile),
+		"maps":           mustGen(t, mapReg(t).openapiFile),
+	}
+	for doc, text := range docs {
+		for name, s := range obj(decodeDoc(t, text)["components"])["schemas"].(map[string]any) {
+			m := obj(s)
+			_, isStruct := m["properties"]
+			addl, stated := m["additionalProperties"]
+			switch {
+			case isStruct && addl != false:
+				t.Errorf("%s: component %s is a struct with additionalProperties %v, want false", doc, name, addl)
+			case !isStruct && stated && addl == false:
+				t.Errorf("%s: component %s has no properties and is closed", doc, name)
+			}
+		}
+	}
+
+	bodies := []struct {
+		name, body string
+		ok         bool
+	}{
+		{"the type's members", `{"name":"a"}`, true},
+		{"an unknown member", `{"name":"a","extra":1}`, false},
+		{"a member spelt in another case", `{"Name":"a"}`, false},
+	}
+	doc := generatedDoc(t, servedTable(), table.GuardCodes)
+	s, err := httpwire.ParseSchema(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := httpwire.New(servedTable(), productBindings(), append(productOptions(t), httpwire.WithSchema(doc))...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, c := range bodies {
+		refused := s.CheckBody("users.register", 0, []byte(c.body))
+		if c.ok != (len(refused) == 0) {
+			t.Errorf("%s: the document's CheckBody = %v, want ok %v", c.name, refused, c.ok)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(c.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		if served := rec.Code < 300; served != c.ok {
+			t.Errorf("%s: the binder answered %d %s, want ok %v", c.name, rec.Code, rec.Body, c.ok)
+		}
+	}
 }

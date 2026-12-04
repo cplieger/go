@@ -107,6 +107,7 @@ The OpenAPI schemas say the same thing in each direction:
 - A response field is required unless `encoding/json` can leave it out: `omitzero`, `omitempty` on a type it can find empty, or a field promoted through an embedded pointer. A request field is also optional when it is a pointer, as the decoder leaves it nil. The TypeScript interface is one type for both directions and follows the response rule, so a request body built in TypeScript sets each pointer key with no omit option, to `null` for none.
 - A response field is nullable, `{"type": [T, "null"]}` or an `anyOf` with `null` around a `$ref`, when `encoding/json` can write `null` for it: a nil pointer or collection no omit option drops, or anything nil under a non-nil pointer, such as a `*[]string` holding a nil slice or a `**T` holding a nil `*T`. A request field is nullable when it is a pointer, slice, map or `[]byte`, since `null` decodes to nil. A `Count` lower bound of 1 or more makes a collection with no pointer above it never nullable.
 - An array response's schema admits `null` beside the array, for the same nil slice.
+- A struct's component states `additionalProperties: false`, so a validator refuses a member the struct lacks, as httpwire's binder does for a request body and its checked answers do for a detail. JSON Schema 2020-12 (section 10.3.2.3) reads an object with no `additionalProperties` as open. A named map's component keeps its value schema there.
 - A type whose two schemas differ gets two components, the request one suffixed `Input`, and the document references each in its own direction. A registered type no endpoint reaches is documented in its response form, and so is every type its fields name.
 
 ## Unions
@@ -144,7 +145,7 @@ wiregen.Union{
   ```
 
 - `decodeTiming` reads the tag, refuses a present field another case owns, and decodes the case's fields.
-- The document carries a `oneOf` with a `discriminator` over one closed component per case, `Timing.shift` say, each with `additionalProperties: false`.
+- The document carries a `oneOf` with a `discriminator` over one closed component per case, `Timing.shift` say.
 
 A union whose tag also selects the type of a `json.RawMessage` field names it in `Payload`, and maps every case to that field's type in `PayloadTypes`, the zero `Type` for a case with no payload:
 

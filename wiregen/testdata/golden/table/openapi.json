@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Envelope": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "type": "string"
@@ -43,6 +44,7 @@
         "type": "object"
       },
       "FieldError": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "type": "string"
@@ -65,6 +67,7 @@
         "type": "object"
       },
       "FieldRange": {
+        "additionalProperties": false,
         "properties": {
           "max": {
             "maximum": 9007199254740991,
@@ -86,6 +89,7 @@
         "type": "object"
       },
       "Job": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -97,6 +101,7 @@
         "type": "object"
       },
       "JobStart": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "type": "string"
@@ -108,6 +113,7 @@
         "type": "object"
       },
       "KeySecret": {
+        "additionalProperties": false,
         "properties": {
           "key": {
             "type": "string"
@@ -119,6 +125,7 @@
         "type": "object"
       },
       "List_Note": {
+        "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
@@ -154,6 +161,7 @@
         "type": "object"
       },
       "Note": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -173,6 +181,7 @@
         "type": "object"
       },
       "NoteBody": {
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string"
@@ -184,6 +193,7 @@
         "type": "object"
       },
       "NoteChanged": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -204,6 +214,7 @@
         "type": "string"
       },
       "Registration": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string"
@@ -215,6 +226,7 @@
         "type": "object"
       },
       "Upstream": {
+        "additionalProperties": false,
         "properties": {
           "message": {
             "type": "string"
@@ -235,6 +247,7 @@
         "type": "object"
       },
       "User": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
