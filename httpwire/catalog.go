@@ -122,13 +122,19 @@ var serverPreLookup = map[httpserver.ErrorCode]bool{
 
 // Catalog is the one code table of an app's listeners: every code any layer
 // answers, with its status and remediation. It is safe for concurrent use.
+// Once New builds an API serving it, every change answers an error.
 type Catalog struct {
 	specs   map[httpserver.ErrorCode]httpserver.CodeSpec // each code as it was added
 	words   map[httpserver.ErrorCode]string              // the app's remediation, replacing the added one
 	details map[httpserver.ErrorCode]reflect.Type
 	pre     map[httpserver.ErrorCode]bool
 	mu      sync.RWMutex
+	// frozen is set once an API serves the catalog: New checked its flags
+	// against the document, so they hold for that Wire-Version's life.
+	frozen bool
 }
+
+var errFrozen = errors.New("httpwire: the catalog serves an API, so it no longer changes")
 
 // NewCatalog returns a catalog holding httpwire's own codes and every code of
 // httpserver.CodeSpecs.
@@ -162,6 +168,9 @@ func (c *Catalog) SetPreLookup(code httpserver.ErrorCode) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.frozen {
+		return errFrozen
+	}
 	s, ok := c.specs[code]
 	switch {
 	case !ok:
@@ -182,6 +191,9 @@ func (c *Catalog) Add(code httpserver.ErrorCode, s httpserver.CodeSpec) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.frozen {
+		return errFrozen
+	}
 	if _, ok := c.specs[code]; ok {
 		return fmt.Errorf("httpwire: code %q is already in the catalog", code)
 	}
@@ -196,6 +208,9 @@ func (c *Catalog) Add(code httpserver.ErrorCode, s httpserver.CodeSpec) error {
 func (c *Catalog) AddOwned(specs map[httpserver.ErrorCode]httpserver.CodeSpec) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.frozen {
+		return errFrozen
+	}
 	var errs []error
 	add := map[httpserver.ErrorCode]httpserver.CodeSpec{}
 	for _, code := range slices.Sorted(maps.Keys(specs)) {
@@ -228,6 +243,9 @@ func (c *Catalog) SetRemediation(code httpserver.ErrorCode, remediation string) 
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.frozen {
+		return errFrozen
+	}
 	if _, ok := c.specs[code]; !ok {
 		return fmt.Errorf("httpwire: code %q is not in the catalog", code)
 	}
@@ -250,6 +268,9 @@ func SetDetail[F any](c *Catalog, code httpserver.ErrorCode) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.frozen {
+		return errFrozen
+	}
 	if _, ok := c.specs[code]; !ok {
 		return fmt.Errorf("httpwire: code %q is not in the catalog", code)
 	}
@@ -511,4 +532,10 @@ func logErrorContext(ctx context.Context, msg string, args ...any) {
 		l = slog.Default()
 	}
 	l.ErrorContext(ctx, msg, args...)
+}
+
+func (c *Catalog) freeze() {
+	c.mu.Lock()
+	c.frozen = true
+	c.mu.Unlock()
 }

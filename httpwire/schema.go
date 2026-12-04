@@ -70,6 +70,8 @@ type requestBody struct {
 // reports whether it declares any media at all.
 type response struct {
 	schema *node
+	// codes are x-error-codes' entries by code, as the document wrote them.
+	codes map[string]map[string]any
 	// media are the media types its content declares, lower case.
 	media []string
 }
@@ -465,8 +467,31 @@ func (p *parser) responses(op *operation, v any, at string) {
 		if h, ok := r["headers"]; ok {
 			p.headers(h, pointer(rat, "headers"))
 		}
+		resp.codes = p.errorCodes(r["x-error-codes"], pointer(rat, "x-error-codes"))
 		op.responses[status] = resp
 	}
+}
+
+// errorCodes reads x-error-codes, each code's entry an object.
+func (p *parser) errorCodes(v any, at string) map[string]map[string]any {
+	if v == nil {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		p.fail(at, "not an object")
+		return nil
+	}
+	out := map[string]map[string]any{}
+	for _, code := range sortedKeys(m) {
+		e, ok := m[code].(map[string]any)
+		if !ok {
+			p.fail(pointer(at, code), "not an object")
+			continue
+		}
+		out[code] = e
+	}
+	return out
 }
 
 // content parses a media-type map, answering its application/json schema

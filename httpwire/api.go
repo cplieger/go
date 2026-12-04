@@ -72,6 +72,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	if err != nil {
 		return nil, err
 	}
+	t.Catalog.freeze()
 	a := &API{
 		table: d, logger: o.logger, schema: schema, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
 		idem: newKeyedRuns(o.idem, lim, mark),
@@ -896,6 +897,7 @@ func (c *newChecker) document() *Schema {
 		default:
 			c.security(ep, op, s)
 			c.successes(ep, op)
+			c.errorCodes(ep, op)
 			c.keyedHeaders(ep, op)
 			c.idempotencyPolicy(ep, op)
 			c.rawContent(ep, op)
@@ -936,6 +938,54 @@ func (c *newChecker) successes(ep *Endpoint, op *operation) {
 			c.fail("row %q answers %d with no body, but the document's %d declares one", ep.Name, st, st)
 		}
 	}
+}
+
+// errorCodes holds each x-error-codes entry the document publishes to the
+// row and the catalog: a code of its union, at its status, with no_effect
+// and pre_lookup, where present, the catalog's flags, since a client
+// decides whether to resend from them.
+func (c *newChecker) errorCodes(ep *Endpoint, op *operation) {
+	for _, st := range slices.Sorted(maps.Keys(op.responses)) {
+		r := op.responses[st]
+		for _, code := range slices.Sorted(maps.Keys(r.codes)) {
+			e, ec := r.codes[code], httpserver.ErrorCode(code)
+			spec, ok := c.t.Catalog.Lookup(ec)
+			switch {
+			case !ok || !slices.Contains(ep.Errors, ec):
+				c.fail("row %q: the document publishes %q, which is not in the row's union", ep.Name, code)
+				continue
+			case spec.Status != st || publishedInt(e["status"], st) != st:
+				c.fail("row %q: the document publishes %q at %d, but the catalog answers it at %d", ep.Name, code, st, spec.Status)
+			}
+			c.codeFlags(ep, code, e, spec.NoEffect, c.t.Catalog.PreLookup(ec))
+		}
+	}
+}
+
+// codeFlags holds a published entry's no_effect and pre_lookup, where
+// present, to the catalog's.
+func (c *newChecker) codeFlags(ep *Endpoint, code string, e map[string]any, noEffect, preLookup bool) {
+	for _, flag := range []struct {
+		name string
+		want bool
+	}{{"no_effect", noEffect}, {"pre_lookup", preLookup}} {
+		if v, has := e[flag.name]; has && v != flag.want {
+			c.fail("row %q: the document publishes %q with %s %v, but the catalog's is %v", ep.Name, code, flag.name, v, flag.want)
+		}
+	}
+}
+
+// publishedInt is a document's integer v, def when absent.
+func publishedInt(v any, def int) int {
+	n, ok := v.(json.Number)
+	if !ok {
+		return def
+	}
+	i, err := n.Int64()
+	if err != nil {
+		return -1
+	}
+	return int(i)
 }
 
 // successBody reports whether ep's success at st has a body.
