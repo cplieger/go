@@ -477,10 +477,10 @@ func TestBodyUTF8(t *testing.T) {
 	}
 }
 
-// encoding/json matches member names without case, so under a document whose
-// body admits other members the Go type's exact names alone keep a member in
-// another letter case from reaching a field.
-func TestDecodeBodyRefusesAMemberTheTypeLacksUnderAnOpenSchema(t *testing.T) {
+// A document whose body schema admits members a closed request type
+// lacks disagrees with the binder, which refuses them (encoding/json would
+// match them without case), so New refuses it.
+func TestNewRefusesADocumentAdmittingMembersTheTypeLacks(t *testing.T) {
 	var doc map[string]any
 	if err := json.Unmarshal(decodeDoc(t), &doc); err != nil {
 		t.Fatal(err)
@@ -490,28 +490,8 @@ func TestDecodeBodyRefusesAMemberTheTypeLacksUnderAnOpenSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := httpwire.ParseSchema(open)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range map[string]struct{ body, want string }{
-		"a name in another letter case": {strings.TrimSuffix(validItem, "}") + `,"NAME":"b"}`, "NAME=unknown"},
-		"a member the type lacks":       {withItem(t, "zz", "1"), "zz=unknown"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := s.CheckBody("items.put", 0, []byte(tc.body)); len(got) != 0 {
-				t.Fatalf("the open document refuses the body itself: %v", got)
-			}
-			d := newDecodeAPI(t, open)
-			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
-			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
-				t.Errorf("answer %d %s %v, want 400 invalid_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
-			}
-			if d.ran() {
-				t.Errorf("the handler ran with %+v", *d.body)
-			}
-		})
+	if _, err := httpwire.New(decodeTable(), nil, httpwire.WithSchema(open)); err == nil || !strings.Contains(err.Error(), "additionalProperties false") {
+		t.Errorf("New = %v, want the open ItemBody refused", err)
 	}
 }
 
@@ -531,7 +511,6 @@ func TestDecodeHandsARawRowItsCheckedBody(t *testing.T) {
 	})
 }
 
-// openItemDoc is the decode document stating none of the types' bounds,
 // A body the binder decodes is JSON (RFC 8259 section 11), so a request
 // naming another media type, or none, answers 415 before the body is read;
 // a Raw row that reads its own body takes whatever type it is sent.
@@ -618,7 +597,6 @@ func openItemDoc(t *testing.T) []byte {
 	plainInt := map[string]any{"type": "integer"}
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	body := schemas["ItemBody"].(map[string]any)
-	body["additionalProperties"] = map[string]any{}
 	props := body["properties"].(map[string]any)
 	props["name"] = map[string]any{"type": "string"}
 	props["size"], props["small"] = plainInt, plainInt

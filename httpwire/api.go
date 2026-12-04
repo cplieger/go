@@ -898,6 +898,7 @@ func (c *newChecker) document() *Schema {
 			c.security(ep, op, s)
 			c.successes(ep, op)
 			c.errorCodes(ep, op)
+			c.shapes(ep, op)
 			c.keyedHeaders(ep, op)
 			c.idempotencyPolicy(ep, op)
 			c.rawContent(ep, op)
