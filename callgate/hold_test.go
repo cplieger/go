@@ -147,6 +147,17 @@ func TestDownloadQuotaHoldsOnlyDownload(t *testing.T) {
 		if err != nil || cleared {
 			t.Errorf("Probe during a download hold = %v, %v; want it run and pass", cleared, err)
 		}
+		for _, pool := range []string{"download", ""} {
+			before := len(u.sends())
+			cleared, err := g.Probe(t.Context(), secret("key-a"), attempt(rt, pool, nil))
+			if cleared {
+				t.Errorf("Probe with an attempt on pool %q cleared during a download hold", pool)
+			}
+			refusedUntil(t, err, "upstream_held", start.Add(6*time.Hour))
+			if got := u.sends(); len(got) != before {
+				t.Errorf("Probe's attempt on pool %q was sent: %v", pool, got[before:])
+			}
+		}
 		stateIs(t, g, callgate.StateHeld, start.Add(6*time.Hour))
 	})
 }

@@ -9,8 +9,10 @@ import (
 )
 
 // Probe runs fn, the connection test of credential, as a Person call in the
-// slots. Only a whole-service or group hold refuses it, never a pool hold, a
-// disable, a credential wait or a cooldown. Of its failures it learns only a
+// slots. A whole-service or group hold refuses it; a pool hold, a disable, a
+// credential wait or a cooldown does not, though Wrap still refuses an
+// attempt of fn on a held pool, or one naming no pool while a pool is held.
+// Of its failures it learns only a
 // Limited answer. A pass is a success: it ends the credential's wait and a
 // cooldown, resets its count and deletes the records naming credential
 // (cleared true), so a disabled credential comes back. A failed fn, or a

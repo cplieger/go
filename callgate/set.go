@@ -281,8 +281,6 @@ func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate s
 	end, stated := statedEnd(a, now)
 	if !stated {
 		if gr.until.After(now) {
-			// Meeting a running hold, an answer with no end owes the
-			// trial at that hold's end.
 			if gr.trial.after.Before(gr.until) {
 				gr.trial.after = gr.until
 			}

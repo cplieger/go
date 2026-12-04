@@ -62,8 +62,7 @@ func (c *Checker[K, R]) Check(ctx context.Context, key K) (R, error) {
 // Transient while the wait for a slot is bounded by ctx. It answers the row
 // and whether the item was found, or the read's error or the gate's refusal;
 // when ctx ended it answers ctx's error, and a deadline not above 0 is an
-// error with no read. The callwire module's ReadSource turns the answer into the open
-// check's wire answer.
+// error with no read. The callwire module maps the answer onto the wire.
 func ReadSource[T any](ctx context.Context, deadline time.Duration, b *Binding, read func(context.Context) (T, bool, error)) (row T, found bool, err error) {
 	var zero T
 	if deadline <= 0 {

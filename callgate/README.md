@@ -55,19 +55,21 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
 
-### Ready for adoption, and to be reviewed
+### Stable shape, and usable now
 
-These parts are ready for adoption:
+These parts have a stable shape:
 
 - the gates: `New`, `Config`, `Bind`, `Call`, `Probe`, `Forget`, `State`, `Reconfigure` and the disable store;
 - pool holds: `Config.PoolOf` and `Wrap`, which refuses an attempt on a held pool before it is sent while the other pools still send, so a download quota's 429 holds downloads alone;
 - `Cache`.
 
-The rest is to be reviewed in a later dev tag, and is not for adoption before that tag:
+These parts are usable now, and their shape may still change in a later dev tag:
 
 - gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
 - the caps and reservations: `WriteCap`, `TimeCap`, `Reserve` and `WithReservation`;
 - writes and open checks: `Act`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, here and in the callwire module.
+
+An app may adopt both from this tag; what it finds while adopting the second list shapes that later tag.
 
 ## Rate limits and refused credentials
 
