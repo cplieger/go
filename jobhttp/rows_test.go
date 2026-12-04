@@ -1,0 +1,365 @@
+package jobhttp_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/httpwiretest"
+	"github.com/cplieger/go/jobhttp"
+	"github.com/cplieger/go/jobhttp/internal/wirefixture"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/memrecords"
+)
+
+func TestEndpoints(t *testing.T) {
+	eps := jobhttp.Endpoints(wirefixture.Read, wirefixture.Write)
+	want := []struct {
+		name, method, path string
+		access             httpwire.Access
+		list               bool
+		changes            []string
+	}{
+		{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, false, []string{"jobs", "job_counts"}},
+		{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, []string{"jobs", "job_counts"}},
+		{"jobs.history", http.MethodGet, "/jobs/history", wirefixture.Read, true, []string{"jobs"}},
+		{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, nil},
+		{"jobs.dismiss", http.MethodPost, "/jobs/{id}/lines/{n}/dismiss", wirefixture.Write, false, nil},
+	}
+	if len(eps) != len(want) {
+		t.Fatalf("Endpoints answered %d rows, want %d", len(eps), len(want))
+	}
+	for i, w := range want {
+		ep := eps[i]
+		if ep.Name != w.name || ep.Method != w.method || ep.Path != w.path || ep.Access != w.access || ep.List != w.list || !slices.Equal(ep.Changes, w.changes) || ep.Keyed {
+			t.Errorf("row %d = %s %s %s %+v list %v changes %v keyed %v, want %+v", i, ep.Name, ep.Method, ep.Path, ep.Access, ep.List, ep.Changes, ep.Keyed, w)
+		}
+		if ep.Summary == "" || ep.Description == "" {
+			t.Errorf("%s has no summary or description", ep.Name)
+		}
+	}
+	if eps[4].Response != nil {
+		t.Errorf("jobs.dismiss answers %v, want 204 with none", eps[4].Response)
+	}
+}
+
+func TestNewRefusesHalfTheRows(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := jobhttp.BindStart(r.ex, r.store, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, startScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := httpwire.New(table, []httpwire.Binding{start}, fixtureOptions(t, r.store)...); err == nil {
+		t.Error("New(the job rows with no Bindings) answered no error")
+	}
+	table.Endpoints = table.Endpoints[len(table.Endpoints)-1:]
+	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), start), fixtureOptions(t, r.store)...); err == nil {
+		t.Error("New(Bindings with no job rows) answered no error")
+	}
+}
+
+func TestJobsRowsContract(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
+	queued := r.start(t, `{"target":"b","mode":"block"}`, "k2")
+	review := r.start(t, `{"target":"c","mode":"review","items":2}`, "k3")
+	r.unblock()
+	eventually(t, "every scan ends", func() bool {
+		return r.state(t, running.ID) == scheduler.StateEnded && r.state(t, queued.ID) == scheduler.StateEnded && r.state(t, review.ID) == scheduler.StateEnded
+	})
+	blocked := newRig(t, r.store)
+	live := blocked.start(t, `{"target":"d","mode":"block"}`, "k4")
+	get := func(target string) *http.Request { return request(http.MethodGet, target, "", "", "") }
+	post := func(target string) *http.Request { return request(http.MethodPost, target, "", "", "") }
+	cases := []httpwiretest.Case{
+		{Row: "jobs.list", Request: get("/api/jobs")},
+		{Row: "jobs.list", Request: get("/api/jobs?kind=scan")},
+		{Row: "jobs.list", Request: get("/api/jobs?idempotency_key=k1")},
+		{Row: "jobs.get", Request: get("/api/jobs/" + review.ID)},
+		{Row: "jobs.get", Request: get("/api/jobs/" + live.ID)},
+		{Row: "jobs.get", Request: get("/api/jobs/nope")},
+		{Row: "jobs.history", Request: get("/api/jobs/history")},
+		{Row: "jobs.history", Request: get("/api/jobs/history?kind=scan&limit=1")},
+		{Row: "jobs.history", Request: get("/api/jobs/history?cursor=garbled")},
+		{Row: "jobs.cancel", Request: post("/api/jobs/" + live.ID + "/cancel")},
+		{Row: "jobs.cancel", Request: post("/api/jobs/" + review.ID + "/cancel")},
+		{Row: "jobs.cancel", Request: post("/api/jobs/nope/cancel")},
+		{Row: "jobs.dismiss", Request: post("/api/jobs/" + review.ID + "/lines/0/dismiss")},
+		{Row: "jobs.dismiss", Request: post("/api/jobs/" + review.ID + "/lines/7/dismiss")},
+		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k5")},
+		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k5")},
+	}
+	httpwiretest.Contract(t, blocked.api, cases)
+}
+
+func TestJobsListLiveView(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	running := r.start(t, `{"target":"a","mode":"progress"}`, "k1")
+	eventually(t, "the first scan reports", func() bool { return r.ex.Live()[scheduler.ID(running.ID)].Total == 10 })
+	second := r.start(t, `{"target":"b","mode":"block"}`, "k2")
+	third := r.start(t, `{"target":"c","mode":"block"}`, "k3")
+	joined := r.start(t, `{"target":"c","mode":"block"}`, "k4")
+	if !joined.Joined || joined.ID != third.ID {
+		t.Errorf("a start of a queued scope answered %s joined %v, want %s joined", joined.ID, joined.Joined, third.ID)
+	}
+	if second.Joined || second.Position == nil || *second.Position != 0 || third.Position == nil || *third.Position != 1 {
+		t.Errorf("queued starts answered positions %v and %v, want 0 and 1", second.Position, third.Position)
+	}
+
+	list := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", "", ""))
+	byID := map[string]jobhttp.Job{}
+	for _, j := range list.Jobs {
+		byID[j.ID] = j
+	}
+	if len(byID) != 3 {
+		t.Fatalf("jobs.list answered %d jobs, want 3: %+v", len(byID), list.Jobs)
+	}
+	run := byID[running.ID]
+	if run.State != scheduler.StateRunning || run.Position != nil || run.Done == nil || *run.Done != 3 || run.Total == nil || *run.Total != 10 {
+		t.Errorf("the running job = %+v, want running with done 3 of 10 and no position", run)
+	}
+	if run.Joined {
+		t.Error("jobs.list marked a job joined, which only a start answers")
+	}
+	q := byID[third.ID]
+	if q.State != scheduler.StateQueued || q.Position == nil || *q.Position != r.ex.Live()[scheduler.ID(third.ID)].Position || q.Done != nil || q.Total != nil {
+		t.Errorf("the queued job = %+v, want queued at its live position with no counts", q)
+	}
+	if run.Lines == nil || run.Lines.Done+run.Lines.Skipped+run.Lines.Review != 0 {
+		t.Errorf("the running batch's line counts = %+v, want all zero", run.Lines)
+	}
+	if body := r.do(http.MethodGet, "/api/jobs", "", "", "").Body.String(); strings.Contains(body, `"phases"`) || strings.Contains(body, `"facts"`) {
+		t.Errorf("jobs.list carries phases or facts: %s", body)
+	}
+
+	if scans := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?kind=other", "", "", "")); len(scans.Jobs) != 0 {
+		t.Errorf("jobs.list?kind=other answered %d jobs, want 0", len(scans.Jobs))
+	}
+	keyed := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?idempotency_key=k2", "", "", ""))
+	if len(keyed.Jobs) != 1 || keyed.Jobs[0].ID != second.ID {
+		t.Errorf("jobs.list?idempotency_key=k2 answered %+v, want the job k2 started", keyed.Jobs)
+	}
+	if bob := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?idempotency_key=k2", "", "s:bob", "")); len(bob.Jobs) != 0 {
+		t.Errorf("another credential's key filter answered %+v, want none", bob.Jobs)
+	}
+
+	r.unblock()
+	eventually(t, "every scan ends", func() bool { return r.state(t, third.ID) == scheduler.StateEnded })
+	list = decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", "", ""))
+	for _, j := range list.Jobs {
+		if j.State != scheduler.StateEnded || j.Position != nil || j.Done != nil || j.Total != nil || j.Until != nil || j.EndedAt == nil || j.Result == "" {
+			t.Errorf("an ended job in the live view = %+v, want its end and no live counts", j)
+		}
+	}
+	if len(list.Jobs) != 3 {
+		t.Errorf("the live view holds %d ended jobs, want 3", len(list.Jobs))
+	}
+}
+
+func TestYieldedJobCarriesUntil(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	j := r.start(t, `{"target":"y","mode":"yield"}`, "k1")
+	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(j.ID)].Until.IsZero() })
+	got := decode[jobhttp.Detail](t, r.do(http.MethodGet, "/api/jobs/"+j.ID, "", "", ""))
+	want := r.ex.Live()[scheduler.ID(j.ID)].Until
+	if got.Until == nil || !got.Until.Equal(want) {
+		t.Errorf("jobs.get until = %v, want the live part's %v", got.Until, want)
+	}
+}
+
+func TestJobsGetAndHistory(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	var ids []string
+	for _, target := range []string{"a", "b", "c"} {
+		j := r.start(t, `{"target":"`+target+`","mode":"review","items":2}`, "k"+target)
+		eventually(t, "the scan ends", func() bool { return r.state(t, j.ID) == scheduler.StateEnded })
+		ids = append(ids, j.ID)
+	}
+
+	d := decode[jobhttp.Detail](t, r.do(http.MethodGet, "/api/jobs/"+ids[0], "", "", ""))
+	rec := r.record(t, ids[0])
+	if d.ID != ids[0] || d.State != scheduler.StateEnded || d.Result != string(scheduler.ResultPartial) || len(d.Reasons) != 1 || d.Reasons[0].Code != "needs_look" {
+		t.Errorf("jobs.get = %+v, want the partial end with its reason", d)
+	}
+	if len(d.Lines) != 2 || d.Lines[0].Item != 0 || d.Lines[1].Item != 1 || d.Lines[0].State != string(scheduler.LineReview) || d.Lines[0].Reason != "needs_look" || string(d.Lines[0].Facts) != `{"item":1}` {
+		t.Errorf("jobs.get lines = %+v, want two review lines with their facts", d.Lines)
+	}
+	if len(d.Phases) != len(rec.Phases) || string(d.Facts) != `{"seen":2}` || d.Step == nil || d.Step.Of != 2 {
+		t.Errorf("jobs.get phases %+v facts %s step %+v, want the record's", d.Phases, d.Facts, d.Step)
+	}
+	for i, p := range rec.Phases {
+		if i < len(d.Phases) && (d.Phases[i].Phase != string(p.Phase) || !d.Phases[i].At.Equal(p.At)) {
+			t.Errorf("phase %d = %+v, want %+v", i, d.Phases[i], p)
+		}
+	}
+	if d.StartedAt == nil || d.EndedAt == nil || !d.QueuedAt.Equal(rec.QueuedAt) {
+		t.Errorf("jobs.get times %v %v %v, want the record's", d.QueuedAt, d.StartedAt, d.EndedAt)
+	}
+
+	page := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/history?limit=2", "", "", ""))
+	if len(page.Items) != 2 || page.Items[0].ID != ids[2] || page.Items[1].ID != ids[1] || page.Total != 3 || page.Offset != 0 || page.NextCursor == "" || page.PrevCursor != "" {
+		t.Fatalf("history page 1 = %+v, want the two newest of 3 with a next cursor", page)
+	}
+	if string(page.Items[0].Facts) != `{"seen":2}` || len(page.Items[0].Phases) == 0 || page.Items[0].Lines == nil || page.Items[0].Lines.Review != 2 {
+		t.Errorf("a history item = %+v, want its facts, phases and line counts", page.Items[0])
+	}
+	next := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/history?limit=2&cursor="+page.NextCursor, "", "", ""))
+	if len(next.Items) != 1 || next.Items[0].ID != ids[0] || next.Offset != 2 || next.Total != 3 || next.NextCursor != "" || next.PrevCursor == "" {
+		t.Fatalf("history page 2 = %+v, want the oldest at offset 2", next)
+	}
+	back := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/history?limit=2&cursor="+next.PrevCursor, "", "", ""))
+	if len(back.Items) != 2 || back.Items[0].ID != ids[2] || back.Offset != 0 {
+		t.Errorf("history back = %+v, want page 1 again", back)
+	}
+	if other := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/history?kind=other", "", "", "")); len(other.Items) != 0 || other.Total != 0 {
+		t.Errorf("history?kind=other = %+v, want empty", other)
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs/history?limit=2&cursor="+page.NextCursor, "", "s:bob", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
+		t.Errorf("another principal's cursor answered %d %s, want cursor_invalid", rec.Code, rec.Body)
+	}
+	if rec := r.do(http.MethodGet, "/api/jobs/history?kind=scan&limit=2&cursor="+page.NextCursor, "", "", ""); rec.Code != http.StatusBadRequest || code(t, rec) != "cursor_invalid" {
+		t.Errorf("a cursor sent for another kind answered %d %s, want cursor_invalid", rec.Code, rec.Body)
+	}
+}
+
+func TestCancelAndDismissRows(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
+	queued := r.start(t, `{"target":"b","mode":"block"}`, "k2")
+	eventually(t, "the first scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
+
+	cancel := func(id string) jobhttp.Stopping {
+		t.Helper()
+		rec := r.do(http.MethodPost, "/api/jobs/"+id+"/cancel", "", "", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("cancel %s = %d %s", id, rec.Code, rec.Body)
+		}
+		return decode[jobhttp.Stopping](t, rec)
+	}
+	if s := cancel(queued.ID); s.Stopping {
+		t.Error("cancelling a queued job answered stopping")
+	}
+	if rec := r.record(t, queued.ID); rec.State != scheduler.StateEnded || rec.End.Result != scheduler.ResultCancelled {
+		t.Errorf("the cancelled queued job = %s %+v, want ended cancelled", rec.State, rec.End)
+	}
+	if s := cancel(running.ID); !s.Stopping {
+		t.Error("cancelling a running job answered not stopping")
+	}
+	eventually(t, "the running scan ends", func() bool { return r.state(t, running.ID) == scheduler.StateEnded })
+	if s := cancel(running.ID); s.Stopping {
+		t.Error("a repeat cancel after the end answered stopping")
+	}
+	if s := cancel(queued.ID); s.Stopping {
+		t.Error("a repeat cancel of the queued job answered stopping")
+	}
+
+	batch := r.start(t, `{"target":"c","mode":"review","items":2}`, "k3")
+	eventually(t, "the batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+	dismiss := func(n string) int {
+		return r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/lines/"+n+"/dismiss", "", "", "").Code
+	}
+	if c := dismiss("1"); c != http.StatusNoContent {
+		t.Fatalf("dismiss line 1 = %d, want 204", c)
+	}
+	rec := r.record(t, batch.ID)
+	if rec.Lines[1].State != scheduler.LineSkipped || rec.Lines[1].Reason != "needs_look" || rec.Lines[0].State != scheduler.LineReview {
+		t.Errorf("lines after dismiss = %+v, want line 1 skipped with its reason", rec.Lines)
+	}
+	if c := dismiss("1"); c != http.StatusNoContent {
+		t.Errorf("a repeat dismiss = %d, want 204", c)
+	}
+	d := decode[jobhttp.Detail](t, r.do(http.MethodGet, "/api/jobs/"+batch.ID, "", "", ""))
+	if d.Lines[1].State != string(scheduler.LineSkipped) {
+		t.Errorf("jobs.get after dismiss shows line 1 %s", d.Lines[1].State)
+	}
+	if rec := r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/lines/-1/dismiss", "", "", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("dismiss line -1 = %d, want 404", rec.Code)
+	}
+}
+
+func TestInstantsAreRFC3339WithFraction(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	j := r.start(t, `{"target":"a","mode":"review","items":1}`, "k1")
+	eventually(t, "the scan ends", func() bool { return r.state(t, j.ID) == scheduler.StateEnded })
+	rec := r.record(t, j.ID)
+	var raw map[string]any
+	if err := json.Unmarshal(r.do(http.MethodGet, "/api/jobs/"+j.ID, "", "", "").Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for name, at := range map[string]time.Time{"queued_at": rec.QueuedAt, "started_at": rec.StartedAt, "ended_at": rec.EndedAt} {
+		s, ok := raw[name].(string)
+		if !ok {
+			t.Errorf("%s = %v, want an RFC 3339 string", name, raw[name])
+			continue
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil || !parsed.Equal(at) {
+			t.Errorf("%s = %q (%v), want the record's %v to the nanosecond", name, s, err, at)
+		}
+		if at.Nanosecond() != 0 && !strings.Contains(s, ".") {
+			t.Errorf("%s = %q drops the record's fraction", name, s)
+		}
+	}
+	phases, _ := raw["phases"].([]any)
+	if len(phases) == 0 {
+		t.Fatal("jobs.get carries no phases")
+	}
+	if at, _ := phases[0].(map[string]any)["at"].(string); at == "" {
+		t.Errorf("a phase's at = %v, want an RFC 3339 string", phases[0])
+	} else if _, err := time.Parse(time.RFC3339Nano, at); err != nil {
+		t.Errorf("a phase's at %q: %v", at, err)
+	}
+}
+
+func TestQuiescerCancelsYielded(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	q := jobhttp.Quiescer(r.ex)
+	yielded := r.start(t, `{"target":"y","mode":"yield"}`, "k1")
+	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(yielded.ID)].Until.IsZero() })
+	running := r.start(t, `{"target":"a","mode":"block"}`, "k2")
+	eventually(t, "the second scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
+	queued := r.start(t, `{"target":"b","mode":"block"}`, "k3")
+
+	resume, err := q.Quiesce(context.Background(), httpwire.QuietWrites)
+	if err != nil {
+		t.Fatalf("Quiesce(QuietWrites) = %v", err)
+	}
+	if r.state(t, running.ID) != scheduler.StateRunning || r.state(t, queued.ID) != scheduler.StateQueued {
+		t.Error("QuietWrites changed a job")
+	}
+	resume()
+
+	resume, err = q.Quiesce(context.Background(), httpwire.QuietAll)
+	if err != nil {
+		t.Fatalf("Quiesce(QuietAll) = %v", err)
+	}
+	for _, id := range []string{yielded.ID, running.ID, queued.ID} {
+		if rec := r.record(t, id); rec.State != scheduler.StateEnded || rec.End.Result != scheduler.ResultInterrupted {
+			t.Errorf("job %s after QuietAll = %s %+v, want ended interrupted", id, rec.State, rec.End)
+		}
+	}
+	if len(r.ex.Live()) != 0 {
+		t.Errorf("QuietAll left live jobs: %+v", r.ex.Live())
+	}
+	if rec := r.do(http.MethodPost, "/api/scans", `{"target":"c"}`, "", "k4"); code(t, rec) != "queue_full" {
+		t.Errorf("a start while quiet = %d %s, want queue_full", rec.Code, rec.Body)
+	}
+	resume()
+	resume()
+	r.start(t, `{"target":"c"}`, "k5")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := q.Quiesce(ctx, httpwire.QuietAll); err == nil {
+		t.Error("Quiesce on a done context answered no error")
+	}
+}

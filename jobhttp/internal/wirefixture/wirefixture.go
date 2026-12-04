@@ -1,0 +1,68 @@
+// Package wirefixture is the table jobhttp's tests serve: the job rows and
+// one start row, from which wiregen writes testdata/openapi.gen.json.
+package wirefixture
+
+import (
+	"reflect"
+
+	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/jobhttp"
+)
+
+// StartRow is the fixture's start row.
+const StartRow = "scans.start"
+
+// Target is a scan's target, at most 64 bytes.
+type Target string
+
+// MaxBytes bounds a Target.
+func (Target) MaxBytes() int { return 64 }
+
+// Mode tells the fixture's job what to do, at most 16 bytes.
+type Mode string
+
+// MaxBytes bounds a Mode.
+func (Mode) MaxBytes() int { return 16 }
+
+// Items is a scan's item count, 0 to 10.
+type Items int
+
+// Range bounds Items.
+func (Items) Range() (lo, hi int64) { return 0, 10 }
+
+// ScanBody is the start row's request.
+type ScanBody struct {
+	Target Target `json:"target"`
+	Mode   Mode   `json:"mode,omitempty"`
+	Items  Items  `json:"items,omitempty"`
+}
+
+// Read and Write are the fixture's accesses.
+var (
+	Read  = httpwire.Access{Class: httpwire.Session}
+	Write = httpwire.Access{Class: httpwire.Session}
+)
+
+// Table answers the fixture table.
+func Table() (*httpwire.Table, error) {
+	c := httpwire.NewCatalog()
+	if err := c.AddOwned(jobhttp.CodeSpecs()); err != nil {
+		return nil, err
+	}
+	return &httpwire.Table{
+		Catalog:   c,
+		Prefix:    "/api",
+		Endpoints: append(jobhttp.Endpoints(Read, Write), jobhttp.Start(StartRow, "/scans", Write, reflect.TypeFor[ScanBody]())),
+		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}, {Name: "live"}},
+		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}, {Name: "job_counts", Source: "live"}},
+	}, nil
+}
+
+// GuardCodes are the fixture guard's codes.
+func GuardCodes(a httpwire.Access) []httpserver.ErrorCode {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return []httpserver.ErrorCode{"auth_required"}
+}

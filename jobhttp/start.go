@@ -27,9 +27,9 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 // binding sets its Trigger, Owner and Key.
 type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], error)
 
-// BindStart binds the start row name to e for kind. It refuses a kind e
-// does not run or one with Kept 0, whose key would have no record to live
-// in.
-func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.Kind, trigger scheduler.Trigger, f StartFunc[P, B]) (httpwire.Binding, error) {
+// BindStart binds the start row name to e for the kind spec declares, the
+// spec e was configured with, answering the started job from r. It refuses
+// a kind with Kept 0, whose key would have no record to live in.
+func BindStart[P, B any](e *scheduler.Executor[P], r scheduler.Records, name string, spec scheduler.KindSpec[P], trigger scheduler.Trigger, f StartFunc[P, B]) (httpwire.Binding, error) {
 	return httpwire.Binding{}, nil
 }

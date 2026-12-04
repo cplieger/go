@@ -5,6 +5,16 @@ import (
 	"time"
 )
 
+// JobList is jobs.list's answer.
+type JobList struct {
+	Jobs []Job `json:"jobs"`
+}
+
+// Stopping is jobs.cancel's answer: true while the job has still to return.
+type Stopping struct {
+	Stopping bool `json:"stopping"`
+}
+
 // Job is a job as jobs.list and a start row answer it.
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
