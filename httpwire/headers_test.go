@@ -182,7 +182,7 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 			h.record(c.Headers)
 			return httpwire.None{}, nil
 		}),
-		"agents.file": httpwire.BindRaw("agents.file", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		"agents.file": bindHandler("agents.file", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h.recordRaw(r)
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = io.WriteString(w, "file")

@@ -79,7 +79,7 @@ func markRan(r *http.Request) { markOf(r).set(stageRan, nil) }
 // own status, body or flush answers internal_not_run; and a next with no
 // mark, or by a scheme the row does not accept, answers internal_not_run.
 func guarded(g Guard, ep *Endpoint, c *Catalog, offered []Scheme, next http.Handler) http.Handler {
-	codes := g.Codes(cloneAccess(ep.Access))
+	codes := slices.Clone(g.Codes(cloneAccess(ep.Access)))
 	public := ep.Access.Class == Public
 	schemes, name := slices.Clone(ep.Access.Schemes), ep.Name
 	inner := g.Wrap(&cloneRows([]Endpoint{*ep})[0], http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -114,10 +114,12 @@ func guarded(g Guard, ep *Endpoint, c *Catalog, offered []Scheme, next http.Hand
 
 // onlyScheme answers r without the credentials of every offered scheme
 // but admitted, so a handler reads the principal the guard admitted and no
-// other: their cookies, their headers and, for a bearer scheme,
-// Authorization.
+// other: their cookies on every Cookie line, their headers and, for a
+// bearer scheme, Authorization, each in any case, and for a client
+// certificate the peer certificates.
 func onlyScheme(r *http.Request, offered []Scheme, admitted string) *http.Request {
 	var cookies, headers []string
+	var cert bool
 	for _, s := range offered {
 		switch {
 		case s.Name == admitted:
@@ -127,28 +129,51 @@ func onlyScheme(r *http.Request, offered []Scheme, admitted string) *http.Reques
 			headers = append(headers, s.Param)
 		case s.Kind == SchemeBearer:
 			headers = append(headers, "Authorization")
+		case s.Kind == SchemeMutualTLS:
+			cert = true
 		}
 	}
-	if len(cookies) == 0 && len(headers) == 0 {
+	if len(cookies) == 0 && len(headers) == 0 && !cert {
 		return r
 	}
 	r = r.Clone(r.Context())
 	for _, h := range headers {
-		r.Header.Del(h)
+		deleteFold(r.Header, h)
 	}
-	if len(cookies) > 0 && r.Header.Get("Cookie") != "" {
-		var kept []string
-		for _, ck := range r.Cookies() {
-			if !slices.Contains(cookies, ck.Name) {
-				kept = append(kept, ck.Name+"="+ck.Value)
-			}
-		}
-		r.Header.Del("Cookie")
-		if len(kept) > 0 {
-			r.Header.Set("Cookie", strings.Join(kept, "; "))
-		}
+	if cert && r.TLS != nil {
+		state := *r.TLS
+		state.PeerCertificates, state.VerifiedChains = nil, nil
+		r.TLS = &state
+	}
+	if len(cookies) > 0 {
+		dropCookies(r, cookies)
 	}
 	return r
+}
+
+// dropCookies removes the named cookies from every Cookie line of r,
+// leaving the others on one line.
+func dropCookies(r *http.Request, names []string) {
+	var kept []string
+	for _, ck := range r.Cookies() {
+		if !slices.Contains(names, ck.Name) {
+			kept = append(kept, ck.Name+"="+ck.Value)
+		}
+	}
+	deleteFold(r.Header, "Cookie")
+	if len(kept) > 0 {
+		r.Header.Set("Cookie", strings.Join(kept, "; "))
+	}
+}
+
+// deleteFold deletes name from h under every spelling, since a middleware
+// can set a map key net/http would not canonicalise.
+func deleteFold(h http.Header, name string) {
+	for k := range h {
+		if strings.EqualFold(k, name) {
+			delete(h, k)
+		}
+	}
 }
 
 // enter moves the mark from stageGuard to stageWire as the guard calls

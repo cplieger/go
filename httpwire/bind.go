@@ -91,7 +91,7 @@ const (
 	bindStream
 )
 
-var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindRaw", bindStream: "BindStream"}
+var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", bindStream: "BindStream"}
 
 // Binding pairs a row, by name, with its handler. New checks it against
 // the row.
@@ -185,13 +185,6 @@ func stubBinding(ep *Endpoint) Binding {
 		run:     func(context.Context, *decoded) (int, any, error) { return 0, nil, errStub },
 		produce: func(http.ResponseWriter, *http.Request) error { panic(errStub) },
 	}
-}
-
-// BindRaw binds a Raw or Redirect row to a handler that writes its own
-// answer. A handler that can fail after it starts writing is bound with
-// BindProducer, or panics http.ErrAbortHandler.
-func BindRaw(name string, h http.Handler) Binding {
-	return Binding{name: name, kind: bindRaw, produce: serve(h), nilHandler: h == nil}
 }
 
 // BindProducer binds a Raw or Redirect row to a producer that writes its

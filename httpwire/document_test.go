@@ -40,7 +40,7 @@ func documentTable(prefix string) *httpwire.Table {
 
 func documentBindings() []httpwire.Binding {
 	return []httpwire.Binding{
-		httpwire.BindRaw("health.get", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		bindHandler("health.get", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = io.WriteString(w, "ok")
 		})),

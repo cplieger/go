@@ -131,7 +131,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	}
 	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, codeBodyTooLarge, codeInvalidBody)
 	u.addIf(ep.Params != nil, codeInvalidPath)
-	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBodyTooLarge, codeUploadOverCap)
+	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBadBody, codeBodyTooLarge, codeUploadOverCap)
 	u.addIf(ep.Query != nil, "bad_query")
 	u.addIf(ep.Headers != nil, codeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)
@@ -174,6 +174,7 @@ func cloneAccess(a Access) Access {
 
 func cloneRows(rows []Endpoint) []Endpoint {
 	out := slices.Clone(rows)
+	owners := map[*Owner]*Owner{}
 	for i := range out {
 		ep := &out[i]
 		ep.Successes = slices.Clone(ep.Successes)
@@ -181,7 +182,7 @@ func cloneRows(rows []Endpoint) []Endpoint {
 		ep.RequestTypes = slices.Clone(ep.RequestTypes)
 		ep.Access.Schemes = slices.Clone(ep.Access.Schemes)
 		ep.Codes = slices.Clone(ep.Codes)
-		ep.Owners = slices.Clone(ep.Owners)
+		ep.Owners = cloneOwners(ep.Owners, owners)
 		ep.Changes = slices.Clone(ep.Changes)
 		ep.Events = slices.Clone(ep.Events)
 		ep.PersonActions = slices.Clone(ep.PersonActions)
@@ -193,6 +194,26 @@ func cloneRows(rows []Endpoint) []Endpoint {
 			}
 			ep.Reasons = r
 		}
+	}
+	return out
+}
+
+// cloneOwners copies each owner once, so rows sharing one still share its
+// copy, and its sentinels keep their identity.
+func cloneOwners(in []*Owner, done map[*Owner]*Owner) []*Owner {
+	out := slices.Clone(in)
+	for i, o := range out {
+		if o == nil {
+			continue
+		}
+		c, ok := done[o]
+		if !ok {
+			cp := *o
+			cp.Sentinels, cp.Outside, cp.Codes = maps.Clone(o.Sentinels), maps.Clone(o.Outside), slices.Clone(o.Codes)
+			c = &cp
+			done[o] = c
+		}
+		out[i] = c
 	}
 	return out
 }

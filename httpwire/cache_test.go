@@ -37,7 +37,7 @@ func cacheAPI(t *testing.T, h http.HandlerFunc) *httpwire.API {
 	t.Helper()
 	tb := conditionalTable()
 	api, err := httpwire.New(tb, []httpwire.Binding{
-		httpwire.BindRaw("poster.get", h), httpwire.BindRaw("poster.plain", h),
+		bindHandler("poster.get", h), bindHandler("poster.plain", h),
 	}, httpwire.WithSchema(conditionalDoc(t)))
 	if err != nil {
 		t.Fatalf("New: %v", err)

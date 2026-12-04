@@ -99,7 +99,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	}
 	f := &requestKindFixture{log: &logSink{}, version: httpwire.WireVersion(doc)}
 	bindings := []httpwire.Binding{
-		httpwire.BindRaw("runners.delete", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindHandler("runners.delete", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
 			f.mu.Lock()
 			f.deleted = append(f.deleted, string(b))
@@ -111,7 +111,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 			w.Header().Set("Content-Type", "application/x-tar")
 			_, _ = w.Write([]byte("tar of " + r.PathValue("id")))
 		})),
-		httpwire.BindRaw("files.render", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindHandler("files.render", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var b renderBody
 			if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 				http.Error(w, err.Error(), http.StatusTeapot)
@@ -278,8 +278,8 @@ func TestNewChecksRequestTypes(t *testing.T) {
 			return importResult{}, nil
 		}
 		_, err := httpwire.New(tb, []httpwire.Binding{
-			httpwire.BindRaw("runners.delete", http.NotFoundHandler()),
-			httpwire.BindRaw("files.render", http.NotFoundHandler()),
+			bindHandler("runners.delete", http.NotFoundHandler()),
+			bindHandler("files.render", http.NotFoundHandler()),
 			httpwire.Bind("snapshot.import", noneCall),
 			httpwire.Bind("snapshot.check", noneCall),
 		}, httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{}),

@@ -58,7 +58,7 @@ func conditionalAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *logSink) 
 	t.Helper()
 	sink := &logSink{}
 	api, err := httpwire.New(conditionalTable(), []httpwire.Binding{
-		httpwire.BindRaw("poster.get", h), httpwire.BindRaw("poster.plain", h),
+		bindHandler("poster.get", h), bindHandler("poster.plain", h),
 	}, httpwire.WithSchema(conditionalDoc(t)), httpwire.WithLogger(slog.New(sink)))
 	if err != nil {
 		t.Fatalf("New: %v", err)

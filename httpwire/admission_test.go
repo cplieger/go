@@ -33,7 +33,7 @@ func (g fallThroughGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Han
 // countedArchive binds archive.export to a handler counting its runs.
 func countedArchive(c *apiCase) *atomic.Int64 {
 	var ran atomic.Int64
-	c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		ran.Add(1)
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))

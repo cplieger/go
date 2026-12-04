@@ -21,9 +21,9 @@ func ownAnswerAPI(t *testing.T, edit func(*apiCase), h http.HandlerFunc) (*httpw
 	c := newCase(t)
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-	c.binds["archive.export"] = httpwire.BindRaw("archive.export", h)
+	c.binds["archive.export"] = bindHandler("archive.export", h)
 	c.binds["live.stream"] = httpwire.BindStream("live.stream", h)
-	c.binds["auth.sso"] = httpwire.BindRaw("auth.sso", h)
+	c.binds["auth.sso"] = bindHandler("auth.sso", h)
 	if edit != nil {
 		edit(c)
 	}
@@ -247,7 +247,7 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 		c := newCase(t)
 		c.tb.MaxBody = 4
 		bytesExport(t, c)
-		c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(readsAll))
+		c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(readsAll))
 		rec := answer(c.mustBuild(t), exportUpload("12345"))
 		if env := envelopeOf(t, rec); env.Code != "body_too_large" {
 			t.Errorf("answer %d %s", rec.Code, env.Code)

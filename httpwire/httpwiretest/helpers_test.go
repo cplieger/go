@@ -286,7 +286,7 @@ func (f *fixture) bindings() []httpwire.Binding {
 		httpwire.Bind("jobs.own", f.mine),
 		httpwire.Bind("jobs.all", f.all),
 		httpwire.Bind("jobs.get", f.get),
-		httpwire.BindRaw("jobs.csv", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindHandler("jobs.csv", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if account(r.Context()) == "erin" {
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -499,4 +499,13 @@ func setPrincipal(r *http.Request, p string) {
 	if f := strings.Fields(p); len(f) == 2 && f[0] == "session" {
 		r.Header.Set("Account-Expect", `"`+hintOf(f[1])+`"`)
 	}
+}
+
+// bindHandler binds a Raw or Redirect row to h, a producer that never
+// reports a failure.
+func bindHandler(name string, h http.Handler) httpwire.Binding {
+	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error {
+		h.ServeHTTP(w, r)
+		return nil
+	})
 }

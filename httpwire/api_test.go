@@ -103,24 +103,24 @@ func TestNewRefusesBindings(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
 		"row with no binding": {func(_ *testing.T, c *apiCase) { delete(c.binds, "jobs.get") }, []string{`row "jobs.get" has no binding`}},
 		"binding with no row": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.gone"] = httpwire.BindRaw("jobs.gone", rawHandler())
+			c.binds["jobs.gone"] = bindHandler("jobs.gone", rawHandler())
 		}, []string{`binding "jobs.gone" names no row`}},
 		"zero Binding": {func(_ *testing.T, c *apiCase) { c.extra = append(c.extra, httpwire.Binding{}) }, []string{`binding "" names no row`}},
 		"name bound twice": {func(_ *testing.T, c *apiCase) {
-			c.extra = append(c.extra, httpwire.BindRaw("auth.sso", rawHandler()))
+			c.extra = append(c.extra, bindHandler("auth.sso", rawHandler()))
 		}, []string{`row "auth.sso" is bound twice`}},
 		"nil handler": {func(_ *testing.T, c *apiCase) {
 			c.binds["jobs.list"] = httpwire.Bind[noP, jobQuery, noB, noH, []job]("jobs.list", nil)
 		}, []string{`binding "jobs.list" has a nil handler`}},
 		"nil raw handler": {func(_ *testing.T, c *apiCase) {
-			c.binds["auth.sso"] = httpwire.BindRaw("auth.sso", nil)
+			c.binds["auth.sso"] = bindHandler("auth.sso", nil)
 		}, []string{`binding "auth.sso" has a nil handler`}},
 		"nil stream handler": {func(_ *testing.T, c *apiCase) {
 			c.binds["live.stream"] = httpwire.BindStream("live.stream", nil)
 		}, []string{`binding "live.stream" has a nil handler`}},
 		"raw binding on a JSON row": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.list"] = httpwire.BindRaw("jobs.list", rawHandler())
-		}, []string{`row "jobs.list" is a JSON row, bound with BindRaw; bind it with Bind`}},
+			c.binds["jobs.list"] = bindHandler("jobs.list", rawHandler())
+		}, []string{`row "jobs.list" is a JSON row, bound with BindProducer; bind it with Bind`}},
 		"stream binding on a JSON row": {func(_ *testing.T, c *apiCase) {
 			c.binds["jobs.list"] = httpwire.BindStream("jobs.list", rawHandler())
 		}, []string{`row "jobs.list" is a JSON row, bound with BindStream; bind it with Bind`}},
@@ -128,13 +128,13 @@ func TestNewRefusesBindings(t *testing.T) {
 			c.binds["archive.export"] = httpwire.Bind("archive.export", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 				return httpwire.None{}, nil
 			})
-		}, []string{`row "archive.export" is a Raw row, bound with Bind; bind it with BindRaw`}},
+		}, []string{`row "archive.export" is a Raw row, bound with Bind; bind it with BindProducer`}},
 		"stream binding on a Redirect row": {func(_ *testing.T, c *apiCase) {
 			c.binds["auth.sso"] = httpwire.BindStream("auth.sso", rawHandler())
-		}, []string{`row "auth.sso" is a Redirect row, bound with BindStream; bind it with BindRaw`}},
+		}, []string{`row "auth.sso" is a Redirect row, bound with BindStream; bind it with BindProducer`}},
 		"raw binding on a Stream row": {func(_ *testing.T, c *apiCase) {
-			c.binds["live.stream"] = httpwire.BindRaw("live.stream", rawHandler())
-		}, []string{`row "live.stream" is a Stream row, bound with BindRaw; bind it with BindStream`}},
+			c.binds["live.stream"] = bindHandler("live.stream", rawHandler())
+		}, []string{`row "live.stream" is a Stream row, bound with BindProducer; bind it with BindStream`}},
 	})
 }
 

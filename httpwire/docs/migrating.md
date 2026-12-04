@@ -1,6 +1,6 @@
 # Migrating to the first train-1 dev tag
 
-This v1.0.0 dev tag serves a smaller API than earlier dev tags. Three features are refused at startup until later tags ship them again, and a table may no longer declare a scheme it does not use.
+This v1.0.0 dev tag serves a smaller API than earlier dev tags. Three features are refused at startup until later tags ship them again, `BindRaw` is gone, and a table may no longer declare a scheme it does not use.
 
 ## Keyed rows
 
@@ -14,7 +14,7 @@ This v1.0.0 dev tag serves a smaller API than earlier dev tags. Three features a
 
 `Derive` refuses a table with `Mounts`. AL8's wrapping and upgrade bindings replace them. Until then:
 
-1. Move each mount row into `Table.Endpoints` and bind it with `BindRaw`, so the binder guards, decodes and answers it like any other row.
+1. Move each mount row into `Table.Endpoints` and bind it with `BindProducer`, so the binder guards, decodes and answers it like any other row.
 2. Or serve the mounted handler outside the API, on its own path beside it, and remove its operations from the committed document.
 
 ## Cacheable rows
@@ -30,3 +30,15 @@ This v1.0.0 dev tag serves a smaller API than earlier dev tags. Three features a
 
 1. Remove each `Table.Schemes` entry no row's `Access.Schemes` names.
 2. Remove its entry from `components.securitySchemes` in the committed document, and the `components.securitySchemes` member when none is left.
+
+## BindRaw
+
+`BindRaw` is removed. A `Raw` or `Redirect` row binds with `BindProducer`, whose function returns the error it failed with, so a failed download is aborted instead of read as complete. To upgrade:
+
+1. Replace `httpwire.BindRaw(name, h)` with `httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error { ... })`.
+2. Return each error the producer meets, a source or copy error included, rather than writing a partial answer and returning.
+3. Keep any recovering middleware outside the producer, so a panic reaches the binder.
+
+## Documents wiregen wrote before this tag
+
+`New` reads an absent `no_effect` or `pre_lookup` as false and requires `additionalProperties: false` on the schema of a closed request type. A document an earlier wiregen wrote can fail both checks. Regenerate it with the wiregen release that pins this tag.

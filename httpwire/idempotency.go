@@ -301,8 +301,11 @@ func sfString(s string) string {
 // isAccountHint reports whether s is a session's account hint: 128 bits
 // in canonical unpadded base64url, 22 characters.
 func isAccountHint(s string) bool {
+	if len(s) != 22 {
+		return false
+	}
 	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
-	return err == nil && len(b) == 16
+	return err == nil && len(b) == 16 && base64.RawURLEncoding.EncodeToString(b) == s
 }
 
 // isHintText reports whether s is printable ASCII, all an sf-string holds

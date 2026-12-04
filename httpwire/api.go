@@ -318,6 +318,10 @@ func (a *API) recoverRow(aw *answerWriter) {
 	case http.ErrAbortHandler:
 		panic(v)
 	default:
+		if _, held := aw.ResponseWriter.(*heldWriter); held && a.overCap(aw) {
+			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", "row", aw.ep.Name, "panic", v)
+			return
+		}
 		a.failRow(aw, "httpwire: a row's handler panicked", "panic", v, "stack", string(debug.Stack()))
 	}
 }
@@ -344,19 +348,15 @@ func (a *API) failRow(aw *answerWriter, msg string, args ...any) {
 // while nothing of it went out, else aborted.
 func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 	markRan(r)
-	if err := b.produce(aw, r); err != nil {
+	err := b.produce(aw, r)
+	if a.overCap(aw) {
+		return
+	}
+	if err != nil {
 		a.failRow(aw, "httpwire: a row's producer failed", "error", err)
 		return
 	}
 	hw, held := aw.ResponseWriter.(*heldWriter)
-	if aw.body != nil && aw.body.over && !aw.dropped {
-		if !held || !hw.discard() {
-			panic(http.ErrAbortHandler)
-		}
-		aw.refuseBody()
-		hw.finish()
-		return
-	}
 	aw.finish()
 	if !held {
 		return
@@ -366,6 +366,22 @@ func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 		return
 	}
 	hw.finish()
+}
+
+// overCap answers upload_over_cap for a producer that read past its upload
+// cap, whatever it returned, while nothing of its answer went out, else
+// aborts; it reports false for one that did not.
+func (a *API) overCap(aw *answerWriter) bool {
+	if aw.body == nil || !aw.body.over || aw.dropped {
+		return false
+	}
+	hw, held := aw.ResponseWriter.(*heldWriter)
+	if !held || !hw.discard() {
+		panic(http.ErrAbortHandler)
+	}
+	aw.refuseBody()
+	hw.finish()
+	return true
 }
 
 // runJSON runs a JSON row's handler and writes its answer, once per
@@ -579,11 +595,11 @@ func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
 func (a *API) anonymous(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.Clone(r.Context())
-		r.Header.Del("Cookie")
-		r.Header.Del("Authorization")
+		deleteFold(r.Header, "Cookie")
+		deleteFold(r.Header, "Authorization")
 		for _, s := range a.table.Schemes {
 			if s.Kind == SchemeAPIKeyHeader {
-				r.Header.Del(s.Param)
+				deleteFold(r.Header, s.Param)
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -897,7 +913,9 @@ func (c *newChecker) document() *Schema {
 		default:
 			c.security(ep, op, s)
 			c.successes(ep, op)
-			c.errorCodes(ep, op)
+			if c.t.Catalog != nil {
+				c.errorCodes(ep, op)
+			}
 			c.shapes(ep, op)
 			c.keyedHeaders(ep, op)
 			c.idempotencyPolicy(ep, op)

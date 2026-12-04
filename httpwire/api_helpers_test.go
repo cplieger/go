@@ -147,7 +147,7 @@ func fixtureBindings(store func() committer) map[string]httpwire.Binding {
 		"settings.save": httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),
-		"archive.export": httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		"archive.export": bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write([]byte("PK"))
 		})),
@@ -158,7 +158,7 @@ func fixtureBindings(store func() committer) map[string]httpwire.Binding {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "event: changed\ndata: {}\n\n")
 		})),
-		"auth.sso": httpwire.BindRaw("auth.sso", http.RedirectHandler("/signed-in", http.StatusFound)),
+		"auth.sso": bindHandler("auth.sso", http.RedirectHandler("/signed-in", http.StatusFound)),
 	}
 }
 
@@ -315,5 +315,17 @@ func (s *logSink) has(level string, parts ...string) bool {
 			}
 		}
 		return true
+	})
+}
+
+// bindHandler binds a Raw or Redirect row to h, a producer that never
+// reports a failure.
+func bindHandler(name string, h http.Handler) httpwire.Binding {
+	if h == nil {
+		return httpwire.BindProducer(name, nil)
+	}
+	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error {
+		h.ServeHTTP(w, r)
+		return nil
 	})
 }

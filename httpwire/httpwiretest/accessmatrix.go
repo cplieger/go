@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -49,6 +50,7 @@ const (
 	codePersonRequired  httpserver.ErrorCode = "person_required"
 	codeForbidden       httpserver.ErrorCode = "auth_forbidden"
 	codeNotRun          httpserver.ErrorCode = "internal_not_run"
+	codeInternal        httpserver.ErrorCode = "internal_error"
 )
 
 // AccessMatrix builds an API of table with guard and opts, every row of
@@ -85,7 +87,7 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
 		return
 	}
-	m.api, m.catalog, m.prefix = api, table.Catalog, table.Prefix
+	m.api, m.catalog, m.prefix, m.guard = api, table.Catalog, table.Prefix, guard
 	tb := api.Table()
 	for i := range tb.Endpoints {
 		for _, c := range creds {
@@ -98,6 +100,7 @@ type matrix struct {
 	t       testing.TB
 	api     *httpwire.API
 	catalog *httpwire.Catalog
+	guard   httpwire.Guard
 	ran     *ranRow // set by the stub under the guard, reset before each request
 	prefix  string
 }
@@ -130,6 +133,10 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
 	path := wildcard.ReplaceAllString(m.prefix+ep.Path, "x")
 	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
+	if hint, session := m.guard.AccountHint(r); session && r.Header.Get("Account-Expect") == "" {
+		// A client sends the account its write was built for.
+		r.Header.Set("Account-Expect", strconv.Quote(hint))
+	}
 	m.ran = nil
 	rec := httptest.NewRecorder()
 	m.api.ServeHTTP(rec, r)
@@ -172,6 +179,10 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
 	case answerCode(nil, rec) == codeNotRun:
 		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted, by a scheme the row does not accept or a code off Guard.Codes", at)
+	case rec.Code != http.StatusInternalServerError || answerCode(nil, rec) != codeInternal && rec.Body.Len() > 0:
+		// The stub answers internal_error; any other answer is the binder's
+		// refusal after the guard, so the row never ran.
+		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(nil, rec))
 	case !sameShape(m.ran.shape, c):
 		m.t.Errorf("%s ran the row as principal %s %q, want the credential's", at, shapeNames[m.ran.shape.Principal], m.ran.shape.Scopes)
 	}

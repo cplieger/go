@@ -97,7 +97,7 @@ func TestAHandlerSeesOnlyTheAdmittingCredential(t *testing.T) {
 	c := newCase(t)
 	acceptKey(t, c)
 	var cookie, auth string
-	c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, auth = r.Header.Get("Cookie"), r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/zip")
 		_, _ = w.Write([]byte("PK"))

@@ -161,7 +161,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	c.binds["settings.save"] = httpwire.Bind("settings.save", func(ctx context.Context, _ httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 		return httpwire.None{}, f.handlerError(answerOf(ctx))
 	})
-	c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if answerOf(r.Context()) == "panic" {
 			panic("archive failed")
 		}
@@ -189,7 +189,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 	}))
-	c.binds["auth.sso"] = httpwire.BindRaw("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c.binds["auth.sso"] = bindHandler("auth.sso", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if answerOf(r.Context()) == "sign-out" {
 			httpwire.SetAccountHint(r.Context(), "")
 		}

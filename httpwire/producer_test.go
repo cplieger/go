@@ -25,7 +25,7 @@ func producerAPI(t *testing.T, edit func(*httpwire.Table), h http.HandlerFunc) (
 		edit(c.tb)
 	}
 	if h != nil {
-		c.binds["archive.export"] = httpwire.BindRaw("archive.export", h)
+		c.binds["archive.export"] = bindHandler("archive.export", h)
 	}
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))

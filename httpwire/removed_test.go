@@ -63,3 +63,26 @@ func declaredNames(d ast.Decl) []string {
 	}
 	return names
 }
+
+// A Raw or Redirect row binds only through BindProducer, whose error
+// return reports a failure after the answer started.
+func TestBindRawIsGone(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if slices.Contains(declaredNames(d), "BindRaw") {
+				t.Errorf("%s: BindRaw is still declared", path)
+			}
+		}
+	}
+}

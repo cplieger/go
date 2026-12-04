@@ -61,7 +61,7 @@ func newQuietCase(t *testing.T) *quietCase {
 			_, _ = io.WriteString(w, "event: changed\ndata: {}\n\n")
 		}
 	}))
-	q.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	q.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if q.rawWrite.hold(r.Context()) == nil {
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write([]byte("PK"))

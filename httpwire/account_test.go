@@ -83,3 +83,15 @@ func TestDeriveRefusesAccountExpectAsADeclaredHeader(t *testing.T) {
 		t.Errorf("Derive = %v, want a refusal naming Account-Expect as owned", err)
 	}
 }
+
+// A hint is exactly 22 bytes of canonical base64url: one with a CR or LF
+// inside, which strict decoding skips, is refused.
+func TestAHintWithALineBreakIsRefused(t *testing.T) {
+	for _, hint := range []string{newHint[:11] + "\n" + newHint[11:], newHint[:11] + "\r" + newHint[11:]} {
+		c := newCase(t)
+		c.opts["guard"] = httpwire.WithGuard(hintGuard{hint: hint})
+		if rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/jobs", "")); codeOf(t, rec) != "internal_not_run" {
+			t.Errorf("a guard answering hint %q gave %d %s, want internal_not_run", hint, rec.Code, rec.Body)
+		}
+	}
+}

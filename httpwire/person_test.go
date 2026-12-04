@@ -85,7 +85,7 @@ func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
 		return httpwire.None{}, err
 	}
 	pc.api, err = httpwire.New(tb, []httpwire.Binding{
-		httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			err := httpwire.RequirePerson(r.Context(), pc.action)
 			pc.got = append(pc.got, err)
 			if e, ok := errors.AsType[*httpwire.Error](err); ok {

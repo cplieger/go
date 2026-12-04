@@ -22,7 +22,7 @@ func panicking(name string, v any) httpwire.Binding {
 	})
 	switch name {
 	case "archive.export":
-		return httpwire.BindRaw(name, h)
+		return bindHandler(name, h)
 	case "live.stream":
 		return httpwire.BindStream(name, h)
 	}

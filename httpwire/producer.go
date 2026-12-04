@@ -78,6 +78,9 @@ func (h *heldWriter) send() {
 		return
 	}
 	h.sent = true
+	// A producer's Transfer-Encoding could make the answer close-delimited,
+	// whose abort reads as a clean end; net/http chunks it instead.
+	deleteFold(h.w.Header(), "Transfer-Encoding")
 	h.w.WriteHeader(h.status)
 	if n, err := strconv.ParseInt(h.w.Header().Get("Content-Length"), 10, 64); err == nil && n > 0 {
 		h.left, h.declared = n, true

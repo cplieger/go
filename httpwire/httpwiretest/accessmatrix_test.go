@@ -414,3 +414,24 @@ func TestAccessMatrixFailsAWrongScheme(t *testing.T) {
 		t.Errorf("AccessMatrix passed a guard admitting a session by the key scheme: %q", r.failures)
 	}
 }
+
+// A cell the guard admits passes only when the row ran: a write the binder
+// refuses after the guard, here for another account, fails.
+func TestAccessMatrixFailsARowRefusedAfterTheGuard(t *testing.T) {
+	tb := matrixTable(t)
+	g := newMatrixGuard(tb)
+	creds := matrixCredentials()
+	session := creds[cellOf(t, "the session")]
+	apply := session.Apply
+	session.Apply = func(r *http.Request) *http.Request {
+		c := apply(r)
+		c.Header.Set("Account-Expect", `"AAAAAAAAAAAAAAAAAAAAAA"`)
+		return c
+	}
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, g, []httpwiretest.Credential{session}, matrixOptions(t)...)
+	})
+	if !r.failed(`"items.drop"`, "the session", "account_mismatch") {
+		t.Errorf("AccessMatrix passed a write the binder refused after the guard: %q", r.failures)
+	}
+}

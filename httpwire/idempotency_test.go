@@ -238,7 +238,7 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 			kf.ran("notes.touch")
 			return httpwire.None{}, nil
 		}),
-		httpwire.BindRaw("files.get", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		bindHandler("files.get", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			kf.ran("files.get")
 			_, _ = w.Write([]byte("file"))
 		})),
