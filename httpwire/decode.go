@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"math/big"
 	"mime"
 	"net/http"
 	"net/url"
@@ -532,6 +533,7 @@ func (w *boundWalk) list(t reflect.Type, v any, path string) {
 // where the schema admits it, since encoding/json would match it without case.
 func (w *boundWalk) object(t reflect.Type, m map[string]any, path string) {
 	if t.Kind() == reflect.Map {
+		w.mapKeys(t, m, path)
 		for _, k := range sortedKeys(m) {
 			w.value(t.Elem(), m[k], memberPath(path, k))
 		}
@@ -565,47 +567,133 @@ type jsonMember struct {
 	quoted bool
 }
 
-// jsonMembers is struct t's fields by JSON name, as encoding/json reads
-// them: a field of t itself wins over one an embedded struct brings.
-func jsonMembers(t reflect.Type) map[string]jsonMember {
-	out, embedded := ownMembers(t)
-	for _, et := range embedded {
-		for name, ft := range jsonMembers(et) {
-			if _, taken := out[name]; !taken {
-				out[name] = ft
-			}
-		}
+// mapKeys refuses an integer-keyed map's member whose key names the same
+// integer as an earlier one ("0" and "-0"), which encoding/json would
+// merge into one entry, losing a value.
+func (w *boundWalk) mapKeys(t reflect.Type, m map[string]any, path string) {
+	switch t.Key().Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	default:
+		return
 	}
+	seen := map[string]bool{}
+	for _, k := range sortedKeys(m) {
+		r, ok := new(big.Int).SetString(k, 10)
+		if !ok {
+			continue
+		}
+		if seen[r.String()] {
+			w.add(memberPath(path, k), FieldCodeMalformed, "names the same integer key as another member")
+			continue
+		}
+		seen[r.String()] = true
+	}
+}
+
+// jsonMembers is struct t's fields by JSON name, as encoding/json reads
+// them: the shallowest field of a name wins, a tagged one over untagged
+// ones at its depth, and a name two fields share at its shallowest depth is
+// no member at all.
+func jsonMembers(t reflect.Type) map[string]jsonMember {
+	out, _ := jsonFields(t)
 	return out
 }
 
-// ownMembers is struct t's own fields by JSON name, and the structs it
-// embeds untagged.
-func ownMembers(t reflect.Type) (map[string]jsonMember, []reflect.Type) {
-	out := map[string]jsonMember{}
-	var embedded []reflect.Type
-	for f := range t.Fields() {
-		tag := f.Tag.Get("json")
-		name, opts, _ := strings.Cut(tag, ",")
-		ft := f.Type
-		if f.Anonymous && name == "" && ft.Kind() == reflect.Pointer {
-			ft = ft.Elem()
+// jsonCandidate is a field naming a JSON member at one embedding depth.
+type jsonCandidate struct {
+	m      jsonMember
+	tagged bool
+}
+
+// jsonFields is jsonMembers' members and the names it drops as ambiguous.
+func jsonFields(t reflect.Type) (out map[string]jsonMember, ambiguous []string) {
+	out = map[string]jsonMember{}
+	decided, visited := map[string]bool{}, map[reflect.Type]bool{}
+	for level := []reflect.Type{t}; len(level) > 0; {
+		found, next := levelFields(level, visited)
+		for _, n := range slices.Sorted(maps.Keys(found)) {
+			if decided[n] {
+				continue
+			}
+			decided[n] = true
+			if m, ok := dominant(found[n]); ok {
+				out[n] = m
+			} else {
+				ambiguous = append(ambiguous, n)
+			}
 		}
-		switch {
-		case tag == "-":
-		case f.Anonymous && name == "" && ft.Kind() == reflect.Struct:
-			embedded = append(embedded, ft)
-		case f.IsExported():
-			out[cmp.Or(name, f.Name)] = jsonMember{t: f.Type, quoted: hasOption(opts, "string")}
+		level = next
+	}
+	return out, ambiguous
+}
+
+// levelFields is the members one embedding depth's structs name, and the
+// structs they embed untagged, the next depth; a struct an earlier depth
+// read is read again at none.
+func levelFields(level []reflect.Type, visited map[reflect.Type]bool) (map[string][]jsonCandidate, []reflect.Type) {
+	found := map[string][]jsonCandidate{}
+	var next []reflect.Type
+	for _, lt := range level {
+		if visited[lt] {
+			continue
+		}
+		for f := range lt.Fields() {
+			tag := f.Tag.Get("json")
+			name, opts, _ := strings.Cut(tag, ",")
+			ft := f.Type
+			if f.Anonymous && name == "" && ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			switch {
+			case tag == "-":
+			case f.Anonymous && name == "" && ft.Kind() == reflect.Struct:
+				next = append(next, ft)
+			case f.IsExported():
+				n := cmp.Or(name, f.Name)
+				found[n] = append(found[n], jsonCandidate{jsonMember{t: f.Type, quoted: hasOption(opts, "string")}, name != ""})
+			}
 		}
 	}
-	return out, embedded
+	for _, lt := range level {
+		visited[lt] = true
+	}
+	return found, next
+}
+
+// dominant is the one tagged candidate, else the only one; false when
+// encoding/json drops the name.
+func dominant(cs []jsonCandidate) (jsonMember, bool) {
+	tagged := slices.DeleteFunc(slices.Clone(cs), func(c jsonCandidate) bool { return !c.tagged })
+	switch {
+	case len(tagged) == 1:
+		return tagged[0].m, true
+	case len(cs) == 1:
+		return cs[0].m, true
+	}
+	return jsonMember{}, false
+}
+
+// ambiguousProblem names the JSON members struct t drops as ambiguous,
+// which a document could require while encoding/json reads none.
+func ambiguousProblem(t reflect.Type) string {
+	if t.Kind() != reflect.Struct {
+		return ""
+	}
+	if _, names := jsonFields(t); len(names) > 0 {
+		return fmt.Sprintf("type %s has JSON members %q that two embedded fields name at one depth, which encoding/json drops; name each once", t, names)
+	}
+	return ""
 }
 
 // unquote reads a ",string" integer member's text as the number it
 // carries, so its Range is checked like any integer's.
 func unquote(m map[string]any, name string, f jsonMember) {
-	if s, ok := m[name].(string); ok && f.quoted && isIntegerKind(f.t) && isDecimalInteger(s) {
+	t := f.t
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if s, ok := m[name].(string); ok && f.quoted && isIntegerKind(t) && isDecimalInteger(s) {
 		m[name] = json.Number(s)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 
 	"github.com/cplieger/go/httpserver/v2"
@@ -56,3 +57,14 @@ func init() { keyedServed = true }
 // RefuseKeyed is the option for a build whose Keyed rows New refuses, as
 // it does an app's.
 func RefuseKeyed() Option { return func(o *options) { o.keyed = false } }
+
+// CheckBodyAs answers the refusals the binder's walk of t's bounds finds
+// in body, apart from any schema.
+func CheckBodyAs(t reflect.Type, body []byte) []FieldError {
+	w := boundWalk{refusals: map[string]string{}}
+	if raw, ok := decodeJSON(body); ok {
+		w.value(t, raw, "")
+	}
+	w.applyRefusals()
+	return w.out
+}

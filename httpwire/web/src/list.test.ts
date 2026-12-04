@@ -21,6 +21,12 @@ const consistent: Record<string, ListAnswer<number>> = {
 };
 
 const broken: Record<string, unknown> = {
+  "a next_cursor with a lone surrogate": {
+    items: [1],
+    next_cursor: "n\ud800",
+    offset: 0,
+    total: 2,
+  },
   "total 10^15": { items: [], prev_cursor: "p", offset: 1e15, total: 1e15 },
   "negative total": { items: [], offset: 0, total: -1 },
   "fractional total": { items: [1], next_cursor: "n", offset: 0, total: 2.5 },

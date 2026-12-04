@@ -5,6 +5,7 @@ import {
   type ErrorEnvelope,
   isObject,
   MAX_STRING,
+  wellFormed,
 } from "./envelope.js";
 
 /** The answers one source gives to an open check, a keyed re-read of one item. */
@@ -138,6 +139,9 @@ export function checkChecked<A extends Checked<unknown>>(a: A): A {
   const o: unknown = a;
   if (!isObject(o) || !Array.isArray(o["sources"])) {
     throw new TypeError("open check answer: sources is not a list");
+  }
+  if (!wellFormed(o)) {
+    throw new TypeError("open check answer: a string or member name is not well-formed UTF-16");
   }
   const seen = new Set<string>();
   for (const [i, s] of (o["sources"] as readonly unknown[]).entries()) {

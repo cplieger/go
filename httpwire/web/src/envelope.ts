@@ -235,10 +235,12 @@ export function decodeUpstream(v: unknown): ErrorEnvelope["upstream"] {
   return status === undefined ? undefined : { service, status, message };
 }
 
-// wellFormed reports whether every string and member name under v is well-formed UTF-16, as
-// Go's DecodeEnvelope requires of the body's bytes (RFC 8259 section 8.2). It walks with its
-// own stack, since JSON.parse admits nesting deep enough to overflow a recursive walk.
-function wellFormed(v: unknown): boolean {
+/**
+ * @internal Reports whether every string and member name under v is well-formed UTF-16, as Go's
+ * decoders require of a body's bytes (RFC 8259 section 8.2). It walks with its own stack, since
+ * JSON.parse admits nesting deep enough to overflow a recursive walk.
+ */
+export function wellFormed(v: unknown): boolean {
   const stack: unknown[] = [v];
   while (stack.length > 0) {
     const x = stack.pop();

@@ -69,6 +69,12 @@ const broken: Record<string, unknown> = {
   "error detail member name with a lone surrogate": one({ ...failed, detail: { "\udc00": 1 } }),
   "error detail with a non-finite number": one({ ...failed, detail: { n: Infinity } }),
   "error detail with NaN": one({ ...failed, detail: { n: Number.NaN } }),
+  "a source with a lone surrogate": one({ ...same, source: "son\ud800arr" }),
+  "an upstream message with a lone surrogate": one({
+    ...failed,
+    upstream: { ...upstream, message: "down\udc00" },
+  }),
+  "a row with a lone surrogate": one({ ...updated, row: { name: "x\ud800" } }),
   "the same source twice, with different answers": {
     sources: [same, { ...updated, source: "sonarr" }],
   },

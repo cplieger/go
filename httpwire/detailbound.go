@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/cplieger/go/textsafe"
 )
@@ -58,6 +59,11 @@ func detailToken(dec *jsontext.Decoder, tok jsontext.Token, strict bool) (out js
 		return tok, fmt.Sprintf("the detail nests deeper than %d", maxDetailDepth)
 	case kind == '{' && n > 2*maxFields, kind == '[' && n > maxFields:
 		return tok, fmt.Sprintf("an object or array of the detail holds over %d entries", maxFields)
+	case tok.Kind() == '0':
+		if _, err := strconv.ParseFloat(tok.String(), 64); err != nil {
+			return tok, "a detail number is past what a float64 holds, which a JavaScript reader reads as Infinity"
+		}
+		return tok, ""
 	case tok.Kind() != '"':
 		return tok, ""
 	}

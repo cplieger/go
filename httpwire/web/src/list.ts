@@ -25,7 +25,7 @@ function cursor(v: unknown, name: string): boolean {
   if (v === undefined) {
     return false;
   }
-  if (typeof v !== "string" || v === "") {
+  if (typeof v !== "string" || v === "" || !v.isWellFormed()) {
     throw new TypeError(`list answer: ${name} is not a cursor`);
   }
   return true;

@@ -253,7 +253,7 @@ func typeRangeProblem(t reflect.Type) string {
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{refusalProblem(t), typeRangeProblem(t)} {
+		for _, p := range []string{refusalProblem(t), typeRangeProblem(t), ambiguousProblem(t)} {
 			if p != "" {
 				out = append(out, p)
 			}
