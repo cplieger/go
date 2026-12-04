@@ -33,6 +33,8 @@ const (
 	kwName        = "name"
 	kwSchema      = "schema"
 	kwContent     = "content"
+	kwItems       = "items"
+	kwParameters  = "parameters"
 	kwPattern     = "pattern"
 	inHeader      = "header"
 	schemaString  = "string"
@@ -131,7 +133,7 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	if err := json.Unmarshal([]byte(out.String()), &written); err != nil {
 		return "", fmt.Errorf("wiregen: read back the OpenAPI document: %w", err)
 	}
-	if err := checkRefs(written, written, ""); err != nil {
+	if err := checkDocumentRefs(written); err != nil {
 		return "", err
 	}
 	// The binder starts from this document, so one it cannot read (a
@@ -143,23 +145,44 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	return out.String(), nil
 }
 
-// schemaMaps are the JSON Schema keywords whose value maps payload names,
-// never keywords, to schemas (JSON Schema 2020-12, 8.2.4 and 10.3.2), so a
-// "$ref" key there names a member.
-var schemaMaps = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "dependentSchemas": true}
+// The JSON Schema keywords whose value is a schema, a list of schemas, or a
+// map of payload names to schemas (JSON Schema 2020-12, sections 10 and 8.2.4).
+// Inside a Schema Object only these hold references; enum, const, default and
+// examples hold data, so a "$ref" there is a value.
+var (
+	schemaOne  = map[string]bool{kwItems: true, "additionalProperties": true, "not": true, "if": true, "then": true, "else": true, "contains": true, "propertyNames": true, "unevaluatedItems": true, "unevaluatedProperties": true, "contentSchema": true}
+	schemaList = map[string]bool{"allOf": true, "anyOf": true, "oneOf": true, "prefixItems": true}
+	schemaMaps = map[string]bool{"properties": true, "patternProperties": true, "$defs": true, "dependentSchemas": true}
+)
 
 // pointerToken escapes k as one JSON pointer reference token (RFC 6901).
 var pointerToken = strings.NewReplacer("~", "~0", "/", "~1")
 
-// checkRefs refuses a "$ref" anywhere in v, at JSON pointer at in doc, that
-// is not a string or does not resolve inside doc.
-func checkRefs(doc, v any, at string) error {
-	switch v := v.(type) {
-	case map[string]any:
-		return checkObjectRefs(doc, v, at)
-	case []any:
-		for i, e := range v {
-			if err := checkRefs(doc, e, at+"/"+strconv.Itoa(i)); err != nil {
+// checkDocumentRefs refuses a "$ref" in doc, an OpenAPI 3.1 document, that is
+// not a string or does not resolve inside doc. It reads doc by object role
+// (https://spec.openapis.org/oas/v3.1.0#schema), so a component, property,
+// server variable or extension named "$ref", "properties" or "$defs" is a
+// name, and a value spelled "$ref" outside a reference is data.
+func checkDocumentRefs(doc any) error {
+	w := refWalk{doc: doc}
+	return w.fields(doc, "", map[string]refCheck{
+		"paths":      w.membersOf(w.pathItem),
+		"components": w.components,
+	})
+}
+
+// refCheck checks the value v at JSON pointer at in one role.
+type refCheck func(v any, at string) error
+
+// refWalk walks one document for checkDocumentRefs.
+type refWalk struct{ doc any }
+
+// fields runs each role's check on the member of the object v it names.
+func (w refWalk) fields(v any, at string, roles map[string]refCheck) error {
+	m, _ := v.(map[string]any)
+	for _, k := range slices.Sorted(maps.Keys(roles)) {
+		if x, ok := m[k]; ok {
+			if err := roles[k](x, at+"/"+pointerToken.Replace(k)); err != nil {
 				return err
 			}
 		}
@@ -167,36 +190,117 @@ func checkRefs(doc, v any, at string) error {
 	return nil
 }
 
-// checkObjectRefs is checkRefs on the object m at JSON pointer at: its own
-// $ref, then each member, a schemaMaps member's keys read as names.
-func checkObjectRefs(doc any, m map[string]any, at string) error {
-	if err := checkRef(doc, m, at); err != nil {
-		return err
-	}
-	for _, k := range slices.Sorted(maps.Keys(m)) {
-		kAt := at + "/" + pointerToken.Replace(k)
-		var err error
-		if names, ok := m[k].(map[string]any); ok && schemaMaps[k] {
-			err = checkNamedRefs(doc, names, kAt)
-		} else {
-			err = checkRefs(doc, m[k], kAt)
+// membersOf checks every member of an object, each in role f.
+func (w refWalk) membersOf(f refCheck) refCheck {
+	return func(v any, at string) error {
+		m, _ := v.(map[string]any)
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			if err := f(m[k], at+"/"+pointerToken.Replace(k)); err != nil {
+				return err
+			}
 		}
-		if err != nil {
-			return err
-		}
+		return nil
 	}
-	return nil
 }
 
-// checkNamedRefs runs checkRefs over each schema of names, a schemaMaps
-// value at JSON pointer at, never reading a name as a keyword.
-func checkNamedRefs(doc any, names map[string]any, at string) error {
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		if err := checkRefs(doc, names[name], at+"/"+pointerToken.Replace(name)); err != nil {
-			return err
+// itemsOf checks every element of an array, each in role f.
+func (w refWalk) itemsOf(f refCheck) refCheck {
+	return func(v any, at string) error {
+		l, _ := v.([]any)
+		for i, e := range l {
+			if err := f(e, at+"/"+strconv.Itoa(i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+// reference checks the $ref of v, an object that may be a Reference Object.
+func (w refWalk) reference(v any, at string) error {
+	m, _ := v.(map[string]any)
+	return checkRef(w.doc, m, at)
+}
+
+func (w refWalk) components(v any, at string) error {
+	return w.fields(v, at, map[string]refCheck{
+		"schemas":       w.membersOf(w.schema),
+		kwParameters:    w.membersOf(w.parameter),
+		"requestBodies": w.membersOf(w.requestBody),
+		"responses":     w.membersOf(w.response),
+		"headers":       w.membersOf(w.parameter),
+		"pathItems":     w.membersOf(w.pathItem),
+	})
+}
+
+func (w refWalk) pathItem(v any, at string) error {
+	if err := w.reference(v, at); err != nil {
+		return err
+	}
+	roles := map[string]refCheck{kwParameters: w.itemsOf(w.parameter)}
+	for _, method := range []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"} {
+		roles[method] = w.operation
+	}
+	return w.fields(v, at, roles)
+}
+
+func (w refWalk) operation(v any, at string) error {
+	return w.fields(v, at, map[string]refCheck{
+		kwParameters:  w.itemsOf(w.parameter),
+		"requestBody": w.requestBody,
+		"responses":   w.membersOf(w.response),
+	})
+}
+
+// parameter checks a Parameter or Header Object, which share their schema
+// and content members.
+func (w refWalk) parameter(v any, at string) error {
+	if err := w.reference(v, at); err != nil {
+		return err
+	}
+	return w.fields(v, at, map[string]refCheck{kwSchema: w.schema, kwContent: w.membersOf(w.media)})
+}
+
+func (w refWalk) requestBody(v any, at string) error {
+	if err := w.reference(v, at); err != nil {
+		return err
+	}
+	return w.fields(v, at, map[string]refCheck{kwContent: w.membersOf(w.media)})
+}
+
+func (w refWalk) response(v any, at string) error {
+	if err := w.reference(v, at); err != nil {
+		return err
+	}
+	return w.fields(v, at, map[string]refCheck{"headers": w.membersOf(w.parameter), kwContent: w.membersOf(w.media)})
+}
+
+// media checks a Media Type Object, x-events holding a schema per event.
+func (w refWalk) media(v any, at string) error {
+	return w.fields(v, at, map[string]refCheck{kwSchema: w.schema, "x-events": w.membersOf(w.schema)})
+}
+
+// schema checks a Schema Object; a boolean schema holds no reference.
+func (w refWalk) schema(v any, at string) error {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if err := checkRef(w.doc, m, at); err != nil {
+		return err
+	}
+	roles := map[string]refCheck{}
+	for k := range m {
+		switch {
+		case schemaOne[k]:
+			roles[k] = w.schema
+		case schemaList[k]:
+			roles[k] = w.itemsOf(w.schema)
+		case schemaMaps[k]:
+			roles[k] = w.membersOf(w.schema)
 		}
 	}
-	return nil
+	return w.fields(m, at, roles)
 }
 
 // checkRef refuses the $ref member of m, at JSON pointer at, unless it is
@@ -553,7 +657,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	case kindTime:
 		return map[string]any{kwType: schemaString, "format": "date-time"}
 	case kindSlice:
-		s = map[string]any{kwType: schemaArray, "items": b.elemSchema(f.Elem, d)}
+		s = map[string]any{kwType: schemaArray, kwItems: b.elemSchema(f.Elem, d)}
 	case kindMap:
 		if f.mapRef() {
 			return b.ref(f.GoTypeName, d)
@@ -595,7 +699,7 @@ func nullable(s map[string]any) map[string]any {
 func (b *docBuilder) operation(e *endpoint) map[string]any {
 	op := omitEmpty(map[string]any{"operationId": e.Name, "summary": e.Summary, kwDescription: e.Description})
 	if params := b.parameters(e); len(params) > 0 {
-		op["parameters"] = params
+		op[kwParameters] = params
 	}
 	if e.Request != (Type{}) {
 		op["requestBody"] = map[string]any{
@@ -738,7 +842,7 @@ func (b *docBuilder) addJSONBody(resp map[string]any, s success) {
 			items = nullable(items)
 		}
 		// encoding/json writes a nil slice as null.
-		schema = nullable(map[string]any{kwType: schemaArray, "items": items})
+		schema = nullable(map[string]any{kwType: schemaArray, kwItems: items})
 	}
 	resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: schema}}
 }

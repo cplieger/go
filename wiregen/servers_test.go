@@ -122,6 +122,12 @@ func TestWithServers(t *testing.T) {
 		{"an unclosed IPv6 literal", wiregen.Server{URL: "http://["}, `server "http://[" is not a URL reference`},
 		{"a port that is no number", wiregen.Server{URL: "http://h:{port}/", Variables: map[string]wiregen.ServerVariable{"port": {Default: "web"}}}, `server "http://h:{port}/" is not a URL reference`},
 		{"an http URL with no host", wiregen.Server{URL: "http:///api"}, `server "http:///api" names no host`},
+		{"an http authority with a port and no host", wiregen.Server{URL: "http://:8119/api"}, `server "http://:8119/api" names no host`},
+		{"a network-path reference with no host", wiregen.Server{URL: "//:8119/api"}, `server "//:8119/api" names no host`},
+		{"two enums whose empty values together leave no host", wiregen.Server{URL: "https://{a}{b}/", Variables: map[string]wiregen.ServerVariable{
+			"a": {Default: "x", Enum: []string{"x", ""}}, "b": {Default: "y", Enum: []string{"y", ""}},
+		}}, `server "https://{a}{b}/" names no host (as "https:///")`},
+		{"more value combinations than are checked", manyCombinations(11), `server "http://h/{v0}{v1}{v2}{v3}{v4}{v5}{v6}{v7}{v8}{v9}{v10}" has 2048 combinations of its variables' values, more than the 1024 wiregen checks`},
 		{"a default that is not UTF-8", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "\xff"}}}, `variable "h" value "\xff" is not valid UTF-8`},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
@@ -138,4 +144,16 @@ func TestWithServers(t *testing.T) {
 		mustGen(t, withServers(t, wiregen.Server{URL: "http://h/a%20b"}, wiregen.Server{URL: "http://[fe80::1%25eth0]/"},
 			wiregen.Server{URL: "http://[::1]:8119"}, wiregen.Server{URL: "/api"}).openapiFile)
 	})
+}
+
+// manyCombinations is a server of n variables of two values each, whose
+// URLs number 2^n.
+func manyCombinations(n int) wiregen.Server {
+	sv := wiregen.Server{URL: "http://h/", Variables: map[string]wiregen.ServerVariable{}}
+	for i := range n {
+		name := fmt.Sprintf("v%d", i)
+		sv.URL += "{" + name + "}"
+		sv.Variables[name] = wiregen.ServerVariable{Default: "a", Enum: []string{"a", "b"}}
+	}
+	return sv
 }

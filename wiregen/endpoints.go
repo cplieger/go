@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -555,7 +556,7 @@ func validateServers(servers []Server) error {
 
 // validateServer checks one server: a URL, every {name} in it a variable,
 // every variable used, each default present and, beside an enum, one of its
-// values, and the URL a usable reference with each value substituted.
+// values, and the URL a usable reference under every combination of values.
 func validateServer(sv *Server) error {
 	if sv.URL == "" {
 		return errors.New("has a server with no URL")
@@ -574,11 +575,15 @@ func validateServer(sv *Server) error {
 		case len(v.Enum) > 0 && !slices.Contains(v.Enum, v.Default):
 			return fmt.Errorf("server %q variable %q has Default %q, which is not in its Enum", sv.URL, name, v.Default)
 		}
-		if err := checkServerValues(sv.URL, name, &v); err != nil {
-			return err
+		if verr := checkServerValues(sv.URL, name, &v); verr != nil {
+			return verr
 		}
 	}
-	for _, u := range serverExpansions(sv) {
+	urls, err := serverExpansions(sv)
+	if err != nil {
+		return err
+	}
+	for _, u := range urls {
 		if err := checkServerURL(sv.URL, u); err != nil {
 			return err
 		}
@@ -601,37 +606,59 @@ func checkServerValues(raw, name string, v *ServerVariable) error {
 	return nil
 }
 
-// serverExpansions are sv's URL with every variable at its default, then
-// with each other enum value of one variable, the rest at their defaults:
-// every value a client may substitute appears in one.
-func serverExpansions(sv *Server) []string {
-	names := slices.Sorted(maps.Keys(sv.Variables))
-	expand := func(name, val string) string {
-		pairs := make([]string, 0, 2*len(names))
-		for _, n := range names {
-			v := sv.Variables[n].Default
-			if n == name {
-				v = val
-			}
-			pairs = append(pairs, "{"+n+"}", v)
-		}
-		return strings.NewReplacer(pairs...).Replace(sv.URL)
+// maxServerExpansions caps the URLs one server expands to, so a server of
+// many enum variables cannot make Generate check exponentially many.
+const maxServerExpansions = 1024
+
+// serverExpansions are sv's URL with every combination of its variables'
+// values substituted, a variable without an enum at its default: every URL a
+// client may build. It refuses a server with more than maxServerExpansions.
+func serverExpansions(sv *Server) ([]string, error) {
+	names, values, total := serverValues(sv)
+	if total > maxServerExpansions {
+		return nil, fmt.Errorf("server %q has %d combinations of its variables' values, more than the %d wiregen checks", sv.URL, total, maxServerExpansions)
 	}
-	out := []string{expand("", "")}
-	for _, n := range names {
-		for _, val := range sv.Variables[n].Enum {
-			if val != sv.Variables[n].Default {
-				out = append(out, expand(n, val))
+	out := make([]string, 0, total)
+	pairs := make([]string, 2*len(names))
+	for c := range total {
+		for i, n := range names {
+			pairs[2*i], pairs[2*i+1] = "{"+n+"}", values[i][c%len(values[i])]
+			c /= len(values[i])
+		}
+		out = append(out, strings.NewReplacer(pairs...).Replace(sv.URL))
+	}
+	return out, nil
+}
+
+// serverValues returns sv's variable names, sorted, each one's distinct
+// values (its default first) and how many combinations they make,
+// saturating at math.MaxInt.
+func serverValues(sv *Server) (names []string, values [][]string, total int) {
+	names = slices.Sorted(maps.Keys(sv.Variables))
+	values = make([][]string, len(names))
+	total = 1
+	for i, n := range names {
+		v := sv.Variables[n]
+		values[i] = []string{v.Default}
+		for _, val := range v.Enum {
+			if !slices.Contains(values[i], val) {
+				values[i] = append(values[i], val)
 			}
 		}
+		if total > math.MaxInt/len(values[i]) {
+			total = math.MaxInt
+		} else {
+			total *= len(values[i])
+		}
 	}
-	return out
+	return names, values, total
 }
 
 // checkServerURL refuses expanded, server raw's URL with its values
 // substituted, unless it parses as a URL reference (OAS 3.1 Server Object:
 // "a URL to the target host", relative to the document when relative) and,
-// when absolute, names a host.
+// when it has an authority, names a host there: "http://:8119" has a port
+// and no host.
 func checkServerURL(raw, expanded string) error {
 	as := ""
 	if expanded != raw {
@@ -641,7 +668,7 @@ func checkServerURL(raw, expanded string) error {
 	if err != nil {
 		return fmt.Errorf("server %q is not a URL reference%s: %w", raw, as, err)
 	}
-	if u.Scheme != "" && u.Host == "" {
+	if (u.Scheme != "" || strings.HasPrefix(expanded, "//")) && u.Hostname() == "" {
 		return fmt.Errorf("server %q names no host%s", raw, as)
 	}
 	return nil
