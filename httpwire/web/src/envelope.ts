@@ -169,6 +169,9 @@ function unsafeRune(c: number): boolean {
 }
 
 function detailString(s: string): boolean {
+  if (!s.isWellFormed()) {
+    return false;
+  }
   for (let i = 0; i < s.length; i++) {
     if (unsafeRune(s.charCodeAt(i))) {
       return false;
@@ -179,7 +182,8 @@ function detailString(s: string): boolean {
 
 /**
  * @internal Answers v when it holds the detail bounds the Go writer cleans to: one object, every
- * string and member name one line of at most 512 UTF-8 bytes, at most 100 members per object and
+ * string and member name well-formed UTF-16 and one line of at most 512 UTF-8 bytes, every number
+ * finite, at most 100 members per object and
  * 100 items per array, nesting at most 8 deep, and JSON.stringify(v) at most MAX_DETAIL_BYTES
  * UTF-8 bytes; else undefined. It walks with its own stack, as wellFormed does.
  */
@@ -194,6 +198,8 @@ export function boundDetail(v: unknown): Members | undefined {
       if (!detailString(x)) {
         return undefined;
       }
+    } else if (typeof x === "number" && !Number.isFinite(x)) {
+      return undefined;
     } else if (Array.isArray(x) || isObject(x)) {
       const entries = Array.isArray(x)
         ? (x as readonly unknown[]).map((item): [string, unknown] => ["", item])

@@ -65,6 +65,10 @@ const broken: Record<string, unknown> = {
   "upstream on same": one({ ...same, upstream }),
   "error detail an array": one({ ...failed, detail: [] }),
   "error detail with a line break": one({ ...failed, detail: { msg: "a\nb" } }),
+  "error detail with a lone surrogate": one({ ...failed, detail: { msg: "a\ud800b" } }),
+  "error detail member name with a lone surrogate": one({ ...failed, detail: { "\udc00": 1 } }),
+  "error detail with a non-finite number": one({ ...failed, detail: { n: Infinity } }),
+  "error detail with NaN": one({ ...failed, detail: { n: Number.NaN } }),
   "the same source twice, with different answers": {
     sources: [same, { ...updated, source: "sonarr" }],
   },
