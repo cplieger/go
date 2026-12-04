@@ -215,7 +215,7 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		out := w
 		if held {
-			out = &heldWriter{w: w, stage: ep.SetsCredential}
+			out = &heldWriter{w: w, stage: ep.SetsCredential, head: r.Method == http.MethodHead}
 		}
 		aw := &answerWriter{ResponseWriter: out, a: a, r: r, ep: ep, own: own, pre: w.Header().Clone()}
 		defer a.recoverRow(aw)
@@ -224,8 +224,8 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 			markSlot(r)
 		}
 		d, body, e := a.wire(r, ep)
-		if e == nil && upload && r.ContentLength > int64(limit) {
-			e = tooLarge(limit)
+		if e == nil && upload {
+			e = uploadPresent(r, limit)
 		}
 		if e == nil && !ep.Keyed {
 			e = a.typed(r, ep, d)
@@ -240,6 +240,33 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 		handBody(aw, w, r, d, body, upload, limit)
 		a.run(aw, r, b, d)
 	})
+}
+
+// uploadPresent refuses an upload over limit by its declared length, and
+// one with no body, announced (Content-Length: 0) or found empty on its
+// first read, since a bytes row's body is required.
+func uploadPresent(r *http.Request, limit int) *Error {
+	empty := &Error{Code: codeBadBody, Message: msgEmptyBody, Fields: []FieldError{{Path: "", Code: FieldCodeRequired, Message: msgEmptyBody}}}
+	switch {
+	case r.ContentLength > int64(limit):
+		return tooLarge(limit)
+	case r.ContentLength == 0 || r.Body == nil || r.Body == http.NoBody:
+		return empty
+	case r.ContentLength > 0:
+		return nil
+	}
+	var first [1]byte
+	n, _ := io.ReadFull(r.Body, first[:])
+	if n == 0 {
+		return empty
+	}
+	r.Body = readCloser{io.MultiReader(bytes.NewReader(first[:n]), r.Body), r.Body}
+	return nil
+}
+
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 // handBody sets the body the handler reads: the JSON bytes the wire stage
@@ -265,35 +292,55 @@ func (a *API) run(aw *answerWriter, r *http.Request, b *Binding, d *decoded) {
 	a.runOwn(aw, r, b)
 }
 
-// recoverRow, deferred, answers a row's panic with internal_error while
-// nothing of the answer went out, else an abort, so a client never reads
-// a cut answer as whole. http.ErrAbortHandler passes untouched (net/http's silent abort).
+// recoverRow, deferred, answers a row's panic through failRow, passing
+// http.ErrAbortHandler untouched (net/http's silent abort).
 func (a *API) recoverRow(aw *answerWriter) {
-	v := recover()
-	switch v {
+	switch v := recover(); v {
 	case nil:
-		return
 	case http.ErrAbortHandler:
 		panic(v)
+	default:
+		a.failRow(aw, "httpwire: a row's handler panicked", "panic", v, "stack", string(debug.Stack()))
 	}
-	a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked", "row", aw.ep.Name, "panic", v, "stack", string(debug.Stack()))
+}
+
+// failRow answers a row whose handler failed: internal_error while nothing
+// of the answer went out, else an abort, so a client never reads a cut
+// answer as whole.
+func (a *API) failRow(aw *answerWriter, msg string, args ...any) {
+	a.log().ErrorContext(aw.r.Context(), msg, append([]any{"row", aw.ep.Name}, args...)...)
 	hw, held := aw.ResponseWriter.(*heldWriter)
 	if held && !hw.discard() || !held && aw.wrote {
 		panic(http.ErrAbortHandler)
 	}
 	aw.restoreHeader()
+	aw.wrote, aw.dropped = true, true
 	a.table.Catalog.WriteError(aw.ResponseWriter, aw.r, &Error{Code: codeInternal})
 	if held {
 		hw.finish()
 	}
 }
 
-// runOwn runs a Raw or Stream handler.
+// runOwn runs a Raw, Redirect or Stream producer. One that read past its
+// upload cap is answered upload_over_cap in place of whatever it started,
+// while nothing of it went out, else aborted.
 func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 	markRan(r)
-	b.handler.ServeHTTP(aw, r)
+	if err := b.produce(aw, r); err != nil {
+		a.failRow(aw, "httpwire: a row's producer failed", "error", err)
+		return
+	}
+	hw, held := aw.ResponseWriter.(*heldWriter)
+	if aw.body != nil && aw.body.over && !aw.dropped {
+		if !held || !hw.discard() {
+			panic(http.ErrAbortHandler)
+		}
+		aw.refuseBody()
+		hw.finish()
+		return
+	}
 	aw.finish()
-	if hw, ok := aw.ResponseWriter.(*heldWriter); ok {
+	if held {
 		hw.finish()
 	}
 }
@@ -650,7 +697,7 @@ func (c *newChecker) bindings(bs []Binding) map[string]*Binding {
 		default:
 			own := *b // the caller's slice may change after New returns
 			if own.document {
-				own.handler = documentHandler(c.o.schema)
+				own.produce = serve(documentHandler(c.o.schema))
 			}
 			bound[b.name] = &own
 		}

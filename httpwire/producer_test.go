@@ -213,3 +213,128 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 		})
 	}
 }
+
+// A declared length is held to exactly its bytes: a write past it is
+// refused with http.ErrContentLength and never replaces the held last
+// byte, so the client reads the producer's bytes or no whole answer.
+func TestAWritePastTheDeclaredLengthIsRefused(t *testing.T) {
+	var excess error
+	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Length", "4")
+		_, _ = w.Write([]byte("ABCD"))
+		_, excess = w.Write([]byte("X"))
+	})
+	srv, cl := serveOver(t, api)
+	status, body, err := post(t, cl, srv.URL+"/api/archive")
+	if err != nil || status != http.StatusOK || string(body) != "ABCD" {
+		t.Errorf("the client read %d %q %v, want 200 ABCD", status, body, err)
+	}
+	if !errors.Is(excess, http.ErrContentLength) {
+		t.Errorf("the write past the length answered %v, want http.ErrContentLength", excess)
+	}
+}
+
+// A HEAD answer's final headers wait for the producer like a body's last
+// byte: a HEAD whose producer writes, flushes and then fails answers
+// internal_error, never a complete success.
+func TestAHeadWaitsForTheProducer(t *testing.T) {
+	api := cacheAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = w.Write([]byte("RIFF"))
+		_ = http.NewResponseController(w).Flush()
+		panic("the poster failed after its headers")
+	})
+	srv := httptest.NewServer(api)
+	srv.Config.ErrorLog = nil
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, srv.URL+"/api/poster", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			t.Errorf("HEAD answered a complete 200 from a failed producer")
+		}
+	}
+}
+
+// A Raw upload read past its cap is answered upload_over_cap whatever the
+// handler had started, while nothing of its answer went out.
+func TestARawUploadPastItsCapAfterAStatus(t *testing.T) {
+	api, runs := rawWriteAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(io.Discard, r.Body)
+	})
+	rec := answer(api, chunked("123456789"))
+	if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != "upload_over_cap" || *runs != 1 {
+		t.Errorf("answered %d %s after %d runs, want 413 upload_over_cap", rec.Code, rec.Body, *runs)
+	}
+}
+
+// A bytes row's body is required, so an empty one, announced or not, is
+// refused as bad_body before the handler runs.
+func TestAnEmptyUploadIsRefused(t *testing.T) {
+	for name, r := range map[string]*http.Request{"announced": exportUpload(""), "unannounced": chunked("")} {
+		t.Run(name, func(t *testing.T) {
+			api, runs := rawWriteAPI(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+			rec := answer(api, r)
+			if rec.Code != http.StatusBadRequest || codeOf(t, rec) != "bad_body" || *runs != 0 {
+				t.Errorf("answered %d %s after %d runs, want 400 bad_body and no run", rec.Code, rec.Body, *runs)
+			}
+		})
+	}
+}
+
+// A producer bound with BindProducer reports its failure by returning it:
+// before anything went out the answer is internal_error, after a prefix
+// the connection aborts, so the client never reads the prefix as whole.
+func TestAProducerErrorIsNeverASuccess(t *testing.T) {
+	fail := errors.New("the source went away")
+	for name, tc := range map[string]struct {
+		prefix bool
+	}{"before any byte": {false}, "after a prefix": {true}} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				if tc.prefix {
+					_, _ = w.Write([]byte("PK"))
+					_ = http.NewResponseController(w).Flush()
+				}
+				return fail
+			})
+			c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
+			srv, cl := serveOver(t, c.mustBuild(t))
+			status, body, err := post(t, cl, srv.URL+"/api/archive")
+			switch {
+			case tc.prefix && err == nil:
+				t.Errorf("the client read a whole %d %q after the producer failed", status, body)
+			case !tc.prefix && (err != nil || status != http.StatusInternalServerError || !strings.Contains(string(body), `"internal_error"`)):
+				t.Errorf("answered %d %s %v, want 500 internal_error", status, body, err)
+			}
+		})
+	}
+}
+
+// A bodiless status carries no body: a write after a 204 or 304 answers
+// http.ErrBodyNotAllowed and sends nothing.
+func TestABodilessStatusCarriesNoBody(t *testing.T) {
+	for _, code := range []int{http.StatusNoContent, http.StatusNotModified} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var err error
+			api := cacheAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("ETag", `"v1"`)
+				w.WriteHeader(code)
+				_, err = w.Write([]byte("RIFF"))
+			})
+			rec := answer(api, request(http.MethodGet, "/api/poster", "", "If-None-Match", `"v1"`))
+			if rec.Code != code || rec.Body.Len() != 0 || !errors.Is(err, http.ErrBodyNotAllowed) {
+				t.Errorf("answered %d %q, the write %v; want %d with no body and http.ErrBodyNotAllowed", rec.Code, rec.Body, err, code)
+			}
+		})
+	}
+}

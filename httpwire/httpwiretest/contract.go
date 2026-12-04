@@ -255,18 +255,14 @@ func (c *checker) conditionalAnswer(ep *httpwire.Endpoint, r *http.Request, a an
 	return false
 }
 
-// notModified checks a 304: only a Conditional row answers one, only to a
-// request carrying If-None-Match, and with no body (RFC 9110 section
-// 15.4.5).
+// notModified checks a 304: only a Conditional row answers one, and only
+// to a request carrying If-None-Match. The binder sends no 304 body.
 func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	switch {
 	case !ep.Conditional:
 		a.fail("a 304 on a row that is not Conditional")
 	case r.Header.Get(headerIfNoneMatch) == "":
 		a.fail("a 304 to a request with no If-None-Match")
-	}
-	if n := a.rec.Body.Len(); n > 0 && r.Method != http.MethodHead {
-		a.fail("a 304 with a body of %d bytes", n)
 	}
 }
 

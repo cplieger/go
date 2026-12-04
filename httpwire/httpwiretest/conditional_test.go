@@ -15,11 +15,11 @@ import (
 // stale, when set, is the tag a request with If-None-Match is matched and
 // answered 304 with; bare304 leaves the ETag off a 304.
 type poster struct {
-	etag, media    string
-	body304, stale string
-	always304      bool
-	ignoreINM      bool
-	bare304        bool
+	etag, media string
+	stale       string
+	always304   bool
+	ignoreINM   bool
+	bare304     bool
 }
 
 func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +32,6 @@ func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("ETag", tag)
 		}
 		w.WriteHeader(http.StatusNotModified)
-		_, _ = w.Write([]byte(p.body304))
 		return
 	}
 	if p.etag != "" {
@@ -96,10 +95,7 @@ func TestContractFailsAConditionalRowOffItsRule(t *testing.T) {
 		"an ETag that is no entity-tag":            {p: poster{etag: "v1", media: "image/webp"}, want: []string{`ETag "v1"`, "entity-tag"}},
 		"a matching If-None-Match answered 200":    {p: poster{etag: `"v1"`, media: "image/webp", ignoreINM: true}, want: []string{`If-None-Match "v1"`, "200", "want 304"}},
 		"a 304 to a request with no If-None-Match": {p: poster{etag: `"v1"`, always304: true}, want: []string{"304", "no If-None-Match"}},
-		"a 304 with a body": {
-			p: poster{etag: `"v1"`, media: "image/webp", body304: "RIFF"}, ifNoneMatch: `"v1"`, want: []string{"304", "body"},
-		},
-		"a 200 of a type outside the set": {p: poster{etag: `"v1"`, media: "image/png"}, want: []string{"Content-Type", "image/png"}},
+		"a 200 of a type outside the set":          {p: poster{etag: `"v1"`, media: "image/png"}, want: []string{"Content-Type", "image/png"}},
 		"a 304 whose validator is stale": {
 			p: poster{etag: `"v2"`, stale: `"v1"`, media: "image/webp"}, ifNoneMatch: `"v1"`, want: []string{"304", `"v2"`},
 		},

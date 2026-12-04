@@ -97,7 +97,9 @@ var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindRaw", bindSt
 // the row.
 type Binding struct {
 	params, query, body, headers, result reflect.Type
-	handler                              http.Handler
+	// produce writes a Raw, Redirect or Stream row's answer, answering
+	// the error it failed with.
+	produce func(http.ResponseWriter, *http.Request) error
 	// run answers the handler's status, zero for the row's primary one,
 	// its body and its error.
 	run        func(context.Context, *decoded) (int, any, error)
@@ -181,19 +183,35 @@ func stubBinding(ep *Endpoint) Binding {
 	return Binding{
 		name: ep.Name, kind: kindBinding(ep.Kind), stub: true,
 		run:     func(context.Context, *decoded) (int, any, error) { return 0, nil, errStub },
-		handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(errStub) }),
+		produce: func(http.ResponseWriter, *http.Request) error { panic(errStub) },
 	}
 }
 
 // BindRaw binds a Raw or Redirect row to a handler that writes its own
-// answer.
+// answer. A handler that can fail after it starts writing is bound with
+// BindProducer, or panics http.ErrAbortHandler.
 func BindRaw(name string, h http.Handler) Binding {
-	return Binding{name: name, kind: bindRaw, handler: h, nilHandler: h == nil}
+	return Binding{name: name, kind: bindRaw, produce: serve(h), nilHandler: h == nil}
+}
+
+// BindProducer binds a Raw or Redirect row to a producer that writes its
+// answer and returns the error it failed with: before anything of the
+// answer went out the row answers internal_error, after it the connection
+// aborts, so a client never reads a failed producer's answer as whole.
+func BindProducer(name string, p func(w http.ResponseWriter, r *http.Request) error) Binding {
+	return Binding{name: name, kind: bindRaw, produce: p, nilHandler: p == nil}
 }
 
 // BindStream binds a Stream row to a handler that writes the event stream.
 func BindStream(name string, h http.Handler) Binding {
-	return Binding{name: name, kind: bindStream, handler: h, nilHandler: h == nil}
+	return Binding{name: name, kind: bindStream, produce: serve(h), nilHandler: h == nil}
+}
+
+func serve(h http.Handler) func(http.ResponseWriter, *http.Request) error {
+	if h == nil {
+		return nil
+	}
+	return func(w http.ResponseWriter, r *http.Request) error { h.ServeHTTP(w, r); return nil }
 }
 
 func kindBinding(k Kind) bindKind {
