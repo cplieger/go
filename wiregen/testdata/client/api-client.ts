@@ -8,7 +8,10 @@
 
 import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
 
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+// GET and HEAD are reads; every other method writes (client-contract rule 5).
+const isRead = (m: HttpMethod): boolean => m === "GET" || m === "HEAD";
 
 export type AnswerShape =
   | { readonly body: "none" }
@@ -304,7 +307,7 @@ export function clientRequest<T, E extends string>(
   }
   if (wire !== sentWire) {
     wireChanges.push(wire);
-    if (spec.method !== "GET") {
+    if (!isRead(spec.method)) {
       return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
     }
   }

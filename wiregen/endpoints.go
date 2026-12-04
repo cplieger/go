@@ -402,6 +402,9 @@ func validateEndpoint(e *endpoint) error {
 	if slices.Contains(strings.Split(e.Name, "."), "") {
 		return fmt.Errorf("wiregen: endpoint name %q has an empty dot-separated part", e.Name)
 	}
+	if e.Method == http.MethodHead {
+		return fmt.Errorf("wiregen: endpoint %s is a HEAD row, which httpwire does not take: its GET row answers HEAD with no body, so declare the GET row", e.Name)
+	}
 	if !endpointMethods[e.Method] {
 		return fmt.Errorf("wiregen: endpoint %s has unknown method %q", e.Name, e.Method)
 	}
