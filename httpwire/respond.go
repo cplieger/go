@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 const (
@@ -80,7 +81,18 @@ func (w *answerWriter) FlushError() error {
 
 func (w *answerWriter) Flush() { _ = w.FlushError() }
 
-func (w *answerWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+// The deadlines pass through to the connection; nothing unwraps to it.
+func (w *answerWriter) SetReadDeadline(t time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(t)
+}
+
+func (w *answerWriter) SetWriteDeadline(t time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(t)
+}
+
+func (w *answerWriter) EnableFullDuplex() error {
+	return http.NewResponseController(w.ResponseWriter).EnableFullDuplex()
+}
 
 // finish answers for a handler that returned having written nothing: the
 // cap's refusal, else the 200 net/http would send, through the status check.

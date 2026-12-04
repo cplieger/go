@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 )
@@ -132,6 +133,18 @@ func (w *guardWriter) FlushError() error {
 }
 
 func (w *guardWriter) Flush() { _ = w.FlushError() }
+
+func (w *guardWriter) SetReadDeadline(t time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(t)
+}
+
+func (w *guardWriter) SetWriteDeadline(t time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(t)
+}
+
+func (w *guardWriter) EnableFullDuplex() error {
+	return http.NewResponseController(w.ResponseWriter).EnableFullDuplex()
+}
 
 // notRun reports whether code, about to be written for r through c, must
 // be written as internal_not_run: an internal_error before the handler

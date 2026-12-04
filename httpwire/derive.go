@@ -688,8 +688,8 @@ func (c *tableChecker) caching(ep *Endpoint, at string, mount bool) {
 	if ep.Cacheable && (mount || ep.Kind != Raw || ep.Method != http.MethodGet || ep.Access.Class != Public) {
 		c.fail("%s: Cacheable is set only on a Public Raw GET row the binder serves, since a cache hands its answer to every account", at)
 	}
-	if ep.SetsCredential && !mount && ep.Kind == JSON {
-		c.fail("%s: SetsCredential is set only on a Raw, Stream or Redirect row or a mount row, whose handler writes the credential", at)
+	if ep.SetsCredential && !mount && (ep.Kind == JSON || ep.Kind == Stream) {
+		c.fail("%s: SetsCredential is set only on a Raw or Redirect row or a mount row, whose answer the binder holds until its handler returns", at)
 	}
 	if ep.SetsCredential && ep.Cacheable {
 		c.fail("%s: Cacheable and SetsCredential exclude each other, since a cached answer sets no credential", at)

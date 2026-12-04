@@ -102,6 +102,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r, id := requestIDOf(r)
 	r = withMark(r)
 	cw := &commitWriter{ResponseWriter: w, hint: &hintCell{}, version: a.version, id: id}
+	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
 	if a.logger != nil {
@@ -114,6 +115,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
 		cw.cacheable, cw.hint.setsCredential = rt.ep.Cacheable, rt.ep.SetsCredential
 		a.mux.ServeHTTP(w, r)
+		cw.end()
 		return
 	}
 	if allow := a.allowed(r); allow != "" {
@@ -205,10 +207,15 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 // otherwise.
 func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 	own := b.kind != bindJSON
+	held := own && ep.Kind != Stream
 	upload := len(ep.RequestTypes) > 0
 	limit := cmp.Or(ep.MaxBody, a.table.MaxBody)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		aw := &answerWriter{ResponseWriter: w, a: a, r: r, ep: ep, own: own, pre: w.Header().Clone()}
+		out := w
+		if held {
+			out = &heldWriter{w: w, stage: ep.SetsCredential}
+		}
+		aw := &answerWriter{ResponseWriter: out, a: a, r: r, ep: ep, own: own, pre: w.Header().Clone()}
 		defer a.recoverRow(aw)
 		d, body, e := a.wire(r, ep)
 		if e == nil && upload && r.ContentLength > int64(limit) {
@@ -247,9 +254,9 @@ func (a *API) run(aw *answerWriter, r *http.Request, b *Binding, d *decoded) {
 	a.runOwn(aw, r, b)
 }
 
-// recoverRow, deferred, answers a row's panic once the claim is released: internal_error while nothing of the answer
-// is written, else an abort, so a client never reads a cut answer as
-// whole. http.ErrAbortHandler passes untouched (net/http's silent abort).
+// recoverRow, deferred, answers a row's panic with internal_error while
+// nothing of the answer went out, else an abort, so a client never reads
+// a cut answer as whole. http.ErrAbortHandler passes untouched (net/http's silent abort).
 func (a *API) recoverRow(aw *answerWriter) {
 	v := recover()
 	switch v {
@@ -259,11 +266,15 @@ func (a *API) recoverRow(aw *answerWriter) {
 		panic(v)
 	}
 	a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked", "row", aw.ep.Name, "panic", v, "stack", string(debug.Stack()))
-	if aw.wrote {
+	hw, held := aw.ResponseWriter.(*heldWriter)
+	if held && !hw.discard() || !held && aw.wrote {
 		panic(http.ErrAbortHandler)
 	}
 	aw.restoreHeader()
 	a.table.Catalog.WriteError(aw.ResponseWriter, aw.r, &Error{Code: codeInternal})
+	if held {
+		hw.finish()
+	}
 }
 
 // runOwn runs a Raw or Stream handler.
@@ -271,6 +282,9 @@ func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 	markRan(r)
 	b.handler.ServeHTTP(aw, r)
 	aw.finish()
+	if hw, ok := aw.ResponseWriter.(*heldWriter); ok {
+		hw.finish()
+	}
 }
 
 // runJSON runs a JSON row's handler and writes its answer, once per
@@ -330,7 +344,7 @@ func (a *API) mountHandler(ep *Endpoint, mounted http.Handler) http.Handler {
 			return
 		}
 		markRan(r)
-		mounted.ServeHTTP(w, r)
+		a.produce(&heldWriter{w: w, stage: ep.SetsCredential}, r, ep, mounted)
 	}))
 	if isWrite(ep.Method) {
 		h = a.wireCheck(false, h)
