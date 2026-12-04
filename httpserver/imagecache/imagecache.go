@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"golang.org/x/sync/semaphore"
 )
@@ -163,11 +164,11 @@ func (c *Cache) log() *slog.Logger {
 	return slog.Default()
 }
 
-var codeSpecs = map[httpserver.ErrorCode]httpserver.CodeSpec{
+var codeSpecs = map[errcode.Code]errcode.Spec{
 	"image_not_found":   {Status: http.StatusNotFound, NoEffect: true, Remediation: "Show the item without its image; the upstream has none."},
 	"image_unavailable": {Status: http.StatusServiceUnavailable, NoEffect: true, Remediation: "Wait for the Retry-After delay, then retry."},
 }
 
 // CodeSpecs returns the codes Serve answers, with their status and
 // remediation, for the app's own code table. The map is the caller's copy.
-func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec { return maps.Clone(codeSpecs) }
+func CodeSpecs() map[errcode.Code]errcode.Spec { return maps.Clone(codeSpecs) }

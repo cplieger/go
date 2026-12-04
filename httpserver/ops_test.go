@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 )
 
@@ -248,7 +249,7 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 		method, path, host string
 		status             int
 		body               string
-		code               httpserver.ErrorCode
+		code               errcode.Code
 		allow              string
 	}{
 		"healthz":                   {method: http.MethodGet, path: "/healthz", status: 200, body: "healthy"},
@@ -295,8 +296,8 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 func TestListenOpsUsesErrors(t *testing.T) {
 	c := opsConfig("127.0.0.1:0")
 	c.Hosts = []string{"ops.example"}
-	var codes []httpserver.ErrorCode
-	c.Errors = func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+	var codes []errcode.Code
+	c.Errors = func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 		codes = append(codes, code)
 		httpserver.WriteError(w, r, status, code, msg)
 	}
@@ -307,13 +308,13 @@ func TestListenOpsUsesErrors(t *testing.T) {
 	opsDo(t, http.MethodPost, addr, "/healthz", "")
 	opsDo(t, http.MethodGet, addr, "/healthz", "rebind.example")
 	_ = stop()
-	want := []httpserver.ErrorCode{"not_found", "method_not_allowed", "host_not_allowed"}
+	want := []errcode.Code{"not_found", "method_not_allowed", "host_not_allowed"}
 	if strings.Join(asStrings(codes), ",") != strings.Join(asStrings(want), ",") {
 		t.Errorf("Errors saw %v, want %v", codes, want)
 	}
 }
 
-func asStrings(codes []httpserver.ErrorCode) []string {
+func asStrings(codes []errcode.Code) []string {
 	out := make([]string, len(codes))
 	for i, c := range codes {
 		out[i] = string(c)

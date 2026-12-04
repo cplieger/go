@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // okHandler is a trivial next handler that records how many times it ran and
@@ -146,9 +148,9 @@ func TestRateLimiter429DefaultRenderingUnchanged(t *testing.T) {
 func TestRateLimiterCustomResponder(t *testing.T) {
 	var calls int
 	var gotStatus int
-	var gotCode ErrorCode
+	var gotCode errcode.Code
 	var gotMsg, gotRetryAfter string
-	responder := func(w http.ResponseWriter, _ *http.Request, status int, code ErrorCode, msg string) {
+	responder := func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 		calls++
 		gotStatus, gotCode, gotMsg = status, code, msg
 		gotRetryAfter = w.Header().Get("Retry-After")
@@ -200,9 +202,9 @@ func TestRateLimiterCustomResponder(t *testing.T) {
 // WithRateLimitError are the ones handed to a custom responder, so an app keeps
 // one error taxonomy across both renderings.
 func TestRateLimiterResponderComposesWithRateLimitError(t *testing.T) {
-	var gotCode ErrorCode
+	var gotCode errcode.Code
 	var gotMsg string
-	responder := func(w http.ResponseWriter, _ *http.Request, status int, code ErrorCode, msg string) {
+	responder := func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 		gotCode, gotMsg = code, msg
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(status)
@@ -643,9 +645,9 @@ func TestFailedAuthRateLimitMessage(t *testing.T) {
 // RateLimiter after its own, so a non-JSON service renders the 429 itself
 // while the preset's code and message still arrive.
 func TestFailedAuthRateLimitTakesAResponder(t *testing.T) {
-	var gotCode ErrorCode
+	var gotCode errcode.Code
 	var gotMsg string
-	responder := func(w http.ResponseWriter, _ *http.Request, status int, code ErrorCode, msg string) {
+	responder := func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 		gotCode, gotMsg = code, msg
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte("<error/>"))

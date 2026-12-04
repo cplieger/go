@@ -4,19 +4,20 @@ package status
 import (
 	"net/http"
 
+	"github.com/cplieger/go/errcode"
 	hs "github.com/cplieger/go/httpserver/v2"
 )
 
 // refuse is shaped like WriteError: its int sits right before the code.
-func refuse(w http.ResponseWriter, r *http.Request, status int, code hs.ErrorCode, msg string) {
+func refuse(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	hs.WriteError(w, r, status, code, msg)
 }
 
 // later takes its status after the code, so it is not status-checked.
-func later(_ http.ResponseWriter, _ hs.ErrorCode, _ int) {}
+func later(_ http.ResponseWriter, _ errcode.Code, _ int) {}
 
 // several takes its codes variadically, so none is status-checked.
-func several(_ int, _ ...hs.ErrorCode) {}
+func several(_ int, _ ...errcode.Code) {}
 
 func serve(w http.ResponseWriter, r *http.Request, status int) {
 	hs.WriteError(w, r, http.StatusNotFound, "matched_code", "m")

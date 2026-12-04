@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // recordingTB keeps the failures a check reports instead of failing the test
@@ -55,8 +55,9 @@ const fixtureDir = "testdata/codespecs/app"
 
 // fixtureCodes are the codes the app fixture writes. registered_code (passed
 // to another package's function), map_key_code, bare_list_code (a slice no
-// struct holds) and unwritten_code are not among them.
-var fixtureCodes = []httpserver.ErrorCode{
+// struct holds), west (a field of the fixture's own Code type) and
+// unwritten_code are not among them.
+var fixtureCodes = []errcode.Code{
 	"array_code", "concat_code", "const_code", "constructor_code",
 	"converted_code", "envelope_code", "field_code", "func_type_code",
 	"literal_code", "option_code", "other_struct_code", "other_value_code",
@@ -80,19 +81,19 @@ func TestWrittenCodesFindsEachWriterShape(t *testing.T) {
 
 // fixtureStatuses are the constant statuses the app fixture writes its
 // status-checked codes with; every other code is given 400.
-var fixtureStatuses = map[httpserver.ErrorCode]int{
+var fixtureStatuses = map[errcode.Code]int{
 	"literal_code": 404, "const_code": 409, "converted_code": 409, "responder_code": 410,
 	"shared_code": 409, "concat_code": 409, "paren_code": 409, "other_value_code": 410,
 }
 
-func specsFor(codes ...httpserver.ErrorCode) map[httpserver.ErrorCode]httpserver.CodeSpec {
-	m := make(map[httpserver.ErrorCode]httpserver.CodeSpec, len(codes))
+func specsFor(codes ...errcode.Code) map[errcode.Code]errcode.Spec {
+	m := make(map[errcode.Code]errcode.Spec, len(codes))
 	for _, c := range codes {
 		status, ok := fixtureStatuses[c]
 		if !ok {
 			status = 400
 		}
-		m[c] = httpserver.CodeSpec{Status: status}
+		m[c] = errcode.Spec{Status: status}
 	}
 	return m
 }
@@ -100,7 +101,7 @@ func specsFor(codes ...httpserver.ErrorCode) map[httpserver.ErrorCode]httpserver
 const statusDir = "testdata/codespecs/status"
 
 func TestCheckCodeSpecsStatuses(t *testing.T) {
-	specs := map[httpserver.ErrorCode]httpserver.CodeSpec{
+	specs := map[errcode.Code]errcode.Spec{
 		"matched_code": {Status: 404}, "wrapped_code": {Status: 409}, "split_code": {Status: 400},
 		"variable_code": {Status: 400}, "unset_code": {}, "after_code": {Status: 400}, "variadic_code": {Status: 400},
 	}
@@ -109,8 +110,8 @@ func TestCheckCodeSpecsStatuses(t *testing.T) {
 		t.Fatalf("fatal = %q", r.fatal)
 	}
 	want := []string{
-		`status.go:25:54 writes code "split_code" with status 422, but its CodeSpec Status is 400`,
-		`status.go:27:41 writes code "unset_code" with status 418, but its CodeSpec Status is 0`,
+		`status.go:26:54 writes code "split_code" with status 422, but its errcode.Spec Status is 400`,
+		`status.go:28:41 writes code "unset_code" with status 418, but its errcode.Spec Status is 0`,
 	}
 	if len(r.errors) != len(want) {
 		t.Fatalf("failures = %q, want exactly %q", r.errors, want)
@@ -131,7 +132,7 @@ func TestCheckCodeSpecs(t *testing.T) {
 	})
 	t.Run("missing and extra codes are named", func(t *testing.T) {
 		r := record(t, func(tb testing.TB) {
-			kept := slices.DeleteFunc(slices.Clone(fixtureCodes), func(c httpserver.ErrorCode) bool { return c == "const_code" })
+			kept := slices.DeleteFunc(slices.Clone(fixtureCodes), func(c errcode.Code) bool { return c == "const_code" })
 			CheckCodeSpecs(tb, fixtureDir, specsFor(append(kept, "never_written")...))
 		})
 		joined := strings.Join(r.errors, "\n")
@@ -140,6 +141,9 @@ func TestCheckCodeSpecs(t *testing.T) {
 		}
 	})
 	t.Run("a package that does not compile is fatal", func(t *testing.T) {
+		// The fixture is a module of its own, so an ambient go.work, which
+		// go list would refuse it against, must not reach the subprocess.
+		t.Setenv("GOWORK", "off")
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module broken\n\ngo 1.27\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -152,10 +156,18 @@ func TestCheckCodeSpecs(t *testing.T) {
 			t.Errorf("fatal = %q, want the compile error at broken.go:3", r.fatal)
 		}
 	})
-	t.Run("a directory with no source is fatal", func(t *testing.T) {
-		r := record(t, func(tb testing.TB) { CheckCodeSpecs(tb, t.TempDir(), nil) })
-		if r.fatal == "" {
-			t.Error("no fatal failure for an empty directory")
+	t.Run("a directory with no Go source is fatal", func(t *testing.T) {
+		t.Setenv("GOWORK", "off")
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module empty\n\ngo 1.27\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := record(t, func(tb testing.TB) { CheckCodeSpecs(tb, dir, nil) })
+		// The wrapper prints dir verbatim and go list's own cleaned path
+		// follows, so this prefix pins the match to the wrapped
+		// "go list in <dir>: " arm whatever the temp base is spelled like.
+		if want := "CheckCodeSpecs: go list in " + dir + ": no Go files in "; !strings.HasPrefix(r.fatal, want) {
+			t.Errorf("fatal = %q, want it to start with %q", r.fatal, want)
 		}
 	})
 }

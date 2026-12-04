@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpserver/v2/httpservertest"
 	"github.com/cplieger/go/httpserver/v2/imagecache"
@@ -90,9 +91,9 @@ func TestUnavailableAnswersRetryAfter60(t *testing.T) {
 	}
 
 	t.Run("through Errors", func(t *testing.T) {
-		var seen []httpserver.ErrorCode
+		var seen []errcode.Code
 		var statuses []int
-		errs := func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+		errs := func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 			seen = append(seen, code)
 			statuses = append(statuses, status)
 			httpserver.WriteError(w, r, status, code, msg)
@@ -358,7 +359,7 @@ func TestCodeSpecsMatchSource(t *testing.T) {
 }
 
 func TestCodeSpecsDeclaredValues(t *testing.T) {
-	want := map[httpserver.ErrorCode]int{"image_not_found": http.StatusNotFound, "image_unavailable": http.StatusServiceUnavailable}
+	want := map[errcode.Code]int{"image_not_found": http.StatusNotFound, "image_unavailable": http.StatusServiceUnavailable}
 	specs := imagecache.CodeSpecs()
 	if len(specs) != len(want) {
 		t.Errorf("CodeSpecs holds %d codes, want %d", len(specs), len(want))

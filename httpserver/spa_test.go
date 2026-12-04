@@ -17,6 +17,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v2"
 )
 
@@ -145,7 +146,7 @@ func wantPolicy(t *testing.T, rec *httptest.ResponseRecorder, want string) {
 	}
 }
 
-func wantRefusal(t *testing.T, rec *httptest.ResponseRecorder, status int, code httpserver.ErrorCode) {
+func wantRefusal(t *testing.T, rec *httptest.ResponseRecorder, status int, code errcode.Code) {
 	t.Helper()
 	if rec.Code != status {
 		t.Errorf("status = %d, want %d (body %q)", rec.Code, status, rec.Body.String())
@@ -1096,8 +1097,8 @@ func TestSPARefusalNamesShellElementAndAttribute(t *testing.T) {
 }
 
 func TestSPAErrorsResponderAnswersRefusals(t *testing.T) {
-	var codes []httpserver.ErrorCode
-	errs := func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+	var codes []errcode.Code
+	errs := func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 		if w.Header().Get("Content-Security-Policy") == "" {
 			t.Errorf("%s: the policy is not set before the responder runs", code)
 		}
@@ -1115,7 +1116,7 @@ func TestSPAErrorsResponderAnswersRefusals(t *testing.T) {
 	spaServe(h, http.MethodGet, "/"+moduleAsset, "If-Match", `"other"`)
 	c.Assets = nil
 	spaServe(newSPA(t, c), http.MethodGet, "/library")
-	if want := []httpserver.ErrorCode{"not_found", "method_not_allowed", "precondition_failed", "ui_unbuilt"}; !slices.Equal(codes, want) {
+	if want := []errcode.Code{"not_found", "method_not_allowed", "precondition_failed", "ui_unbuilt"}; !slices.Equal(codes, want) {
 		t.Errorf("responder codes = %v, want %v", codes, want)
 	}
 }
@@ -1138,8 +1139,8 @@ func TestNotFoundAnswersEnvelope(t *testing.T) {
 		}
 	}
 	t.Run("through the app's responder", func(t *testing.T) {
-		var got httpserver.ErrorCode
-		h := httpserver.NotFound(func(w http.ResponseWriter, _ *http.Request, status int, code httpserver.ErrorCode, _ string) {
+		var got errcode.Code
+		h := httpserver.NotFound(func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
 			got = code
 			w.WriteHeader(status)
 		})
