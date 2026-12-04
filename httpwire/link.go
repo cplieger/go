@@ -22,4 +22,5 @@ func init() {
 		return stubBinding(ep)
 	}
 	wirelink.PageProblem = pageProblem
+	wirelink.AllowKeyed = func() any { return withKeyed() }
 }

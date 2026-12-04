@@ -43,7 +43,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: New of a nil table")
 	}
-	var o options
+	o := options{keyed: keyedServed}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&o)
@@ -653,6 +653,9 @@ func (c *newChecker) options() {
 func (c *newChecker) idempotency() (l idemLimits, keyed bool) {
 	l, problems := c.o.idem.limits()
 	keyed = slices.ContainsFunc(c.t.Endpoints, func(ep Endpoint) bool { return ep.Keyed })
+	if ep := c.firstRow(func(ep *Endpoint) bool { return ep.Keyed }); ep != nil && !c.o.keyed {
+		c.fail("row %q is Keyed: this v1.0.0 dev tag serves no Keyed row, which a later dev tag ships", ep.Name)
+	}
 	if p := storeProblem(c.o.idem.Store); keyed && p != "" {
 		problems = append(problems, p)
 	}

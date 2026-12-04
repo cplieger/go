@@ -28,10 +28,21 @@ type options struct {
 	keyRateSet  bool
 	schemaSet   bool
 	sealerSet   bool
+	keyed       bool // the test hook letting New serve Keyed rows
 }
 
 type feedPosition interface {
 	Position(r *http.Request, kinds []string) string
+}
+
+// keyedServed is whether New serves Keyed rows by default: false, since
+// this dev tag ships none; only the package's tests set it.
+var keyedServed bool
+
+// withKeyed lets New serve Keyed rows; httpwiretest's tests reach it
+// through wirelink.
+func withKeyed() Option {
+	return func(o *options) { o.keyed = true }
 }
 
 // WithSchema hands New the table's committed OpenAPI document, which every

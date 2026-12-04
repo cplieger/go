@@ -49,3 +49,10 @@ func ParseIdempotencyKey(v string) (string, bool) {
 	key, e := idempotencyKeyOf(r, &Endpoint{Keyed: true})
 	return key, e == nil
 }
+
+// The package's tests build Keyed rows, which this dev tag refuses.
+func init() { keyedServed = true }
+
+// RefuseKeyed is the option for a build whose Keyed rows New refuses, as
+// it does an app's.
+func RefuseKeyed() Option { return func(o *options) { o.keyed = false } }

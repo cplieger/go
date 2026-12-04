@@ -13,7 +13,7 @@ httpwire is built for a Go server whose browser client is generated from the sam
 - `New` checks the table against its handlers and the committed OpenAPI document at start, listing every refusal at once.
 - Every refusal is one error envelope whose code is in the row's declared union, at the catalog's status.
 - A request is guarded before it is decoded, and decoded strictly: unknown fields, a body not sent as `application/json` and a value outside its schema are refused before the handler runs.
-- `Idempotency-Key` replay, `If-Match` tags, sealed list cursors that page both ways, and quiescing for a file replace are built in.
+- `If-Match` tags, sealed list cursors that page both ways, and quiescing for a file replace are built in. `Idempotency-Key` replay on `Keyed` rows is not available in this v1.0.0 dev tag: `New` refuses a `Keyed` row, and a later dev tag ships it.
 - `httpwiretest.Contract` holds every answer to the document, and `httpwiretest.AccessMatrix` holds the guard to every row's `Access`.
 
 Consider [huma](https://github.com/danielgtaylor/huma) if you want the OpenAPI document generated from your handlers at run time across several routers.
