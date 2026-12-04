@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"github.com/cplieger/go/filesafe"
 )
@@ -173,7 +174,7 @@ func (st *fileState) open(ctx context.Context, path string) error {
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return unlessGone(path, err, pathErr(dir, err))
+		return unlessGone(path, err, rootErr(dir, err))
 	}
 	lockPath := path + lockSuffix
 	lease, err := acquireLease(ctx, lockPath)
@@ -229,29 +230,66 @@ func lstatErr(path string, err error) error {
 	return pathErr(path, err)
 }
 
-// unlessGone answers nil, a missing key file, when a step's err says a
-// name on the way to path is missing, a second Lstat finds nothing at path
-// and path's directory is still there: the key file went after the first
-// Lstat. A key directory gone since that Lstat is ErrKeyFileChanged,
-// matching err. Otherwise it answers mapped, the step's own error.
+// unlessGone answers keyDirGone's verdict, nil for a missing key file, for
+// a step whose err says a name on the way to path is missing or not a
+// directory (noDir) when a second Lstat finds nothing at path either.
+// Otherwise it answers mapped, the step's own error.
 func unlessGone(path string, err, mapped error) error {
-	if !errors.Is(err, fs.ErrNotExist) || errors.Is(err, filesafe.ErrRaced) {
+	if !noDir(err) {
 		return mapped
 	}
-	if _, lerr := os.Lstat(path); !errors.Is(lerr, fs.ErrNotExist) {
+	if _, lerr := os.Lstat(path); !noDir(lerr) {
 		return mapped
 	}
-	if _, derr := os.Lstat(filepath.Dir(path)); errors.Is(derr, fs.ErrNotExist) {
+	return keyDirGone(path, err)
+}
+
+// keyDirGone checks path's key directory once a step's error err says a
+// name on the way to it is missing or not a directory (noDir): nil where it
+// is a private directory, ErrKeyFileChanged wrapping err where its path
+// names nothing, else the check's error, so only a verified directory
+// shows a key file absent.
+func keyDirGone(path string, err error) error {
+	dir := filepath.Dir(path)
+	derr := checkPrivateDir(dir)
+	switch {
+	case derr == nil:
+		return nil
+	case noDir(derr):
 		return fmt.Errorf("%w: %s: its directory is gone: %w", ErrKeyFileChanged, path, err)
 	}
-	return nil
+	return pathErr(dir, derr)
+}
+
+// rootErr maps err, os.OpenRoot's error for the key directory dir: the
+// refusal of what dir names where that is not a private directory, since
+// OpenRoot opens a file there and answers an error of its own for it
+// (os.newRoot's "not a directory", no errno), else the open's error.
+func rootErr(dir string, err error) error {
+	if derr := checkPrivateDir(dir); refused(derr) {
+		return pathErr(dir, derr)
+	}
+	return pathErr(dir, err)
+}
+
+// noDir reports whether err, a lookup's error, says the path names no
+// directory: a name on the way is missing or not a directory
+// (path_resolution(7): ENOENT, ENOTDIR). filesafe's refusal of what is
+// there wraps the errno it classifies, and its ErrRaced also matches
+// fs.ErrNotExist though a file was there before and after; neither is.
+func noDir(err error) bool {
+	if err == nil || refused(err) || errors.Is(err, filesafe.ErrRaced) {
+		return false
+	}
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // checkPinned answers nil when dir, a key directory's path, still names
-// root's directory and that directory is private: ErrUnsafeKeyFile when
-// dir is a symlink, ErrKeyFileChanged when it names another directory, an
-// error matching fs.ErrNotExist when it names nothing, else ErrUnsafeKeyFile
-// or the failed step's error.
+// root's directory and that directory is private. What dir names is
+// classified before its identity: ErrUnsafeKeyFile for a symlink, a file
+// or a directory that is not private, ErrKeyFileChanged for another
+// directory. A lookup that finds nothing answers its error (noDir), any
+// other failed step its own.
 func checkPinned(root *os.Root, dir string) error {
 	fi, err := os.Lstat(dir)
 	if err != nil {
@@ -265,6 +303,9 @@ func checkPinned(root *os.Root, dir string) error {
 		return pathErr(dir, err)
 	}
 	if !os.SameFile(fi, pinned) {
+		if derr := checkPrivateDir(dir); refused(derr) {
+			return pathErr(dir, derr)
+		}
 		return fmt.Errorf("%w: %s: %w", ErrKeyFileChanged, dir, errOtherDir)
 	}
 	if err := filesafe.CheckPrivateDirInRoot(root, "."); err != nil {
@@ -274,13 +315,14 @@ func checkPinned(root *os.Root, dir string) error {
 }
 
 // movedErr maps err, checkPinned's answer for the key directory of path:
-// ErrKeyFileChanged when path names no directory or another one, else nil.
+// ErrKeyFileChanged when path names another private directory, or none,
+// wrapping the lookup's error (noDir), else nil.
 func movedErr(path string, err error) error {
 	switch {
 	case errors.Is(err, errOtherDir):
 		return err
-	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%w: %s: missing", ErrKeyFileChanged, path)
+	case noDir(err):
+		return fmt.Errorf("%w: %s: missing: %w", ErrKeyFileChanged, path, err)
 	}
 	return nil
 }
@@ -446,12 +488,20 @@ func dirRefusal(dir string, err error) error {
 // pathErr wraps err with name, as ErrUnsafeKeyFile when it is one of
 // filesafe's refusals.
 func pathErr(name string, err error) error {
-	for _, r := range refusals {
-		if errors.Is(err, r) {
-			return fmt.Errorf("%w: %s: %w", ErrUnsafeKeyFile, name, err)
-		}
+	if refused(err) {
+		return fmt.Errorf("%w: %s: %w", ErrUnsafeKeyFile, name, err)
 	}
 	return fmt.Errorf("sealed: %s: %w", name, err)
+}
+
+// refused reports whether err is one of filesafe's refusals.
+func refused(err error) bool {
+	for _, r := range refusals {
+		if errors.Is(err, r) {
+			return true
+		}
+	}
+	return false
 }
 
 // dirErr maps an EnsurePrivateDir error for the key directory dir: a
@@ -535,8 +585,8 @@ func (f *KeyFile) Close() error {
 // at 0600. It answers ErrKeyExists, writing nothing, when f holds a key or a
 // file is at the path. Retried after its ErrNotDurable, it installs the file
 // it wrote, writes afresh where none is, and answers ErrKeyFileChanged while
-// the path names another directory or none, or, with ErrKeyExists, another
-// file. A new key opens nothing sealed before it.
+// the path names another private directory or none, or, with ErrKeyExists,
+// another file. A new key opens nothing sealed before it.
 func (f *KeyFile) Create(ctx context.Context) error {
 	if f.path == "" {
 		return errNoPath
@@ -629,11 +679,12 @@ func (f *KeyFile) writeNew(ctx context.Context) error {
 }
 
 // takeKeyDir opens the key directory dir as f's root, takes the lease and
-// checks the directory again, since a lease wait has no bound.
+// checks the directory again, since a lease wait has no bound. A step that
+// finds no directory on the way answers for what dir names (keyDirGone).
 func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return pathErr(dir, err)
+		return f.unlessDirGone(err, rootErr(dir, err))
 	}
 	lease, err := f.takeLease(ctx)
 	if err == nil {
@@ -648,10 +699,23 @@ func (f *KeyFile) takeKeyDir(ctx context.Context, dir string) error {
 	}
 	if err != nil {
 		_ = root.Close()
-		return err
+		return f.unlessDirGone(err, err)
 	}
 	f.st.root, f.st.src.lease = root, lease
 	return nil
+}
+
+// unlessDirGone is keyDirGone's answer for f's key directory when err, a
+// step's error there, says the path names no directory (noDir) and that
+// answer is not nil, else mapped, the step's own error.
+func (f *KeyFile) unlessDirGone(err, mapped error) error {
+	if !noDir(err) {
+		return mapped
+	}
+	if derr := keyDirGone(f.path, err); derr != nil {
+		return derr
+	}
+	return mapped
 }
 
 // takeLease waits for the lease on f's lock file under a context of its
@@ -686,21 +750,18 @@ func (f *KeyFile) takeLease(ctx context.Context) (*filesafe.Lease, error) {
 }
 
 // look reads f's path through f's key directory, under f's lease, and
-// checks the steps around the read: the lease, then the directory's
-// privacy and that the path still names it, since the read went through
-// it. A directory moved, refused or unchecked answers its error, keeping
-// f's pending write. lost reports that f's directory no longer holds the
-// lock file f locked, so another KeyFile may hold a lease there (flock(2)
-// locks an open file).
+// checks the steps around the read: the lease, then what the directory's
+// path names, since the read went through it. A directory refused, moved
+// or unchecked answers its error before a failed lease check, which a
+// file on the way to the lock file also fails, keeping f's pending write.
+// lost reports that f's directory no longer holds the lock file f locked,
+// so another KeyFile may hold a lease there (flock(2) locks an open file).
 func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 	st := f.st
 	dir := filepath.Dir(f.path)
-	covered, err := leaseCovers(st.src.lease)
-	if err != nil {
-		return keyBytes{}, false, f.coversErr(dir, err)
-	}
+	covered, cerr := leaseCovers(st.src.lease)
 	b = readKeyBytes(ctx, st.root, f.path)
-	if derr := checkPrivateDir(dir); derr != nil && !errors.Is(derr, fs.ErrNotExist) {
+	if derr := checkPrivateDir(dir); derr != nil && !noDir(derr) {
 		return keyBytes{}, false, pathErr(dir, derr)
 	}
 	perr := checkPinned(st.root, dir)
@@ -713,6 +774,8 @@ func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 		return keyBytes{}, false, merr
 	case perr != nil:
 		return keyBytes{}, false, perr
+	case cerr != nil:
+		return keyBytes{}, false, fmt.Errorf("sealed: %s: %w", f.lockPath(), cerr)
 	}
 	return b, !covered, nil
 }
@@ -822,15 +885,6 @@ func (f *KeyFile) checkInstalled(b *keyBytes, lost bool, installed *ring) error 
 		st.pending = pendingWrite{}
 	}
 	return err
-}
-
-// coversErr maps err, a failed lease check: a refusal for permission is
-// the key directory's when it has one (dirRefusal).
-func (f *KeyFile) coversErr(dir string, err error) error {
-	if derr := dirRefusal(dir, err); derr != nil {
-		return derr
-	}
-	return fmt.Errorf("sealed: %s: %w", f.lockPath(), err)
 }
 
 // write publishes r at f's path and installs it once filesafe reports the

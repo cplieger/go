@@ -385,9 +385,9 @@ func TestOpenKeyFile(t *testing.T) {
 // OpenKeyFile godoc): no directory, no EnsurePrivateDir call, no lock file
 // and no lease, also for a key file removed before its read in the
 // directory OpenKeyFile checked; a done ctx does not fail it. A key
-// directory removed once OpenKeyFile found the file in it, before or after
-// its check, is a changed path, not a missing file: ErrKeyFileChanged,
-// matching fs.ErrNotExist, with no key and no lease.
+// directory removed, or its parent replaced by a file, after the first
+// look is ErrKeyFileChanged matching the lookup's fs.ErrNotExist or
+// ENOTDIR, and only a directory its check passes shows the file missing.
 func TestOpenKeyFileMissing(t *testing.T) {
 	text := keyFileText(t, "one key")
 	var made int
@@ -442,39 +442,80 @@ func TestOpenKeyFileMissing(t *testing.T) {
 		checkKeyless(t, f, err)
 		checkNoLease(t, path)
 	})
+	// A regular file in place of the key directory's parent leaves the
+	// path naming no directory (path_resolution(7): ENOTDIR).
+	removeDir := func(t *testing.T, dir string) {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove the directory: %v", err)
+		}
+	}
+	fileForParent := func(t *testing.T, dir string) {
+		parent := filepath.Dir(dir)
+		if fi, err := os.Lstat(parent); err == nil && !fi.IsDir() {
+			return
+		}
+		if err := os.Rename(parent, parent+".away"); err != nil {
+			t.Errorf("move the parent: %v", err)
+		}
+		if err := os.WriteFile(parent, nil, 0o600); err != nil {
+			t.Errorf("write a file in the parent's place: %v", err)
+		}
+	}
 	for _, tc := range []struct {
 		name        string
+		gone        func(t *testing.T, dir string)
+		is          error
 		beforeCheck bool
 	}{
-		{"directory gone before its check", true},
-		{"directory gone after its check", false},
+		{"directory gone before its check", removeDir, fs.ErrNotExist, true},
+		{"directory gone after its check", removeDir, fs.ErrNotExist, false},
+		{"a file in its parent's place before its check", fileForParent, syscall.ENOTDIR, true},
+		{"a file in its parent's place after its check", fileForParent, syscall.ENOTDIR, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := filepath.Join(privateDir(t), "keys")
-			if err := os.Mkdir(dir, 0o700); err != nil {
+			dir := filepath.Join(privateDir(t), "parent", "keys")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			path := writeKeyFile(t, dir, text, 0o600)
 			stubCheckPrivateDir(t, func(d string) error {
 				if tc.beforeCheck {
-					if err := os.RemoveAll(dir); err != nil {
-						t.Errorf("remove the directory: %v", err)
-					}
+					tc.gone(t, dir)
 					return filesafe.CheckPrivateDir(d)
 				}
 				err := filesafe.CheckPrivateDir(d)
-				if rerr := os.RemoveAll(dir); rerr != nil {
-					t.Errorf("remove the directory: %v", rerr)
-				}
+				tc.gone(t, dir)
 				return err
 			})
 			f, err := open(t, t.Context(), path)
-			checkRefusal(t, f, err, path, []error{ErrKeyFileChanged, fs.ErrNotExist}, []error{ErrUnsafeKeyFile})
-			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			checkRefusal(t, f, err, path, []error{ErrKeyFileChanged, tc.is}, []error{ErrUnsafeKeyFile})
+			if _, err := os.Lstat(dir); !errors.Is(err, tc.is) {
 				t.Errorf("Lstat(the directory) = %v; want it not made again", err)
 			}
 		})
 	}
+	// A directory check that fails once the key file went shows no
+	// directory, so no absence: its error, with no KeyFile.
+	t.Run("directory unchecked once the key file went", func(t *testing.T) {
+		dir := filepath.Join(privateDir(t), "keys")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := writeKeyFile(t, dir, text, 0o600)
+		checks := 0
+		stubCheckPrivateDir(t, func(d string) error {
+			checks++
+			if checks == 1 {
+				if err := os.RemoveAll(dir); err != nil {
+					t.Errorf("remove the directory: %v", err)
+				}
+				return filesafe.CheckPrivateDir(d)
+			}
+			return &fs.PathError{Op: "open", Path: d, Err: syscall.EIO}
+		})
+		f, err := open(t, t.Context(), path)
+		checkRefusal(t, f, err, dir, []error{syscall.EIO}, []error{ErrKeyFileChanged, ErrUnsafeKeyFile, fs.ErrNotExist})
+	})
 }
 
 // TestUnsafeKeyFile checks each refusal of a key file another user could

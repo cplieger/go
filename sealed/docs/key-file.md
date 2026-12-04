@@ -45,11 +45,11 @@ Run key changes and backups one at a time. Start no `Rotate` or `Retire` until t
 
 Keep the one `Sealer` the `KeyFile` gave you for the life of the process, since it reads the keys at each call. Keep values a store holds on that `Sealer`, never on a `Subkey`.
 
-`Rotate` and `Retire` answer `ErrKeyFileChanged` when the file is missing, is not a file this `KeyFile` installed or wrote, such as a copy of it, or its lock file was replaced. They also answer it when the path names no directory, or another than the one the `KeyFile` opened, because a symlink higher up now points elsewhere or the key directory was moved or made again. They check this first, so a changed file answers `ErrKeyFileChanged` even where `Rotate` would answer `ErrRotationPending` or `Retire` nil.
+`Rotate` and `Retire` answer `ErrKeyFileChanged` when the file is missing, is not a file this `KeyFile` installed or wrote, such as a copy of it, or its lock file was replaced. They also answer it when the path names no directory, or another private directory than the one the `KeyFile` opened, because a symlink higher up now points elsewhere, a file took the place of a directory above it, or the key directory was moved or made again. They check this first, so a changed file answers `ErrKeyFileChanged` even where `Rotate` would answer `ErrRotationPending` or `Retire` nil.
 
 A `Create` retried over its own file after `ErrNotDurable` answers it in the same case, and makes no directory at the path, so the moved directory can be put back. Every call, `OpenKeyFile` included, also answers it when the directory moves during its write, and installs nothing. A person or another tool changed it, so nothing is written. Once someone decides which file is right, restart the app. Or close the `KeyFile`, open the path again, and hand every holder of the old `Sealer` the new one.
 
-They check the key directory too, and answer for it before the file. While it is open to group or other, another user's or a symlink, they answer `ErrUnsafeKeyFile` and write nothing. That includes a directory another user took, which the app's user can no longer enter. Once it is private again, the call gives its own answer, which can be `ErrRotationPending`.
+They check the key directory too, and answer for it before the file and before which directory it is. While the key directory's path names a directory open to group or other, another user's directory, a symlink or a file, they answer `ErrUnsafeKeyFile` and write nothing, keeping the lease and any file they wrote. That includes a directory another user took, which the app's user can no longer enter. Once it is private again, the call gives its own answer, which can be `ErrRotationPending`.
 
 ## What each error means
 
@@ -61,7 +61,7 @@ They check the key directory too, and answer for it before the file. While it is
 | `ErrKeyFileInUse` | Another `KeyFile` held the lease until the context ended | Stop the other holder, or wait longer |
 | `ErrKeyExists` | `Create` found a key in the `KeyFile`, or another file at the path than its own `ErrNotDurable` write, which on a retry also matches `ErrKeyFileChanged` | Open the existing file instead |
 | `ErrRotationPending` | `Rotate` while a previous key is held | Seal the stored values again, let the expiring ones expire, then call `Retire` |
-| `ErrKeyFileChanged` | Someone changed, moved or removed the key file, its lock file or its directory | Decide which file is right, then restart |
+| `ErrKeyFileChanged` | Someone changed, moved or removed the key file, its lock file, its directory or a directory above it | Decide which file is right, then restart |
 | `ErrNotDurable` | filesafe could not report a write durable or a rename failed, also in the write `OpenKeyFile` makes of the file it found | Fix the disk. After `OpenKeyFile`, open again. Otherwise retry the call that wrote, on the same `KeyFile` |
 | `io.ErrUnexpectedEOF` | The key file was shorter at the read than at its open | Open again, or retry. If it stays short, restore the key file |
 | `fs.ErrClosed` | A write on a `KeyFile` whose `Close` has begun | Nothing at shutdown, since nothing was written |

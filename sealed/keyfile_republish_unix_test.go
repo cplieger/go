@@ -322,44 +322,60 @@ func TestKeyDirMovedInPublication(t *testing.T) {
 		checkSeals(t, f.Sealer(), written)
 	})
 	// A key directory replaced during the write by a symlink to where it
-	// moved is refused for the symlink, as a key directory that is one is
-	// refused anywhere, not taken for another directory; the call keeps
-	// its write and installs it once the directory is back.
-	t.Run("Rotate, the directory replaced by a symlink to it", func(t *testing.T) {
-		dir, path := keys(t)
-		f := createKeyFile(t, path)
-		ids := f.Sealer().KeyIDs()
-		moved := filepath.Join(dir+".away", "sealing.key")
-		switched := false
-		stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-			res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
-			if switched || name != filepath.Base(path) {
+	// moved, a regular file or a directory open to group is refused for
+	// what is at its path, as anywhere a key directory is checked (the
+	// ErrUnsafeKeyFile godoc), not taken for another directory; the call
+	// keeps its write and installs it once the directory is back.
+	for _, tc := range []struct {
+		name string
+		put  func(dir string) error
+		is   error
+	}{
+		{"a symlink to it", func(dir string) error { return os.Symlink(dir+".away", dir) }, filesafe.ErrSymlinkTarget},
+		{"a regular file", func(dir string) error { return os.WriteFile(dir, nil, 0o600) }, filesafe.ErrNotDirectory},
+		{"a directory open to group", func(dir string) error {
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				return err
+			}
+			return os.Chmod(dir, 0o750)
+		}, filesafe.ErrModeTooOpen},
+	} {
+		t.Run("Rotate, the directory replaced by "+tc.name, func(t *testing.T) {
+			dir, path := keys(t)
+			f := createKeyFile(t, path)
+			ids := f.Sealer().KeyIDs()
+			moved := filepath.Join(dir+".away", "sealing.key")
+			switched := false
+			stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+				res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
+				if switched || name != filepath.Base(path) {
+					return res, err
+				}
+				switched = true
+				if rerr := os.Rename(dir, dir+".away"); rerr != nil {
+					t.Errorf("move the key directory: %v", rerr)
+				}
+				if perr := tc.put(dir); perr != nil {
+					t.Errorf("put %s at the key directory's path: %v", tc.name, perr)
+				}
 				return res, err
+			})
+			checkErr(t, f.Rotate(t.Context()), dir, []error{ErrUnsafeKeyFile, tc.is}, []error{ErrKeyFileChanged, ErrRotationPending})
+			checkSeals(t, f.Sealer(), ids)
+			checkLeaseHeld(t, moved)
+			written := lineIDs(readKeyLines(t, moved))
+			if err := os.Remove(dir); err != nil {
+				t.Fatal(err)
 			}
-			switched = true
-			if rerr := os.Rename(dir, dir+".away"); rerr != nil {
-				t.Errorf("move the key directory: %v", rerr)
+			if err := os.Rename(dir+".away", dir); err != nil {
+				t.Fatal(err)
 			}
-			if serr := os.Symlink(dir+".away", dir); serr != nil {
-				t.Errorf("symlink the key directory: %v", serr)
+			if err := f.Rotate(t.Context()); err != nil {
+				t.Fatalf("Rotate with the directory back = %v, want nil", err)
 			}
-			return res, err
+			checkSeals(t, f.Sealer(), written)
 		})
-		checkErr(t, f.Rotate(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrSymlinkTarget}, []error{ErrKeyFileChanged, ErrRotationPending})
-		checkSeals(t, f.Sealer(), ids)
-		checkLeaseHeld(t, moved)
-		written := lineIDs(readKeyLines(t, moved))
-		if err := os.Remove(dir); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(dir+".away", dir); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Rotate(t.Context()); err != nil {
-			t.Fatalf("Rotate with the directory back = %v, want nil", err)
-		}
-		checkSeals(t, f.Sealer(), written)
-	})
+	}
 }
 
 // TestRenamedWithoutDirSync checks a key file renamed into place with no
@@ -691,13 +707,13 @@ func TestAmbiguousRename(t *testing.T) {
 	})
 }
 
-// TestRacedRead checks a read of the key file that filesafe answers with
-// ErrRaced, which also matches fs.ErrNotExist (OpenRegularInRootNoFollow's
-// godoc: the name changed between its check and its open): it shows
-// neither the file nor its absence, so no call takes it for a missing key
-// file. OpenKeyFile answers it with no key; a Create writes nothing over
-// what is there; and a retry after ErrNotDurable answers it, keeps the
-// lease and later installs the file it wrote.
+// TestRacedRead checks that ErrRaced, which also matches fs.ErrNotExist,
+// shows neither a file nor its absence: from a read of the key file
+// (OpenRegularInRootNoFollow's godoc: the name changed between its check
+// and its open) or a lease wait (AcquireLease's: the lock file last found
+// replaced). OpenKeyFile answers it with no key; a Create writes nothing
+// over what is there; and a retry after ErrNotDurable answers it, keeps
+// the lease and later installs the file it wrote.
 func TestRacedRead(t *testing.T) {
 	t.Run("OpenKeyFile", func(t *testing.T) {
 		path := writeKeyFile(t, privateDir(t), keyFileText(t, "one key"), 0o600)
@@ -705,6 +721,18 @@ func TestRacedRead(t *testing.T) {
 		f, err := OpenKeyFile(t.Context(), path)
 		checkRefusal(t, f, err, path, []error{filesafe.ErrRaced}, []error{ErrKeyFileFormat})
 		checkNoLease(t, path)
+	})
+	t.Run("OpenKeyFile with a raced lease", func(t *testing.T) {
+		path := writeKeyFile(t, privateDir(t), keyFileText(t, "one key"), 0o600)
+		stubAcquireLease(t, func(_ context.Context, lockPath string) (*filesafe.Lease, error) {
+			if err := os.Remove(path); err != nil {
+				t.Errorf("remove the key file: %v", err)
+			}
+			raced := fmt.Errorf("%w: %s: %w", filesafe.ErrRaced, lockPath, &fs.PathError{Op: "open", Path: lockPath, Err: syscall.ENOENT})
+			return nil, fmt.Errorf("%w: %w", raced, context.DeadlineExceeded)
+		})
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, []error{filesafe.ErrRaced}, []error{ErrKeyFileChanged, ErrKeyFileInUse})
 	})
 	t.Run("Create", func(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")

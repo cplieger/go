@@ -39,10 +39,10 @@ var ErrRotationPending = errors.New("sealed: previous key not retired")
 // files a KeyFile holds: of Rotate and Retire over a missing file, a file
 // it neither installed nor wrote, or another lock file; of a Create retry
 // over another file; and of every call, OpenKeyFile's included, while the
-// path names no key directory or another than the one opened, before or
-// during its write. Nothing is installed. Once a person decides which file
-// is right, restart the app, or close the KeyFile and open the path again,
-// handing every holder of the old Sealer the new one.
+// path names no key directory (wrapping the lookup's error) or another
+// private one, before or during its write. Nothing is installed. Once a
+// person decides which file is right, restart the app, or close the
+// KeyFile, open the path again and hand the new Sealer to every holder.
 var ErrKeyFileChanged = errors.New("sealed: key file changed")
 
 // ErrNotDurable is the answer of a write filesafe could not report durable
@@ -65,12 +65,12 @@ var ErrKeyFileInUse = errors.New("sealed: key file in use")
 // id that does not match its key, or over 512 bytes.
 var ErrKeyFileFormat = errors.New("sealed: not a key file this release reads")
 
-// ErrUnsafeKeyFile is the refusal of a key file that another user could
-// read or replace: a symlink, not a regular file, owned by another user, a
-// mode with a bit outside 0600, in a directory that is a symlink or not
-// private, or beside a lock file that is a symlink, not a regular file,
-// another user's or open to group or other. It wraps filesafe's error where
-// filesafe made the check, a refused open or lookup it explains, and
-// filesafe.ErrModeUnsupported on a system where the module cannot check
-// owners and modes or take the lease (Windows, AIX and Solaris).
+// ErrUnsafeKeyFile is the refusal of a key file another user could read or
+// replace: a symlink, not a regular file, another user's, a mode with a bit
+// outside 0600, at a key directory path naming a symlink, a file or a
+// directory that is not private, or beside a lock file that is a symlink,
+// not a regular file, another user's or open to group or other. It wraps
+// filesafe's error where filesafe made the check, a refused open or lookup
+// it explains, and filesafe.ErrModeUnsupported where the module cannot
+// check owners and modes or take the lease (Windows, AIX and Solaris).
 var ErrUnsafeKeyFile = errors.New("sealed: key file not private")
