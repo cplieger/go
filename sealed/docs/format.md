@@ -35,7 +35,7 @@ A reader enforces these rules, and refuses a file that breaks one with `ErrKeyFi
 
 The reader also compares the bytes it read with the size the open descriptor reported. A file that was cut short or grew during the read is no ring and no proof of another file, so the read answers `io.ErrUnexpectedEOF`, or an error saying the file changed, instead of `ErrKeyFileFormat`.
 
-The file is written only as a whole, through filesafe's atomic write, so it is never partly written. Its mode is 0600, and an open also accepts 0400. Its owner is the app's effective user, and its directory admits no group or other access.
+The file is written only as a whole, through filesafe's atomic write, so it is never partly written. Its mode is 0600, and an open also accepts any other mode with no bit outside 0600, such as 0400. Its owner is the app's effective user, and its directory admits no group or other access.
 
 Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0600 in the key file's directory, which must exist. It is empty, nothing reads or writes its content, and it is not part of the format. A backup copies the key file alone, and a restored key file without a lock file gets a new one at its first open.
 

@@ -19,7 +19,7 @@ This page says what sealed protects, what it assumes and where its limits are, f
 - The owner and the mode bits say who else can reach them. The module does not read ACLs, so an ACL that lets another user read the key file or enter its directory, as macOS and ZFS NFSv4 datasets allow, is not refused.
 - A backup of the key file is kept as safe as the file itself, since it holds the same keys.
 - The clock is right. `Seal` and `Open` read `time.Now` themselves. Setting the clock back by an hour lengthens every live value's life by an hour, as it does for any expiring cookie.
-- One process on one host holds the key file, as [The key file](key-file.md#one-process-holds-the-file) describes. Its key directory, the directories above it and its lock file stay in place while a process holds it or waits for it.
+- One process on one host holds the key file, as [The key file](key-file.md#one-process-holds-the-file) describes. Its key directory, the directories above it and its lock file stay in place while a process holds it or waits for it, and nothing but sealed writes the key file while the app runs.
 
 ## Limits
 

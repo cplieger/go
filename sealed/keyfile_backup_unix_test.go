@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -167,8 +168,8 @@ func TestBackupCopies(t *testing.T) {
 	})
 }
 
-// TestRestorePrefix pins why docs/durability.md's restore checks both ids
-// before the copy goes into place: a two-key file cut after its current
+// TestRestorePrefix pins why docs/durability.md's backup checks both ids
+// before the copy gets its name: a two-key file cut after its current
 // line's line feed is itself a valid one-key file (docs/format.md's
 // grammar), so it opens holding no previous key, and the vectors' values,
 // sealed under that previous key, no longer open.
@@ -215,7 +216,7 @@ func docScripts(t *testing.T) (backup, restore string) {
 
 // tracedCommands are the commands the documented scripts run that write,
 // sync or check, which runScript logs.
-var tracedCommands = []string{"cmp", "dd", "ln", "mkdir", "mv", "sync"}
+var tracedCommands = []string{"chmod", "cmp", "dd", "ln", "mkdir", "mv", "stat", "sync"}
 
 // runScript runs script under sh with vars set first, through a PATH whose
 // traced commands log their arguments and then run the real one; a traced
@@ -287,33 +288,60 @@ func syncs(name string) func([]string) bool {
 	return func(args []string) bool { return len(args) == 1 && args[0] == name }
 }
 
-func fsyncsOutput(args []string) bool {
+func fsyncsOutput(args []string) bool { return ddConv(args, "fsync") }
+
+// createsExclusive reports whether a dd call creates its output with
+// O_EXCL, failing where a file is there.
+func createsExclusive(args []string) bool { return ddConv(args, "excl") }
+
+func ddConv(args []string, flag string) bool {
 	for _, a := range args {
-		if conv, ok := strings.CutPrefix(a, "conv="); ok && strings.Contains(conv, "fsync") {
+		if conv, ok := strings.CutPrefix(a, "conv="); ok && slices.Contains(strings.Split(conv, ","), flag) {
 			return true
 		}
 	}
 	return false
 }
 
-// TestBackupScript runs docs/durability.md's backup commands. fsync(2)
-// reports a writeback error only on a descriptor open when it happened, so
-// the copy is synced by the descriptor that wrote it (dd conv=fsync), and
-// its directory entry by a sync of the directory, after it; a new backup
-// directory is synced into its parent first. Every exit status is checked:
-// a failed sync stops the script there.
+// lastArg returns a check that a call's last argument is name.
+func lastArg(name string) func([]string) bool {
+	return func(args []string) bool { return len(args) > 0 && args[len(args)-1] == name }
+}
+
+// entries returns the names in dir, sorted (os.ReadDir).
+func entries(t *testing.T, dir string) []string {
+	t.Helper()
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, de := range des {
+		names = append(names, de.Name())
+	}
+	return names
+}
+
+// TestBackupScript runs docs/durability.md's backup commands. The copy is
+// synced by the descriptor that wrote it (fsync(2)), then its directory; a
+// new backup directory, one level only, is synced into its parent first.
+// The stage is created with O_EXCL and its 0600 checked before a key byte
+// goes in (a default ACL overrides the umask, acl(5)). Only a stage that
+// matches the key file and the ids gets the copy's name, by link(2), which
+// never replaces a file, so a failed run leaves nothing there.
 func TestBackupScript(t *testing.T) {
 	backup, _ := docScripts(t)
 	path := writeKeyFile(t, privateDir(t), keyFileText(t, "two keys"), 0o600)
+	ids := vectorIDs(t)["K2"] + " " + vectorIDs(t)["K1"]
 	parent := privateDir(t)
 	dir := filepath.Join(parent, "backups")
 	copyPath := filepath.Join(dir, "sealing.key.1")
-	calls, err := runScript(t, map[string]string{"key": path, "copy": copyPath}, backup, "")
+	calls, err := runScript(t, map[string]string{"key": path, "copy": copyPath, "ids": ids}, backup, "")
 	if err != nil {
 		t.Fatalf("the backup: %v", err)
 	}
-	checkCalls(t, calls, []string{"mkdir", "sync", "dd", "sync"}, map[int]func([]string) bool{
-		1: syncs(parent), 2: fsyncsOutput, 3: syncs(dir),
+	checkCalls(t, calls, []string{"mkdir", "sync", "dd", "chmod", "stat", "dd", "cmp", "ln", "sync"}, map[int]func([]string) bool{
+		1: syncs(parent), 2: createsExclusive, 5: fsyncsOutput, 7: lastArg(copyPath), 8: syncs(dir),
 	})
 	if got, want := statePath(t, copyPath).data, statePath(t, path).data; got != want {
 		t.Errorf("the copy holds %q, want the key file's %q", got, want)
@@ -321,61 +349,120 @@ func TestBackupScript(t *testing.T) {
 	if fi, err := os.Lstat(copyPath); err != nil || fi.Mode() != 0o600 {
 		t.Errorf("Lstat(the copy) = %v, %v; want mode 0600", fi, err)
 	}
-	t.Run("a failed sync", func(t *testing.T) {
-		copyPath := filepath.Join(privateDir(t), "backups", "sealing.key.1")
-		calls, err := runScript(t, map[string]string{"key": path, "copy": copyPath}, backup, "sync")
-		if err == nil {
-			t.Error("the backup with sync failing succeeded")
+	if got := entries(t, dir); !slices.Equal(got, []string{"sealing.key.1"}) {
+		t.Errorf("the backup directory holds %q, want the copy alone", got)
+	}
+	t.Run("into an existing directory", func(t *testing.T) {
+		copyPath := filepath.Join(parent, "sealing.key.2")
+		calls, err := runScript(t, map[string]string{"key": path, "copy": copyPath, "ids": ids}, backup, "")
+		if err != nil {
+			t.Fatalf("the backup: %v", err)
 		}
-		checkCalls(t, calls, []string{"mkdir", "sync"}, nil)
+		checkCalls(t, calls, []string{"sync", "dd", "chmod", "stat", "dd", "cmp", "ln", "sync"}, nil)
 	})
+	failures := []struct {
+		name, fail, ids, dir string
+		want                 []string
+	}{
+		{"a failed sync", "sync", ids, "backups", []string{"mkdir", "sync"}},
+		{"a failed chmod", "chmod", ids, "backups", []string{"mkdir", "sync", "dd", "chmod"}},
+		{"a failed mode check", "stat", ids, "backups", []string{"mkdir", "sync", "dd", "chmod", "stat"}},
+		{"a failed comparison", "cmp", ids, "backups", []string{"mkdir", "sync", "dd", "chmod", "stat", "dd", "cmp"}},
+		{"other ids", "", vectorIDs(t)["K2"], "backups", []string{"mkdir", "sync", "dd", "chmod", "stat", "dd", "cmp"}},
+		{"two missing directory levels", "", ids, filepath.Join("missing", "backups"), []string{"mkdir"}},
+	}
+	for _, c := range failures {
+		t.Run(c.name, func(t *testing.T) {
+			copyPath := filepath.Join(privateDir(t), c.dir, "sealing.key.1")
+			calls, err := runScript(t, map[string]string{"key": path, "copy": copyPath, "ids": c.ids}, backup, c.fail)
+			if err == nil {
+				t.Error("the backup succeeded")
+			}
+			checkCalls(t, calls, c.want, nil)
+			if !statePath(t, copyPath).absent {
+				t.Error("a file is at the copy's name")
+			}
+		})
+	}
 }
 
 // TestRestoreScript runs docs/durability.md's restore commands over a live
-// key file: the backup is staged in the key directory and synced by the
-// descriptor that wrote it (dd conv=fsync), checked, the old key file
-// linked to another name and that link synced into the directory before
-// the rename removes the key file's name (rename(2)), then the directory
-// synced again. A failed sync stops the script before the rename, leaving
-// the key file as it was.
+// key file: the backup is staged in the key directory under a name whose
+// length does not grow with the key file's (NAME_MAX), created with O_EXCL
+// at 0600 and synced by the descriptor that wrote it (dd conv=fsync), then
+// checked; the old key file is linked to another name, once across
+// retries, and that link synced into the directory before the rename
+// removes the key file's name (rename(2)), then the directory synced again.
 func TestRestoreScript(t *testing.T) {
 	_, restore := docScripts(t)
-	setup := func(t *testing.T) (dir, path, copyPath, old string) {
+	oneKey, twoKeys := keyFileText(t, "one key"), keyFileText(t, "two keys")
+	setup := func(t *testing.T, name string) (dir, path, copyPath string) {
 		t.Helper()
 		dir = privateDir(t)
-		path = writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
-		copyPath = writeKeyFile(t, privateDir(t), keyFileText(t, "two keys"), 0o600)
-		return dir, path, copyPath, keyFileText(t, "one key")
+		path = filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(oneKey), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir, path, writeKeyFile(t, privateDir(t), twoKeys, 0o600)
 	}
-	dir, path, copyPath, old := setup(t)
+	checkRestored := func(t *testing.T, dir, path string) {
+		t.Helper()
+		if got := statePath(t, path).data; got != twoKeys {
+			t.Errorf("the key file holds %q, want the backup's", got)
+		}
+		if fi, err := os.Lstat(path); err != nil || fi.Mode() != 0o600 {
+			t.Errorf("Lstat(the key file) = %v, %v; want mode 0600", fi, err)
+		}
+		if got := statePath(t, path+".old").data; got != oneKey {
+			t.Errorf("the old key file's link holds %q, want %q", got, oneKey)
+		}
+		if got, want := entries(t, dir), []string{filepath.Base(path), filepath.Base(path) + ".old"}; !slices.Equal(got, want) {
+			t.Errorf("the key directory holds %q, want %q", got, want)
+		}
+	}
+	dir, path, copyPath := setup(t, "sealing.key")
 	calls, err := runScript(t, map[string]string{"key": path, "copy": copyPath}, restore, "")
 	if err != nil {
 		t.Fatalf("the restore: %v", err)
 	}
-	checkCalls(t, calls, []string{"dd", "cmp", "ln", "sync", "mv", "sync"}, map[int]func([]string) bool{
-		0: fsyncsOutput,
-		2: func(args []string) bool { return len(args) > 0 && args[len(args)-2] == path },
-		3: syncs(dir),
-		4: func(args []string) bool { return len(args) > 0 && args[len(args)-1] == path },
-		5: syncs(dir),
+	checkCalls(t, calls, []string{"dd", "chmod", "stat", "dd", "cmp", "ln", "sync", "mv", "sync"}, map[int]func([]string) bool{
+		0: createsExclusive,
+		3: fsyncsOutput,
+		5: func(args []string) bool { return len(args) > 1 && args[len(args)-2] == path },
+		6: syncs(dir),
+		7: lastArg(path),
+		8: syncs(dir),
 	})
-	if got := statePath(t, path).data; got != keyFileText(t, "two keys") {
-		t.Errorf("the key file holds %q, want the backup's", got)
-	}
-	if fi, err := os.Lstat(path); err != nil || fi.Mode() != 0o600 {
-		t.Errorf("Lstat(the key file) = %v, %v; want mode 0600", fi, err)
-	}
-	if got := statePath(t, path+".old").data; got != old {
-		t.Errorf("the old key file's link holds %q, want %q", got, old)
-	}
-	t.Run("a failed sync", func(t *testing.T) {
-		_, path, copyPath, _ := setup(t)
+	checkRestored(t, dir, path)
+	t.Run("a failed sync, then a retry", func(t *testing.T) {
+		dir, path, copyPath := setup(t, "sealing.key")
 		before := statePath(t, path)
 		calls, err := runScript(t, map[string]string{"key": path, "copy": copyPath}, restore, "sync")
 		if err == nil {
 			t.Error("the restore with sync failing succeeded")
 		}
-		checkCalls(t, calls, []string{"dd", "cmp", "ln", "sync"}, nil)
+		checkCalls(t, calls, []string{"dd", "chmod", "stat", "dd", "cmp", "ln", "sync"}, nil)
 		checkUnchanged(t, path, before)
+		for _, name := range entries(t, dir) {
+			if name != filepath.Base(path) && name != filepath.Base(path)+".old" {
+				if err := os.Remove(filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		calls, err = runScript(t, map[string]string{"key": path, "copy": copyPath}, restore, "")
+		if err != nil {
+			t.Fatalf("the retry: %v", err)
+		}
+		checkCalls(t, calls, []string{"dd", "chmod", "stat", "dd", "cmp", "sync", "mv", "sync"}, nil)
+		checkUnchanged(t, path+".old", before)
+		checkRestored(t, dir, path)
+	})
+	t.Run("a 250-byte key file name", func(t *testing.T) {
+		dir, path, copyPath := setup(t, strings.Repeat("k", 250))
+		if _, err := runScript(t, map[string]string{"key": path, "copy": copyPath}, restore, ""); err != nil {
+			t.Fatalf("the restore: %v", err)
+		}
+		checkRestored(t, dir, path)
 	})
 }

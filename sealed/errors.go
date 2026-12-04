@@ -38,11 +38,11 @@ var ErrRotationPending = errors.New("sealed: previous key not retired")
 // ErrKeyFileChanged is the answer when the path no longer leads to the
 // files a KeyFile holds: of Rotate and Retire over a missing file, a file
 // it neither installed nor wrote, or another lock file; of a Create retry
-// over another file; and of every call, OpenKeyFile's included, while the
-// path names no key directory (wrapping the lookup's error) or another
-// private one, before or during its write. Nothing is installed. Once a
-// person decides which file is right, restart the app, or close the
-// KeyFile, open the path again and hand the new Sealer to every holder.
+// over another file; and of every call while the path names no key
+// directory (wrapping the lookup's error) or another private one, before or
+// during its write, OpenKeyFile's once its first look found the key file,
+// before which a missing directory gives a KeyFile holding no key. Nothing
+// is installed: decide which file is right, then restart or reopen.
 var ErrKeyFileChanged = errors.New("sealed: key file changed")
 
 // ErrNotDurable is the answer of a write filesafe could not report durable
@@ -50,8 +50,9 @@ var ErrKeyFileChanged = errors.New("sealed: key file changed")
 // found again before serving it, with no key; and of a Create, Rotate or
 // Retire, which installs nothing and keeps the lease while its file may be
 // at the path. Every file a crash can leave holds the key the Sealer seals
-// under. Retry the open, or the same call on the same KeyFile, once the
-// disk is fixed; another call over that file answers it and writes nothing.
+// under. Once the disk is fixed, open again after OpenKeyFile's, else retry
+// the call that wrote on the same KeyFile: another call over that file
+// answers ErrNotDurable at every try and writes nothing.
 var ErrNotDurable = errors.New("sealed: key file write not durable")
 
 // ErrKeyFileInUse is the answer of OpenKeyFile and Create when another
@@ -67,10 +68,10 @@ var ErrKeyFileFormat = errors.New("sealed: not a key file this release reads")
 
 // ErrUnsafeKeyFile is the refusal of a key file another user could read or
 // replace: a symlink, not a regular file, another user's, a mode with a bit
-// outside 0600, at a key directory path naming a symlink, a file or a
-// directory that is not private, or beside a lock file that is a symlink,
-// not a regular file, another user's or open to group or other. It wraps
-// filesafe's error where filesafe made the check, a refused open or lookup
-// it explains, and filesafe.ErrModeUnsupported where the module cannot
-// check owners and modes or take the lease (Windows, AIX and Solaris).
+// outside 0600, at a key directory path that, once found, names a symlink,
+// a file or a directory that is not private, or beside a lock file that is
+// a symlink, not a regular file, another user's or open to group or other.
+// It wraps filesafe's error where filesafe checked, a refused open or lookup
+// it explains, and filesafe.ErrModeUnsupported on Windows, AIX and Solaris.
+// At OpenKeyFile's first look, a file on the way matches syscall.ENOTDIR.
 var ErrUnsafeKeyFile = errors.New("sealed: key file not private")
