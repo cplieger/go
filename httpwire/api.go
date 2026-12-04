@@ -844,6 +844,8 @@ func (c *newChecker) document() *Schema {
 			c.fail("row %q is %s, but the document's operation is %s %s", ep.Name, pattern(c.t.Prefix, ep), op.method, op.path)
 		default:
 			c.security(ep, op, s)
+			c.successes(ep, op)
+			c.keyedHeaders(ep, op)
 			c.idempotencyPolicy(ep, op)
 			c.rawContent(ep, op)
 			c.conditionalParts(ep, op)
@@ -858,6 +860,58 @@ func (c *newChecker) document() *Schema {
 		}
 	}
 	return s
+}
+
+// successes matches op's success statuses (2xx, and 3xx but 304, which
+// conditionalParts holds) with the row's, one to one, each with a body
+// exactly where the row answers one, so a generated client reads every
+// success the row answers and only those.
+func (c *newChecker) successes(ep *Endpoint, op *operation) {
+	want := map[int]bool{primaryStatus(ep): true}
+	for _, s := range ep.Successes {
+		want[s.Status] = true
+	}
+	for _, st := range slices.Sorted(maps.Keys(op.responses)) {
+		if st >= 200 && st < 400 && st != http.StatusNotModified && !want[st] {
+			c.fail("row %q answers no %d, but the document's operation declares it", ep.Name, st)
+		}
+	}
+	for _, st := range slices.Sorted(maps.Keys(want)) {
+		r := op.responses[st]
+		switch body := successBody(ep, st); {
+		case r == nil:
+			c.fail("row %q answers %d, but the document's operation does not declare it", ep.Name, st)
+		case body && len(r.media) == 0:
+			c.fail("row %q answers %d with a body, but the document's %d declares none", ep.Name, st, st)
+		case !body && len(r.media) > 0:
+			c.fail("row %q answers %d with no body, but the document's %d declares one", ep.Name, st, st)
+		}
+	}
+}
+
+// successBody reports whether ep's success at st has a body.
+func successBody(ep *Endpoint, st int) bool {
+	switch ep.Kind {
+	case JSON:
+		_, body := declaredStatus(ep, st)
+		return body
+	case Redirect:
+		return false
+	}
+	return st != http.StatusNoContent
+}
+
+// keyedHeaders holds a Keyed row's operation to the headers the binder
+// requires of it, each a required header parameter.
+func (c *newChecker) keyedHeaders(ep *Endpoint, op *operation) {
+	if !ep.Keyed {
+		return
+	}
+	for _, h := range []string{headerIdempotencyKey, headerWireVersion} {
+		if p := op.params[paramKeyOf(inHeader, h)]; p == nil || !p.required {
+			c.fail("row %q is Keyed, but the document's operation does not require the %s header", ep.Name, h)
+		}
+	}
 }
 
 // rawContent matches a Raw row's ContentTypes with the media types its

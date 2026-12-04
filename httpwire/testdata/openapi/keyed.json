@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Job": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -14,6 +15,7 @@
         "type": "object"
       },
       "JobBody": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "type": "string"
@@ -29,6 +31,7 @@
         "type": "object"
       },
       "NoteBody": {
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string"
@@ -38,6 +41,7 @@
         "type": "object"
       },
       "RegisterBody": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string",
@@ -48,6 +52,7 @@
         "type": "object"
       },
       "User": {
+        "additionalProperties": false,
         "properties": {
           "created": {
             "type": "boolean"
@@ -163,7 +168,25 @@
           "scope": "credential,operation",
           "window_s": 600,
           "result": "jobs.read"
-        }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/jobs/quick": {
@@ -203,7 +226,25 @@
           "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
-        }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/jobs/{id}/retry": {
@@ -227,6 +268,22 @@
             "schema": {
               "type": "string",
               "x-max-bytes": 16
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -274,6 +331,22 @@
           {
             "in": "header",
             "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
             "required": true,
             "schema": {
               "type": "string"
@@ -399,7 +472,25 @@
           "scope": "credential,operation",
           "window_s": 600,
           "result": "users.read"
-        }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   }

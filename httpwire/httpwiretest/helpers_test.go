@@ -158,8 +158,8 @@ func fixtureScripts() map[string]script {
 		"GET /api/probe":              {body: goodProbe},
 		"GET /api/probe?escaped":      {body: `{"name":"<b>&</b>","state":"off","tags":["<",">"],"shape":{"kind":"square","side":2}}`},
 		"GET /api/probe?dated":        {body: strings.Replace(goodProbe, `"name"`, `"at":"2026-11-15T10:00:00.5+01:00","name"`, 1)},
-		"GET /api/probe/thing":        {body: goodProbe},
-		"GET /api/probe/a%2Fb":        {body: goodProbe},
+		"GET /api/probes/thing":       {body: goodProbe},
+		"GET /api/probes/a%2Fb":       {body: goodProbe},
 		"GET /api/probe?missing":      {refuse: "probe_missing"},
 		"POST /api/probe":             {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
 		"POST /api/probe?again":       {status: http.StatusOK, body: goodProbe},
@@ -244,7 +244,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	pfile.Kind, pfile.ContentTypes = httpwire.Raw, []string{"text/csv"}
 	paway := row("probe.away", http.MethodGet, "/probe/away", "Leave the probe", public)
 	paway.Kind = httpwire.Redirect
-	pitem := row("probe.item", http.MethodGet, "/probe/{name}", "Read a named probe", public)
+	pitem := row("probe.item", http.MethodGet, "/probes/{name}", "Read a named probe", public)
 	pitem.Params, pitem.Response = reflect.TypeFor[probeParams](), reflect.TypeFor[probe]()
 	plist := row("probe.list", http.MethodGet, "/probe/list", "List the probe's jobs", public)
 	plist.Query, plist.Response, plist.List = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true

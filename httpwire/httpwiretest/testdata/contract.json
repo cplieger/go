@@ -718,10 +718,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": [
-                        "idempotency_in_flight",
-                        "wire_mismatch"
-                      ],
+                      "enum": ["idempotency_in_flight", "wire_mismatch"],
                       "type": "string"
                     },
                     "message": {
@@ -923,7 +920,25 @@
           "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
-        }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/jobs/{id}": {
@@ -2405,7 +2420,7 @@
         "summary": "List the probe's jobs"
       }
     },
-    "/api/probe/{name}": {
+    "/api/probes/{name}": {
       "get": {
         "description": "Read a named probe.",
         "operationId": "probe.item",

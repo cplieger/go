@@ -322,7 +322,6 @@ func (p *parser) members(n *node, m map[string]any, at string) {
 		for _, name := range sortedKeys(props) {
 			n.props[name] = p.schema(props[name], pointer(pointer(at, "properties"), name))
 		}
-		n.closed = true
 	}
 	if v, ok := m["required"]; ok {
 		list, isList := v.([]any)

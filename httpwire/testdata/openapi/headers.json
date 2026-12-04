@@ -97,7 +97,7 @@
         "summary": "Read the agent"
       }
     },
-    "/api/agents/act": {
+    "/api/agent/act": {
       "post": {
         "description": "Runs one action as the calling agent.",
         "operationId": "agents.act",
@@ -174,12 +174,21 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
+                "additionalProperties": false,
                 "properties": {
                   "name": {
                     "type": "string",
@@ -198,6 +207,7 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "additionalProperties": false,
                   "properties": {
                     "id": {
                       "type": "string"
@@ -389,6 +399,7 @@
                 },
                 "x-events": {
                   "seen": {
+                    "additionalProperties": false,
                     "properties": {
                       "at": {
                         "type": "integer"
@@ -501,6 +512,7 @@
           "content": {
             "application/json": {
               "schema": {
+                "additionalProperties": false,
                 "properties": {
                   "name": {
                     "type": "string",

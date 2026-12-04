@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "ImportResult": {
+        "additionalProperties": false,
         "properties": {
           "bytes": {
             "type": "integer"

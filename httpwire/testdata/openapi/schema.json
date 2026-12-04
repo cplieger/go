@@ -6,6 +6,7 @@
         "type": "string"
       },
       "ErrorEnvelope": {
+        "additionalProperties": false,
         "properties": {
           "code": { "type": "string" },
           "fields": {
@@ -19,6 +20,7 @@
         "type": "object"
       },
       "FieldError": {
+        "additionalProperties": false,
         "properties": {
           "code": { "type": "string" },
           "message": { "type": "string" },
@@ -28,6 +30,7 @@
         "type": "object"
       },
       "Item": {
+        "additionalProperties": false,
         "description": "One item.",
         "properties": {
           "at": { "format": "date-time", "type": "string" },

@@ -491,6 +491,48 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 		seen[s.Status] = true
 	}
 	c.bodyTypes(ep, at)
+	c.pointerAnswers(ep, at)
+}
+
+func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
+	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
+		if pointerAnswer(t) {
+			c.fail("%s: answer type %v reaches Checked or List through a pointer, whose bounds read the value itself; use the value type", at, t)
+		}
+	}
+}
+
+func successTypes(ep *Endpoint) []reflect.Type {
+	out := make([]reflect.Type, 0, len(ep.Successes))
+	for _, s := range ep.Successes {
+		out = append(out, s.Response)
+	}
+	return out
+}
+
+// pointerAnswer reports a pointer to, or an embedded pointer to, an
+// answer that is or embeds Checked or List.
+func pointerAnswer(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	bounded := func(t reflect.Type) bool {
+		_, checked := checkedIndex(t)
+		_, list := listIndex(t)
+		return checked || list
+	}
+	if t.Kind() == reflect.Pointer {
+		return bounded(t.Elem())
+	}
+	if t.Kind() != reflect.Struct {
+		return false
+	}
+	for f := range t.Fields() {
+		if f.Anonymous && f.Type.Kind() == reflect.Pointer && bounded(f.Type.Elem()) {
+			return true
+		}
+	}
+	return false
 }
 
 // rawFields holds ContentTypes and Conditional to a Raw row, refusing an
@@ -959,8 +1001,29 @@ func (c *tableChecker) patterns(refs []rowRef) {
 			c.overlap(done, ep, err)
 			continue
 		}
+		for _, other := range done {
+			if other.Method == ep.Method && pathsMeet(other.Path, ep.Path) {
+				c.fail("rows %q and %q: %s and %s overlap, so a request built for one could reach the other", other.Name, ep.Name, pattern(c.t.Prefix, other), pattern(c.t.Prefix, ep))
+			}
+		}
 		done = append(done, ep)
 	}
+}
+
+// pathsMeet reports whether one request path can match both a and b,
+// which ServeMux accepts together when one is more specific: segment by
+// segment, two literals are equal or either is a wildcard.
+func pathsMeet(a, b string) bool {
+	as, bs := strings.Split(a, "/"), strings.Split(b, "/")
+	if len(as) != len(bs) {
+		return false
+	}
+	for i := range as {
+		if as[i] != bs[i] && !strings.HasPrefix(as[i], "{") && !strings.HasPrefix(bs[i], "{") {
+			return false
+		}
+	}
+	return true
 }
 
 // overlap names each registered row ep's pattern conflicts with.

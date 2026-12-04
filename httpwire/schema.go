@@ -79,9 +79,9 @@ const mediaJSON = "application/json"
 // schema keyword outside the closed set the validator reads (the README lists
 // it), a pattern [IsWirePattern] rejects, an unresolved $ref, a $ref cycle
 // with no object between, and an OpenAPI member wiregen never writes, naming
-// each in the joined error. An object schema with properties and no
-// additionalProperties admits no other member, as the decode refuses unknown
-// fields.
+// each in the joined error. An object schema with no additionalProperties
+// admits any other member (JSON Schema 2020-12 section 10.3.2.3), so a
+// closed type's schema states additionalProperties false.
 func ParseSchema(doc []byte) (*Schema, error) {
 	root, ok := decodeJSON(doc)
 	if !ok {
@@ -94,6 +94,9 @@ func ParseSchema(doc []byte) (*Schema, error) {
 	}
 	if len(p.errs) == 0 {
 		p.refuseCycles()
+	}
+	if len(p.errs) == 0 {
+		p.unionNames()
 	}
 	if err := errors.Join(p.errs...); err != nil {
 		return nil, err
@@ -170,6 +173,7 @@ func (p *parser) document(root any) {
 	if v, _ := m["openapi"].(string); !strings.HasPrefix(v, "3.1.") {
 		p.fail("/openapi", "openapi %q is not 3.1", m["openapi"])
 	}
+	p.info(m["info"])
 	if c, has := m["components"]; has {
 		p.componentSchemas(c)
 	}
@@ -183,6 +187,21 @@ func (p *parser) document(root any) {
 	}
 	for _, path := range sortedKeys(paths) {
 		p.pathItem(path, paths[path], pointer("/paths", path))
+	}
+}
+
+// info requires the info object's title and version strings (OpenAPI 3.1
+// sections 4.8.1 and 4.8.2).
+func (p *parser) info(v any) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		p.fail("/info", "the document has no info object")
+		return
+	}
+	for _, k := range []string{"title", "version"} {
+		if _, ok := m[k].(string); !ok {
+			p.fail("/info", "info has no %s string", k)
+		}
 	}
 }
 
@@ -354,6 +373,8 @@ func (p *parser) parameters(op *operation, v any, at string) {
 			p.fail(pat, "parameter has no schema")
 		case op.params[paramKeyOf(in, name)] != nil:
 			p.fail(pat, "parameter %s %q declared twice", in, name)
+		case in == inPath && m["required"] != true:
+			p.fail(pat, "a path parameter is required (OpenAPI 3.1 section 4.8.12.2)")
 		default:
 			required, _ := m["required"].(bool)
 			op.params[paramKeyOf(in, name)] = &param{schema: p.schema(m["schema"], pointer(pat, "schema")), required: required, form: p.form(m, pat)}
@@ -380,6 +401,10 @@ func (p *parser) requestBody(v any, at string) *requestBody {
 	if !ok {
 		return nil
 	}
+	if m["content"] == nil {
+		p.fail(at, "a request body has content (OpenAPI 3.1 section 4.8.13)")
+		return nil
+	}
 	required, _ := m["required"].(bool)
 	rb := &requestBody{required: required}
 	rb.schema, rb.media = p.content(m["content"], pointer(at, "content"))
@@ -402,6 +427,9 @@ func (p *parser) responses(op *operation, v any, at string) {
 		r, ok := p.object(m[key], rat, true, "description", "content", "headers")
 		if !ok {
 			continue
+		}
+		if _, ok := r["description"].(string); !ok {
+			p.fail(rat, "a response has a description string (OpenAPI 3.1 section 4.8.17)")
 		}
 		resp := &response{}
 		if c, ok := r["content"]; ok {
@@ -470,8 +498,7 @@ func (p *parser) schemaMap(v any, at string) {
 
 const componentsRef = "#/components/schemas/"
 
-// resolve points every $ref at its component and fills each union's member
-// names, which need the cases resolved.
+// resolve points every $ref at its component.
 func (p *parser) resolve() {
 	for _, n := range p.refs {
 		name, ok := strings.CutPrefix(n.ref, componentsRef)
@@ -485,9 +512,11 @@ func (p *parser) resolve() {
 		}
 		n.target = target
 	}
-	if len(p.errs) > 0 {
-		return
-	}
+}
+
+// unionNames fills each union's member names, which follow its cases'
+// $refs, so it runs once refuseCycles proved they end.
+func (p *parser) unionNames() {
 	for _, u := range p.unions {
 		u.names = map[string]bool{}
 		for _, c := range u.cases {

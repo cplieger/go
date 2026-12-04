@@ -98,7 +98,7 @@ func headerTable(t *testing.T) *httpwire.Table {
 				Events: []httpwire.Event{{Name: "seen", Data: reflect.TypeFor[seenEvent]()}},
 			},
 			{
-				Name: "agents.act", Method: http.MethodPost, Path: "/agents/act", Summary: "Act as the agent",
+				Name: "agents.act", Method: http.MethodPost, Path: "/agent/act", Summary: "Act as the agent",
 				Description: "Runs one action as the calling agent.", Request: reflect.TypeFor[agentBody](), Response: reflect.TypeFor[agentAct](),
 				Headers: h, Access: session, Keyed: true,
 			},
@@ -384,7 +384,7 @@ func TestHeadersDecodeOrder(t *testing.T) {
 func TestHeadersInTheFingerprint(t *testing.T) {
 	h := newHeaderAPI(t)
 	act := func(header ...string) *httptest.ResponseRecorder {
-		return answer(h.api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), append(header, "Wire-Version", h.version)...))
+		return answer(h.api, keyedRequest(http.MethodPost, "/api/agent/act", `{"name":"a"}`, testKey("k"), append(header, "Wire-Version", h.version)...))
 	}
 	first := act("Grelot-Session", "abc", "Grelot-As", "bot")
 	if first.Code != http.StatusOK || h.acted() != 1 {
@@ -472,7 +472,7 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 			api, runs := build(t)
 			version := httpwire.WireVersion(headerDoc(t))
 			act := func(as string) *httptest.ResponseRecorder {
-				return answer(api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod", "Wire-Version", version))
+				return answer(api, keyedRequest(http.MethodPost, "/api/agent/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod", "Wire-Version", version))
 			}
 			first := act("bot")
 			if first.Code != http.StatusOK || runs() != 1 {

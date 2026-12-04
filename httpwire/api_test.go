@@ -354,7 +354,7 @@ func TestNewRefusesADocumentOffTheRowTypes(t *testing.T) {
 			`row "jobs.get": Params field "id" has no path parameter in the document`,
 		}},
 		"a path parameter the document leaves optional": {doc(setParams("/api/jobs/{id}", "get", param("path", "id", false))), []string{
-			`row "jobs.get": Params field "id" is required, but the document's parameter is optional`,
+			`a path parameter is required (OpenAPI 3.1 section 4.8.12.2)`,
 		}},
 		"a request body the document lacks": {doc(func(paths map[string]any) { delete(opOf(paths, "/api/jobs", "post"), "requestBody") }), []string{
 			`row "jobs.start": the row takes a application/json request body, but the document's operation has none`,

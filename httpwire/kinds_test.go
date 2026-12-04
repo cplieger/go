@@ -40,7 +40,12 @@ func writesStatus(code int) http.HandlerFunc {
 func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 	declare204 := func(name string) func(*apiCase) {
 		return func(c *apiCase) {
-			row(c.tb, name).Successes = []httpwire.Success{{Status: http.StatusNoContent}}
+			ep := row(c.tb, name)
+			ep.Successes = []httpwire.Success{{Status: http.StatusNoContent}}
+			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
+				op := paths["/api"+ep.Path].(map[string]any)[strings.ToLower(ep.Method)].(map[string]any)
+				op["responses"].(map[string]any)["204"] = map[string]any{"description": "No Content"}
+			}))
 		}
 	}
 	for name, tc := range map[string]struct {

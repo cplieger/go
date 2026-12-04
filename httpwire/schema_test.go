@@ -333,7 +333,8 @@ func TestNilSchemaChecksNothingKnown(t *testing.T) {
 
 // JSON Schema 2020-12 section 10.3.2.3: additionalProperties false admits no
 // other member, true admits any, and a schema checks each other member's
-// value; an object with properties and no additionalProperties is closed.
+// value; an object with properties and no additionalProperties admits any
+// other member, as JSON Schema 2020-12 section 10.3.2.3 reads it.
 func TestAdditionalProperties(t *testing.T) {
 	for _, c := range []struct {
 		name, addl, body string
@@ -345,7 +346,7 @@ func TestAdditionalProperties(t *testing.T) {
 		{"true still checks a declared member", `,"additionalProperties":true`, `{"a":"x"}`, []string{"a=malformed"}},
 		{"a schema refuses another member off it", `,"additionalProperties":{"type":"integer"}`, `{"a":1,"unknown":"x"}`, []string{"unknown=malformed"}},
 		{"a schema admits another member on it", `,"additionalProperties":{"type":"integer"}`, `{"a":1,"unknown":3}`, nil},
-		{"omitted is closed", ``, `{"a":1,"unknown":2}`, []string{"unknown=unknown"}},
+		{"omitted admits another member", ``, `{"a":1,"unknown":2}`, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, err := httpwire.ParseSchema([]byte(schemaDoc(`{"Root":{"type":"object","properties":{"a":{"type":"integer"}}` + c.addl + `}}`)))

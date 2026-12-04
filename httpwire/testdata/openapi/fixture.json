@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Changed": {
+        "additionalProperties": false,
         "properties": {
           "kinds": {
             "items": {
@@ -14,6 +15,7 @@
         "type": "object"
       },
       "Job": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -23,6 +25,7 @@
         "type": "object"
       },
       "Nudge": {
+        "additionalProperties": false,
         "properties": {
           "at": {
             "type": "integer"
@@ -32,6 +35,7 @@
         "type": "object"
       },
       "OtherBody": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string"
@@ -41,6 +45,7 @@
         "type": "object"
       },
       "StartRequest": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "type": "string"
@@ -219,6 +224,14 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
             "required": true,
             "schema": {
               "type": "string"
