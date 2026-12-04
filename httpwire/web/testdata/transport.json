@@ -97,24 +97,42 @@
   "cases": [
     {
       "name": "read answers the tag a save sends",
-      "row": "notes.read",
-      "params": {
-        "id": "n1"
-      },
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "headers": {}
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
-        "data": {
-          "id": "n1",
-          "text": "first",
-          "tag": "0123456789abcdef.7"
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
         }
-      },
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -127,32 +145,68 @@
     },
     {
       "name": "save sends the read's tag as If-Match",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "second"
-      },
-      "tag": "0123456789abcdef.7",
-      "request": {
+      "spec": {
         "method": "PUT",
         "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
         "headers": {
-          "Content-Type": "application/json",
-          "If-Match": "\"0123456789abcdef.7\"",
-          "Wire-Version": "0123456789abcdef"
-        }
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
-        "data": {
-          "id": "n1",
-          "text": "second",
-          "tag": "0123456789abcdef.8"
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "second",
+              "tag": "0123456789abcdef.8"
+            }
+          }
         }
-      },
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -165,91 +219,147 @@
     },
     {
       "name": "save over a newer tag is stale",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "third"
-      },
-      "tag": "0123456789abcdef.7",
-      "request": {
+      "spec": {
         "method": "PUT",
         "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
         "headers": {
-          "Content-Type": "application/json",
-          "If-Match": "\"0123456789abcdef.7\"",
-          "Wire-Version": "0123456789abcdef"
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "third"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "stale_version"
+          }
         }
-      },
-      "answer": {
-        "kind": "refuse",
-        "code": "stale_version"
-      },
+      ],
       "want": {
         "ok": false,
         "failure": "http",
         "status": 412,
-        "code": "stale_version"
-      }
-    },
-    {
-      "name": "save with a bare revision sends nothing",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "fourth"
-      },
-      "tag": "7",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "save with a revision past 2^64-1 sends nothing",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "fifth"
-      },
-      "tag": "0123456789abcdef.18446744073709551616",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
+        "code": "stale_version",
+        "noEffect": true,
+        "preLookup": false
       }
     },
     {
       "name": "register first run answers 201",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "answer",
-        "status": 201,
-        "data": {
-          "id": "u1",
-          "name": "ada"
-        }
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 201,
+            "data": {
+              "id": "u1",
+              "name": "ada"
+            }
+          }
+        }
+      ],
       "want": {
         "ok": true,
         "status": 201,
@@ -261,29 +371,79 @@
     },
     {
       "name": "register resent with its key replays 200",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
-        "data": {
-          "id": "u1",
-          "name": "ada"
-        }
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "u1",
+              "name": "ada"
+            }
+          }
+        }
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -294,138 +454,210 @@
       }
     },
     {
-      "name": "register with a key outside base64url sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "grace"
-      },
-      "key": "a\"b\\c",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
       "name": "register while its first run is in flight",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "refuse",
-        "code": "idempotency_in_flight"
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "idempotency_in_flight",
+            "retryAfterMs": 1000
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "http",
         "status": 409,
-        "code": "idempotency_in_flight"
+        "code": "idempotency_in_flight",
+        "noEffect": true,
+        "preLookup": false,
+        "retryAfterMs": 1000
       }
     },
     {
-      "name": "register with an empty key sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "register with a 21-character key sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "kkkkkkkkkkkkkkkkkkkkk",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "register with a 256-byte key sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "register refused with a code outside its union is decode",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "name": "register refused with a code outside its union is refused",
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "raw",
-        "status": 412,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
-        },
-        "body": "{\"code\":\"stale_version\",\"message\":\"stale version\",\"remediation\":\"Read the row again, reapply the change, and resend with the new tag.\",\"request_id\":\"req-1\"}"
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 412,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"stale_version\",\"message\":\"stale version\",\"remediation\":\"Read the row again, reapply the change, and resend with the new tag.\",\"request_id\":\"req-1\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
-        "failure": "decode",
-        "status": 412
+        "failure": "refused",
+        "status": 412,
+        "code": "stale_version"
       }
     },
     {
       "name": "held wait answers 200 with a body",
-      "row": "events.wait",
-      "params": {},
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/events/wait",
-        "headers": {}
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["held_limit"],
+        "noEffect": ["held_limit"],
+        "preLookup": ["held_limit"]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
-        "data": {
-          "kind": "jobs"
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "kind": "jobs"
+            }
+          }
         }
-      },
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -436,17 +668,40 @@
     },
     {
       "name": "held wait answers 204 with none",
-      "row": "events.wait",
-      "params": {},
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/events/wait",
-        "headers": {}
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["held_limit"],
+        "noEffect": ["held_limit"],
+        "preLookup": ["held_limit"]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 204
-      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 204
+          }
+        }
+      ],
       "want": {
         "ok": true,
         "status": 204
@@ -454,23 +709,46 @@
     },
     {
       "name": "held wait answering an undeclared 202 is decode",
-      "row": "events.wait",
-      "params": {},
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/events/wait",
-        "headers": {}
-      },
-      "answer": {
-        "kind": "raw",
-        "status": 202,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
         },
-        "body": "{\"kind\":\"jobs\"}"
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["held_limit"],
+        "noEffect": ["held_limit"],
+        "preLookup": ["held_limit"]
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 202,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"kind\":\"jobs\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "decode",
@@ -478,59 +756,127 @@
       }
     },
     {
-      "name": "read refused with a body that is no envelope is decode",
-      "row": "notes.read",
-      "params": {
-        "id": "n1"
-      },
-      "request": {
+      "name": "read refused with a body that is no envelope is unexpected",
+      "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "headers": {}
-      },
-      "answer": {
-        "kind": "raw",
-        "status": 500,
-        "headers": {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
         },
-        "body": "oops"
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 500,
+            "headers": {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "oops"
+          }
+        }
+      ],
       "want": {
         "ok": false,
-        "failure": "decode",
+        "failure": "unexpected",
         "status": 500
       }
     },
     {
       "name": "register answering an undeclared 202 is decode",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "raw",
-        "status": 202,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
-        },
-        "body": "{\"id\":\"u1\",\"name\":\"ada\"}"
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 202,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"u1\",\"name\":\"ada\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "decode",
@@ -539,29 +885,301 @@
     },
     {
       "name": "read answering a note with no tag is decode",
-      "row": "notes.read",
-      "params": {
-        "id": "n1"
-      },
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "headers": {}
-      },
-      "answer": {
-        "kind": "raw",
-        "status": 200,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
         },
-        "body": "{\"id\":\"n1\",\"text\":\"first\"}"
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "decode",
         "status": 200
+      }
+    },
+    {
+      "name": "read with no answer is network, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "network"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "network",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "read redirected is unexpected at status 0",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "opaqueRedirect"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 0
+      }
+    },
+    {
+      "name": "read cut after its headers is truncated",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "cutAfter",
+            "bytes": 8,
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "truncated",
+        "status": 200
+      }
+    },
+    {
+      "name": "read answered after its timeout is timeout, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
+      },
+      "opts": {
+        "timeoutMs": 20
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "delay",
+            "ms": 10000,
+            "answer": {
+              "kind": "answer",
+              "status": 200,
+              "data": {
+                "id": "n1",
+                "text": "first",
+                "tag": "0123456789abcdef.7"
+              }
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "timeout",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "read cancelled before it is sent is cancelled, not sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
+      },
+      "opts": {
+        "abort": "beforeSend"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": false
+      }
+    },
+    {
+      "name": "read cancelled during its body is cancelled, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["not_found", "rate_limited"],
+        "noEffect": ["rate_limited"],
+        "preLookup": ["rate_limited"]
+      },
+      "opts": {
+        "abort": "duringBody"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": true
       }
     }
   ]

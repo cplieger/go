@@ -54,20 +54,32 @@ describe("both entries in Node.js", () => {
     expect(seen).toEqual([1, 2]);
   });
 
-  it("serves every transport case a client sends", async () => {
-    const sent = TRANSPORT_FIXTURE.cases.filter((c) => c.request !== undefined);
-    expect(sent.length).toBeGreaterThan(0);
-    for (const c of sent) {
-      const req = c.request as NonNullable<typeof c.request>;
+  it("serves every transport case whose answers a server writes", async () => {
+    const written = TRANSPORT_FIXTURE.cases.filter(
+      (c) =>
+        c.exchanges.length > 0 &&
+        c.exchanges.every((x) => ["answer", "refuse", "raw"].includes(x.answer.kind)),
+    );
+    expect(written.length).toBeGreaterThan(0);
+    for (const c of written) {
       const s = serveTransportCase(c);
-      const res = await s.fetch(new URL(req.path, "http://api.test").href, {
-        method: req.method,
-        headers: req.headers,
-        ...(c.body === undefined ? {} : { body: JSON.stringify(c.body) }),
-      });
-      await res.arrayBuffer();
-      expect(res.status, c.name).toBe(c.want.status);
-      expect(s.sent, c.name).toHaveLength(1);
+      for (const x of c.exchanges) {
+        const res = await s.fetch(new URL(x.request.path, "http://api.test").href, {
+          method: x.request.method,
+          headers: x.request.headers,
+          ...(c.spec.body?.kind === "json" ? { body: JSON.stringify(c.spec.body.value) } : {}),
+        });
+        await res.arrayBuffer();
+        const a = x.answer;
+        const status =
+          a.kind === "refuse"
+            ? TRANSPORT_FIXTURE.errorCodes[a.code]?.status
+            : "status" in a
+              ? a.status
+              : 0;
+        expect(res.status, c.name).toBe(status);
+      }
+      expect(s.sent, c.name).toHaveLength(c.exchanges.length);
     }
   });
 });

@@ -221,6 +221,7 @@ describe("refuse", () => {
     f.refuse(jobsGet, "job_missing", {
       reason: "deleted",
       fields: [{ path: "id", code: "unknown", message: "No such job." }],
+      retryAfterMs: 1500,
     });
     const r = await f.fetch("https://x.invalid/api/jobs/a");
     expect(r.status).toBe(404);
@@ -234,6 +235,7 @@ describe("refuse", () => {
       request_id: r.headers.get("X-Request-Id"),
       reason: "deleted",
       fields: [{ path: "id", code: "unknown", message: "No such job." }],
+      retry_after_ms: 1500,
     });
   });
 
@@ -265,6 +267,9 @@ describe("refuse", () => {
     const f = fake();
     expect(() => {
       f.refuse(jobsGet, "job_missing", { reason: "Not A Code" });
+    }).toThrow(/not a valid envelope/);
+    expect(() => {
+      f.refuse(jobsGet, "job_missing", { retryAfterMs: -1 });
     }).toThrow(/not a valid envelope/);
     const fields = Array.from({ length: 101 }, () => ({ path: "", code: "x", message: "" }));
     expect(() => {

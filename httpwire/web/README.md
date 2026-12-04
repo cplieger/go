@@ -64,7 +64,7 @@ The package calls no member a non-secure context lacks (`crypto.randomUUID`, `cr
 - `ENVELOPE_FIXTURES` holds the envelopes both decoders accept or refuse, each `{ name, body, valid }`.
 - `PAGE_FIXTURES` holds three page tables with the answer `httpserver.PageMatcher` gives for each path, which a client-side router is held to. A case marked `serverOnly` holds a dot segment a browser's URL parser removes before a router sees the path.
 - `createFakeServer({ endpoints, wireVersion, errorCodes })` returns a `fetch` that answers only what the generated rows can answer. `answer(ep, data, { status })` runs the row's own decoder on `data` first, `refuse(ep, code)` writes an envelope for a code of the row's union, `stream()` pushes frames to the `events.stream` row's connections, and `calls` lists what the client sent. A request to a row with no answer, or to no row, rejects and is reported through `reportError` where the runtime has it (browsers, Deno and Bun, not Node.js), so a client that swallows the rejection still fails its test.
-- `TRANSPORT_FIXTURE` is the contract every transport over this wire passes: each case names a row, the arguments its generated function takes, the request the client must send (or none), what the server answers, and the result the client must give. `serveTransportCase(c)` serves one case and records the requests:
+- `TRANSPORT_FIXTURE` is the contract every transport over this wire passes: each case gives the `EndpointSpec` and options the transport is called with, the requests it must send in order (none when it must send nothing), what the server does with each (an answer, a refusal, a raw answer, no answer, an opaque redirect, a body cut after some bytes, or a delay), and the `ClientResult` arm the transport must give. `serveTransportCase(c)` serves one case and records the requests:
 
 ```ts
 import { serveTransportCase, TRANSPORT_FIXTURE } from "@cplieger/httpwire/testing";
@@ -72,15 +72,14 @@ import { serveTransportCase, TRANSPORT_FIXTURE } from "@cplieger/httpwire/testin
 for (const c of TRANSPORT_FIXTURE.cases) {
   it(c.name, async () => {
     const served = serveTransportCase(c);
-    const result = await callRow(served.fetch, c); // your client's function for c.row
-    expect(result).toEqual(c.want);
-    expect(served.sent).toHaveLength(c.request === undefined ? 0 : 1);
-    const req = served.sent[0];
-    if (c.request !== undefined && req !== undefined) {
-      expect(req.method).toBe(c.request.method);
-      expect(new URL(req.url).pathname).toBe(c.request.path);
-      for (const [name, value] of Object.entries(c.request.headers)) {
-        expect(req.headers.get(name)).toBe(value);
+    const result = await callTransport(served.fetch, c.spec, c.opts); // your transport
+    expect(result).toMatchObject(c.want);
+    expect(served.sent).toHaveLength(c.exchanges.length);
+    for (const [i, x] of c.exchanges.entries()) {
+      const req = served.sent[i];
+      expect(req?.method).toBe(x.request.method);
+      for (const [name, value] of Object.entries(x.request.headers)) {
+        expect(req?.headers.get(name)).toBe(value);
       }
     }
   });

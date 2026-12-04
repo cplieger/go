@@ -73,8 +73,8 @@ export interface AnswerOptions {
 }
 
 /**
- * A refusal's status (the catalog's when absent), its envelope's `reason` and `fields`, and the
- * path parameters it is limited to.
+ * A refusal's status (the catalog's when absent), its envelope's `reason`, `fields` and
+ * `retry_after_ms`, and the path parameters it is limited to.
  */
 export interface RefuseOptions {
   /** The status to refuse with, from 400 to 599 and the catalog's when it names the code. */
@@ -83,6 +83,8 @@ export interface RefuseOptions {
   readonly reason?: string;
   /** The envelope's `fields`. */
   readonly fields?: readonly FieldError[];
+  /** The envelope's `retry_after_ms`. */
+  readonly retryAfterMs?: number;
   /** Refuse only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
 }
@@ -522,6 +524,7 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       const extra = {
         ...(r.reason === undefined ? {} : { reason: r.reason }),
         ...(r.fields === undefined ? {} : { fields: r.fields }),
+        ...(r.retryAfterMs === undefined ? {} : { retry_after_ms: r.retryAfterMs }),
       };
       if (decodeEnvelope({ ...base, ...extra, request_id: "fake-0" }) === undefined) {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);

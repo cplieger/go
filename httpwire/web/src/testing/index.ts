@@ -17,8 +17,13 @@ export { serveTransportCase, TRANSPORT_FIXTURE } from "./transport-fixture.js";
 export type { ServedCase } from "./transport-fixture.js";
 export type {
   TransportAnswer,
+  TransportAnswerShape,
+  TransportBody,
   TransportCase,
+  TransportExchange,
   TransportFixture,
+  TransportOptions,
   TransportRequest,
+  TransportSpec,
   TransportWant,
 } from "./transport.js";

@@ -1,5 +1,11 @@
 import { createFakeServer, type GeneratedEndpoint } from "./fake.js";
-import type { TransportCase, TransportFixture } from "./transport.js";
+import type {
+  TransportAnswer,
+  TransportCase,
+  TransportFixture,
+  TransportRequest,
+  TransportSpec,
+} from "./transport.js";
 
 // The rows' decoders, written as the generated client writes them: required members checked,
 // and a row with several success statuses switching on the status.
@@ -56,13 +62,32 @@ function decodeNudge(v: unknown, status: number): Nudge | undefined {
   return { kind: text(record(v), "kind") };
 }
 
+const READ_CODES = ["not_found", "rate_limited"];
+const SAVE_CODES = [
+  "bad_body",
+  "if_match_invalid",
+  "if_match_required",
+  "not_found",
+  "stale_version",
+  "wire_mismatch",
+];
+const REGISTER_CODES = [
+  "bad_body",
+  "idempotency_in_flight",
+  "idempotency_key_invalid",
+  "idempotency_key_required",
+  "idempotency_key_reused",
+  "wire_mismatch",
+];
+const WAIT_CODES = ["held_limit"];
+
 const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
   "notes.read": {
     name: "notes.read",
     method: "GET",
     path: "/api/notes/{id}",
     decode: decodeNote,
-    codes: ["not_found", "rate_limited"],
+    codes: READ_CODES,
     statuses: [200],
   },
   "notes.save": {
@@ -70,14 +95,7 @@ const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
     method: "PUT",
     path: "/api/notes/{id}",
     decode: decodeNote,
-    codes: [
-      "bad_body",
-      "if_match_invalid",
-      "if_match_required",
-      "not_found",
-      "stale_version",
-      "wire_mismatch",
-    ],
+    codes: SAVE_CODES,
     statuses: [200],
   },
   "users.register": {
@@ -85,14 +103,7 @@ const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
     method: "POST",
     path: "/api/users",
     decode: decodeUser,
-    codes: [
-      "bad_body",
-      "idempotency_in_flight",
-      "idempotency_key_invalid",
-      "idempotency_key_required",
-      "idempotency_key_reused",
-      "wire_mismatch",
-    ],
+    codes: REGISTER_CODES,
     statuses: [201, 200],
   },
   "events.wait": {
@@ -100,18 +111,100 @@ const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
     method: "GET",
     path: "/api/events/wait",
     decode: decodeNudge,
-    codes: ["held_limit"],
+    codes: WAIT_CODES,
     statuses: [200, 204],
   },
 };
 
+const WIRE = "0123456789abcdef";
+const KEY = "00000000-0000-4000-8000-000000000000";
+const TAG = '"0123456789abcdef.7"';
+const NONE = { query: [], headers: [] };
+
+// Each spec's noEffect and preLookup are the catalog's NoEffect and PreLookup flags of its codes.
+const readSpec: TransportSpec = {
+  method: "GET",
+  path: "/api/notes/n1",
+  operation: "notes.read",
+  route: "GET /api/notes/{id}",
+  answers: { 200: { body: "json" } },
+  declared: NONE,
+  codes: READ_CODES,
+  noEffect: ["rate_limited"],
+  preLookup: ["rate_limited"],
+};
+
+const saveSpec = (text: string): TransportSpec => ({
+  method: "PUT",
+  path: "/api/notes/n1",
+  operation: "notes.save",
+  route: "PUT /api/notes/{id}",
+  headers: { "If-Match": TAG },
+  body: { kind: "json", value: { text } },
+  answers: { 200: { body: "json" } },
+  declared: NONE,
+  codes: SAVE_CODES,
+  noEffect: ["bad_body", "if_match_invalid", "if_match_required", "stale_version", "wire_mismatch"],
+  preLookup: ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"],
+});
+
+const registerSpec: TransportSpec = {
+  method: "POST",
+  path: "/api/users",
+  operation: "users.register",
+  route: "POST /api/users",
+  body: { kind: "json", value: { name: "ada" } },
+  answers: { 201: { body: "json" }, 200: { body: "json" } },
+  declared: NONE,
+  codes: REGISTER_CODES,
+  noEffect: REGISTER_CODES,
+  preLookup: ["bad_body", "idempotency_key_invalid", "idempotency_key_required", "wire_mismatch"],
+  replay: { windowMs: 90_000 },
+};
+
+const waitSpec: TransportSpec = {
+  method: "GET",
+  path: "/api/events/wait",
+  operation: "events.wait",
+  route: "GET /api/events/wait",
+  answers: { 200: { body: "json" }, 204: { body: "none" } },
+  declared: NONE,
+  codes: WAIT_CODES,
+  noEffect: WAIT_CODES,
+  preLookup: WAIT_CODES,
+};
+
+const readRequest: TransportRequest = { method: "GET", path: "/api/notes/n1", headers: {} };
+const saveRequest: TransportRequest = {
+  method: "PUT",
+  path: "/api/notes/n1",
+  headers: { "Content-Type": "application/json", "If-Match": TAG, "Wire-Version": WIRE },
+};
+const registerRequest: TransportRequest = {
+  method: "POST",
+  path: "/api/users",
+  headers: {
+    "Content-Type": "application/json",
+    "Idempotency-Key": `"${KEY}"`,
+    "Wire-Version": WIRE,
+  },
+};
+const waitRequest: TransportRequest = { method: "GET", path: "/api/events/wait", headers: {} };
+
+const NOTE = { id: "n1", text: "first", tag: "0123456789abcdef.7" };
+const JSON_HEADERS = {
+  "Content-Type": "application/json",
+  "Wire-Version": WIRE,
+  "X-Request-Id": "req-1",
+};
+
 /**
- * The shared contract case of a generated client and its transport, over four rows: a read whose
- * tag a save sends as `If-Match`, a `Keyed` 201-or-200 write, and a held 200-or-204 read. The
- * same cases sit in httpwire's Go test, which accepts every header they send.
+ * The shared contract cases of a transport, over four rows: a read whose tag a save sends as
+ * `If-Match`, a `Keyed` 201-or-200 write, and a held 200-or-204 read. httpwire's Go test holds
+ * every header they send to its parse and every flag to its catalog.
  */
 export const TRANSPORT_FIXTURE: TransportFixture = {
-  wireVersion: "0123456789abcdef",
+  wireVersion: WIRE,
   errorCodes: {
     bad_body: {
       status: 400,
@@ -162,36 +255,23 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
   cases: [
     {
       name: "read answers the tag a save sends",
-      row: "notes.read",
-      params: { id: "n1" },
-      request: { method: "GET", path: "/api/notes/n1", headers: {} },
-      answer: {
-        kind: "answer",
-        status: 200,
-        data: { id: "n1", text: "first", tag: "0123456789abcdef.7" },
-      },
-      want: { ok: true, status: 200, data: { id: "n1", text: "first", tag: "0123456789abcdef.7" } },
+      spec: readSpec,
+      exchanges: [{ request: readRequest, answer: { kind: "answer", status: 200, data: NOTE } }],
+      want: { ok: true, status: 200, data: NOTE },
     },
     {
       name: "save sends the read's tag as If-Match",
-      row: "notes.save",
-      params: { id: "n1" },
-      body: { text: "second" },
-      tag: "0123456789abcdef.7",
-      request: {
-        method: "PUT",
-        path: "/api/notes/n1",
-        headers: {
-          "Content-Type": "application/json",
-          "If-Match": '"0123456789abcdef.7"',
-          "Wire-Version": "0123456789abcdef",
+      spec: saveSpec("second"),
+      exchanges: [
+        {
+          request: saveRequest,
+          answer: {
+            kind: "answer",
+            status: 200,
+            data: { id: "n1", text: "second", tag: "0123456789abcdef.8" },
+          },
         },
-      },
-      answer: {
-        kind: "answer",
-        status: 200,
-        data: { id: "n1", text: "second", tag: "0123456789abcdef.8" },
-      },
+      ],
       want: {
         ok: true,
         status: 200,
@@ -200,253 +280,219 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
     },
     {
       name: "save over a newer tag is stale",
-      row: "notes.save",
-      params: { id: "n1" },
-      body: { text: "third" },
-      tag: "0123456789abcdef.7",
-      request: {
-        method: "PUT",
-        path: "/api/notes/n1",
-        headers: {
-          "Content-Type": "application/json",
-          "If-Match": '"0123456789abcdef.7"',
-          "Wire-Version": "0123456789abcdef",
-        },
+      spec: saveSpec("third"),
+      exchanges: [{ request: saveRequest, answer: { kind: "refuse", code: "stale_version" } }],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 412,
+        code: "stale_version",
+        noEffect: true,
+        preLookup: false,
       },
-      answer: { kind: "refuse", code: "stale_version" },
-      want: { ok: false, failure: "http", status: 412, code: "stale_version" },
-    },
-    {
-      name: "save with a bare revision sends nothing",
-      row: "notes.save",
-      params: { id: "n1" },
-      body: { text: "fourth" },
-      tag: "7",
-      want: { ok: false, failure: "invalid", status: 0 },
-    },
-    {
-      name: "save with a revision past 2^64-1 sends nothing",
-      row: "notes.save",
-      params: { id: "n1" },
-      body: { text: "fifth" },
-      tag: "0123456789abcdef.18446744073709551616",
-      want: { ok: false, failure: "invalid", status: 0 },
     },
     {
       name: "register first run answers 201",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "00000000-0000-4000-8000-000000000000",
-      request: {
-        method: "POST",
-        path: "/api/users",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": '"00000000-0000-4000-8000-000000000000"',
-          "Wire-Version": "0123456789abcdef",
+      spec: registerSpec,
+      opts: { key: KEY },
+      exchanges: [
+        {
+          request: registerRequest,
+          answer: { kind: "answer", status: 201, data: { id: "u1", name: "ada" } },
         },
-      },
-      answer: { kind: "answer", status: 201, data: { id: "u1", name: "ada" } },
+      ],
       want: { ok: true, status: 201, data: { id: "u1", name: "ada" } },
     },
     {
       name: "register resent with its key replays 200",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "00000000-0000-4000-8000-000000000000",
-      request: {
-        method: "POST",
-        path: "/api/users",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": '"00000000-0000-4000-8000-000000000000"',
-          "Wire-Version": "0123456789abcdef",
+      spec: registerSpec,
+      opts: { key: KEY },
+      exchanges: [
+        {
+          request: registerRequest,
+          answer: { kind: "answer", status: 200, data: { id: "u1", name: "ada" } },
         },
-      },
-      answer: { kind: "answer", status: 200, data: { id: "u1", name: "ada" } },
+      ],
       want: { ok: true, status: 200, data: { id: "u1", name: "ada" } },
     },
     {
-      name: "register with a key outside base64url sends nothing",
-      row: "users.register",
-      params: {},
-      body: { name: "grace" },
-      key: 'a"b\\c',
-      want: { ok: false, failure: "invalid", status: 0 },
-    },
-    {
       name: "register while its first run is in flight",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "00000000-0000-4000-8000-000000000000",
-      request: {
-        method: "POST",
-        path: "/api/users",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": '"00000000-0000-4000-8000-000000000000"',
-          "Wire-Version": "0123456789abcdef",
+      spec: registerSpec,
+      opts: { key: KEY },
+      exchanges: [
+        {
+          request: registerRequest,
+          answer: { kind: "refuse", code: "idempotency_in_flight", retryAfterMs: 1000 },
         },
+      ],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 409,
+        code: "idempotency_in_flight",
+        noEffect: true,
+        preLookup: false,
+        retryAfterMs: 1000,
       },
-      answer: { kind: "refuse", code: "idempotency_in_flight" },
-      want: { ok: false, failure: "http", status: 409, code: "idempotency_in_flight" },
     },
     {
-      name: "register with an empty key sends nothing",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "",
-      want: { ok: false, failure: "invalid", status: 0 },
-    },
-    {
-      name: "register with a 21-character key sends nothing",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "kkkkkkkkkkkkkkkkkkkkk",
-      want: { ok: false, failure: "invalid", status: 0 },
-    },
-    {
-      name: "register with a 256-byte key sends nothing",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
-      want: { ok: false, failure: "invalid", status: 0 },
-    },
-    {
-      name: "register refused with a code outside its union is decode",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "00000000-0000-4000-8000-000000000000",
-      request: {
-        method: "POST",
-        path: "/api/users",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": '"00000000-0000-4000-8000-000000000000"',
-          "Wire-Version": "0123456789abcdef",
+      name: "register refused with a code outside its union is refused",
+      spec: registerSpec,
+      opts: { key: KEY },
+      exchanges: [
+        {
+          request: registerRequest,
+          answer: {
+            kind: "raw",
+            status: 412,
+            headers: JSON_HEADERS,
+            body: '{"code":"stale_version","message":"stale version","remediation":"Read the row again, reapply the change, and resend with the new tag.","request_id":"req-1"}',
+          },
         },
-      },
-      answer: {
-        kind: "raw",
-        status: 412,
-        headers: {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1",
-        },
-        body: '{"code":"stale_version","message":"stale version","remediation":"Read the row again, reapply the change, and resend with the new tag.","request_id":"req-1"}',
-      },
-      want: { ok: false, failure: "decode", status: 412 },
+      ],
+      want: { ok: false, failure: "refused", status: 412, code: "stale_version" },
     },
     {
       name: "held wait answers 200 with a body",
-      row: "events.wait",
-      params: {},
-      request: { method: "GET", path: "/api/events/wait", headers: {} },
-      answer: { kind: "answer", status: 200, data: { kind: "jobs" } },
+      spec: waitSpec,
+      exchanges: [
+        { request: waitRequest, answer: { kind: "answer", status: 200, data: { kind: "jobs" } } },
+      ],
       want: { ok: true, status: 200, data: { kind: "jobs" } },
     },
     {
       name: "held wait answers 204 with none",
-      row: "events.wait",
-      params: {},
-      request: { method: "GET", path: "/api/events/wait", headers: {} },
-      answer: { kind: "answer", status: 204 },
+      spec: waitSpec,
+      exchanges: [{ request: waitRequest, answer: { kind: "answer", status: 204 } }],
       want: { ok: true, status: 204 },
     },
     {
       name: "held wait answering an undeclared 202 is decode",
-      row: "events.wait",
-      params: {},
-      request: { method: "GET", path: "/api/events/wait", headers: {} },
-      answer: {
-        kind: "raw",
-        status: 202,
-        headers: {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1",
+      spec: waitSpec,
+      exchanges: [
+        {
+          request: waitRequest,
+          answer: { kind: "raw", status: 202, headers: JSON_HEADERS, body: '{"kind":"jobs"}' },
         },
-        body: '{"kind":"jobs"}',
-      },
+      ],
       want: { ok: false, failure: "decode", status: 202 },
     },
     {
-      name: "read refused with a body that is no envelope is decode",
-      row: "notes.read",
-      params: { id: "n1" },
-      request: { method: "GET", path: "/api/notes/n1", headers: {} },
-      answer: {
-        kind: "raw",
-        status: 500,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1",
+      name: "read refused with a body that is no envelope is unexpected",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 500,
+            headers: { ...JSON_HEADERS, "Content-Type": "text/plain; charset=utf-8" },
+            body: "oops",
+          },
         },
-        body: "oops",
-      },
-      want: { ok: false, failure: "decode", status: 500 },
+      ],
+      want: { ok: false, failure: "unexpected", status: 500 },
     },
     {
       name: "register answering an undeclared 202 is decode",
-      row: "users.register",
-      params: {},
-      body: { name: "ada" },
-      key: "00000000-0000-4000-8000-000000000000",
-      request: {
-        method: "POST",
-        path: "/api/users",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": '"00000000-0000-4000-8000-000000000000"',
-          "Wire-Version": "0123456789abcdef",
+      spec: registerSpec,
+      opts: { key: KEY },
+      exchanges: [
+        {
+          request: registerRequest,
+          answer: {
+            kind: "raw",
+            status: 202,
+            headers: JSON_HEADERS,
+            body: '{"id":"u1","name":"ada"}',
+          },
         },
-      },
-      answer: {
-        kind: "raw",
-        status: 202,
-        headers: {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1",
-        },
-        body: '{"id":"u1","name":"ada"}',
-      },
+      ],
       want: { ok: false, failure: "decode", status: 202 },
     },
     {
       name: "read answering a note with no tag is decode",
-      row: "notes.read",
-      params: { id: "n1" },
-      request: { method: "GET", path: "/api/notes/n1", headers: {} },
-      answer: {
-        kind: "raw",
-        status: 200,
-        headers: {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: JSON_HEADERS,
+            body: '{"id":"n1","text":"first"}',
+          },
         },
-        body: '{"id":"n1","text":"first"}',
-      },
+      ],
       want: { ok: false, failure: "decode", status: 200 },
+    },
+    {
+      name: "read with no answer is network, sent",
+      spec: readSpec,
+      exchanges: [{ request: readRequest, answer: { kind: "network" } }],
+      want: { ok: false, failure: "network", status: 0, sent: true },
+    },
+    {
+      name: "read redirected is unexpected at status 0",
+      spec: readSpec,
+      exchanges: [{ request: readRequest, answer: { kind: "opaqueRedirect" } }],
+      want: { ok: false, failure: "unexpected", status: 0 },
+    },
+    {
+      name: "read cut after its headers is truncated",
+      spec: readSpec,
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "cutAfter",
+            bytes: 8,
+            status: 200,
+            headers: JSON_HEADERS,
+            body: JSON.stringify(NOTE),
+          },
+        },
+      ],
+      want: { ok: false, failure: "truncated", status: 200 },
+    },
+    {
+      name: "read answered after its timeout is timeout, sent",
+      spec: readSpec,
+      opts: { timeoutMs: 20 },
+      exchanges: [
+        {
+          request: readRequest,
+          answer: {
+            kind: "delay",
+            ms: 10_000,
+            answer: { kind: "answer", status: 200, data: NOTE },
+          },
+        },
+      ],
+      want: { ok: false, failure: "timeout", status: 0, sent: true },
+    },
+    {
+      name: "read cancelled before it is sent is cancelled, not sent",
+      spec: readSpec,
+      opts: { abort: "beforeSend" },
+      exchanges: [],
+      want: { ok: false, failure: "cancelled", status: 0, sent: false },
+    },
+    {
+      name: "read cancelled during its body is cancelled, sent",
+      spec: readSpec,
+      opts: { abort: "duringBody" },
+      exchanges: [{ request: readRequest, answer: { kind: "answer", status: 200, data: NOTE } }],
+      want: { ok: false, failure: "cancelled", status: 0, sent: true },
     },
   ] satisfies readonly TransportCase[],
 };
 
-/** The `fetch` that serves one case, and the requests the client sent through it. */
+/** The `fetch` that serves one case, and the requests the transport sent through it. */
 export interface ServedCase {
-  /** The `fetch` to hand the client under test. */
+  /** The `fetch` to hand the transport under test. */
   readonly fetch: typeof fetch;
-  /** Each request the client sent, unread. */
+  /** Each request the transport sent, unread. */
   readonly sent: readonly Request[];
 }
 
@@ -456,37 +502,130 @@ function fail(message: string): Promise<never> {
   return Promise.reject(err);
 }
 
+function aborted(signal: AbortSignal): Error {
+  const r: unknown = signal.reason;
+  return r instanceof Error ? r : new DOMException("The operation was aborted.", "AbortError");
+}
+
+// A body read lazily, so a read after the request signal aborts fails as `fetch`'s does
+// (Fetch standard, "abort the fetch() call") even when the whole body was already written.
+function guarded(res: Response, signal: AbortSignal, cut?: number): Response {
+  const src = res.body;
+  if (src === null) {
+    return res;
+  }
+  const reader = src.getReader();
+  let left = cut ?? Number.POSITIVE_INFINITY;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(ctl) {
+        signal.addEventListener("abort", () => {
+          ctl.error(aborted(signal));
+        });
+      },
+      async pull(ctl) {
+        if (signal.aborted) {
+          ctl.error(aborted(signal));
+          return;
+        }
+        if (left === 0) {
+          ctl.error(new TypeError("transport fixture: body cut"));
+          return;
+        }
+        const r = await reader.read();
+        if (r.done) {
+          ctl.close();
+          return;
+        }
+        const chunk = r.value.subarray(0, left);
+        left -= chunk.byteLength;
+        ctl.enqueue(chunk);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return new Response(body, { status: res.status, headers: res.headers });
+}
+
+function opaqueRedirect(): Response {
+  const res = Response.error();
+  Object.defineProperty(res, "type", { value: "opaqueredirect" });
+  return res;
+}
+
 /**
- * A `fetch` that answers one case of `TRANSPORT_FIXTURE` and records what the client sent. A request the
- * case does not answer rejects and is reported through `reportError`, as the fake server does.
+ * A `fetch` that answers one case of `TRANSPORT_FIXTURE`, the case's exchanges in order, and
+ * records what the transport sent. A request the next exchange does not name, or one past the
+ * last, rejects and is reported through `reportError`, as the fake server does.
  */
 export function serveTransportCase(c: TransportCase): ServedCase {
   const fixture = TRANSPORT_FIXTURE;
-  const sent: Request[] = [];
-  const ep = fixture.endpoints[c.row];
+  const ep = fixture.endpoints[c.spec.operation];
   if (ep === undefined) {
-    throw new Error(`transport fixture: ${c.name} names no row ${c.row}`);
+    throw new Error(`transport fixture: ${c.name} names no row ${c.spec.operation}`);
   }
-  const fake = createFakeServer(fixture);
-  const a = c.answer;
-  if (a?.kind === "answer") {
-    fake.answer(ep, a.data, { status: a.status, params: c.params });
-  } else if (a?.kind === "refuse") {
-    fake.refuse(ep, a.code, { params: c.params });
-  }
+  const sent: Request[] = [];
+  const answer = (a: TransportAnswer, req: Request): Promise<Response> => {
+    switch (a.kind) {
+      case "answer": {
+        const fake = createFakeServer(fixture);
+        fake.answer(ep, a.data, { status: a.status, ...(a.headers ? { headers: a.headers } : {}) });
+        return fake.fetch(req).then((res) => guarded(res, req.signal));
+      }
+      case "refuse": {
+        const fake = createFakeServer(fixture);
+        fake.refuse(
+          ep,
+          a.code,
+          a.retryAfterMs === undefined ? {} : { retryAfterMs: a.retryAfterMs },
+        );
+        return fake.fetch(req).then((res) => guarded(res, req.signal));
+      }
+      case "raw":
+        return Promise.resolve(
+          guarded(new Response(a.body, { status: a.status, headers: a.headers }), req.signal),
+        );
+      case "cutAfter":
+        return Promise.resolve(
+          guarded(
+            new Response(a.body, { status: a.status, headers: a.headers }),
+            req.signal,
+            a.bytes,
+          ),
+        );
+      case "network":
+        return Promise.reject(new TypeError("transport fixture: no answer"));
+      case "opaqueRedirect":
+        return Promise.resolve(opaqueRedirect());
+      case "delay":
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            resolve(answer(a.answer, req));
+          }, a.ms);
+          req.signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(aborted(req.signal));
+          });
+        });
+    }
+  };
   const served = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const req = new Request(input, init);
     sent.push(req.clone());
-    if (a?.kind !== "raw") {
-      return fake.fetch(req);
+    const x = c.exchanges[sent.length - 1];
+    if (x === undefined) {
+      return fail(`${c.name} answers ${String(c.exchanges.length)} requests, got another`);
     }
     const path = new URL(req.url).pathname;
-    if (req.method !== c.request?.method || path !== c.request.path) {
+    if (req.method !== x.request.method || path !== x.request.path) {
       return fail(
-        `${c.name} answers ${String(c.request?.method)} ${String(c.request?.path)}, got ${req.method} ${path}`,
+        `${c.name} answers ${x.request.method} ${x.request.path}, got ${req.method} ${path}`,
       );
     }
-    return Promise.resolve(new Response(a.body, { status: a.status, headers: a.headers }));
+    if (req.signal.aborted) {
+      return Promise.reject(aborted(req.signal));
+    }
+    return answer(x.answer, req);
   };
   return { fetch: served, sent };
 }
