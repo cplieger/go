@@ -1,7 +1,6 @@
 package httpwire_test
 
 import (
-	"net/http"
 	"reflect"
 	"testing"
 
@@ -133,24 +132,5 @@ func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 	row(tb, "jobs.list").Query = reflect.TypeFor[embedsPage]()
 	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
 		t.Errorf("Derive refused a Query embedding a struct: %v", err)
-	}
-}
-
-func TestDeriveLeavesMountRowFieldsToTheMount(t *testing.T) {
-	tb := fixtureTable(t)
-	tb.Mounts[0].Rows = append(tb.Mounts[0].Rows, httpwire.Endpoint{
-		Name: "auth.keyGet", Method: http.MethodGet, Path: "/auth/keys/{id}", Summary: "Read a key", Description: "Reads one key.",
-		Params: reflect.TypeFor[struct {
-			ID string `json:"id"`
-		}](), Response: reflect.TypeFor[job](), Access: session,
-	})
-	if _, err := httpwire.Derive(tb, guardCodes); err != nil {
-		t.Fatalf("Derive refused a mount row's own field type: %v", err)
-	}
-	row(tb, "auth.keyGet").Params = reflect.TypeFor[struct {
-		Other string `json:"other"`
-	}]()
-	if _, err := httpwire.Derive(tb, guardCodes); err == nil {
-		t.Error("Derive accepted a mount row whose Params miss its wildcard")
 	}
 }

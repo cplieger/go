@@ -26,10 +26,6 @@ func TestAFaultBeforeTheHandlerAnswersInternalNotRun(t *testing.T) {
 			f.setOutage("bogus")
 			return answer(f, request(http.MethodGet, "/api/jobs", ""))
 		},
-		"a mount row under an unknown outage": func(f *driveFixture) *httptest.ResponseRecorder {
-			f.setOutage("bogus")
-			return answer(f, request(http.MethodGet, "/api/auth/keys", ""))
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := send(newDrive(t))
@@ -41,13 +37,12 @@ func TestAFaultBeforeTheHandlerAnswersInternalNotRun(t *testing.T) {
 }
 
 // After the handler is called, a fault answers internal_error, which says
-// the request may have run: an unmatched error, a panic, a mount's own.
+// the request may have run: an unmatched error or a panic.
 func TestAFaultAfterTheHandlerAnswersInternalError(t *testing.T) {
 	for name, r := range map[string]*http.Request{
 		"an unmatched error":       request(http.MethodGet, "/api/jobs", "", hHandler, "stray"),
 		"a Raw handler's panic":    request(http.MethodPost, "/api/archive", "", hHandler, "panic"),
 		"a stream handler's panic": request(http.MethodGet, "/api/stream", "", hHandler, "panic"),
-		"a mount's own answer":     request(http.MethodGet, "/api/auth/keys", "", hMount, "internal_error"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := answer(newDrive(t), r)

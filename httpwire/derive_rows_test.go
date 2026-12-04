@@ -12,7 +12,7 @@ import (
 )
 
 // Derive refuses two rows of one method whose patterns can match one
-// request, in either order and across a mount, since a call built for one
+// request, in either order, since a call built for one
 // would reach the other's handler; rows of two methods pass.
 func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 	byID := httpwire.Endpoint{Name: "jobs.stop", Method: http.MethodPost, Path: "/jobs/{id}", Params: reflect.TypeFor[jobParams]()}
@@ -32,13 +32,6 @@ func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a table row and a mount row", func(t *testing.T) {
-		tb := fixtureTable(t)
-		addRow(httpwire.Endpoint{Name: "auth.key", Method: http.MethodGet, Path: "/auth/{id}", Params: reflect.TypeFor[jobParams](), Response: reflect.TypeFor[job]()})(tb)
-		if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), `"auth.keys"`) {
-			t.Errorf("Derive = %v, want auth.key refused beside the mount's auth.keys", err)
-		}
-	})
 	t.Run("two methods", func(t *testing.T) {
 		tb := fixtureTable(t)
 		addRow(current)(tb)

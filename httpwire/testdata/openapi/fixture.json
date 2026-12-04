@@ -95,65 +95,6 @@
         "summary": "Export"
       }
     },
-    "/api/auth/keys": {
-      "get": {
-        "description": "Lists the API keys.",
-        "operationId": "auth.keys",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Job"
-                  },
-                  "type": ["array", "null"]
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "security": [
-          {
-            "key": ["admin"]
-          }
-        ],
-        "summary": "List keys"
-      },
-      "post": {
-        "description": "Creates an API key.",
-        "operationId": "auth.keyCreate",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OtherBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Job"
-                }
-              }
-            },
-            "description": "Created"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Create a key"
-      }
-    },
     "/api/events/wait": {
       "get": {
         "description": "Waits for a nudge.",

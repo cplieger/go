@@ -12,7 +12,7 @@ import (
 )
 
 // outcomeAPI has a write row of each kind beside outcome_unknown: one not
-// Keyed, one Keyed, one that cannot answer it, a read, and a mount row.
+// Keyed, one Keyed, one that cannot answer it, and a read.
 func outcomeAPI(t *testing.T) *httpwire.API {
 	t.Helper()
 	doc, err := os.ReadFile("testdata/outcome.json")
@@ -37,9 +37,7 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 		keyed,
 		row("act.plain", http.MethodPost, "/act/plain", "Act plainly"),
 		row("act.read", http.MethodGet, "/act", "Read the act", "outcome_unknown"),
-	}, Mounts: []httpwire.Mount{{Handler: http.NotFoundHandler(), Rows: []httpwire.Endpoint{
-		row("mount.act", http.MethodPut, "/mount/act", "Act through the mount", "outcome_unknown"),
-	}}}}
+	}}
 	none := func(context.Context, httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 		return httpwire.None{}, nil
 	}
@@ -63,12 +61,10 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 func TestContractFailsUnkeyedOutcomeUnknown(t *testing.T) {
 	api := outcomeAPI(t)
 	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, nil) })
-	for _, row := range []string{`"act.unkeyed"`, `"mount.act"`} {
-		if !r.failed(row, "outcome_unknown", "Keyed") {
-			t.Errorf("Contract did not fail row %s: %q", row, r.failures)
-		}
+	if !r.failed(`"act.unkeyed"`, "outcome_unknown", "Keyed") {
+		t.Errorf("Contract did not fail row act.unkeyed: %q", r.failures)
 	}
-	if len(r.failures) != 2 {
-		t.Errorf("%d failures, want the two unkeyed write rows: %q", len(r.failures), r.failures)
+	if len(r.failures) != 1 {
+		t.Errorf("%d failures, want the one unkeyed write row: %q", len(r.failures), r.failures)
 	}
 }

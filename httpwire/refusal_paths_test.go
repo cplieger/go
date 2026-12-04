@@ -19,7 +19,7 @@ import (
 
 // The refusal drive scripts every collaborator through request headers:
 // Guard-Answer is the code the guard's Wrap answers, Person-Answer the one
-// Guard.Person answers, Hold-Answer the hold's, Mount-Answer the mount
+// Guard.Person answers, Hold-Answer the hold's,
 // handler's, Handler-Answer what a handler returns (a code, a sentinel's
 // name, "stray" or "block"), Credential the request's credential ("-" for
 // none) and Key-Id the admitted key, if any.
@@ -27,7 +27,6 @@ const (
 	hGuard   = "Guard-Answer"
 	hPerson  = "Person-Answer"
 	hHold    = "Hold-Answer"
-	hMount   = "Mount-Answer"
 	hHandler = "Handler-Answer"
 	hCred    = "Credential"
 	hKey     = "Key-Id"
@@ -145,15 +144,6 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		edit(c.tb)
 	}
 	f.catalog = c.tb.Catalog
-	c.tb.Mounts[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if code := r.Header.Get(hMount); code != "" {
-			if !scripted(w, r, code) {
-				f.refuse(w, r, httpserver.ErrorCode(code))
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
 	big := strings.Repeat("x", 2<<10)
 	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		return []job{}, f.handlerError(answerOf(ctx))
@@ -291,8 +281,6 @@ var driveTargets = map[string]rowTarget{
 	"events.wait":    {http.MethodGet, "/api/events/wait", "", nil},
 	"live.stream":    {http.MethodGet, "/api/stream", "", nil},
 	"auth.sso":       {http.MethodGet, "/api/sso", "", nil},
-	"auth.keys":      {http.MethodGet, "/api/auth/keys", "", nil},
-	"auth.keyCreate": {http.MethodPost, "/api/auth/keys", `{"name":"x"}`, nil},
 }
 
 // notDriven are the codes of a row's union no request to the binder can
@@ -379,21 +367,13 @@ func TestEveryRefusalPathAnswersInsideTheRowsUnion(t *testing.T) {
 }
 
 // driveAll sends every scripted refusal to every row of a fresh drive,
-// answering what each row answered and the rows, mount rows included.
+// answering what each row answered and the rows.
 func driveAll(t *testing.T) (*drove, []httpwire.Endpoint) {
 	t.Helper()
 	f := newDrive(t)
 	tb := f.api.Table()
 	d := &drove{t: t, f: f, union: map[string][]httpserver.ErrorCode{}, seen: map[string]map[httpserver.ErrorCode]bool{}}
-	var rows []httpwire.Endpoint
-	rows = append(rows, tb.Endpoints...)
-	mount := map[string]bool{}
-	for _, m := range tb.Mounts {
-		for _, ep := range m.Rows {
-			rows = append(rows, ep)
-			mount[ep.Name] = true
-		}
-	}
+	rows := tb.Endpoints
 	for _, ep := range rows {
 		d.union[ep.Name] = ep.Errors
 	}
@@ -401,7 +381,7 @@ func driveAll(t *testing.T) (*drove, []httpwire.Endpoint) {
 		t.Fatalf("the drive has %d targets for %d rows", len(driveTargets), len(rows))
 	}
 	for _, ep := range rows {
-		driveEveryRow(d, ep, mount[ep.Name])
+		driveEveryRow(d, ep)
 	}
 	driveRowFeatures(d)
 	return d, rows
@@ -424,7 +404,7 @@ func drawAll(t *testing.T) map[httpserver.ErrorCode]bool {
 // floor, maintenance, the outage, the guard and the binder's write checks;
 // a fault before the handler answers internal_not_run, one after it
 // internal_error.
-func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
+func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	tg := driveTargets[ep.Name]
 	write := tg.method != http.MethodGet
 	d.send(ep.Name, "method_not_allowed", func(tg *rowTarget) { tg.method = http.MethodDelete })
@@ -433,9 +413,6 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 	driveQuiet(d, ep.Name, write, tg.method == http.MethodGet && ep.Kind == httpwire.Stream)
 	if !ep.DuringOutage {
 		for file, code := range map[string]httpserver.ErrorCode{"accounts": "accounts_unavailable", "store": "store_unavailable", "bogus": "internal_not_run"} {
-			if mount && file == "store" {
-				continue
-			}
 			d.f.setOutage(file)
 			d.send(ep.Name, code, nil)
 		}
@@ -443,21 +420,6 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint, mount bool) {
 	}
 	if write {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
-	}
-	if mount {
-		for _, code := range ep.Codes {
-			d.send(ep.Name, code, header(hMount, string(code)))
-		}
-		if ep.Access.Class == httpwire.Key || ep.Access.Class == httpwire.Scoped {
-			d.send(ep.Name, "rate_limited", header(hMount, "rate_limited"))
-		}
-		if write {
-			d.send(ep.Name, "cross_origin_refused", header(hMount, "cross_origin_refused"))
-		}
-		d.send(ep.Name, "internal_error", header(hMount, "internal_error"))
-		d.send(ep.Name, "account_mismatch", header(hMount, "account_mismatch"))
-		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
-		return
 	}
 	if write {
 		d.send(ep.Name, "cross_origin_refused", header("Sec-Fetch-Site", "cross-site"))

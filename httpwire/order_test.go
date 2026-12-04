@@ -109,18 +109,6 @@ func TestCrossSiteWriteIsRefusedBeforeTheGuard(t *testing.T) {
 			t.Errorf("answer %d %q", rec.Code, rec.Body.String())
 		}
 	})
-	t.Run("a mount's write row is the mount's to check", func(t *testing.T) {
-		o := newOrderCase(t)
-		reached := false
-		o.tb.Mounts[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			reached = true
-			w.WriteHeader(http.StatusCreated)
-		})
-		answer(o.mustBuild(t), request(http.MethodPost, "/api/auth/keys", `{"name":"x"}`, "Sec-Fetch-Site", "cross-site"))
-		if !reached {
-			t.Error("the binder refused a mount's cross-site write")
-		}
-	})
 }
 
 func floorOption() httpwire.Option {
@@ -159,15 +147,6 @@ func TestClientFloorRequired(t *testing.T) {
 		rec := answer(o.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Require", "yes", "Fixture-Version", "1"))
 		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || env.Message != "This server needs client 2 or later; you run 1." {
 			t.Errorf("answer %d %s %q", rec.Code, env.Code, env.Message)
-		}
-	})
-	t.Run("a mount row's required header that is missing", func(t *testing.T) {
-		c := newCase(t)
-		c.opts["floor"] = requiredFloor()
-		mounted := mountReached(c)
-		rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/auth/keys", "", "Require", "yes"))
-		if env := envelopeOf(t, rec); env.Code != "upgrade_required" || *mounted {
-			t.Errorf("answer %d %s, mount reached %v; want upgrade_required first", rec.Code, env.Code, *mounted)
 		}
 	})
 	for name, tc := range map[string]struct {

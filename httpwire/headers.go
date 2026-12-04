@@ -30,28 +30,23 @@ func CheckHeaders(t reflect.Type, clientHeader string) error {
 		return errors.New("httpwire: CheckHeaders of a nil type")
 	}
 	var errs []error
-	for _, p := range headerProblems(t, clientHeader, true, map[reflect.Type]bool{}) {
+	for _, p := range headerProblems(t, clientHeader, map[reflect.Type]bool{}) {
 		errs = append(errs, errors.New(p))
 	}
 	return errors.Join(errs...)
 }
 
 // headerProblems is every reason t cannot be a row's Headers: its names,
-// and on a table row (types) its value types and their Refusals, seen
-// shared with the row's other parts so a type is named once.
-func headerProblems(t reflect.Type, clientHeader string, types bool, seen map[reflect.Type]bool) []string {
-	_, problems := headerFields(t, clientHeader, types)
-	if types {
-		problems = append(problems, refusalProblems(t, seen)...)
-	}
-	return problems
+// its value types and their Refusals, seen shared with the row's other
+// parts so a type is named once.
+func headerProblems(t reflect.Type, clientHeader string, seen map[reflect.Type]bool) []string {
+	_, problems := headerFields(t, clientHeader)
+	return append(problems, refusalProblems(t, seen)...)
 }
 
 // headerFields lists struct t's fields, each named by its header tag in
-// canonical form, with every reason one cannot be decoded. On a mount row
-// (types false) only the names are checked, since its handler parses the
-// values itself.
-func headerFields(t reflect.Type, clientHeader string, types bool) (fields []textField, problems []string) {
+// canonical form, with every reason one cannot be decoded.
+func headerFields(t reflect.Type, clientHeader string) (fields []textField, problems []string) {
 	if t.Kind() != reflect.Struct {
 		return nil, []string{fmt.Sprintf("Headers %s is not a struct", t)}
 	}
@@ -67,7 +62,7 @@ func headerFields(t reflect.Type, clientHeader string, types bool) (fields []tex
 			continue
 		}
 		seen[tf.name] = true
-		if p := headerTypeProblem(tf, f.Type); types && p != "" {
+		if p := headerTypeProblem(tf, f.Type); p != "" {
 			problems = append(problems, p)
 		}
 		fields = append(fields, *tf)
@@ -117,7 +112,7 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 // sentHeaders answers the values r carries for each header ep's Headers
 // declares, by name, in request order.
 func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
-	fields, _ := headerFields(ep.Headers, a.table.ClientHeader, true)
+	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
 	given := map[string][]string{}
 	for _, f := range fields {
 		if vs := r.Header.Values(f.name); len(vs) > 0 {
@@ -132,7 +127,7 @@ func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 // does not parse or fails its schema. A header no field names is ignored.
 func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
 	hv := reflect.New(ep.Headers).Elem()
-	fields, _ := headerFields(ep.Headers, a.table.ClientHeader, true)
+	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
 	var c checker
 	for _, f := range fields {
 		if refused := a.textValue(hv, ep, inHeader, &f, r.Header.Values(f.name)); refused != nil {
@@ -155,7 +150,7 @@ func HeaderFields(t reflect.Type, clientHeader string) ([]HeaderField, error) {
 	if err := CheckHeaders(t, clientHeader); err != nil {
 		return nil, err
 	}
-	fields, _ := headerFields(t, clientHeader, true)
+	fields, _ := headerFields(t, clientHeader)
 	out := make([]HeaderField, 0, len(fields))
 	for i := range fields {
 		f := &fields[i]

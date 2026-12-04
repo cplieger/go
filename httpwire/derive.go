@@ -86,23 +86,10 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 
 // Union is a row's error union, deduplicated in a fixed order: the row's own
 // codes and its owners', the codes its features bring, the guard's codes for
-// its Access, and the codes every row may answer. A mount row, found in t by
-// name, carries its own codes and the binder's wrap's instead. Derive fills
-// Errors with it, so the binder and the client generator read one
-// derivation.
+// its Access, and the codes every row may answer. Derive fills Errors with
+// it, so the binder and the client generator read one derivation.
 func Union(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
-	return unionOf(t, ep, guardCodes, isMountRow(t, ep.Name))
-}
-
-func isMountRow(t *Table, name string) bool {
-	for _, m := range t.Mounts {
-		for i := range m.Rows {
-			if m.Rows[i].Name == name {
-				return true
-			}
-		}
-	}
-	return false
+	return unionOf(t, ep, guardCodes)
 }
 
 type codeSet struct {
@@ -129,18 +116,10 @@ func isWrite(method string) bool { return method != http.MethodGet && method != 
 
 func admitsKey(c Class) bool { return c == Key || c == Scoped }
 
-func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode, mount bool) []httpserver.ErrorCode {
+func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
 	u := &codeSet{seen: map[httpserver.ErrorCode]bool{}}
 	u.add(ep.Codes...)
 	write := isWrite(ep.Method)
-	if mount {
-		u.add(codeKeyUnsupported)
-		u.addIf(t.ClientHeader != "", codeUpgrade)
-		u.addIf(write, writeUnion...)
-		u.addIf(admitsKey(ep.Access.Class), "rate_limited")
-		u.add(everyRowUnion...)
-		return u.list
-	}
 	for _, o := range ep.Owners {
 		if o != nil {
 			for _, oc := range o.Codes {
@@ -182,11 +161,7 @@ func cloneTable(t *Table) *Table {
 	d.Endpoints = cloneRows(t.Endpoints)
 	d.Sources = slices.Clone(t.Sources)
 	d.Kinds = slices.Clone(t.Kinds)
-	d.Mounts = slices.Clone(t.Mounts)
 	d.Schemes = slices.Clone(t.Schemes)
-	for i := range d.Mounts {
-		d.Mounts[i].Rows = cloneRows(t.Mounts[i].Rows)
-	}
 	return &d
 }
 
@@ -216,8 +191,7 @@ func cloneRows(rows []Endpoint) []Endpoint {
 }
 
 type rowRef struct {
-	ep    *Endpoint
-	mount bool
+	ep *Endpoint
 }
 
 type tableChecker struct {
@@ -254,10 +228,8 @@ func (c *tableChecker) table() {
 	case slices.Contains(ownedHeaders, textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
 		c.fail("ClientHeader %q names a header httpwire or the platform owns", t.ClientHeader)
 	}
-	for i, m := range t.Mounts {
-		if m.Handler == nil {
-			c.fail("mount %d has no Handler", i)
-		}
+	if len(t.Mounts) > 0 {
+		c.fail("the table has %d Mounts, which this v1.0.0 dev tag does not serve: AL8's wrapping and upgrade bindings replace them", len(t.Mounts))
 	}
 }
 
@@ -308,14 +280,9 @@ func (c *tableChecker) feedRow(refs []rowRef) {
 }
 
 func (c *tableChecker) rowRefs() []rowRef {
-	var refs []rowRef
+	refs := make([]rowRef, 0, len(c.t.Endpoints))
 	for i := range c.t.Endpoints {
 		refs = append(refs, rowRef{ep: &c.t.Endpoints[i]})
-	}
-	for m := range c.t.Mounts {
-		for i := range c.t.Mounts[m].Rows {
-			refs = append(refs, rowRef{ep: &c.t.Mounts[m].Rows[i], mount: true})
-		}
 	}
 	return refs
 }
@@ -341,14 +308,14 @@ func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
 	ep := r.ep
 	at := fmt.Sprintf("row %q", ep.Name)
 	c.shape(ep, at)
-	c.textParts(ep, at, r.mount)
+	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)
-	c.caching(ep, at, r.mount)
+	c.caching(ep, at)
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
 	}
 	c.rowSchemes(ep.Access, at)
-	c.keyed(ep, at, names, r.mount)
+	c.keyed(ep, at, names)
 	if ep.Held && ep.Kind != JSON {
 		c.fail("%s: a Held row is a JSON row", at)
 	}
@@ -358,14 +325,9 @@ func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
 	for _, p := range listProblems(ep) {
 		c.fail("%s: %s", at, p)
 	}
-	if r.mount && len(ep.Owners) > 0 {
-		c.fail("%s: a mount row's Owners are never consulted, since its handler answers its own codes", at)
-	}
-	if !r.mount {
-		c.rowOwners(ep, at)
-	}
-	ep.Errors = unionOf(c.t, ep, c.guard, r.mount)
-	c.codes(ep, at, r.mount)
+	c.rowOwners(ep, at)
+	ep.Errors = unionOf(c.t, ep, c.guard)
+	c.codes(ep, at)
 	c.reasons(ep, at)
 }
 
@@ -403,19 +365,15 @@ func (c *tableChecker) shape(ep *Endpoint, at string) {
 }
 
 // textParts holds Params to the path's wildcards, every Headers field to a
-// header no other layer owns and, on a table row, every Params, Query and
-// Headers field to the types the binder parses from text. A mount row's
-// values are its handler's to parse.
-func (c *tableChecker) textParts(ep *Endpoint, at string, mount bool) {
+// header no other layer owns and every Params, Query and Headers field to
+// the types the binder parses from text.
+func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	if ep.Params != nil && ep.Params != noneType {
-		c.pathParams(ep, at, mount)
+		c.pathParams(ep, at)
 	}
 	seen := map[reflect.Type]bool{}
 	if ep.Headers != nil && ep.Headers != noneType {
-		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, !mount, seen))
-	}
-	if mount {
-		return
+		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, seen))
 	}
 	if ep.Query != nil && ep.Query != noneType {
 		_, problems := textFields(ep.Query)
@@ -429,7 +387,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string, mount bool) {
 }
 
 // pathParams holds ep's Params fields to its path's wildcards, one each.
-func (c *tableChecker) pathParams(ep *Endpoint, at string, mount bool) {
+func (c *tableChecker) pathParams(ep *Endpoint, at string) {
 	wildcards, _ := pathWildcards(ep.Path)
 	fields, problems := textFields(ep.Params)
 	for _, name := range wildcards {
@@ -441,15 +399,13 @@ func (c *tableChecker) pathParams(ep *Endpoint, at string, mount bool) {
 		switch {
 		case !slices.Contains(wildcards, f.name):
 			c.fail("%s: Params field %q names no path wildcard", at, f.name)
-		case f.optional && !mount:
+		case f.optional:
 			c.fail("%s: Params field %q is optional; a path value is always present", at, f.name)
-		case f.list && !mount:
+		case f.list:
 			c.fail("%s: Params field %q is a list; only a query value repeats", at, f.name)
 		}
 	}
-	if !mount {
-		c.failEach(at+": Params ", problems)
-	}
+	c.failEach(at+": Params ", problems)
 }
 
 func (c *tableChecker) failEach(prefix string, problems []string) {
@@ -708,10 +664,8 @@ func scopeProblem(a Access) string {
 	return ""
 }
 
-func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint, mount bool) {
-	if ep.Keyed && mount {
-		c.fail("%s: a Keyed row is not a mount row, since its handler decodes the request outside the binder's fingerprint and slot", at)
-	} else if p := keyedProblem(ep); p != "" {
+func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint) {
+	if p := keyedProblem(ep); p != "" {
 		c.fail("%s: a Keyed row is not %s", at, p)
 	} else if ep.Keyed {
 		c.keyedScheme(ep, at)
@@ -724,17 +678,15 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 	}
 }
 
-// caching checks Cacheable and SetsCredential, the marks that change what
-// the writer puts on an answer.
-func (c *tableChecker) caching(ep *Endpoint, at string, mount bool) {
-	if ep.Cacheable && (mount || ep.Kind != Raw || ep.Method != http.MethodGet || ep.Access.Class != Public) {
-		c.fail("%s: Cacheable is set only on a Public Raw GET row the binder serves, since a cache hands its answer to every account", at)
+// caching refuses Cacheable, which this dev tag does not serve, and
+// SetsCredential on a row whose answer the binder cannot hold until its
+// handler returns.
+func (c *tableChecker) caching(ep *Endpoint, at string) {
+	if ep.Cacheable {
+		c.fail("%s: Cacheable is not served by this v1.0.0 dev tag; it returns with AL8 as Public-only", at)
 	}
-	if ep.SetsCredential && !mount && (ep.Kind == JSON || ep.Kind == Stream) {
-		c.fail("%s: SetsCredential is set only on a Raw or Redirect row or a mount row, whose answer the binder holds until its handler returns", at)
-	}
-	if ep.SetsCredential && ep.Cacheable {
-		c.fail("%s: Cacheable and SetsCredential exclude each other, since a cached answer sets no credential", at)
+	if ep.SetsCredential && (ep.Kind == JSON || ep.Kind == Stream) {
+		c.fail("%s: SetsCredential is set only on a Raw or Redirect row, whose answer the binder holds until its handler returns", at)
 	}
 }
 
@@ -930,7 +882,7 @@ func (c *tableChecker) ownerCode(at, sentinel string, code httpserver.ErrorCode)
 	}
 }
 
-func (c *tableChecker) codes(ep *Endpoint, at string, mount bool) {
+func (c *tableChecker) codes(ep *Endpoint, at string) {
 	if slices.Contains(ep.Codes, "") {
 		c.fail("%s: Codes holds an empty code", at)
 	}
@@ -941,9 +893,6 @@ func (c *tableChecker) codes(ep *Endpoint, at string, mount bool) {
 		if _, ok := c.t.Catalog.Lookup(code); !ok {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
-	}
-	if mount {
-		return
 	}
 	own := slices.Clone(ep.Codes)
 	for _, o := range ep.Owners {

@@ -16,16 +16,13 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// producerAPI is the fixture with archive.export, a Raw write, bound to h
-// and the mount answering through m, after edit.
-func producerAPI(t *testing.T, edit func(*httpwire.Table), h, m http.HandlerFunc) (*httpwire.API, *logSink) {
+// producerAPI is the fixture with archive.export, a Raw write, bound to h,
+// after edit.
+func producerAPI(t *testing.T, edit func(*httpwire.Table), h http.HandlerFunc) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
 	if edit != nil {
 		edit(c.tb)
-	}
-	if m != nil {
-		c.tb.Mounts[0].Handler = m
 	}
 	if h != nil {
 		c.binds["archive.export"] = httpwire.BindRaw("archive.export", h)
@@ -70,7 +67,7 @@ func TestAProducerFailingAfterItsLastByteNeverCompletes(t *testing.T) {
 		_, _ = w.Write([]byte("PKPK"))
 		_ = http.NewResponseController(w).Flush()
 		panic("the export failed after its last byte")
-	}, nil)
+	})
 	srv, cl := serveOver(t, api)
 	status, body, err := post(t, cl, srv.URL+"/api/archive")
 	if err == nil && status == http.StatusOK && string(body) == "PKPK" {
@@ -85,7 +82,7 @@ func TestABodilessAnswerWaitsForTheProducer(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 		_ = http.NewResponseController(w).Flush()
 		panic("the producer failed after its 204")
-	}, nil)
+	})
 	srv, cl := serveOver(t, api)
 	status, body, err := post(t, cl, srv.URL+"/api/archive")
 	if err != nil || status != http.StatusInternalServerError || !strings.Contains(string(body), `"internal_error"`) {
@@ -104,7 +101,7 @@ func TestASetsCredentialAnswerWaitsForTheProducer(t *testing.T) {
 		_, _ = w.Write([]byte("PK"))
 		_ = http.NewResponseController(w).Flush()
 		panic("the sign-in failed to commit")
-	}, nil)
+	})
 	srv, cl := serveOver(t, api)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
 	if err != nil {
@@ -121,24 +118,7 @@ func TestASetsCredentialAnswerWaitsForTheProducer(t *testing.T) {
 	}
 }
 
-// A mount answer that returns having written no final status is the 200
-// net/http would send, stamped with the writer's headers.
-func TestAMountAnswerWritingNothingIsStamped(t *testing.T) {
-	for name, m := range map[string]http.HandlerFunc{
-		"nothing":          func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Cache-Control", "public, max-age=60") },
-		"only early hints": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusEarlyHints) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			api, _ := producerAPI(t, nil, nil, m)
-			rec := answer(api, request(http.MethodGet, "/api/auth/keys", ""))
-			if rec.Code != http.StatusOK || rec.Header().Get("Wire-Version") == "" || rec.Header().Get("Cache-Control") != "no-store" {
-				t.Errorf("answered %d Wire-Version %q Cache-Control %q, want a stamped no-store 200", rec.Code, rec.Header().Get("Wire-Version"), rec.Header().Get("Cache-Control"))
-			}
-		})
-	}
-}
-
-// Neither a Raw handler nor a mount reaches the connection beneath the
+// A Raw handler does not reach the connection beneath the
 // writer: nothing unwraps to it and a hijack is refused, while a write
 // deadline still applies.
 func TestNoProducerReachesTheConnection(t *testing.T) {
@@ -152,9 +132,9 @@ func TestNoProducerReachesTheConnection(t *testing.T) {
 		unwrap.Store(ok)
 		w.WriteHeader(http.StatusNoContent)
 	}
-	for name, path := range map[string]string{"a Raw handler": "/api/archive", "a mount": "/api/auth/keys"} {
+	for name, path := range map[string]string{"a Raw handler": "/api/archive"} {
 		t.Run(name, func(t *testing.T) {
-			api, _ := producerAPI(t, nil, probe, probe)
+			api, _ := producerAPI(t, nil, probe)
 			srv, cl := serveOver(t, api)
 			if _, _, err := post(t, cl, srv.URL+path); err != nil {
 				t.Fatal(err)
@@ -168,9 +148,8 @@ func TestNoProducerReachesTheConnection(t *testing.T) {
 
 // The writer owns its headers whatever their case and refuses them as
 // trailers: a lowercase map key the app's middleware or a handler sets
-// never goes beside the stamped field, a lowercase Set-Cookie keeps a
-// Cacheable answer no-store, and no owned field is declared or sent as a
-// trailer.
+// never goes beside the stamped field, and no owned field is declared or
+// sent as a trailer.
 func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()
@@ -183,7 +162,7 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 		h.Set("Wire-Version", "late")
 		h.Set(http.TrailerPrefix+"X-Request-Id", "late")
 		h.Set("X-Kept", "yes")
-	}, nil)
+	})
 	mw := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header()["cache-control"] = []string{"public, max-age=60"}
 		api.ServeHTTP(w, r)
@@ -198,14 +177,6 @@ func TestOwnedHeadersMatchInAnyCase(t *testing.T) {
 	if tr.Get("Wire-Version") != "" || tr.Get("X-Request-Id") != "" || tr.Get("X-Kept") != "yes" {
 		t.Errorf("trailers %v, want X-Kept only", tr)
 	}
-
-	capi := cacheAPI(t, true, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header()["set-cookie"] = []string{"seen=1"}
-		cacheHandler("public, max-age=60")(w, httptest.NewRequest(http.MethodGet, "/", nil))
-	})
-	if got := answer(capi, request(http.MethodGet, "/api/poster", "")).Header().Get("Cache-Control"); got != "no-store" {
-		t.Errorf("a Cacheable answer with a lowercase set-cookie has Cache-Control %q, want no-store", got)
-	}
 }
 
 // An informational answer a handler writes is not sent, since it would
@@ -219,7 +190,7 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 				w.WriteHeader(code)
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte("PK"))
-			}, nil)
+			})
 			srv, cl := serveOver(t, api)
 			var got1xx atomic.Int64
 			req, err := http.NewRequestWithContext(httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{

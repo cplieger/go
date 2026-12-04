@@ -12,21 +12,17 @@ import (
 // is sent (WriteHeader, an implicit Write or a Flush) it sets, over any
 // value a handler or wrapper left, Wire-Version, the request's
 // X-Request-Id, the resolved principal's Account-Hint and Cache-Control:
-// no-store (RFC 9111 sections 3 and 5.2.2.5). A Cacheable row's 2xx and 304
-// carry no hint, which a cache would hand the next account, and keep the
-// handler's policy, "private, no-cache" when it sets none, unless they set
-// a cookie.
+// no-store (RFC 9111 sections 3 and 5.2.2.5).
 type commitWriter struct {
 	http.ResponseWriter
-	hint      *hintCell
-	log       func(msg string)
-	version   string
-	id        string
-	cacheable bool
-	sent      bool
+	hint    *hintCell
+	log     func(msg string)
+	version string
+	id      string
+	sent    bool
 }
 
-// ownedHeaders are the fields commit owns, matched in any case.
+// committedHeaders are the fields commit owns, matched in any case.
 var committedHeaders = []string{headerWireVersion, httpserver.HeaderRequestID, headerAccountHint, "Cache-Control"}
 
 func isOwned(name string) bool {
@@ -44,46 +40,31 @@ func (w *commitWriter) WriteHeader(code int) {
 		return
 	case !w.sent:
 		w.sent = true
-		w.commit(code)
+		w.commit()
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
 
 // commit removes every spelling of the owned fields, as headers and as
 // trailers, before setting them.
-func (w *commitWriter) commit(code int) {
+func (w *commitWriter) commit() {
 	h := w.Header()
-	var policy []string
-	cookie := false
 	for k, v := range h {
 		switch name, trailer := cutFold(k, http.TrailerPrefix); {
 		case trailer && isOwned(name):
 			delete(h, k)
-		case strings.EqualFold(k, "Set-Cookie"):
-			cookie = true
 		case strings.EqualFold(k, "Trailer"):
 			h[k] = declaredTrailers(v)
 		case isOwned(k):
-			if strings.EqualFold(k, "Cache-Control") {
-				policy = append(policy, v...)
-			}
 			delete(h, k)
 		}
 	}
 	h.Set(headerWireVersion, w.version)
 	h.Set(httpserver.HeaderRequestID, w.id)
-	kept := w.cacheable && (code/100 == 2 || code == http.StatusNotModified)
-	if hint, ok := w.hint.current(); ok && !kept {
+	if hint, ok := w.hint.current(); ok {
 		h.Set(headerAccountHint, sfString(hint))
 	}
-	switch {
-	case !kept || cookie:
-		h.Set("Cache-Control", "no-store")
-	case len(policy) == 0:
-		h.Set("Cache-Control", "private, no-cache")
-	default:
-		h["Cache-Control"] = policy
-	}
+	h.Set("Cache-Control", "no-store")
 }
 
 // declaredTrailers is a Trailer field's names without the owned ones.
@@ -139,5 +120,5 @@ func (w *commitWriter) FlushError() error {
 func (w *commitWriter) Flush() { _ = w.FlushError() }
 
 // Unwrap reaches the connection's writer for the API's own wrappers;
-// every writer a handler, a guard or a mount holds hides it.
+// every writer a handler or a guard holds hides it.
 func (w *commitWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

@@ -25,12 +25,16 @@ import (
 // API serves one checked table under its Prefix. It is safe for concurrent
 // use.
 type API struct {
-	table   *Table
-	mux     *http.ServeMux
-	logger  *slog.Logger
-	schema  *Schema
-	sealer  *sealed.Sealer
-	idem    *keyedRuns
+	table  *Table
+	mux    *http.ServeMux
+	logger *slog.Logger
+	schema *Schema
+	sealer *sealed.Sealer
+	idem   *keyedRuns
+	// scripts answer named rows in place of the binder: httpwiretest's own
+	// tests set them, through wirelink, to hold Contract to answers no
+	// binder writes.
+	scripts map[string]http.Handler
 	version string
 	quiet   quietState
 	o       options
@@ -75,11 +79,6 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 		ep := &d.Endpoints[i]
 		a.mux.Handle(pattern(d.Prefix, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep})
 	}
-	for _, m := range d.Mounts {
-		for i := range m.Rows {
-			a.mux.Handle(pattern(d.Prefix, &m.Rows[i]), &route{Handler: a.mountHandler(&m.Rows[i], m.Handler), ep: &m.Rows[i], mount: true})
-		}
-	}
 	return a, nil
 }
 
@@ -90,8 +89,7 @@ func (a *API) Table() *Table { return cloneTable(a.table) }
 // from the mux's own not-found, redirect and 405 answers.
 type route struct {
 	http.Handler
-	ep    *Endpoint
-	mount bool
+	ep *Endpoint
 }
 
 // ServeHTTP answers upgrade_required for a client below the floor, before
@@ -113,9 +111,14 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h, _ := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
-		cw.cacheable, cw.hint.setsCredential = rt.ep.Cacheable, rt.ep.SetsCredential
+		cw.hint.setsCredential = rt.ep.SetsCredential
 		markOf(r).set(stageWire, nil)
-		a.mux.ServeHTTP(w, r)
+		if s := a.scripts[rt.ep.Name]; s != nil {
+			markRan(r)
+			s.ServeHTTP(w, r)
+		} else {
+			a.mux.ServeHTTP(w, r)
+		}
 		cw.end()
 		return
 	}
@@ -181,8 +184,6 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	}
 	h = a.scoped(ep, h)
 	switch {
-	case ep.Cacheable:
-		h = a.anonymous(h)
 	case ep.Access.Class == Public && a.o.guard == nil:
 		h = a.anonymous(a.expected(ep, h))
 	default:
@@ -192,7 +193,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		}
 	}
 	if a.o.outage != nil && !ep.DuringOutage {
-		h = a.outage(false, h)
+		h = a.outage(h)
 	}
 	h = a.quieted(ep, h)
 	if isWrite(ep.Method) {
@@ -340,34 +341,8 @@ func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 	})
 }
 
-// mountHandler is a mount row's wrap, outside the mount's own guard:
-// maintenance, the accounts outage, the wire version on a write, and an
-// Idempotency-Key, since a mount row keeps no answer. Each refusal runs
-// nothing and names nothing about the principal.
-func (a *API) mountHandler(ep *Endpoint, mounted http.Handler) http.Handler {
-	h := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, e := idempotencyKeyOf(r, ep); e != nil {
-			a.table.Catalog.WriteError(w, r, e)
-			return
-		}
-		if !a.accountExpected(w, r, ep) {
-			return
-		}
-		markRan(r)
-		a.produce(&heldWriter{w: w, stage: ep.SetsCredential}, r, ep, mounted)
-	}))
-	if isWrite(ep.Method) {
-		h = a.wireCheck(false, h)
-	}
-	if a.o.outage != nil {
-		h = a.outage(true, h)
-	}
-	return a.quieted(ep, h)
-}
-
-// outage answers for the file WithOutage names; a mount serves sign-in
-// while only the store is out.
-func (a *API) outage(mount bool, next http.Handler) http.Handler {
+// outage answers for the file WithOutage names.
+func (a *API) outage(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch file := a.o.outage(); file {
 		case "":
@@ -375,10 +350,8 @@ func (a *API) outage(mount bool, next http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeAccounts, Message: "the account store cannot open"})
 			return
 		case "store":
-			if !mount {
-				a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreDown, Message: "the data store cannot open"})
-				return
-			}
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreDown, Message: "the data store cannot open"})
+			return
 		default:
 			a.log().ErrorContext(r.Context(), `httpwire: WithOutage answered a file other than "accounts" or "store"`, "file", file)
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
@@ -531,10 +504,8 @@ func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
 }
 
 // anonymous hands next the request with every credential it carries
-// removed: Cookie, Authorization and each table Scheme's header. A
-// Cacheable row runs so, with no guard, expected account or Account-Hint,
-// since a cache hands its answer to every account; so does a Public row of
-// an API with no guard, whose principal is none.
+// removed: Cookie, Authorization and each table Scheme's header. A Public
+// row of an API with no guard runs so, since its principal is none.
 func (a *API) anonymous(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.Clone(r.Context())
@@ -670,8 +641,6 @@ func (c *newChecker) bindings(bs []Binding) map[string]*Binding {
 	for i := range bs {
 		b := &bs[i]
 		switch {
-		case isMountRow(c.t, b.name):
-			c.fail("binding %q names a mount row, which its mount's Handler serves", b.name)
 		case rows[b.name] == nil:
 			c.fail("binding %q names no row", b.name)
 		case bound[b.name] != nil:
@@ -830,7 +799,7 @@ func (c *newChecker) sealer() *sealed.Sealer {
 }
 
 // document parses WithSchema's document and matches its operations with
-// the table's rows, mount rows included, one to one.
+// the table's rows, one to one.
 func (c *newChecker) document() *Schema {
 	if !c.o.schemaSet {
 		c.fail("New needs WithSchema: the table's committed OpenAPI document")
@@ -843,8 +812,8 @@ func (c *newChecker) document() *Schema {
 	}
 	c.schemes(s)
 	names := map[string]bool{}
-	for _, r := range (&tableChecker{t: c.t}).rowRefs() {
-		ep := r.ep
+	for i := range c.t.Endpoints {
+		ep := &c.t.Endpoints[i]
 		names[ep.Name] = true
 		op := s.ops[ep.Name]
 		switch {
@@ -859,9 +828,7 @@ func (c *newChecker) document() *Schema {
 			c.idempotencyPolicy(ep, op)
 			c.rawContent(ep, op)
 			c.conditionalParts(ep, op)
-			if !r.mount {
-				c.decodedParts(ep, op)
-			}
+			c.decodedParts(ep, op)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.ops)) {
@@ -1027,7 +994,7 @@ func (c *newChecker) decodedParts(ep *Endpoint, op *operation) {
 	c.fieldParams(at, ep.Params, inPath, op, declared)
 	c.fieldParams(at, ep.Query, inQuery, op, declared)
 	if ep.Headers != nil {
-		fields, _ := headerFields(ep.Headers, c.t.ClientHeader, true)
+		fields, _ := headerFields(ep.Headers, c.t.ClientHeader)
 		c.paramsOf(at, fields, inHeader, op, declared)
 	}
 	for _, key := range slices.SortedFunc(maps.Keys(op.params), func(x, y paramKey) int {

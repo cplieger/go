@@ -112,7 +112,7 @@ func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler
 // principal: the guard is handed each row's own Access once, a refusal
 // keeps the guard's status and headers with the code in the row's union at
 // the catalog's status, and an admitted request reaches its handler with
-// the principal the guard admitted. Mount rows guard themselves.
+// the principal the guard admitted.
 func TestGuardMatrix(t *testing.T) {
 	c := newCase(t)
 	g := matrixGuard{catalog: c.tb.Catalog, mu: &sync.Mutex{}, wrapped: map[string]httpwire.Access{}}
@@ -134,13 +134,6 @@ func TestGuardMatrix(t *testing.T) {
 	for name, a := range own {
 		if got, ok := g.wrapped[name]; !ok || !reflect.DeepEqual(got, a) {
 			t.Errorf("row %s wrapped with %+v (wrapped %v), want its own %+v", name, got, ok, a)
-		}
-	}
-	for _, m := range derived.Mounts {
-		for _, ep := range m.Rows {
-			if _, ok := g.wrapped[ep.Name]; ok {
-				t.Errorf("mount row %s was wrapped by the app's guard", ep.Name)
-			}
 		}
 	}
 

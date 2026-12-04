@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
+	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
 // envelopeDoc declares slot.get's 409 with an inline code enum and its 422
@@ -29,7 +30,7 @@ type slotFull struct {
 	Limit  int    `json:"limit"`
 }
 
-// slotMount answers slot.get with body, or, when refuse is set, with the
+// slotMount, scripted in for slot.get, answers it with body, or, when refuse is set, with the
 // catalog's refusal carrying detail, its first old replaced by repl.
 type slotMount struct {
 	catalog   *httpwire.Catalog
@@ -58,7 +59,7 @@ func (m *slotMount) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// slotAPI serves slot.get through a mount and slot.put, which takes a slot,
+// slotAPI serves slot.get through slotMount's script and slot.put, which takes a slot,
 // through the binder, with envelopeDoc as the document.
 func slotAPI(t *testing.T) (*httpwire.API, *slotMount, []byte) {
 	t.Helper()
@@ -87,15 +88,16 @@ func slotAPI(t *testing.T) (*httpwire.API, *slotMount, []byte) {
 		Access: public, Request: reflect.TypeFor[slot](),
 	}
 	m := &slotMount{catalog: c}
-	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{put}, Mounts: []httpwire.Mount{{Handler: m, Rows: []httpwire.Endpoint{get}}}}
-	api, err := httpwire.New(tb, []httpwire.Binding{
+	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Endpoints: []httpwire.Endpoint{put, get}}
+	api, err := httpwire.New(tb, append(scripted(tb, "slot.get"),
 		httpwire.Bind("slot.put", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, slot, httpwire.None]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),
-	}, httpwire.WithSchema(doc))
+	), httpwire.WithSchema(doc))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	wirelink.Script(api, m, "slot.get")
 	return api, m, doc
 }
 

@@ -147,26 +147,3 @@ func TestTheExpectedAccountComparesThePrincipalKind(t *testing.T) {
 		})
 	}
 }
-
-// A mount's request meets the same expected-account check before the
-// mount runs: one built for another account, or a session's write naming
-// none, answers account_mismatch and the mount never answers.
-func TestAMountMeetsTheExpectedAccount(t *testing.T) {
-	const other = `"b3RoZXJvdGhlcm90aGVyb3Ro"`
-	tg := driveTargets["auth.keyCreate"]
-	for name, tc := range map[string]struct {
-		header []string
-		status int
-	}{
-		"naming its own account": {nil, http.StatusNoContent},
-		"naming another":         {[]string{"Account-Expect", other}, http.StatusConflict},
-		"a write naming none":    {[]string{hNoExp, "1"}, http.StatusConflict},
-	} {
-		t.Run(name, func(t *testing.T) {
-			rec := answer(newDrive(t), request(tg.method, tg.path, tg.body, tc.header...))
-			if rec.Code != tc.status {
-				t.Errorf("answered %d %s, want %d", rec.Code, rec.Body, tc.status)
-			}
-		})
-	}
-}

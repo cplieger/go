@@ -2,14 +2,12 @@ package httpwire
 
 import (
 	"bytes"
-	"maps"
 	"net/http"
-	"runtime/debug"
 	"strconv"
 	"time"
 )
 
-// heldWriter is what a Raw or Redirect handler and a mount write through.
+// heldWriter is what a Raw or Redirect handler writes through.
 // It holds an answer's final headers until its first body byte and a
 // declared Content-Length's last byte, and on a SetsCredential row the
 // whole answer, until finish, which runs only once the producer returned
@@ -124,30 +122,4 @@ func (h *heldWriter) discard() bool {
 	h.status, h.last, h.stage = 0, nil, false
 	h.staged.Reset()
 	return true
-}
-
-// produce runs a mount's handler through h: finished on return, and on a
-// panic answered internal_error while nothing went out, else aborted.
-func (a *API) produce(h *heldWriter, r *http.Request, ep *Endpoint, next http.Handler) {
-	pre := h.Header().Clone()
-	defer func() {
-		v := recover()
-		switch v {
-		case nil:
-			h.finish()
-			return
-		case http.ErrAbortHandler:
-			panic(v)
-		}
-		a.log().ErrorContext(r.Context(), "httpwire: a mount's handler panicked", "row", ep.Name, "panic", v, "stack", string(debug.Stack()))
-		if !h.discard() {
-			panic(http.ErrAbortHandler)
-		}
-		clear(h.Header())
-		maps.Copy(h.Header(), pre)
-		hintOf(r).unname()
-		a.table.Catalog.WriteError(h, r, &Error{Code: codeInternal})
-		h.finish()
-	}()
-	next.ServeHTTP(h, r)
 }

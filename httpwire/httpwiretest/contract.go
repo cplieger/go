@@ -29,7 +29,7 @@ const codeOutcomeUnknown = "outcome_unknown"
 type Case struct {
 	// Request is built by the test, carrying its own principal.
 	Request *http.Request
-	// Row is a row name of the API's table, mount rows included.
+	// Row is a row name of the API's table.
 	Row string
 }
 
@@ -61,7 +61,7 @@ func WithSameShape(s SameShape) Option {
 // status, body, media type or envelope; a refusal's request_id may name an
 // earlier request, as a replay's does, and a HEAD answer's body is not
 // read), and fails every
-// write row, mount rows included, whose union holds outcome_unknown and that
+// write row whose union holds outcome_unknown and that
 // is not Keyed. docs/testing.md lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	t.Helper()
@@ -128,11 +128,6 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 	}
 	for i := range tb.Endpoints {
 		add(&tb.Endpoints[i])
-	}
-	for _, m := range tb.Mounts {
-		for i := range m.Rows {
-			add(&m.Rows[i])
-		}
 	}
 	return c
 }

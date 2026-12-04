@@ -126,9 +126,8 @@ func WithLogger(l *slog.Logger) Option {
 // WithOutage reports, per request, which file cannot open: "accounts",
 // "store" or "" when both are open. While it names one, every row not
 // marked DuringOutage answers accounts_unavailable or store_unavailable
-// before its guard runs; a mount is refused only while the accounts file is
-// out. Any other answer is a wiring bug, answered internal_error. nil is
-// no outage.
+// before its guard runs. Any other answer is a wiring bug, answered
+// internal_error. nil is no outage.
 func WithOutage(fn func() string) Option {
 	return func(o *options) { o.outage = fn }
 }

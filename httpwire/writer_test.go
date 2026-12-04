@@ -88,7 +88,7 @@ func wantWriterHeaders(t *testing.T, f *driveFixture, h http.Header, hint string
 // The writer owns three headers (replay-record "What a replay keeps"): at
 // the first final WriteHeader, implicit Write or Flush it sets, over any
 // handler value, Wire-Version, the resolved principal's Account-Hint and
-// no-store, on a JSON, Raw, Stream and mount row alike.
+// no-store, on a JSON, Raw and Stream row alike.
 func TestTheWriterOwnsItsHeaders(t *testing.T) {
 	for name, c := range map[string]struct {
 		row    string
@@ -97,8 +97,6 @@ func TestTheWriterOwnsItsHeaders(t *testing.T) {
 		"a JSON row behind a stripping wrapper": {"events.wait", []string{hHold, "strip"}},
 		"a Raw row":                             {"archive.export", []string{hHandler, "strip"}},
 		"a Stream row":                          {"live.stream", []string{hHandler, "strip"}},
-		"a mount row":                           {"auth.keys", []string{hMount, "strip"}},
-		"a mount write":                         {"auth.keyCreate", []string{hMount, "strip"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)
@@ -123,20 +121,18 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 		header             []string
 		hint               string
 	}{
-		"a read":                    {http.MethodGet, "/api/jobs", "", nil, driveHint},
-		"a sessionless read":        {http.MethodGet, "/api/jobs", "", []string{hHint, "anon"}, ""},
-		"a refusal after it":        {http.MethodGet, "/api/jobs", "", []string{"Idempotency-Key", testKey("k")}, driveHint},
-		"a handler's refusal":       {http.MethodGet, "/api/jobs", "", []string{hHandler, "ErrJobMissing"}, driveHint},
-		"a replay":                  {start.method, start.path, start.body, start.header, driveHint},
-		"a public redirect":         {http.MethodGet, "/api/sso", "", nil, driveHint},
-		"the guard's refusal":       {http.MethodGet, "/api/jobs", "", []string{hGuard, "auth_required"}, "-"},
-		"the floor's refusal":       {http.MethodGet, "/api/jobs", "", []string{"Fixture-Version", "0"}, "-"},
-		"the router's not_found":    {http.MethodGet, "/api/nope", "", nil, "-"},
-		"the router's 405":          {http.MethodDelete, "/api/jobs", "", nil, "-"},
-		"the hold's refusal":        {http.MethodGet, "/api/events/wait", "", []string{hHold, "held_limit"}, driveHint},
-		"a cross-origin write":      {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch, "Sec-Fetch-Site", "cross-site"}, "-"},
-		"a mount's own refusal":     {http.MethodGet, "/api/auth/keys", "", []string{hMount, "auth_required"}, driveHint},
-		"a mount's sessionless 204": {http.MethodGet, "/api/auth/keys", "", []string{hHint, "anon"}, ""},
+		"a read":                 {http.MethodGet, "/api/jobs", "", nil, driveHint},
+		"a sessionless read":     {http.MethodGet, "/api/jobs", "", []string{hHint, "anon"}, ""},
+		"a refusal after it":     {http.MethodGet, "/api/jobs", "", []string{"Idempotency-Key", testKey("k")}, driveHint},
+		"a handler's refusal":    {http.MethodGet, "/api/jobs", "", []string{hHandler, "ErrJobMissing"}, driveHint},
+		"a replay":               {start.method, start.path, start.body, start.header, driveHint},
+		"a public redirect":      {http.MethodGet, "/api/sso", "", nil, driveHint},
+		"the guard's refusal":    {http.MethodGet, "/api/jobs", "", []string{hGuard, "auth_required"}, "-"},
+		"the floor's refusal":    {http.MethodGet, "/api/jobs", "", []string{"Fixture-Version", "0"}, "-"},
+		"the router's not_found": {http.MethodGet, "/api/nope", "", nil, "-"},
+		"the router's 405":       {http.MethodDelete, "/api/jobs", "", nil, "-"},
+		"the hold's refusal":     {http.MethodGet, "/api/events/wait", "", []string{hHold, "held_limit"}, driveHint},
+		"a cross-origin write":   {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch, "Sec-Fetch-Site", "cross-site"}, "-"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)
@@ -245,20 +241,13 @@ func TestDeriveSetsCredential(t *testing.T) {
 		row  string
 		want []string
 	}{
-		"a JSON read":          {"jobs.list", []string{`row "jobs.list": SetsCredential is set only on a Raw or Redirect row or a mount row`}},
-		"a Keyed JSON write":   {"jobs.start", []string{`row "jobs.start": a Keyed row is not SetsCredential`, `row "jobs.start": SetsCredential is set only`}},
-		"a Raw write":          {"archive.export", nil},
-		"a Redirect read":      {"auth.sso", nil},
-		"a mount's JSON write": {"auth.keyCreate", nil},
-		"a Cacheable read":     {"poster", []string{`row "poster.get": Cacheable and SetsCredential exclude each other`}},
+		"a JSON read":        {"jobs.list", []string{`row "jobs.list": SetsCredential is set only on a Raw or Redirect row`}},
+		"a Keyed JSON write": {"jobs.start", []string{`row "jobs.start": a Keyed row is not SetsCredential`, `row "jobs.start": SetsCredential is set only`}},
+		"a Raw write":        {"archive.export", nil},
+		"a Redirect read":    {"auth.sso", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)
-			if c.row == "poster" {
-				tb = conditionalTable()
-				tb.Endpoints[0].Cacheable = true
-				c.row = "poster.get"
-			}
 			row(tb, c.row).SetsCredential = true
 			_, err := httpwire.Derive(tb, guardCodes)
 			if c.want == nil {

@@ -501,21 +501,6 @@ func TestUnionOfARowWithHeaders(t *testing.T) {
 			t.Errorf("Errors = %v, want %v", e, want)
 		}
 	})
-	t.Run("a mount row, whose handler answers its own refusals", func(t *testing.T) {
-		before, err := httpwire.Derive(fixtureTable(t), guardCodes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tb := fixtureTable(t)
-		row(tb, "auth.keys").Headers = reflect.TypeFor[agentHeaders]()
-		got, err := httpwire.Derive(tb, guardCodes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if e, want := row(got, "auth.keys").Errors, row(before, "auth.keys").Errors; !slices.Equal(e, want) {
-			t.Errorf("Errors = %v, want the row's union without Headers %v", e, want)
-		}
-	})
 }
 
 // oneHeader is a Headers struct of one field of type ft, tagged tag.
@@ -568,10 +553,6 @@ func TestDeriveRefusesHeaders(t *testing.T) {
 		},
 		"Headers not a struct": {headers(reflect.TypeFor[string]()), []string{`row "jobs.list": Headers string is not a struct`}},
 		"Headers is None":      {headers(reflect.TypeFor[httpwire.None]()), []string{`row "jobs.list": Headers is httpwire.None`}},
-		"a mount row naming an owned header": {
-			edit("auth.keys", func(ep *httpwire.Endpoint) { ep.Headers = oneHeader(text, `header:"Authorization"`) }),
-			[]string{`row "auth.keys": Headers field "Authorization" names a header httpwire or the platform owns`},
-		},
 	}
 	// RFC 9110 sections 7.6.1 and 8, httputil's hop-by-hop list, and the
 	// headers the binder reads itself.

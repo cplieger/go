@@ -16,7 +16,6 @@ func TestRoutingAnswersMethodNotAllowedWithAllow(t *testing.T) {
 		"a read path":                    {http.MethodPost, "/api/jobs/abc", "GET, HEAD"},
 		"a path with a read and a write": {http.MethodDelete, "/api/jobs", "GET, HEAD, POST"},
 		"a write path":                   {http.MethodGet, "/api/settings", "PATCH"},
-		"a mount path":                   {http.MethodDelete, "/api/auth/keys", "GET, HEAD, POST"},
 		"an OPTIONS request":             {http.MethodOptions, "/api/jobs", "GET, HEAD, POST"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -37,15 +36,14 @@ func TestRoutingAnswersMethodNotAllowedWithAllow(t *testing.T) {
 func TestRoutingAnswersNotFound(t *testing.T) {
 	api := newCase(t).mustBuild(t)
 	for name, path := range map[string]string{
-		"an unknown path":        "/api/nothing",
-		"the prefix":             "/api",
-		"the prefix with slash":  "/api/",
-		"outside the prefix":     "/other",
-		"a trailing slash":       "/api/jobs/",
-		"a deeper path":          "/api/jobs/a/b",
-		"an empty segment":       "/api//jobs",
-		"a dot segment":          "/api/./jobs",
-		"a mount path's subpath": "/api/auth/keys/x",
+		"an unknown path":       "/api/nothing",
+		"the prefix":            "/api",
+		"the prefix with slash": "/api/",
+		"outside the prefix":    "/other",
+		"a trailing slash":      "/api/jobs/",
+		"a deeper path":         "/api/jobs/a/b",
+		"an empty segment":      "/api//jobs",
+		"a dot segment":         "/api/./jobs",
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := serve(api, http.MethodGet, path, "")
@@ -63,12 +61,7 @@ func TestRoutingAnswersNotFound(t *testing.T) {
 }
 
 func TestRoutingReachesEachKindOfRow(t *testing.T) {
-	c := newCase(t)
-	c.tb.Mounts[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Mounted", r.Method+" "+r.URL.Path)
-		w.WriteHeader(http.StatusOK)
-	})
-	api := c.mustBuild(t)
+	api := newCase(t).mustBuild(t)
 	t.Run("a JSON row", func(t *testing.T) {
 		if rec := serve(api, http.MethodGet, "/api/jobs/abc", ""); rec.Code != http.StatusOK || rec.Body.String() != "{\"id\":\"one\"}\n" {
 			t.Errorf("GET jobs.get = %d %q", rec.Code, rec.Body.String())
@@ -97,14 +90,6 @@ func TestRoutingReachesEachKindOfRow(t *testing.T) {
 			t.Errorf("GET live.stream = %d %q", rec.Code, rec.Header().Get("Content-Type"))
 		}
 	})
-	for _, m := range []string{http.MethodGet, http.MethodPost} {
-		t.Run("a mount row by "+m, func(t *testing.T) {
-			rec := serve(api, m, "/api/auth/keys", "")
-			if got := rec.Header().Get("Mounted"); got != m+" /api/auth/keys" {
-				t.Errorf("%s auth.keys reached the mount as %q", m, got)
-			}
-		})
-	}
 }
 
 // RFC 3986 section 5.2.4 removes "." and ".." segments, so a path value

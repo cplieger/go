@@ -1,6 +1,10 @@
 package httpwire
 
-import "github.com/cplieger/go/httpwire/internal/wirelink"
+import (
+	"net/http"
+
+	"github.com/cplieger/go/httpwire/internal/wirelink"
+)
 
 func init() {
 	wirelink.Inspect = func(v any) wirelink.Built {
@@ -23,4 +27,13 @@ func init() {
 	}
 	wirelink.PageProblem = pageProblem
 	wirelink.AllowKeyed = func() any { return withKeyed() }
+	wirelink.Script = func(v any, h http.Handler, rows ...string) {
+		a, _ := v.(*API)
+		if a.scripts == nil {
+			a.scripts = map[string]http.Handler{}
+		}
+		for _, row := range rows {
+			a.scripts[row] = h
+		}
+	}
 }

@@ -79,12 +79,8 @@ type Endpoint struct {
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool
-	// Cacheable marks a Raw GET row whose handler sets the Cache-Control
-	// of its 2xx and 304 answers, "private, no-cache" when it sets none;
-	// they carry no Account-Hint. Every other answer of the API is
-	// no-store. Content that differs by account must put the principal, or
-	// a per-account version, into its ETag, else a revalidation under
-	// another account answers 304 to the first account's cached body.
+	// Cacheable is refused by this v1.0.0 dev tag: every answer is
+	// no-store, and it returns with AL8 as Public-only.
 	Cacheable bool
 	List      bool // a list read: takes Page, answers List[T]
 	// SetsCredential marks a row whose answer signs a principal in or out,
@@ -178,7 +174,7 @@ const (
 	Redirect
 )
 
-// Table is an app's API: its rows, owners, feed kinds and mounts.
+// Table is an app's API: its rows, owners and feed kinds.
 type Table struct {
 	Catalog *Catalog
 	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1",
@@ -192,7 +188,8 @@ type Table struct {
 	Sources []FeedSource
 	// Kinds are every change kind with its source; empty with no feed.
 	Kinds []FeedKind
-	// Mounts are rows served and guarded by a handler outside the binder.
+	// Mounts are refused by this v1.0.0 dev tag: AL8's wrapping and upgrade
+	// bindings replace them.
 	Mounts []Mount
 	// Schemes are the ways the table's listener authenticates a request.
 	Schemes []Scheme
@@ -235,9 +232,8 @@ const (
 	SchemeNone
 )
 
-// Mount is a handler serving its own rows: they are in the table for the
-// client generator, the document and the unions, and the handler decodes and
-// guards them itself.
+// Mount is a handler serving its own rows. Derive refuses a table holding
+// one in this v1.0.0 dev tag.
 type Mount struct {
 	Handler http.Handler
 	Rows    []Endpoint

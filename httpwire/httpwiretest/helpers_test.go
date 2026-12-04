@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
 // recorder is a testing.TB whose failures are kept, not reported.
@@ -112,8 +113,12 @@ type probe struct {
 	Shape shape      `json:"shape"`
 }
 
+type probeName string
+
+func (probeName) MaxBytes() int { return 32 }
+
 type probeParams struct {
-	Name string `json:"name"`
+	Name probeName `json:"name"`
 }
 
 type runBody struct {
@@ -128,7 +133,7 @@ type (
 	principal = string
 )
 
-// script is the answer the fixture's mount gives one request URI.
+// script is the answer a probe row gives one request URI.
 type script struct {
 	header  map[string]string // set last, over the binder's headers
 	body    string
@@ -139,8 +144,8 @@ type script struct {
 	noJSONC bool                 // write no application/json Content-Type
 }
 
-// fixture is an API over a store of jobs owned by four accounts, and a mount
-// whose answers each test scripts.
+// fixture is an API over a store of jobs owned by four accounts, and probe
+// rows whose answers each test scripts.
 type fixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
@@ -210,6 +215,7 @@ func newFixture(t testing.TB, personal bool) *fixture {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	wirelink.Script(f.api, f, probeRows...)
 	return f
 }
 
@@ -251,15 +257,29 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
 		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}, {Name: "key", Kind: httpwire.SchemeBearer}},
-		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run},
+		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pfile, paway, pitem, plist},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},
-		Mounts:    []httpwire.Mount{{Handler: f, Rows: []httpwire.Endpoint{pget, pmake, pdrop, pfile, paway, pitem, plist}}},
 	}
 }
 
+// probeRows are the fixture's rows each test scripts, answered by f itself.
+var probeRows = []string{"probe.get", "probe.make", "probe.drop", "probe.file", "probe.away", "probe.item", "probe.list"}
+
+// scripted binds each of rows of tb to a stub and makes h answer them.
+func scripted(tb *httpwire.Table, rows ...string) []httpwire.Binding {
+	var bs []httpwire.Binding
+	for i := range tb.Endpoints {
+		if slices.Contains(rows, tb.Endpoints[i].Name) {
+			b, _ := wirelink.Stub(&tb.Endpoints[i]).(httpwire.Binding)
+			bs = append(bs, b)
+		}
+	}
+	return bs
+}
+
 func (f *fixture) bindings() []httpwire.Binding {
-	return []httpwire.Binding{
+	return append(scripted(f.table(false), probeRows...),
 		httpwire.Bind("jobs.mine", f.mine),
 		httpwire.Bind("jobs.own", f.mine),
 		httpwire.Bind("jobs.all", f.all),
@@ -283,7 +303,7 @@ func (f *fixture) bindings() []httpwire.Binding {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = w.Write([]byte("event: changed\ndata: {}\n\n"))
 		})),
-	}
+	)
 }
 
 // account is the account behind a request's credential.
@@ -332,7 +352,7 @@ func (f *fixture) get(_ context.Context, c jobCall) (job, error) {
 	return job{}, &httpwire.Error{Code: "job_missing", Message: "no such job"}
 }
 
-// ServeHTTP is the mount: it answers the script for the request URI.
+// ServeHTTP answers the probe rows: the script for the request URI.
 func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := r.Method + " " + r.URL.RequestURI()
 	s, ok := f.scripts[key+" as "+r.Header.Get("Principal")]

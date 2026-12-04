@@ -28,6 +28,9 @@ var (
 	// PageProblem answers the page rule a List row's success body breaks
 	// for r's limit, or "" when it keeps them or does not decode as a page.
 	PageProblem func(r *http.Request, body []byte) string
+	// Script makes h answer the named rows of an *httpwire.API in place of
+	// their bindings, for httpwiretest's own tests.
+	Script func(api any, h http.Handler, rows ...string)
 	// AllowKeyed answers the httpwire.Option letting New serve Keyed rows,
 	// which this dev tag refuses, for httpwiretest's own tests.
 	AllowKeyed func() any

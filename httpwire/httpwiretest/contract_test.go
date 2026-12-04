@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
+	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
 const alice, bob, carol, dave = "session alice", "session bob", "session carol", "session dave"
@@ -399,9 +401,8 @@ func TestSameShapeFailsUnmarkedPerUserRow(t *testing.T) {
 func TestSameShapeWithNoGuard(t *testing.T) {
 	f := newFixture(t, false)
 	tb := f.table(false)
-	tb.Endpoints = nil
-	tb.Mounts = tb.Mounts[:1]
-	tb.Mounts[0].Rows[0].Changes = []string{"jobs"}
+	tb.Endpoints = slices.DeleteFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return !slices.Contains(probeRows, ep.Name) })
+	tb.Endpoints[0].Changes = []string{"jobs"}
 	var doc map[string]any
 	raw, err := os.ReadFile("testdata/contract.json")
 	if err != nil {
@@ -419,10 +420,11 @@ func TestSameShapeWithNoGuard(t *testing.T) {
 	if raw, err = json.Marshal(doc); err != nil {
 		t.Fatal(err)
 	}
-	api, err := httpwire.New(tb, nil, httpwire.WithSchema(raw), httpwire.WithFeed(fixtureFeed{}))
+	api, err := httpwire.New(tb, scripted(tb, probeRows...), httpwire.WithSchema(raw), httpwire.WithFeed(fixtureFeed{}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	wirelink.Script(api, f, probeRows...)
 	f.api = api
 	// With no guard no request has a principal, so neither expects one.
 	unexpected := func(p string) func(*http.Request) *http.Request {
