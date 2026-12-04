@@ -4,12 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/wiregen/v3/testdata/generics"
 )
 
 // The generics goldens hold what these tests pin from httpwire's source, the
@@ -21,9 +20,10 @@ func pageBody(total, id string) string {
 	return `{"items":[{"name":"a","id":` + id + `}],"total":` + total + `}`
 }
 
-// Page's total and Peer's id are ints with no bound, so the decoder and the
-// schema both admit the target's int range (±(2^53-1) on a 64-bit target)
-// and refuse one past it, through the embedded List[Peer] too.
+// Page's total and Peer's id are ints with no bound, so the types-only
+// document's decoder and schema both admit the target's int range
+// (±(2^53-1) on a 64-bit target) and refuse one past it, through the
+// embedded List[Peer] too.
 func TestGenericEmbedBounds(t *testing.T) {
 	lo, hi := nativeIntBounds()
 	cases := []struct{ name, body, want string }{
@@ -46,13 +46,9 @@ func TestGenericEmbedBounds(t *testing.T) {
 		}
 	})
 	t.Run("schema", func(t *testing.T) {
-		r := withRows(t, embedReg(), httpwire.Endpoint{Name: "pages.read", Method: http.MethodGet, Path: "/api/page", Response: typ[generics.Page]()})
-		s, err := httpwire.ParseSchema([]byte(mustGen(t, r.openapiFile)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		s := componentChecker(t, mustGen(t, embedReg().openapiFile), "Page")
 		for _, c := range cases {
-			refused := s.CheckBody("pages.read", http.StatusOK, []byte(c.body))
+			refused := s.CheckBody(checkedComponent, http.StatusOK, []byte(c.body))
 			if ok := c.want == "ok"; ok != (len(refused) == 0) {
 				t.Errorf("%s: CheckBody = %v, want ok %v", c.name, refused, ok)
 			}
@@ -60,44 +56,148 @@ func TestGenericEmbedBounds(t *testing.T) {
 	})
 }
 
-// The generics row is Public and lists internal_error, so its operation has
-// no security requirement, a public x-access, and a 500 answering the
-// envelope with the catalog's entry; the document's schemes are the
-// fixture's two in OAS 3.1.0's Security Scheme form.
+// checkedComponent is the operationId componentChecker gives its probe.
+const checkedComponent = "component.check"
+
+// componentChecker parses doc, a types-only document, with one GET added
+// whose 200 answers the named component, so httpwire's validator judges
+// payloads against the components the document itself holds.
+func componentChecker(t *testing.T, doc, component string) *httpwire.Schema {
+	t.Helper()
+	d := decodeDoc(t, doc)
+	d["paths"] = map[string]any{"/component": map[string]any{"get": map[string]any{
+		"operationId": checkedComponent,
+		"responses": map[string]any{"200": map[string]any{
+			"description": "OK",
+			"content":     map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/" + component}}},
+		}},
+	}}}
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := httpwire.ParseSchema(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// schemeObject is s as OAS 3.1.0 section 4.8.27 writes it, by httpwire's
+// SchemeKind docs; false on SchemeNone, which has no type.
+func schemeObject(s httpwire.Scheme) (map[string]any, bool) {
+	switch s.Kind {
+	case httpwire.SchemeAPIKeyCookie:
+		return map[string]any{"type": "apiKey", "in": "cookie", "name": s.Param}, true
+	case httpwire.SchemeAPIKeyHeader:
+		return map[string]any{"type": "apiKey", "in": "header", "name": s.Param}, true
+	case httpwire.SchemeBearer:
+		return map[string]any{"type": "http", "scheme": "bearer"}, true
+	case httpwire.SchemeMutualTLS:
+		return map[string]any{"type": "mutualTLS"}, true
+	}
+	return nil, false
+}
+
+// envelopeBody is an envelope holding httpwire.Envelope's members without
+// omitempty, minus drop.
+func envelopeBody(t *testing.T, code, drop string) []byte {
+	t.Helper()
+	values := map[string]any{"code": code, "message": "m", "remediation": "r", "request_id": "r-1"}
+	body := map[string]any{}
+	for _, name := range envelopeRequired() {
+		if name != drop {
+			body[name] = values[name]
+		}
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// envelopeRequired is httpwire.Envelope's JSON names without omitempty.
+func envelopeRequired() []string {
+	var names []string
+	for f := range reflect.TypeFor[httpwire.Envelope]().Fields() {
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !strings.Contains(opts, "omitempty") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// The generics row is Public and lists the fixture catalog's codes, so its
+// operation has no security requirement and a public x-access, each code
+// sits at its catalog status with the catalog's entry and answers an
+// envelope httpwire's validator holds to httpwire.Envelope, and the
+// document's schemes are the table's own declarations.
 func TestGenericsDocument(t *testing.T) {
-	doc := decodeDoc(t, mustGen(t, genericsReg(t).openapiFile))
-	op := obj(obj(obj(doc["paths"])["/api/peers"])["get"])
+	r := genericsReg(t)
+	doc := mustGen(t, r.openapiFile)
+	d := decodeDoc(t, doc)
+	row := r.Table.Endpoints[0]
+	op := obj(obj(obj(d["paths"])["/api/peers"])["get"])
 	if got, ok := op["security"].([]any); !ok || len(got) != 0 {
 		t.Errorf("security = %v, want []", op["security"])
 	}
-	if got, want := op["x-access"], map[string]any{"class": "public"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("x-access = %v, want %v", got, want)
+	if got := obj(op["x-access"])["class"]; got != "public" {
+		t.Errorf("x-access class = %v, want public", got)
 	}
-	spec, ok := rowsCatalog(t).Lookup(httpserver.ErrorCode("internal_error"))
-	if !ok {
-		t.Fatal("the catalog has no internal_error")
+	s, err := httpwire.ParseSchema([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
 	}
-	want := map[string]any{
-		"content":     map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Envelope"}}},
-		"description": http.StatusText(http.StatusInternalServerError) + ": internal_error",
-		"x-error-codes": map[string]any{"internal_error": map[string]any{
-			"status": float64(spec.Status), "no_effect": spec.NoEffect, "remediation": spec.Remediation,
-		}},
+	listed := map[string]bool{}
+	for status, resp := range obj(op["responses"]) {
+		for code := range obj(obj(resp)["x-error-codes"]) {
+			listed[code+" at "+status] = true
+		}
 	}
-	if got := obj(op["responses"])["500"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("500 = %v, want %v", got, want)
+	for _, code := range row.Errors {
+		spec, ok := r.Table.Catalog.Lookup(code)
+		if !ok {
+			t.Fatalf("the catalog has no %s", code)
+		}
+		status := strconv.Itoa(spec.Status)
+		where := string(code) + " at " + status
+		if !listed[where] {
+			t.Errorf("x-error-codes lists no %s", where)
+			continue
+		}
+		delete(listed, where)
+		entry := obj(obj(obj(op["responses"])[status])["x-error-codes"])[string(code)]
+		for member, want := range map[string]any{"status": float64(spec.Status), "no_effect": spec.NoEffect, "remediation": spec.Remediation} {
+			if got := obj(entry)[member]; got != want {
+				t.Errorf("%s %s = %v, want %v", where, member, got, want)
+			}
+		}
+		if refused := s.CheckBody(row.Name, spec.Status, envelopeBody(t, string(code), "")); len(refused) != 0 {
+			t.Errorf("%s: a whole envelope is refused: %v", where, refused)
+		}
+		for _, member := range envelopeRequired() {
+			if refused := s.CheckBody(row.Name, spec.Status, envelopeBody(t, string(code), member)); len(refused) == 0 {
+				t.Errorf("%s: an envelope without %s is accepted", where, member)
+			}
+		}
 	}
-	schemes := map[string]any{
-		"session": map[string]any{"type": "apiKey", "in": "cookie", "name": "fixture_session"},
-		"key":     map[string]any{"type": "http", "scheme": "bearer"},
+	for where := range listed {
+		t.Errorf("x-error-codes lists %s, which the row does not", where)
 	}
-	if got := obj(doc["components"])["securitySchemes"]; !reflect.DeepEqual(got, schemes) {
-		t.Errorf("securitySchemes = %v, want %v", got, schemes)
+	schemes := map[string]any{}
+	for _, sc := range r.Table.Schemes {
+		if o, ok := schemeObject(sc); ok {
+			schemes[sc.Name] = o
+		}
 	}
-	// httpwire.Envelope's members without omitempty, in its declaration order.
-	required := []any{"code", "message", "remediation", "request_id"}
-	if got := obj(obj(obj(doc["components"])["schemas"])["Envelope"])["required"]; !reflect.DeepEqual(got, required) {
-		t.Errorf("Envelope required = %v, want %v", got, required)
+	var want any = schemes
+	if len(schemes) == 0 {
+		want = nil // the document omits an empty securitySchemes
+	}
+	if got := obj(d["components"])["securitySchemes"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("securitySchemes = %v, want %v", got, want)
 	}
 }
 
