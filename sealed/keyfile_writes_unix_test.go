@@ -56,6 +56,19 @@ func statePath(t *testing.T, path string) pathState {
 	return s
 }
 
+// holdOpen keeps the file at path open until the test ends, so a file made
+// after it is replaced or removed gets another inode number: an open file
+// outlives its last link (rename(2), unlink(2)), and ext4 can hand a freed
+// number to the next file it makes.
+func holdOpen(t *testing.T, path string) {
+	t.Helper()
+	kept, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kept.Close() }) // opened read-only: its close loses nothing
+}
+
 // checkUnchanged checks that path holds what before recorded, the same file
 // included.
 func checkUnchanged(t *testing.T, path string, before pathState) {
@@ -1423,6 +1436,7 @@ func TestKeyDirMoved(t *testing.T) {
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
 		installed := statePath(t, path).data
+		holdOpen(t, path)
 		on := notDurable(t)
 		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
 			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
@@ -1512,6 +1526,7 @@ func TestKeyDirMoved(t *testing.T) {
 				}
 				*on = false
 				written := statePath(t, path).data
+				holdOpen(t, path)
 				away.move(t, top)
 				gone.change(t, moved)
 				is, isNot := answers(away.is)
@@ -2034,6 +2049,7 @@ func TestNotDurable(t *testing.T) {
 		f := createKeyFile(t, path)
 		ids := f.Sealer().KeyIDs()
 		installed := statePath(t, path).data
+		holdOpen(t, path)
 		on := notDurable(t)
 		if err := f.Rotate(t.Context()); !errors.Is(err, ErrNotDurable) {
 			t.Fatalf("Rotate = %v, want ErrNotDurable", err)
