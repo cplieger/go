@@ -15,7 +15,8 @@ import (
 type markStage uint8
 
 const (
-	stageWire markStage = iota
+	stageNone markStage = iota // no row is routed: the router answers
+	stageWire
 	stageGuard
 	stageSlot
 	stageRan
@@ -158,7 +159,7 @@ func (m *handlerMark) notRun(r *http.Request, c *Catalog, code httpserver.ErrorC
 	stage, codes := m.stage, m.codes
 	m.mu.Unlock()
 	switch {
-	case stage == stageRan:
+	case stage == stageRan || stage == stageNone:
 		return false
 	case code == codeInternal:
 		return true

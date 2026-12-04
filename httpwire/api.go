@@ -114,6 +114,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h, _ := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
 		cw.cacheable, cw.hint.setsCredential = rt.ep.Cacheable, rt.ep.SetsCredential
+		markOf(r).set(stageWire, nil)
 		a.mux.ServeHTTP(w, r)
 		cw.end()
 		return
@@ -217,12 +218,15 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 		}
 		aw := &answerWriter{ResponseWriter: out, a: a, r: r, ep: ep, own: own, pre: w.Header().Clone()}
 		defer a.recoverRow(aw)
+		if !ep.Keyed {
+			// No slot exists to report on, so every refusal from here is the row's.
+			markSlot(r)
+		}
 		d, body, e := a.wire(r, ep)
 		if e == nil && upload && r.ContentLength > int64(limit) {
 			e = tooLarge(limit)
 		}
 		if e == nil && !ep.Keyed {
-			markSlot(r)
 			e = a.typed(r, ep, d)
 		}
 		if e != nil {
@@ -232,17 +236,23 @@ func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
 		if len(ep.Changes) > 0 {
 			aw.position = a.o.feed.Position(r, ep.Changes)
 		}
-		switch {
-		case body != nil:
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		case upload:
-			aw.body = &cappedBody{ReadCloser: http.MaxBytesReader(w, r.Body, int64(limit)), limit: limit}
-			r.Body, d.upload = aw.body, aw.body
-		default:
-			r.Body = http.NoBody
-		}
+		handBody(aw, w, r, d, body, upload, limit)
 		a.run(aw, r, b, d)
 	})
+}
+
+// handBody sets the body the handler reads: the JSON bytes the wire stage
+// read, an upload held to limit, or none.
+func handBody(aw *answerWriter, w http.ResponseWriter, r *http.Request, d *decoded, body []byte, upload bool, limit int) {
+	switch {
+	case body != nil:
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	case upload:
+		aw.body = &cappedBody{ReadCloser: http.MaxBytesReader(w, r.Body, int64(limit)), limit: limit}
+		r.Body, d.upload = aw.body, aw.body
+	default:
+		r.Body = http.NoBody
+	}
 }
 
 // run runs b's handler on ep's decoded parts.

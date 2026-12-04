@@ -11,8 +11,9 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// Each httpserver code is PreLookup exactly when every httpserver writer of
-// it answers before a handler runs (httpserver v2.0.0-dev.13): the router
+// Each httpserver code is PreLookup exactly when httpserver flags it
+// NoEffect and every httpserver writer of it answers before a handler runs
+// (httpserver v2.0.0-dev.15): the router
 // (ops.go, outage.go), the chain's middleware (hostallowlist.go,
 // loopbackonly.go, ratelimit.go, keyedrate.go, crossorigin.go). A code a
 // handler or a writer after it answers is not: recovery's internal_error
@@ -21,10 +22,10 @@ import (
 // SPA handler's own answers (spa.go:261, 321).
 var serverPreLookupWant = map[httpserver.ErrorCode]bool{
 	"cross_origin_refused":   true,
-	"host_not_allowed":       true,
-	"loopback_only":          true,
-	"method_not_allowed":     true,
-	"not_found":              true,
+	"host_not_allowed":       false,
+	"loopback_only":          false,
+	"method_not_allowed":     false,
+	"not_found":              false,
 	"rate_limited":           true,
 	"too_many_auth_failures": true,
 	"bad_request":            false,
@@ -32,6 +33,18 @@ var serverPreLookupWant = map[httpserver.ErrorCode]bool{
 	"precondition_failed":    false,
 	"timeout":                false,
 	"ui_unbuilt":             false,
+}
+
+// PreLookup says nothing ran, so it implies NoEffect for every code a new
+// catalog holds, httpserver's included: a chain code httpserver does not
+// flag NoEffect is not PreLookup.
+func TestPreLookupImpliesNoEffect(t *testing.T) {
+	c := httpwire.NewCatalog()
+	for _, code := range httpwire.CatalogCodes(c) {
+		if spec, _ := c.Lookup(code); c.PreLookup(code) && !spec.NoEffect {
+			t.Errorf("%q is PreLookup but not NoEffect", code)
+		}
+	}
 }
 
 func TestEveryServerCodeIsClassified(t *testing.T) {
@@ -180,16 +193,17 @@ func TestDeriveRefusesARowsOwnPreLookupCode(t *testing.T) {
 type outcome uint8
 
 const (
-	readNoSlot outcome = iota + 1 // no slot read, nothing ran: NoEffect and PreLookup
-	slotNoRun                     // reports the slot's or the typed stage's state, nothing ran: NoEffect only
-	rowsOwn                       // the row's handler decided it: never PreLookup
-	mayHaveRun                    // the request may have run: neither flag
+	readNoSlot     outcome = iota + 1 // no slot read, nothing ran: NoEffect and PreLookup
+	slotNoRun                         // reports the slot's or the typed stage's state, nothing ran: NoEffect only
+	rowsOwn                           // the row's handler decided it: never PreLookup
+	mayHaveRun                        // the request may have run: neither flag
+	chainUnflagged                    // a chain code httpserver does not flag NoEffect: neither flag until it does
 )
 
 // statedOutcome is each code the refusal drive draws from the binder's rows,
 // by replay-record "No effect".
 var statedOutcome = map[httpserver.ErrorCode]outcome{
-	"method_not_allowed": readNoSlot, "not_found": readNoSlot, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
+	"method_not_allowed": chainUnflagged, "not_found": chainUnflagged, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
 	"maintenance": readNoSlot, "accounts_unavailable": readNoSlot, "store_unavailable": readNoSlot,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
 	"cross_origin_refused": readNoSlot, "auth_required": readNoSlot, "auth_forbidden": readNoSlot,

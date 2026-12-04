@@ -107,14 +107,16 @@ var preLookupCodes = []httpserver.ErrorCode{
 	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull,
 }
 
-// serverPreLookup classifies every code of httpserver.CodeSpecs by where
-// httpserver writes it: true for the router and the chain's middleware,
-// which answer before a handler runs; false for a code a handler or a
-// writer after it answers (recovery's internal_error, RouteTimeout's
-// timeout, DecodeBody's bad_request, the SPA handler's own codes).
+// serverPreLookup classifies every code of httpserver.CodeSpecs: true for
+// a chain code httpserver flags NoEffect, which answers before a handler
+// runs; false for a code a handler or a writer after it answers
+// (recovery's internal_error, RouteTimeout's timeout, DecodeBody's
+// bad_request, the SPA handler's own codes) and for a chain code without
+// NoEffect (not_found, method_not_allowed, host_not_allowed,
+// loopback_only), since PreLookup says nothing ran.
 var serverPreLookup = map[httpserver.ErrorCode]bool{
-	"cross_origin_refused": true, "host_not_allowed": true, "loopback_only": true, codeMethod: true,
-	"not_found": true, "rate_limited": true, "too_many_auth_failures": true,
+	"cross_origin_refused": true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
+	"not_found": false, "rate_limited": true, "too_many_auth_failures": true,
 	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
 }
 
