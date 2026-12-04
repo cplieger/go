@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -187,8 +188,10 @@ func sameEdges(data []byte, want map[string]edge) bool {
 
 // extras lists each regular file below root that this run does not write
 // and that opens with its header comment, which every generated TS file
-// opens with. Outputs are matched by file identity, as an output named
-// through a directory symlink is walked under its target's name.
+// opens with. An output is matched by its directory entry, the same name in
+// the same directory, as an output named through a directory symlink is
+// walked under its target's name; a second name for its file, a hard link,
+// is extra, as the next atomic generation replaces only the output's name.
 func (g *generator) extras(ctx context.Context, root *os.Root, files []genFile) ([]Drift, error) {
 	written, err := g.writtenTS(root, files)
 	if err != nil {
@@ -218,17 +221,24 @@ func (g *generator) extras(ctx context.Context, root *os.Root, files []genFile) 
 	return out, nil
 }
 
-// writtenTS stats each TS output that exists below root.
-func (g *generator) writtenTS(root *os.Root, files []genFile) ([]fs.FileInfo, error) {
-	var written []fs.FileInfo
+// dirEntry is an output's directory entry: its name in the directory dir.
+type dirEntry struct {
+	dir  fs.FileInfo
+	name string
+}
+
+// writtenTS answers the directory entry of each TS output whose directory
+// exists below root.
+func (g *generator) writtenTS(root *os.Root, files []genFile) ([]dirEntry, error) {
+	var written []dirEntry
 	for _, f := range files {
 		if !f.ts {
 			continue
 		}
-		fi, err := root.Stat(f.name)
+		dir, err := root.Stat(filepath.Dir(f.name))
 		switch {
 		case err == nil:
-			written = append(written, fi)
+			written = append(written, dirEntry{dir: dir, name: filepath.Base(f.name)})
 		case !errors.Is(err, fs.ErrNotExist):
 			return nil, fmt.Errorf("wiregen: check the %s file %s: %w", f.role, filepath.Join(g.o.tsDir, f.name), err)
 		}
@@ -238,16 +248,18 @@ func (g *generator) writtenTS(root *os.Root, files []genFile) ([]fs.FileInfo, er
 
 // stray reports whether the walked entry d at p is a regular file that is
 // none of the written outputs and opens with header.
-func stray(root *os.Root, written []fs.FileInfo, p string, d fs.DirEntry, header []byte) (bool, error) {
+func stray(root *os.Root, written []dirEntry, p string, d fs.DirEntry, header []byte) (bool, error) {
 	if !d.Type().IsRegular() {
 		return false, nil
 	}
-	fi, err := d.Info()
-	if err != nil {
-		return false, err
-	}
-	if slices.ContainsFunc(written, func(w fs.FileInfo) bool { return os.SameFile(w, fi) }) {
-		return false, nil
+	if slices.ContainsFunc(written, func(w dirEntry) bool { return w.name == d.Name() }) {
+		dir, err := root.Stat(filepath.FromSlash(path.Dir(p)))
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(written, func(w dirEntry) bool { return w.name == d.Name() && os.SameFile(w.dir, dir) }) {
+			return false, nil
+		}
 	}
 	return opensWith(root, filepath.FromSlash(p), header)
 }

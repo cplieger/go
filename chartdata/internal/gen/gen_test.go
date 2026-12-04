@@ -3,6 +3,8 @@ package gen_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -70,11 +72,7 @@ func contractProblems(t *testing.T, dir string) []string {
 func update(t *testing.T, dir string) {
 	t.Helper()
 	tmp := t.TempDir()
-	edges, err := os.ReadFile(filepath.Join(dir, "deadset-edges.json"))
-	switch {
-	case err == nil:
-		writeFile(t, filepath.Join(tmp, "deadset-edges.json"), edges)
-	case !errors.Is(err, fs.ErrNotExist):
+	if err := seedEdges(dir, tmp); err != nil {
 		t.Fatal(err)
 	}
 	if err := gen.Generate(t.Context(), root, filepath.Join(tmp, "contract"), filepath.Join(tmp, "deadset-edges.json")); err != nil {
@@ -86,6 +84,66 @@ func update(t *testing.T, dir string) {
 			t.Fatalf("Generate wrote no %s: %v", file, err)
 		}
 		writeFile(t, filepath.Join(dir, file), got)
+	}
+}
+
+// edgesCap is deadset-spec contract/config.schema.json x-max-bytes, the
+// largest edges file Generate reads.
+const edgesCap = 16 << 20
+
+// seedEdges copies dir's edges file into tmp, if there is one. It reads at
+// most one byte past the cap, so a file over it, or one growing past it
+// during the copy, is refused without being read whole.
+func seedEdges(dir, tmp string) error {
+	src, err := os.Open(filepath.Join(dir, "deadset-edges.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	data, err := io.ReadAll(io.LimitReader(src, edgesCap+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > edgesCap {
+		return fmt.Errorf("%s is over the %d-byte edges cap", src.Name(), edgesCap)
+	}
+	return os.WriteFile(filepath.Join(tmp, "deadset-edges.json"), data, 0o644)
+}
+
+func TestUpdateSeedIsCapped(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		size    int64
+		refused bool
+	}{
+		{"a seed at the cap is copied", edgesCap, false},
+		{"a seed one byte over the cap is refused", edgesCap + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, tmp := t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "deadset-edges.json"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(filepath.Join(dir, "deadset-edges.json"), tc.size); err != nil {
+				t.Fatal(err)
+			}
+			err := seedEdges(dir, tmp)
+			if (err != nil) != tc.refused {
+				t.Fatalf("seedEdges = %v, want refused %v", err, tc.refused)
+			}
+			fi, statErr := os.Stat(filepath.Join(tmp, "deadset-edges.json"))
+			switch {
+			case tc.refused && !errors.Is(statErr, fs.ErrNotExist):
+				t.Errorf("the refused seed was copied: %v", statErr)
+			case !tc.refused && (statErr != nil || fi.Size() != tc.size):
+				t.Errorf("the copied seed = %v, %v; want %d bytes", fi, statErr, tc.size)
+			}
+		})
 	}
 }
 

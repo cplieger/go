@@ -65,7 +65,7 @@ for _, d := range drift {
 
 - `DriftStale`: a file `Generate` writes holds other bytes. The deadset edges file is compared by its edges under `wiregen/` alone, so its `description`, its hand-written edges and its layout may differ, and a copy of it in another tree checks as the original.
 - `DriftMissing`: a file `Generate` writes does not exist, the whole TS directory included.
-- `DriftExtra`: a file below the TS directory that `Generate` does not write opens with the run's header comment, such as the client file left behind after the table lost its last client row, or an output renamed with `WithClientFile`.
+- `DriftExtra`: a file below the TS directory that `Generate` does not write opens with the run's header comment, such as the client file left behind after the table lost its last client row, or an output renamed with `WithClientFile`. A hard link to an output under another name is extra too, since the next `Generate` replaces only the output's own name; an output reached through a directory symlink inside the TS directory is not.
 
 `Check` returns an error for whatever `Generate` refuses, for an output path that holds something other than a regular file, and for an edges file over the 16 MiB cap deadset reads when it compares it. An output named through a directory symlink inside the TS directory is matched by its file, so it is never also listed extra under its target's name. A TS file is named by its path under the `WithTSDir` directory as given, and any other by its path with symlinks resolved. A file a generator never commits, such as the decoders beside a types-only contract, is listed missing and is the caller's to skip.
 

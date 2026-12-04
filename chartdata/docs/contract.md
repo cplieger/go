@@ -40,6 +40,8 @@ cd chartdata && UPDATE_GOLDEN=1 go test ./ -run TestTheFixturesAreCurrent
 cd internal/gen && UPDATE_GOLDEN=1 go test ./...
 ```
 
+Both refuse `UPDATE_GOLDEN=1` when `CI` is set, before writing anything, so CI only compares.
+
 The generator lives in a module of its own, `chartdata/internal/gen`, so wiregen and its dependencies never enter the module graph of an app that imports chartdata. It is under `internal/`, so it is never published as a module of its own.
 
 ## Generating an app's own decoders

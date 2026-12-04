@@ -155,6 +155,16 @@ func TestCheck(t *testing.T) {
 		}
 		wantDrift(t, check(t, r, tsDir))
 	})
+	// The next atomic generation replaces only the configured name, so a
+	// second name for an output's file is left behind as a stray.
+	t.Run("a hard link to an output is extra", func(t *testing.T) {
+		r, tsDir, _ := checkTree(t)
+		if err := os.Link(filepath.Join(tsDir, "types.gen.ts"), filepath.Join(tsDir, "obsolete.gen.ts")); err != nil {
+			t.Fatal(err)
+		}
+		wantDrift(t, check(t, r, tsDir),
+			wiregen.Drift{File: filepath.Join(tsDir, "obsolete.gen.ts"), Kind: wiregen.DriftExtra})
+	})
 	t.Run("a directory in an output's place is an error", func(t *testing.T) {
 		r, tsDir, _ := checkTree(t)
 		p := filepath.Join(tsDir, "types.gen.ts")
