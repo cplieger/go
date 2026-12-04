@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 )
@@ -41,6 +42,28 @@ func TestZeroKeyFile(t *testing.T) {
 	}
 	for _, e := range entries {
 		t.Errorf("the zero KeyFile made %s", e.Name())
+	}
+}
+
+// TestNilKeyFileSealer checks the Sealer of a nil *KeyFile, what an app
+// holds after OpenKeyFile failed, against the Sealer godoc ("a nil *Sealer
+// hold[s] no key, so every call that needs one answers ErrNoKey"): it holds
+// no key, while Seal and SealAtRest refuse an over-long payload
+// (ErrTooLarge) and Seal a ttl under one second (ErrShortTTL) before they
+// look for a key, so a caller's input error shows whatever the key state.
+func TestNilKeyFileSealer(t *testing.T) {
+	var f *KeyFile
+	s := f.Sealer()
+	checkNoKey(t, s)
+	const purpose Purpose = "example/nil"
+	if v, err := s.Seal(purpose, make([]byte, MaxPayload+1), time.Hour); v != "" || !errors.Is(err, ErrTooLarge) {
+		t.Errorf("Seal(an over-long payload) = %q, %v; want ErrTooLarge", v, err)
+	}
+	if v, err := s.Seal(purpose, []byte("x"), time.Second-1); v != "" || !errors.Is(err, ErrShortTTL) {
+		t.Errorf("Seal(a short ttl) = %q, %v; want ErrShortTTL", v, err)
+	}
+	if v, err := s.SealAtRest(purpose, make([]byte, MaxAtRestPayload+1)); v != "" || !errors.Is(err, ErrTooLarge) {
+		t.Errorf("SealAtRest(an over-long payload) = %q, %v; want ErrTooLarge", v, err)
 	}
 }
 
