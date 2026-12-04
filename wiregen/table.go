@@ -31,18 +31,21 @@ func (g *generator) fromTable() error {
 	if t == nil {
 		return nil
 	}
-	if err := g.checkTableRegistry(); err != nil {
+	schemes, err := g.checkTableRegistry()
+	if err != nil {
 		return err
 	}
 	g.streamEvents = map[string][]Event{}
+	g.schemeDocs = map[string]any{}
 	eventRows := map[string]*httpwire.Endpoint{}
 	rows := tableRows(t)
 	slices.SortStableFunc(rows, func(a, b *httpwire.Endpoint) int { return strings.Compare(a.Name, b.Name) })
 	for _, row := range rows {
-		e, err := tableEndpoint(t, row)
+		e, err := tableEndpoint(t, schemes, row)
 		if err != nil {
 			return err
 		}
+		g.declareSchemes(schemes, e.Security)
 		g.endpoints = append(g.endpoints, e)
 		if err := g.addRowEvents(row, eventRows); err != nil {
 			return err
@@ -60,37 +63,52 @@ func (g *generator) fromTable() error {
 	return nil
 }
 
-// checkTableRegistry refuses events beside the Table, whose stream rows
-// give their own, and a run writing no document.
-func (g *generator) checkTableRegistry() error {
-	switch {
-	case len(g.Events) > 0:
-		return errors.New("wiregen: a Registry with a Table takes its events from the Table's stream rows, but it sets Events")
-	case len(g.o.openAPIFiles) == 0:
-		return errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
-	case g.Table.Catalog == nil:
-		return errors.New("wiregen: the Table has no Catalog; pass the table through httpwire.Derive")
-	case slices.ContainsFunc(ownHeaders, func(h string) bool { return strings.EqualFold(h, g.Table.ClientHeader) }):
-		return fmt.Errorf("wiregen: the Table's ClientHeader %q names a header the binder or the transport sends itself", g.Table.ClientHeader)
+// declareSchemes adds each typed scheme reqs name to g.schemeDocs.
+func (g *generator) declareSchemes(schemes map[string]httpwire.Scheme, reqs []securityRequirement) {
+	for _, req := range reqs {
+		for name := range req {
+			g.schemeDocs[name], _ = schemeDocument(schemes[name])
+		}
 	}
-	return checkTableSchemes(g.Table.Schemes)
 }
 
-// checkTableSchemes refuses a scheme the document cannot name: a key outside
-// the component name grammar
+// checkTableRegistry refuses events beside the Table, whose stream rows
+// give their own, and a run writing no document; it answers the Table's
+// schemes by name.
+func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
+	switch {
+	case len(g.Events) > 0:
+		return nil, errors.New("wiregen: a Registry with a Table takes its events from the Table's stream rows, but it sets Events")
+	case len(g.o.openAPIFiles) == 0:
+		return nil, errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
+	case g.Table.Catalog == nil:
+		return nil, errors.New("wiregen: the Table has no Catalog; pass the table through httpwire.Derive")
+	case slices.ContainsFunc(ownHeaders, func(h string) bool { return strings.EqualFold(h, g.Table.ClientHeader) }):
+		return nil, fmt.Errorf("wiregen: the Table's ClientHeader %q names a header the binder or the transport sends itself", g.Table.ClientHeader)
+	}
+	return indexSchemes(g.Table.Schemes)
+}
+
+// indexSchemes answers schemes by name, refusing one the document cannot
+// name: a name declared twice, a key outside the component name grammar
 // (https://spec.openapis.org/oas/v3.1.0#components-object) or a kind
-// httpwire does not define. Derive refuses both; a Registry may be handed a
-// table it did not derive.
-func checkTableSchemes(schemes []httpwire.Scheme) error {
+// httpwire does not define. Derive refuses all three; a Registry may be
+// handed a table it did not derive.
+func indexSchemes(schemes []httpwire.Scheme) (map[string]httpwire.Scheme, error) {
+	byName := make(map[string]httpwire.Scheme, len(schemes))
 	for _, s := range schemes {
+		if _, ok := byName[s.Name]; ok {
+			return nil, fmt.Errorf("wiregen: the Table declares the scheme %q twice", s.Name)
+		}
 		if !isComponentNamePart(s.Name) {
-			return fmt.Errorf("wiregen: the Table's scheme %q: the name holds a character outside ASCII letters, digits, '.', '-' and '_'", s.Name)
+			return nil, fmt.Errorf("wiregen: the Table's scheme %q: the name holds a character outside ASCII letters, digits, '.', '-' and '_'", s.Name)
 		}
 		if _, ok := schemeDocument(s); !ok && s.Kind != httpwire.SchemeNone {
-			return fmt.Errorf("wiregen: the Table's scheme %q has Kind %d, which httpwire does not define", s.Name, s.Kind)
+			return nil, fmt.Errorf("wiregen: the Table's scheme %q has Kind %d, which httpwire does not define", s.Name, s.Kind)
 		}
+		byName[s.Name] = s
 	}
-	return nil
+	return byName, nil
 }
 
 // schemeDocument is s as its components.securitySchemes entry (OAS 3.1.0
@@ -163,7 +181,7 @@ func typeName(t reflect.Type) string {
 
 // tableEndpoint converts one derived row. Its errors are the row's union in
 // Derive's order, each with the catalog's entry.
-func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (endpoint, error) {
+func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *httpwire.Endpoint) (endpoint, error) {
 	if len(row.Errors) == 0 {
 		return endpoint{}, fmt.Errorf("wiregen: row %s has no Errors; pass the table through httpwire.Derive, which fills each row's union", row.Name)
 	}
@@ -175,12 +193,16 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (endpoint, error) 
 	if row.Headers != nil {
 		return endpoint{}, fmt.Errorf("wiregen: row %s declares Headers, which this wiregen cannot write yet", row.Name)
 	}
+	security, err := accessSecurity(schemes, row.Access)
+	if err != nil {
+		return endpoint{}, fmt.Errorf("wiregen: row %s: %w", row.Name, err)
+	}
 	e := endpoint{
 		Name: row.Name, Method: row.Method, Path: t.Prefix + row.Path, ContentTypes: row.ContentTypes,
 		Summary: row.Summary, Description: row.Description, Kind: kind,
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []success{tableSuccess(row.Status, row.Response)},
-		Security:    accessSecurity(t, row.Access),
+		Security:    security,
 		Extensions:  rowExtensions(row),
 		reasons:     rowReasons(row),
 		wireHeaders: rowHeaders(t, row),
@@ -278,12 +300,8 @@ func (g *generator) eventsOf(e *endpoint) []Event {
 // httpwire.New holds the document to: one requirement per typed scheme the
 // row accepts, each with the row's Scope as its role, and an empty one when
 // the row also accepts a SchemeNone scheme, whose request carries no
-// credential OpenAPI names.
-func accessSecurity(t *httpwire.Table, a httpwire.Access) []securityRequirement {
-	none := map[string]bool{}
-	for _, s := range t.Schemes {
-		none[s.Name] = s.Kind == httpwire.SchemeNone
-	}
+// credential OpenAPI names. A name schemes lacks is refused.
+func accessSecurity(schemes map[string]httpwire.Scheme, a httpwire.Access) ([]securityRequirement, error) {
 	var scopes []string
 	if a.Scope != "" {
 		scopes = []string{a.Scope}
@@ -291,7 +309,11 @@ func accessSecurity(t *httpwire.Table, a httpwire.Access) []securityRequirement 
 	var out []securityRequirement
 	untyped := false
 	for _, name := range a.Schemes {
-		if none[name] {
+		s, ok := schemes[name]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("Access.Schemes names %q, which the Table's Schemes do not declare", name)
+		case s.Kind == httpwire.SchemeNone:
 			untyped = true
 			continue
 		}
@@ -300,7 +322,7 @@ func accessSecurity(t *httpwire.Table, a httpwire.Access) []securityRequirement 
 	if untyped && len(out) > 0 {
 		out = append(out, securityRequirement{})
 	}
-	return out
+	return out, nil
 }
 
 var classNames = map[httpwire.Class]string{

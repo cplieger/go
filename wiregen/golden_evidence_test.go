@@ -188,10 +188,16 @@ func TestGenericsDocument(t *testing.T) {
 	for where := range listed {
 		t.Errorf("x-error-codes lists %s, which the row does not", where)
 	}
-	schemes := map[string]any{}
+	declared := map[string]httpwire.Scheme{}
 	for _, sc := range r.Table.Schemes {
-		if o, ok := schemeObject(sc); ok {
-			schemes[sc.Name] = o
+		declared[sc.Name] = sc
+	}
+	schemes := map[string]any{}
+	for _, ep := range tableRows(r.Table) {
+		for _, name := range ep.Access.Schemes {
+			if o, ok := schemeObject(declared[name]); ok {
+				schemes[name] = o
+			}
 		}
 	}
 	var want any = schemes

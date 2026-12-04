@@ -244,7 +244,22 @@ func Table() *httpwire.Table {
 }
 
 // Unkeyed drops t's Keyed rows, leaving the table httpwire's first train-1
-// tag starts: its New refuses a Keyed row.
+// tag starts: its New refuses a Keyed row. It drops the schemes only those
+// rows named too, since the document declares only the schemes rows accept.
 func Unkeyed(t *httpwire.Table) {
 	t.Endpoints = slices.DeleteFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Keyed })
+	named := map[string]bool{}
+	for _, ep := range t.Endpoints {
+		for _, s := range ep.Access.Schemes {
+			named[s] = true
+		}
+	}
+	for _, m := range t.Mounts {
+		for _, ep := range m.Rows {
+			for _, s := range ep.Access.Schemes {
+				named[s] = true
+			}
+		}
+	}
+	t.Schemes = slices.DeleteFunc(t.Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
 }

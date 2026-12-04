@@ -98,8 +98,8 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		return "", err
 	}
 	components := map[string]any{"schemas": schemas}
-	if sec := g.securitySchemes(); len(sec) > 0 {
-		components["securitySchemes"] = sec
+	if len(g.schemeDocs) > 0 {
+		components["securitySchemes"] = g.schemeDocs
 	}
 	paths := map[string]any{}
 	for i := range g.endpoints {
@@ -735,21 +735,6 @@ func securityValue(reqs []securityRequirement) []any {
 		out = append(out, alt)
 	}
 	return out
-}
-
-// securitySchemes is the Table's typed schemes by name, the ones
-// httpwire.New finds in the document; a SchemeNone scheme has none.
-func (g *generator) securitySchemes() map[string]any {
-	sec := map[string]any{}
-	if g.Table == nil {
-		return sec
-	}
-	for _, s := range g.Table.Schemes {
-		if d, ok := schemeDocument(s); ok {
-			sec[s.Name] = d
-		}
-	}
-	return sec
 }
 
 // serversValue renders an operation's servers.

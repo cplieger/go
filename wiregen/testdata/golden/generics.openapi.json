@@ -257,17 +257,6 @@
         ],
         "type": "object"
       }
-    },
-    "securitySchemes": {
-      "key": {
-        "scheme": "bearer",
-        "type": "http"
-      },
-      "session": {
-        "in": "cookie",
-        "name": "fixture_session",
-        "type": "apiKey"
-      }
     }
   },
   "info": {

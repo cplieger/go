@@ -368,6 +368,9 @@ type generator struct {
 	// errorEnvelope its every error body.
 	endpoints     []endpoint
 	errorEnvelope Type
+	// schemeDocs is components.securitySchemes: the typed schemes the
+	// rows' requirements name, so a declared scheme no row accepts is absent.
+	schemeDocs map[string]any
 	// edges are the generated edges the edges file holds, which Check
 	// compares; set by renderDeadsetEdges.
 	edges map[string]edge

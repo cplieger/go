@@ -163,6 +163,74 @@ func TestSchemesFromRows(t *testing.T) {
 			t.Errorf("securitySchemes = %v, want none", got)
 		}
 	})
+	t.Run("a scheme no row names is absent", func(t *testing.T) {
+		d := derivedTable(t)
+		d.Schemes = append(d.Schemes, httpwire.Scheme{Name: "spare", Kind: httpwire.SchemeBearer})
+		if got, ok := securitySchemesOf(t, d)["spare"]; ok {
+			t.Errorf("securitySchemes declares spare = %v, which no row names", got)
+		}
+	})
+	t.Run("a scheme only a mount row names is present", func(t *testing.T) {
+		d := derivedTable(t)
+		d.Schemes = append(d.Schemes, httpwire.Scheme{Name: "mount_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Mount-Key"})
+		d.Mounts[0].Rows[0].Access.Schemes = []string{"mount_key"}
+		want := `{"in":"header","name":"Mount-Key","type":"apiKey"}`
+		if got := jsonOf(t, securitySchemesOf(t, d)["mount_key"]); got != want {
+			t.Errorf("securitySchemes mount_key = %s, want %s", got, want)
+		}
+	})
+	t.Run("two names for one mechanism are two components", func(t *testing.T) {
+		d := derivedTable(t, func(tbl *httpwire.Table) {
+			tbl.Schemes = append(tbl.Schemes,
+				httpwire.Scheme{Name: "key_a", Kind: httpwire.SchemeBearer},
+				httpwire.Scheme{Name: "key_b", Kind: httpwire.SchemeBearer})
+			tbl.Endpoints = append(tbl.Endpoints,
+				jobRow("alias.a", "/alias/a", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key_a"}}),
+				jobRow("alias.b", "/alias/b", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key_b"}}))
+		})
+		sec := securitySchemesOf(t, d)
+		for _, name := range []string{"key_a", "key_b"} {
+			if got := jsonOf(t, sec[name]); got != `{"scheme":"bearer","type":"http"}` {
+				t.Errorf("securitySchemes %s = %s, want an http bearer", name, got)
+			}
+		}
+	})
+	t.Run("a name no scheme declares is refused", func(t *testing.T) {
+		d := derivedTable(t)
+		i := slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "notes.read" })
+		d.Endpoints[i].Access.Schemes = []string{"missing"}
+		err := generateErr(t, tableRegistry(t, d))
+		if err == nil || !strings.Contains(err.Error(), `notes.read`) || !strings.Contains(err.Error(), `"missing"`) {
+			t.Errorf("Generate = %v, want a refusal naming notes.read and \"missing\"", err)
+		}
+	})
+	t.Run("a name declared twice is refused", func(t *testing.T) {
+		d := derivedTable(t)
+		d.Schemes = append(d.Schemes, httpwire.Scheme{Name: table.SchemeSession, Kind: httpwire.SchemeBearer})
+		err := generateErr(t, tableRegistry(t, d))
+		if err == nil || !strings.Contains(err.Error(), `"session"`) || !strings.Contains(err.Error(), "twice") {
+			t.Errorf("Generate = %v, want a refusal naming \"session\" declared twice", err)
+		}
+	})
+}
+
+// securitySchemesOf is the components.securitySchemes of d's document.
+func securitySchemesOf(t *testing.T, d *httpwire.Table) map[string]any {
+	t.Helper()
+	return obj(obj(tableDoc(t, d)["components"])["securitySchemes"])
+}
+
+// TestDeriveRefusesUnusedScheme holds httpwire to refusing a scheme no row
+// accepts, which is why wiregen writes only the schemes rows name and never
+// refuses an unused one itself.
+func TestDeriveRefusesUnusedScheme(t *testing.T) {
+	t.Skip("httpwire's Derive refuses an unused scheme from its first train-1 tag; enabled when go.mod requires that tag")
+	tbl := hosttable.Table()
+	tbl.Schemes = append(tbl.Schemes, httpwire.Scheme{Name: "spare", Kind: httpwire.SchemeBearer})
+	_, err := httpwire.Derive(tbl, nil)
+	if want := `scheme "spare" is accepted by no row`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive = %v, want an error holding %s", err, want)
+	}
 }
 
 func TestAccessExtension(t *testing.T) {
