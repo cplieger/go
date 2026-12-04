@@ -3,6 +3,7 @@ package httpwire
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/textproto"
 	"reflect"
@@ -169,7 +170,7 @@ func textSchema(t reflect.Type) map[string]any {
 	case t.Kind() == reflect.Bool:
 		s["type"] = typeNameBoolean
 	case t.Kind() == reflect.Uint64:
-		s["type"], s["minimum"] = typeNameInteger, int64(0)
+		s["type"], s["minimum"], s["maximum"] = typeNameInteger, int64(0), uint64(math.MaxUint64)
 	default:
 		lo, hi := rangeOf(t)
 		s["type"], s["minimum"], s["maximum"] = typeNameInteger, lo, hi

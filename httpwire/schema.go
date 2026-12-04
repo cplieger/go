@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/textproto"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -170,10 +171,13 @@ func (p *parser) document(root any) {
 	if !ok {
 		return
 	}
-	if v, _ := m["openapi"].(string); !strings.HasPrefix(v, "3.1.") {
-		p.fail("/openapi", "openapi %q is not 3.1", m["openapi"])
+	if v, _ := m["openapi"].(string); !openapiVersion.MatchString(v) {
+		p.fail("/openapi", "openapi %q is not a 3.1 version", m["openapi"])
 	}
 	p.info(m["info"])
+	if v, has := m["servers"]; has {
+		p.servers(v, "/servers")
+	}
 	if c, has := m["components"]; has {
 		p.componentSchemas(c)
 	}
@@ -187,6 +191,26 @@ func (p *parser) document(root any) {
 	}
 	for _, path := range sortedKeys(paths) {
 		p.pathItem(path, paths[path], pointer("/paths", path))
+	}
+}
+
+// openapiVersion is an OpenAPI 3.1 version, 3.1.patch.
+var openapiVersion = regexp.MustCompile(`^3\.1\.(?:0|[1-9]\d*)$`)
+
+// servers requires each Server Object's url string (OpenAPI 3.1 section
+// 4.8.5).
+func (p *parser) servers(v any, at string) {
+	list, ok := v.([]any)
+	if !ok {
+		p.fail(at, "not an array")
+		return
+	}
+	for i, e := range list {
+		sat := pointer(at, strconv.Itoa(i))
+		m, ok := p.object(e, sat, true, "url", "description", "variables")
+		if _, isString := m["url"].(string); ok && !isString {
+			p.fail(sat, "a server has a url string (OpenAPI 3.1 section 4.8.5)")
+		}
 	}
 }
 
@@ -263,6 +287,9 @@ func (p *parser) operation(path, method string, v any, at string) {
 	}
 	if v, ok := m["security"]; ok {
 		op.security, op.ownSecurity = p.requirements(v, pointer(at, "security")), true
+	}
+	if v, ok := m["servers"]; ok {
+		p.servers(v, pointer(at, "servers"))
 	}
 	p.responses(op, m["responses"], pointer(at, "responses"))
 }
@@ -516,15 +543,33 @@ func (p *parser) resolve() {
 
 // unionNames fills each union's member names, which follow its cases'
 // $refs, so it runs once refuseCycles proved they end.
+// It also requires each case to establish oneOf: to require the tag and fix
+// it to its mapped value, so no body matches two cases (JSON Schema 2020-12
+// section 10.2.1.3).
 func (p *parser) unionNames() {
 	for _, u := range p.unions {
 		u.names = map[string]bool{}
-		for _, c := range u.cases {
-			for k := range c.final().props {
+		for _, value := range slices.Sorted(maps.Keys(u.cases)) {
+			c := u.cases[value]
+			n := c.final()
+			for k := range n.props {
 				u.names[k] = true
+			}
+			if !fixesTag(n, u.tag, value) {
+				p.fail(c.at, "the discriminator's case %q does not require %q fixed to %q, so a body could match two cases", c.ref, u.tag, value)
 			}
 		}
 	}
+}
+
+// fixesTag reports whether case n requires tag and fixes it to value.
+func fixesTag(n *node, tag, value string) bool {
+	t := n.props[tag]
+	if t == nil || !slices.Contains(n.required, tag) {
+		return false
+	}
+	t = t.final()
+	return t.hasConst && jsonEqual(t.constant, value) || t.hasEnum && len(t.enum) == 1 && jsonEqual(t.enum[0], value)
 }
 
 // refuseCycles refuses a component reached from itself through $ref, anyOf

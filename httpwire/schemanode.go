@@ -336,8 +336,21 @@ func (p *parser) members(n *node, m map[string]any, at string) {
 			p.fail(at, "required is not a list of member names")
 		}
 	}
-	switch v := m["additionalProperties"].(type) {
+	p.additional(n, m, at)
+	if v, ok := m["propertyNames"]; ok {
+		n.keys = p.schema(v, pointer(at, "propertyNames"))
+	}
+}
+
+// additional reads additionalProperties: absent admits any member, false
+// none, a schema checks each other member's value.
+func (p *parser) additional(n *node, m map[string]any, at string) {
+	v, has := m["additionalProperties"]
+	switch v := v.(type) {
 	case nil:
+		if has {
+			p.fail(at, "additionalProperties is null, neither a boolean nor a schema")
+		}
 	case bool:
 		n.closed = !v
 	case map[string]any:
@@ -345,9 +358,6 @@ func (p *parser) members(n *node, m map[string]any, at string) {
 		n.closed = false
 	default:
 		p.fail(at, "additionalProperties is neither a boolean nor a schema")
-	}
-	if v, ok := m["propertyNames"]; ok {
-		n.keys = p.schema(v, pointer(at, "propertyNames"))
 	}
 }
 
@@ -493,10 +503,10 @@ func (c *checker) checkString(n *node, s, path string) {
 // counts is a schema's length or item bounds as a range; -1 is absent.
 func counts(lo, hi int, of RangeUnit) *FieldRange {
 	r := &FieldRange{Of: of}
-	if lo >= 0 {
+	if lo >= 0 && lo <= maxSafeInteger {
 		r.Min = new(int64(lo))
 	}
-	if hi >= 0 {
+	if hi >= 0 && hi <= maxSafeInteger {
 		r.Max = new(int64(hi))
 	}
 	return r
@@ -522,20 +532,45 @@ func exactNumber(num json.Number) (r *big.Rat, isInt, ok bool) {
 	return r, false, ok
 }
 
-// maxExponent bounds a decimal's exponent before big.Rat expands it: past
-// it, a value is beyond float64 at any mantissa a body can carry.
-const maxExponent = 1100
+// maxExponent bounds a decimal's exponent, once its mantissa's zeros are
+// cancelled, before big.Rat expands it.
+const maxExponent = 10000
 
-// exactDecimal is a JSON number token's exact value, false when its
-// exponent is past maxExponent.
+// exactDecimal is a JSON number token's exact value. Zero is zero at any
+// exponent, and a mantissa's trailing zeros and fraction digits fold into
+// its exponent first. Past maxExponent a value is beyond float64 (false),
+// or, below it, nonzero and smaller than any bound a document states, so
+// it stands as sign times 10^-(maxExponent+1).
 func exactDecimal(text string) (*big.Rat, bool) {
+	mant, exp := text, 0
 	if i := strings.IndexAny(text, "eE"); i >= 0 {
 		e, err := strconv.Atoi(strings.TrimPrefix(text[i+1:], "+"))
-		if err != nil || e > maxExponent || e < -maxExponent {
+		if err != nil {
 			return nil, false
 		}
+		mant, exp = text[:i], e
 	}
-	return new(big.Rat).SetString(text)
+	neg := strings.HasPrefix(mant, "-")
+	mant = strings.TrimPrefix(mant, "-")
+	whole, frac, _ := strings.Cut(mant, ".")
+	digits := strings.TrimLeft(whole+frac, "0")
+	if digits == "" {
+		return new(big.Rat), true
+	}
+	exp -= len(frac)
+	trimmed := strings.TrimRight(digits, "0")
+	exp += len(digits) - len(trimmed)
+	switch {
+	case exp > maxExponent:
+		return nil, false
+	case exp < -maxExponent:
+		trimmed, exp = "1", -(maxExponent + 1)
+	}
+	r, ok := new(big.Rat).SetString(trimmed + "e" + strconv.Itoa(exp))
+	if ok && neg {
+		r.Neg(r)
+	}
+	return r, ok
 }
 
 func (c *checker) checkNumber(n *node, num json.Number, path string) {

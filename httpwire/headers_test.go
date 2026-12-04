@@ -766,7 +766,7 @@ func TestHeaderFields(t *testing.T) {
 		{"Grelot-Self", false, `{"type":"string","x-max-bytes":1}`},
 		{"X-Env", false, `{"type":"string","x-max-bytes":4}`},
 		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},
-		{"X-Count", false, `{"minimum":0,"type":"integer"}`},
+		{"X-Count", false, `{"maximum":18446744073709551615,"minimum":0,"type":"integer"}`},
 		{"X-Fast", false, `{"type":"boolean"}`},
 	}
 	if len(got) != len(want) {

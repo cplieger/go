@@ -251,6 +251,31 @@ func typeRangeProblem(t reflect.Type) string {
 }
 
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+	return typeProblems(t, seen, func(t reflect.Type) []string {
+		var out []string
+		for _, p := range []string{refusalProblem(t), typeRangeProblem(t)} {
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	})
+}
+
+// answerRangeProblems is every Range an answer type t reaches that its
+// integer type cannot hold, which a generator would publish.
+func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+	return typeProblems(t, seen, func(t reflect.Type) []string {
+		if p := typeRangeProblem(t); p != "" {
+			return []string{p}
+		}
+		return nil
+	})
+}
+
+// typeProblems is check's problems of every type t reaches through its
+// exported and embedded fields and its elements, each type once.
+func typeProblems(t reflect.Type, seen map[reflect.Type]bool, check func(reflect.Type) []string) []string {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -258,22 +283,16 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 		return nil
 	}
 	seen[t] = true
-	var out []string
-	if p := refusalProblem(t); p != "" {
-		out = append(out, p)
-	}
-	if p := typeRangeProblem(t); p != "" {
-		out = append(out, p)
-	}
+	out := check(t)
 	switch t.Kind() {
 	case reflect.Struct:
 		for f := range t.Fields() {
 			if f.IsExported() || f.Anonymous {
-				out = append(out, refusalProblems(f.Type, seen)...)
+				out = append(out, typeProblems(f.Type, seen, check)...)
 			}
 		}
 	case reflect.Slice, reflect.Array, reflect.Map:
-		out = append(out, refusalProblems(t.Elem(), seen)...)
+		out = append(out, typeProblems(t.Elem(), seen, check)...)
 	}
 	return out
 }

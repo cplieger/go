@@ -314,11 +314,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 		if err != nil {
 			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error", err)
 		}
-		for i := range w.out {
-			if code, ok := w.refusals[w.out[i].Path]; ok {
-				w.out[i].Code, w.out[i].Range = code, nil
-			}
-		}
+		w.applyRefusals()
 		return nil, &Error{Code: codeInvalidBody, Message: "the body does not match this request", Fields: w.out}
 	}
 	return v.Elem().Interface(), nil
@@ -419,6 +415,19 @@ func jsonErrorPath(err error) string {
 type boundWalk struct {
 	refusals map[string]string
 	checker
+}
+
+// applyRefusals gives each refused path the code its type's Refusal
+// names, keeping its range only when that code is range.
+func (w *boundWalk) applyRefusals() {
+	for i := range w.out {
+		if code, ok := w.refusals[w.out[i].Path]; ok {
+			w.out[i].Code = code
+			if code != FieldCodeRange {
+				w.out[i].Range = nil
+			}
+		}
+	}
 }
 
 func (w *boundWalk) value(t reflect.Type, v any, path string) {

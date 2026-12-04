@@ -390,6 +390,12 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 			c.failEach(at+": ", refusalProblems(t, seen))
 		}
 	}
+	answers := map[reflect.Type]bool{}
+	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
+		if t != nil {
+			c.failEach(at+": ", answerRangeProblems(t, answers))
+		}
+	}
 }
 
 // pathParams holds ep's Params fields to its path's wildcards, one each.
