@@ -176,6 +176,7 @@ type matrixGuard struct {
 	noScopeError bool // no RFC 6750 error="insufficient_scope" on a scope refusal
 	anonymous    bool // Shape answers anonymous for every request
 	fullRole     bool // Shape answers every scope for every session
+	keyScheme    bool // Scheme names the key scheme for a session too
 }
 
 var principalNames = []string{"", "session", "recent", "key read", "key read,operate", "key read,operate,admin", "key library:read", "invalid", "member"}
@@ -248,6 +249,8 @@ func (matrixGuard) Person(context.Context) error { return nil }
 
 func (g matrixGuard) Scheme(r *http.Request) string {
 	switch p := r.Header.Get("Principal"); {
+	case g.keyScheme:
+		return "key"
 	case strings.HasPrefix(p, "key "):
 		return "key"
 	case p == "session" || p == "recent" || p == "member":
@@ -305,7 +308,7 @@ func TestAccessMatrixFailsUnservedRow(t *testing.T) {
 	g := newMatrixGuard(tb)
 	g.swallow = "items.get"
 	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
-	if !r.failed(`"items.get"`, "the session", "not served") {
+	if !r.failed(`"items.get"`, "the session", "want the row to run") {
 		t.Errorf("AccessMatrix passed a row its guard answers without running it: %q", r.failures)
 	}
 	for _, s := range r.failures {
@@ -397,5 +400,17 @@ func TestAccessMatrixFailsATableItCannotServe(t *testing.T) {
 	})
 	if !r.fatal || !r.failed("New") {
 		t.Errorf("AccessMatrix over a table New refuses: %q, fatal %v", r.failures, r.fatal)
+	}
+}
+
+// A guard admitting a session by the key scheme on a session-only row
+// passes no cell: the binder refuses it as it would in production.
+func TestAccessMatrixFailsAWrongScheme(t *testing.T) {
+	tb := matrixTable(t)
+	g := newMatrixGuard(tb)
+	g.keyScheme = true
+	r := record(t, func(rt testing.TB) { httpwiretest.AccessMatrix(rt, tb, g, matrixCredentials(), matrixOptions(t)...) })
+	if !r.failed(`"me.read"`, "internal_not_run", "scheme") {
+		t.Errorf("AccessMatrix passed a guard admitting a session by the key scheme: %q", r.failures)
 	}
 }

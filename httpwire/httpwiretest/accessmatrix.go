@@ -48,6 +48,7 @@ const (
 	codeRecentRequired  httpserver.ErrorCode = "auth_recent_auth_required"
 	codePersonRequired  httpserver.ErrorCode = "person_required"
 	codeForbidden       httpserver.ErrorCode = "auth_forbidden"
+	codeNotRun          httpserver.ErrorCode = "internal_not_run"
 )
 
 // AccessMatrix builds an API of table with guard and opts, every row of
@@ -106,17 +107,19 @@ type ranRow struct {
 	shape httpwire.Shape
 }
 
-// markGuard puts the matrix's stub directly under the app's guard, so a
-// row counts as run the moment its guard admits it, before any decoding.
+// markGuard records each request the app's guard admits, then hands it
+// to the binder's own admission, so a request the guard admits by a
+// scheme the row does not accept is refused as in production.
 type markGuard struct {
 	httpwire.Guard
 	m *matrix
 }
 
-func (g markGuard) Wrap(ep *httpwire.Endpoint, _ http.Handler) http.Handler {
+func (g markGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
+	name := ep.Name
 	return g.Guard.Wrap(ep, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.m.ran = &ranRow{row: ep.Name, shape: g.Shape(r)}
-		w.WriteHeader(http.StatusNoContent)
+		g.m.ran = &ranRow{row: name, shape: g.Shape(r)}
+		next.ServeHTTP(w, r)
 	}))
 }
 
@@ -167,6 +170,8 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 		m.t.Errorf("%s answered %d %s, want the row to run", at, rec.Code, answerCode(nil, rec))
 	case m.ran == nil || m.ran.row != ep.Name:
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
+	case answerCode(nil, rec) == codeNotRun:
+		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted, by a scheme the row does not accept or a code off Guard.Codes", at)
 	case !sameShape(m.ran.shape, c):
 		m.t.Errorf("%s ran the row as principal %s %q, want the credential's", at, shapeNames[m.ran.shape.Principal], m.ran.shape.Scopes)
 	}

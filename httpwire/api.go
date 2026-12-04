@@ -742,7 +742,7 @@ func (c *newChecker) guardCodes() {
 	}
 	named := map[httpserver.ErrorCode]bool{}
 	for i := range c.t.Endpoints {
-		for _, code := range c.o.guard.Codes(c.t.Endpoints[i].Access) {
+		for _, code := range c.o.guard.Codes(cloneAccess(c.t.Endpoints[i].Access)) {
 			if !named[code] && !c.t.Catalog.PreLookup(code) {
 				named[code] = true
 				c.fail("WithGuard: the guard declares %q, which the catalog does not flag PreLookup (Catalog.SetPreLookup)", code)

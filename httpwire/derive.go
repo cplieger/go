@@ -148,7 +148,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	u.addIf(t.ClientHeader != "", codeUpgrade)
 	u.addIf(!ep.DuringOutage, codeStoreDown)
 	if guardCodes != nil {
-		u.add(guardCodes(ep.Access)...)
+		u.add(guardCodes(cloneAccess(ep.Access))...)
 	}
 	u.add(everyRowUnion...)
 	return u.list
@@ -163,6 +163,11 @@ func cloneTable(t *Table) *Table {
 	d.Kinds = slices.Clone(t.Kinds)
 	d.Schemes = slices.Clone(t.Schemes)
 	return &d
+}
+
+func cloneAccess(a Access) Access {
+	a.Schemes = slices.Clone(a.Schemes)
+	return a
 }
 
 func cloneRows(rows []Endpoint) []Endpoint {

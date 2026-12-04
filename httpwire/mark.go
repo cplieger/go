@@ -28,7 +28,8 @@ type handlerMark struct {
 	codes    []httpserver.ErrorCode // the guard's codes for the row, at stageGuard
 	mu       sync.Mutex
 	stage    markStage
-	answered bool // the guard wrote an answer
+	answered bool // the guard answered
+	refused  bool // the guard's answer is a catalog refusal
 	entered  bool // the guard called next
 }
 
@@ -63,22 +64,28 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot, nil) }
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan, nil) }
 
-// guarded is g's Wrap of next with r's mark at stageGuard while the guard
-// runs and back at stageWire once it calls next. A guard's answer ends
-// admission: next runs at most once, and never once the guard wrote, so a
-// refused write is never run. A request admitted by a scheme the row does
-// not accept answers internal_not_run.
+// guarded is g's Wrap of next, handed a copy of ep, with r's mark at
+// stageGuard until the guard calls next. A catalog refusal latches before
+// it is written, so next runs at most once and never after it; the guard's
+// own status, body or flush answers internal_not_run; and a next with no
+// mark, or by a scheme the row does not accept, answers internal_not_run.
 func guarded(g Guard, ep *Endpoint, c *Catalog, next http.Handler) http.Handler {
-	codes := g.Codes(ep.Access)
+	codes := g.Codes(cloneAccess(ep.Access))
 	public := ep.Access.Class == Public
-	inner := g.Wrap(ep, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	schemes, name := slices.Clone(ep.Access.Schemes), ep.Name
+	inner := g.Wrap(&cloneRows([]Endpoint{*ep})[0], http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m := markOf(r)
-		if !m.enter() {
-			logError(r, "httpwire: the guard called next after answering or a second time, ignored", "row", ep.Name)
+		switch entered, ok := m.enter(); {
+		case !ok:
+			logError(r, "httpwire: the guard called next on a request that lost its mark, answered internal_not_run", "row", name)
+			c.WriteError(w, r, &Error{Code: codeNotRun})
+			return
+		case !entered:
+			logError(r, "httpwire: the guard called next after answering or a second time, ignored", "row", name)
 			return
 		}
-		if s := g.Scheme(r); !public && !slices.Contains(ep.Access.Schemes, s) {
-			logError(r, "httpwire: the guard admitted a request by a scheme the row does not accept, answered internal_not_run", "row", ep.Name, "scheme", s)
+		if s := g.Scheme(r); !public && !slices.Contains(schemes, s) {
+			logError(r, "httpwire: the guard admitted a request by a scheme the row does not accept, answered internal_not_run", "row", name, "scheme", s)
 			c.WriteError(w, r, &Error{Code: codeNotRun})
 			return
 		}
@@ -87,49 +94,93 @@ func guarded(g Guard, ep *Endpoint, c *Catalog, next http.Handler) http.Handler 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m := markOf(r)
 		m.set(stageGuard, codes)
-		inner.ServeHTTP(&guardWriter{ResponseWriter: w, m: m}, r)
+		inner.ServeHTTP(&guardWriter{ResponseWriter: w, m: m, c: c, r: r, row: name}, r)
 	})
 }
 
 // enter moves the mark from stageGuard to stageWire as the guard calls
-// next, reporting false when the guard already answered or called it.
-func (m *handlerMark) enter() bool {
+// next, reporting entered false when the guard already answered or called
+// it, and ok false for a request with no mark.
+func (m *handlerMark) enter() (entered, ok bool) {
 	if m == nil {
-		return true
+		return false, false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.answered || m.entered {
-		return false
+		return false, true
 	}
 	m.entered, m.stage, m.codes = true, stageWire, nil
-	return true
+	return true, true
 }
 
-// guardWriter notes the guard's own answer, any status, byte or flush
-// written while the mark is at stageGuard.
-type guardWriter struct {
-	http.ResponseWriter
-	m *handlerMark
-}
-
-func (w *guardWriter) note() {
-	if w.m == nil {
+// latch records, as the catalog is about to write a refusal, that the
+// guard answered, so a next after it runs nothing.
+func (m *handlerMark) latch() {
+	if m == nil {
 		return
 	}
-	w.m.mu.Lock()
-	if w.m.stage == stageGuard {
-		w.m.answered = true
+	m.mu.Lock()
+	if m.stage == stageGuard {
+		m.answered, m.refused = true, true
 	}
-	w.m.mu.Unlock()
+	m.mu.Unlock()
 }
 
-func (w *guardWriter) WriteHeader(code int) { w.note(); w.ResponseWriter.WriteHeader(code) }
+// guardWriter is the writer the guard holds. While the mark is at
+// stageGuard it passes only what follows a latched catalog refusal; any
+// other status, byte or flush is the guard's own, answered once as
+// internal_not_run, its writes after that dropped.
+type guardWriter struct {
+	http.ResponseWriter
+	m       *handlerMark
+	c       *Catalog
+	r       *http.Request
+	row     string
+	dropped bool
+}
 
-func (w *guardWriter) Write(p []byte) (int, error) { w.note(); return w.ResponseWriter.Write(p) }
+// own reports whether a write now is the guard's own, answering
+// internal_not_run in its place the first time.
+func (w *guardWriter) own() bool {
+	if w.dropped {
+		return true
+	}
+	if w.m == nil {
+		return false
+	}
+	w.m.mu.Lock()
+	own := w.m.stage == stageGuard && !w.m.refused
+	if own {
+		w.m.answered, w.m.stage = true, stageWire
+	}
+	w.m.mu.Unlock()
+	if own {
+		w.dropped = true
+		logError(w.r, "httpwire: the guard wrote its own answer, not through the catalog, answered internal_not_run", "row", w.row)
+		clear(w.Header())
+		w.c.WriteError(w.ResponseWriter, w.r, &Error{Code: codeNotRun})
+	}
+	return own
+}
+
+func (w *guardWriter) WriteHeader(code int) {
+	if !w.own() {
+		w.ResponseWriter.WriteHeader(code)
+	}
+}
+
+func (w *guardWriter) Write(p []byte) (int, error) {
+	if w.own() {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
+}
 
 func (w *guardWriter) FlushError() error {
-	w.note()
+	if w.own() {
+		return nil
+	}
 	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 

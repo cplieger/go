@@ -319,6 +319,7 @@ func checkLine(s string) error {
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	h := w.Header()
 	env, status := c.envelope(r, e)
+	markOf(r).latch()
 	if markOf(r).notRun(r, c, env.Code) {
 		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
 	}
