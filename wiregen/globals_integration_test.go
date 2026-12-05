@@ -158,3 +158,17 @@ func TestGenerated_typeNamedAfterAGlobal(t *testing.T) {
 		t.Errorf("node output:\n%s", out)
 	}
 }
+
+// A constant may take a name only the other modules reserve: the constants
+// module exporting globalThis, undefined and a decoder local compiles, and
+// an importer reads their values.
+func TestConstantsModuleTakesReservedNames(t *testing.T) {
+	r := newTestRegistry()
+	r.Constants = []wiregen.Const{{TSName: "globalThis", Value: 1}, {TSName: "undefined", Value: 2}, {TSName: "out", Value: 3}}
+	out := runTS(t, r, map[string]string{"main.ts": `import { globalThis as g, undefined as u, out } from "./constants.gen.js";
+console.log(g, u, out, typeof globalThis.Object);
+`})
+	if out != "1 2 3 function\n" {
+		t.Errorf("node output %q, want %q", out, "1 2 3 function\n")
+	}
+}

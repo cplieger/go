@@ -200,11 +200,9 @@ func sanitizeTSIdent(s string) string {
 
 // esBindingReserved are the names no ES-module value binding may take: the
 // ES keywords, the strict-mode reserved words (generated files are ES
-// modules), module-level `await`, the restricted names `eval` and
-// `arguments`, and the two globals the generated code reads bare,
-// `undefined` and `globalThis`, through which it names every other. A
-// standalone constant is held to these alone, since the constants module
-// declares no type and no decoder.
+// modules), module-level `await` and the restricted names `eval` and
+// `arguments`. A standalone constant is held to these alone, since the
+// constants module declares no type and no decoder and reads no global.
 var esBindingReserved = map[string]bool{
 	// ES keywords
 	"break": true, "case": true, "catch": true, "class": true, "const": true,
@@ -219,17 +217,17 @@ var esBindingReserved = map[string]bool{
 	"implements": true, "interface": true, "let": true, "package": true,
 	"private": true, "protected": true, "public": true, "static": true,
 	"yield": true, "await": true, "eval": true, "arguments": true,
-	// read bare by the generated code, and no module may declare them
-	"undefined": true, "globalThis": true,
 }
 
 // tsReservedWords are the identifiers a renamed type or an endpoint function
-// must never take: esBindingReserved, the predefined type names no interface
-// or type alias may take (TS2427, TS2457), and the decoder's locals (`o`,
-// `out`, `v`).
+// must never take: esBindingReserved, the two globals the other modules read
+// bare (`undefined`, and `globalThis`, through which they name every other),
+// the predefined type names no interface or type alias may take (TS2427,
+// TS2457), and the decoder's locals (`o`, `out`, `v`).
 var tsReservedWords = func() map[string]bool {
 	m := maps.Clone(esBindingReserved)
 	for _, w := range []string{
+		"undefined", "globalThis",
 		"any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown",
 		"o", "out", "v",
 	} {
