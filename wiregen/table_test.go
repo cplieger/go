@@ -978,6 +978,30 @@ func TestDocumentOnlyRows(t *testing.T) {
 		visible := tableRegistry(t, derivedTable(t, withBodyQuery))
 		requireGenerateError(t, visible, "endpoint notes.annotate has argument body from both Query and Request")
 	})
+	t.Run("a hidden row's query names need not be TS identifiers", func(t *testing.T) {
+		r := tableRegistry(t, derivedTable(t, withSpelledQuery))
+		r.DocumentOnly = []string{"notes.sorted"}
+		doc := decodeDoc(t, mustGen(t, r.openapiFile))
+		op := doc["paths"].(map[string]any)["/api/sorted"].(map[string]any)["get"].(map[string]any)
+		var query []string
+		for _, p := range op["parameters"].([]any) {
+			if p := p.(map[string]any); p["in"] == "query" {
+				query = append(query, p["name"].(string))
+			}
+		}
+		if want := []string{"sort-by", "include-old"}; !slices.Equal(query, want) {
+			t.Errorf("notes.sorted has query %v, want %v", query, want)
+		}
+		client := mustGen(t, r.clientFile)
+		if strings.Contains(client, "notesSorted") {
+			t.Error("the client carries the hidden notes.sorted")
+		}
+		if !strings.Contains(client, "export function notesList(") {
+			t.Error("the client lacks the visible notes.list beside the hidden row")
+		}
+		visible := tableRegistry(t, derivedTable(t, withSpelledQuery))
+		requireGenerateError(t, visible, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by", which is not a valid TS identifier`)
+	})
 	for _, c := range []struct {
 		name string
 		only []string
@@ -1002,6 +1026,16 @@ func withBodyQuery(tbl *httpwire.Table) {
 	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 		Name: "notes.annotate", Method: http.MethodPost, Path: "/notes/annotate", Summary: "Annotate", Description: "Annotates a note.",
 		Query: reflect.TypeFor[table.BodyQuery](), Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](),
+		Access: tbl.Endpoints[0].Access,
+	})
+}
+
+// withSpelledQuery adds a read whose query names a document carries but no
+// TS identifier spells.
+func withSpelledQuery(tbl *httpwire.Table) {
+	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+		Name: "notes.sorted", Method: http.MethodGet, Path: "/sorted", Summary: "Sorted", Description: "Lists the notes sorted.",
+		Query: reflect.TypeFor[table.SpelledQuery](), Response: reflect.TypeFor[[]table.Note](),
 		Access: tbl.Endpoints[0].Access,
 	})
 }

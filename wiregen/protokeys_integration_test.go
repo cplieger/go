@@ -71,6 +71,21 @@ console.log(JSON.stringify([Object.hasOwn(ENDPOINTS, "__proto__"), Object.keys(E
 			t.Errorf("node output = %q, want %q", out, want)
 		}
 	})
+	t.Run("optional query", func(t *testing.T) {
+		// A member access on args reads an inherited __proto__ or
+		// constructor when the caller omits it; JSON.parse makes both own.
+		r := newEndpointRegistry(t, httpwire.Endpoint{Name: "protoQuery", Method: "GET", Path: "/p", Query: typ[client.ProtoQuery](), Response: typ[client.Item]()})
+		_, out := recordedClient(t, r, `import { json, marked, recorded, respondWith } from "./api-client.ts";
+import { protoQuery, type ProtoQueryArgs } from "./client.gen.ts";
+respondWith(() => marked(json({ status: 200, body: { id: "i", name: "n" } })));
+const omitted = await protoQuery({});
+const given = await protoQuery(JSON.parse('{"__proto__":"x","constructor":"c"}') as ProtoQueryArgs);
+console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]));
+`)
+		if want := `[true,true,["/p","/p?__proto__=x&constructor=c"]]` + "\n"; out != want {
+			t.Errorf("node output = %q, want %q", out, want)
+		}
+	})
 	t.Run("mapped element", func(t *testing.T) {
 		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[openapi.ProtoStamps]()}

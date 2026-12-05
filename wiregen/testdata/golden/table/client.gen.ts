@@ -470,7 +470,7 @@ export const notesListEndpoint = {
   request(args: NotesListArgs): EndpointSpec<200, "GET"> {
     return {
       method: "GET",
-      path: "/api/notes" + qs([["label", args.label], ["cursor", args.cursor], ["limit", args.limit]]),
+      path: "/api/notes" + qs([["label", globalThis.Object.hasOwn(args, "label") ? args.label : undefined], ["cursor", globalThis.Object.hasOwn(args, "cursor") ? args.cursor : undefined], ["limit", globalThis.Object.hasOwn(args, "limit") ? args.limit : undefined]]),
       operation: "notes.list",
       answers: { 200: { body: "json" } },
       codes: notesListCodes,

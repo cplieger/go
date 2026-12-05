@@ -57,6 +57,18 @@ type BodyQuery struct {
 	Body Label `json:"body"`
 }
 
+// SortColumn is the column a sorted list orders by.
+type SortColumn int32
+
+func (SortColumn) Range() (lo, hi int64) { return 0, 7 }
+
+// SpelledQuery is a query whose wire names spell no TS identifier, as a
+// document may carry.
+type SpelledQuery struct {
+	SortBy     SortColumn `json:"sort-by,omitempty"`
+	IncludeOld bool       `json:"include-old,omitempty"`
+}
+
 // Note is a note as a read answers it, with the tag a save names.
 type Note struct {
 	ID   string       `json:"id"`

@@ -969,7 +969,7 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 		}
 	}
 	if e.Query != (Type{}) {
-		if args.query, err = scalarFields(e, roleQuery, e.Query, engine); err != nil {
+		if args.query, err = scalarFields(e, roleQuery, e.Query, engine, !g.documentOnly[e.Name]); err != nil {
 			return nil, err
 		}
 	}
@@ -1016,7 +1016,7 @@ func (a *endpointArgs) members() []argMember {
 // paramsFields returns e's Params fields, which must be required and name
 // exactly the path's placeholders.
 func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
-	fields, err := scalarFields(e, roleParams, e.Params, engine)
+	fields, err := scalarFields(e, roleParams, e.Params, engine, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1035,8 +1035,10 @@ func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
 }
 
 // scalarFields returns wt's fields as arguments, refusing any that is not a
-// URL scalar or, in a Query, a list of one.
-func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
+// URL scalar or, in a Query, a list of one. With spell, it also refuses a
+// wire name that is no TS identifier: only a client function's arguments
+// object spells one, and a DocumentOnly row's document carries any name.
+func scalarFields(e *endpoint, role string, wt Type, engine *astEngine, spell bool) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
 	label := wt.Name
 	if sp, ok := engine.gen.instances[wt.Name]; ok {
@@ -1055,7 +1057,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		} else if !urlScalar(f) {
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
 		}
-		if !isValidTSIdent(f.WireName) {
+		if spell && !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
 		}
 		fields = append(fields, arg)
@@ -1566,7 +1568,13 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	st.qs = true
 	entries := make([]string, 0, len(args.query))
 	for _, f := range args.query {
-		entries = append(entries, "[\""+f.name+"\", args."+f.name+"]")
+		read := argsName + "." + f.name
+		if f.optional {
+			// An omitted __proto__ or constructor would read the inherited
+			// prototype or Object, which qs then iterates or stringifies.
+			read = "globalThis.Object.hasOwn(" + argsName + ", \"" + f.name + "\") ? " + read + " : undefined"
+		}
+		entries = append(entries, "[\""+f.name+"\", "+read+"]")
 	}
 	return expr + " + qs([" + strings.Join(entries, ", ") + "])"
 }
