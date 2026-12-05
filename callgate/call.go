@@ -23,7 +23,6 @@ type ctxKey uint8
 const (
 	classKey ctxKey = iota + 1
 	priorityKey
-	reservationKey
 	sentKey
 )
 

@@ -79,6 +79,9 @@ func TestObserverState(t *testing.T) {
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: 2 * time.Minute})))
 		_, _ = ran(t, b, callgate.Person)
 		time.Sleep(2 * time.Minute)
+		// The hold's end timer delivers "" from its own goroutine once it
+		// has released g.mu, so a call made now could return before it.
+		synctest.Wait()
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		mu.Lock()

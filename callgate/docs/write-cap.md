@@ -1,6 +1,6 @@
 # The write cap and the time cap
 
-This page describes the two caps a gate can keep on top of its rate-limit holds, the write cap with its reservations and the response-time cap, for anyone whose app writes to an upstream that limits content creation or CPU time.
+This page describes the two caps a gate can keep on top of its rate-limit holds, the write cap and the response-time cap, for anyone whose app writes to an upstream that limits content creation or CPU time.
 
 ## Why the caps exist
 
@@ -19,30 +19,11 @@ WriteCap: &callgate.WriteCap{
 
 Every window is checked together. A write leaves its window exactly `Window` after it was made. GitHub's web interface counts toward the same limits, so leave a margin for the person's own writes there.
 
-The `WriteStore` keeps the counted writes. `CountSince` compares exact `time.Time` order, so a write at `t` is counted for `since` equal to `t` and not for `t.Add(1)`. `Reserve`'s search for `Until` is the only place the gate calls the store again because of its previous answer: it asks again past the oldest write counted. A store that answers the same oldest write again, such as one that keeps whole seconds, gives `Reserve` no known moment, and it refuses `write_cap_reached` with a zero `Until`.
+The `WriteStore` keeps the counted writes. `CountSince` compares exact `time.Time` order, so a write at `t` is counted for `since` equal to `t` and not for `t.Add(1)`. The search for a refusal's `Until` is the only place the gate calls the store again because of its previous answer: it asks again past the oldest write counted. A store that answers the same oldest write again, such as one that keeps whole seconds, gives no known moment, and the write is refused `write_cap_reached` with a zero `Until`.
 
-## Reserving writes
+## A batch of writes
 
-An action reserves what it may send before it sends anything:
-
-```go
-r, err := gate.Reserve(ctx, 2) // a label change that removes one name and adds one
-if err != nil {
-    return err // write_cap_reached or store_unavailable, a *RefusedError
-}
-defer r.Release()
-res := b.Act(callgate.WithReservation(ctx, r), callgate.Person, send)
-```
-
-`Reserve(ctx, n)` checks the cap and takes the units in one step. In each window it counts the stored writes and the units running reservations hold.
-
-- A window that `n` would pass refuses with `write_cap_reached`. `Until` is the latest moment across the refusing windows at which `n` fits again, the oldest counted writes leaving or a running reservation's deadline. It is zero when no moment is known, such as when only reservations with no deadline fill the window.
-- A store that cannot be read refuses with `store_unavailable`.
-- No `WriteCap`, `n` below 1, or `n` above a window's `Limit` is an error, never a refusal, since such a reservation can never fit.
-- The units come back at `Release`, when `ctx` ends or at its deadline, so reserve under the context the writes are sent on. `Release` writes nothing and may be called more than once.
-- `Reserve` also prunes the store with `PruneBefore`, dropping writes older than the longest window. A prune that fails is logged and the reservation is still taken.
-
-A `Reservation` counts its writes on the `WriteCap` it was taken from, whatever the gate's `Config` reads when the write is sent.
+The cap checks each write when `Wrap` commits it, and there is no reservation ahead of a batch. A batch learns the cap is full from the refusal at the write that meets it, `write_cap_reached` with `Until` the latest moment across the refusing windows at which one more write fits, the oldest counted writes leaving. The writes before it were sent. `Until` is zero when no moment is known.
 
 ## The rules per attempt
 
@@ -51,8 +32,7 @@ A `Reservation` counts its writes on the `WriteCap` it was taken from, whatever 
 1. An attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know, or any such attempt when `WriteOf` is nil, is refused `write_unclassified`, logged at ERROR and sent nowhere. This is a fault in the app's code, never an answer for its client.
 2. An attempt on a held pool, or naming no pool while any pool is held, is refused `upstream_held` and sent nowhere.
 3. A `Background` attempt on a pool at its `TimeCap.PoolCap` is refused `upstream_paced` and sent nowhere.
-4. An attempt the cap counts is committed to the store with `AddWrite` and drawn from the context's reservation, under the gate's write lock, and only then sent. A commit that fails sends nothing, keeps the unit and answers `store_unavailable`. A check made at any moment sees each write as reserved or counted, never as neither, and a restart inside the window keeps the count.
-5. A counted attempt with no reservation in its context, or one released, ended, taken from another gate or with no unit left, is refused `write_unreserved` and sent nowhere. This is a fault in the app's code, never an answer for its client. The spent case is a keyed write a retrying client sends again, which would otherwise let writes pass `Limit`.
+4. An attempt the cap counts is checked against every window and committed to the store with `AddWrite` under the gate's write lock, and only then sent, so two attempts never both take a window's last room and a restart inside the window keeps the count. A full window refuses `write_cap_reached` and sends nothing. A store that cannot be read or written sends nothing and answers `store_unavailable`. The check first prunes the store with `PruneBefore`, dropping writes older than the longest window; a prune that fails is logged and the check goes on.
 
 Every refusal from `Wrap` is a `*RefusedError`, which a call's classifier never sees: the call answers it as it is. It teaches the gate nothing. The attempt sent before it is learned from its own answer, as [Admission and learning](admission-and-learning.md) describes.
 

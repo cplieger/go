@@ -43,7 +43,6 @@ type Gate struct {
 	pending   []State      // published while mu was held, for the observer
 	creds     []*credState // most recently used first
 	spent     []attemptTime
-	writes    writes
 	slots     slots
 	// cool is the Transient cooldown: its end, its step on the curve, the
 	// failures inside the window and the last one's cause.
@@ -53,6 +52,7 @@ type Gate struct {
 	// for it and silent then holds every later call back.
 	obs    sync.RWMutex
 	mu     sync.Mutex
+	writes writes
 	latest [32]byte // the newest binding's credential key
 	silent bool
 	// groupMoved is this gate's learning moving its group's hold, which

@@ -2,7 +2,6 @@ package callgate_test
 
 import (
 	"context"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -211,34 +210,6 @@ func TestReconfigureKeepsWriteStoreAcrossNoCap(t *testing.T) {
 		}
 		if err := g.Reconfigure(config(st, withCap(ws))); err != nil {
 			t.Errorf("Reconfigure back to the first store: %v", err)
-		}
-	})
-}
-
-func TestReservationCountsOnItsCap(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		st, ws := newStore(), &writeStore{}
-		u := &upstream{}
-		g := newGate(t, st, func(c *callgate.Config) {
-			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
-		})
-		b, rt := g.Bind(secret("key-a")), g.Wrap(u)
-		r, err := g.Reserve(t.Context(), 1)
-		if err != nil {
-			t.Fatalf("Reserve: %v", err)
-		}
-		defer r.Release()
-		if err := g.Reconfigure(config(st)); err != nil {
-			t.Fatalf("Reconfigure with no WriteCap: %v", err)
-		}
-		err = b.Call(callgate.WithReservation(t.Context(), r), callgate.Person, func(ctx context.Context) error {
-			return send(ctx, rt, http.MethodPost, "", nil)
-		})
-		if err != nil {
-			t.Fatalf("a write under the reservation: %v", err)
-		}
-		if got := ws.writes(); len(got) != 1 {
-			t.Errorf("the store counted %d writes, want the one sent under its reservation", len(got))
 		}
 	})
 }

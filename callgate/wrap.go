@@ -9,8 +9,8 @@ import (
 // Wrap returns the per-attempt round tripper over next. It refuses an
 // attempt with a *RefusedError and sends it nowhere: inside Act one whose
 // write fact is unknown, one on a held pool, a Background one at its pool's
-// time cap, and a write the WriteCap counts that finds no live reservation
-// or cannot be committed. Every attempt sent adds its response time to the
+// time cap, and a write the WriteCap counts that finds a window full or
+// cannot be committed. Every attempt sent adds its response time to the
 // time cap's window. The rules and their order are in docs/write-cap.md.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
@@ -62,18 +62,13 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // admitSend is the rules per attempt after the write fact: the service's
-// state, then the write cap of the context's reservation or of cfg.
+// state, then the write cap.
 func (g *Gate) admitSend(r *http.Request, cfg *Config, pool string, write, known bool) error {
 	if err := g.admitAttempt(r, pool); err != nil {
 		return err
 	}
-	wc := cfg.WriteCap
-	res, _ := r.Context().Value(reservationKey).(*Reservation)
-	if res != nil && res.g == g {
-		wc = res.wc
-	}
-	if wc != nil && mutates(wc, r, write, known) {
-		return g.turnOver(r, res, wc, cfg.Service)
+	if wc := cfg.WriteCap; wc != nil && mutates(wc, r, write, known) {
+		return g.commit(r, wc, cfg.Service)
 	}
 	return nil
 }

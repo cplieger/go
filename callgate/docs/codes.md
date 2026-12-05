@@ -14,7 +14,7 @@ Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it name
 | `upstream_credential_disabled` | 503 | The credential is disabled until a passing connection test or a new credential |
 | `upstream_reserve` | 429 | The app's own client held the call at its budget reserve |
 | `upstream_paced` | 429 | A `Background` call or attempt at the response-time cap |
-| `write_cap_reached` | 429 | A reservation the write cap has no room for |
+| `write_cap_reached` | 429 | A write the write cap has no room for |
 | `cooldown_active` | 429 | An action on an item inside its cooldown |
 
 Each code but `upstream_credential_disabled` carries `retry_after_ms` and a `Retry-After` header when its `Until` is known. 503 with `Retry-After` is the status for a service the server cannot reach for now (RFC 9110 section 15.6.4), and 429 is for the app's own rate (RFC 6585 section 4).
@@ -22,7 +22,6 @@ Each code but `upstream_credential_disabled` carries `retry_after_ms` and a `Ret
 Three more codes never come from callwire's `CodeSpecs`:
 
 - `store_unavailable` answers a write-cap store that failed. It is the server's own code, already in every app's catalog, so callgate names it and never declares it again.
-- `write_unreserved` is a write sent under no live reservation. It is a fault in the app's code and never reaches the wire.
 - `write_unclassified` is an attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know. It wraps `ErrWriteUnclassified`, is a fault in the app's code and never reaches the wire.
 
 ## Answering a refusal

@@ -20,9 +20,6 @@ const (
 	// CodeStoreUnavailable is the write cap's store failing; the app's
 	// catalog already declares it as the server's own code.
 	CodeStoreUnavailable errcode.Code = "store_unavailable"
-	// CodeWriteUnreserved is a write sent under no live reservation of this
-	// gate: a fault in the app's code, never an answer for its client.
-	CodeWriteUnreserved errcode.Code = "write_unreserved"
 	// CodeWriteUnclassified is an attempt inside Act whose method is not
 	// safe and whose write fact Config.WriteOf does not know: a fault in the
 	// app's code, never an answer for its client.

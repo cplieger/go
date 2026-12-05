@@ -12,7 +12,7 @@ Admission and the waits before the send (a trial read, the spacing, a slot) foll
 
 `Act` sees only the attempts that pass this gate's `Wrap`, so every attempt `fn` sends must go through it: a write sent on another client is one `Act` never saw. callgate adds no `Idempotency-Key` header to a write, so the retrying transport of [httpclient](https://github.com/cplieger/go/tree/main/httpclient), which retries a `POST` or another unsafe method only when it carries that header or the client sets `RetryNonIdempotent`, sends the write once. An action's client never sets `RetryNonIdempotent`.
 
-callgate adds no retry loop of its own: outbound retries belong to httpclient, and a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. A write that `Wrap` counts toward the write cap is refused `write_unreserved` and sent nowhere when a retry finds its reservation spent, as [The write cap and the time cap](write-cap.md) describes.
+callgate adds no retry loop of its own: outbound retries belong to httpclient, and a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. A retry of a write that `Wrap` counts toward the write cap is counted again, as [The write cap and the time cap](write-cap.md) describes.
 
 ### How Act decides what is a write
 

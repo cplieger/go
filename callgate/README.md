@@ -48,7 +48,7 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 - Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
 - Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read.
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
-- Writes: `Binding.Act`, `OutcomeOf`, `Settle`, `Cooldowns`, and the write cap's `Reserve` and `WithReservation`.
+- Writes: `Binding.Act`, `OutcomeOf`, `Settle` and `Cooldowns`.
 - Reads: `Cache` and its options, `Checker` and `ReadSource` for an item's open check.
 - Errors: `*RefusedError` with its `Code` and `Until`, `ErrReleased`, `ErrRemoved`, `ErrClosed` and `ErrActionClass`.
 - The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal and an open check through httpwire, so an app that serves no API never requires httpwire or httpserver.
@@ -66,7 +66,7 @@ These parts have a stable shape:
 These parts are usable now, and their shape may still change in a later dev tag:
 
 - gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
-- the caps and reservations: `WriteCap`, `TimeCap`, `Reserve` and `WithReservation`;
+- the caps: `WriteCap` and `TimeCap`;
 - writes and open checks: `Act`, `Config.WriteOf`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, here and in the callwire module.
 
 An app may adopt both from this tag; what it finds while adopting the second list shapes that later tag.
@@ -93,7 +93,7 @@ callgate has no retry loop, status table, budget reserve, counter shared across 
 - [Classifying GitHub answers](docs/github.md): the GitHub classifier table.
 - [Gate sets and group holds](docs/sets-and-groups.md): gates added per account.
 - [Writes and their outcome](docs/actions.md): `Act`, `Settle`, cooldowns.
-- [The write cap and the time cap](docs/write-cap.md): reservations, response time.
+- [The write cap and the time cap](docs/write-cap.md): counted writes, response time.
 - [The cache and open checks](docs/cache-and-open-checks.md): `Cache`, `Checker`.
 - [Refusal codes](docs/codes.md): the codes a refusal carries.
 - [Unsupported by design](docs/non-goals.md): what is left out.
