@@ -1,0 +1,87 @@
+# jobhttp
+
+jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page covers each row, the start rows, the idempotency store, the codes, the feed kinds and the quiescer.
+
+## Two halves
+
+The rows come in httpwire's two halves:
+
+- `Endpoints(read, write)` answers the rows for a table. It needs no executor, so wiregen reads the table at `go generate`.
+- `Bindings(e, r)` answers their handlers for `httpwire.New`, matched by name. `r` is the `scheduler.Records` the executor was configured with.
+
+Append both on each table that serves them, the product table and the admin table alike.
+
+## The job rows
+
+| Row | Route | Access | Answers |
+| --- | --- | --- | --- |
+| `jobs.list` | `GET /jobs` | read | `{jobs}`: the queued, running and recently ended jobs |
+| `jobs.get` | `GET /jobs/{id}` | read | one job with its batch lines, phase times and facts |
+| `jobs.history` | `GET /jobs/history` | read | an `httpwire.List` of ended jobs, newest first |
+| `jobs.cancel` | `POST /jobs/{id}/cancel` | write | `{stopping}` |
+| `jobs.dismiss` | `POST /jobs/{id}/lines/{n}/dismiss` | write | nothing; a line in review becomes skipped |
+
+- `jobs.list` takes `kind` and `idempotency_key` filters. A key filter matches only the keys of the request's own credential.
+- `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` come from the live job of that id, so a job that is not live carries none of them.
+- `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner. A cursor the store cannot use answers `cursor_invalid`.
+- `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is true while the job has still to return; a repeat cancel after the job ended answers false.
+- Instants are RFC 3339 strings that keep the record's fraction of a second.
+
+## Start rows
+
+A start row is the app's own: it decides the path, the access and the request body.
+
+- `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job`, its idempotency window `StartWindow` (24 hours), at most `StartMaxKept` (1,000) kept answers per credential, and `jobs.list` as its result read.
+- `BindStart(e, r, name, spec, trigger, f)` binds it to one kind. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind with `Kept` 0, whose key would have no record to live in.
+- A start that finds a queued or running job of the same scope joins it, and the answer carries `joined: true`.
+
+## The idempotency store
+
+`Keys(r, others, starts...)` is the API's `httpwire.IdempotencyStore`.
+
+- A start row's key is answered from the record that holds it, with `Records.ByKey`, so a resend finds the job it started after a crash and restart.
+- A joined start leaves its key on no record, so its answer is held in memory until its window ends, at most `StartMaxKept` per credential.
+- Every other row's key goes to `others`. With `others` nil, no other row's answer is kept: a load finds nothing and a save fails.
+
+## Codes
+
+`CodeSpecs()` declares the codes for `Catalog.AddOwned`. Each is `NoEffect`: the request changed nothing.
+
+| Code | Status | Retry-After | When |
+| --- | --- | --- | --- |
+| `queue_full` | 503 | 5 s | the job queue is full |
+| `job_capacity` | 503 | 60 s | the record store has no room for another job |
+| `job_recent` | 429 | the window's end | the kind ran this scope too recently |
+| `job_unknown` | 404 | | no job has this id |
+| `job_not_cancellable` | 409 | | the job has ended |
+| `job_committing` | 409 | 5 s | the job is writing its result |
+| `line_unknown` | 404 | | the job has no line of this number |
+| `proposal_unknown` | 404 | | no proposal of this id is held for this credential |
+
+`store_unavailable` is answered for a failed record store but is the recovery gate's code, so `CodeSpecs` does not declare it. `cursor_invalid` is httpwire's.
+
+`Proposal(e, owner, id)` answers a held proposal for an app's row that applies one, or `proposal_unknown`.
+
+## The feed kinds
+
+`jobs.list` and `jobs.get` name two feed kinds in their `Changes`:
+
+- `jobs` (`ChangeJobs`) is the record store's kind: a write to the records bumps it.
+- `job_counts` (`ChangeJobCounts`) is an unlogged live kind for the counts. The executor's `Observer.Moved` is its one source, whatever store backs the executor: no store bumps it. Moved is called at most once a second while counts move.
+
+```go
+ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
+    Records: records,
+    Kinds:   kinds,
+    Observer: scheduler.Observer{
+        // feed is the app's change feed, with job_counts in its "live" source.
+        Moved: func() { feed.Bump("live", jobhttp.ChangeJobCounts) },
+    },
+})
+```
+
+The two kinds carry different facts under different names, because the client keeps one watermark per kind and a feed refuses one kind name in two sources.
+
+## The quiescer
+
+`Quiescer(e)` answers an `httpwire.Quiescer` for a snapshot swap's `Quiet` list. `QuietAll` holds the executor with `Hold(ctx, true)`, which ends every queued, running and yielded job as interrupted. `QuietWrites` holds it with `Hold(ctx, false)`, which changes no job.

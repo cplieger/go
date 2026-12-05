@@ -1,0 +1,73 @@
+# jobhttp
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/jobhttp.svg)](https://pkg.go.dev/github.com/cplieger/go/jobhttp) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=jobhttp%2Fgo.mod)](https://github.com/cplieger/go/blob/main/jobhttp/go.mod)
+
+jobhttp serves your Go app's background jobs over HTTP: the rows that start a job, list the live ones, read one, page through the ended ones and cancel one, declared as [`httpwire`](../httpwire) rows over a [`scheduler`](../scheduler) executor.
+
+It is licensed under Apache-2.0.
+
+## Why use it
+
+jobhttp is built for apps that run long work from a button or an API call and show its progress in a browser.
+
+- A start row is idempotent. A resend with the same `Idempotency-Key` answers the job the first request started, after a restart too, because the key lives on the job's own record.
+- A start that finds the same work already queued or running joins that job instead of queuing a second one, and says so with `joined`.
+- `jobs.list` and `jobs.get` merge the executor's live counts (queue position, progress, a yielded job's wake time) over the stored records, so one read shows both.
+- `jobs.history` pages the ended jobs newest first in both directions, with an exact total and sealed cursors.
+- Every scheduler refusal answers one declared error code with its status and `Retry-After`.
+
+## Install
+
+```sh
+go get github.com/cplieger/go/jobhttp@latest
+```
+
+## Usage
+
+Append the job rows and your start rows to the table wiregen reads, and their bindings to `httpwire.New`:
+
+```go
+table.Endpoints = append(table.Endpoints, jobhttp.Endpoints(read, write)...)
+table.Endpoints = append(table.Endpoints,
+    jobhttp.Start("scans.start", "/scans", write, reflect.TypeFor[ScanBody]()))
+_ = catalog.AddOwned(jobhttp.CodeSpecs())
+
+scan, err := jobhttp.BindStart(ex, records, "scans.start", scanSpec, scheduler.TriggerAPI, startScan)
+if err != nil {
+    return err
+}
+api, err := httpwire.New(table, append(jobhttp.Bindings(ex, records), scan),
+    httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(records, otherKeys, "scans.start")}),
+    // WithSchema, WithGuard, WithHold, WithFeed and the rest of your options
+)
+```
+
+The executor's `Observer.Moved` is the one source of the `job_counts` feed kind, whatever store backs the executor. Wire it when you build the executor:
+
+```go
+ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
+    Records: records,
+    Kinds:   []scheduler.KindSpec[Payload]{scanSpec},
+    Observer: scheduler.Observer{
+        // feed is the app's change feed, with job_counts in its "live" source.
+        Moved: func() { feed.Bump("live", jobhttp.ChangeJobCounts) },
+    },
+})
+```
+
+[`docs/jobhttp.md`](docs/jobhttp.md) covers the rows, the start rows, the idempotency store, the codes, the feed kinds and the quiescer.
+
+## API
+
+- `Endpoints` declares the job rows and `Bindings` binds them.
+- `Start` declares a start row and `BindStart` binds it to a kind.
+- `Keys` is the idempotency store that answers a start's key from its record.
+- `CodeSpecs` declares the codes the rows answer.
+- `Quiescer` holds the executor during a snapshot swap.
+- `Proposal` answers a held proposal, or the `proposal_unknown` refusal, for an app's apply row.
+
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jobhttp).
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
