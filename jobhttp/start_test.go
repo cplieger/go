@@ -61,7 +61,7 @@ func TestKeyedStartReplaysAfterCrash(t *testing.T) {
 	first := newRig(t, store)
 	body := `{"target":"a","mode":"block"}`
 	job := first.start(t, body, "k1")
-	if job.ID == "" || job.Kind != string(scanKind) || job.Scope != "target:a" || job.Trigger != string(scheduler.TriggerAPI) {
+	if job.ID == "" || job.Kind != string(scanKind) || job.Scope != "target:a" || job.Trigger != jobhttp.TriggerAPI {
 		t.Fatalf("start answered %+v", job)
 	}
 	rec := first.record(t, job.ID)
@@ -83,7 +83,7 @@ func TestKeyedStartReplaysAfterCrash(t *testing.T) {
 	if again.ID != job.ID {
 		t.Fatalf("a resend after the crash answered job %s, want %s", again.ID, job.ID)
 	}
-	if again.State != scheduler.StateEnded || again.Result != string(scheduler.ResultInterrupted) {
+	if again.State != scheduler.StateEnded || again.Result != jobhttp.ResultInterrupted {
 		t.Errorf("a resend after the crash answered %s %s, want the stored interrupted job", again.State, again.Result)
 	}
 	if n := len(reopened.All()); n != 1 {

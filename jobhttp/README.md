@@ -58,6 +58,8 @@ ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
 })
 ```
 
+Register `Trigger`, `JobState`, `Result` and `LineState` with `wiregen.StringEnum`, so your schema enumerates them.
+
 [`docs/jobhttp.md`](docs/jobhttp.md) covers the rows, the start rows, the idempotency store, the codes, the feed kinds and the quiescer.
 
 ## API

@@ -56,7 +56,7 @@
             "type": "array"
           },
           "result": {
-            "type": "string"
+            "$ref": "#/components/schemas/Result"
           },
           "scope": {
             "type": "string"
@@ -66,7 +66,7 @@
             "type": "string"
           },
           "state": {
-            "type": "string"
+            "$ref": "#/components/schemas/JobState"
           },
           "step": {
             "$ref": "#/components/schemas/Step"
@@ -77,7 +77,7 @@
             "type": "integer"
           },
           "trigger": {
-            "type": "string"
+            "$ref": "#/components/schemas/Trigger"
           },
           "until": {
             "format": "date-time",
@@ -146,7 +146,7 @@
             "type": "array"
           },
           "result": {
-            "type": "string"
+            "$ref": "#/components/schemas/Result"
           },
           "scope": {
             "type": "string"
@@ -156,7 +156,7 @@
             "type": "string"
           },
           "state": {
-            "type": "string"
+            "$ref": "#/components/schemas/JobState"
           },
           "step": {
             "$ref": "#/components/schemas/Step"
@@ -167,7 +167,7 @@
             "type": "integer"
           },
           "trigger": {
-            "type": "string"
+            "$ref": "#/components/schemas/Trigger"
           },
           "until": {
             "format": "date-time",
@@ -288,7 +288,7 @@
             "type": "array"
           },
           "result": {
-            "type": "string"
+            "$ref": "#/components/schemas/Result"
           },
           "scope": {
             "type": "string"
@@ -298,7 +298,7 @@
             "type": "string"
           },
           "state": {
-            "type": "string"
+            "$ref": "#/components/schemas/JobState"
           },
           "step": {
             "$ref": "#/components/schemas/Step"
@@ -309,7 +309,7 @@
             "type": "integer"
           },
           "trigger": {
-            "type": "string"
+            "$ref": "#/components/schemas/Trigger"
           },
           "until": {
             "format": "date-time",
@@ -343,6 +343,14 @@
         ],
         "type": "object"
       },
+      "JobState": {
+        "enum": [
+          "queued",
+          "running",
+          "ended"
+        ],
+        "type": "string"
+      },
       "Line": {
         "properties": {
           "facts": {},
@@ -355,7 +363,7 @@
             "type": "string"
           },
           "state": {
-            "type": "string"
+            "$ref": "#/components/schemas/LineState"
           }
         },
         "required": [
@@ -400,6 +408,16 @@
           "review"
         ],
         "type": "object"
+      },
+      "LineState": {
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "skipped",
+          "review"
+        ],
+        "type": "string"
       },
       "List_Ended": {
         "properties": {
@@ -466,6 +484,17 @@
         ],
         "type": "object"
       },
+      "Result": {
+        "enum": [
+          "ok",
+          "partial",
+          "failed",
+          "cancelled",
+          "skipped",
+          "interrupted"
+        ],
+        "type": "string"
+      },
       "ScanBody": {
         "properties": {
           "items": {
@@ -518,6 +547,14 @@
           "stopping"
         ],
         "type": "object"
+      },
+      "Trigger": {
+        "enum": [
+          "schedule",
+          "api",
+          "admin"
+        ],
+        "type": "string"
       },
       "Upstream": {
         "properties": {

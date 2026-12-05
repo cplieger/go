@@ -5,6 +5,54 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/scheduler/v3"
+)
+
+// Trigger is who asked for a job. Its constants are the scheduler's values;
+// an app registers Trigger, JobState, Result and LineState with
+// wiregen.StringEnum, so its schema closes the four sets.
+type Trigger string
+
+// The triggers.
+const (
+	TriggerSchedule = Trigger(scheduler.TriggerSchedule)
+	TriggerAPI      = Trigger(scheduler.TriggerAPI)
+	TriggerAdmin    = Trigger(scheduler.TriggerAdmin)
+)
+
+// JobState is a job's state.
+type JobState string
+
+// The job states.
+const (
+	StateQueued  JobState = scheduler.StateQueued
+	StateRunning JobState = scheduler.StateRunning
+	StateEnded   JobState = scheduler.StateEnded
+)
+
+// Result is how a job ended.
+type Result string
+
+// The results.
+const (
+	ResultOK          = Result(scheduler.ResultOK)
+	ResultPartial     = Result(scheduler.ResultPartial)
+	ResultFailed      = Result(scheduler.ResultFailed)
+	ResultCancelled   = Result(scheduler.ResultCancelled)
+	ResultSkipped     = Result(scheduler.ResultSkipped)
+	ResultInterrupted = Result(scheduler.ResultInterrupted)
+)
+
+// LineState is how far one batch line got.
+type LineState string
+
+// The line states.
+const (
+	LineQueued  = LineState(scheduler.LineQueued)
+	LineRunning = LineState(scheduler.LineRunning)
+	LineDone    = LineState(scheduler.LineDone)
+	LineSkipped = LineState(scheduler.LineSkipped)
+	LineReview  = LineState(scheduler.LineReview)
 )
 
 // JobList is jobs.list's answer.
@@ -35,15 +83,15 @@ type JobCore struct {
 	ID        string     `json:"id"`
 	Kind      string     `json:"kind"`
 	Scope     string     `json:"scope"`
-	Trigger   string     `json:"trigger"`
-	State     string     `json:"state"`
+	Trigger   Trigger    `json:"trigger"`
+	State     JobState   `json:"state"`
 	Position  *int       `json:"position,omitempty"`
 	Phase     string     `json:"phase,omitempty"`
 	Step      *Step      `json:"step,omitempty"`
 	Done      *int       `json:"done,omitempty"`
 	Total     *int       `json:"total,omitempty"`
 	Until     *time.Time `json:"until,omitempty"`
-	Result    string     `json:"result,omitempty"`
+	Result    Result     `json:"result,omitempty"`
 	Reasons   []Reason   `json:"reasons,omitempty"`
 	CoveredBy string     `json:"covered_by,omitempty"`
 	QueuedAt  time.Time  `json:"queued_at"`
@@ -94,7 +142,7 @@ type LineCounts struct {
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Line struct {
 	Item   int             `json:"item"`
-	State  string          `json:"state"`
+	State  LineState       `json:"state"`
 	Reason string          `json:"reason,omitempty"`
 	Facts  json.RawMessage `json:"facts,omitempty"`
 }

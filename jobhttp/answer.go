@@ -14,8 +14,8 @@ func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobC
 		ID:       string(rec.ID),
 		Kind:     string(rec.Kind),
 		Scope:    rec.Scope,
-		Trigger:  string(rec.Trigger),
-		State:    rec.State,
+		Trigger:  Trigger(rec.Trigger),
+		State:    JobState(rec.State),
 		Phase:    string(rec.Phase),
 		QueuedAt: rec.QueuedAt,
 		Proposal: string(rec.Proposal),
@@ -26,7 +26,7 @@ func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobC
 	c.StartedAt = instant(rec.StartedAt)
 	c.EndedAt = instant(rec.EndedAt)
 	if rec.End != nil {
-		c.Result = string(rec.End.Result)
+		c.Result = Result(rec.End.Result)
 		for _, r := range rec.End.Reasons {
 			c.Reasons = append(c.Reasons, Reason{Code: r.Code, Subject: r.Subject})
 			if r.Code == scheduler.ReasonCovered && c.CoveredBy == "" {
@@ -108,7 +108,7 @@ func endedOf(rec *scheduler.Record) Ended {
 func detailOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) Detail {
 	d := Detail{JobCore: coreOf(rec, live), Phases: phasesOf(rec), Facts: factsOf(rec)}
 	for i, l := range rec.Lines {
-		d.Lines = append(d.Lines, Line{Item: i, State: string(l.State), Reason: l.Reason, Facts: l.Facts})
+		d.Lines = append(d.Lines, Line{Item: i, State: LineState(l.State), Reason: l.Reason, Facts: l.Facts})
 	}
 	return d
 }

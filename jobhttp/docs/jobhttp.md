@@ -11,6 +11,17 @@ The rows come in httpwire's two halves:
 
 Append both on each table that serves them, the product table and the admin table alike.
 
+A job's `trigger`, `state` and `result` and a batch line's `state` are closed sets, typed `Trigger`, `JobState`, `Result` and `LineState`. Register the four in the wiregen registry, so the schema and the generated client enumerate their members:
+
+```go
+Enums: []wiregen.EnumRef{
+    wiregen.StringEnum[jobhttp.Trigger](), wiregen.StringEnum[jobhttp.JobState](),
+    wiregen.StringEnum[jobhttp.Result](), wiregen.StringEnum[jobhttp.LineState](),
+},
+```
+
+A kind, a phase and a reason code are the app's own, so they stay strings.
+
 ## The job rows
 
 | Row | Route | Access | Answers |

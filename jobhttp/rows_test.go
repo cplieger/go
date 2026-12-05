@@ -196,10 +196,10 @@ func TestJobsGetAndHistory(t *testing.T) {
 
 	d := decode[jobhttp.Detail](t, r.do(http.MethodGet, "/api/jobs/"+ids[0], "", "", ""))
 	rec := r.record(t, ids[0])
-	if d.ID != ids[0] || d.State != scheduler.StateEnded || d.Result != string(scheduler.ResultPartial) || len(d.Reasons) != 1 || d.Reasons[0].Code != "needs_look" {
+	if d.ID != ids[0] || d.State != scheduler.StateEnded || d.Result != jobhttp.ResultPartial || len(d.Reasons) != 1 || d.Reasons[0].Code != "needs_look" {
 		t.Errorf("jobs.get = %+v, want the partial end with its reason", d)
 	}
-	if len(d.Lines) != 2 || d.Lines[0].Item != 0 || d.Lines[1].Item != 1 || d.Lines[0].State != string(scheduler.LineReview) || d.Lines[0].Reason != "needs_look" || string(d.Lines[0].Facts) != `{"item":1}` {
+	if len(d.Lines) != 2 || d.Lines[0].Item != 0 || d.Lines[1].Item != 1 || d.Lines[0].State != jobhttp.LineReview || d.Lines[0].Reason != "needs_look" || string(d.Lines[0].Facts) != `{"item":1}` {
 		t.Errorf("jobs.get lines = %+v, want two review lines with their facts", d.Lines)
 	}
 	if len(d.Phases) != len(rec.Phases) || string(d.Facts) != `{"seen":2}` || d.Step == nil || d.Step.Of != 2 {
@@ -284,7 +284,7 @@ func TestCancelAndDismissRows(t *testing.T) {
 		t.Errorf("a repeat dismiss = %d, want 204", c)
 	}
 	d := decode[jobhttp.Detail](t, r.do(http.MethodGet, "/api/jobs/"+batch.ID, "", "", ""))
-	if d.Lines[1].State != string(scheduler.LineSkipped) {
+	if d.Lines[1].State != jobhttp.LineSkipped {
 		t.Errorf("jobs.get after dismiss shows line 1 %s", d.Lines[1].State)
 	}
 	if rec := r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/lines/-1/dismiss", "", "", ""); rec.Code != http.StatusNotFound {
@@ -486,7 +486,7 @@ func TestLiveFieldsFollowTheRecordState(t *testing.T) {
 				jobs = append(jobs, j.JobCore)
 			}
 			for _, j := range jobs {
-				if j.State != state || j.Done != nil || j.Total != nil || j.Until != nil || (state == scheduler.StateEnded && j.Position != nil) {
+				if string(j.State) != state || j.Done != nil || j.Total != nil || j.Until != nil || (state == scheduler.StateEnded && j.Position != nil) {
 					t.Errorf("%s job read %s = %+v, want %s with no running counts or until, and no position once ended", what, state, j, state)
 				}
 			}
