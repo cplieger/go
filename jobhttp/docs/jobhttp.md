@@ -35,7 +35,7 @@ Append both on each table that serves them, the product table and the admin tabl
 A start row is the app's own: it decides the path, the access and the request body.
 
 - `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job`, its idempotency window `StartWindow` (24 hours), at most `StartMaxKept` (1,000) kept answers per credential, and `jobs.list` as its result read.
-- `BindStart(e, r, name, spec, trigger, f)` binds it to one kind. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind with `Kept` 0, whose key would have no record to live in.
+- `BindStart(e, r, name, spec, trigger, f)` binds it to one kind. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind whose `Kept` is under `StartWindow`: a store prunes an ended record after `Kept`, and the start's key must outlive its 24-hour window.
 - A start that finds a queued or running job of the same scope joins it, and the answer carries `joined: true`.
 
 ## The idempotency store
@@ -44,7 +44,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 
 - A start row's key is answered from the record that holds it, with `Records.ByKey`, so a resend finds the job it started after a crash and restart.
 - Every other key goes to `others`, the app's durable `httpwire.IdempotencyStore` (bolttable's in a bolttable app). That covers a joined start, which leaves its key on no record, `jobs.wake`, and the app's other Keyed rows.
-- jobhttp keeps no answers in memory, so a restart never replays a write twice. With `others` nil, a load finds nothing and a save fails, and httpwire keeps that answer in its process memory only until the process ends.
+- jobhttp keeps no answers in memory, so a restart never replays a write twice. `others` must not be nil.
 
 ## Codes
 

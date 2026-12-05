@@ -136,15 +136,15 @@ func Bindings[P any](e *scheduler.Executor[P], r scheduler.Records) []httpwire.B
 
 // wake answers jobs.wake: the woken job from its record, job_not_yielded
 // for a recorded job Wake refused, and job_unknown for an id no record holds.
+// It reads the record before it wakes, so a refusal leaves the job as it was.
 func wake[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, id scheduler.ID) (Job, error) {
-	woke := e.Wake(id)
 	rec, ok, err := r.Get(ctx, id)
 	switch {
 	case err != nil:
 		return Job{}, storeRefusal(err)
 	case !ok:
 		return Job{}, refusal(scheduler.ErrUnknownJob)
-	case !woke:
+	case !e.Wake(id):
 		return Job{}, &httpwire.Error{Code: codeNotYielded, Message: "the job is not yielded"}
 	}
 	return jobOf(&rec, e.Live()), nil

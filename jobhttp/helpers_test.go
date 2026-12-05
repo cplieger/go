@@ -60,7 +60,7 @@ func scanSpec(r *rig) scheduler.KindSpec[payload] {
 	return scheduler.KindSpec[payload]{
 		Kind:   scanKind,
 		Slot:   "scan",
-		Kept:   time.Hour,
+		Kept:   jobhttp.StartWindow,
 		Phases: []scheduler.Phase{"reading", "writing"},
 		Fresh: func(scope string) time.Duration {
 			if strings.HasPrefix(scope, "target:fresh") {
@@ -81,7 +81,7 @@ func batchSpec(r *rig) scheduler.KindSpec[payload] {
 	return scheduler.KindSpec[payload]{
 		Kind:     batchKind,
 		Slot:     "batch",
-		Kept:     time.Hour,
+		Kept:     jobhttp.StartWindow,
 		MaxItems: 10,
 		Items:    func(p payload) int { return p.Items },
 		Phases:   []scheduler.Phase{"reading", "writing"},

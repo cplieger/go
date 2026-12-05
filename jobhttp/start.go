@@ -12,8 +12,9 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-// The policy every start row declares. The window is the record's: a keyed
-// record outlives it, so a resend inside it finds the job it started.
+// The policy every start row declares. The window is the record's key's:
+// BindStart refuses a kind kept for less, so a resend inside it finds the
+// job it started.
 const (
 	StartWindow  = 24 * time.Hour
 	StartMaxKept = 1000
@@ -41,14 +42,15 @@ type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], er
 // spec e was configured with, answering the started job from r, the Records
 // e was configured with. The job's Owner is the request's credential, and
 // its Key the request's idempotency slot, which the record holds so Keys
-// answers a resend from it after a restart. It refuses a kind with Kept 0,
-// whose key would have no record to live in.
+// answers a resend from it after a restart. It refuses a kind whose Kept is
+// under StartWindow, whose store could drop the key's record inside its
+// window.
 func BindStart[P, B any](e *scheduler.Executor[P], r scheduler.Records, name string, spec scheduler.KindSpec[P], trigger scheduler.Trigger, f StartFunc[P, B]) (httpwire.Binding, error) {
 	switch {
 	case e == nil || r == nil || f == nil:
 		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs an executor, its records and a StartFunc")
-	case spec.Kept == 0:
-		return httpwire.Binding{}, errors.New("jobhttp: BindStart of kind " + string(spec.Kind) + ", which keeps no record for the start's key")
+	case spec.Kept < StartWindow:
+		return httpwire.Binding{}, errors.New("jobhttp: BindStart of kind " + string(spec.Kind) + ", which keeps its records for less than the start's window " + StartWindow.String())
 	}
 	return httpwire.Bind(name, func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, B, httpwire.None]) (Job, error) {
 		j, err := f(ctx, c.Body)

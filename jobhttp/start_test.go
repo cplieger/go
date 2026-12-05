@@ -34,20 +34,22 @@ func TestStartRow(t *testing.T) {
 	}
 }
 
-func TestStartRefusesKeptZero(t *testing.T) {
+func TestStartRefusesKeptUnderWindow(t *testing.T) {
 	r := &rig{release: make(chan struct{})}
 	spec := scanSpec(r)
-	spec.Kept = 0
-	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec}})
+	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec}, Records: memrecords.New()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := jobhttp.BindStart(ex, memrecords.New(), wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err == nil {
-		t.Error("BindStart(a kind with Kept 0) answered no error")
+	for _, kept := range []time.Duration{0, time.Hour, jobhttp.StartWindow - time.Second} {
+		spec.Kept = kept
+		if _, err := jobhttp.BindStart(ex, memrecords.New(), wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err == nil {
+			t.Errorf("BindStart(a kind kept %v) answered no error, want a refusal: the key must outlive its window", kept)
+		}
 	}
-	spec.Kept = time.Hour
+	spec.Kept = jobhttp.StartWindow
 	if _, err := jobhttp.BindStart(ex, memrecords.New(), wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err != nil {
-		t.Errorf("BindStart(a kind kept an hour) = %v", err)
+		t.Errorf("BindStart(a kind kept the window) = %v", err)
 	}
 	if _, err := jobhttp.BindStart(ex, nil, wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err == nil {
 		t.Error("BindStart(no records) answered no error")
@@ -98,6 +100,27 @@ func TestKeyedStartReplaysAfterCrash(t *testing.T) {
 	second.stop()
 	if n := second.runCount(); n != 1 {
 		t.Errorf("the second process ran %d jobs, want only the other key's", n)
+	}
+}
+
+// TestStartAfterWindowStartsAgain is held red until scheduler/v3's
+// Records.Insert and ByKey treat a key past its Until as absent.
+func TestStartAfterWindowStartsAgain(t *testing.T) {
+	ctx := context.Background()
+	store := memrecords.New()
+	old, _, err := store.Insert(ctx, scheduler.Record{ID: "old", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
+		&scheduler.Key{Credential: "s:alice", Row: wirefixture.StartRow, Key: "k1", Window: time.Nanosecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.End(ctx, old.ID, scheduler.End{Result: scheduler.ResultOK}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Millisecond)
+	r := newRig(t, store)
+	job := r.start(t, `{"target":"b","mode":"block"}`, "k1")
+	if job.ID == string(old.ID) || job.Joined {
+		t.Errorf("a start past the key's window answered job %s joined %v, want a new job: the old key is gone", job.ID, job.Joined)
 	}
 }
 
@@ -193,16 +216,5 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	store.Fail(memrecords.OpByKey, errDisk)
 	if _, _, err := keys.Load(ctx, httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k1"}); err == nil {
 		t.Error("Load over a failing store answered no error")
-	}
-
-	store.Fail(memrecords.OpByKey, nil)
-	bare := jobhttp.Keys(store, nil, "scans.start")
-	for _, k := range []httpwire.IdempotencyKey{other, joined} {
-		if _, ok, err := bare.Load(ctx, k); ok || err != nil {
-			t.Errorf("Load(%+v, no other store) = %v, %v, want no answer", k, ok, err)
-		}
-		if err := bare.Save(ctx, k, httpwire.KeptAnswer{}); err == nil {
-			t.Errorf("Save(%+v, no other store) answered no error", k)
-		}
 	}
 }

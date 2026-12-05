@@ -338,6 +338,16 @@ func TestWakeRow(t *testing.T) {
 		t.Errorf("a resend of the wake = %d %s, want the kept answer %s", again.Code, again.Body, rec.Body)
 	}
 
+	failing := r.start(t, `{"target":"z","mode":"yield"}`, "k3")
+	eventually(t, "the third scan yields", func() bool { return !r.ex.Live()[scheduler.ID(failing.ID)].Until.IsZero() })
+	r.store.Fail(memrecords.OpGet, errDisk)
+	if rec := r.do(http.MethodPost, "/api/jobs/"+failing.ID+"/wake", "", "", "w5"); rec.Code != http.StatusServiceUnavailable || code(t, rec) != "store_unavailable" {
+		t.Errorf("waking over a failing read = %d %s, want 503 store_unavailable", rec.Code, rec.Body)
+	}
+	r.store.Fail(memrecords.OpGet, nil)
+	if !r.ex.Live()[scheduler.ID(failing.ID)].Until.After(time.Now().Add(30 * time.Minute)) {
+		t.Error("a wake that answered store_unavailable woke the job")
+	}
 	running := r.start(t, `{"target":"a","mode":"block"}`, "k2")
 	eventually(t, "the second scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
 	if rec := r.do(http.MethodPost, "/api/jobs/"+running.ID+"/wake", "", "", "w2"); rec.Code != http.StatusConflict || code(t, rec) != "job_not_yielded" {
