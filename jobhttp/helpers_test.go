@@ -1,6 +1,7 @@
 package jobhttp_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -251,7 +252,7 @@ func fixtureKeys(ex *scheduler.Executor[payload]) httpwire.IdempotencyStore {
 
 func fixtureOptions(t *testing.T, keys httpwire.IdempotencyStore) []httpwire.Option {
 	t.Helper()
-	credential := func(req *http.Request) string { return cmpOr(req.Header.Get("X-Credential"), "s:alice") }
+	credential := func(req *http.Request) string { return cmp.Or(req.Header.Get("X-Credential"), "s:alice") }
 	return []httpwire.Option{
 		httpwire.WithSchema(fixtureDoc(t)),
 		httpwire.WithGuard(admitAll{}),
@@ -261,13 +262,6 @@ func fixtureOptions(t *testing.T, keys httpwire.IdempotencyStore) []httpwire.Opt
 		httpwire.WithFeed(fixedFeed{}),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: keys}),
 	}
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // fixtureDoc is the committed document wiregen wrote for the fixture table.
