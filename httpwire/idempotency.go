@@ -305,7 +305,7 @@ func isAccountHint(s string) bool {
 		return false
 	}
 	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
-	return err == nil && len(b) == 16 && base64.RawURLEncoding.EncodeToString(b) == s
+	return err == nil && len(b) == 16
 }
 
 // isHintText reports whether s is printable ASCII, all an sf-string holds

@@ -123,17 +123,3 @@ func TestWriteErrorIsNoStore(t *testing.T) {
 		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }
-
-// Cacheable is not served by this dev tag: Derive refuses it on every row,
-// a Public Raw GET included.
-func TestDeriveRefusesCacheable(t *testing.T) {
-	runRefusals(t, map[string]refusal{
-		"cacheable on a JSON row":           {edit("jobs.get", func(e *httpwire.Endpoint) { e.Cacheable = true }), []string{`row "jobs.get"`, "Cacheable", "AL8"}},
-		"cacheable on a Public Raw GET row": {edit("auth.sso", func(e *httpwire.Endpoint) { e.Cacheable = true }), []string{`row "auth.sso"`, "Cacheable", "AL8"}},
-	})
-	tb := conditionalTable()
-	tb.Endpoints[0].Cacheable = true
-	if _, err := httpwire.Derive(tb, nil); err == nil || !strings.Contains(err.Error(), "Cacheable") {
-		t.Errorf("Derive = %v, want Cacheable refused on a Public Raw GET row", err)
-	}
-}

@@ -28,11 +28,11 @@ func DocumentBinding(name string) Binding {
 // documentProblem answers why a DocumentBinding cannot serve ep, "" when
 // it can.
 func documentProblem(ep *Endpoint) string {
-	if ep.Kind == Raw && ep.Method == http.MethodGet && !ep.Conditional && !ep.Cacheable && primaryStatus(ep) == http.StatusOK && len(ep.Successes) == 0 &&
+	if ep.Kind == Raw && ep.Method == http.MethodGet && !ep.Conditional && primaryStatus(ep) == http.StatusOK && len(ep.Successes) == 0 &&
 		len(ep.ContentTypes) == 1 && mediaOf(ep.ContentTypes[0]) == mediaJSON {
 		return ""
 	}
-	return fmt.Sprintf("row %q is bound with DocumentBinding, which serves only a Raw GET row answering %s at 200 alone, neither Conditional nor Cacheable, as DocumentEndpoint writes it", ep.Name, mediaJSON)
+	return fmt.Sprintf("row %q is bound with DocumentBinding, which serves only a Raw GET row answering %s at 200 alone, not Conditional, as DocumentEndpoint writes it", ep.Name, mediaJSON)
 }
 
 // documentHandler answers doc, copied so the caller's slice may change

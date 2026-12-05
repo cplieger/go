@@ -1,6 +1,6 @@
 # Migrating to the first train-1 dev tag
 
-This v1.0.0 dev tag serves a smaller API than earlier dev tags. Three features are refused at startup until later tags ship them again, `BindRaw` is gone, and a table may no longer declare a scheme it does not use.
+This v1.0.0 dev tag serves a smaller API than earlier dev tags. `Keyed` rows are refused at startup until a later tag ships them again, `Mount`, `Cacheable` and `BindRaw` are removed, and a table may no longer declare a scheme it does not use.
 
 ## Keyed rows
 
@@ -12,14 +12,14 @@ This v1.0.0 dev tag serves a smaller API than earlier dev tags. Three features a
 
 ## Mounts
 
-`Derive` refuses a table with `Mounts`. AL8's wrapping and upgrade bindings replace them. Until then:
+`Mount` and `Table.Mounts` are removed. AL8's wrapping and upgrade bindings replace them. To upgrade:
 
 1. Move each mount row into `Table.Endpoints` and bind it with `BindProducer`, so the binder guards, decodes and answers it like any other row.
 2. Or serve the mounted handler outside the API, on its own path beside it, and remove its operations from the committed document.
 
 ## Cacheable rows
 
-`Derive` refuses `Cacheable` on every row. Every answer is `no-store`. Cacheable returns with AL8, on Public rows only. Until then:
+`Endpoint.Cacheable` is removed, and every answer is `no-store`. AL8 adds it back, on Public rows only. To upgrade:
 
 1. Remove `Cacheable` from each row.
 2. A `Conditional` row still answers 304 to a matching `If-None-Match`, so a client that keeps the body and its `ETag` still revalidates without reading the body again.
@@ -38,7 +38,8 @@ This v1.0.0 dev tag serves a smaller API than earlier dev tags. Three features a
 1. Replace `httpwire.BindRaw(name, h)` with `httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error { ... })`.
 2. Return each error the producer meets, a source or copy error included, rather than writing a partial answer and returning.
 3. Keep any recovering middleware outside the producer, so a panic reaches the binder.
+4. Stop setting `Transfer-Encoding` in a producer: the binder drops it, so an answer of no declared length is chunked.
 
 ## Documents wiregen wrote before this tag
 
-`New` reads an absent `no_effect` or `pre_lookup` as false and requires `additionalProperties: false` on the schema of a closed request type. A document an earlier wiregen wrote can fail both checks. Regenerate it with the wiregen release that pins this tag.
+`New` reads an absent `no_effect` or `pre_lookup` as false and requires `additionalProperties: false` on the schema of a closed request type. A document an earlier wiregen wrote can fail both checks. Regenerate it with the wiregen release that pins this tag. A row taking a bytes body (`RequestTypes`) now holds `bad_body` in its union, for an empty upload, so its operation's `x-error-codes` publishes `bad_body` at 400.

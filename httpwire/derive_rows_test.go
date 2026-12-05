@@ -129,11 +129,10 @@ func TestNewRefusesAKeyedOperationMissingItsHeaders(t *testing.T) {
 }
 
 // A DocumentBinding serves the document at 200 with no-store, so New
-// refuses it on a row declaring another status or Cacheable.
+// refuses it on a row declaring another status.
 func TestDocumentBindingRefusesAnotherStatus(t *testing.T) {
 	for name, edit := range map[string]func(*httpwire.Endpoint){
-		"a 201":     func(ep *httpwire.Endpoint) { ep.Status = http.StatusCreated },
-		"Cacheable": func(ep *httpwire.Endpoint) { ep.Cacheable = true },
+		"a 201": func(ep *httpwire.Endpoint) { ep.Status = http.StatusCreated },
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := documentTable("")

@@ -65,3 +65,29 @@ func TestAHandlerSeesNoOtherSchemesCredentialInAnyCarrier(t *testing.T) {
 		})
 	}
 }
+
+// A Public row of an API with no guard has no principal, so its handler
+// sees no credential however the header map spells it.
+func TestAGuardlessPublicRowSeesNoCredentialInAnySpelling(t *testing.T) {
+	c := newCase(t)
+	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
+	c.tb.ClientHeader = ""
+	c.tb.Schemes = nil
+	var seen []string
+	c.binds = map[string]httpwire.Binding{"auth.sso": httpwire.BindProducer("auth.sso", func(w http.ResponseWriter, r *http.Request) error {
+		for k, v := range r.Header {
+			if strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "Authorization") {
+				seen = append(seen, k+" "+strings.Join(v, ","))
+			}
+		}
+		http.Redirect(w, r, "/signed-in", http.StatusFound)
+		return nil
+	})}
+	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(publicDoc(t))}
+	r := request(http.MethodGet, "/api/sso", "")
+	r.Header["cookie"] = []string{"sid=A"}
+	r.Header["authorization"] = []string{"Bearer key-a"}
+	if rec := answer(c.mustBuild(t), r); rec.Code != http.StatusFound || len(seen) != 0 {
+		t.Errorf("answered %d; the handler saw %v, want no credential", rec.Code, seen)
+	}
+}

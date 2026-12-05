@@ -86,3 +86,36 @@ func TestBindRawIsGone(t *testing.T) {
 		}
 	}
 }
+
+// Mount and Cacheable are not part of this API: AL8 replaces mounts with
+// its wrapping bindings and adds Cacheable back on Public rows.
+func TestMountAndCacheableAreGone(t *testing.T) {
+	if _, ok := reflect.TypeFor[httpwire.Table]().FieldByName("Mounts"); ok {
+		t.Error("Table still has Mounts")
+	}
+	if _, ok := reflect.TypeFor[httpwire.Endpoint]().FieldByName("Cacheable"); ok {
+		t.Error("Endpoint still has Cacheable")
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if g, ok := d.(*ast.GenDecl); ok {
+				for _, s := range g.Specs {
+					if ts, ok := s.(*ast.TypeSpec); ok && ts.Name.Name == "Mount" {
+						t.Errorf("%s: type Mount is still declared", path)
+					}
+				}
+			}
+		}
+	}
+}

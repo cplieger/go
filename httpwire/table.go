@@ -1,7 +1,6 @@
 package httpwire
 
 import (
-	"net/http"
 	"reflect"
 	"time"
 
@@ -79,10 +78,7 @@ type Endpoint struct {
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool
-	// Cacheable is refused by this v1.0.0 dev tag: every answer is
-	// no-store, and it returns with AL8 as Public-only.
-	Cacheable bool
-	List      bool // a list read: takes Page, answers List[T]
+	List        bool // a list read: takes Page, answers List[T]
 	// SetsCredential marks a row whose answer signs a principal in or out,
 	// naming the new account with SetAccountHint. Its writes need
 	// Account-Expect even signed out, and a HEAD to it answers
@@ -188,9 +184,6 @@ type Table struct {
 	Sources []FeedSource
 	// Kinds are every change kind with its source; empty with no feed.
 	Kinds []FeedKind
-	// Mounts are refused by this v1.0.0 dev tag: AL8's wrapping and upgrade
-	// bindings replace them.
-	Mounts []Mount
 	// Schemes are the ways the table's listener authenticates a request.
 	Schemes []Scheme
 	// MaxBody is the request body cap; zero is 64 KiB.
@@ -231,13 +224,6 @@ const (
 	// the document.
 	SchemeNone
 )
-
-// Mount is a handler serving its own rows. Derive refuses a table holding
-// one in this v1.0.0 dev tag.
-type Mount struct {
-	Handler http.Handler
-	Rows    []Endpoint
-}
 
 // FeedSource is one source of the change feed: a store with its own epoch
 // and revisions, or an in-memory set of parts.

@@ -50,7 +50,7 @@ const (
 	codePersonRequired  httpserver.ErrorCode = "person_required"
 	codeForbidden       httpserver.ErrorCode = "auth_forbidden"
 	codeNotRun          httpserver.ErrorCode = "internal_not_run"
-	codeInternal        httpserver.ErrorCode = "internal_error"
+	codeAccountMismatch httpserver.ErrorCode = "account_mismatch"
 )
 
 // AccessMatrix builds an API of table with guard and opts, every row of
@@ -179,9 +179,9 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
 	case answerCode(nil, rec) == codeNotRun:
 		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted, by a scheme the row does not accept or a code off Guard.Codes", at)
-	case rec.Code != http.StatusInternalServerError || answerCode(nil, rec) != codeInternal && rec.Body.Len() > 0:
-		// The stub answers internal_error; any other answer is the binder's
-		// refusal after the guard, so the row never ran.
+	case answerCode(nil, rec) == codeAccountMismatch:
+		// The binder refused the admitted principal; a refusal of the
+		// matrix's own bodiless request is not the guard's.
 		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(nil, rec))
 	case !sameShape(m.ran.shape, c):
 		m.t.Errorf("%s ran the row as principal %s %q, want the credential's", at, shapeNames[m.ran.shape.Principal], m.ran.shape.Scopes)

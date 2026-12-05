@@ -256,9 +256,6 @@ func (c *tableChecker) table() {
 	case slices.Contains(ownedHeaders, textproto.CanonicalMIMEHeaderKey(t.ClientHeader)):
 		c.fail("ClientHeader %q names a header httpwire or the platform owns", t.ClientHeader)
 	}
-	if len(t.Mounts) > 0 {
-		c.fail("the table has %d Mounts, which this v1.0.0 dev tag does not serve: AL8's wrapping and upgrade bindings replace them", len(t.Mounts))
-	}
 }
 
 func (c *tableChecker) feed() {
@@ -715,13 +712,9 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 	}
 }
 
-// caching refuses Cacheable, which this dev tag does not serve, and
-// SetsCredential on a row whose answer the binder cannot hold until its
-// handler returns.
+// caching refuses SetsCredential on a row whose answer the binder cannot
+// hold until its handler returns.
 func (c *tableChecker) caching(ep *Endpoint, at string) {
-	if ep.Cacheable {
-		c.fail("%s: Cacheable is not served by this v1.0.0 dev tag; it returns with AL8 as Public-only", at)
-	}
 	if ep.SetsCredential && (ep.Kind == JSON || ep.Kind == Stream) {
 		c.fail("%s: SetsCredential is set only on a Raw or Redirect row, whose answer the binder holds until its handler returns", at)
 	}

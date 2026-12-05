@@ -412,9 +412,6 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"window over 7 days":    {func(tb *httpwire.Table) { tb.Window = 7*24*time.Hour + time.Second }, []string{"the table's Window"}},
 		"negative window":       {func(tb *httpwire.Table) { tb.Window = -time.Minute }, []string{"the table's Window"}},
 		"client header token":   {func(tb *httpwire.Table) { tb.ClientHeader = "Fixture Version" }, []string{"ClientHeader"}},
-		"a mount": {func(tb *httpwire.Table) {
-			tb.Mounts = []httpwire.Mount{{Handler: http.NotFoundHandler()}}
-		}, []string{"Mounts", "AL8"}},
 		"source name uppercase": {func(tb *httpwire.Table) { tb.Sources[0].Name = "Store" }, []string{`source "Store"`}},
 		"source name digit":     {func(tb *httpwire.Table) { tb.Sources = append(tb.Sources, httpwire.FeedSource{Name: "1x"}) }, []string{`source "1x"`}},
 		"source name too long": {func(tb *httpwire.Table) {

@@ -2,6 +2,7 @@ package httpwiretest_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"reflect"
@@ -434,4 +435,58 @@ func TestAccessMatrixFailsARowRefusedAfterTheGuard(t *testing.T) {
 	if !r.failed(`"items.drop"`, "the session", "account_mismatch") {
 		t.Errorf("AccessMatrix passed a write the binder refused after the guard: %q", r.failures)
 	}
+}
+
+// permitBody is a JSON request body; AccessMatrix sends none.
+type permitBody struct {
+	Name string `json:"name"`
+}
+
+// A correct guard passes on rows whose bodiless request the binder refuses
+// after the guard admitted it: an upload row and a JSON-body row.
+func TestAccessMatrixPassesRowsTheBinderRefusesAfterAdmission(t *testing.T) {
+	tb := matrixTable(t)
+	for i := range tb.Endpoints {
+		switch ep := &tb.Endpoints[i]; ep.Name {
+		case "me.save":
+			ep.RequestTypes = []string{"application/octet-stream"}
+		case "keys.permit":
+			ep.Request = reflect.TypeFor[permitBody]()
+		}
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(matrixDoc(t), &doc); err != nil {
+		t.Fatal(err)
+	}
+	paths := doc["paths"].(map[string]any)
+	paths["/api/me"].(map[string]any)["post"].(map[string]any)["requestBody"] = map[string]any{
+		"required": true, "content": map[string]any{"application/octet-stream": map[string]any{"schema": map[string]any{}}},
+	}
+	paths["/api/keys/permit"].(map[string]any)["post"].(map[string]any)["requestBody"] = map[string]any{
+		"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{
+			"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}},
+			"required": []any{"name"}, "additionalProperties": false,
+		}}},
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := append(matrixOptions(t), httpwire.WithSchema(raw))
+	r := record(t, func(rt testing.TB) {
+		httpwiretest.AccessMatrix(rt, tb, newMatrixGuard(tb), matrixCredentials(), opts...)
+	})
+	for _, s := range r.failures {
+		t.Errorf("AccessMatrix failed a guard that follows Access: %s", s)
+	}
+}
+
+// matrixDoc is the matrix table's committed document.
+func matrixDoc(t *testing.T) []byte {
+	t.Helper()
+	doc, err := os.ReadFile("testdata/accessmatrix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
 }
