@@ -15,6 +15,7 @@ const (
 	codeQueueFull       httpserver.ErrorCode = "queue_full"
 	codeCapacity        httpserver.ErrorCode = "job_capacity"
 	codeRecent          httpserver.ErrorCode = "job_recent"
+	codeRunning         httpserver.ErrorCode = "job_running"
 	codeUnknownJob      httpserver.ErrorCode = "job_unknown"
 	codeNotCancellable  httpserver.ErrorCode = "job_not_cancellable"
 	codeCommitting      httpserver.ErrorCode = "job_committing"
@@ -31,6 +32,7 @@ func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
 		codeQueueFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then start the job again.", NoEffect: true},
 		codeCapacity:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for older jobs to age out of the record store, then start the job again.", NoEffect: true},
 		codeRecent:          {Status: http.StatusTooManyRequests, Remediation: "The job ran recently; wait for the Retry-After delay to run it again.", NoEffect: true},
+		codeRunning:         {Status: http.StatusConflict, Remediation: "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.", NoEffect: true},
 		codeUnknownJob:      {Status: http.StatusNotFound, Remediation: "List the jobs again; no job has this id.", NoEffect: true},
 		codeNotCancellable:  {Status: http.StatusConflict, Remediation: "Read the job again; it has ended.", NoEffect: true},
 		codeCommitting:      {Status: http.StatusConflict, Remediation: "The job is writing its result and will end shortly; read it after the Retry-After delay.", NoEffect: true},
@@ -85,6 +87,13 @@ func storeRefusal(err error) error {
 		return unavailable()
 	}
 	return r
+}
+
+// running is a start's refusal when the scheduler answered it with another
+// job: one queued or running in its scope, or a proposing kind's job
+// holding its owner's proposal of the scope.
+func running() *httpwire.Error {
+	return &httpwire.Error{Code: codeRunning, Message: "a job of this scope is already queued or running"}
 }
 
 func unavailable() *httpwire.Error {

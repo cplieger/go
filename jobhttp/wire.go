@@ -32,14 +32,12 @@ type Job struct {
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type JobCore struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Scope    string `json:"scope"`
-	Trigger  string `json:"trigger"`
-	State    string `json:"state"`
-	Position *int   `json:"position,omitempty"`
-	// Joined marks a start answered by a job already queued or running.
-	Joined    bool       `json:"joined,omitempty"`
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"`
+	Scope     string     `json:"scope"`
+	Trigger   string     `json:"trigger"`
+	State     string     `json:"state"`
+	Position  *int       `json:"position,omitempty"`
 	Phase     string     `json:"phase,omitempty"`
 	Step      *Step      `json:"step,omitempty"`
 	Done      *int       `json:"done,omitempty"`

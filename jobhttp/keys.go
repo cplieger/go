@@ -13,8 +13,8 @@ import (
 // Keys answers the API's idempotency store: a start row's key is answered
 // from the record that holds it, and every other key goes to others, the
 // app's durable IdempotencyStore, which must not be nil. starts names the
-// start rows. A start that joined a job already queued or running leaves
-// its key on no record, so others keeps its answer too.
+// start rows. A start key no record holds, a kept refusal's, goes to others
+// too.
 func Keys(r scheduler.Records, others httpwire.IdempotencyStore, starts ...string) httpwire.IdempotencyStore {
 	return &keys{r: r, others: others, starts: slices.Clone(starts)}
 }

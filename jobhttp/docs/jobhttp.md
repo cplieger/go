@@ -36,14 +36,14 @@ A start row is the app's own: it decides the path, the access and the request bo
 
 - `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job`, its idempotency window `StartWindow` (24 hours), at most `StartMaxKept` (1,000) kept answers per credential, and `jobs.list` as its result read.
 - `BindStart(e, r, name, spec, trigger, f)` binds it to one kind. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind whose `Kept` is under `StartWindow`: a store prunes an ended record after `Kept`, and the start's key must outlive its 24-hour window.
-- A start that finds a queued or running job of the same scope joins it, and the answer carries `joined: true`.
+- A start whose scope already has a queued or running job, or, for a proposing kind, its owner's held proposal, is refused with `409 job_running` and no job: the screen that started it already shows the live jobs from `jobs.list` and the feed, and `jobs.list?kind=` answers that job. Every `202` is the job the request's own key started, its key written in the record's insert.
 
 ## The idempotency store
 
 `Keys(r, others, starts...)` is the API's `httpwire.IdempotencyStore`.
 
 - A start row's key is answered from the record that holds it, with `Records.ByKey`, so a resend finds the job it started after a crash and restart.
-- Every other key goes to `others`, the app's durable `httpwire.IdempotencyStore` (bolttable's in a bolttable app). That covers a joined start, which leaves its key on no record, `jobs.wake`, and the app's other Keyed rows.
+- Every other key goes to `others`, the app's durable `httpwire.IdempotencyStore` (bolttable's in a bolttable app). That covers `jobs.wake`, the app's other Keyed rows and a start's kept refusals, which leave the key on no record.
 - jobhttp keeps no answers in memory, so a restart never replays a write twice. `others` must not be nil.
 
 ## Codes
@@ -55,6 +55,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 | `queue_full` | 503 | 5 s | the job queue is full |
 | `job_capacity` | 503 | 60 s | the record store has no room for another job |
 | `job_recent` | 429 | the window's end | the kind ran this scope too recently |
+| `job_running` | 409 | | a job of this scope is already queued or running |
 | `job_unknown` | 404 | | no job has this id |
 | `job_not_cancellable` | 409 | | the job has ended |
 | `job_committing` | 409 | 5 s | the job is writing its result |

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -119,8 +120,8 @@ func TestStartAfterWindowStartsAgain(t *testing.T) {
 	time.Sleep(time.Millisecond)
 	r := newRig(t, store)
 	job := r.start(t, `{"target":"b","mode":"block"}`, "k1")
-	if job.ID == string(old.ID) || job.Joined {
-		t.Errorf("a start past the key's window answered job %s joined %v, want a new job: the old key is gone", job.ID, job.Joined)
+	if job.ID == string(old.ID) {
+		t.Errorf("a start past the key's window answered job %s, want a new job: the old key is gone", job.ID)
 	}
 }
 
@@ -194,12 +195,12 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 		t.Errorf("a start key no record holds was not read from the other store: %+v", others.loads)
 	}
 
-	joined := httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k3"}
-	if err := keys.Save(ctx, joined, httpwire.KeptAnswer{Status: http.StatusAccepted, Fingerprint: fp}); err != nil {
-		t.Fatalf("Save(a joined start's key) = %v", err)
+	unheld := httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k3"}
+	if err := keys.Save(ctx, unheld, httpwire.KeptAnswer{Status: http.StatusInternalServerError, Fingerprint: fp}); err != nil {
+		t.Fatalf("Save(a start's kept refusal) = %v", err)
 	}
-	if kept, ok, err := keys.Load(ctx, joined); !ok || err != nil || kept.Fingerprint != fp {
-		t.Errorf("Load(a joined start's key) = %+v, %v, %v, want the other store's answer", kept, ok, err)
+	if kept, ok, err := keys.Load(ctx, unheld); !ok || err != nil || kept.Fingerprint != fp {
+		t.Errorf("Load(a start's kept refusal) = %+v, %v, %v, want the other store's answer", kept, ok, err)
 	}
 
 	other := httpwire.IdempotencyKey{Credential: "s:alice", Row: "settings.save", Key: "k1"}
@@ -209,12 +210,72 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	if kept, ok, err := keys.Load(ctx, other); !ok || err != nil || kept.Status != 201 {
 		t.Errorf("Load(another row) = %+v, %v, %v, want the other store's answer", kept, ok, err)
 	}
-	if !slices.Contains(others.saves, other) || !slices.Contains(others.saves, joined) {
-		t.Errorf("the other store got saves %+v, want %+v and %+v", others.saves, joined, other)
+	if !slices.Contains(others.saves, other) || !slices.Contains(others.saves, unheld) {
+		t.Errorf("the other store got saves %+v, want %+v and %+v", others.saves, unheld, other)
 	}
 
 	store.Fail(memrecords.OpByKey, errDisk)
 	if _, _, err := keys.Load(ctx, httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k1"}); err == nil {
 		t.Error("Load over a failing store answered no error")
+	}
+}
+
+func TestStartOfALiveScopeAnswersJobRunning(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	running := r.start(t, `{"target":"fresh","mode":"block"}`, "k1")
+	eventually(t, "the fresh scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
+	r.start(t, `{"target":"b","mode":"block"}`, "k2")
+	for _, c := range []struct{ what, body, key string }{
+		{"a queued scope", `{"target":"b","mode":"block"}`, "k3"},
+		{"a scope running inside its Fresh window", `{"target":"fresh","mode":"block"}`, "k4"},
+	} {
+		// job_running is NoEffect, so the resend is refused again, not replayed.
+		for _, send := range []string{"start", "resend"} {
+			rec := r.do(http.MethodPost, "/api/scans", c.body, "", c.key)
+			if rec.Code != http.StatusConflict || code(t, rec) != "job_running" {
+				t.Errorf("a %s of %s = %d %s, want 409 job_running", send, c.what, rec.Code, rec.Body)
+			}
+		}
+	}
+	if n := len(r.store.All()); n != 2 {
+		t.Errorf("the store holds %d records, want the 2 started jobs only", n)
+	}
+}
+
+// forgetful is an IdempotencyStore that keeps nothing, as two API
+// instances that both miss Load at once see it.
+type forgetful struct{}
+
+func (forgetful) Load(context.Context, httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
+	return httpwire.KeptAnswer{}, false, nil
+}
+
+func (forgetful) Save(context.Context, httpwire.IdempotencyKey, httpwire.KeptAnswer) error {
+	return nil
+}
+
+// A resend that reaches the executor is answered from the record its key
+// wrote: the scheduler's Joined then means a replay, which answers 202.
+func TestStartResendPastTheStoreAnswersItsJob(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, forgetful{})...); err != nil {
+		t.Fatal(err)
+	}
+	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
+	eventually(t, "the scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
+	queued := r.start(t, `{"target":"b","mode":"block"}`, "k2")
+	for _, j := range []jobhttp.Job{running, queued} {
+		body := `{"target":"` + strings.TrimPrefix(j.Scope, "target:") + `","mode":"block"}`
+		key := map[string]string{running.ID: "k1", queued.ID: "k2"}[j.ID]
+		if again := r.start(t, body, key); again.ID != j.ID {
+			t.Errorf("a resend of %s's start answered job %s, want it", j.State, again.ID)
+		}
+	}
+	if n := len(r.store.All()); n != 2 {
+		t.Errorf("the store holds %d records, want 2", n)
 	}
 }

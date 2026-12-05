@@ -10,8 +10,8 @@ It is licensed under Apache-2.0.
 
 jobhttp is built for apps that run long work from a button or an API call and show its progress in a browser.
 
-- A start row is idempotent. A resend with the same `Idempotency-Key` answers the job the first request started, after a restart too, because the key lives on the job's own record. A start that joined another job keeps its answer in your app's durable `IdempotencyStore`.
-- A start that finds the same work already queued or running joins that job instead of queuing a second one, and says so with `joined`.
+- A start row is idempotent. A resend with the same `Idempotency-Key` answers the job the first request started, after a restart too, because the key lives on the job's own record.
+- A start that finds the same work already queued or running is refused with `409 job_running` instead of queuing a second job. The screen that started it already shows the live jobs, and `jobs.list?kind=` answers that job.
 - A batch job's answer counts its lines in each state: queued, running, done, skipped and review.
 - `jobs.list` and `jobs.get` merge the executor's live counts (queue position, progress, a yielded job's wake time) over the stored records, so one read shows both.
 - `jobs.history` pages the ended jobs newest first in both directions, with an exact total and sealed cursors.
@@ -43,7 +43,7 @@ api, err := httpwire.New(table, append(jobhttp.Bindings(ex, records), scan),
 )
 ```
 
-`appKeys` is your app's durable `httpwire.IdempotencyStore`, such as a bolttable one. It keeps the answers of joined starts, of `jobs.wake` and of your other Keyed rows, so a restart never replays one of those writes. jobhttp keeps no answers in memory.
+`appKeys` is your app's durable `httpwire.IdempotencyStore`, such as a bolttable one. It keeps the answers of `jobs.wake`, of your other Keyed rows and a start's kept refusals, so a restart never replays one of those writes. jobhttp keeps no answers in memory.
 
 The executor's `Observer.Moved` is the one source of the `job_counts` feed kind, whatever store backs the executor. Wire it when you build the executor:
 

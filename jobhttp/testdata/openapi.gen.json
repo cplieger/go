@@ -19,9 +19,6 @@
           "id": {
             "type": "string"
           },
-          "joined": {
-            "type": "boolean"
-          },
           "kind": {
             "type": "string"
           },
@@ -114,9 +111,6 @@
           "facts": {},
           "id": {
             "type": "string"
-          },
-          "joined": {
-            "type": "boolean"
           },
           "kind": {
             "type": "string"
@@ -265,9 +259,6 @@
           },
           "id": {
             "type": "string"
-          },
-          "joined": {
-            "type": "boolean"
           },
           "kind": {
             "type": "string"
@@ -569,7 +560,7 @@
   "paths": {
     "/api/batches": {
       "post": {
-        "description": "Queues the job the request asks for and answers it, or the queued or running job of the same scope it joined; a resend with the same Idempotency-Key answers the job the first one started.",
+        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job.",
         "operationId": "batches.start",
         "parameters": [
           {
@@ -724,7 +715,7 @@
                 }
               }
             },
-            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "description": "Conflict: job_running, idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
             "x-error-codes": {
               "idempotency_answer_too_large": {
                 "no_effect": false,
@@ -734,6 +725,11 @@
               "idempotency_in_flight": {
                 "no_effect": true,
                 "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer.",
+                "status": 409
+              },
+              "job_running": {
+                "no_effect": true,
+                "remediation": "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.",
                 "status": 409
               },
               "wire_mismatch": {
@@ -2164,7 +2160,7 @@
     },
     "/api/scans": {
       "post": {
-        "description": "Queues the job the request asks for and answers it, or the queued or running job of the same scope it joined; a resend with the same Idempotency-Key answers the job the first one started.",
+        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job.",
         "operationId": "scans.start",
         "parameters": [
           {
@@ -2319,7 +2315,7 @@
                 }
               }
             },
-            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "description": "Conflict: job_running, idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
             "x-error-codes": {
               "idempotency_answer_too_large": {
                 "no_effect": false,
@@ -2329,6 +2325,11 @@
               "idempotency_in_flight": {
                 "no_effect": true,
                 "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer.",
+                "status": 409
+              },
+              "job_running": {
+                "no_effect": true,
+                "remediation": "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.",
                 "status": 409
               },
               "wire_mismatch": {

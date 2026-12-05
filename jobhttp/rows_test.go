@@ -59,11 +59,11 @@ func TestNewRefusesHalfTheRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t, r.store)...); err == nil {
+	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t, fixtureKeys(r.store))...); err == nil {
 		t.Error("New(the job rows with no Bindings) answered no error")
 	}
 	table.Endpoints = table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write)):]
-	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, r.store)...); err == nil {
+	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.store))...); err == nil {
 		t.Error("New(Bindings with no job rows) answered no error")
 	}
 }
@@ -100,6 +100,7 @@ func TestJobsRowsContract(t *testing.T) {
 		{Row: "jobs.dismiss", Request: post("/api/jobs/" + review.ID + "/lines/7/dismiss")},
 		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k5")},
 		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k5")},
+		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k7")},
 		{Row: wirefixture.BatchRow, Request: request(http.MethodPost, "/api/batches", `{"target":"f","items":2}`, "", "k6")},
 	}
 	httpwiretest.Contract(t, blocked.api, cases)
@@ -111,14 +112,7 @@ func TestJobsListLiveView(t *testing.T) {
 	eventually(t, "the first scan reports", func() bool { return r.ex.Live()[scheduler.ID(running.ID)].Total == 10 })
 	second := r.start(t, `{"target":"b","mode":"block"}`, "k2")
 	third := r.start(t, `{"target":"c","mode":"block"}`, "k3")
-	joined := r.start(t, `{"target":"c","mode":"block"}`, "k4")
-	if !joined.Joined || joined.ID != third.ID {
-		t.Errorf("a start of a queued scope answered %s joined %v, want %s joined", joined.ID, joined.Joined, third.ID)
-	}
-	if again := r.start(t, `{"target":"c","mode":"block"}`, "k4"); !again.Joined || again.ID != third.ID {
-		t.Errorf("a resend of the joined start answered %s joined %v, want the kept %s joined", again.ID, again.Joined, third.ID)
-	}
-	if second.Joined || second.Position == nil || *second.Position != 0 || third.Position == nil || *third.Position != 1 {
+	if second.Position == nil || *second.Position != 0 || third.Position == nil || *third.Position != 1 {
 		t.Errorf("queued starts answered positions %v and %v, want 0 and 1", second.Position, third.Position)
 	}
 
@@ -133,9 +127,6 @@ func TestJobsListLiveView(t *testing.T) {
 	run := byID[running.ID]
 	if run.State != scheduler.StateRunning || run.Position != nil || run.Done == nil || *run.Done != 3 || run.Total == nil || *run.Total != 10 {
 		t.Errorf("the running job = %+v, want running with done 3 of 10 and no position", run)
-	}
-	if run.Joined {
-		t.Error("jobs.list marked a job joined, which only a start answers")
 	}
 	q := byID[third.ID]
 	if q.State != scheduler.StateQueued || q.Position == nil || *q.Position != r.ex.Live()[scheduler.ID(third.ID)].Position || q.Done != nil || q.Total != nil {

@@ -190,7 +190,7 @@ func (r *rig) build(t *testing.T) *httpwire.API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, r.store)...)
+	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.store))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -211,7 +211,12 @@ func (r *rig) starts(t *testing.T) []httpwire.Binding {
 	return []httpwire.Binding{scan, batch}
 }
 
-func fixtureOptions(t *testing.T, store scheduler.Records) []httpwire.Option {
+// fixtureKeys is the fixture API's idempotency store over store.
+func fixtureKeys(store scheduler.Records) httpwire.IdempotencyStore {
+	return jobhttp.Keys(store, newKeptStore(), wirefixture.StartRow, wirefixture.BatchRow)
+}
+
+func fixtureOptions(t *testing.T, keys httpwire.IdempotencyStore) []httpwire.Option {
 	t.Helper()
 	credential := func(req *http.Request) string { return cmpOr(req.Header.Get("X-Credential"), "s:alice") }
 	return []httpwire.Option{
@@ -221,7 +226,7 @@ func fixtureOptions(t *testing.T, store scheduler.Records) []httpwire.Option {
 		httpwire.WithCursorOwner(credential),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithFeed(fixedFeed{}),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(store, newKeptStore(), wirefixture.StartRow, wirefixture.BatchRow)}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: keys}),
 	}
 }
 

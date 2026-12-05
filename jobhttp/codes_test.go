@@ -26,6 +26,7 @@ func TestCodeSpecs(t *testing.T) {
 		"queue_full":          {http.StatusServiceUnavailable, true},
 		"job_capacity":        {http.StatusServiceUnavailable, true},
 		"job_recent":          {http.StatusTooManyRequests, true},
+		"job_running":         {http.StatusConflict, true},
 		"job_unknown":         {http.StatusNotFound, true},
 		"job_not_cancellable": {http.StatusConflict, true},
 		"job_committing":      {http.StatusConflict, true},

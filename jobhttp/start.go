@@ -27,10 +27,10 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 	return httpwire.Endpoint{
 		Name: name, Method: http.MethodPost, Path: path, Access: access,
 		Summary:     "Start a job",
-		Description: "Queues the job the request asks for and answers it, or the queued or running job of the same scope it joined; a resend with the same Idempotency-Key answers the job the first one started.",
+		Description: "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job.",
 		Request:     body, Response: reflect.TypeFor[Job](),
 		Status: http.StatusAccepted, Keyed: true, Window: StartWindow, MaxKept: StartMaxKept, Result: RowList,
-		Codes: []httpserver.ErrorCode{codeQueueFull, codeCapacity, codeRecent},
+		Codes: []httpserver.ErrorCode{codeQueueFull, codeCapacity, codeRecent, codeRunning},
 	}
 }
 
@@ -63,18 +63,28 @@ func BindStart[P, B any](e *scheduler.Executor[P], r scheduler.Records, name str
 			j.Key = &scheduler.Key{Credential: k.Credential, Row: k.Row, Key: k.Key, Fingerprint: fp, Window: StartWindow}
 		}
 		s, err := e.Start(ctx, j)
-		if err != nil {
+		switch {
+		case err != nil:
 			return Job{}, refusal(err)
+		case s.Joined && j.Key == nil:
+			return Job{}, running()
 		}
+		// Joined is the scheduler's join of another job, which a start
+		// refuses, or its replay of the record this request's own key wrote,
+		// which answers that job: only the replayed record holds the key.
 		rec, ok, err := r.Get(ctx, s.Job)
 		switch {
 		case err != nil:
 			return Job{}, storeRefusal(err)
+		case s.Joined && (!ok || !sameSlot(rec.Key, j.Key)):
+			return Job{}, running()
 		case !ok:
 			return Job{}, unavailable()
 		}
-		out := jobOf(&rec, e.Live())
-		out.Joined = s.Joined
-		return out, nil
+		return jobOf(&rec, e.Live()), nil
 	}), nil
+}
+
+func sameSlot(a, b *scheduler.Key) bool {
+	return a != nil && a.Credential == b.Credential && a.Row == b.Row && a.Key == b.Key
 }
