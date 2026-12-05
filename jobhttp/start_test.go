@@ -38,23 +38,20 @@ func TestStartRow(t *testing.T) {
 
 func TestStartRefusesKeptUnderWindow(t *testing.T) {
 	r := &rig{release: make(chan struct{})}
-	spec := scanSpec(r)
-	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec}, Records: memrecords.New()})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, kept := range []time.Duration{0, time.Hour, jobhttp.StartWindow - time.Second} {
+		spec := scanSpec(r)
 		spec.Kept = kept
-		if _, err := jobhttp.BindStart(ex, memrecords.New(), wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err == nil {
-			t.Errorf("BindStart(a kind kept %v) answered no error, want a refusal: the key must outlive its window", kept)
+		ex := executorOf(t, spec)
+		if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, startScan); err == nil {
+			t.Errorf("BindStart(a kind the executor keeps %v) answered no error, want a refusal: the key must outlive its window", kept)
 		}
 	}
-	spec.Kept = jobhttp.StartWindow
-	if _, err := jobhttp.BindStart(ex, memrecords.New(), wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err != nil {
+	ex := executorOf(t, scanSpec(r))
+	if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, startScan); err != nil {
 		t.Errorf("BindStart(a kind kept the window) = %v", err)
 	}
-	if _, err := jobhttp.BindStart(ex, nil, wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err == nil {
-		t.Error("BindStart(no records) answered no error")
+	if _, err := jobhttp.BindStart(ex, wirefixture.BatchRow, batchKind, scheduler.TriggerAPI, startScan); err == nil {
+		t.Error("BindStart(a kind the executor was not configured with) answered no error")
 	}
 }
 
@@ -158,7 +155,7 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	ctx := context.Background()
 	store := memrecords.New()
 	others := newKeptStore()
-	keys := jobhttp.Keys(store, others, "scans.start", "imports.start")
+	keys := jobhttp.Keys(executorOver(t, store), others, "scans.start", "imports.start")
 	fp := [32]byte{7}
 	stored, _, err := store.Insert(ctx, scheduler.Record{ID: "j1", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
 		&scheduler.Key{Credential: "s:alice", Row: "scans.start", Key: "k1", Fingerprint: fp, Window: jobhttp.StartWindow})
@@ -263,7 +260,7 @@ func TestStartResendPastTheStoreAnswersItsJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, forgetful{})...); err != nil {
+	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(r.ex), r.starts(t)...), fixtureOptions(t, forgetful{})...); err != nil {
 		t.Fatal(err)
 	}
 	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
@@ -301,11 +298,11 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); _ = ex.Run(ctx) }()
 	t.Cleanup(func() { r.unblock(); cancel(); <-done })
-	scan, err := jobhttp.BindStart(ex, recs, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, startScan)
+	scan, err := jobhttp.BindStart(ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, startScan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := jobhttp.BindStart(ex, recs, wirefixture.BatchRow, batchSpec(r), scheduler.TriggerAPI, startScan)
+	batch, err := jobhttp.BindStart(ex, wirefixture.BatchRow, batchKind, scheduler.TriggerAPI, startScan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +310,7 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(ex, recs), scan, batch), fixtureOptions(t, fixtureKeys(recs))...); err != nil {
+	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(ex), scan, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"k1", "k1"} {
@@ -334,7 +331,7 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 func TestKeysKeepsAnOversizeStart(t *testing.T) {
 	ctx := context.Background()
 	store := memrecords.New()
-	keys := jobhttp.Keys(store, newKeptStore(), "scans.start")
+	keys := jobhttp.Keys(executorOver(t, store), newKeptStore(), "scans.start")
 	fp := [32]byte{9}
 	if _, _, err := store.Insert(ctx, scheduler.Record{ID: "j1", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
 		&scheduler.Key{Credential: "s:alice", Row: "scans.start", Key: "k1", Fingerprint: fp, Window: jobhttp.StartWindow}); err != nil {

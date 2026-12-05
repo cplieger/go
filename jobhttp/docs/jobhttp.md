@@ -7,7 +7,7 @@ jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page cov
 The rows come in httpwire's two halves:
 
 - `Endpoints(read, write)` answers the rows for a table. It needs no executor, so wiregen reads the table at `go generate`.
-- `Bindings(e, r)` answers their handlers for `httpwire.New`, matched by name. `r` is the `scheduler.Records` the executor was configured with.
+- `Bindings(e)` answers their handlers for `httpwire.New`, matched by name. They read the `scheduler.Records` the executor was configured with, through `e.Records()`.
 
 Append both on each table that serves them, the product table and the admin table alike.
 
@@ -35,12 +35,12 @@ Append both on each table that serves them, the product table and the admin tabl
 A start row is the app's own: it decides the path, the access and the request body.
 
 - `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job` and its idempotency window `StartWindow` (24 hours). It sets no `MaxKept`: a start key lives on its job record and goes with it, so job retention bounds the keys (the executor's queue, `job_recent` and the kind's `Kept`). A resend with the same `Idempotency-Key` inside the window is the result lookup: it answers the job the first request started.
-- `BindStart(e, r, name, spec, trigger, f)` binds it to one kind. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind whose `Kept` is under `StartWindow`: a store prunes an ended record after `Kept`, and the start's key must outlive its 24-hour window.
+- `BindStart(e, name, kind, trigger, f)` binds it to one kind, which the executor must run: the binding reads the kind's spec with `e.Kind` and its records with `e.Records()`, so no second copy of either can disagree with the executor. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind the executor was not configured with, and one whose `Kept` is under `StartWindow`: a store prunes an ended record after `Kept`, and the start's key must outlive its 24-hour window.
 - A start whose scope already has a queued or running job, or, for a proposing kind, its owner's held proposal, is refused with `409 job_running` and no job: the screen that started it already shows the live jobs from `jobs.list` and the feed, and `jobs.list?kind=` answers that job. Every `202` is the job the request's own key started, its key written in the record's insert.
 
 ## The idempotency store
 
-`Keys(r, others, starts...)` is the API's `httpwire.IdempotencyStore`.
+`Keys(e, others, starts...)` is the API's `httpwire.IdempotencyStore`.
 
 - A start row's key is answered from the record that holds it, with `Records.ByKey`, so a resend finds the job it started after a crash and restart.
 - Every other key goes to `others`, the app's durable `httpwire.IdempotencyStore` (bolttable's in a bolttable app). That covers `jobs.wake`, the app's other Keyed rows, a start's kept refusals, which leave the key on no record, and a start whose answer passed `MaxAnswer`, kept with no body. `others` is read first, so a resend of that start answers `409 idempotency_answer_too_large`.

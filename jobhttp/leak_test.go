@@ -54,17 +54,17 @@ func leakRig(t *testing.T, r *rig, keys httpwire.IdempotencyStore, scan jobhttp.
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := jobhttp.BindStart(r.ex, r.store, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, scan)
+	s, err := jobhttp.BindStart(r.ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, scan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := jobhttp.BindStart(r.ex, r.store, wirefixture.BatchRow, batchSpec(r), scheduler.TriggerAPI, startScan)
+	b, err := jobhttp.BindStart(r.ex, wirefixture.BatchRow, batchKind, scheduler.TriggerAPI, startScan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	log := &lockedBuffer{}
 	opts := append(fixtureOptions(t, keys), httpwire.WithLogger(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))))
-	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), s, b), opts...)
+	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex), s, b), opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestErrorsCarryNoCallerText(t *testing.T) {
 			if scan == nil {
 				scan = startScan
 			}
-			log := leakRig(t, r, jobhttp.Keys(r.store, others, wirefixture.StartRow, wirefixture.BatchRow), scan)
+			log := leakRig(t, r, jobhttp.Keys(r.ex, others, wirefixture.StartRow, wirefixture.BatchRow), scan)
 			if tc.err != nil {
 				r.store.Fail(tc.fail, tc.err)
 			}
@@ -138,15 +138,15 @@ func TestErrorsCarryNoCallerText(t *testing.T) {
 func TestConfigErrorsCarryNoOperand(t *testing.T) {
 	r := &rig{release: make(chan struct{})}
 	spec := scanSpec(r)
-	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec}, Records: memrecords.New()})
-	if err != nil {
-		t.Fatal(err)
-	}
 	spec.Kind, spec.Kept = markKind, 0
-	if _, err := jobhttp.BindStart(ex, memrecords.New(), wirefixture.StartRow, spec, scheduler.TriggerAPI, startScan); err == nil || strings.Contains(err.Error(), markKind) {
+	ex := executorOf(t, spec)
+	if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, markKind, scheduler.TriggerAPI, startScan); err == nil || strings.Contains(err.Error(), markKind) {
 		t.Errorf("BindStart(a kind kept 0) = %v, want a refusal that does not name the kind", err)
 	}
-	_, err = jobhttp.Quiescer(ex).Quiesce(t.Context(), httpwire.Quiet(97))
+	if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, markKind+"x", scheduler.TriggerAPI, startScan); err == nil || strings.Contains(err.Error(), markKind) {
+		t.Errorf("BindStart(an unknown kind) = %v, want a refusal that does not name the kind", err)
+	}
+	_, err := jobhttp.Quiescer(ex).Quiesce(t.Context(), httpwire.Quiet(97))
 	if err == nil || strings.Contains(err.Error(), "97") {
 		t.Errorf("Quiesce(Quiet 97) = %v, want a refusal that does not name the level", err)
 	}

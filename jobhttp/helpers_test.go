@@ -152,8 +152,15 @@ func startScan(_ context.Context, b wirefixture.ScanBody) (scheduler.Job[payload
 // newRig runs an executor over store and builds the fixture API on it.
 func newRig(t *testing.T, store *memrecords.Store) *rig {
 	t.Helper()
+	return newRigOver(t, store, store)
+}
+
+// newRigOver is newRig with the executor configured with recs, a Records
+// over store.
+func newRigOver(t *testing.T, store *memrecords.Store, recs scheduler.Records) *rig {
+	t.Helper()
 	r := &rig{t: t, store: store, release: make(chan struct{})}
-	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Records: store, Kinds: []scheduler.KindSpec[payload]{scanSpec(r), batchSpec(r)}})
+	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Records: recs, Kinds: []scheduler.KindSpec[payload]{scanSpec(r), batchSpec(r)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +197,7 @@ func (r *rig) build(t *testing.T) *httpwire.API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.store))...)
+	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -200,20 +207,41 @@ func (r *rig) build(t *testing.T) *httpwire.API {
 // starts binds the fixture's two start rows.
 func (r *rig) starts(t *testing.T) []httpwire.Binding {
 	t.Helper()
-	scan, err := jobhttp.BindStart(r.ex, r.store, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, startScan)
+	scan, err := jobhttp.BindStart(r.ex, wirefixture.StartRow, scanKind, scheduler.TriggerAPI, startScan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	batch, err := jobhttp.BindStart(r.ex, r.store, wirefixture.BatchRow, batchSpec(r), scheduler.TriggerAPI, startScan)
+	batch, err := jobhttp.BindStart(r.ex, wirefixture.BatchRow, batchKind, scheduler.TriggerAPI, startScan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return []httpwire.Binding{scan, batch}
 }
 
-// fixtureKeys is the fixture API's idempotency store over store.
-func fixtureKeys(store scheduler.Records) httpwire.IdempotencyStore {
-	return jobhttp.Keys(store, newKeptStore(), wirefixture.StartRow, wirefixture.BatchRow)
+// executorOf answers an executor running specs over a fresh store, not run.
+func executorOf(t *testing.T, specs ...scheduler.KindSpec[payload]) *scheduler.Executor[payload] {
+	t.Helper()
+	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: specs, Records: memrecords.New()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ex
+}
+
+// executorOver answers an executor running the scan kind over store, not
+// run: Keys reads its Records.
+func executorOver(t *testing.T, store scheduler.Records) *scheduler.Executor[payload] {
+	t.Helper()
+	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{scanSpec(&rig{release: make(chan struct{})})}, Records: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ex
+}
+
+// fixtureKeys is the fixture API's idempotency store over ex's Records.
+func fixtureKeys(ex *scheduler.Executor[payload]) httpwire.IdempotencyStore {
+	return jobhttp.Keys(ex, newKeptStore(), wirefixture.StartRow, wirefixture.BatchRow)
 }
 
 func fixtureOptions(t *testing.T, keys httpwire.IdempotencyStore) []httpwire.Option {

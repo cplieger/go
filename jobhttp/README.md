@@ -33,12 +33,12 @@ table.Endpoints = append(table.Endpoints,
     jobhttp.Start("scans.start", "/scans", write, reflect.TypeFor[ScanBody]()))
 _ = catalog.AddOwned(jobhttp.CodeSpecs())
 
-scan, err := jobhttp.BindStart(ex, records, "scans.start", scanSpec, scheduler.TriggerAPI, startScan)
+scan, err := jobhttp.BindStart(ex, "scans.start", scanKind, scheduler.TriggerAPI, startScan)
 if err != nil {
     return err
 }
-api, err := httpwire.New(table, append(jobhttp.Bindings(ex, records), scan),
-    httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(records, appKeys, "scans.start")}),
+api, err := httpwire.New(table, append(jobhttp.Bindings(ex), scan),
+    httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(ex, appKeys, "scans.start")}),
     // WithSchema, WithGuard, WithHold, WithFeed and the rest of your options
 )
 ```

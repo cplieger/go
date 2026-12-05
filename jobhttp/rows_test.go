@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,11 +60,11 @@ func TestNewRefusesHalfTheRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t, fixtureKeys(r.store))...); err == nil {
+	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t, fixtureKeys(r.ex))...); err == nil {
 		t.Error("New(the job rows with no Bindings) answered no error")
 	}
 	table.Endpoints = table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write)):]
-	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, r.store), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.store))...); err == nil {
+	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...); err == nil {
 		t.Error("New(Bindings with no job rows) answered no error")
 	}
 }
@@ -427,28 +427,42 @@ func TestQuiescerCancelsYielded(t *testing.T) {
 	}
 }
 
-// restated answers each record in state, as a read lands when the executor
-// has moved on: a record already ended while its callback still reports,
-// or one read queued just before its job starts.
+// restated answers each record in its set state, as a read lands when the
+// executor has moved on: a record already ended while its callback still
+// reports, or one read queued just before its job starts. An empty state
+// answers each record as stored.
 type restated struct {
 	scheduler.Records
+	mu    sync.Mutex
 	state string
 }
 
-func (s restated) as(rec scheduler.Record) scheduler.Record {
-	rec.State = s.state
-	if s.state == scheduler.StateEnded && rec.End == nil {
+func (s *restated) set(state string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = state
+}
+
+func (s *restated) as(rec scheduler.Record) scheduler.Record {
+	s.mu.Lock()
+	state := s.state
+	s.mu.Unlock()
+	if state == "" {
+		return rec
+	}
+	rec.State = state
+	if state == scheduler.StateEnded && rec.End == nil {
 		rec.End, rec.EndedAt = &scheduler.End{Result: scheduler.ResultOK}, time.Now()
 	}
 	return rec
 }
 
-func (s restated) Get(ctx context.Context, id scheduler.ID) (scheduler.Record, bool, error) {
+func (s *restated) Get(ctx context.Context, id scheduler.ID) (scheduler.Record, bool, error) {
 	rec, ok, err := s.Records.Get(ctx, id)
 	return s.as(rec), ok, err
 }
 
-func (s restated) Live(ctx context.Context, now time.Time) ([]scheduler.Record, error) {
+func (s *restated) Live(ctx context.Context, now time.Time) ([]scheduler.Record, error) {
 	recs, err := s.Records.Live(ctx, now)
 	for i := range recs {
 		recs[i] = s.as(recs[i])
@@ -457,22 +471,16 @@ func (s restated) Live(ctx context.Context, now time.Time) ([]scheduler.Record, 
 }
 
 func TestLiveFieldsFollowTheRecordState(t *testing.T) {
-	r := newRig(t, memrecords.New())
+	store := memrecords.New()
+	recs := &restated{Records: store}
+	r := newRigOver(t, store, recs)
 	check := func(t *testing.T, id, what string) {
 		t.Helper()
+		defer recs.set("")
 		for _, state := range []string{scheduler.StateEnded, scheduler.StateQueued} {
-			table, err := wirefixture.Table()
-			if err != nil {
-				t.Fatal(err)
-			}
-			api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, restated{r.store, state}), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.store))...)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			get := httptest.NewRecorder()
-			api.ServeHTTP(get, request(http.MethodGet, "/api/jobs/"+id, "", "", ""))
-			list := httptest.NewRecorder()
-			api.ServeHTTP(list, request(http.MethodGet, "/api/jobs", "", "", ""))
+			recs.set(state)
+			get := r.do(http.MethodGet, "/api/jobs/"+id, "", "", "")
+			list := r.do(http.MethodGet, "/api/jobs", "", "", "")
 			jobs := []jobhttp.JobCore{decode[jobhttp.Detail](t, get).JobCore}
 			for _, j := range decode[jobhttp.JobList](t, list).Jobs {
 				jobs = append(jobs, j.JobCore)

@@ -38,26 +38,32 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 // internal_error, and its text is neither logged nor answered.
 type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], error)
 
-// BindStart binds the start row name to e for the kind spec declares, the
-// spec e was configured with, answering the started job from r, the Records
-// e was configured with. The job's Owner is the request's credential, and
-// its Key the request's idempotency slot, which the record holds so Keys
-// answers a resend from it after a restart. It refuses a kind whose Kept is
-// under StartWindow, whose store could drop the key's record inside its
-// window.
-func BindStart[P, B any](e *scheduler.Executor[P], r scheduler.Records, name string, spec scheduler.KindSpec[P], trigger scheduler.Trigger, f StartFunc[P, B]) (httpwire.Binding, error) {
+// BindStart binds the start row name to e for kind, which e must be
+// configured with, answering the started job from e's Records. The job's
+// Owner is the request's credential, and its Key the request's idempotency
+// slot, which the record holds so Keys answers a resend from it after a
+// restart. It refuses a kind e does not run, and one whose Kept is under
+// StartWindow, whose store could drop the key's record inside its window.
+func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.Kind, trigger scheduler.Trigger, f StartFunc[P, B]) (httpwire.Binding, error) {
+	if e == nil || f == nil {
+		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs an executor and a StartFunc")
+	}
+	spec, ok := e.Kind(kind)
 	switch {
-	case e == nil || r == nil || f == nil:
-		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs an executor, its records and a StartFunc")
+	case !ok:
+		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs a kind the executor was configured with")
 	case spec.Kept < StartWindow:
 		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs a kind whose Kept is at least StartWindow")
 	}
+	// A Kept of StartWindow or more is a kept kind, which NewExecutor
+	// refuses without Records, so r is never nil here.
+	r := e.Records()
 	return httpwire.Bind(name, func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, B, httpwire.None]) (Job, error) {
 		j, err := f(ctx, c.Body)
 		if err != nil {
 			return Job{}, refusal(err)
 		}
-		j.Kind, j.Trigger, j.Owner = spec.Kind, trigger, httpwire.CredentialOf(ctx)
+		j.Kind, j.Trigger, j.Owner = kind, trigger, httpwire.CredentialOf(ctx)
 		j.Key = nil
 		if k, fp, ok := httpwire.Idempotency(ctx); ok {
 			j.Key = &scheduler.Key{Credential: k.Credential, Row: k.Row, Key: k.Key, Fingerprint: fp, Window: StartWindow}

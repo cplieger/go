@@ -82,8 +82,9 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 }
 
 // Bindings answers the handlers of the rows Endpoints declares, bound by
-// their names, over e and r, the Records e was configured with.
-func Bindings[P any](e *scheduler.Executor[P], r scheduler.Records) []httpwire.Binding {
+// their names, over e and its Records, which e must be configured with.
+func Bindings[P any](e *scheduler.Executor[P]) []httpwire.Binding {
+	r := e.Records()
 	return []httpwire.Binding{
 		httpwire.Bind(RowList, func(ctx context.Context, c httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (JobList, error) {
 			recs, err := r.Live(ctx, time.Now())
