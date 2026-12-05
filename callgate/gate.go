@@ -115,8 +115,8 @@ type State struct {
 
 const (
 	maxCredentials = 4 // per service; the least recently used goes first
-	// maxRecords bounds a gate's records, stored or unstored, so an app
-	// that forgets no credential still keeps a bounded store.
+	// maxRecords bounds a gate's stored records, so an app that forgets no
+	// credential still keeps a bounded store.
 	maxRecords = 64
 	// busyWait refuses a credential's first call while its record cannot be
 	// read or checked, so a disabled key is never sent on a guess.

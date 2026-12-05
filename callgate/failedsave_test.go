@@ -14,6 +14,20 @@ import (
 	"github.com/cplieger/go/callgate"
 )
 
+// refuseWriting binds key-a on g, whose store is bs, sees one success, then
+// lets an attributed refusal disable the key while its record's write waits
+// on bs; the refusing call's error arrives once bs is released.
+func refuseWriting(t *testing.T, g *callgate.Gate, bs *blockingPut) <-chan error {
+	t.Helper()
+	b := g.Bind(secret("key-a"))
+	_ = b.Call(t.Context(), callgate.Person, returns(nil))
+	bs.block.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- b.Call(t.Context(), callgate.Person, returns(attributedRefused())) }()
+	<-bs.entered
+	return done
+}
+
 // refuseUnsaved binds key-a on a new gate over st, sees one success, then
 // makes the store fail with fault and lets an attributed refusal disable the
 // key, so its record cannot be saved.
@@ -32,7 +46,7 @@ func refuseUnsaved(t *testing.T, st *store, fault *error, mods ...func(*callgate
 
 // TestFailedSaveKeepsKeyOff: a refused credential whose record cannot be
 // saved is kept off in memory, its state says the refusal is not stored,
-// and the save is retried once a minute until it lands.
+// and nothing writes the record again.
 func TestFailedSaveKeepsKeyOff(t *testing.T) {
 	for name, field := range map[string]func(*store) *error{
 		"put_fails":  func(s *store) *error { return &s.putErr },
@@ -61,39 +75,20 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 			}
 		})
 	}
-	inBubble(t, "retried_once_a_minute", func(t *testing.T) {
+	inBubble(t, "not_retried", func(t *testing.T) {
 		st := newStore()
 		g, b := refuseUnsaved(t, st, &st.putErr)
-		if n := st.putCalls(); n != 1 {
-			t.Fatalf("%d writes after the refusal, want 1", n)
-		}
-		time.Sleep(time.Minute - time.Second)
-		synctest.Wait()
-		if n := st.putCalls(); n != 1 {
-			t.Errorf("%d writes before a minute passed, want 1", n)
-		}
-		time.Sleep(time.Second)
-		synctest.Wait()
-		if n := st.putCalls(); n != 2 {
-			t.Errorf("%d writes after a minute, want 2", n)
-		}
 		st.fault(&st.putErr, nil)
-		time.Sleep(time.Minute)
+		time.Sleep(time.Hour)
 		synctest.Wait()
-		if n := st.putCalls(); n != 3 {
-			t.Errorf("%d writes after two minutes, want 3", n)
+		if n := st.putCalls(); n != 1 {
+			t.Errorf("%d writes an hour after the failed one, want 1", n)
 		}
-		rec, found := st.record(t)
-		if !found || rec.Fingerprint != "fp:key-a" {
-			t.Fatalf("record %+v found %v after the store came back, want key-a's", rec, found)
+		if _, found := st.record(t); found {
+			t.Error("a record was written after the failed write")
 		}
-		if s := g.State(); s.Health != callgate.HealthDisabled || strings.Contains(s.Reason, "not stored") {
-			t.Errorf("State %+v after the save, want disabled and stored", s)
-		}
-		time.Sleep(10 * time.Minute)
-		synctest.Wait()
-		if n := st.putCalls(); n != 3 {
-			t.Errorf("%d writes ten minutes after the save, want no more than 3", n)
+		if s := g.State(); s.Health != callgate.HealthDisabled || !strings.HasSuffix(s.Reason, "(not stored)") {
+			t.Errorf("State %+v an hour on, want disabled with a reason ending (not stored)", s)
 		}
 		_, err := ran(t, b, callgate.Person)
 		refusal(t, err, "upstream_credential_disabled")
@@ -134,11 +129,6 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		if called, err := ran(t, b, callgate.Background); !called || err != nil {
 			t.Errorf("after a passing Probe: ran %v, err %v", called, err)
 		}
-		time.Sleep(5 * time.Minute)
-		synctest.Wait()
-		if n := st.putCalls(); n != 1 {
-			t.Errorf("%d writes after the Probe cleared the block, want the first only", n)
-		}
 		if _, found := st.record(t); found {
 			t.Error("a record was written after the Probe cleared the block")
 		}
@@ -171,20 +161,12 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		} else {
 			refusal(t, err, "upstream_credential_disabled")
 		}
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:key-a"}) {
-			t.Errorf("records after the retry = %v, want the refused key's", fps)
-		}
 	})
 	inBubble(t, "probe_during_write_clears_it", func(t *testing.T) {
 		st := newStore()
 		bs := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
-		g, b := refuseUnsaved(t, st, &st.putErr, func(c *callgate.Config) { c.Disables = bs })
-		st.fault(&st.putErr, nil)
-		bs.block.Store(true)
-		time.Sleep(time.Minute)
-		<-bs.entered
+		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bs })
+		refused := refuseWriting(t, g, bs)
 		type probed struct {
 			err     error
 			cleared bool
@@ -196,13 +178,14 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		}()
 		synctest.Wait()
 		close(bs.release)
+		<-refused
 		if p := <-done; !p.cleared || p.err != nil {
 			t.Errorf("Probe during the write = %v, %v; want cleared", p.cleared, p.err)
 		}
 		if _, found := st.record(t); found {
 			t.Error("a write that ended during the Probe left its record")
 		}
-		if called, err := ran(t, b, callgate.Background); !called || err != nil {
+		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Background); !called || err != nil {
 			t.Errorf("after the Probe: ran %v, err %v", called, err)
 		}
 	})
@@ -215,14 +198,8 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		if called, err := ran(t, b, callgate.Background); !called || err != nil {
 			t.Errorf("after Forget: ran %v, err %v", called, err)
 		}
-		st.fault(&st.putErr, nil)
-		time.Sleep(5 * time.Minute)
-		synctest.Wait()
-		if n := st.putCalls(); n != 1 {
-			t.Errorf("%d writes after Forget, want the first only", n)
-		}
 	})
-	inBubble(t, "cap_drops_oldest_unstored", func(t *testing.T) {
+	inBubble(t, "unstored_not_capped", func(t *testing.T) {
 		st := newStore()
 		logs, buf := logTo()
 		g := newGate(t, st, logs)
@@ -231,17 +208,14 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		for i := range bs {
 			bs[i] = g.Bind(secret(fmt.Sprintf("tok-%d", i)))
 			_ = bs[i].Call(t.Context(), callgate.Person, returns(attributedRefused()))
-			time.Sleep(time.Minute)
 		}
-		if called, err := ran(t, bs[0], callgate.Person); !called || err != nil {
-			t.Errorf("the oldest unstored refusal past 64: ran %v, err %v; want it dropped", called, err)
+		for i, b := range bs {
+			if called, _ := ran(t, b, callgate.Person); called {
+				t.Errorf("unstored refusal %d of 65 ran; want every one kept", i)
+			}
 		}
-		if called, _ := ran(t, bs[1], callgate.Person); called {
-			t.Error("the second oldest unstored refusal ran; want 64 kept")
-		}
-		line := warnLine(buf.String(), "gate="+service)
-		if !strings.Contains(line, "age=1h4m0s") || strings.Contains(line, "tok-0") {
-			t.Errorf("WARN line %q, want the gate and the age 1h4m0s, never the credential", line)
+		if line := warnLine(buf.String(), "dropped"); line != "" {
+			t.Errorf("WARN line %q, want no unstored refusal dropped", line)
 		}
 	})
 	inBubble(t, "forget_waiting_when_removed", func(t *testing.T) {
@@ -252,19 +226,13 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-		b := g.Bind(secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(nil))
-		st.fault(&st.putErr, errBusy)
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		st.fault(&st.putErr, nil)
-		bs.block.Store(true)
-		time.Sleep(time.Minute)
-		<-bs.entered
+		refused := refuseWriting(t, g, bs)
 		forgot := make(chan error, 1)
 		go func() { forgot <- g.Forget(t.Context(), secret("key-a")) }()
 		synctest.Wait()
 		set.Remove("user:1")
 		close(bs.release)
+		<-refused
 		if err := <-forgot; !errors.Is(err, callgate.ErrRemoved) {
 			t.Errorf("Forget waiting while its gate was removed = %v, want ErrRemoved", err)
 		}
@@ -280,68 +248,34 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-		b := g.Bind(secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(nil))
-		st.fault(&st.putErr, errBusy)
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		st.fault(&st.putErr, nil)
-		bs.block.Store(true)
-		time.Sleep(time.Minute)
-		<-bs.entered
+		refused := refuseWriting(t, g, bs)
 		set.Close()
 		close(bs.release)
-		synctest.Wait()
+		<-refused
 		if rec, found := st.named(service + "/user:1"); !found || rec.Fingerprint != "fp:key-a" {
 			t.Errorf("record %+v found %v after Close, want the write in flight kept", rec, found)
-		}
-		time.Sleep(5 * time.Minute)
-		synctest.Wait()
-		if n := st.putCalls(); n != 2 {
-			t.Errorf("%d writes after Close, want no retry past the one in flight", n)
-		}
-	})
-	inBubble(t, "removed_gate_stops_retrying", func(t *testing.T) {
-		st := newStore()
-		var set callgate.Set
-		g, err := set.Add("user:1", config(st))
-		if err != nil {
-			t.Fatalf("Add: %v", err)
-		}
-		b := g.Bind(secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Person, returns(nil))
-		st.fault(&st.putErr, errBusy)
-		_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
-		st.fault(&st.putErr, nil)
-		set.Close()
-		time.Sleep(5 * time.Minute)
-		synctest.Wait()
-		if n := st.putCalls(); n != 1 {
-			t.Errorf("%d writes after the gate left its Set, want the first only", n)
 		}
 	})
 	inBubble(t, "gate_lock_free_during_write", func(t *testing.T) {
 		st := newStore()
 		bs := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
-		g, _ := refuseUnsaved(t, st, &st.putErr, func(c *callgate.Config) { c.Disables = bs })
-		st.fault(&st.putErr, nil)
-		bs.block.Store(true)
-		time.Sleep(time.Minute)
-		<-bs.entered
+		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bs })
+		refused := refuseWriting(t, g, bs)
 		done := make(chan callgate.State, 1)
 		go func() { done <- g.State() }()
 		synctest.Wait()
 		select {
 		case s := <-done:
-			if !strings.HasSuffix(s.Reason, "(not stored)") {
-				t.Errorf("State during the write %+v, want (not stored)", s)
+			if s.Health != callgate.HealthDisabled {
+				t.Errorf("State during the write %+v, want disabled", s)
 			}
 		default:
 			t.Error("State waited for the store: the write holds the gate lock")
 		}
 		close(bs.release)
-		synctest.Wait()
+		<-refused
 		if _, found := st.record(t); !found {
-			t.Error("the retried write left no record")
+			t.Error("the write left no record")
 		}
 	})
 }

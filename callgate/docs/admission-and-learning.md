@@ -45,13 +45,13 @@ The app's `Classify` reads every error a call returns and answers an `Answer`. A
 
 A call whose context ended learns nothing and answers the context's error. A call that ran past its own deadline under a live context is `Transient`.
 
-A disable writes a `Record` with the credential's fingerprint from the store's `Hasher`, never the credential, and a reason built from the answer's status alone. The credential is refused at once, before its record is stored. The write runs for up to 10 seconds even when the caller has left. A write that fails is logged at ERROR on `Config.Logger`, `State()` adds "(not stored)" to its reason, and the write is retried once a minute until it lands. The refusal is kept apart from the four credentials the gate remembers, so evicting the credential never sends it again. A restart before a write lands loses it, and the log line says so. A stored or unstored refusal holds until a passing `Probe` of that credential, or until the app calls `Forget` for it.
+A disable writes a `Record` with the credential's fingerprint from the store's `Hasher`, never the credential, and a reason built from the answer's status alone. The credential is refused at once, before its record is stored. The write runs for up to 10 seconds even when the caller has left. A write that fails is logged at ERROR on `Config.Logger` and `State()` adds "(not stored)" to its reason. Nothing writes it again: the credential stays refused in memory for the process. The refusal is kept apart from the four credentials the gate remembers, so evicting the credential never sends it again. A restart loses an unstored refusal, and the log line says so. A stored or unstored refusal holds until a passing `Probe` of that credential, or until the app calls `Forget` for it.
 
 ## Records per credential
 
 A refusal belongs to a credential, not to its gate: one budget, such as a `user:<id>` gate, can carry several tokens, and a refused token neither blocks its siblings nor is cleared by them. Any bound credential can be disabled, old or newest, and the gate keeps one record per refused credential. `State()` shows the newest bound credential's state.
 
-`Gate.Forget(ctx, credential)`, or `Set.Forget(ctx, key, credential)`, deletes that credential's records, stored or not yet stored. `ForgetRecord` deletes the stored records of a Set key with no gate, for a key removed from its set or not added since a restart, as [Gate sets and group holds](sets-and-groups.md) describes. A credential with no record is a no-op that answers nil. An app forgets a credential the person replaced or deleted, since only the app knows it is gone. A gate keeps at most 64 records, stored and unstored apart. Adding a 65th drops the oldest and logs it at WARN, naming the gate and the dropped record's age, never its fingerprint, so the cap bounds the store of an app that forgets nothing.
+`Gate.Forget(ctx, credential)`, or `Set.Forget(ctx, key, credential)`, deletes that credential's records, stored or not yet stored. `ForgetRecord` deletes the stored records of a Set key with no gate, for a key removed from its set or not added since a restart, as [Gate sets and group holds](sets-and-groups.md) describes. A credential with no record is a no-op that answers nil. An app forgets a credential the person replaced or deleted, since only the app knows it is gone. A gate stores at most 64 records; unstored refusals are not counted. Adding a 65th drops the oldest and logs it at WARN, naming the gate and the dropped record's age, never its fingerprint, so the cap bounds the store of an app that forgets nothing.
 
 Every store call runs under the gate's records lock, never its state lock, so a slow store delays only the calls waiting on a record, and `State()` answers meanwhile. A store must not call the gate.
 
@@ -100,8 +100,8 @@ The app owns its metrics and log lines, so callgate imports no metrics library.
 
 - 4 credentials per service.
 - A 5-second refusal while the records cannot be read.
-- A detached record write of up to 10 seconds, retried once a minute while it fails.
-- 64 records per gate, the oldest dropped first.
+- A detached record write of up to 10 seconds, never retried.
+- 64 stored records per gate, the oldest dropped first.
 - Two slots per service.
 - A hold of at most 24 hours.
 - The curve from 1 to 15 minutes.

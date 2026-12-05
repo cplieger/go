@@ -10,24 +10,19 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-const (
-	// recordTimeout bounds a disable record's write, which outlives a caller
-	// that walks away: the refusal it records already happened.
-	recordTimeout = 10 * time.Second
-	// saveRetry spaces the writes of a record the store would not take.
-	saveRetry = time.Minute
-)
+// recordTimeout bounds a disable record's write, which outlives a caller
+// that walks away: the refusal it records already happened.
+const recordTimeout = 10 * time.Second
 
 // disableSave is a refused credential kept off in memory until its record
-// is stored. It lives outside creds, so evicting the credential's memory
-// never sends the key again, and a restart before the save loses it.
+// is stored, or for the process when the write fails. It lives outside
+// creds, so evicting the credential's memory never sends the key again, and
+// a restart before the save loses it.
 type disableSave struct {
-	at         time.Time
-	retry      *time.Timer
 	credential masked.Secret
 	reason     string
 	key        [32]byte
-	failed     bool // a write failed, so State says "(not stored)"
+	failed     bool // the write failed, so State says "(not stored)"
 }
 
 // recheck is a wait that ends at once, so admit checks the record again.
@@ -54,37 +49,16 @@ func (g *Gate) disable(b *Binding, c *credState, reason string) *disableSave {
 	if c.disabled || g.unstored[b.key] != nil {
 		return nil
 	}
-	now := time.Now()
-	if len(g.unstored) >= maxRecords {
-		g.dropOldestSave(now)
-	}
-	s := &disableSave{at: now, key: b.key, credential: b.credential, reason: reason}
+	s := &disableSave{key: b.key, credential: b.credential, reason: reason}
 	g.unstored[b.key] = s
 	return s
 }
 
-// dropOldestSave forgets the oldest unstored refusal, whose credential may
-// then be sent again; g.mu is held.
-func (g *Gate) dropOldestSave(now time.Time) {
-	var oldest *disableSave
-	for _, s := range g.unstored {
-		if oldest == nil || s.at.Before(oldest.at) {
-			oldest = s
-		}
-	}
-	g.dropSave(oldest.key)
-	g.logger.Warn("callgate: past 64 unstored refusals the oldest was dropped, and its credential may be sent again", "gate", g.name, "age", now.Sub(oldest.at))
-}
-
-// dropSave forgets key's unstored refusal and its retry, reporting whether
-// there was one; g.mu is held.
+// dropSave forgets key's unstored refusal, reporting whether there was one;
+// g.mu is held.
 func (g *Gate) dropSave(key [32]byte) bool {
-	s := g.unstored[key]
-	if s == nil {
+	if g.unstored[key] == nil {
 		return false
-	}
-	if s.retry != nil {
-		s.retry.Stop()
 	}
 	delete(g.unstored, key)
 	return true
@@ -137,7 +111,7 @@ func (g *Gate) put(ctx context.Context, st DisableStore, logger *slog.Logger, s 
 }
 
 // saved applies the end of s's write: a stored record is mirrored, a failed
-// one is logged and retried after saveRetry; g.mu is held.
+// one is logged and kept off in memory, never written again; g.mu is held.
 func (g *Gate) saved(ctx context.Context, s *disableSave, err error) {
 	if err == nil {
 		if g.unstored[s.key] == s {
@@ -153,9 +127,8 @@ func (g *Gate) saved(ctx context.Context, s *disableSave, err error) {
 	if g.unstored[s.key] != s {
 		return
 	}
-	g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, retried each minute, and a restart before a write lands sends it again", "gate", g.name, "err", err)
+	g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again", "gate", g.name, "err", err)
 	s.failed = true
-	s.retry = time.AfterFunc(saveRetry, func() { g.save(context.Background(), s) })
 	g.publish(time.Now())
 }
 
