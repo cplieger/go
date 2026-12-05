@@ -14,15 +14,12 @@ import (
 
 // Keys answers the API's idempotency store: a start row's key is answered
 // from the record that holds it in e's Records, which e must be configured
-// with, and every other key goes to others, the
-// app's durable IdempotencyStore, which must not be nil. starts names the
-// start rows. A start's kept refusal and its Oversize answer go to others
-// too, which is read first, so a resend of an oversize start answers
-// idempotency_answer_too_large. A failed store call answers a fixed error,
-// or its context sentinel: httpwire logs it, and a store's text can hold
-// the key or the credential. Save gives its store calls 30 seconds:
-// httpwire saves under a context that never ends and holds the key's slot
-// until Save returns.
+// with, and every other key goes to others, the app's durable
+// IdempotencyStore, which must not be nil. starts names the start rows. A
+// start's kept refusal and its Oversize answer go to others too, which is
+// read first, so a resend of an oversize start answers
+// idempotency_answer_too_large. A failed store call answers a fixed error
+// or its context sentinel, and Save gives its store calls 30 seconds.
 func Keys[P any](e *scheduler.Executor[P], others httpwire.IdempotencyStore, starts ...string) httpwire.IdempotencyStore {
 	return &keys{r: e.Records(), others: others, starts: slices.Clone(starts)}
 }
@@ -33,9 +30,13 @@ type keys struct {
 	starts []string
 }
 
-// saveWait bounds a Keys Save, its record read included.
+// saveWait bounds a Keys Save, its record read included: httpwire saves
+// under a context that never ends and holds the key's slot until Save
+// returns.
 const saveWait = 30 * time.Second
 
+// errKeys has fixed text: httpwire logs a store error, and its text can hold
+// the key or the credential.
 var errKeys = errors.New("jobhttp: the idempotency store failed")
 
 func storeErr(err error) error {
