@@ -27,7 +27,8 @@ type Gate struct {
 	// stop closes when the gate leaves its Set, after stopErr is set.
 	stop    chan struct{}
 	records chan struct{} // the records lock: see lockRecords
-	// unstored is each refusal kept off until its record is stored.
+	// unstored is each refusal kept off in memory while its record is
+	// written, and after a failed write until Probe or Forget clears it.
 	unstored  map[[32]byte]*disableSave
 	logger    *slog.Logger
 	ends      *time.Timer          // fires at published.Until, which is a change too

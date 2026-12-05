@@ -41,7 +41,7 @@ err = b.Call(ctx, callgate.Person, func(ctx context.Context) error {
 })
 ```
 
-The package examples on pkg.go.dev show a held service, a write's outcome, the per-item cooldown and the wire answer of a refusal, and `go test` keeps them true.
+The package examples on pkg.go.dev show a held service, a write's outcome and its re-read, and the per-item cooldown, and `go test` keeps them true. callwire's examples show a refusal's wire answer.
 
 ## API
 
