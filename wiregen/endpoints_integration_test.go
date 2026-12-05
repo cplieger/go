@@ -33,7 +33,7 @@ func transportTS(t *testing.T) string {
 	return string(b)
 }
 
-const clientMain = `import { json, marked, recorded, recordedOpts, respondWith, type StorableSpec } from "./api-client.js";
+var clientMain = `import { json, marked, recorded, recordedOpts, respondWith, type StorableSpec } from "./api-client.js";
 import {
   adminUsers, deleteItem, ENDPOINTS, eventsStreamEndpoint, getItem, listHolders, listItems, oidcCallbackEndpoint, poster,
   startJob, startJobEndpoint, thumbnail, usersRegister, waitEvents,
@@ -54,17 +54,19 @@ interface GeneratedEndpoint<T> {
 }
 const rows: Readonly<Record<string, GeneratedEndpoint<unknown>>> = ENDPOINTS;
 
-const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
+` + specProjectionTS() + `const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
 const last = () => recorded[recorded.length - 1];
 
 respondWith((spec) => marked(json(spec.path.startsWith("/api/items/") && spec.method === "GET"
   ? { status: 200, body: { id: "a/b", name: "n" } }
   : { status: 200, body: [{ id: "1", name: "x" }] })));
 log("getItem", await getItem({ id: "a/b" }, { timeoutMs: 5000 }));
-log("getItem.spec", last());
+log("getItem.spec", owned(last()));
+log("getItem.added", owned({ ...last(), route: "GET /api/items/{id}", preLookup: [] }));
+log("getItem.removed", owned({ ...last(), raw: true }));
 log("getItem.opts", recordedOpts[recordedOpts.length - 1]);
 log("listItems", await listItems({ kind: "movie", limit: 5 }));
-log("listItems.spec", last());
+log("listItems.spec", owned(last()));
 await listItems();
 log("listItems.bare", last().path);
 respondWith(() => marked(json({ status: 200, body: null })));
@@ -75,7 +77,7 @@ log("listHolders.spec", (await listHolders({ path: holders, kind: ["movie", "ser
 
 respondWith(() => marked(json({ status: 202, body: { id: "job-1" } })));
 log("startJob", await startJob({ body: { item: "a" } }));
-log("startJob.spec", last());
+log("startJob.spec", owned(last()));
 
 const codes: readonly StartJobError[] = startJobEndpoint.codes;
 log("startJob.codes", codes);
@@ -94,7 +96,7 @@ log("startJob.429.malformed", await startJob({ body: { item: "a" } }));
 
 respondWith(() => marked({ status: 204 }));
 log("deleteItem", await deleteItem({ id: "x" }));
-log("deleteItem.spec", last());
+log("deleteItem.spec", owned(last()));
 respondWith(() => marked({ status: 204, body: "x" }));
 log("deleteItem.body", await deleteItem({ id: "x" }));
 log("adminUsers.spec", (await adminUsers({ key: 7 }), last().path));
@@ -102,7 +104,7 @@ log("adminUsers.spec", (await adminUsers({ key: 7 }), last().path));
 respondWith(() => marked({ status: 200, body: "jpeg", headers: [["Content-Type", "image/jpeg"]] }));
 const p = await poster({ id: "r1" });
 log("poster", p.ok && p.data instanceof Blob ? [p.data.type, await p.data.text()] : p);
-log("poster.spec", last());
+log("poster.spec", owned(last()));
 
 respondWith(() => marked(json({ status: 201, body: { id: "j1" } })));
 log("register.201", await usersRegister({ body: { item: "a" } }));
@@ -124,8 +126,8 @@ log("thumbnail.200", th.ok && th.data instanceof Blob ? await th.data.text() : t
 respondWith(() => marked(json({ status: 201, body: { id: "1", name: "x" } })));
 log("getItem.201", await getItem({ id: "1" }));
 
-log("events.spec", eventsStreamEndpoint.request());
-log("oidc.spec", oidcCallbackEndpoint.request());
+log("events.spec", owned(eventsStreamEndpoint.request()));
+log("oidc.spec", owned(oidcCallbackEndpoint.request()));
 log("rows", Object.values(rows).map((r) => [r.name, r.statuses]));
 log("frame", decodeEventFrame("position", { rev: 3 }));
 try {
@@ -186,6 +188,8 @@ func TestClientAgainstTransport(t *testing.T) {
 	want := strings.Join([]string{
 		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
 		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[]}`,
+		`getItem.added {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[]}`,
+		`getItem.removed {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"raw":true}`,
 		`getItem.opts {"timeoutMs":5000}`,
 		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
 		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"listItems","answers":{"200":{"body":"json"}},"codes":["internal_error"],"noEffect":[]}`,
@@ -467,6 +471,20 @@ var specOwned = []string{"method", "path", "operation", "headers", "body", "answ
 // specRemoved are members earlier clients wrote that the contract dropped;
 // none may come back.
 var specRemoved = []string{"raw", "contentTypes", "idempotencyWindowMs"}
+
+// specProjectionTS defines owned(), which keeps a logged spec to specOwned
+// and specRemoved in that order, so a member the contract adds later leaves
+// the logged line unchanged while a removed one coming back still shows.
+func specProjectionTS() string {
+	keys, err := json.Marshal(slices.Concat(specOwned, specRemoved))
+	if err != nil {
+		panic(err)
+	}
+	return "const specKeys: readonly string[] = " + string(keys) + `;
+const owned = (s: object | undefined): unknown => s === undefined ? s
+  : Object.fromEntries(specKeys.filter((k) => Object.hasOwn(s, k)).map((k) => [k, (s as Record<string, unknown>)[k]]));
+`
+}
 
 // checkSpecMembers compares spec's owned members with want's and reports any
 // removed member and an Idempotency-Key header, which the transport sets.

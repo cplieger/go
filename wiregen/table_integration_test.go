@@ -65,20 +65,21 @@ func TestConditionalClient(t *testing.T) {
 	main := `import { marked, recorded, respondWith, useWire } from "./api-client.js";
 import { coversGet, WIRE_VERSION } from "./client.gen.js";
 
-const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
+` + specProjectionTS() + `const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
 const last = () => recorded[recorded.length - 1];
 
 useWire(WIRE_VERSION);
 respondWith(() => ({ status: 304, headers: [["Wire-Version", WIRE_VERSION]] }));
 const held = await coversGet({ id: "a" }, "\"v1\"");
 log("given", held);
-log("given.spec", last());
+log("given.spec", owned(last()));
+log("given.added", owned({ ...last(), route: "GET /api/covers/{id}", preLookup: [] }));
 if (held.ok && "notModified" in held) {
   const status: 304 = held.status;
   log("given.narrowed", status);
 }
 log("omitted", await coversGet({ id: "a" }));
-log("omitted.spec", last());
+log("omitted.spec", owned(last()));
 respondWith(() => ({ status: 304, headers: [] }));
 log("headerless", await coversGet({ id: "a" }, "\"v1\""));
 respondWith(() => ({ status: 304 }));
@@ -106,6 +107,7 @@ log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob 
 	want := strings.Join([]string{
 		`given {"ok":true,"status":304,"notModified":true,"headers":{}}`,
 		`given.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
+		`given.added {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
 		`given.narrowed 304`,
 		`omitted {"ok":false,"failure":"decode","status":304,"headers":{}}`,
 		`omitted.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
