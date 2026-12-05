@@ -51,7 +51,7 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, and `Cooldowns` with `Clear` and `ClearAll`.
 - Reads: `Cache` with its options, `Forget` and `ForgetAll`, `Checker` and `ReadSource` for an item's open check.
 - Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed`, `ErrWriteRedirect` and `ErrWriteUnclassified`; and `ErrActionClass`.
-- The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal and an open check through httpwire, so an app that serves no API never requires httpwire or httpserver.
+- The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal through httpwire, so an app that serves no API never requires httpwire or httpserver.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
 
@@ -67,7 +67,7 @@ These parts are usable now, and their shape may still change in a later dev tag:
 
 - gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
 - the caps: `WriteCap` and `TimeCap`;
-- writes and open checks: `Act`, `Config.WriteOf`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`, here and in the callwire module.
+- writes and open checks: `Act`, `Config.WriteOf`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`.
 
 An app may adopt both from this tag; what it finds while adopting the second list shapes that later tag.
 
