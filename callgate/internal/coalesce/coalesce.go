@@ -16,9 +16,9 @@ type Group[K comparable, V any] struct {
 	orphan  func(ctx context.Context, key K, p *PanicError)
 	publish func(key K, v V)
 	runs    map[K]*run[V]
-	idle    chan struct{} // made by a Close that waits; closed when running reaches 0
+	live    map[*run[V]]struct{} // runs whose goroutine has not returned, listed or not
+	idle    chan struct{}        // made by a Close that waits; closed when live empties
 	mu      sync.Mutex
-	running int // run goroutines not yet returned, listed or not
 	closed  bool
 }
 
@@ -56,7 +56,7 @@ var (
 // and never overwrites a newer run's value. It is called under the group's
 // lock before any caller is answered, and must not call the group.
 func New[K comparable, V any](orphan func(ctx context.Context, key K, p *PanicError), publish func(key K, v V)) *Group[K, V] {
-	return &Group[K, V]{orphan: orphan, publish: publish, runs: map[K]*run[V]{}}
+	return &Group[K, V]{orphan: orphan, publish: publish, runs: map[K]*run[V]{}, live: map[*run[V]]struct{}{}}
 }
 
 // Do joins key's running fn or starts one, and answers its result. fn runs
@@ -95,7 +95,7 @@ func (g *Group[K, V]) join(ctx context.Context, key K, fn func(context.Context) 
 		rctx, cancel := context.WithCancel(context.WithoutCancel(ctx)) //nolint:gosec // G118: the run's finish, the last leave and Close call r.cancel
 		r = &run[V]{done: make(chan struct{}), cancel: cancel}
 		g.runs[key] = r
-		g.running++
+		g.live[r] = struct{}{}
 		go g.run(rctx, key, r, fn)
 	}
 	r.waiters++
@@ -153,8 +153,8 @@ func (g *Group[K, V]) finish(ctx context.Context, key K, r *run[V], v V, err err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.running--
-	if g.running == 0 && g.idle != nil {
+	delete(g.live, r)
+	if len(g.live) == 0 && g.idle != nil {
 		close(g.idle)
 		g.idle = nil
 	}
@@ -188,16 +188,33 @@ func (g *Group[K, V]) forget(key K, r *run[V]) {
 	}
 }
 
+// Forget unlists the runs whose key match reports: their callers still get
+// their results, publish never sees them, and the next Do of such a key
+// starts afresh. drop, when not nil, then runs under the group's lock, so no
+// unlisted run publishes after it; it must not call the group.
+func (g *Group[K, V]) Forget(match func(K) bool, drop func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for key := range g.runs {
+		if match(key) {
+			delete(g.runs, key)
+		}
+	}
+	if drop != nil {
+		drop()
+	}
+}
+
 // Close ends every run, including one every caller has left, and waits for
 // their goroutines to return, or for ctx's end, whose error it returns. A
 // caller still waiting gets what its ended run returned.
 func (g *Group[K, V]) Close(ctx context.Context) error {
 	g.mu.Lock()
 	g.closed = true
-	for _, r := range g.runs {
+	for r := range g.live {
 		r.cancel()
 	}
-	if g.running == 0 {
+	if len(g.live) == 0 {
 		g.mu.Unlock()
 		return nil
 	}

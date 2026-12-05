@@ -540,3 +540,93 @@ func TestCacheNonEmpty(t *testing.T) {
 		t.Error("NonEmpty is not true exactly for a slice with an element")
 	}
 }
+
+// TestCacheForget: Forget drops a key's kept value and unlists its running
+// fetch, whose caller still gets its value while the cache keeps it nowhere;
+// ForgetAll does so for every key.
+func TestCacheForget(t *testing.T) {
+	t.Run("kept", func(t *testing.T) {
+		c := NewCache(NonEmpty[int])
+		fetch(t, c, "k", []int{1})
+		fetch(t, c, "j", []int{5})
+		c.Forget("k")
+		if got, called := fetch(t, c, "k", []int{2}); !called || !slices.Equal(got, []int{2}) {
+			t.Errorf("after Forget: %v, fetched %v; want a new fetch, [2]", got, called)
+		}
+		if got, called := fetch(t, c, "j", []int{6}); called || !slices.Equal(got, []int{5}) {
+			t.Errorf("another key: %v, fetched %v; want its kept [5]", got, called)
+		}
+		c.Forget("never")
+	})
+	t.Run("running", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := NewCache(NonEmpty[int])
+			release := make(chan struct{})
+			var first []int
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				first, _ = c.GetOrFetch(t.Context(), "k", func(context.Context) ([]int, error) { <-release; return []int{1}, nil })
+			})
+			synctest.Wait()
+			c.Forget("k")
+			if got, called := fetch(t, c, "k", []int{2}); !called || !slices.Equal(got, []int{2}) {
+				t.Errorf("during the forgotten fetch: %v, fetched %v; want a new fetch, [2]", got, called)
+			}
+			close(release)
+			wg.Wait()
+			if !slices.Equal(first, []int{1}) {
+				t.Errorf("the forgotten fetch's caller got %v, want [1]", first)
+			}
+			if got, called := fetch(t, c, "k", []int{3}); called || !slices.Equal(got, []int{2}) {
+				t.Errorf("after the forgotten fetch ended: %v, fetched %v; want the newer kept [2]", got, called)
+			}
+		})
+	})
+	t.Run("running_alone", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := NewCache(NonEmpty[int])
+			release := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				_, _ = c.GetOrFetch(t.Context(), "k", func(context.Context) ([]int, error) { <-release; return []int{1}, nil })
+			})
+			synctest.Wait()
+			c.Forget("k")
+			close(release)
+			wg.Wait()
+			if got, called := fetch(t, c, "k", []int{2}); !called || !slices.Equal(got, []int{2}) {
+				t.Errorf("after the forgotten fetch ended: %v, fetched %v; want it kept nowhere, a new fetch [2]", got, called)
+			}
+		})
+	})
+	t.Run("all", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			c := NewCache(NonEmpty[int])
+			fetch(t, c, "k", []int{1})
+			fetch(t, c, "j", []int{5})
+			release := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				_, _ = c.GetOrFetch(t.Context(), "m", func(context.Context) ([]int, error) { <-release; return []int{7}, nil })
+			})
+			synctest.Wait()
+			c.ForgetAll()
+			close(release)
+			wg.Wait()
+			for _, key := range []string{"k", "j", "m"} {
+				if _, called := fetch(t, c, key, []int{9}); !called {
+					t.Errorf("%s after ForgetAll was served without a fetch", key)
+				}
+			}
+		})
+	})
+	t.Run("after_close", func(t *testing.T) {
+		c := NewCache(NonEmpty[int])
+		fetch(t, c, "k", []int{1})
+		if err := c.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		c.Forget("k")
+		c.ForgetAll()
+	})
+}

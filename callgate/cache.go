@@ -123,6 +123,26 @@ func (c *Cache[T]) Close(ctx context.Context) error {
 	return c.flights.Close(ctx)
 }
 
+// Forget drops key's kept value and its running fetch, whose waiting callers
+// still get its answer while the cache keeps it nowhere, so the next
+// GetOrFetch of key fetches anew.
+func (c *Cache[T]) Forget(key string) {
+	c.flights.Forget(func(k string) bool { return k == key }, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.entries, key)
+	})
+}
+
+// ForgetAll is Forget of every key.
+func (c *Cache[T]) ForgetAll() {
+	c.flights.Forget(func(string) bool { return true }, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		clear(c.entries)
+	})
+}
+
 // live returns key's unexpired value; the caller holds c.mu.
 func (c *Cache[T]) live(key string) (T, bool) {
 	e, ok := c.entries[key]

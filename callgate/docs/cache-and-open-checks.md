@@ -1,6 +1,6 @@
 # The cache and open checks
 
-This page describes `Cache`, which keeps fetched values for a fixed time and shares one fetch between concurrent callers, and `Checker` with `ReadSource`, which re-read an item at its upstream sources when its page opens, for anyone who calls an upstream for the same item from several places at once.
+This page describes `Cache`, which keeps fetched values for a fixed time, shares one fetch between concurrent callers and forgets a key on demand, and `Checker` with `ReadSource`, which re-read an item at its upstream sources when its page opens, for anyone who calls an upstream for the same item from several places at once.
 
 ## Shared runs
 
@@ -36,6 +36,8 @@ The options, where a value not above 0, or a nil logger, keeps the default:
 | `WithHitTTL(d)` | 6 hours | How long a found value is kept |
 | `WithEmptyTTL(d)` | 15 minutes | How long an empty answer is kept, short so an item the upstream lacks today is asked for again soon |
 | `WithCacheLogger(l)` | `slog.Default()` | Where a fetch's panic no caller saw is logged |
+
+`Forget(key)` drops the key's kept value and its running fetch, so the next `GetOrFetch` of the key fetches anew. Callers already waiting on that fetch still get its answer, and the cache keeps it nowhere. Call it after a write changes the item or when the item leaves, so no reader sees the old value for up to the hit TTL. `ForgetAll()` does the same for every key, for an upstream whose items may all have changed. Both do nothing after `Close`.
 
 `Close(ctx)` ends every fetch in flight, including one every caller has left, and waits for each to return and for its log line, or for `ctx` to end, whose error it returns. A caller still waiting gets what its ended fetch returned. After `Close`, `GetOrFetch` answers an error and starts nothing.
 

@@ -49,7 +49,7 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 - Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read.
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle` and `Cooldowns`.
-- Reads: `Cache` and its options, `Checker` and `ReadSource` for an item's open check.
+- Reads: `Cache` with its options, `Forget` and `ForgetAll`, `Checker` and `ReadSource` for an item's open check.
 - Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed`, `ErrWriteRedirect` and `ErrWriteUnclassified`; and `ErrActionClass`.
 - The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal and an open check through httpwire, so an app that serves no API never requires httpwire or httpserver.
 

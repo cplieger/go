@@ -554,3 +554,71 @@ func TestCloseWaitsForOrphanHook(t *testing.T) {
 		}
 	})
 }
+
+// TestForget: a forgotten run answers its callers and publishes nothing, the
+// next Do of its key starts afresh, drop runs once, and a run match leaves
+// out stays listed.
+func TestForget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pub := &published{}
+		g := New[string, int]((&orphans{}).hook, pub.hook)
+		releaseK, releaseJ := make(chan struct{}), make(chan struct{})
+		var forgotten, j1, j2 result
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			forgotten = doRecovering(t.Context(), g, "k", func(context.Context) (int, error) { <-releaseK; return 1, nil })
+		})
+		wg.Go(func() {
+			j1 = doRecovering(t.Context(), g, "j", func(context.Context) (int, error) { <-releaseJ; return 5, nil })
+		})
+		synctest.Wait()
+		var drops int
+		g.Forget(func(key string) bool { return key == "k" }, func() { drops++ })
+		if drops != 1 {
+			t.Errorf("drop ran %d times, want 1", drops)
+		}
+		if fresh := doRecovering(t.Context(), g, "k", func(context.Context) (int, error) { return 2, nil }); fresh.value != 2 {
+			t.Errorf("Do of the forgotten key = %+v; want a run of its own, 2", fresh)
+		}
+		joined := false
+		wg.Go(func() {
+			j2 = doRecovering(t.Context(), g, "j", func(context.Context) (int, error) { joined = true; return 6, nil })
+		})
+		synctest.Wait()
+		close(releaseK)
+		close(releaseJ)
+		wg.Wait()
+		if forgotten.value != 1 || forgotten.err != nil {
+			t.Errorf("the forgotten run's caller = %+v; want its run's 1", forgotten)
+		}
+		if j1.value != 5 || j2.value != 5 || joined {
+			t.Errorf("j callers %+v, %+v, second ran fn %v; want both on the listed run's 5", j1, j2, joined)
+		}
+		if got := pub.list(); !slices.Equal(got, []string{"k=2", "j=5"}) {
+			t.Errorf("published %v; want [k=2 j=5], nothing of the forgotten run", got)
+		}
+		g.Forget(func(string) bool { return true }, nil)
+	})
+}
+
+// TestCloseEndsForgottenRun: Close ends a run Forget unlisted and waits for
+// it, as it does a listed one.
+func TestCloseEndsForgottenRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGroup(nil)
+		var waited result
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			waited = doRecovering(t.Context(), g, "k", func(ctx context.Context) (int, error) { <-ctx.Done(); return 0, ctx.Err() })
+		})
+		synctest.Wait()
+		g.Forget(func(string) bool { return true }, nil)
+		if err := g.Close(t.Context()); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		wg.Wait()
+		if !errors.Is(waited.err, context.Canceled) {
+			t.Errorf("the forgotten run's caller = %+v; want context.Canceled from Close", waited)
+		}
+	})
+}
