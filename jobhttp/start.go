@@ -12,25 +12,23 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-// The policy every start row declares. The window is the record's key's:
+// StartWindow is every start row's idempotency window, the record's key's:
 // BindStart refuses a kind kept for less, so a resend inside it finds the
-// job it started.
-const (
-	StartWindow  = 24 * time.Hour
-	StartMaxKept = 1000
-)
+// job it started. A start row sets no MaxKept: its keys live and die with
+// their records, which the executor's queue and the kind's Kept bound.
+const StartWindow = 24 * time.Hour
 
 // Start answers an app's start row: a Keyed POST answering 202 with the
-// started Job, its window StartWindow and its MaxKept StartMaxKept. A
-// resend with the same key is the result lookup: it answers the job the
-// first one started. body is the row's Request type, nil for none.
+// started Job and its window StartWindow. A resend with the same key is
+// the result lookup: it answers the job the first one started. body is the
+// row's Request type, nil for none.
 func Start(name, path string, access httpwire.Access, body reflect.Type) httpwire.Endpoint {
 	return httpwire.Endpoint{
 		Name: name, Method: http.MethodPost, Path: path, Access: access,
 		Summary:     "Start a job",
 		Description: "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job.",
 		Request:     body, Response: reflect.TypeFor[Job](),
-		Status: http.StatusAccepted, Keyed: true, Window: StartWindow, MaxKept: StartMaxKept,
+		Status: http.StatusAccepted, Keyed: true, Window: StartWindow,
 		Codes: []httpserver.ErrorCode{codeQueueFull, codeCapacity, codeRecent, codeRunning},
 	}
 }

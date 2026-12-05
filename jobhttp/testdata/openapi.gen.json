@@ -884,7 +884,6 @@
         "x-idempotency": {
           "concurrent": "join",
           "kept": "success_and_effectful_refusals",
-          "max_kept": 1000,
           "scope": "credential,operation",
           "window_s": 86400
         }
@@ -2472,7 +2471,6 @@
         "x-idempotency": {
           "concurrent": "join",
           "kept": "success_and_effectful_refusals",
-          "max_kept": 1000,
           "scope": "credential,operation",
           "window_s": 86400
         }

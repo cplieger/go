@@ -34,7 +34,7 @@ Append both on each table that serves them, the product table and the admin tabl
 
 A start row is the app's own: it decides the path, the access and the request body.
 
-- `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job`, its idempotency window `StartWindow` (24 hours), and at most `StartMaxKept` (1,000) kept answers per credential. A resend with the same `Idempotency-Key` inside the window is the result lookup: it answers the job the first request started.
+- `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job` and its idempotency window `StartWindow` (24 hours). It sets no `MaxKept`: a start key lives on its job record and goes with it, so job retention bounds the keys (the executor's queue, `job_recent` and the kind's `Kept`). A resend with the same `Idempotency-Key` inside the window is the result lookup: it answers the job the first request started.
 - `BindStart(e, r, name, spec, trigger, f)` binds it to one kind. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind whose `Kept` is under `StartWindow`: a store prunes an ended record after `Kept`, and the start's key must outlive its 24-hour window.
 - A start whose scope already has a queued or running job, or, for a proposing kind, its owner's held proposal, is refused with `409 job_running` and no job: the screen that started it already shows the live jobs from `jobs.list` and the feed, and `jobs.list?kind=` answers that job. Every `202` is the job the request's own key started, its key written in the record's insert.
 

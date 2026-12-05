@@ -24,7 +24,7 @@ func TestStartRow(t *testing.T) {
 	want := httpwire.Endpoint{
 		Name: "scans.start", Method: http.MethodPost, Path: "/scans", Access: wirefixture.Write,
 		Request: reflect.TypeFor[wirefixture.ScanBody](), Response: reflect.TypeFor[jobhttp.Job](),
-		Status: http.StatusAccepted, Keyed: true, Window: 24 * time.Hour, MaxKept: 1000,
+		Status: http.StatusAccepted, Keyed: true, Window: 24 * time.Hour,
 	}
 	got := ep
 	got.Summary, got.Description, got.Codes, got.Owners = "", "", nil, nil
