@@ -43,11 +43,15 @@ type ScanBody struct {
 	Items  Items  `json:"items,omitempty"`
 }
 
-// Read and Write are the fixture's accesses.
+// Read and Write are the fixture's accesses: any session reads, and only a
+// principal holding the write scope changes a job.
 var (
 	Read  = httpwire.Access{Class: httpwire.Session}
-	Write = httpwire.Access{Class: httpwire.Session}
+	Write = httpwire.Access{Class: httpwire.Scoped, Scope: WriteScope}
 )
+
+// WriteScope is the scope Write asks for.
+const WriteScope = "write"
 
 // Table answers the fixture table.
 func Table() (*httpwire.Table, error) {
@@ -56,6 +60,9 @@ func Table() (*httpwire.Table, error) {
 		return nil, err
 	}
 	if err := c.Add("auth_required", httpserver.CodeSpec{Status: http.StatusUnauthorized, Remediation: "Sign in, then resend the request."}); err != nil {
+		return nil, err
+	}
+	if err := c.Add("auth_forbidden", httpserver.CodeSpec{Status: http.StatusForbidden, Remediation: "Ask for a role that may change jobs."}); err != nil {
 		return nil, err
 	}
 	return &httpwire.Table{
@@ -71,8 +78,11 @@ func Table() (*httpwire.Table, error) {
 
 // GuardCodes are the fixture guard's codes.
 func GuardCodes(a httpwire.Access) []httpserver.ErrorCode {
-	if a.Class == httpwire.Public {
+	switch {
+	case a.Class == httpwire.Public:
 		return nil
+	case a.Scope != "":
+		return []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
 	}
 	return []httpserver.ErrorCode{"auth_required"}
 }

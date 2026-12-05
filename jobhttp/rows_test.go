@@ -349,6 +349,39 @@ func TestWakeRow(t *testing.T) {
 	}
 }
 
+// TestReadOnlyPrincipalCannotWrite serves a principal holding only the read
+// access against every write row: each is refused before it acts.
+func TestReadOnlyPrincipalCannotWrite(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	y := r.start(t, `{"target":"y","mode":"yield"}`, "k1")
+	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(y.ID)].Until.IsZero() })
+	batch := r.startBatch(t, `{"target":"c","mode":"review","items":2}`, "k2")
+	eventually(t, "the batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+	if rec := r.do(http.MethodGet, "/api/jobs/"+y.ID, "", readOnly, ""); rec.Code != http.StatusOK {
+		t.Fatalf("jobs.get as the reader = %d %s, want 200", rec.Code, rec.Body)
+	}
+	for _, w := range []struct{ row, target, key string }{
+		{"jobs.cancel", "/api/jobs/" + y.ID + "/cancel", ""},
+		{"jobs.wake", "/api/jobs/" + y.ID + "/wake", "w1"},
+		{"jobs.dismiss", "/api/jobs/" + batch.ID + "/lines/1/dismiss", ""},
+		{wirefixture.StartRow, "/api/scans", "k3"},
+	} {
+		body := ""
+		if w.row == wirefixture.StartRow {
+			body = `{"target":"r"}`
+		}
+		if rec := r.do(http.MethodPost, w.target, body, readOnly, w.key); rec.Code != http.StatusForbidden || code(t, rec) != "auth_forbidden" {
+			t.Errorf("%s as the reader = %d %s, want 403 auth_forbidden", w.row, rec.Code, rec.Body)
+		}
+	}
+	if !r.ex.Live()[scheduler.ID(y.ID)].Until.After(time.Now().Add(30*time.Minute)) || r.state(t, y.ID) == scheduler.StateEnded {
+		t.Error("the reader's cancel or wake reached the yielded job")
+	}
+	if rec := r.record(t, batch.ID); rec.Lines[1].State != scheduler.LineReview {
+		t.Errorf("the reader's dismiss reached line 1: %+v", rec.Lines[1])
+	}
+}
+
 func TestInstantsAreRFC3339WithFraction(t *testing.T) {
 	r := newRig(t, memrecords.New())
 	j := r.startBatch(t, `{"target":"a","mode":"review","items":1}`, "k1")

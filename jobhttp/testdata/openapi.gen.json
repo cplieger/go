@@ -696,8 +696,13 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": false,
+                "remediation": "Ask for a role that may change jobs.",
+                "status": 403
+              },
               "cross_origin_refused": {
                 "no_effect": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
@@ -835,7 +840,7 @@
                 }
               }
             },
-            "description": "Too Many Requests: job_recent, held_limit",
+            "description": "Too Many Requests: job_recent, held_limit, rate_limited",
             "x-error-codes": {
               "held_limit": {
                 "no_effect": true,
@@ -845,6 +850,11 @@
               "job_recent": {
                 "no_effect": true,
                 "remediation": "The job ran recently; wait for the Retry-After delay to run it again.",
+                "status": 429
+              },
+              "rate_limited": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 429
               }
             }
@@ -912,11 +922,17 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "key": [
+              "write"
+            ]
           }
         ],
         "summary": "Start a job",
         "x-access": {
-          "class": "session"
+          "class": "scoped",
+          "scope": "write"
         },
         "x-idempotency": {
           "concurrent": "join",
@@ -1550,8 +1566,13 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": false,
+                "remediation": "Ask for a role that may change jobs.",
+                "status": 403
+              },
               "cross_origin_refused": {
                 "no_effect": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
@@ -1630,6 +1651,23 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Too Many Requests: rate_limited",
+            "x-error-codes": {
+              "rate_limited": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 429
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1678,11 +1716,17 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "key": [
+              "write"
+            ]
           }
         ],
         "summary": "Cancel a job",
         "x-access": {
-          "class": "session"
+          "class": "scoped",
+          "scope": "write"
         }
       }
     },
@@ -1769,8 +1813,13 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": false,
+                "remediation": "Ask for a role that may change jobs.",
+                "status": 403
+              },
               "cross_origin_refused": {
                 "no_effect": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
@@ -1844,6 +1893,23 @@
               }
             }
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Too Many Requests: rate_limited",
+            "x-error-codes": {
+              "rate_limited": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 429
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1892,11 +1958,17 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "key": [
+              "write"
+            ]
           }
         ],
         "summary": "Dismiss a batch line",
         "x-access": {
-          "class": "session"
+          "class": "scoped",
+          "scope": "write"
         }
       }
     },
@@ -1996,8 +2068,13 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": false,
+                "remediation": "Ask for a role that may change jobs.",
+                "status": 403
+              },
               "cross_origin_refused": {
                 "no_effect": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
@@ -2106,11 +2183,16 @@
                 }
               }
             },
-            "description": "Too Many Requests: held_limit",
+            "description": "Too Many Requests: held_limit, rate_limited",
             "x-error-codes": {
               "held_limit": {
                 "no_effect": true,
                 "remediation": "Wait for an open request or stream to end, then retry.",
+                "status": 429
+              },
+              "rate_limited": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 429
               }
             }
@@ -2168,11 +2250,17 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "key": [
+              "write"
+            ]
           }
         ],
         "summary": "Wake a yielded job",
         "x-access": {
-          "class": "session"
+          "class": "scoped",
+          "scope": "write"
         },
         "x-idempotency": {
           "concurrent": "join",
@@ -2283,8 +2371,13 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, host_not_allowed",
+            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
+              "auth_forbidden": {
+                "no_effect": false,
+                "remediation": "Ask for a role that may change jobs.",
+                "status": 403
+              },
               "cross_origin_refused": {
                 "no_effect": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
@@ -2422,7 +2515,7 @@
                 }
               }
             },
-            "description": "Too Many Requests: job_recent, held_limit",
+            "description": "Too Many Requests: job_recent, held_limit, rate_limited",
             "x-error-codes": {
               "held_limit": {
                 "no_effect": true,
@@ -2432,6 +2525,11 @@
               "job_recent": {
                 "no_effect": true,
                 "remediation": "The job ran recently; wait for the Retry-After delay to run it again.",
+                "status": 429
+              },
+              "rate_limited": {
+                "no_effect": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 429
               }
             }
@@ -2499,11 +2597,17 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "key": [
+              "write"
+            ]
           }
         ],
         "summary": "Start a job",
         "x-access": {
-          "class": "session"
+          "class": "scoped",
+          "scope": "write"
         },
         "x-idempotency": {
           "concurrent": "join",

@@ -253,9 +253,19 @@ func fixtureKeys(ex *scheduler.Executor[payload]) httpwire.IdempotencyStore {
 func fixtureOptions(t *testing.T, keys httpwire.IdempotencyStore) []httpwire.Option {
 	t.Helper()
 	credential := func(req *http.Request) string { return cmp.Or(req.Header.Get("X-Credential"), "s:alice") }
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter, err := httpserver.NewKeyedRateLimiter(httpserver.KeyedRate{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noKey := func(*http.Request) (string, bool) { return "", false }
 	return []httpwire.Option{
 		httpwire.WithSchema(fixtureDoc(t)),
-		httpwire.WithGuard(admitAll{}),
+		httpwire.WithGuard(fixtureGuard{catalog: table.Catalog}),
+		httpwire.WithKeyRate(limiter, noKey),
 		httpwire.WithCredential(credential),
 		httpwire.WithCursorOwner(credential),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
@@ -274,24 +284,41 @@ func fixtureDoc(t *testing.T) []byte {
 	return b
 }
 
-type admitAll struct{}
+// fixtureGuard admits every request, except a readOnly one on a row asking
+// for a scope.
+type fixtureGuard struct{ catalog *httpwire.Catalog }
 
-func (admitAll) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
-func (admitAll) Codes(a httpwire.Access) []httpserver.ErrorCode            { return wirefixture.GuardCodes(a) }
+func (g fixtureGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
+	if ep.Access.Scope == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("X-Credential") == readOnly {
+			g.catalog.WriteError(w, req, &httpwire.Error{Code: "auth_forbidden", Message: "the role may not change jobs"})
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
+}
 
-func (admitAll) Shape(*http.Request) httpwire.Shape {
+func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return wirefixture.GuardCodes(a) }
+
+func (fixtureGuard) Shape(*http.Request) httpwire.Shape {
 	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
 }
 
-func (admitAll) Shapes() []httpwire.Shape {
+func (fixtureGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
 }
-func (admitAll) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (admitAll) Person(context.Context) error                { return nil }
+func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
+func (fixtureGuard) Person(context.Context) error                { return nil }
 
 type fixedFeed struct{}
 
 func (fixedFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
+
+// readOnly is a credential the fixture guard grants only the read access.
+const readOnly = "r:carol"
 
 // request builds a request as the fixture's principal cred ("" is alice).
 func request(method, target, body, cred, key string) *http.Request {
