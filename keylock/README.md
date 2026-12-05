@@ -49,7 +49,7 @@ Every caller that takes more than one key must do it through one `LockAll` call.
 
 The function given to `New` must be a strict total order that agrees with `==`. It returns 0 for two keys only when they are the same key. `LockAll` panics when it calls two different keys equal, because it could not order them the same way for every caller.
 
-`Lock` and `LockAll` also panic on a key that cannot be found again or cannot be compared: a floating-point NaN, or an `any` key holding a slice. They check every key before taking any, so the panic leaves nothing held.
+`Lock` and `LockAll` also panic on a key that cannot be found again or cannot be compared: a floating-point NaN, or an `any` key holding a slice, a map, a function or a struct with such a field. The comparability check descends into a composite key, so a comparable struct whose `any` field holds a slice is refused too. Each panic is this package's own text and renders no part of the key, which matters because the runtime's own panic for `==` on such a value names the dynamic type with its struct tags. They check every key before taking any, so the panic leaves nothing held.
 
 ## API
 
@@ -57,6 +57,10 @@ The function given to `New` must be a strict total order that agrees with `==`. 
 - `Set.Lock` takes one key and `Set.LockAll` takes several. Both return an unlock function, or the context's error.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/keylock).
+
+## Documentation
+
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Contributing
 
