@@ -2,7 +2,7 @@ package jobhttp
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/scheduler/v3"
@@ -25,5 +25,5 @@ func (q quiescer[P]) Quiesce(ctx context.Context, quiet httpwire.Quiet) (func(),
 	case httpwire.QuietWrites:
 		return q.e.Hold(ctx, false)
 	}
-	return nil, fmt.Errorf("jobhttp: Quiesce of Quiet %d, not QuietWrites or QuietAll", quiet)
+	return nil, errors.New("jobhttp: Quiesce takes QuietWrites or QuietAll")
 }

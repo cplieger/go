@@ -49,13 +49,17 @@ const (
 	committedRetry = 5 * time.Second
 )
 
-// refusal answers the code a scheduler error is answered with, or err as it
-// is for one no code names. A context error stays as it is: it is the
+// refusal answers the code a scheduler error is answered with, else
+// errUnnamed. A context error answers its bare sentinel: it is the
 // request's own ending.
 func refusal(err error) error {
 	switch {
-	case err == nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return err
+	case err == nil:
+		return nil
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
 	case errors.Is(err, scheduler.ErrQueueFull):
 		return &httpwire.Error{Code: codeQueueFull, Message: "the job queue is full", RetryAfter: queueRetry}
 	case errors.Is(err, scheduler.ErrCapacity):
@@ -76,17 +80,21 @@ func refusal(err error) error {
 	if recent, ok := errors.AsType[*scheduler.RecentError](err); ok {
 		return &httpwire.Error{Code: codeRecent, Message: "the job ran recently", RetryAfter: max(time.Until(recent.Until), time.Second)}
 	}
-	return err
+	return errUnnamed
 }
+
+// errUnnamed stands for an error no code names. httpwire logs the error a
+// row returns, and a store's or an app's error text can hold a key, a
+// credential, a body operand or a cursor, so none of it is passed on.
+var errUnnamed = errors.New("jobhttp: an error no code of the row names")
 
 // storeRefusal answers a failed Records call: its sentinel's code, else
 // store_unavailable, since every other error of the store is a fault of it.
 func storeRefusal(err error) error {
-	r := refusal(err)
-	if r == err && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		return unavailable()
+	if r := refusal(err); r != errUnnamed {
+		return r
 	}
-	return r
+	return unavailable()
 }
 
 // running is a start's refusal when the scheduler answered it with another

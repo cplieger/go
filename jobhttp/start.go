@@ -36,7 +36,8 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 }
 
 // StartFunc builds the job a start request asks for from its body; the
-// binding sets its Kind, Trigger, Owner and Key.
+// binding sets its Kind, Trigger, Owner and Key. An error answers
+// internal_error, and its text is neither logged nor answered.
 type StartFunc[P, B any] func(ctx context.Context, body B) (scheduler.Job[P], error)
 
 // BindStart binds the start row name to e for the kind spec declares, the
@@ -51,12 +52,12 @@ func BindStart[P, B any](e *scheduler.Executor[P], r scheduler.Records, name str
 	case e == nil || r == nil || f == nil:
 		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs an executor, its records and a StartFunc")
 	case spec.Kept < StartWindow:
-		return httpwire.Binding{}, errors.New("jobhttp: BindStart of kind " + string(spec.Kind) + ", which keeps its records for less than the start's window " + StartWindow.String())
+		return httpwire.Binding{}, errors.New("jobhttp: BindStart needs a kind whose Kept is at least StartWindow")
 	}
 	return httpwire.Bind(name, func(ctx context.Context, c httpwire.Call[httpwire.None, httpwire.None, B, httpwire.None]) (Job, error) {
 		j, err := f(ctx, c.Body)
 		if err != nil {
-			return Job{}, err
+			return Job{}, refusal(err)
 		}
 		j.Kind, j.Trigger, j.Owner = spec.Kind, trigger, httpwire.CredentialOf(ctx)
 		j.Key = nil
