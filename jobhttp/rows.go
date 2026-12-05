@@ -11,7 +11,7 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-// The job rows' names; start rows name RowList as their Result.
+// The job rows' names.
 const (
 	RowList    = "jobs.list"
 	RowGet     = "jobs.get"
@@ -68,7 +68,7 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Summary:     "Wake a yielded job",
 			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Job](),
-			Keyed: true, Result: RowGet,
+			Keyed: true,
 			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotYielded},
 		},
 		{
@@ -94,7 +94,7 @@ func Bindings[P any](e *scheduler.Executor[P], r scheduler.Records) []httpwire.B
 			out := JobList{Jobs: []Job{}}
 			for i := range recs {
 				rec := &recs[i]
-				if !listed(ctx, rec, c.Query) {
+				if c.Query.Kind != "" && string(rec.Kind) != string(c.Query.Kind) {
 					continue
 				}
 				out.Jobs = append(out.Jobs, jobOf(rec, live))
@@ -148,18 +148,6 @@ func wake[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Reco
 		return Job{}, &httpwire.Error{Code: codeNotYielded, Message: "the job is not yielded"}
 	}
 	return jobOf(&rec, e.Live()), nil
-}
-
-// listed reports whether rec passes jobs.list's filters; a key filter
-// matches only the request's own credential's keys.
-func listed(ctx context.Context, rec *scheduler.Record, q ListQuery) bool {
-	if q.Kind != "" && string(rec.Kind) != string(q.Kind) {
-		return false
-	}
-	if q.IdempotencyKey == "" {
-		return true
-	}
-	return rec.Key != nil && rec.Key.Key == string(q.IdempotencyKey) && rec.Key.Credential == httpwire.CredentialOf(ctx)
 }
 
 // history answers one jobs.history page. The store's cursor is the sealed

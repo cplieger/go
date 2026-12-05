@@ -885,7 +885,6 @@
           "concurrent": "join",
           "kept": "success_and_effectful_refusals",
           "max_kept": 1000,
-          "result": "jobs.list",
           "scope": "credential,operation",
           "window_s": 86400
         }
@@ -904,16 +903,6 @@
               "maxLength": 64,
               "type": "string",
               "x-max-bytes": 64
-            }
-          },
-          {
-            "in": "query",
-            "name": "idempotency_key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "type": "string",
-              "x-max-bytes": 255
             }
           }
         ],
@@ -2152,7 +2141,6 @@
         "x-idempotency": {
           "concurrent": "join",
           "kept": "success_and_effectful_refusals",
-          "result": "jobs.get",
           "scope": "credential,operation",
           "window_s": 600
         }
@@ -2485,7 +2473,6 @@
           "concurrent": "join",
           "kept": "success_and_effectful_refusals",
           "max_kept": 1000,
-          "result": "jobs.list",
           "scope": "credential,operation",
           "window_s": 86400
         }

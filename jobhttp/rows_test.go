@@ -48,8 +48,8 @@ func TestEndpoints(t *testing.T) {
 	if eps[5].Response != nil {
 		t.Errorf("jobs.dismiss answers %v, want 204 with none", eps[5].Response)
 	}
-	if wake := eps[4]; wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "jobs.get" {
-		t.Errorf("jobs.wake answers %v with result %q, want the Job read back by jobs.get", wake.Response, wake.Result)
+	if wake := eps[4]; wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "" {
+		t.Errorf("jobs.wake answers %v with result %q, want the Job and no result read", wake.Response, wake.Result)
 	}
 }
 
@@ -156,12 +156,8 @@ func TestJobsListLiveView(t *testing.T) {
 	if scans := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?kind=other", "", "", "")); len(scans.Jobs) != 0 {
 		t.Errorf("jobs.list?kind=other answered %d jobs, want 0", len(scans.Jobs))
 	}
-	keyed := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?idempotency_key=k2", "", "", ""))
-	if len(keyed.Jobs) != 1 || keyed.Jobs[0].ID != second.ID {
-		t.Errorf("jobs.list?idempotency_key=k2 answered %+v, want the job k2 started", keyed.Jobs)
-	}
-	if bob := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?idempotency_key=k2", "", "s:bob", "")); len(bob.Jobs) != 0 {
-		t.Errorf("another credential's key filter answered %+v, want none", bob.Jobs)
+	if rec := r.do(http.MethodGet, "/api/jobs?idempotency_key=k2", "", "", ""); code(t, rec) != "bad_query" {
+		t.Errorf("jobs.list?idempotency_key=k2 answered %d %s, want bad_query: a resend with the key is the result lookup", rec.Code, rec.Body)
 	}
 
 	r.unblock()

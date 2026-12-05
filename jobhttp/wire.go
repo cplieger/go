@@ -113,12 +113,6 @@ type KindName string
 // MaxBytes bounds a KindName.
 func (KindName) MaxBytes() int { return 64 }
 
-// KeyName is an Idempotency-Key filter, at most 255 bytes.
-type KeyName string
-
-// MaxBytes bounds a KeyName.
-func (KeyName) MaxBytes() int { return 255 }
-
 // JobID is a job's id in a path, at most 64 bytes.
 type JobID string
 
@@ -131,11 +125,9 @@ type LineNumber int
 // Range bounds a LineNumber.
 func (LineNumber) Range() (lo, hi int64) { return 0, 499 }
 
-// ListQuery is jobs.list's query. IdempotencyKey keeps the jobs the
-// request's own credential started under that key.
+// ListQuery is jobs.list's query.
 type ListQuery struct {
-	Kind           KindName `json:"kind,omitempty"`
-	IdempotencyKey KeyName  `json:"idempotency_key,omitempty"`
+	Kind KindName `json:"kind,omitempty"`
 }
 
 // HistoryQuery is jobs.history's query.

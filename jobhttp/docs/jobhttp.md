@@ -22,19 +22,19 @@ Append both on each table that serves them, the product table and the admin tabl
 | `jobs.wake` | `POST /jobs/{id}/wake` | write | the woken job; Keyed |
 | `jobs.dismiss` | `POST /jobs/{id}/lines/{n}/dismiss` | write | nothing; a line in review becomes skipped |
 
-- `jobs.list` takes `kind` and `idempotency_key` filters. A key filter matches only the keys of the request's own credential.
+- `jobs.list` takes a `kind` filter.
 - A batch job carries `lines`, the count of its lines in each state: `queued`, `running`, `done`, `skipped` and `review`.
 - `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` come from the live job of that id, so a job that is not live carries none of them.
 - `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner. A cursor the store cannot use answers `cursor_invalid`.
 - `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is `Executor.Cancel`'s answer, passed through as it is: true while the job has still to return.
-- `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`. The row is `Keyed` with `jobs.get` as its result read, so the table needs `WithHold`, and a resend with the same `Idempotency-Key` answers the first wake.
+- `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`. The row is `Keyed`, so the table needs `WithHold`, and a resend with the same `Idempotency-Key` answers the first wake.
 - Instants are RFC 3339 strings that keep the record's fraction of a second.
 
 ## Start rows
 
 A start row is the app's own: it decides the path, the access and the request body.
 
-- `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job`, its idempotency window `StartWindow` (24 hours), at most `StartMaxKept` (1,000) kept answers per credential, and `jobs.list` as its result read.
+- `Start(name, path, access, body)` declares a `Keyed` POST answering `202` with the started `Job`, its idempotency window `StartWindow` (24 hours), and at most `StartMaxKept` (1,000) kept answers per credential. A resend with the same `Idempotency-Key` inside the window is the result lookup: it answers the job the first request started.
 - `BindStart(e, r, name, spec, trigger, f)` binds it to one kind. `f` builds the job from the body; the binding sets its `Kind`, `Trigger`, `Owner` (the request's credential) and `Key` (the request's idempotency slot). It refuses a kind whose `Kept` is under `StartWindow`: a store prunes an ended record after `Kept`, and the start's key must outlive its 24-hour window.
 - A start whose scope already has a queued or running job, or, for a proposing kind, its owner's held proposal, is refused with `409 job_running` and no job: the screen that started it already shows the live jobs from `jobs.list` and the feed, and `jobs.list?kind=` answers that job. Every `202` is the job the request's own key started, its key written in the record's insert.
 
