@@ -328,12 +328,14 @@ func obfuscated(s string) bool {
 // ResolveClient, ClientIP and WithClientIP take. An entry is a CIDR, masked to
 // its network, or a bare IP, a single-host prefix; an IPv4-mapped entry of 96
 // bits or more becomes its IPv4 prefix, so both spellings of a network are one
-// prefix. Entries are trimmed and blank ones skipped; one that parses as
-// neither, a zoned address included, comes back in invalid, in input order, so
-// a strict caller can reject the input and a lenient one can use the rest. An
-// empty set trusts nothing.
-func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalid []string) {
-	for _, e := range entries {
+// prefix. Every element of entries takes an index, blank or not, so in
+// {"a", "", "b"} the entry "b" is index 2, and a caller rendering an index for
+// an operator adds one. Entries are trimmed and a blank one is skipped. The
+// zero-based index of an entry that parses as neither, a zoned address
+// included, comes back in invalidIndexes, ascending, and its text never does.
+// An empty set trusts nothing.
+func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalidIndexes []int) {
+	for i, e := range entries {
 		s := strings.TrimSpace(e)
 		if s == "" {
 			continue
@@ -341,10 +343,10 @@ func ParseCIDRs(entries []string) (prefixes []netip.Prefix, invalid []string) {
 		if p, ok := parseTrustedPrefix(s); ok {
 			prefixes = append(prefixes, p)
 		} else {
-			invalid = append(invalid, s)
+			invalidIndexes = append(invalidIndexes, i)
 		}
 	}
-	return prefixes, invalid
+	return prefixes, invalidIndexes
 }
 
 func parseTrustedPrefix(s string) (netip.Prefix, bool) {

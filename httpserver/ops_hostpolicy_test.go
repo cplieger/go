@@ -18,7 +18,7 @@ func hostList(t *testing.T, hosts []string, opts ...httpserver.HostAllowlistOpti
 	t.Helper()
 	p, invalid := httpserver.ParseHostList(hosts, opts...)
 	if len(invalid) > 0 || !p.Active() {
-		t.Fatalf("ParseHostList(%q) = invalid %q, active %v", hosts, invalid, p.Active())
+		t.Fatalf("ParseHostList(%q) = invalid %v, active %v", hosts, invalid, p.Active())
 	}
 	return p
 }
@@ -125,7 +125,7 @@ func TestListenOpsHostPolicyInactiveStillChecks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p, invalid := httpserver.ParseHostList([]string{" ", ""}, tc.opts...)
 			if len(invalid) > 0 || p.Active() {
-				t.Fatalf("ParseHostList(blank) = invalid %q, active %v; want an inactive policy", invalid, p.Active())
+				t.Fatalf("ParseHostList(blank) = invalid %v, active %v; want an inactive policy", invalid, p.Active())
 			}
 			var live atomic.Pointer[httpserver.HostPolicy]
 			live.Store(p)

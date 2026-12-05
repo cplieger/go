@@ -1,0 +1,27 @@
+# Upgrading
+
+This page lists, newest first, what each breaking release of envx/v2 changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
+
+## Upgrading to v2.0.0-dev.3
+
+Secret reading now fails closed, and no error carries a secret file's path or a raw value. Make these edits in order:
+
+1. Remove every `KEY_FILE` entry your deployment does not use. A `KEY_FILE` that is present but empty or only whitespace now fails with `ErrBlankSecretFilePath`, whatever `KEY` holds, so an unchanged deployment with an entry such as `AUTH_TOKEN_FILE: ${TOKEN_PATH}` and `TOKEN_PATH` unset no longer starts.
+2. Delete every call to `IsBlankSecretFilePath`, which is removed. The secret calls refuse a blank `KEY_FILE` themselves.
+3. Replace `envx.Source{Get: f}` with `envx.Source{Lookup: g}`, where `g` is `os.LookupEnv` or a map lookup such as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`. `Source` has no `Get` field.
+4. Take the fourth value `SecretWithSource` returns, `keySet`, between the channel and the error. Use it in place of your own check that `KEY` was also set.
+5. Decide that a secret is absent from the error, never from the value. Every error returns the zero `masked.Secret`, a blank `KEY_FILE` included, so an absent secret is a `*MissingError` (with `SecretSourceNone` from `SecretWithSource`), never `IsZero()` alone.
+6. Match a secret file's operating-system failure with `errors.Is(err, fs.ErrNotExist)` or `errors.Is(err, fs.ErrPermission)`. Secret errors no longer carry the `KEY_FILE` path, and `errors.As` no longer finds an `*fs.PathError` in them. Delete any code that strips the path from the message.
+7. Update a log query or alert that matches the `value` attribute of the `Bool`, `Int` or `Duration` warning. The attribute is now the value quoted as a Go string and capped at 64 bytes, where it was the raw value.
+8. Read `ParseError.Value` and `ParseError.Err` instead of parsing its message. `Error()` now reads `environment variable APP_PORT: malformed value "80a": invalid syntax`, where it was `environment variable APP_PORT: strconv.Atoi: parsing "80a": invalid syntax`: the value quoted and capped at 64 bytes, then a fixed reason, never the parser's text.
+
+New in this release, with no edit needed: `SecretFilePath`, for an app that reads a secret file itself.
+
+## Upgrading to v2.0.0-dev.1
+
+envx moves to a v2 module whose secrets are `masked.Secret` values. Make these edits:
+
+1. Change every import of `github.com/cplieger/go/envx` to `github.com/cplieger/go/envx/v2`.
+2. Hold the `masked.Secret` that `Secret` and `SecretWithSource` now return, from [masked](https://github.com/cplieger/go/tree/main/masked), where they returned a `string`. Keep it in your config and call `Reveal()` only where the value is sent, such as in a header or a hash. Compare two with `Equal`, since `==` on a `masked.Secret` does not compile.
+
+Everything else carries over from v1.1.0 unchanged.

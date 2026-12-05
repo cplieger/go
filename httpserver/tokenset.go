@@ -34,14 +34,17 @@ var (
 
 // TokenSetError is NewTokenSet's refusal. It names positions only, never a
 // byte of any secret, so a caller can map Index to its own configuration
-// line without the message quoting a token.
+// line without the message quoting a token. Index and First are zero-based
+// indexes into configured, while Error counts the tokens it names from one,
+// as the operator who wrote the list does.
 type TokenSetError struct {
 	// Err is one of ErrNoTokens, ErrTokenEmpty, ErrTokenTooLong and
 	// ErrTokenRepeated.
 	Err error
-	// Index is the refused token's position; -1 for ErrNoTokens.
+	// Index is the refused token's zero-based index in configured; -1 for
+	// ErrNoTokens.
 	Index int
-	// First is the earlier position a repeated token equals; -1 otherwise.
+	// First is the earlier index a repeated token equals; -1 otherwise.
 	First int
 }
 
@@ -50,9 +53,9 @@ func (e *TokenSetError) Error() string {
 	case e.Index < 0:
 		return "httpserver: " + e.Err.Error()
 	case e.First >= 0:
-		return fmt.Sprintf("httpserver: token %d: %v (token %d)", e.Index, e.Err, e.First)
+		return fmt.Sprintf("httpserver: token %d: %v (token %d)", e.Index+1, e.Err, e.First+1)
 	}
-	return fmt.Sprintf("httpserver: token %d: %v", e.Index, e.Err)
+	return fmt.Sprintf("httpserver: token %d: %v", e.Index+1, e.Err)
 }
 
 func (e *TokenSetError) Unwrap() error { return e.Err }

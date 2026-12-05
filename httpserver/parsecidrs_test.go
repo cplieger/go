@@ -18,7 +18,7 @@ func TestParseCIDRs(t *testing.T) {
 		name        string
 		in          []string
 		want        []netip.Prefix
-		wantInvalid []string
+		wantIndexes []int
 	}{
 		{"no entries", nil, nil, nil},
 		{"empty entries are skipped", []string{"", "  ", "\t"}, nil, nil},
@@ -32,21 +32,31 @@ func TestParseCIDRs(t *testing.T) {
 		{"the whole mapped range is all of IPv4", []string{"::ffff:0.0.0.0/96"}, []netip.Prefix{p("0.0.0.0/0")}, nil},
 		{"surrounding whitespace is trimmed", []string{"  10.0.0.0/8\t"}, []netip.Prefix{p("10.0.0.0/8")}, nil},
 		{
-			"invalid entries come back in input order",
+			// Zero-based indexes into the input: the valid entry at 1 is
+			// absent, and the zoned entries are numbered, never quoted.
+			"invalid entries come back by index in input order",
 			[]string{"nope", "10.0.0.0/8", " 999.999.0.0/8", "fe80::1%eth0", "10.0.0.0/33", "fe80::/10%eth0"},
 			[]netip.Prefix{p("10.0.0.0/8")},
-			[]string{"nope", "999.999.0.0/8", "fe80::1%eth0", "10.0.0.0/33", "fe80::/10%eth0"},
+			[]int{0, 2, 3, 4, 5},
+		},
+		{
+			// A blank element takes an index like any other, which is what a
+			// caller mapping an index back to its own configuration depends on.
+			"a blank element still takes an index",
+			[]string{"10.0.0.0/8", "", "nope"},
+			[]netip.Prefix{p("10.0.0.0/8")},
+			[]int{2},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, invalid := httpserver.ParseCIDRs(tc.in)
+			got, indexes := httpserver.ParseCIDRs(tc.in)
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("prefixes = %v, want %v", got, tc.want)
 			}
-			if !slices.Equal(invalid, tc.wantInvalid) {
-				t.Errorf("invalid = %q, want %q", invalid, tc.wantInvalid)
+			if !slices.Equal(indexes, tc.wantIndexes) {
+				t.Errorf("invalidIndexes = %v, want %v", indexes, tc.wantIndexes)
 			}
 		})
 	}
@@ -59,7 +69,7 @@ func TestParseCIDRsTrustsBothPeerSpellings(t *testing.T) {
 	t.Parallel()
 	prefixes, invalid := httpserver.ParseCIDRs([]string{"10.0.0.0/8", "192.0.2.1", "::1", "::ffff:172.16.0.0/108"})
 	if len(invalid) != 0 || len(prefixes) != 4 {
-		t.Fatalf("ParseCIDRs = %v, %v invalid; want 4 prefixes, no invalid", prefixes, invalid)
+		t.Fatalf("ParseCIDRs = %v, invalid entry indexes %v; want 4 prefixes, none invalid", prefixes, invalid)
 	}
 	const client = "203.0.113.9"
 	cases := []struct {

@@ -2,6 +2,22 @@
 
 This page is for a developer deciding what a request may claim about itself. It covers the client IP behind a proxy, the Host allowlist, cross-origin writes, loopback-only endpoints, forwarders in front of the host, classifying a listen address, checking configured credentials and the values they travel in, writing a `WWW-Authenticate` challenge and limiting failed authentication.
 
+## What a refused setting entry tells you
+
+Three functions on this page read a list an operator wrote: `ParseHostList` takes `ALLOWED_HOSTS` or `OpsConfig.Hosts`, `ParseCIDRs` takes `TRUSTED_PROXIES`, and `NewTokenSet` takes a credential list. Each one refuses an entry by saying where it sits in the list, never by any part of its text. A miswired setting can hold a credential, and a message that quotes the entry copies that secret into every log the message reaches. Where the entry sits is enough to act on, because you read the entry in your own configuration.
+
+All three count from zero, as a Go index does. `ParseHostList` and `ParseCIDRs` return indexes into the slice you passed. `NewTokenSet` reports `TokenSetError.Index`. Every element takes an index, blank or not, so in the list `a,,b` the entry `b` is index 2, provided you kept the empty fields and their order.
+
+An index addresses the slice you passed and nothing else. If you filtered, reordered or deduplicated entries before parsing, keep your own map back to the line the operator wrote. The parser cannot recover a field that never reached it.
+
+Add one when you write a position for a person to read. The two messages below do that. `ListenOps` refuses `ALLOWED_HOSTS` entry 2, and `TokenSetError.Error` names token 1.
+
+The guarantee covers these three functions and nothing else this package writes:
+
+- `ParseHostList` on `ALLOWED_HOSTS` or `OpsConfig.Hosts`, and the malformed-host error `ListenOps` wraps around it.
+- `ParseCIDRs` on `TRUSTED_PROXIES`.
+- `NewTokenSet` on its credential list.
+
 ## Client IP
 
 `ResolveClient(r, trusted...)` resolves the client address against the trusted proxy prefixes, a `[]netip.Prefix`, and says where the answer came from.
@@ -38,7 +54,7 @@ For `IgnoredPublic`, an `X-Forwarded-For` or `X-Real-IP` entry names an address 
 
 `ClientIP(r, trusted...)` returns `ResolveClient`'s `IP` as text, for a log line or a rate-limit key. An IPv4-mapped peer reads as its IPv4 address unless it carries a zone, which it keeps, and a `RemoteAddr` that is not an IP reads as `invalid IP`.
 
-`ParseCIDRs(entries)` turns an operator list of CIDRs or bare IPs into that trusted set. A bare IP becomes a `/32` or `/128` prefix, a CIDR is masked to its network, and an IPv4-mapped entry becomes its IPv4 prefix. Blank entries are skipped. Malformed entries, zoned addresses included, come back in a separate list in input order, so a strict caller can reject them and a lenient one can log them and use the rest.
+`ParseCIDRs(entries)` turns an operator list of CIDRs or bare IPs into that trusted set. A bare IP becomes a `/32` or `/128` prefix, a CIDR is masked to its network, and an IPv4-mapped entry becomes its IPv4 prefix. Blank entries are skipped. Malformed entries, zoned addresses included, come back as their zero-based indexes into the list, ascending, so a strict caller can reject them and a lenient one can log the indexes and use the rest.
 
 ### Moving from v3
 
@@ -51,7 +67,7 @@ For `IgnoredPublic`, an `X-Forwarded-For` or `X-Real-IP` entry names an address 
 
 A DNS rebinding attack starts on a page the attacker controls. The page's own hostname is made to resolve to your service's address, so the victim's browser sends requests to your service with the attacker's name in `Host`. The allowlist refuses any request whose `Host` you did not list, which breaks the attack. It is listed as CWE-346.
 
-- `ParseHostList(entries, opts...)` parses an operator allowlist, such as a config array or a comma-split environment variable, into an immutable `*HostPolicy`. Malformed entries come back separately, as with `ParseCIDRs`.
+- `ParseHostList(entries, opts...)` parses an operator allowlist, such as a config array or a comma-split environment variable, into an immutable `*HostPolicy`. Malformed entries come back as their zero-based indexes, as with `ParseCIDRs`.
 - `(*HostPolicy).Middleware()` answers 403 with the code `host_not_allowed` for a request whose `Host` is not listed, and logs one Warn line, `httpserver: host not allowed`. An inactive policy returns the handler unwrapped.
 - `(*HostPolicy).Allows(r)` is the same decision for one request. `Active()` and `Size()` describe the policy, for startup logs.
 - `(*HostPolicy).LogRefusal(r)` writes the same Warn line for a caller that admits by its own rule and writes its own refusal, so the refusal is logged once in one shape. It uses the policy's logger. A policy with none, a zero-value policy and a nil policy log through `slog.Default` as it is at that moment.
@@ -165,7 +181,7 @@ This checks one shared secret, not user identities. Per-user credentials, passwo
 
 Each secret is hashed with SHA-256 once, at construction. `Match` hashes the presented value once and compares it with every configured digest, with no early exit, so the time taken depends only on how many secrets the set holds. A presented value longer than `MaxTokenBytes` (512) answers no match without being hashed. The zero `TokenSet` matches nothing.
 
-`NewTokenSet` refuses an empty list, an empty secret, one longer than `MaxTokenBytes` and one given twice, because a repeated secret would make the position ambiguous. The refusal is a `*TokenSetError`. Its `Err` is `ErrNoTokens`, `ErrTokenEmpty`, `ErrTokenTooLong` or `ErrTokenRepeated`, which `errors.Is` matches. `Index` is the refused secret's position and `First` the earlier position a repeated secret equals. The error names positions only and never quotes a secret, so you can log it as it is.
+`NewTokenSet` refuses an empty list, an empty secret, one longer than `MaxTokenBytes` and one given twice, because a repeated secret would make the position ambiguous. The refusal is a `*TokenSetError`. Its `Err` is `ErrNoTokens`, `ErrTokenEmpty`, `ErrTokenTooLong` or `ErrTokenRepeated`, which `errors.Is` matches. `Index` is the refused secret's zero-based index in `configured`, and `First` the earlier index a repeated secret equals. The message counts from one. The first secret reads `httpserver: token 1: token is empty`. The error names positions only and never quotes a secret, so you can log it as it is.
 
 ## A value that must travel in a header
 

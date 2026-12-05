@@ -294,8 +294,8 @@ type HSTS struct {
 //
 // It is the STRICT door for a caller that builds its HSTS value from
 // configuration and wants to refuse to boot on a contradiction — the same split
-// ParseCIDRs and ParseHostList offer, where the invalid input is returned and
-// the caller decides between rejecting it and proceeding. WithHSTS itself takes
+// ParseCIDRs and ParseHostList offer, where the refused input is named and the
+// caller decides between rejecting it and proceeding. WithHSTS itself takes
 // the lenient half of that split, because a SecurityOption has no way to return
 // anything: it drops the offending directive and logs.
 func (h HSTS) Validate() error {

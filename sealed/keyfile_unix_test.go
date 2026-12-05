@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -102,7 +103,7 @@ func checkKeyless(t *testing.T, f *KeyFile, err error) {
 		t.Fatalf("OpenKeyFile = a KeyFile %v, %v; want a keyless KeyFile, nil", f != nil, err)
 	}
 	t.Cleanup(func() { _ = f.Close() })
-	if f.src.lease != nil {
+	if f.st.src.lease != nil {
 		t.Error("a keyless KeyFile holds the lease")
 	}
 	checkNoKey(t, f.Sealer())
@@ -125,6 +126,20 @@ func createKeyFile(t *testing.T, path string) *KeyFile {
 		t.Fatalf("Create: %v", err)
 	}
 	return f
+}
+
+// checkLeaseHeld checks that a KeyFile holds the lease of the key file at
+// path where no key file is, so OpenKeyFile would not wait for it:
+// filesafe's TryLease answers ErrLeaseHeld.
+func checkLeaseHeld(t *testing.T, path string) {
+	t.Helper()
+	l, err := filesafe.TryLease(path + lockSuffix)
+	if err == nil {
+		_ = l.Close()
+	}
+	if !errors.Is(err, filesafe.ErrLeaseHeld) {
+		t.Errorf("TryLease = %v; want ErrLeaseHeld while the lease is held", err)
+	}
 }
 
 // checkInUse checks that another KeyFile holds the lease of the key file
@@ -219,20 +234,53 @@ func stubLeaseCovers(t *testing.T, fn func(l *filesafe.Lease) (bool, error)) {
 	t.Cleanup(func() { leaseCovers = old })
 }
 
-func stubWriteFile(t *testing.T, fn func(ctx context.Context, path string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error)) {
+// stubWriteFile makes fn the write of every key file, called with the key
+// directory's root and the name filesafe's root-relative writer is given.
+func stubWriteFile(t *testing.T, fn func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error)) {
 	t.Helper()
-	old := writeFile
-	writeFile = fn
-	t.Cleanup(func() { writeFile = old })
+	old := writeFileInRoot
+	writeFileInRoot = fn
+	t.Cleanup(func() { writeFileInRoot = old })
 }
 
-// notDurable makes the writeFile seam answer Durable false, after its write
-// reached the path, while the flag it returns is true.
+// stubOpenRegularNoFollow makes fn the open of every key file, called with
+// the key directory's root and the name.
+func stubOpenRegularNoFollow(t *testing.T, fn func(root *os.Root, name string) (*os.File, os.FileInfo, error)) {
+	t.Helper()
+	old := openRegularInRoot
+	openRegularInRoot = fn
+	t.Cleanup(func() { openRegularInRoot = old })
+}
+
+// stubLstatPath makes fn OpenKeyFile's first Lstat of the key path.
+func stubLstatPath(t *testing.T, fn func(path string) (fs.FileInfo, error)) {
+	t.Helper()
+	old := lstatPath
+	lstatPath = fn
+	t.Cleanup(func() { lstatPath = old })
+}
+
+// stubLstatInRoot makes fn the Lstat of the key path a write takes after
+// it published.
+func stubLstatInRoot(t *testing.T, fn func(root *os.Root, name string) (fs.FileInfo, error)) {
+	t.Helper()
+	old := lstatInRoot
+	lstatInRoot = fn
+	t.Cleanup(func() { lstatInRoot = old })
+}
+
+// openRefused is the open(2) error errno answers for path.
+func openRefused(path string, errno syscall.Errno) error {
+	return &fs.PathError{Op: "open", Path: path, Err: errno}
+}
+
+// notDurable makes the writeFile seam answer Durable false for a key file's
+// write, after it reached the path, while the flag it returns is true.
 func notDurable(t *testing.T) *bool {
 	t.Helper()
 	on := true
-	stubWriteFile(t, func(ctx context.Context, path string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
-		res, err := filesafe.WriteFile(ctx, path, data, opts...)
+	stubWriteFile(t, func(ctx context.Context, root *os.Root, name string, data []byte, opts ...filesafe.WriteOption) (filesafe.Result, error) {
+		res, err := filesafe.WriteFileInRoot(ctx, root, name, data, opts...)
 		if on && err == nil {
 			res.Durable = false
 		}
@@ -334,12 +382,12 @@ func TestOpenKeyFile(t *testing.T) {
 }
 
 // TestOpenKeyFileMissing checks that an open never creates a key file (the
-// OpenKeyFile godoc: "Where no file is, it creates nothing and returns a
-// KeyFile holding no key"): no directory, no EnsurePrivateDir call, no lock
-// file and no lease, also for a key file or directory removed after
-// OpenKeyFile found the file, before its directory check, after it, or
-// before its read; and a done ctx does not fail it, since only a key file
-// needs the lease.
+// OpenKeyFile godoc): no directory, no EnsurePrivateDir call, no lock file
+// and no lease, also for a key file removed before its read in the
+// directory OpenKeyFile checked; a done ctx does not fail it. A key
+// directory removed, or its parent replaced by a file, after the first
+// look is ErrKeyFileChanged matching the lookup's fs.ErrNotExist or
+// ENOTDIR, and only a directory its check passes shows the file missing.
 func TestOpenKeyFileMissing(t *testing.T) {
 	text := keyFileText(t, "one key")
 	var made int
@@ -382,8 +430,10 @@ func TestOpenKeyFileMissing(t *testing.T) {
 	})
 	t.Run("key file gone by the read", func(t *testing.T) {
 		path := writeKeyFile(t, privateDir(t), text, 0o600)
+		// OpenKeyFile checks the directory again under the lease, when the
+		// file is already gone.
 		stubCheckPrivateDir(t, func(dir string) error {
-			if err := os.Remove(path); err != nil {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("remove the key file: %v", err)
 			}
 			return filesafe.CheckPrivateDir(dir)
@@ -392,39 +442,80 @@ func TestOpenKeyFileMissing(t *testing.T) {
 		checkKeyless(t, f, err)
 		checkNoLease(t, path)
 	})
+	// A regular file in place of the key directory's parent leaves the
+	// path naming no directory (path_resolution(7): ENOTDIR).
+	removeDir := func(t *testing.T, dir string) {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove the directory: %v", err)
+		}
+	}
+	fileForParent := func(t *testing.T, dir string) {
+		parent := filepath.Dir(dir)
+		if fi, err := os.Lstat(parent); err == nil && !fi.IsDir() {
+			return
+		}
+		if err := os.Rename(parent, parent+".away"); err != nil {
+			t.Errorf("move the parent: %v", err)
+		}
+		if err := os.WriteFile(parent, nil, 0o600); err != nil {
+			t.Errorf("write a file in the parent's place: %v", err)
+		}
+	}
 	for _, tc := range []struct {
 		name        string
+		gone        func(t *testing.T, dir string)
+		is          error
 		beforeCheck bool
 	}{
-		{"directory gone before its check", true},
-		{"directory gone after its check", false},
+		{"directory gone before its check", removeDir, fs.ErrNotExist, true},
+		{"directory gone after its check", removeDir, fs.ErrNotExist, false},
+		{"a file in its parent's place before its check", fileForParent, syscall.ENOTDIR, true},
+		{"a file in its parent's place after its check", fileForParent, syscall.ENOTDIR, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := filepath.Join(privateDir(t), "keys")
-			if err := os.Mkdir(dir, 0o700); err != nil {
+			dir := filepath.Join(privateDir(t), "parent", "keys")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			path := writeKeyFile(t, dir, text, 0o600)
 			stubCheckPrivateDir(t, func(d string) error {
 				if tc.beforeCheck {
-					if err := os.RemoveAll(dir); err != nil {
-						t.Errorf("remove the directory: %v", err)
-					}
+					tc.gone(t, dir)
 					return filesafe.CheckPrivateDir(d)
 				}
 				err := filesafe.CheckPrivateDir(d)
-				if rerr := os.RemoveAll(dir); rerr != nil {
-					t.Errorf("remove the directory: %v", rerr)
-				}
+				tc.gone(t, dir)
 				return err
 			})
 			f, err := open(t, t.Context(), path)
-			checkKeyless(t, f, err)
-			if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			checkRefusal(t, f, err, path, []error{ErrKeyFileChanged, tc.is}, []error{ErrUnsafeKeyFile})
+			if _, err := os.Lstat(dir); !errors.Is(err, tc.is) {
 				t.Errorf("Lstat(the directory) = %v; want it not made again", err)
 			}
 		})
 	}
+	// A directory check that fails once the key file went shows no
+	// directory, so no absence: its error, with no KeyFile.
+	t.Run("directory unchecked once the key file went", func(t *testing.T) {
+		dir := filepath.Join(privateDir(t), "keys")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := writeKeyFile(t, dir, text, 0o600)
+		checks := 0
+		stubCheckPrivateDir(t, func(d string) error {
+			checks++
+			if checks == 1 {
+				if err := os.RemoveAll(dir); err != nil {
+					t.Errorf("remove the directory: %v", err)
+				}
+				return filesafe.CheckPrivateDir(d)
+			}
+			return &fs.PathError{Op: "open", Path: d, Err: syscall.EIO}
+		})
+		f, err := open(t, t.Context(), path)
+		checkRefusal(t, f, err, dir, []error{syscall.EIO}, []error{ErrKeyFileChanged, ErrUnsafeKeyFile, fs.ErrNotExist})
+	})
 }
 
 // TestUnsafeKeyFile checks each refusal of a key file another user could
@@ -510,12 +601,138 @@ func TestUnsafeKeyFile(t *testing.T) {
 		}
 		checkNoLease(t, path)
 	})
+	// The unprivileged witness of TestForeignKeyFile's real file: the file
+	// is this user's and the euid seen another, and the open is refused
+	// (open(2) EACCES), as for another user's 0600 file. Create on a keyless
+	// KeyFile finds that file at the path: ErrKeyExists, writing nothing.
+	t.Run("another owner, unreadable", func(t *testing.T) {
+		dir := privateDir(t)
+		g := openKeyless(t, filepath.Join(dir, "sealing.key"))
+		path := writeKeyFile(t, dir, text, 0o600)
+		stubGeteuid(t, os.Geteuid()+1)
+		stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+			return nil, nil, openRefused(name, syscall.EACCES)
+		})
+		refused := []error{ErrUnsafeKeyFile, fs.ErrPermission}
+		owned := fmt.Sprintf("owned by uid %d", uint32(os.Geteuid()))
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, refused, []error{ErrKeyFileFormat})
+		if err != nil && !strings.Contains(err.Error(), owned) {
+			t.Errorf("%q does not say %q", err, owned)
+		}
+		checkNoLease(t, path)
+		before := statePath(t, path)
+		checkErr(t, g.Create(t.Context()), path, []error{ErrKeyExists, ErrUnsafeKeyFile, fs.ErrPermission}, nil)
+		checkUnchanged(t, path, before)
+		checkNoLease(t, path)
+	})
+	// A file this user owns and cannot open is not another user's: the
+	// refusal stays the open's, as when the file goes before it is looked at.
+	for _, tc := range []struct {
+		name string
+		gone bool
+	}{{"own file, unreadable", false}, {"unreadable, then gone", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeKeyFile(t, privateDir(t), text, 0o600)
+			if tc.gone {
+				stubGeteuid(t, os.Geteuid()+1)
+			}
+			stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+				if tc.gone {
+					if err := root.Remove(name); err != nil {
+						t.Errorf("remove the key file: %v", err)
+					}
+				}
+				return nil, nil, openRefused(name, syscall.EACCES)
+			})
+			f, err := OpenKeyFile(t.Context(), path)
+			checkRefusal(t, f, err, path, []error{fs.ErrPermission}, []error{ErrUnsafeKeyFile})
+			checkNoLease(t, path)
+		})
+	}
+	// A file this user owns at a mode that refuses its owner the open
+	// (open(2) EACCES; root opens it, so the open is refused for root too)
+	// is refused as a readable file at that mode is, from its Lstat.
+	t.Run("own file at mode 0044, unreadable", func(t *testing.T) {
+		path := writeKeyFile(t, privateDir(t), text, 0o044)
+		stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+			f, fi, err := filesafe.OpenRegularInRootNoFollow(root, name)
+			if err != nil {
+				return f, fi, err
+			}
+			_ = f.Close()
+			return nil, nil, openRefused(name, syscall.EACCES)
+		})
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, []error{ErrUnsafeKeyFile, fs.ErrPermission}, []error{ErrKeyFileFormat})
+		if err != nil && !strings.Contains(err.Error(), "mode 044") {
+			t.Errorf("%q does not say %q", err, "mode 044")
+		}
+		checkNoLease(t, path)
+	})
 	t.Run("mode 0400", func(t *testing.T) {
 		f := openKeyFile(t, writeKeyFile(t, privateDir(t), text, 0o400))
 		if got := f.Sealer().KeyIDs().Current; got != vectorIDs(t)["K1"] {
 			t.Errorf("KeyIDs().Current = %q, want K1's", got)
 		}
 	})
+}
+
+// TestLstatRefused checks a key file whose first Lstat is refused
+// (lstat(2) EACCES: a directory on the path cannot be searched) in a key
+// directory filesafe's CheckPrivateDir refuses for its mode alone: the
+// answer is the directory's refusal, ErrUnsafeKeyFile with
+// filesafe.ErrModeTooOpen, and still matches fs.ErrPermission, the cause
+// the Lstat gave, with no key and no lease.
+func TestLstatRefused(t *testing.T) {
+	path := writeKeyFile(t, privateDir(t), keyFileText(t, "one key"), 0o600)
+	dir := filepath.Dir(path)
+	stubLstatPath(t, func(p string) (fs.FileInfo, error) {
+		if p == path {
+			return nil, &fs.PathError{Op: "lstat", Path: p, Err: syscall.EACCES}
+		}
+		return os.Lstat(p)
+	})
+	stubCheckPrivateDir(t, func(d string) error {
+		if d == dir {
+			return fmt.Errorf("%w: %s (mode 0770)", filesafe.ErrModeTooOpen, d)
+		}
+		return filesafe.CheckPrivateDir(d)
+	})
+	f, err := OpenKeyFile(t.Context(), path)
+	checkRefusal(t, f, err, path, []error{ErrUnsafeKeyFile, filesafe.ErrModeTooOpen, fs.ErrPermission}, nil)
+	checkNoLease(t, path)
+}
+
+// TestSymlinkedAncestor pins docs/key-file.md "Where to put it": only the
+// key directory itself must not be a symlink. A symlink above it resolves,
+// since O_NOFOLLOW refuses a symlink only in the final component (open(2)),
+// so Create, Rotate and a reopen all reach the directory it points into.
+func TestSymlinkedAncestor(t *testing.T) {
+	dir := privateDir(t)
+	target := filepath.Join(dir, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "keys", "sealing.key")
+	f := createKeyFile(t, path)
+	if err := f.Rotate(t.Context()); err != nil {
+		t.Fatalf("Rotate: %v", err)
+	}
+	ids := f.Sealer().KeyIDs()
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := lineIDs(readKeyLines(t, filepath.Join(target, "keys", "sealing.key"))); got != ids {
+		t.Errorf("the file in the target directory holds %+v, want %+v", got, ids)
+	}
+	if got := openKeyFile(t, path).Sealer().KeyIDs(); got != ids {
+		t.Errorf("reopened KeyIDs = %+v, want %+v", got, ids)
+	}
 }
 
 // statInfo is a FileInfo whose Sys is st, the fstat(2) answer ownerModeErr
@@ -582,6 +799,61 @@ func TestKeyFileReadBound(t *testing.T) {
 			checkNoLease(t, path)
 		})
 	}
+}
+
+// resizeAfterOpen makes the open of the key file at path, once, truncate
+// the file to size after the open, so the descriptor's fstat from the open
+// reports another size than a read then finds (truncate(2): a file made
+// longer reads as null bytes; read(2): 0 at end of file).
+func resizeAfterOpen(t *testing.T, path string, size int) {
+	t.Helper()
+	once := true
+	stubOpenRegularNoFollow(t, func(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+		f, fi, err := filesafe.OpenRegularInRootNoFollow(root, name)
+		if err == nil && once && name == filepath.Base(path) {
+			once = false
+			if terr := os.Truncate(filepath.Join(root.Name(), name), int64(size)); terr != nil {
+				t.Errorf("truncate the key file: %v", terr)
+			}
+		}
+		return f, fi, err
+	})
+}
+
+// TestKeyFileShrunk checks a key file that shrinks between its open and its
+// read, which the read cannot tell from a file cut short: fewer bytes than
+// the open descriptor's fstat reported are io.ErrUnexpectedEOF (the io
+// package docs: EOF in the middle of a fixed-size block), never a ring of
+// the bytes read nor ErrKeyFileFormat, at a line boundary, where the bytes
+// read are a one-key file, or within a line. The lease taken for the read
+// is given back.
+func TestKeyFileShrunk(t *testing.T) {
+	two := keyFileText(t, "two keys")
+	cut := len(strings.SplitAfter(two, "\n")[0]) + len(strings.SplitAfter(two, "\n")[1])
+	for _, tc := range []struct {
+		name string
+		size int
+	}{{"at a line boundary", cut}, {"within a line", cut - 20}} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeKeyFile(t, privateDir(t), two, 0o600)
+			resizeAfterOpen(t, path, tc.size)
+			f, err := OpenKeyFile(t.Context(), path)
+			checkRefusal(t, f, err, path, []error{io.ErrUnexpectedEOF}, []error{ErrKeyFileFormat, ErrUnsafeKeyFile})
+			checkNoLease(t, path)
+		})
+	}
+	// A file grown after the open reads more bytes than its fstat reported:
+	// what was read is no file a single write left, so it is no ring.
+	t.Run("grown", func(t *testing.T) {
+		path := writeKeyFile(t, privateDir(t), two, 0o600)
+		resizeAfterOpen(t, path, len(two)+20)
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, nil, []error{io.ErrUnexpectedEOF, ErrKeyFileFormat, ErrUnsafeKeyFile})
+		if err != nil && !strings.Contains(err.Error(), "changed during the read") {
+			t.Errorf("%q does not say %q", err, "changed during the read")
+		}
+		checkNoLease(t, path)
+	})
 }
 
 // TestLease checks that a KeyFile holding a key holds its lease from
@@ -766,7 +1038,7 @@ func checkNoWrite(t *testing.T, f *KeyFile, path string) {
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Lstat(the key file) = %v; want none written", err)
 	}
-	if f.src.lease != nil {
+	if f.st.src.lease != nil {
 		t.Error("the KeyFile holds the lease")
 	}
 	checkNoKey(t, f.Sealer())
@@ -860,6 +1132,44 @@ func TestLeaseAnswers(t *testing.T) {
 			stub(t, path+lockSuffix, tc.answer)
 			checkErr(t, f.Create(callerCtx(t)), path+lockSuffix, tc.is, append([]error{fs.ErrClosed}, tc.isNot...))
 			checkNoWrite(t, f, path)
+		})
+	}
+	// The lock file's open refused (open(2) EACCES) in a key directory
+	// another user took during the wait is that directory's refusal, as for
+	// the lease check, keeping the open's errno.
+	for _, name := range []string{"OpenKeyFile", "Create"} {
+		t.Run(name+" lease refused in another user's directory", func(t *testing.T) {
+			dir := filepath.Join(privateDir(t), "keys")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "sealing.key")
+			var g *KeyFile
+			if name == "OpenKeyFile" {
+				writeKeyFile(t, dir, text, 0o600)
+			} else {
+				g = openKeyless(t, path)
+			}
+			taken := false
+			stubAcquireLease(t, func(_ context.Context, lockPath string) (*filesafe.Lease, error) {
+				taken = true
+				return nil, &fs.PathError{Op: "open", Path: lockPath, Err: syscall.EACCES}
+			})
+			stubCheckPrivateDir(t, func(d string) error {
+				if taken && d == dir {
+					return fmt.Errorf("%w: %w", &filesafe.NotOwnedError{Name: d, Owner: -1, EUID: int64(os.Geteuid())},
+						&fs.PathError{Op: "open", Path: d, Err: syscall.EACCES})
+				}
+				return filesafe.CheckPrivateDir(d)
+			})
+			refused := []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}
+			if g == nil {
+				f, err := OpenKeyFile(t.Context(), path)
+				checkRefusal(t, f, err, dir, refused, []error{ErrKeyFileInUse})
+				return
+			}
+			checkErr(t, g.Create(t.Context()), dir, refused, []error{ErrKeyFileInUse, ErrKeyExists})
+			checkNoWrite(t, g, path)
 		})
 	}
 	t.Run("OpenKeyFile lock path missing, key file gone", func(t *testing.T) {

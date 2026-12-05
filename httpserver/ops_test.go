@@ -174,14 +174,18 @@ func TestListenOpsRefusesNilHandler(t *testing.T) {
 }
 
 func TestListenOpsRefusesInvalidHost(t *testing.T) {
+	const remedy = ": give a bare host name or IP address, with no scheme, path or CIDR prefix"
 	c := opsConfig("127.0.0.1:0")
 	c.Hosts = []string{"ops.example", "http://scraper.example/metrics"}
 	_, err := httpserver.ListenOps(t.Context(), c)
 	if err == nil {
 		t.Fatal("ListenOps accepted a host entry no Host can match")
 	}
-	if !strings.Contains(err.Error(), "http://scraper.example/metrics") {
-		t.Errorf("error %q does not name the bad entry", err)
+	if strings.Contains(err.Error(), "http://scraper.example/metrics") {
+		t.Errorf("error %q quotes the rejected entry; a miswired setting puts a credential there", err)
+	}
+	if want := "httpserver: OpsConfig.Hosts: no Host can match entry 2" + remedy; err.Error() != want {
+		t.Errorf("error = %q, want exactly %q; any part of an entry added to it fails here", err.Error(), want)
 	}
 	if !strings.HasPrefix(err.Error(), "httpserver: OpsConfig.Hosts: ") {
 		t.Errorf("error %q does not name OpsConfig.Hosts when HostsSetting is blank", err)
@@ -190,6 +194,20 @@ func TestListenOpsRefusesInvalidHost(t *testing.T) {
 	_, err = httpserver.ListenOps(t.Context(), c)
 	if err == nil || !strings.HasPrefix(err.Error(), "httpserver: ALLOWED_HOSTS: ") {
 		t.Errorf("error %v does not name HostsSetting, the setting the operator fixes", err)
+	}
+
+	// A blank element, a whitespace-only element and a valid duplicate each
+	// take an index, and both occurrences of a refused duplicate are named, so
+	// the positions an operator counts in this list are 5 and 6.
+	c = opsConfig("127.0.0.1:0")
+	c.HostsSetting = "ALLOWED_HOSTS"
+	c.Hosts = []string{"127.0.0.1", "", " \t", "127.0.0.1", "bad/entry", "bad/entry"}
+	_, err = httpserver.ListenOps(t.Context(), c)
+	if err == nil {
+		t.Fatal("ListenOps accepted two host entries no Host can match")
+	}
+	if want := "httpserver: ALLOWED_HOSTS: no Host can match entries 5, 6" + remedy; err.Error() != want {
+		t.Errorf("error = %q, want exactly %q", err.Error(), want)
 	}
 }
 

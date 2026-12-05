@@ -3,8 +3,8 @@ module github.com/cplieger/go/httpwire
 go 1.27.4
 
 require (
-	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.15
-	github.com/cplieger/go/sealed v1.0.0-dev.5
+	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16
+	github.com/cplieger/go/sealed v1.0.0
 	github.com/cplieger/go/textsafe v1.1.0
 )
 

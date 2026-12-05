@@ -82,8 +82,9 @@ type KeyIDs struct {
 // Sealer seals and opens values under a ring of at most two keys: the
 // current key seals, and the current and previous keys open. Build one with
 // KeyFile.Sealer, New or NewEphemeral. The zero Sealer and a nil *Sealer
-// hold no key, so every call that needs one answers ErrNoKey. A Sealer is
-// safe for concurrent use, and no printer shows its keys.
+// hold no key, so every call that needs one answers ErrNoKey, though Seal
+// and SealAtRest answer ErrTooLarge or ErrShortTTL first. A Sealer is safe
+// for concurrent use, and no printer shows its keys.
 type Sealer struct {
 	src *keySource
 }
@@ -119,6 +120,10 @@ func newSealer(key [keyLen]byte) *Sealer {
 	return &Sealer{src: src}
 }
 
+// loadSealRing is Seal's load of the ring, a seam so a test can complete a
+// Rotate while Seal holds the ring it loaded.
+var loadSealRing = (*Sealer).load
+
 // load returns s's ring, or nil when s holds no key.
 func (s *Sealer) load() *ring {
 	if s == nil {
@@ -133,8 +138,8 @@ func (s *Sealer) load() *ring {
 // key (NIST SP 800-38D §8.3), a repeated nonce reveals the XOR of two
 // payloads and that purpose's authentication key, after which forgeries are
 // trivial (RFC 5116 §5.1.1). It refuses a payload over MaxPayload
-// (ErrTooLarge) and a ttl under one second (ErrShortTTL), and answers
-// ErrNoKey from a Sealer holding none.
+// (ErrTooLarge) and a ttl under one second (ErrShortTTL), with or without a
+// key, and answers ErrNoKey from a Sealer holding none.
 func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (string, error) {
 	if len(payload) > MaxPayload {
 		return "", ErrTooLarge
@@ -142,23 +147,27 @@ func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (strin
 	if ttl < time.Second {
 		return "", ErrShortTTL
 	}
-	r := s.load()
+	// The clock is read before the keys, so a value sealed under a key that
+	// Rotate replaces expires within ttl of that Rotate's return.
+	expiry := time.Now().Add(ttl).Unix()
+	r := loadSealRing(s)
 	if r == nil {
 		return "", ErrNoKey
 	}
 	plain := make([]byte, expiryLen+len(payload))
-	binary.BigEndian.PutUint64(plain, uint64(time.Now().Add(ttl).Unix())) //nolint:gosec // G115: docs/format.md's expiry is two's complement
+	binary.BigEndian.PutUint64(plain, uint64(expiry)) //nolint:gosec // G115: docs/format.md's expiry is two's complement
 	copy(plain[expiryLen:], payload)
 	return seal(r.keys[0], useExpiring, purpose, plain)
 }
 
 // Open returns the payload of a value Seal made for purpose, before its
-// expiry, and current, false when the previous key sealed it, so the caller
-// seals it again. It answers ErrExpired for an authentic value past its
-// expiry, ErrInvalid for any other value it cannot authenticate, one longer
-// than ExpiringLen(MaxPayload) refused before decoding, and ErrNoKey from a
-// Sealer holding none; current is false whenever err is non-nil. The
-// payload is a new slice.
+// expiry, and current, false when the previous key sealed it. Sealing it
+// again would give it a new life: let it expire, and Retire that key once
+// every value Seal made under it has expired. It answers ErrExpired for an
+// authentic value past its expiry, ErrInvalid for any other value it cannot
+// authenticate, one longer than ExpiringLen(MaxPayload) refused before
+// decoding, and ErrNoKey from a Sealer holding none; current is false
+// whenever err is non-nil. The payload is a new slice.
 func (s *Sealer) Open(purpose Purpose, value string) (payload []byte, current bool, err error) {
 	r := s.load()
 	if r == nil {
@@ -182,8 +191,8 @@ func (s *Sealer) Open(purpose Purpose, value string) (payload []byte, current bo
 // payload, with no expiry: a value a store keeps. Open never opens it, and
 // OpenAtRest never opens a Seal value. Its nonce, its 2^32 limit and what a
 // breach of it costs are Seal's. It refuses a payload over
-// MaxAtRestPayload (ErrTooLarge), and answers ErrNoKey from a Sealer
-// holding none.
+// MaxAtRestPayload (ErrTooLarge), with or without a key, and answers
+// ErrNoKey from a Sealer holding none.
 func (s *Sealer) SealAtRest(purpose Purpose, payload []byte) (string, error) {
 	if len(payload) > MaxAtRestPayload {
 		return "", ErrTooLarge
