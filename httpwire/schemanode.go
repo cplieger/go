@@ -501,13 +501,15 @@ func (c *checker) checkString(n *node, s, path string) {
 }
 
 // counts is a schema's length or item bounds as a range; -1 is absent.
+// The bounds widen to int64 first, since maxSafeInteger overflows a 32-bit
+// int.
 func counts(lo, hi int, of RangeUnit) *FieldRange {
 	r := &FieldRange{Of: of}
-	if lo >= 0 && lo <= maxSafeInteger {
-		r.Min = new(int64(lo))
+	if l := int64(lo); l >= 0 && l <= maxSafeInteger {
+		r.Min = &l
 	}
-	if hi >= 0 && hi <= maxSafeInteger {
-		r.Max = new(int64(hi))
+	if h := int64(hi); h >= 0 && h <= maxSafeInteger {
+		r.Max = &h
 	}
 	return r
 }

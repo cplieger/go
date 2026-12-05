@@ -100,7 +100,7 @@ func TestARangeKeepsItsSafeBound(t *testing.T) {
 	}
 	props := doc["components"].(map[string]any)["schemas"].(map[string]any)["ItemBody"].(map[string]any)["properties"].(map[string]any)
 	name := props["name"].(map[string]any)
-	name["minLength"], name["maxLength"] = 2, 9007199254740992
+	name["minLength"], name["maxLength"] = 2, int64(9007199254740992)
 	d := newDecodeAPI(t, mustJSON(t, doc))
 	rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "name", `"a"`))
 	for _, f := range envelopeOf(t, rec).Fields {
