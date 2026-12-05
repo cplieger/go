@@ -14,7 +14,10 @@ import (
 // Gate is one service's admission and learning; an app keeps one per service
 // for the process.
 type Gate struct {
-	trial trial // owed after the gate's own curve hold
+	trial trial // owed after a hold with no stated end, the gate's or its group's
+	// moved is the group hold this gate's learning set, which unlock tells
+	// the other members; its set is false when none.
+	moved groupHold
 	// lastStart is the latest Background start, which Spacing counts from.
 	lastStart time.Time
 	stopErr   error
@@ -54,9 +57,6 @@ type Gate struct {
 	writes writes
 	latest [32]byte // the newest binding's credential key
 	silent bool
-	// groupMoved is this gate's learning moving its group's hold, which
-	// unlock tells the other members.
-	groupMoved bool
 }
 
 // credState is one credential's memory; disabled mirrors a stored record
@@ -310,10 +310,10 @@ func (g *Gate) armEnd(d time.Duration) {
 
 // unlock releases g.mu, then hands the observer each state published under
 // it, so the observer may call back into the gate, and tells the group a
-// hold this gate's learning started.
+// hold this gate's learning set.
 func (g *Gate) unlock() {
-	pending, name, observe, moved := g.pending, g.name, g.cfg.Observer.State, g.groupMoved
-	g.pending, g.groupMoved = nil, false
+	pending, name, observe, moved := g.pending, g.name, g.cfg.Observer.State, g.moved
+	g.pending, g.moved = nil, groupHold{}
 	g.mu.Unlock()
 	if observe != nil && len(pending) > 0 {
 		g.obs.RLock()
@@ -324,9 +324,16 @@ func (g *Gate) unlock() {
 		}
 		g.obs.RUnlock()
 	}
-	if moved {
-		g.group.tell(g)
+	if moved.set {
+		g.group.tell(g, moved)
 	}
+}
+
+// moveGroup marks this member's trial with h, the group hold its own
+// learning set, and has unlock tell the other members; g.mu is held.
+func (g *Gate) moveGroup(h groupHold) {
+	g.oweAfterGroup(h)
+	g.moved = h
 }
 
 // groupHold is the end of g's group's running hold, zero when none runs.

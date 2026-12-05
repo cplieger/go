@@ -310,7 +310,7 @@ func TestHalfOpenRead(t *testing.T) {
 		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
 		burst(t, b1, b2, groupLimit(callgate.Answer{}), groupLimit(callgate.Answer{RetryAfter: 30 * time.Second}))
 		time.Sleep(time.Minute)
-		callsEnter(t, 1, b1, b2)
+		callsEnter(t, 2, b1, b1, b2, b2)
 	})
 	inBubble(t, "group_probe_stated_limit_owes_none", func(t *testing.T) {
 		var s callgate.Set
@@ -374,9 +374,9 @@ func TestHalfOpenRead(t *testing.T) {
 		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
 		burst(t, b1, b2, groupLimit(callgate.Answer{RetryAfter: 2 * time.Minute}), groupLimit(callgate.Answer{}))
 		time.Sleep(2 * time.Minute)
-		callsEnter(t, 1, b1, b2)
+		callsEnter(t, 2, b1, b1, b2, b2)
 	})
-	inBubble(t, "group_trial_pool_limit_holds_pool_alone", func(t *testing.T) {
+	inBubble(t, "member_trial_pool_limit_holds_pool_alone", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
 		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
@@ -384,33 +384,35 @@ func TestHalfOpenRead(t *testing.T) {
 		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{})))
 		time.Sleep(time.Minute)
 		_ = b1.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(10 * time.Minute)})))
+		callsEnter(t, 1, b2, b2)
 		callsEnter(t, 2, b2, b2)
 	})
-	inBubble(t, "group", func(t *testing.T) {
+	inBubble(t, "group_members_each_owe_one", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
 		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
 		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		_, b3 := add(t, &s, st, "installation:3", nil, callgate.InGroup("app:1"))
 		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{})))
-		time.Sleep(time.Minute)
-		var entered atomic.Int32
-		release := make(chan struct{})
-		trial := entering(t, b1, callgate.Background, &entered, release, nil)
-		synctest.Wait()
-		waiter := entering(t, b2, callgate.Background, &entered, release, nil)
-		synctest.Wait()
-		if n := entered.Load(); n != 1 {
-			t.Errorf("%d calls ran across the group before its trial answered, want 1", n)
+		if called, _ := ran(t, b2, callgate.Person); called {
+			t.Error("a member ran during its group's hold")
 		}
-		close(release)
-		if err := <-trial; err != nil {
-			t.Errorf("the trial: %v", err)
-		}
-		if err := <-waiter; err != nil {
-			t.Errorf("the other member's call: %v, want it run once the trial passed", err)
-		}
+		time.Sleep(30 * time.Second)
+		_, b4 := add(t, &s, st, "installation:4", nil, callgate.InGroup("app:1"))
+		time.Sleep(30 * time.Second)
+		callsEnter(t, 4, b1, b1, b2, b2, b3, b3, b4, b4)
+		callsEnter(t, 8, b1, b1, b2, b2, b3, b3, b4, b4)
 	})
-	inBubble(t, "group_limit_holds_group_on_next_step", func(t *testing.T) {
+	inBubble(t, "joined_during_stated_group_hold_owes_one", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
+		_ = b1.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 2 * time.Minute})))
+		_, b2 := add(t, &s, st, "installation:2", nil, callgate.InGroup("app:1"))
+		time.Sleep(2 * time.Minute)
+		callsEnter(t, 3, b1, b1, b2, b2)
+	})
+	inBubble(t, "member_trial_secondary_holds_that_member", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
 		_, b1 := add(t, &s, st, "installation:1", nil, callgate.InGroup("app:1"))
@@ -420,13 +422,20 @@ func TestHalfOpenRead(t *testing.T) {
 		var entered atomic.Int32
 		release := make(chan struct{})
 		trial := entering(t, b1, callgate.Background, &entered, release, secondary())
+		other := entering(t, b2, callgate.Background, &entered, release, nil)
 		synctest.Wait()
-		waiter := entering(t, b2, callgate.Background, &entered, release, nil)
-		synctest.Wait()
+		if n := entered.Load(); n != 2 {
+			t.Errorf("%d calls ran after the group's hold, want each member's own trial", n)
+		}
 		start := time.Now()
 		close(release)
 		<-trial
-		refusedUntil(t, <-waiter, "upstream_held", start.Add(2*time.Minute))
+		if err := <-other; err != nil {
+			t.Errorf("the other member's trial: %v", err)
+		}
+		_, err := ran(t, b1, callgate.Person)
+		refusedUntil(t, err, "upstream_held", start.Add(time.Minute))
+		callsEnter(t, 2, b2, b2)
 	})
 	inBubble(t, "wait_ends_with_its_caller", func(t *testing.T) {
 		b := newGate(t, newStore()).Bind(secret("key-a"))

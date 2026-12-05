@@ -93,8 +93,7 @@ func (g *Gate) succeeded(key [32]byte) {
 func (g *Gate) hold(cfg *Config, a Answer) {
 	now := time.Now()
 	if a.Scope == ScopeGroup && g.group != nil {
-		g.group.hold(a, now, g.logger, g.name)
-		g.groupMoved = true
+		g.moveGroup(g.group.hold(a, now, g.logger, g.name))
 		g.publish(now)
 		return
 	}
@@ -104,8 +103,10 @@ func (g *Gate) hold(cfg *Config, a Answer) {
 	if end.After(g.holds[pool]) {
 		g.holds[pool] = end
 	}
-	if secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil && g.group.corroborate(g, a, now, g.logger) {
-		g.groupMoved = true
+	if secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil {
+		if h, held := g.group.corroborate(g, a, now, g.logger); held {
+			g.moveGroup(h)
+		}
 	}
 	g.publish(now)
 }

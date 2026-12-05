@@ -84,8 +84,9 @@ func (s *Set) Add(key string, cfg Config, opts ...AddOption) (*Gate, error) { //
 		grp = s.group(o.group)
 	}
 	g := build(&cfg, key, cfg.Service+"/"+key, grp)
+	var heldUntil time.Time
 	if grp != nil {
-		grp.join(g)
+		heldUntil = grp.join(g, time.Now())
 	}
 	if s.gates == nil {
 		s.gates = map[string]*Gate{}
@@ -93,6 +94,9 @@ func (s *Set) Add(key string, cfg Config, opts ...AddOption) (*Gate, error) { //
 	s.gates[key] = g
 	s.mu.Unlock()
 	g.mu.Lock()
+	// The joiner never heard how the running hold began, so it owes a
+	// trial at its end whether that end was stated or not.
+	g.trial.after = heldUntil
 	g.publish(time.Now())
 	g.unlock()
 	return g, nil
@@ -224,22 +228,36 @@ const (
 )
 
 // group is gates that act for one actor. Its lock is taken under a gate's,
-// never the other way round.
+// never the other way round. It keeps no trial: each member owes its own
+// after a group hold (oweAfterGroup).
 type group struct {
 	until   time.Time // the group's hold
 	lastEnd time.Time // the end of the latest group hold
 	members map[*Gate]struct{}
 	seen    map[*Gate]time.Time // each member's latest secondary limit
-	trial   trial
 	name    string
 	step    int
 	mu      sync.Mutex
 }
 
-func (gr *group) join(g *Gate) {
+// groupHold is what one group limit tells each member's trial: end is the
+// hold's end, or with no stated end the running hold's; set is false for
+// no hold at all.
+type groupHold struct {
+	end         time.Time
+	stated, set bool
+}
+
+// join adds g and returns the end of the group's running hold, zero when
+// none runs.
+func (gr *group) join(g *Gate, now time.Time) time.Time {
 	gr.mu.Lock()
+	defer gr.mu.Unlock()
 	gr.members[g] = struct{}{}
-	gr.mu.Unlock()
+	if gr.until.After(now) {
+		return gr.until
+	}
+	return time.Time{}
 }
 
 func (gr *group) leave(g *Gate) {
@@ -251,7 +269,7 @@ func (gr *group) leave(g *Gate) {
 
 // corroborate records g's secondary limit and holds the group when another
 // member drew one inside the minute, so one gate's burst never holds it.
-func (gr *group) corroborate(g *Gate, a Answer, now time.Time, logger *slog.Logger) bool {
+func (gr *group) corroborate(g *Gate, a Answer, now time.Time, logger *slog.Logger) (groupHold, bool) {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
 	maps.DeleteFunc(gr.seen, func(_ *Gate, at time.Time) bool { return now.Sub(at) >= corroboration })
@@ -260,50 +278,43 @@ func (gr *group) corroborate(g *Gate, a Answer, now time.Time, logger *slog.Logg
 		other = other || m != g
 	}
 	gr.seen[g] = now
-	if other {
-		gr.holdLocked(a, now, logger, g.name)
+	if !other {
+		return groupHold{}, false
 	}
-	return other
+	return gr.holdLocked(a, now, logger, g.name), true
 }
 
 // hold is a ScopeGroup answer on member gate.
-func (gr *group) hold(a Answer, now time.Time, logger *slog.Logger, gate string) {
+func (gr *group) hold(a Answer, now time.Time, logger *slog.Logger, gate string) groupHold {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
-	gr.holdLocked(a, now, logger, gate)
+	return gr.holdLocked(a, now, logger, gate)
 }
 
 // holdLocked holds the group until the answer's stated end, else on its
 // backoff, which steps only on a fresh hold after the last one ended and
-// never on a success; an answer with no stated end owes a trial at the
-// hold's end; gr.mu is held.
-func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate string) {
+// never on a success. One with no stated end meeting a running hold adds no
+// hold, and every member owes a trial at that hold's end; gr.mu is held.
+func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate string) groupHold {
 	end, stated := statedEnd(a, now)
 	if !stated {
 		if gr.until.After(now) {
-			if gr.trial.after.Before(gr.until) {
-				gr.trial.after = gr.until
-			}
-			return
+			return groupHold{end: gr.until, set: true}
 		}
 		if !gr.lastEnd.IsZero() && now.Sub(gr.lastEnd) >= groupQuiet {
 			gr.step = 0
 		}
 		end = now.Add(min(groupFirst<<min(gr.step, 6), groupMax))
 		gr.step++
-		gr.trial.after = end
 	}
 	end = capHold(end, now, logger, gate)
-	if stated && !end.Before(gr.trial.after) {
-		// A stated end owes no trial, unless a backoff hold runs past it.
-		gr.trial.after = time.Time{}
-	}
 	if end.After(gr.until) {
 		gr.until = end
 	}
 	if end.After(gr.lastEnd) {
 		gr.lastEnd = end
 	}
+	return groupHold{end: end, stated: stated, set: true}
 }
 
 // heldUntil is the group's hold end, zero when none runs.
@@ -316,9 +327,10 @@ func (gr *group) heldUntil(now time.Time) time.Time {
 	return time.Time{}
 }
 
-// tell republishes every member but from, so each one's observer and end
-// timer meet the group's new hold.
-func (gr *group) tell(from *Gate) {
+// tell marks every member but from with h and republishes it, so each
+// one's trial, observer and end timer meet the group's new hold. It runs
+// with no gate's lock held, so it takes each member's alone.
+func (gr *group) tell(from *Gate, h groupHold) {
 	gr.mu.Lock()
 	others := make([]*Gate, 0, len(gr.members))
 	for m := range gr.members {
@@ -329,6 +341,7 @@ func (gr *group) tell(from *Gate) {
 	gr.mu.Unlock()
 	for _, m := range others {
 		m.mu.Lock()
+		m.oweAfterGroup(h)
 		m.publish(time.Now())
 		m.unlock()
 	}

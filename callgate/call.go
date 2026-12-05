@@ -167,7 +167,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	}
 	var end callEnd
 	// Deferred, so a fn that panics still hands its trial on.
-	defer func() { b.g.endTrials(run, end.answer, end.result == resultOK) }()
+	defer func() { b.g.endTrial(run, end.answer, end.result == resultOK) }()
 	if act {
 		if cerr := ctx.Err(); cerr != nil {
 			b.g.giveBack(paced)
@@ -188,54 +188,53 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 
 // admit is the admission rules, the first-call record check included,
 // waiting while another call's trial runs. It returns the Config the call
-// runs under and, when take is set, the trials it runs.
-func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, trials, error) {
+// runs under and, when take is set, whether it runs the trial.
+func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, bool, error) {
 	for {
 		if err := b.checkRecord(ctx); err != nil {
-			return Config{}, trials{}, err
+			return Config{}, false, err
 		}
 		cfg, wait, run, err := b.admitOnce(c, take)
 		if err != nil || wait == nil {
 			return cfg, run, err
 		}
 		if err := b.g.waitTrial(ctx, wait); err != nil {
-			return Config{}, trials{}, err
+			return Config{}, false, err
 		}
 	}
 }
 
-func (b *Binding) admitOnce(c Class, take bool) (Config, <-chan struct{}, trials, error) {
+func (b *Binding) admitOnce(c Class, take bool) (cfg Config, wait <-chan struct{}, run bool, err error) {
 	if b.released.Load() {
-		return Config{}, nil, trials{}, ErrReleased
+		return Config{}, nil, false, ErrReleased
 	}
 	g := b.g
-	if err := g.left(); err != nil {
-		return Config{}, nil, trials{}, err
+	if gone := g.left(); gone != nil {
+		return Config{}, nil, false, gone
 	}
 	g.mu.Lock()
 	defer g.unlock()
 	cred := g.credential(b.key)
-	if wait, err := b.credentialAdmits(cred); wait != nil || err != nil {
-		return Config{}, wait, trials{}, err
+	if wait, err = b.credentialAdmits(cred); wait != nil || err != nil {
+		return Config{}, wait, false, err
 	}
 	now := time.Now()
 	if until := g.wholeHold(now); until.After(now) {
-		return Config{}, nil, trials{}, g.refuse(CodeHeld, until)
+		return Config{}, nil, false, g.refuse(CodeHeld, until)
 	}
 	if cred.authUntil.After(now) {
-		return Config{}, nil, trials{}, g.refuse(CodeCredentialWait, cred.authUntil)
+		return Config{}, nil, false, g.refuse(CodeCredentialWait, cred.authUntil)
 	}
 	if c == Background {
 		if g.cool.until.After(now) {
-			return Config{}, nil, trials{}, g.refuse(CodeCooling, g.cool.until)
+			return Config{}, nil, false, g.refuse(CodeCooling, g.cool.until)
 		}
 		if until, capped := g.paced(now); capped {
-			return Config{}, nil, trials{}, g.refuse(CodePaced, until)
+			return Config{}, nil, false, g.refuse(CodePaced, until)
 		}
 	}
-	wait, run := g.gateTrials(now, take)
-	if wait != nil {
-		return Config{}, wait, trials{}, nil
+	if wait, run = g.gateTrials(now, take); wait != nil {
+		return Config{}, wait, false, nil
 	}
 	return g.cfg, nil, run, nil
 }
