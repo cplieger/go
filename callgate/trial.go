@@ -78,6 +78,6 @@ func (g *Gate) waitTrial(ctx context.Context, wait <-chan struct{}) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-g.stop:
-		return g.stopErr
+		return errLeft
 	}
 }

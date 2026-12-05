@@ -29,7 +29,7 @@ const (
 // attempts is what g's Wrap saw of one call's attempts; act is set under
 // Act, where every attempt that may write needs a known write fact.
 type attempts struct {
-	g   *Gate
+	b   *Binding
 	tr  trail
 	mu  sync.Mutex
 	act bool
@@ -111,7 +111,7 @@ func classOf(ctx context.Context) Class {
 }
 
 // Call admits a call of class c, runs fn and learns from its error. A
-// refusal, with fn never run, is ErrReleased or a *RefusedError. When ctx
+// refusal, with fn never run, is a *RefusedError. When ctx
 // ended and fn failed, Call returns ctx's error and learns nothing. A
 // Deferred answer comes back as an upstream_reserve *RefusedError wrapping
 // fn's error; every other error comes back as fn returned it. After a hold
@@ -148,13 +148,15 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	if c == Background {
 		var err error
 		if paced, err = b.g.pace(ctx); err != nil {
-			return callEnd{result: resultCanceled}, err
+			err = b.g.stopped(err)
+			return callEnd{result: refusalResult(err)}, err
 		}
 	}
 	if c != Held {
 		if err := b.g.slots.acquire(ctx, c == Person || ctx.Value(priorityKey) != nil); err != nil {
 			b.g.giveBack(paced)
-			return callEnd{result: resultCanceled}, b.g.stopped(err)
+			err = b.g.stopped(err)
+			return callEnd{result: refusalResult(err)}, err
 		}
 		defer b.g.slots.release()
 	}
@@ -178,7 +180,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
-	seen := &attempts{g: b.g, act: act}
+	seen := &attempts{b: b, act: act}
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
@@ -199,21 +201,19 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, bool, 
 			return cfg, run, err
 		}
 		if err := b.g.waitTrial(ctx, wait); err != nil {
-			return Config{}, false, err
+			return Config{}, false, b.g.stopped(err)
 		}
 	}
 }
 
 func (b *Binding) admitOnce(c Class, take bool) (cfg Config, wait <-chan struct{}, run bool, err error) {
-	if b.released.Load() {
-		return Config{}, nil, false, ErrReleased
-	}
 	g := b.g
-	if gone := g.left(); gone != nil {
-		return Config{}, nil, false, gone
-	}
 	g.mu.Lock()
 	defer g.unlock()
+	err = g.leftRefusal(g.cfg.Service, b.released.Load())
+	if err != nil {
+		return Config{}, nil, false, err
+	}
 	cred := g.credential(b.key)
 	if wait, err = b.credentialAdmits(cred); wait != nil || err != nil {
 		return Config{}, wait, false, err
@@ -362,9 +362,6 @@ func refusalResult(err error) string {
 	if re, ok := errors.AsType[*RefusedError](err); ok {
 		return string(re.Code)
 	}
-	if errors.Is(err, ErrReleased) {
-		return "released"
-	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return resultCanceled
 	}
@@ -390,11 +387,23 @@ func (g *Gate) observeCall(c Class, result string, took time.Duration) {
 // meets no record written after its own delete.
 func (b *Binding) live() bool { return !b.released.Load() && b.g.left() == nil }
 
-// stopped is err from a wait, ErrRemoved or ErrClosed when the gate left its
-// Set during it.
+// stopped is err from a wait, the gate_removed refusal when the gate left
+// its Set during it.
 func (g *Gate) stopped(err error) error {
 	if errors.Is(err, errLeft) {
-		return g.left()
+		return g.leftRefusal(g.config().Service, false)
 	}
 	return err
+}
+
+// leftRefusal is the refusal of a call or attempt on a released binding or a
+// gate that left its Set, nil for neither; svc is the gate's Service.
+func (g *Gate) leftRefusal(svc string, released bool) error {
+	if released {
+		return &RefusedError{Code: CodeBindingReleased, Service: svc, Err: ErrReleased}
+	}
+	if gone := g.left(); gone != nil {
+		return &RefusedError{Code: CodeGateRemoved, Service: svc, Err: gone}
+	}
+	return nil
 }

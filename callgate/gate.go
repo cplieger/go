@@ -195,8 +195,9 @@ func (g *Gate) Bind(credential masked.Secret) *Binding {
 	return &Binding{g: g, credential: credential, key: key}
 }
 
-// Release answers every later call ErrReleased; calls still running learn
-// only their Limited answers. It never blocks.
+// Release refuses every later call and attempt on b with a binding_released
+// refusal wrapping ErrReleased; calls still running learn only their Limited
+// answers. It never blocks.
 func (b *Binding) Release() { b.released.Store(true) }
 
 // State returns the service's state now: a disabled credential first, then a

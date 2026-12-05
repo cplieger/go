@@ -182,8 +182,8 @@ type WriteStore interface {
 // Service, or its key in a Set.
 type Observer struct {
 	// Call fires once per call with its class, its result (ok, refused,
-	// limited, transient, deferred, released, canceled, error, or the
-	// refusal's code) and the time it ran after admission.
+	// limited, transient, deferred, canceled, error, or the refusal's code)
+	// and the time it ran after admission.
 	Call func(gate string, c Class, result string, took time.Duration)
 	// State fires when the gate's State changes, its Until passing included,
 	// so a page hears a hold or a wait end with no call made.

@@ -7,7 +7,8 @@ import (
 )
 
 // Wrap returns the per-attempt round tripper over next. It refuses an
-// attempt with a *RefusedError and sends it nowhere: inside Act one whose
+// attempt with a *RefusedError and sends it nowhere: one on a gate that left
+// its Set or, inside a call, on a released binding, inside Act one whose
 // write fact is unknown, one on a held pool, a Background one at its pool's
 // time cap, and a write the WriteCap counts that finds a window full or
 // cannot be committed. Every attempt sent adds its response time to the
@@ -29,17 +30,19 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		pool = cfg.PoolOf(r)
 	}
 	seen, _ := r.Context().Value(sentKey).(*attempts)
-	if seen != nil && seen.g != g {
+	if seen != nil && seen.b.g != g {
 		seen = nil
 	}
 	write, known := cfg.writeOf(r)
 	if seen != nil {
 		seen.arrive()
 	}
-	var err error
-	if seen != nil && seen.act && !known {
+	err := g.leftRefusal(cfg.Service, seen != nil && seen.b.released.Load())
+	switch {
+	case err != nil:
+	case seen != nil && seen.act && !known:
 		err = g.writeUnclassified(r)
-	} else {
+	default:
 		err = g.admitSend(r, &cfg, pool, write, known)
 	}
 	if err != nil {

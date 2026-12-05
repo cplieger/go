@@ -219,7 +219,7 @@ func TestObserverCall(t *testing.T) {
 			{callgate.Person, "limited", 0},
 			{callgate.Held, "upstream_held", 0},
 			{callgate.Person, "canceled", 0},
-			{callgate.Person, "released", 0},
+			{callgate.Person, "binding_released", 0},
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("Observer.Call =\n%v\nwant\n%v", got, want)

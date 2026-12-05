@@ -24,6 +24,11 @@ const (
 	// safe and whose write fact Config.WriteOf does not know: a fault in the
 	// app's code, never an answer for its client.
 	CodeWriteUnclassified errcode.Code = "write_unclassified"
+	// CodeBindingReleased and CodeGateRemoved are a call or attempt on a
+	// released binding or on a gate that left its Set: faults in the app's
+	// code, never answers for its client.
+	CodeBindingReleased errcode.Code = "binding_released"
+	CodeGateRemoved     errcode.Code = "gate_removed"
 )
 
 // RefusedError is the gate refusing a call or an attempt; nothing was sent.
@@ -31,7 +36,9 @@ type RefusedError struct {
 	// Until is when the refusal's cause ends, zero when it names none.
 	Until time.Time
 	// Err is the cause behind the refusal: the client's own error for
-	// upstream_reserve, the store's for store_unavailable.
+	// upstream_reserve, the store's for store_unavailable, and the sentinel
+	// for binding_released (ErrReleased), gate_removed (ErrRemoved or
+	// ErrClosed) and write_unclassified.
 	Err     error
 	Code    errcode.Code
 	Service string
@@ -55,7 +62,7 @@ func (e *RefusedError) Error() string {
 func (e *RefusedError) Unwrap() error { return e.Err }
 
 var (
-	// ErrReleased answers a call on a released binding.
+	// ErrReleased is what a binding_released refusal wraps.
 	ErrReleased = errors.New("callgate: the binding was released")
 	// ErrActionClass answers Act with Held.
 	ErrActionClass = errors.New("callgate: Held is no action class")

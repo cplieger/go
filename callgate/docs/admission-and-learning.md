@@ -20,7 +20,7 @@ Two gates can share a credential. Each keeps its own state and its own disable r
 
 `Call` admits a call before its function runs, and again after the wait for a slot, because a hold may have started meanwhile. In order:
 
-1. A released binding answers `ErrReleased`, a gate removed from its `Set` answers `ErrRemoved`, and a gate of a closed `Set` answers `ErrClosed`.
+1. A released binding answers `binding_released` wrapping `ErrReleased`, and a gate removed from its `Set` or of a closed `Set` answers `gate_removed` wrapping `ErrRemoved` or `ErrClosed`. `Wrap` refuses each attempt the same way, so `fn` sends nothing after `Release`, `Remove` or `Close`.
 2. The credential's first call reads the gate's stored disable records. A record that matches the credential disables it. Records naming other credentials are left alone, so a new credential never clears a refused sibling. Records that cannot be read or checked refuse the call with `upstream_credential_wait` for 5 seconds, so a disabled key is never sent on a guess.
 3. A disabled credential answers `upstream_credential_disabled`.
 4. A hold of the whole service answers `upstream_held` for every class. A pool hold refuses no call here, because a call names no pool before it sends. `Wrap` refuses each attempt on a held pool instead.
@@ -85,7 +85,7 @@ Once a hold with no stated end has passed, the first call of any class runs alon
 
 `Config.Observer` has two functions, either of which may be nil, and both run with no gate lock held:
 
-- `Call` fires once per call with the gate's name, the class, the result and the time the call ran after admission. The result is `ok`, `refused`, `limited`, `transient`, `deferred`, `released`, `canceled`, `error`, or the refusal's code.
+- `Call` fires once per call with the gate's name, the class, the result and the time the call ran after admission. The result is `ok`, `refused`, `limited`, `transient`, `deferred`, `canceled`, `error`, or the refusal's code.
 - `State` fires when the state changes. A state's `Until` passing is a change, so an open page hears a hold or a wait end with no call made.
 
 The app owns its metrics and log lines, so callgate imports no metrics library.

@@ -41,11 +41,11 @@ func InGroup(name string) AddOption {
 }
 
 var (
-	// ErrRemoved answers a call on a gate removed from its Set, and every
-	// call that was waiting for a slot or its spacing when it was removed.
+	// ErrRemoved is what a gate_removed refusal of a gate removed from its
+	// Set wraps, and Forget's answer on that gate.
 	ErrRemoved = errors.New("callgate: the gate was removed")
-	// ErrClosed answers a call on a gate of a closed Set, the calls that
-	// were waiting when it closed, and Add after Close.
+	// ErrClosed is what a gate_removed refusal of a gate of a closed Set
+	// wraps, Forget's answer on that gate, and Add's after Close.
 	ErrClosed = errors.New("callgate: the set was closed")
 )
 
@@ -124,8 +124,9 @@ func (s *Set) Get(key string) (*Gate, bool) {
 	return g, ok
 }
 
-// Remove takes key's gate out of s: every call waiting for a slot or its
-// spacing answers ErrRemoved, every later call does too, and its group's
+// Remove takes key's gate out of s: every call waiting for a slot, its
+// spacing or a trial answers a gate_removed refusal wrapping ErrRemoved, as
+// does every later call and attempt, and its group's
 // hold stays on the rest of the group. Its disable records stay, so the key
 // added again still refuses its refused credentials; an app forgets them one
 // by one with ForgetRecord. Calls already running finish, and a refusal

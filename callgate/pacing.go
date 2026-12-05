@@ -21,8 +21,8 @@ type slots struct {
 	mu    sync.Mutex
 }
 
-// errLeft ends a slot wait when its gate leaves its Set; the gate answers it
-// as its own ErrRemoved or ErrClosed.
+// errLeft ends a slot, spacing or trial wait when its gate leaves its Set;
+// Gate.stopped turns it into the gate_removed refusal.
 var errLeft = errors.New("callgate: the gate left its set")
 
 func (s *slots) acquire(ctx context.Context, first bool) error {
@@ -102,7 +102,7 @@ func (g *Gate) pace(ctx context.Context) (start, error) {
 	case <-ctx.Done():
 		err = ctx.Err()
 	case <-g.stop:
-		err = g.stopErr
+		err = errLeft
 	}
 	g.giveBack(s)
 	return start{}, err

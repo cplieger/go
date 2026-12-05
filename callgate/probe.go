@@ -23,8 +23,9 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	if err == nil {
 		err = g.slots.acquire(ctx, true)
 		if err != nil {
-			result = resultCanceled
-			return false, g.stopped(err)
+			err = g.stopped(err)
+			result = refusalResult(err)
+			return false, err
 		}
 		defer g.slots.release()
 		err = g.admitProbe()
@@ -60,11 +61,11 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 }
 
 func (g *Gate) admitProbe() error {
-	if err := g.left(); err != nil {
-		return err
-	}
 	g.mu.Lock()
 	defer g.unlock()
+	if err := g.leftRefusal(g.cfg.Service, false); err != nil {
+		return err
+	}
 	now := time.Now()
 	if until := g.wholeHold(now); until.After(now) {
 		return g.refuse(CodeHeld, until)
