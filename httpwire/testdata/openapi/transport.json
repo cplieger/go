@@ -1,6 +1,17 @@
 {
   "components": {
     "schemas": {
+      "Hint": {
+        "properties": {
+          "hint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hint"
+        ],
+        "type": "object"
+      },
       "Note": {
         "properties": {
           "id": {
@@ -219,6 +230,33 @@
           }
         },
         "summary": "Save a note"
+      }
+    },
+    "/api/session": {
+      "post": {
+        "description": "Signs in or out as the named account.",
+        "operationId": "session.change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Hint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Change the session"
       }
     },
     "/api/users": {

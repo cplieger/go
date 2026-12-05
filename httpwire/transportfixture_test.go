@@ -41,6 +41,7 @@ type transportAnswer struct {
 	Answer       *transportAnswer   `json:"answer"`
 	Headers      map[string]*string `json:"headers"`
 	RetryAfterMS *int64             `json:"retryAfterMs"`
+	AccountHint  *string            `json:"accountHint"`
 	Kind         string             `json:"kind"`
 	Code         string             `json:"code"`
 	Body         string             `json:"body"`
@@ -80,6 +81,7 @@ type transportCase struct {
 		} `json:"account"`
 	} `json:"opts"`
 	Exchanges []struct {
+		Account *string         `json:"account"`
 		Answer  transportAnswer `json:"answer"`
 		Request struct {
 			Headers map[string]string `json:"headers"`
@@ -105,8 +107,8 @@ func (c *transportCase) key() *string {
 	return c.Opts.Key
 }
 
-// session reports whether the case runs in a session realm, whose answers
-// TestTransportFixtureAnswersAreTheBinders does not serve.
+// session reports whether the case runs in a session realm, the only one
+// that sends Account-Expect.
 func (c *transportCase) session() bool {
 	return c.Opts != nil && c.Opts.Account != nil && c.Opts.Account.Mode == "session"
 }
@@ -118,6 +120,28 @@ func (c *transportCase) authorization() string {
 		return ""
 	}
 	return c.Opts.Account.Credential.Authorization
+}
+
+// expectsOwn reports a request whose Account-Expect names the account the
+// server answers it under, which the binder admits; an account_mismatch to
+// it is the handler's.
+func (c *transportCase) expectsOwn() bool {
+	x := c.Exchanges[len(c.Exchanges)-1]
+	return x.Request.Headers["Account-Expect"] == c.wantHint()
+}
+
+// wantHint is the Account-Hint, as an sf-string, the server answers the
+// last exchange with: the hint a sign-in names, else its own session's.
+func (c *transportCase) wantHint() string {
+	x := c.Exchanges[len(c.Exchanges)-1]
+	hint := x.Account
+	if a := c.last(); a.AccountHint != nil {
+		hint = a.AccountHint
+	}
+	if hint == nil {
+		return `""`
+	}
+	return `"` + *hint + `"`
 }
 
 // last is the answer the case's result comes from, a delay's own answer.
@@ -323,6 +347,9 @@ type (
 	transportNudge struct {
 		Kind string `json:"kind"`
 	}
+	transportHint struct {
+		Hint string `json:"hint"`
+	}
 	transportID struct {
 		ID transportIDValue `json:"id"`
 	}
@@ -332,8 +359,8 @@ type (
 func (transportIDValue) MaxBytes() int { return 64 }
 
 // transportTable is the Go table of the fixture's rows, as wiregen's
-// testdata/transport declares them, with files.read beside them; its
-// catalog adds the guard's codes to NewCatalog's.
+// testdata/transport declares them, with files.read and session.change
+// beside them; its catalog adds the guard's codes to NewCatalog's.
 func transportTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
@@ -359,11 +386,29 @@ func transportTable(t *testing.T) *httpwire.Table {
 				Response: reflect.TypeFor[transportNudge](), Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Access: public, Held: true,
 			},
 			{
+				Name: "session.change", Method: http.MethodPost, Path: "/session", Summary: "Change the session", Description: "Signs in or out as the named account.",
+				Request: reflect.TypeFor[transportHint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
+			},
+			{
 				Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
 				Params: reflect.TypeFor[transportID](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public,
 			},
 		},
 	}
+}
+
+// transportGuard signs the request in as the exchange's account, none
+// when it names no account.
+type transportGuard struct {
+	fixtureGuard
+	account *string
+}
+
+func (g transportGuard) AccountHint(*http.Request) (string, bool) {
+	if g.account == nil {
+		return "", false
+	}
+	return *g.account, true
 }
 
 // binderCodes are the refusals the binder writes from the request alone;
@@ -373,6 +418,7 @@ var binderCodes = []string{"wire_mismatch", "idempotency_key_reused", "idempoten
 // transportServer answers the case in a through the Go binder.
 type transportServer struct {
 	a       *transportAnswer
+	account *string
 	store   *memStore
 	held    chan struct{} // set: users.register waits on it
 	running chan struct{}
@@ -426,6 +472,17 @@ func (s *transportServer) bindings() []httpwire.Binding {
 		httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[transportNudge], error) {
 			return transportStatus[transportNudge](s)
 		}),
+		httpwire.BindRaw("session.change", func(w http.ResponseWriter, r *http.Request) error {
+			v, err := transportData[transportHint](s)
+			if err != nil {
+				return err
+			}
+			if s.a.AccountHint != nil {
+				httpwire.SetAccountHint(r.Context(), *s.a.AccountHint)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			return json.NewEncoder(w).Encode(v)
+		}),
 		httpwire.BindRaw("files.read", func(w http.ResponseWriter, _ *http.Request) error {
 			if err := s.refusal(); err != nil {
 				return err
@@ -445,7 +502,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	}
 	s.store = newMemStore()
 	api, err := httpwire.New(transportTable(t), s.bindings(),
-		httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{}),
+		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
 		httpwire.WithCredential(func(*http.Request) string { return "s:transport" }),
 		httpwire.WithCursorOwner(func(*http.Request) string { return "u:transport" }),
 		httpwire.WithKeyRate(fixtureLimiter(t), func(*http.Request) (string, bool) { return "", false }),
@@ -487,8 +544,8 @@ func sendCase(api http.Handler, c *transportCase, version string, body []byte, t
 func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder, string) {
 	t.Helper()
 	a := c.last()
-	s := &transportServer{a: a}
-	if slices.Contains(binderCodes, a.Code) {
+	s := &transportServer{a: a, account: c.Exchanges[len(c.Exchanges)-1].Account}
+	if slices.Contains(binderCodes, a.Code) || a.Code == "account_mismatch" && !c.expectsOwn() {
 		s.a = &transportAnswer{Kind: "answer", Status: http.StatusCreated, Data: json.RawMessage(`{"id":"u0","name":"first"}`)}
 	}
 	api, version := transportAPI(t, s)
@@ -528,7 +585,7 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	for i := range f.Cases {
 		c := &f.Cases[i]
 		a := c.last()
-		if a == nil || (a.Kind != "answer" && a.Kind != "refuse") || c.session() {
+		if a == nil || (a.Kind != "answer" && a.Kind != "refuse") {
 			continue
 		}
 		served++
@@ -543,6 +600,14 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 			}
 			if vs := rec.Header().Values("Wire-Version"); len(vs) != 1 || vs[0] != version {
 				t.Errorf("Wire-Version %q, want the document's %q once", vs, version)
+			}
+			if _, overlaid := a.Headers["Account-Hint"]; !overlaid {
+				if got, want := rec.Header().Values("Account-Hint"), c.wantHint(); len(got) != 1 || got[0] != want {
+					t.Errorf("Account-Hint %q, want %s once", got, want)
+				}
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control %q, the fake's is no-store", got)
 			}
 			head := c.Spec.Method == http.MethodHead
 			media, _, _ := mime.ParseMediaType(rec.Header().Get("Content-Type"))
