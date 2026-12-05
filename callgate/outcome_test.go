@@ -468,6 +468,59 @@ func TestCooldownRules(t *testing.T) {
 	})
 }
 
+func TestCooldownClear(t *testing.T) {
+	d := map[string]time.Duration{"rescan": 2 * time.Minute, "search": 10 * time.Minute}
+	inBubble(t, "clears_key", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		c.Start("rescan", "item-1", callgate.OutcomeOK)
+		c.Clear("rescan", "item-1")
+		if err := c.Check("rescan", "item-1"); err != nil {
+			t.Errorf("Check after Clear: %v; want it passed", err)
+		}
+		c.Start("rescan", "item-1", callgate.OutcomeOK)
+		if err := c.Check("rescan", "item-1"); err == nil {
+			t.Error("a Start after Clear started no cooldown")
+		}
+	})
+	inBubble(t, "keeps_other_keys", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		for _, k := range [][2]string{{"rescan", "item-1"}, {"search", "item-1"}, {"rescan", "item-2"}} {
+			c.Start(k[0], k[1], callgate.OutcomeOK)
+		}
+		c.Clear("rescan", "item-1")
+		for _, k := range [][2]string{{"search", "item-1"}, {"rescan", "item-2"}} {
+			if err := c.Check(k[0], k[1]); err == nil {
+				t.Errorf("Clear of rescan item-1 ended %s %s's cooldown", k[0], k[1])
+			}
+		}
+	})
+	inBubble(t, "no_cooldown", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		c.Clear("rescan", "item-1")
+		c.Clear("grab", "item-1")
+		if err := c.Check("rescan", "item-1"); err != nil {
+			t.Errorf("Check after a Clear with no cooldown: %v", err)
+		}
+	})
+	inBubble(t, "all", func(t *testing.T) {
+		c := callgate.NewCooldowns(d)
+		keys := [][2]string{{"rescan", "item-1"}, {"search", "item-1"}, {"rescan", "item-2"}}
+		for _, k := range keys {
+			c.Start(k[0], k[1], callgate.OutcomeOK)
+		}
+		c.ClearAll()
+		for _, k := range keys {
+			if err := c.Check(k[0], k[1]); err != nil {
+				t.Errorf("Check of %s %s after ClearAll: %v; want it passed", k[0], k[1], err)
+			}
+		}
+		c.Start("rescan", "item-1", callgate.OutcomeOK)
+		if err := c.Check("rescan", "item-1"); err == nil {
+			t.Error("a Start after ClearAll started no cooldown")
+		}
+	})
+}
+
 // TestActWriteThenRefusedRead: the write Act sends decides its outcome, and
 // a read refused after it changes nothing.
 func TestActWriteThenRefusedRead(t *testing.T) {

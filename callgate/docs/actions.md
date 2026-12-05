@@ -76,6 +76,7 @@ An action with no re-read, such as a rescan an upstream runs on its own queue, p
 
 - `Check(action, item)` answers nil, or a `*RefusedError` with `CodeCooldownActive` and `Until` the key's deadline, with no upstream call. An entry is deleted by the first `Check` after its deadline.
 - `Start(action, item, outcome)` starts the key's cooldown on `OutcomeOK` and `OutcomeUnknown`, never on `OutcomeRefused`, so a refused write can be fixed and sent again at once.
+- `Clear(action, item)` ends the key's cooldown, so a person who fixed the cause can send the action again; `ClearAll()` ends every key's.
 
 The app calls `Check` and `Start` under the item's lock, the same lock it takes to act on the item, so a second request cannot pass `Check` before the first sets its deadline. The cooldowns live in memory and a restart forgets them, which is safe while the app's replay store and its check against the stored item still stand.
 
@@ -83,4 +84,4 @@ The app calls `Check` and `Start` under the item's lock, the same lock it takes 
 
 - One write per action.
 - The action within the caller's deadline.
-- One cooldown entry per live (action, item) key, removed after its deadline.
+- One cooldown entry per live (action, item) key, removed after its deadline or by `Clear`.

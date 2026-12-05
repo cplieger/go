@@ -65,9 +65,14 @@ func ExampleCooldowns() {
 	}
 	fmt.Println("another item:", c.Check("rescan", "item-2"))
 	fmt.Println("an action with no cooldown:", c.Check("search", "item-1"))
+
+	// A person fixed the cause and sends the rescan again.
+	c.Clear("rescan", "item-1")
+	fmt.Println("after Clear:", c.Check("rescan", "item-1"))
 	// Output:
 	// first rescan: <nil>
 	// second rescan: cooldown_active
 	// another item: <nil>
 	// an action with no cooldown: <nil>
+	// after Clear: <nil>
 }

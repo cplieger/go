@@ -8,7 +8,7 @@ import (
 
 // Cooldowns is the cooldown per (action, item): a key's deadline starts when
 // its write was accepted or may have run, and Check refuses the key until
-// then. Two actions on one item keep separate keys. The app calls Check and
+// then or until Clear. Two actions on one item keep separate keys. The app calls Check and
 // Start under the item's lock, so a second request cannot pass Check before
 // the first sets its deadline. State is in memory and a restart forgets it.
 type Cooldowns struct {
@@ -59,4 +59,19 @@ func (c *Cooldowns) Start(action, item string, o Outcome) {
 	// A key no Check asks again would stay for the process otherwise.
 	maps.DeleteFunc(c.until, func(_ cooldownKey, until time.Time) bool { return !now.Before(until) })
 	c.until[cooldownKey{action, item}] = now.Add(d)
+}
+
+// Clear ends (action, item)'s cooldown, so the next Check passes and the next
+// Start starts a new one.
+func (c *Cooldowns) Clear(action, item string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.until, cooldownKey{action, item})
+}
+
+// ClearAll is Clear of every key.
+func (c *Cooldowns) ClearAll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clear(c.until)
 }
