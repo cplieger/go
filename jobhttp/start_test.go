@@ -177,8 +177,8 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	if err := json.Unmarshal(kept.Body, &job); err != nil || job.ID != "j1" || job.State != scheduler.StateQueued {
 		t.Errorf("Load's body = %s (%v), want the stored job", kept.Body, err)
 	}
-	if len(others.loads)+len(others.saves) != 0 {
-		t.Errorf("a key the record holds reached the other store: %+v %+v", others.loads, others.saves)
+	if len(others.saves) != 0 {
+		t.Errorf("a key the record holds was saved to the other store: %+v", others.saves)
 	}
 	if err := keys.Save(ctx, httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k1"}, httpwire.KeptAnswer{}); err != nil || len(others.saves) != 0 {
 		t.Errorf("Save(a key the record holds) = %v with saves %+v, want nil and none: the record holds it", err, others.saves)
@@ -326,5 +326,27 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 		if len(all) != 1 || job.ID != string(all[0].ID) || !job.QueuedAt.Equal(all[0].QueuedAt) || job.Scope != "target:a" {
 			t.Errorf("start answered %+v, want the one stored record %+v", job, all)
 		}
+	}
+}
+
+// An answer httpwire kept with no body, past its MaxAnswer, is replayed as
+// idempotency_answer_too_large even when a record holds its key.
+func TestKeysKeepsAnOversizeStart(t *testing.T) {
+	ctx := context.Background()
+	store := memrecords.New()
+	keys := jobhttp.Keys(store, newKeptStore(), "scans.start")
+	fp := [32]byte{9}
+	if _, _, err := store.Insert(ctx, scheduler.Record{ID: "j1", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
+		&scheduler.Key{Credential: "s:alice", Row: "scans.start", Key: "k1", Fingerprint: fp, Window: jobhttp.StartWindow}); err != nil {
+		t.Fatal(err)
+	}
+	k := httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k1"}
+	until := time.Now().Add(time.Hour)
+	if err := keys.Save(ctx, k, httpwire.KeptAnswer{Status: http.StatusAccepted, Fingerprint: fp, Expires: until, Oversize: true}); err != nil {
+		t.Fatalf("Save(an oversize start) = %v", err)
+	}
+	kept, ok, err := keys.Load(ctx, k)
+	if err != nil || !ok || !kept.Oversize || kept.Body != nil || kept.Fingerprint != fp {
+		t.Errorf("Load(an oversize start) = %+v, %v, %v, want the kept oversize answer", kept, ok, err)
 	}
 }
