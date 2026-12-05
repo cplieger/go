@@ -40,13 +40,10 @@ func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
 	return d
 }
 
-// fixtureInfo is the document's info with the two security schemes a
-// table's access classes name.
+// fixtureInfo is the document's info; a table gives its own security
+// schemes.
 func fixtureInfo() wiregen.OpenAPIInfo {
-	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0", SecuritySchemes: map[string]wiregen.SecurityScheme{
-		"session": {Type: "apiKey", In: "cookie", Name: "fixture_session"},
-		"key":     {Type: "http", Scheme: "bearer"},
-	}}
+	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
 }
 
 // tableRegistry writes its document under a temporary directory, so a
@@ -58,13 +55,9 @@ func tableRegistry(t testing.TB, d *httpwire.Table) *testRegistry {
 	return r
 }
 
-// tableRows is every row of d, mount rows last, as Derive left them.
+// tableRows is every row of d, as Derive left them.
 func tableRows(d *httpwire.Table) []httpwire.Endpoint {
-	rows := slices.Clone(d.Endpoints)
-	for _, m := range d.Mounts {
-		rows = append(rows, m.Rows...)
-	}
-	return rows
+	return slices.Clone(d.Endpoints)
 }
 
 func decodeDoc(t *testing.T, doc string) map[string]any {
@@ -343,6 +336,9 @@ func TestTableErrorCodesEntries(t *testing.T) {
 			for code, entry := range obj(obj(resp)["x-error-codes"]) {
 				s, ok := d.Catalog.Lookup(httpserver.ErrorCode(code))
 				want := map[string]any{"status": float64(s.Status), "no_effect": s.NoEffect, "remediation": s.Remediation}
+				if d.Catalog.PreLookup(httpserver.ErrorCode(code)) {
+					want["pre_lookup"] = true
+				}
 				if !ok || !reflect.DeepEqual(entry, want) {
 					t.Errorf("%s %s x-error-codes[%s] = %v, want %v", ep.Name, key, code, entry, want)
 				}
@@ -356,11 +352,11 @@ func TestTableErrorCodesEntries(t *testing.T) {
 	}
 }
 
-func TestTableMountRows(t *testing.T) {
+func TestTableFilesRow(t *testing.T) {
 	d := derivedTable(t)
 	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
-	row := &d.Mounts[0].Rows[0]
+	row := rowNamed(t, d, "files.get")
 	op := operationOf(doc, row)
 	if op == nil || op["operationId"] != "files.get" {
 		t.Fatalf("files.get operation = %v", op)
@@ -395,7 +391,7 @@ func TestTableStreamEvents(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 				Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
-				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
+				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}},
 				Events: []httpwire.Event{{Name: "job_progress", Data: reflect.TypeFor[table.Job]()}},
 			})
 		})
@@ -576,22 +572,13 @@ func TestTableRefusals(t *testing.T) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 					Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
-					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session},
+					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}},
 					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
 				})
 			})
 		}},
-		{name: "no session scheme", want: `a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie`, edit: func(r *wiregen.Registry) {
-			delete(r.OpenAPI.SecuritySchemes, "session")
-		}},
-		{name: "a session scheme outside a cookie", want: `a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie`, edit: func(r *wiregen.Registry) {
-			r.OpenAPI.SecuritySchemes["session"] = wiregen.SecurityScheme{Type: "apiKey", In: "header", Name: "Fixture-Session"}
-		}},
-		{name: "no key scheme", want: `a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme`, edit: func(r *wiregen.Registry) {
-			delete(r.OpenAPI.SecuritySchemes, "key")
-		}},
-		{name: "a key scheme that is no bearer", want: `a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme`, edit: func(r *wiregen.Registry) {
-			r.OpenAPI.SecuritySchemes["key"] = wiregen.SecurityScheme{Type: "http", Scheme: "basic"}
+		{name: "security schemes beside the table", want: "takes its security schemes from the Table's Schemes, but it sets OpenAPI.SecuritySchemes", edit: func(r *wiregen.Registry) {
+			r.OpenAPI.SecuritySchemes = map[string]wiregen.SecurityScheme{"key": {Type: "http", Scheme: "bearer"}}
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -907,10 +894,10 @@ func TestDocumentOnlyRows(t *testing.T) {
 		}
 	})
 	t.Run("New starts from the document", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t))
-		r.DocumentOnly = []string{"files.get", "jobs.start"}
+		r := tableRegistry(t, derivedTable(t, table.DropKeyed))
+		r.DocumentOnly = []string{"files.get"}
 		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, r.openapiFile))))
-		if _, err := httpwire.New(table.Table(), productBindings(), opts...); err != nil {
+		if _, err := httpwire.New(table.ServedTable(), productBindings(), opts...); err != nil {
 			t.Fatalf("New refused the document: %v", err)
 		}
 	})

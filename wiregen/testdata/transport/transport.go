@@ -55,10 +55,14 @@ func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: httpwire.NewCatalog(),
 		Prefix:  "/api",
+		Schemes: []httpwire.Scheme{
+			{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "fixture_session"},
+			{Name: "key", Kind: httpwire.SchemeBearer},
+		},
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: httpwire.Access{Class: httpwire.Key},
+				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}},
 			},
 			{
 				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
@@ -69,7 +73,7 @@ func Table() *httpwire.Table {
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[Registration](), Response: reflect.TypeFor[User](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}},
-				Access:    httpwire.Access{Class: httpwire.Session}, Keyed: true,
+				Access:    httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Keyed: true,
 			},
 			{
 				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",

@@ -565,7 +565,9 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 			required = append(required, f.WireName)
 		}
 	}
-	s := map[string]any{kwType: schemaObject, "properties": props}
+	// httpwire.New refuses a request object schema that admits members its
+	// Go type lacks, and a closed one states every member the type writes.
+	s := map[string]any{kwType: schemaObject, "properties": props, "additionalProperties": false}
 	if len(required) > 0 {
 		s[kwRequired] = required
 	}

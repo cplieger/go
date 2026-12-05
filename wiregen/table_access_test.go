@@ -53,7 +53,7 @@ func noFormatterRows(tbl *httpwire.Table) {
 	for i := range tbl.Endpoints {
 		ep := &tbl.Endpoints[i]
 		ep.Keyed, ep.IfMatch = false, false
-		ep.Window, ep.MaxKept, ep.Result = 0, 0, ""
+		ep.Window, ep.Result = 0, ""
 	}
 }
 
@@ -67,8 +67,8 @@ func jobRow(name, path string, a httpwire.Access) httpwire.Endpoint {
 func TestAccessSecurity(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
-			jobRow("keys.scoped", "/keys/scoped", httpwire.Access{Class: httpwire.Key, Scope: "read"}),
-			jobRow("keys.any", "/keys/any", httpwire.Access{Class: httpwire.Key}))
+			jobRow("keys.scoped", "/keys/scoped", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key"}}),
+			jobRow("keys.any", "/keys/any", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -76,7 +76,7 @@ func TestAccessSecurity(t *testing.T) {
 		"notes.read":     `[{"session":[]}]`,
 		"keys.scoped":    `[{"key":["read"]}]`,
 		"keys.any":       `[{"key":[]}]`,
-		"jobs.start":     `[{"session":[]},{"key":["operate"]}]`,
+		"jobs.start":     `[{"key":["operate"]}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
@@ -94,11 +94,11 @@ func TestAccessExtension(t *testing.T) {
 	s := httpwire.Session
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
-			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, RecentAuth: true}),
-			jobRow("flags.https", "/flags/https", httpwire.Access{Class: s, HTTPS: true}),
-			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Passive: true}),
-			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, PersonOnly: true}),
-			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}))
+			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, Schemes: []string{"session"}, RecentAuth: true}),
+			jobRow("flags.https", "/flags/https", httpwire.Access{Class: s, Schemes: []string{"session"}, HTTPS: true}),
+			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Schemes: []string{"session"}, Passive: true}),
+			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, Schemes: []string{"session"}, PersonOnly: true}),
+			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key"}}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -128,9 +128,9 @@ func TestPersonOnlyExtension(t *testing.T) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			httpwire.Endpoint{
 				Name: "secrets.retarget", Method: http.MethodPost, Path: "/secrets/retarget", Summary: "S", Description: "D.",
-				Access: httpwire.Access{Class: httpwire.Session}, PersonActions: []string{httpwire.PersonSecretRetarget},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, PersonActions: []string{httpwire.PersonSecretRetarget},
 			},
-			jobRow("flags.person", "/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true}))
+			jobRow("flags.person", "/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true, Schemes: []string{"session"}}))
 	})
 	doc := tableDoc(t, d)
 	for name, actions := range map[string]string{
@@ -242,7 +242,10 @@ func TestClientFloorHeader(t *testing.T) {
 	})
 	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH", "if-none-match"} {
 		t.Run("a ClientHeader of "+h, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t, func(tbl *httpwire.Table) { tbl.ClientHeader = h }))
+			// Derive refuses the header too; wiregen checks the table it is given.
+			d := derivedTable(t)
+			d.ClientHeader = h
+			r := tableRegistry(t, d)
 			_, err := r.openapiFile(t.Context())
 			if want := `ClientHeader "` + h + `"`; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("Generate = %v, want a refusal naming %s", err, want)

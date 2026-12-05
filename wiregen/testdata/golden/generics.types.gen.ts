@@ -10,6 +10,8 @@ export interface Envelope {
   /** RetryAfterMS is the wait before a retry, in milliseconds; 0 is none. */
   retry_after_ms?: number;
   upstream?: Upstream;
+  /** Detail is the code's typed detail, a JSON object, kept undecoded. */
+  detail?: unknown;
   request_id: string;
 }
 
@@ -21,6 +23,19 @@ export interface FieldError {
   path: string;
   code: string;
   message: string;
+  /** Range is set only on a FieldCodeRange refusal. */
+  range?: FieldRange;
+}
+
+/**
+ * FieldRange is the bounds a FieldCodeRange refusal broke; a nil bound is
+ * none. The writer leaves out a range on any other code, one with Min above
+ * Max, a bound past ±(2^53 - 1) or an unknown unit.
+ */
+export interface FieldRange {
+  min?: number;
+  max?: number;
+  of: string;
 }
 
 /** Holder carries instantiations as fields. */

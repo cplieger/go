@@ -24,8 +24,7 @@ var tableKinds = map[httpwire.Kind]endpointKind{
 }
 
 // fromTable fills g's endpoints, events and error envelope from g.Table, one
-// endpoint per row, mount rows included, so wiregen's own row checks run on
-// every row.
+// endpoint per row, so wiregen's own row checks run on every row.
 func (g *generator) fromTable() error {
 	t := g.Table
 	if t == nil {
@@ -34,6 +33,7 @@ func (g *generator) fromTable() error {
 	if err := g.checkTableRegistry(); err != nil {
 		return err
 	}
+	g.OpenAPI.SecuritySchemes = tableSchemes(t.Schemes)
 	g.streamEvents = map[string][]Event{}
 	eventRows := map[string]*httpwire.Endpoint{}
 	rows := tableRows(t)
@@ -49,7 +49,7 @@ func (g *generator) fromTable() error {
 		}
 	}
 	g.errorEnvelope = TypeRef[httpwire.Envelope]()
-	for _, wt := range []Type{TypeRef[httpwire.FieldError](), TypeRef[httpwire.Upstream]()} {
+	for _, wt := range []Type{TypeRef[httpwire.FieldError](), TypeRef[httpwire.FieldRange](), TypeRef[httpwire.Upstream]()} {
 		if !slices.Contains(g.Types, wt) {
 			g.Types = append(g.Types, wt)
 		}
@@ -63,6 +63,8 @@ func (g *generator) checkTableRegistry() error {
 	switch {
 	case len(g.Events) > 0:
 		return errors.New("wiregen: a Registry with a Table takes its events from the Table's stream rows, but it sets Events")
+	case len(g.OpenAPI.SecuritySchemes) > 0:
+		return errors.New("wiregen: a Registry with a Table takes its security schemes from the Table's Schemes, but it sets OpenAPI.SecuritySchemes")
 	case len(g.o.openAPIFiles) == 0:
 		return errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
 	case g.Table.Catalog == nil:
@@ -70,36 +72,34 @@ func (g *generator) checkTableRegistry() error {
 	case slices.ContainsFunc(ownHeaders, func(h string) bool { return strings.EqualFold(h, g.Table.ClientHeader) }):
 		return fmt.Errorf("wiregen: the Table's ClientHeader %q names a header the binder or the transport sends itself", g.Table.ClientHeader)
 	}
-	return checkTableSchemes(g.OpenAPI.SecuritySchemes)
-}
-
-// The security schemes a table's access classes name.
-const (
-	schemeSession = "session"
-	schemeKey     = "key"
-)
-
-func checkTableSchemes(s map[string]SecurityScheme) error {
-	if sc, ok := s[schemeSession]; !ok || sc.Type != "apiKey" || sc.In != "cookie" {
-		return errors.New(`wiregen: a Table needs OpenAPI.SecuritySchemes "session", an apiKey in a cookie, which its Session and Scoped rows name`)
-	}
-	// An auth scheme name is case-insensitive (RFC 9110 section 11.1).
-	if sc, ok := s[schemeKey]; !ok || sc.Type != "http" || !strings.EqualFold(sc.Scheme, "bearer") {
-		return errors.New(`wiregen: a Table needs OpenAPI.SecuritySchemes "key", an http bearer scheme, which its Key and Scoped rows name`)
-	}
 	return nil
 }
 
-// tableRows is every row of t, mount rows last.
+// tableSchemes is the document's security schemes for a table's Schemes,
+// as httpwire.New expects them; a SchemeNone scheme has no OpenAPI type
+// and is left out.
+func tableSchemes(schemes []httpwire.Scheme) map[string]SecurityScheme {
+	out := map[string]SecurityScheme{}
+	for _, s := range schemes {
+		switch s.Kind {
+		case httpwire.SchemeAPIKeyCookie:
+			out[s.Name] = SecurityScheme{Type: "apiKey", In: "cookie", Name: s.Param}
+		case httpwire.SchemeAPIKeyHeader:
+			out[s.Name] = SecurityScheme{Type: "apiKey", In: "header", Name: s.Param}
+		case httpwire.SchemeBearer:
+			out[s.Name] = SecurityScheme{Type: "http", Scheme: "bearer"}
+		case httpwire.SchemeMutualTLS:
+			out[s.Name] = SecurityScheme{Type: "mutualTLS"}
+		}
+	}
+	return out
+}
+
+// tableRows is every row of t.
 func tableRows(t *httpwire.Table) []*httpwire.Endpoint {
 	rows := make([]*httpwire.Endpoint, 0, len(t.Endpoints))
 	for i := range t.Endpoints {
 		rows = append(rows, &t.Endpoints[i])
-	}
-	for m := range t.Mounts {
-		for i := range t.Mounts[m].Rows {
-			rows = append(rows, &t.Mounts[m].Rows[i])
-		}
 	}
 	return rows
 }
@@ -160,7 +160,7 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (endpoint, error) 
 		Summary: row.Summary, Description: row.Description, Kind: kind,
 		Params: TypeOf(row.Params), Query: TypeOf(row.Query), Request: TypeOf(row.Request),
 		Successes:   []success{tableSuccess(row.Status, row.Response)},
-		Security:    accessSecurity(row.Access),
+		Security:    accessSecurity(t.Schemes, row.Access),
 		Extensions:  rowExtensions(row),
 		reasons:     rowReasons(row),
 		wireHeaders: rowHeaders(t, row),
@@ -180,9 +180,12 @@ func tableEndpoint(t *httpwire.Table, row *httpwire.Endpoint) (endpoint, error) 
 		if !ok {
 			return endpoint{}, fmt.Errorf("wiregen: row %s: code %q is not in the table's Catalog", row.Name, code)
 		}
-		e.Errors = append(e.Errors, errorRef{Code: string(code), Status: spec.Status, entry: map[string]any{
-			"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation,
-		}})
+		entry := map[string]any{"status": spec.Status, "no_effect": spec.NoEffect, "remediation": spec.Remediation}
+		// httpwire.New reads an absent pre_lookup as false.
+		if t.Catalog.PreLookup(code) {
+			entry["pre_lookup"] = true
+		}
+		e.Errors = append(e.Errors, errorRef{Code: string(code), Status: spec.Status, entry: entry})
 	}
 	return e, nil
 }
@@ -251,23 +254,32 @@ func (g *generator) eventsOf(e *endpoint) []Event {
 	return g.Events
 }
 
-// accessSecurity is the requirement list of a row's admission class: a
-// Scoped row admits a session or a key holding its scope.
-func accessSecurity(a httpwire.Access) []securityRequirement {
+// accessSecurity is the requirement list of the schemes a row's Access
+// names, as httpwire.New expects it: one requirement per typed scheme, each
+// carrying the row's Scope, and an empty one when the row also accepts a
+// SchemeNone scheme, whose request carries no credential OpenAPI names.
+func accessSecurity(schemes []httpwire.Scheme, a httpwire.Access) []securityRequirement {
 	var scopes []string
 	if a.Scope != "" {
 		scopes = []string{a.Scope}
 	}
-	key := securityRequirement{schemeKey: scopes}
-	switch a.Class {
-	case httpwire.Session:
-		return []securityRequirement{{schemeSession: nil}}
-	case httpwire.Key:
-		return []securityRequirement{key}
-	case httpwire.Scoped:
-		return []securityRequirement{{schemeSession: nil}, key}
+	kinds := map[string]httpwire.SchemeKind{}
+	for _, s := range schemes {
+		kinds[s.Name] = s.Kind
 	}
-	return nil
+	var out []securityRequirement
+	untyped := false
+	for _, name := range a.Schemes {
+		if kinds[name] == httpwire.SchemeNone {
+			untyped = true
+			continue
+		}
+		out = append(out, securityRequirement{name: scopes})
+	}
+	if untyped && len(out) > 0 {
+		out = append(out, securityRequirement{})
+	}
+	return out
 }
 
 var classNames = map[httpwire.Class]string{
@@ -320,7 +332,7 @@ func rowExtensions(row *httpwire.Endpoint) map[string]any {
 
 // policyValue is p as the JSON object its tags spell, so every member name
 // and constant value is httpwire's. Its integers stay json.Number: New
-// compares them exactly, and float64 rounds a MaxKept past 2^53.
+// compares them exactly.
 func policyValue(p *httpwire.IdempotencyPolicy) map[string]any {
 	// A struct of strings and integers always marshals and decodes.
 	b, _ := json.Marshal(p)
