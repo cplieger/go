@@ -68,7 +68,7 @@ describe("both entries in Node.js", () => {
           mode: "same-origin",
           cache: "no-store",
           redirect: "manual",
-          credentials: "omit",
+          credentials: c.opts?.account === undefined ? "omit" : "same-origin",
           method: x.request.method,
           headers: x.request.headers,
           ...(c.spec.body?.kind === "json" ? { body: JSON.stringify(c.spec.body.value) } : {}),

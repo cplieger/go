@@ -53,8 +53,36 @@ export interface TransportOptions {
   readonly key?: string;
   /** The app's `authLostCodes`. */
   readonly authLostCodes?: readonly string[];
-  /** `onWireChanged` and `onAuthLost` throw when called. */
+  /** `onWireChanged`, `onAuthLost` and `onAccountChanged` throw when called. */
   readonly throwingHooks?: true;
+  /** The realm's account mode; absent is a `none` realm without a credential. */
+  readonly account?: TransportSession;
+}
+
+/** An account and its generation: the document's `D` and `G`, or a request's expectation. */
+export interface TransportAccount {
+  /** A hint, `""` signed out, or `"unknown"` before the first answer naming one. */
+  readonly account: string;
+  /** The generation. */
+  readonly generation: number;
+}
+
+/**
+ * A `session` realm: `D` and `G` when the request is sent (`"unknown"` at 0 when absent), the
+ * call's `opts.expect`, and `then`, `D` and `G` when the answer arrives, where another request's
+ * answer or a restore moved them while this one was in flight.
+ */
+export interface TransportSession {
+  /** The realm's mode. */
+  readonly mode: "session";
+  /** The document's account `D` when the request is sent. */
+  readonly account?: string;
+  /** The document's generation `G` when the request is sent. */
+  readonly generation?: number;
+  /** The call's `opts.expect`, captured at intent. */
+  readonly expect?: TransportAccount;
+  /** `D` and `G` when the answer arrives. */
+  readonly then?: TransportAccount;
 }
 
 /** The request a transport sends: its method, path and the transport's own headers. */
@@ -83,6 +111,8 @@ export type TransportAnswer =
       readonly status: number;
       readonly data?: unknown;
       readonly headers?: Readonly<Record<string, string | null>>;
+      /** On a `setsAccount` row, the account the answer leaves signed in, `""` signed out. */
+      readonly accountHint?: string;
     }
   | {
       readonly kind: "refuse";
@@ -113,6 +143,8 @@ export type TransportAnswer =
 export interface TransportExchange {
   /** The request, as sent. */
   readonly request: TransportRequest;
+  /** The server's session hint for this request; absent or `""` signed out. */
+  readonly account?: string;
   /** What the server does with it. */
   readonly answer: TransportAnswer;
 }
@@ -176,6 +208,8 @@ export interface TransportCase {
   readonly want: TransportWant;
   /** How often the transport calls each hook and `console.error`; an absent count is 0. */
   readonly calls?: TransportCalls;
+  /** In a `session` realm, `D` and `G` once the result is delivered; absent when the answer moved neither. */
+  readonly account?: TransportAccount;
 }
 
 /** The hook calls a case wants, and the throwing hooks reported with `console.error`. */
@@ -184,6 +218,8 @@ export interface TransportCalls {
   readonly onWireChanged?: number;
   /** `onAuthLost` calls. */
   readonly onAuthLost?: number;
+  /** `onAccountChanged` calls. */
+  readonly onAccountChanged?: number;
   /** `console.error` reports. */
   readonly reported?: number;
 }

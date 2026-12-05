@@ -1,6 +1,10 @@
 {
   "wireVersion": "0123456789abcdef",
   "errorCodes": {
+    "account_mismatch": {
+      "status": 409,
+      "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again."
+    },
     "bad_body": {
       "status": 400,
       "remediation": "Fix the request body as the fields describe, then resend it."
@@ -55,7 +59,7 @@
       "name": "notes.read",
       "method": "GET",
       "path": "/api/notes/{id}",
-      "codes": ["not_found", "rate_limited"],
+      "codes": ["account_mismatch", "not_found", "rate_limited"],
       "statuses": [200]
     },
     {
@@ -63,6 +67,7 @@
       "method": "PUT",
       "path": "/api/notes/{id}",
       "codes": [
+        "account_mismatch",
         "bad_body",
         "if_match_invalid",
         "if_match_required",
@@ -77,6 +82,7 @@
       "method": "POST",
       "path": "/api/users",
       "codes": [
+        "account_mismatch",
         "bad_body",
         "idempotency_in_flight",
         "idempotency_key_invalid",
@@ -90,14 +96,21 @@
       "name": "events.wait",
       "method": "GET",
       "path": "/api/events/wait",
-      "codes": ["held_limit"],
+      "codes": ["account_mismatch", "held_limit"],
       "statuses": [200, 204]
     },
     {
       "name": "files.read",
       "method": "GET",
       "path": "/api/files/{id}",
-      "codes": ["not_found"],
+      "codes": ["account_mismatch", "not_found"],
+      "statuses": [200]
+    },
+    {
+      "name": "session.change",
+      "method": "POST",
+      "path": "/api/session",
+      "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
       "statuses": [200]
     }
   ],
@@ -118,9 +131,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -176,6 +189,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -184,13 +198,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -250,6 +271,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -258,13 +280,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -318,6 +347,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -326,6 +356,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -334,6 +365,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -402,6 +434,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -410,6 +443,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -418,6 +452,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -486,6 +521,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -494,6 +530,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -502,6 +539,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -568,6 +606,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -576,6 +615,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -584,6 +624,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -645,9 +686,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["held_limit"],
-        "noEffect": ["held_limit"],
-        "preLookup": ["held_limit"]
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
       },
       "exchanges": [
         {
@@ -692,9 +733,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["held_limit"],
-        "noEffect": ["held_limit"],
-        "preLookup": ["held_limit"]
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
       },
       "exchanges": [
         {
@@ -733,9 +774,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["held_limit"],
-        "noEffect": ["held_limit"],
-        "preLookup": ["held_limit"]
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
       },
       "exchanges": [
         {
@@ -778,9 +819,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -833,6 +874,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -841,6 +883,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -849,6 +892,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -906,9 +950,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -951,9 +995,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -990,9 +1034,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1028,9 +1072,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1074,9 +1118,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "timeoutMs": 20
@@ -1126,9 +1170,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "abort": "beforeSend"
@@ -1157,9 +1201,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "abort": "duringBody"
@@ -1215,6 +1259,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -1223,6 +1268,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -1231,6 +1277,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -1295,6 +1342,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -1303,13 +1351,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -1356,9 +1411,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1403,9 +1458,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1455,6 +1510,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -1463,13 +1519,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -1528,6 +1591,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -1536,13 +1600,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -1586,9 +1657,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1633,9 +1704,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1685,6 +1756,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -1693,13 +1765,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -1758,6 +1837,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -1766,13 +1846,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -1816,9 +1903,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1863,9 +1950,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -1915,6 +2002,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -1923,13 +2011,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -1988,6 +2083,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -1996,13 +2092,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -2046,9 +2149,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2100,9 +2203,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2158,6 +2261,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -2166,13 +2270,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -2234,6 +2345,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -2242,13 +2354,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -2305,6 +2424,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -2313,13 +2433,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -2373,6 +2500,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -2381,13 +2509,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -2431,9 +2566,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2474,9 +2609,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2519,9 +2654,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2572,6 +2707,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -2580,13 +2716,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -2631,9 +2774,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2675,9 +2818,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2721,9 +2864,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found"],
-        "noEffect": [],
-        "preLookup": []
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
       },
       "exchanges": [
         {
@@ -2765,9 +2908,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -2808,9 +2951,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"],
         "ifNoneMatch": "\"0123456789abcdef.7\""
       },
       "exchanges": [
@@ -2854,9 +2997,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"],
         "ifNoneMatch": "\"0123456789abcdef.7\""
       },
       "exchanges": [
@@ -2898,9 +3041,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
       "want": {
@@ -2925,9 +3068,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
       "want": {
@@ -2952,9 +3095,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"],
         "replay": {
           "windowMs": 90000
         }
@@ -2997,6 +3140,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3005,6 +3149,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3013,6 +3158,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -3058,6 +3204,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3066,6 +3213,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3074,6 +3222,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -3110,9 +3259,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -3153,9 +3302,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
       "want": {
@@ -3180,9 +3329,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
       "want": {
@@ -3218,6 +3367,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3226,13 +3376,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3268,6 +3425,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3276,13 +3434,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3318,6 +3483,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3326,13 +3492,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3368,6 +3541,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3376,13 +3550,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3418,6 +3599,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3426,13 +3608,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3468,6 +3657,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3476,13 +3666,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3518,6 +3715,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3526,13 +3724,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3568,6 +3773,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3576,13 +3782,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3618,6 +3831,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3626,13 +3840,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3667,6 +3888,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3675,13 +3897,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ],
         "ifNoneMatch": "\"0123456789abcdef.7\""
       },
       "exchanges": [],
@@ -3717,6 +3946,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3725,6 +3955,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3733,6 +3964,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -3779,6 +4011,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3787,13 +4020,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ],
         "setsAccount": true
       },
       "exchanges": [],
@@ -3822,9 +4062,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
       "want": {
@@ -3858,6 +4098,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3866,6 +4107,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -3874,6 +4116,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -3919,6 +4162,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -3927,13 +4171,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [],
       "want": {
@@ -3958,9 +4209,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "key": "00000000-0000-4000-8000-000000000000"
@@ -3998,6 +4249,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -4006,6 +4258,7 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "idempotency_in_flight",
           "idempotency_key_invalid",
@@ -4014,6 +4267,7 @@
           "wire_mismatch"
         ],
         "preLookup": [
+          "account_mismatch",
           "bad_body",
           "idempotency_key_invalid",
           "idempotency_key_required",
@@ -4047,9 +4301,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found"],
-        "noEffect": [],
-        "preLookup": []
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
       },
       "exchanges": [
         {
@@ -4090,9 +4344,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found"],
-        "noEffect": [],
-        "preLookup": []
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
       },
       "exchanges": [
         {
@@ -4136,9 +4390,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found"],
-        "noEffect": [],
-        "preLookup": []
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
       },
       "exchanges": [
         {
@@ -4181,9 +4435,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found"],
-        "noEffect": [],
-        "preLookup": []
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
       },
       "exchanges": [
         {
@@ -4225,9 +4479,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "timeoutMs": 0
@@ -4256,9 +4510,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "abort": "beforeSend",
@@ -4298,6 +4552,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -4306,13 +4561,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -4362,6 +4624,7 @@
           "headers": []
         },
         "codes": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
@@ -4370,13 +4633,20 @@
           "wire_mismatch"
         ],
         "noEffect": [
+          "account_mismatch",
           "bad_body",
           "if_match_invalid",
           "if_match_required",
           "stale_version",
           "wire_mismatch"
         ],
-        "preLookup": ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"]
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
       "exchanges": [
         {
@@ -4417,9 +4687,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "timeoutMs": 30
@@ -4468,9 +4738,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "abort": "duringBody",
@@ -4517,9 +4787,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -4563,9 +4833,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -4609,9 +4879,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -4654,9 +4924,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -4699,9 +4969,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -4748,9 +5018,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -4793,9 +5063,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "authLostCodes": ["not_found"]
@@ -4841,9 +5111,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "authLostCodes": ["session_expired"]
@@ -4893,9 +5163,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "authLostCodes": ["session_revoked"]
@@ -4942,9 +5212,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "authLostCodes": ["session_expired"],
@@ -4996,9 +5266,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
         "throwingHooks": true
@@ -5054,9 +5324,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -5100,9 +5370,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -5146,9 +5416,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -5191,9 +5461,9 @@
           "query": [],
           "headers": []
         },
-        "codes": ["not_found", "rate_limited"],
-        "noEffect": ["rate_limited"],
-        "preLookup": ["rate_limited"]
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
         {
@@ -5220,6 +5490,1692 @@
         "noEffect": true,
         "preLookup": true,
         "retryAfterMs": 1500
+      }
+    },
+    {
+      "name": "a first read signed out adopts signed out",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "",
+        "generation": 0
+      }
+    },
+    {
+      "name": "a first read signed in adopts its account",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "AAAAAAAAAAAAAAAAAAAAAA",
+        "generation": 0
+      }
+    },
+    {
+      "name": "a first read after a sibling adopted the same account is delivered",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0,
+          "then": {
+            "account": "AAAAAAAAAAAAAAAAAAAAAA",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      }
+    },
+    {
+      "name": "a first read after a sibling adopted another account is superseded",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0,
+          "then": {
+            "account": "BBBBBBBBBBBBBBBBBBBBBB",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a session write without expect is invalid",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a session write expecting an unknown account is invalid",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0,
+          "expect": {
+            "account": "unknown",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a sign-in moves the account and returns its own arm",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "",
+          "generation": 0,
+          "expect": {
+            "account": "",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session",
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"\""
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "accountHint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "AAAAAAAAAAAAAAAAAAAAAA",
+        "generation": 1
+      }
+    },
+    {
+      "name": "a sign-in sent before another move is superseded",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "",
+          "generation": 0,
+          "expect": {
+            "account": "",
+            "generation": 0
+          },
+          "then": {
+            "account": "BBBBBBBBBBBBBBBBBBBBBB",
+            "generation": 1
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session",
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"\""
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "accountHint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a send suspended across a restore is superseded, not sent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 1,
+          "expect": {
+            "account": "AAAAAAAAAAAAAAAAAAAAAA",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 0,
+        "sent": false,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a signed-out write after a restore, before the re-read, is not sent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "",
+          "generation": 1,
+          "expect": {
+            "account": "",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 0,
+        "sent": false,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a signed-out write after the re-read meeting B's account_mismatch is superseded",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "",
+          "generation": 1,
+          "expect": {
+            "account": "",
+            "generation": 1
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"\""
+            }
+          },
+          "account": "BBBBBBBBBBBBBBBBBBBBBB",
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 409,
+        "sent": true,
+        "otherAccount": true
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "BBBBBBBBBBBBBBBBBBBBBB",
+        "generation": 2
+      }
+    },
+    {
+      "name": "a write under A meeting B's account_mismatch after a read moved to B has no otherAccount",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0,
+          "expect": {
+            "account": "AAAAAAAAAAAAAAAAAAAAAA",
+            "generation": 0
+          },
+          "then": {
+            "account": "BBBBBBBBBBBBBBBBBBBBBB",
+            "generation": 1
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "BBBBBBBBBBBBBBBBBBBBBB",
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 409,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a frozen first read restored after a sign-in never adopts its answer",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0,
+          "then": {
+            "account": "unknown",
+            "generation": 1
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "account_mismatch naming the request's own account is http",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 409,
+        "code": "account_mismatch",
+        "noEffect": true,
+        "preLookup": true
+      }
+    },
+    {
+      "name": "a signed-in read of a Public row is delivered",
+      "spec": {
+        "method": "GET",
+        "path": "/api/events/wait",
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "kind": "changed"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "kind": "changed"
+        }
+      }
+    },
+    {
+      "name": "a hintless refusal to a first read after a sibling adopted B is http",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0,
+          "then": {
+            "account": "BBBBBBBBBBBBBBBBBBBBBB",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "rate_limited",
+            "headers": {
+              "Account-Hint": null
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 429,
+        "code": "rate_limited",
+        "noEffect": true,
+        "preLookup": true
+      }
+    },
+    {
+      "name": "a write carrying A after another tab signed in as B is otherAccount",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0,
+          "expect": {
+            "account": "AAAAAAAAAAAAAAAAAAAAAA",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "BBBBBBBBBBBBBBBBBBBBBB",
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 409,
+        "sent": true,
+        "otherAccount": true
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "BBBBBBBBBBBBBBBBBBBBBB",
+        "generation": 1
+      }
+    },
+    {
+      "name": "a write queued under A sent after the move is not sent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "BBBBBBBBBBBBBBBBBBBBBB",
+          "generation": 1,
+          "expect": {
+            "account": "AAAAAAAAAAAAAAAAAAAAAA",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 0,
+        "sent": false,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a late answer from before the move is superseded",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0,
+          "then": {
+            "account": "BBBBBBBBBBBBBBBBBBBBBB",
+            "generation": 1
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a sign-out moves the account to signed out",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": ""
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0,
+          "expect": {
+            "account": "AAAAAAAAAAAAAAAAAAAAAA",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session",
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "hint": ""
+            },
+            "accountHint": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "hint": ""
+        }
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "",
+        "generation": 1
+      }
+    },
+    {
+      "name": "a sign-in whose body fails to decode still moves the account",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "",
+          "generation": 0,
+          "expect": {
+            "account": "",
+            "generation": 0
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session",
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"\""
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1",
+              "Account-Hint": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            },
+            "body": "{\"account\":\"a\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "AAAAAAAAAAAAAAAAAAAAAA",
+        "generation": 1
+      }
+    },
+    {
+      "name": "a read after a lost sign-in meets account_mismatch and is superseded",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "",
+          "generation": 0
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Account-Expect": "\"\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 409,
+        "sent": true,
+        "otherAccount": true
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "AAAAAAAAAAAAAAAAAAAAAA",
+        "generation": 1
+      }
+    },
+    {
+      "name": "a read after its own session was revoked moves to signed out",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 409,
+        "sent": true,
+        "otherAccount": true
+      },
+      "calls": {
+        "onAccountChanged": 1
+      },
+      "account": {
+        "account": "",
+        "generation": 1
+      }
+    },
+    {
+      "name": "a malformed Account-Hint moves nothing",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "generation": 0
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            },
+            "headers": {
+              "Account-Hint": "BBBBBBBBBBBBBBBBBBBBBB"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      }
+    },
+    {
+      "name": "a throwing onAccountChanged is reported and the account still moves",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "session",
+          "account": "unknown",
+          "generation": 0
+        },
+        "throwingHooks": true
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      },
+      "calls": {
+        "onAccountChanged": 1,
+        "reported": 1
+      },
+      "account": {
+        "account": "AAAAAAAAAAAAAAAAAAAAAA",
+        "generation": 0
       }
     }
   ]

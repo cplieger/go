@@ -6,6 +6,7 @@ import {
   createFakeServer,
   serveTransportCase,
   TRANSPORT_FIXTURE,
+  type TransportAccount,
   type TransportCase,
   type TransportWant,
 } from "./index.js";
@@ -24,13 +25,17 @@ const corpus = JSON.parse(transportFile) as {
 };
 
 const ORIGIN = "https://app.invalid";
-// What the contract has every request go with, in a `none` realm.
+// What the contract has every request go with, in a `none` realm; a `session` realm's
+// credentials are "same-origin".
 const INIT = {
   mode: "same-origin",
   cache: "no-store",
   redirect: "manual",
   credentials: "omit",
 } as const;
+// "The hint": 128 random bits as base64url, or "" signed out.
+const CANONICAL_HINT = /^(?:[A-Za-z0-9_-]{22})?$/;
+const UNKNOWN = "unknown";
 const WIRE = /^[0-9a-f]{16}$/;
 // RFC 9110 section 5.6.7 IMF-fixdate, the HTTP-date form a sender generates.
 const IMF_DATE = /^[A-Z][a-z]{2}, (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
@@ -128,14 +133,17 @@ function invalid(c: TransportCase): boolean {
   const url = new URL(spec.path, ORIGIN);
   const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
   const read = spec.method === "GET" || spec.method === "HEAD";
+  const session = opts?.account;
   try {
     new Headers(spec.headers);
   } catch {
     return true;
   }
-  // Every case runs in a `none` realm, which refuses a `setsAccount` spec.
   return (
-    spec.setsAccount !== undefined ||
+    (spec.setsAccount !== undefined && (session === undefined || spec.replay !== undefined)) ||
+    (session !== undefined &&
+      !read &&
+      (session.expect === undefined || session.expect.account === UNKNOWN)) ||
     url.origin !== ORIGIN ||
     url.username !== "" ||
     url.password !== "" ||
@@ -171,10 +179,15 @@ function routeMatches(route: string, method: string, path: string): boolean {
 interface Calls {
   onWireChanged: number;
   onAuthLost: number;
+  onAccountChanged: number;
   reported: number;
 }
 
-function call(c: TransportCase, calls: Calls, name: "onWireChanged" | "onAuthLost"): void {
+function call(
+  c: TransportCase,
+  calls: Calls,
+  name: "onWireChanged" | "onAuthLost" | "onAccountChanged",
+): void {
   calls[name]++;
   try {
     if (c.opts?.throwingHooks === true) {
@@ -185,12 +198,119 @@ function call(c: TransportCase, calls: Calls, name: "onWireChanged" | "onAuthLos
   }
 }
 
-// A transport written from the client contract's rules 1 to 10, "Reading a body" and "Media
-// types and Retry-After", so each case's want is checked against what the fixture really serves.
+/** A `session` realm's `D` and `G`, the request's expectation, and what its answer did to them. */
+interface Account {
+  readonly expect: TransportAccount;
+  state: { account: string; generation: number };
+  // G before this request's own answer moved it.
+  before: number;
+  moved: boolean;
+  hint: string | undefined;
+}
+
+function known(account: string): boolean {
+  return account !== UNKNOWN;
+}
+
+function accountHint(h: Headers): string | undefined {
+  const v = h.get("Account-Hint");
+  const m = v === null ? null : /^"([\x20\x21\x23-\x5b\x5d-\x7e]*)"$/.exec(v);
+  const hint = m?.[1];
+  return hint !== undefined && CANONICAL_HINT.test(hint) ? hint : undefined;
+}
+
+function superseded(a: Account, status: number, sent: boolean): TransportWant {
+  const { expect, state } = a;
+  const otherAccount =
+    expect.generation === a.before &&
+    known(expect.account) &&
+    known(state.account) &&
+    expect.account !== state.account;
+  return { ok: false, failure: "superseded", status, sent, otherAccount };
+}
+
+// "The expected account", the checks at answer: an answer from this API naming another account
+// is adopted or moves D, only for a request of the current generation.
+function atAnswer(c: TransportCase, a: Account | undefined, res: Response, calls: Calls): void {
+  if (a === undefined) {
+    return;
+  }
+  const { expect, state } = a;
+  a.before = state.generation;
+  a.hint = accountHint(res.headers);
+  if (a.hint === undefined || a.hint === state.account || expect.generation !== state.generation) {
+    return;
+  }
+  if (!known(state.account)) {
+    state.account = a.hint;
+  } else if (expect.account === state.account) {
+    state.account = a.hint;
+    state.generation++;
+  } else {
+    return;
+  }
+  a.moved = true;
+  call(c, calls, "onAccountChanged");
+}
+
+// The checks at delivery, after the arm is chosen and any move.
+function deliver(c: TransportCase, a: Account | undefined, got: TransportWant): TransportWant {
+  if (a === undefined) {
+    return got;
+  }
+  const { expect, state } = a;
+  const status = got.status;
+  if (
+    !got.ok &&
+    (got.failure === "http" || got.failure === "refused") &&
+    got.code === "account_mismatch" &&
+    a.hint !== undefined &&
+    a.hint !== expect.account
+  ) {
+    return superseded(a, status, true);
+  }
+  if (a.moved && c.spec.setsAccount === true) {
+    return got;
+  }
+  const named = a.hint === undefined || a.hint === state.account;
+  if (
+    expect.generation === state.generation &&
+    (expect.account === state.account || (!known(expect.account) && named))
+  ) {
+    return got;
+  }
+  return superseded(a, status, true);
+}
+
+// A transport written from the client contract's rules 1 to 10, "Reading a body", "Media types
+// and Retry-After" and "The expected account", so each case's want is checked against what the
+// fixture really serves.
 async function clientRequest(
   c: TransportCase,
   fetchFn: typeof fetch,
   calls: Calls,
+): Promise<{ readonly got: TransportWant; readonly account?: TransportAccount }> {
+  const realm = c.opts?.account;
+  const start = { account: realm?.account ?? UNKNOWN, generation: realm?.generation ?? 0 };
+  const a: Account | undefined =
+    realm === undefined
+      ? undefined
+      : {
+          expect: realm.expect ?? { ...start },
+          state: start,
+          before: start.generation,
+          moved: false,
+          hint: undefined,
+        };
+  const got = await send(c, fetchFn, calls, a);
+  return a === undefined ? { got } : { got, account: { ...a.state } };
+}
+
+async function send(
+  c: TransportCase,
+  fetchFn: typeof fetch,
+  calls: Calls,
+  a: Account | undefined,
 ): Promise<TransportWant> {
   const { spec } = c;
   const opts = c.opts ?? {};
@@ -230,6 +350,18 @@ async function clientRequest(
   if (opts.timeoutMs !== undefined && opts.timeoutMs <= 0) {
     return { ok: false, failure: "timeout", status: 0, sent: false };
   }
+  if (a !== undefined) {
+    const { expect, state } = a;
+    if (
+      expect.generation !== state.generation ||
+      (known(expect.account) && known(state.account) && expect.account !== state.account)
+    ) {
+      return superseded(a, 0, false);
+    }
+    if (known(expect.account)) {
+      headers.set("Account-Expect", `"${expect.account}"`);
+    }
+  }
   const ctrl = new AbortController();
   let source: "timeout" | "cancelled" | undefined;
   const timer =
@@ -247,18 +379,35 @@ async function clientRequest(
         headers,
         signal: ctrl.signal,
         ...INIT,
+        ...(a === undefined ? {} : { credentials: "same-origin" }),
         ...(body === undefined ? {} : { body }),
       });
     } catch {
-      return { ok: false, failure: source ?? "network", status: 0, sent: true };
+      return answeredAt(c, a, { ok: false, failure: source ?? "network", status: 0, sent: true });
     }
     if (opts.abort === "duringBody") {
       source ??= "cancelled";
       ctrl.abort();
     }
-    return await choose(c, res, write, () => source, calls);
+    return deliver(c, a, await choose(c, res, write, () => source, calls, a));
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// An exit after send with no answer meets the realm's state when the answer would have arrived.
+function answeredAt(c: TransportCase, a: Account | undefined, got: TransportWant): TransportWant {
+  arrive(c, a);
+  return deliver(c, a, got);
+}
+
+function arrive(c: TransportCase, a: Account | undefined): void {
+  const then = c.opts?.account?.then;
+  if (a !== undefined && then !== undefined) {
+    a.state = { ...then };
+  }
+  if (a !== undefined) {
+    a.before = a.state.generation;
   }
 }
 
@@ -268,7 +417,9 @@ async function choose(
   write: boolean,
   aborted: () => "timeout" | "cancelled" | undefined,
   calls: Calls,
+  a: Account | undefined,
 ): Promise<TransportWant> {
+  arrive(c, a);
   const { spec } = c;
   const { status } = res;
   const retry = retryAfterHeader(res.headers);
@@ -284,6 +435,7 @@ async function choose(
     await res.body?.cancel();
     return { ok: false, failure: "unexpected", status, ...after };
   }
+  atAnswer(c, a, res, calls);
   if (status === 304) {
     await res.body?.cancel();
     return spec.method === "GET" && spec.ifNoneMatch !== undefined
@@ -524,6 +676,39 @@ describe("TRANSPORT_FIXTURE", () => {
     expect(want.filter((n) => !names.has(n))).toEqual([]);
   });
 
+  // client-contract "What pins it", the expected account: each item a fake fetch can build.
+  it("names a case for each expected-account item a fake fetch can build", () => {
+    const want = [
+      "a first read signed out adopts signed out",
+      "a first read signed in adopts its account",
+      "a first read after a sibling adopted the same account is delivered",
+      "a first read after a sibling adopted another account is superseded",
+      "a session write without expect is invalid",
+      "a session write expecting an unknown account is invalid",
+      "a sign-in moves the account and returns its own arm",
+      "a sign-in sent before another move is superseded",
+      "a send suspended across a restore is superseded, not sent",
+      "a signed-out write after a restore, before the re-read, is not sent",
+      "a signed-out write after the re-read meeting B's account_mismatch is superseded",
+      "a write under A meeting B's account_mismatch after a read moved to B has no otherAccount",
+      "a frozen first read restored after a sign-in never adopts its answer",
+      "account_mismatch naming the request's own account is http",
+      "a signed-in read of a Public row is delivered",
+      "a hintless refusal to a first read after a sibling adopted B is http",
+      "a write carrying A after another tab signed in as B is otherAccount",
+      "a write queued under A sent after the move is not sent",
+      "a late answer from before the move is superseded",
+      "a sign-out moves the account to signed out",
+      "a sign-in whose body fails to decode still moves the account",
+      "a read after a lost sign-in meets account_mismatch and is superseded",
+      "a read after its own session was revoked moves to signed out",
+      "a malformed Account-Hint moves nothing",
+      "a throwing onAccountChanged is reported and the account still moves",
+    ];
+    const names = new Set(TRANSPORT_FIXTURE.cases.map((c) => c.name));
+    expect(want.filter((n) => !names.has(n))).toEqual([]);
+  });
+
   // A raw answer is one the decoder-checked fake cannot write, so it never stands in for an
   // answer the fake can check.
   it.each(
@@ -562,14 +747,21 @@ describe("TRANSPORT_FIXTURE", () => {
 
   it.each(TRANSPORT_FIXTURE.cases)("$name", async (c) => {
     const served = serveTransportCase(c);
-    const calls = { onWireChanged: 0, onAuthLost: 0, reported: 0 };
-    const got = await clientRequest(c, served.fetch, calls);
+    const calls = { onWireChanged: 0, onAuthLost: 0, onAccountChanged: 0, reported: 0 };
+    const { got, account } = await clientRequest(c, served.fetch, calls);
     expect(got).toEqual(c.want);
     expect(calls).toEqual({
       onWireChanged: c.calls?.onWireChanged ?? 0,
       onAuthLost: c.calls?.onAuthLost ?? 0,
+      onAccountChanged: c.calls?.onAccountChanged ?? 0,
       reported: c.calls?.reported ?? 0,
     });
+    const realm = c.opts?.account;
+    const arrived = realm?.then ?? {
+      account: realm?.account ?? UNKNOWN,
+      generation: realm?.generation ?? 0,
+    };
+    expect(account).toEqual(c.account ?? (realm === undefined ? undefined : arrived));
     expect(served.sent).toHaveLength(c.exchanges.length);
     for (const [i, x] of c.exchanges.entries()) {
       const req = served.sent[i];
@@ -780,6 +972,24 @@ describe("serveTransportCase", () => {
     expect(settled).toBe(false);
     ctrl.abort();
     await expect(read).rejects.toThrow();
+  });
+
+  it("serves a session realm's request sent with same-origin credentials as its exchange's account", async () => {
+    const c = byName("a first read signed in adopts its account");
+    const res = await serveTransportCase(c).fetch(`${ORIGIN}/api/notes/n1`, {
+      ...INIT,
+      credentials: "same-origin",
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Account-Hint")).toBe(`"${c.exchanges[0]?.account ?? ""}"`);
+    reported.length = 0;
+    globalThis.addEventListener("error", listen);
+    try {
+      await expect(serveTransportCase(c).fetch(`${ORIGIN}/api/notes/n1`, INIT)).rejects.toThrow();
+      expect(reported).toHaveLength(1);
+    } finally {
+      globalThis.removeEventListener("error", listen);
+    }
   });
 
   it.each([

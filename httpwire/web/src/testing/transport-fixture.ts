@@ -5,7 +5,9 @@ import type {
   TransportFixture,
   TransportOptions,
   TransportRequest,
+  TransportSession,
   TransportSpec,
+  TransportWant,
 } from "./transport.js";
 
 // The rows' decoders, written as the generated client writes them: required members checked,
@@ -63,6 +65,14 @@ function decodeNudge(v: unknown, status: number): Nudge | undefined {
   return { kind: text(record(v), "kind") };
 }
 
+interface Session {
+  readonly hint: string;
+}
+
+function decodeSession(v: unknown): Session {
+  return { hint: text(record(v), "hint") };
+}
+
 function decodeFile(v: unknown): Blob {
   if (!(v instanceof Blob)) {
     throw new TypeError("not a Blob");
@@ -70,8 +80,10 @@ function decodeFile(v: unknown): Blob {
   return v;
 }
 
-const READ_CODES = ["not_found", "rate_limited"];
+// account_mismatch is on every row's union (httpwire's everyRowUnion).
+const READ_CODES = ["account_mismatch", "not_found", "rate_limited"];
 const SAVE_CODES = [
+  "account_mismatch",
   "bad_body",
   "if_match_invalid",
   "if_match_required",
@@ -80,6 +92,7 @@ const SAVE_CODES = [
   "wire_mismatch",
 ];
 const REGISTER_CODES = [
+  "account_mismatch",
   "bad_body",
   "idempotency_in_flight",
   "idempotency_key_invalid",
@@ -87,8 +100,9 @@ const REGISTER_CODES = [
   "idempotency_key_reused",
   "wire_mismatch",
 ];
-const WAIT_CODES = ["held_limit"];
-const FILE_CODES = ["not_found"];
+const WAIT_CODES = ["account_mismatch", "held_limit"];
+const FILE_CODES = ["account_mismatch", "not_found"];
+const SESSION_CODES = ["account_mismatch", "bad_body", "wire_mismatch"];
 
 const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
   "notes.read": {
@@ -131,6 +145,14 @@ const endpoints: Readonly<Record<string, GeneratedEndpoint<unknown>>> = {
     codes: FILE_CODES,
     statuses: [200],
   },
+  "session.change": {
+    name: "session.change",
+    method: "POST",
+    path: "/api/session",
+    decode: decodeSession,
+    codes: SESSION_CODES,
+    statuses: [200],
+  },
 };
 
 const WIRE = "0123456789abcdef";
@@ -147,8 +169,8 @@ const readSpec: TransportSpec = {
   answers: { 200: { body: "json" } },
   declared: NONE,
   codes: READ_CODES,
-  noEffect: ["rate_limited"],
-  preLookup: ["rate_limited"],
+  noEffect: ["account_mismatch", "rate_limited"],
+  preLookup: ["account_mismatch", "rate_limited"],
 };
 
 const saveSpec = (text: string): TransportSpec => ({
@@ -161,8 +183,21 @@ const saveSpec = (text: string): TransportSpec => ({
   answers: { 200: { body: "json" } },
   declared: NONE,
   codes: SAVE_CODES,
-  noEffect: ["bad_body", "if_match_invalid", "if_match_required", "stale_version", "wire_mismatch"],
-  preLookup: ["bad_body", "if_match_invalid", "if_match_required", "wire_mismatch"],
+  noEffect: [
+    "account_mismatch",
+    "bad_body",
+    "if_match_invalid",
+    "if_match_required",
+    "stale_version",
+    "wire_mismatch",
+  ],
+  preLookup: [
+    "account_mismatch",
+    "bad_body",
+    "if_match_invalid",
+    "if_match_required",
+    "wire_mismatch",
+  ],
 });
 
 const registerSpec: TransportSpec = {
@@ -175,7 +210,13 @@ const registerSpec: TransportSpec = {
   declared: NONE,
   codes: REGISTER_CODES,
   noEffect: REGISTER_CODES,
-  preLookup: ["bad_body", "idempotency_key_invalid", "idempotency_key_required", "wire_mismatch"],
+  preLookup: [
+    "account_mismatch",
+    "bad_body",
+    "idempotency_key_invalid",
+    "idempotency_key_required",
+    "wire_mismatch",
+  ],
   replay: { windowMs: 90_000 },
 };
 
@@ -199,9 +240,23 @@ const fileSpec: TransportSpec = {
   answers: { 200: { body: "bytes", types: ["text/plain"] } },
   declared: NONE,
   codes: FILE_CODES,
-  noEffect: [],
-  preLookup: [],
+  noEffect: ["account_mismatch"],
+  preLookup: ["account_mismatch"],
 };
+
+const sessionSpec = (hint: string): TransportSpec => ({
+  method: "POST",
+  path: "/api/session",
+  operation: "session.change",
+  route: "POST /api/session",
+  body: { kind: "json", value: { hint } },
+  answers: { 200: { body: "json" } },
+  setsAccount: true,
+  declared: NONE,
+  codes: SESSION_CODES,
+  noEffect: SESSION_CODES,
+  preLookup: SESSION_CODES,
+});
 
 const readRequest: TransportRequest = { method: "GET", path: "/api/notes/n1", headers: {} };
 const saveRequest: TransportRequest = {
@@ -279,6 +334,276 @@ const invalidCase = (
   want: { ok: false, failure: "invalid", status: 0 },
 });
 
+// Two canonical hints ("The hint": 22 base64url characters), and "" signed out.
+const A = "AAAAAAAAAAAAAAAAAAAAAA";
+const B = "BBBBBBBBBBBBBBBBBBBBBB";
+const UNKNOWN = "unknown";
+
+const expectHeader = (account: string): Readonly<Record<string, string>> =>
+  account === UNKNOWN ? {} : { "Account-Expect": `"${account}"` };
+const readAs = (account: string): TransportRequest => ({
+  ...readRequest,
+  headers: expectHeader(account),
+});
+const saveAs = (account: string): TransportRequest => ({
+  ...saveRequest,
+  headers: { ...saveRequest.headers, ...expectHeader(account) },
+});
+const sessionAs = (account: string): TransportRequest => ({
+  method: "POST",
+  path: "/api/session",
+  headers: { "Content-Type": "application/json", "Wire-Version": WIRE, ...expectHeader(account) },
+});
+const at = (account: string, generation: number) => ({ account, generation });
+const realm = (
+  account: string,
+  generation: number,
+  more?: Omit<TransportSession, "mode" | "account" | "generation">,
+): TransportOptions => ({ account: { mode: "session", account, generation, ...more } });
+const superseded = (status: number, sent: boolean, otherAccount: boolean): TransportWant => ({
+  ok: false,
+  failure: "superseded",
+  status,
+  sent,
+  otherAccount,
+});
+const MISMATCH: TransportAnswer = { kind: "refuse", code: "account_mismatch" };
+const OK_NOTE: TransportWant = { ok: true, status: 200, data: NOTE };
+
+// client-contract "What pins it", the expected account: each case a fake fetch can build.
+function accountCases(): TransportCase[] {
+  const note: TransportAnswer = { kind: "answer", status: 200, data: NOTE };
+  const signIn = (hint: string): TransportAnswer => ({
+    kind: "answer",
+    status: 200,
+    data: { hint },
+    accountHint: hint,
+  });
+  return [
+    {
+      name: "a first read signed out adopts signed out",
+      spec: readSpec,
+      opts: realm(UNKNOWN, 0),
+      exchanges: [{ request: readAs(UNKNOWN), answer: note }],
+      want: OK_NOTE,
+      calls: { onAccountChanged: 1 },
+      account: at("", 0),
+    },
+    {
+      name: "a first read signed in adopts its account",
+      spec: readSpec,
+      opts: realm(UNKNOWN, 0),
+      exchanges: [{ request: readAs(UNKNOWN), account: A, answer: note }],
+      want: OK_NOTE,
+      calls: { onAccountChanged: 1 },
+      account: at(A, 0),
+    },
+    {
+      name: "a first read after a sibling adopted the same account is delivered",
+      spec: readSpec,
+      opts: realm(UNKNOWN, 0, { then: at(A, 0) }),
+      exchanges: [{ request: readAs(UNKNOWN), account: A, answer: note }],
+      want: OK_NOTE,
+    },
+    {
+      name: "a first read after a sibling adopted another account is superseded",
+      spec: readSpec,
+      opts: realm(UNKNOWN, 0, { then: at(B, 0) }),
+      exchanges: [{ request: readAs(UNKNOWN), account: A, answer: note }],
+      want: superseded(200, true, false),
+    },
+    invalidCase("a session write without expect is invalid", saveSpec("second"), realm(A, 0)),
+    invalidCase(
+      "a session write expecting an unknown account is invalid",
+      saveSpec("second"),
+      realm(UNKNOWN, 0, { expect: at(UNKNOWN, 0) }),
+    ),
+    {
+      name: "a sign-in moves the account and returns its own arm",
+      spec: sessionSpec(A),
+      opts: realm("", 0, { expect: at("", 0) }),
+      exchanges: [{ request: sessionAs(""), answer: signIn(A) }],
+      want: { ok: true, status: 200, data: { hint: A } },
+      calls: { onAccountChanged: 1 },
+      account: at(A, 1),
+    },
+    {
+      name: "a sign-in sent before another move is superseded",
+      spec: sessionSpec(A),
+      opts: realm("", 0, { expect: at("", 0), then: at(B, 1) }),
+      exchanges: [{ request: sessionAs(""), answer: signIn(A) }],
+      want: superseded(200, true, false),
+    },
+    {
+      name: "a send suspended across a restore is superseded, not sent",
+      spec: saveSpec("second"),
+      opts: realm(A, 1, { expect: at(A, 0) }),
+      exchanges: [],
+      want: superseded(0, false, false),
+    },
+    {
+      name: "a signed-out write after a restore, before the re-read, is not sent",
+      spec: saveSpec("second"),
+      opts: realm("", 1, { expect: at("", 0) }),
+      exchanges: [],
+      want: superseded(0, false, false),
+    },
+    {
+      name: "a signed-out write after the re-read meeting B's account_mismatch is superseded",
+      spec: saveSpec("second"),
+      opts: realm("", 1, { expect: at("", 1) }),
+      exchanges: [{ request: saveAs(""), account: B, answer: MISMATCH }],
+      want: superseded(409, true, true),
+      calls: { onAccountChanged: 1 },
+      account: at(B, 2),
+    },
+    {
+      name: "a write under A meeting B's account_mismatch after a read moved to B has no otherAccount",
+      spec: saveSpec("second"),
+      opts: realm(A, 0, { expect: at(A, 0), then: at(B, 1) }),
+      exchanges: [{ request: saveAs(A), account: B, answer: MISMATCH }],
+      want: superseded(409, true, false),
+    },
+    {
+      name: "a frozen first read restored after a sign-in never adopts its answer",
+      spec: readSpec,
+      opts: realm(UNKNOWN, 0, { then: at(UNKNOWN, 1) }),
+      exchanges: [{ request: readAs(UNKNOWN), account: A, answer: note }],
+      want: superseded(200, true, false),
+    },
+    {
+      name: "account_mismatch naming the request's own account is http",
+      spec: readSpec,
+      opts: realm(A, 0),
+      exchanges: [{ request: readAs(A), account: A, answer: MISMATCH }],
+      want: {
+        ok: false,
+        failure: "http",
+        status: 409,
+        code: "account_mismatch",
+        noEffect: true,
+        preLookup: true,
+      },
+    },
+    {
+      name: "a signed-in read of a Public row is delivered",
+      spec: waitSpec,
+      opts: realm(A, 0),
+      exchanges: [
+        {
+          request: { ...waitRequest, headers: expectHeader(A) },
+          account: A,
+          answer: { kind: "answer", status: 200, data: { kind: "changed" } },
+        },
+      ],
+      want: { ok: true, status: 200, data: { kind: "changed" } },
+    },
+    {
+      name: "a hintless refusal to a first read after a sibling adopted B is http",
+      spec: readSpec,
+      opts: realm(UNKNOWN, 0, { then: at(B, 0) }),
+      exchanges: [
+        {
+          request: readAs(UNKNOWN),
+          answer: { kind: "refuse", code: "rate_limited", headers: { "Account-Hint": null } },
+        },
+      ],
+      want: RATE_LIMITED(undefined),
+    },
+    {
+      name: "a write carrying A after another tab signed in as B is otherAccount",
+      spec: saveSpec("second"),
+      opts: realm(A, 0, { expect: at(A, 0) }),
+      exchanges: [{ request: saveAs(A), account: B, answer: MISMATCH }],
+      want: superseded(409, true, true),
+      calls: { onAccountChanged: 1 },
+      account: at(B, 1),
+    },
+    {
+      name: "a write queued under A sent after the move is not sent",
+      spec: saveSpec("second"),
+      opts: realm(B, 1, { expect: at(A, 0) }),
+      exchanges: [],
+      want: superseded(0, false, false),
+    },
+    {
+      name: "a late answer from before the move is superseded",
+      spec: readSpec,
+      opts: realm(A, 0, { then: at(B, 1) }),
+      exchanges: [{ request: readAs(A), account: A, answer: note }],
+      want: superseded(200, true, false),
+    },
+    {
+      name: "a sign-out moves the account to signed out",
+      spec: sessionSpec(""),
+      opts: realm(A, 0, { expect: at(A, 0) }),
+      exchanges: [{ request: sessionAs(A), account: A, answer: signIn("") }],
+      want: { ok: true, status: 200, data: { hint: "" } },
+      calls: { onAccountChanged: 1 },
+      account: at("", 1),
+    },
+    {
+      name: "a sign-in whose body fails to decode still moves the account",
+      spec: sessionSpec(A),
+      opts: realm("", 0, { expect: at("", 0) }),
+      exchanges: [
+        {
+          request: sessionAs(""),
+          answer: {
+            kind: "raw",
+            status: 200,
+            headers: { ...JSON_HEADERS, "Account-Hint": `"${A}"` },
+            body: '{"account":"a"}',
+          },
+        },
+      ],
+      want: { ok: false, failure: "decode", status: 200 },
+      calls: { onAccountChanged: 1 },
+      account: at(A, 1),
+    },
+    {
+      name: "a read after a lost sign-in meets account_mismatch and is superseded",
+      spec: readSpec,
+      opts: realm("", 0),
+      exchanges: [{ request: readAs(""), account: A, answer: MISMATCH }],
+      want: superseded(409, true, true),
+      calls: { onAccountChanged: 1 },
+      account: at(A, 1),
+    },
+    {
+      name: "a read after its own session was revoked moves to signed out",
+      spec: readSpec,
+      opts: realm(A, 0),
+      exchanges: [{ request: readAs(A), answer: MISMATCH }],
+      want: superseded(409, true, true),
+      calls: { onAccountChanged: 1 },
+      account: at("", 1),
+    },
+    {
+      name: "a malformed Account-Hint moves nothing",
+      spec: readSpec,
+      opts: realm(A, 0),
+      exchanges: [
+        {
+          request: readAs(A),
+          account: A,
+          answer: { kind: "answer", status: 200, data: NOTE, headers: { "Account-Hint": B } },
+        },
+      ],
+      want: OK_NOTE,
+    },
+    {
+      name: "a throwing onAccountChanged is reported and the account still moves",
+      spec: readSpec,
+      opts: { ...realm(UNKNOWN, 0), throwingHooks: true },
+      exchanges: [{ request: readAs(UNKNOWN), account: A, answer: note }],
+      want: OK_NOTE,
+      calls: { onAccountChanged: 1, reported: 1 },
+      account: at(A, 0),
+    },
+  ];
+}
+
 // Each answer kind under each Wire-Version form, on a read and a write: rule 5 accepts only the
 // bundle's version on a write and any well-formed one on a read.
 function wireCases(): TransportCase[] {
@@ -342,13 +667,19 @@ function wireCases(): TransportCase[] {
 }
 
 /**
- * The shared contract cases of a transport, over four rows: a read whose tag a save sends as
- * `If-Match`, a `Keyed` 201-or-200 write, and a held 200-or-204 read. httpwire's Go test holds
- * every header they send to its parse and every flag to its catalog.
+ * The shared contract cases of a transport, over six rows: a read whose tag a save sends as
+ * `If-Match`, a `Keyed` 201-or-200 write, a held 200-or-204 read, a text download and a
+ * `setsAccount` sign-in. httpwire's Go test holds every header they send to its parse and every
+ * flag to its catalog.
  */
 export const TRANSPORT_FIXTURE: TransportFixture = {
   wireVersion: WIRE,
   errorCodes: {
+    account_mismatch: {
+      status: 409,
+      remediation:
+        "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+    },
     bad_body: {
       status: 400,
       remediation: "Fix the request body as the fields describe, then resend it.",
@@ -1195,6 +1526,7 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
       ],
       want: RATE_LIMITED(1500),
     },
+    ...accountCases(),
   ] satisfies readonly TransportCase[],
 };
 
@@ -1292,7 +1624,8 @@ function withHeaders(
   return new Response(res.body, { status: res.status, headers: h });
 }
 
-// What the contract has every request go with: credentials "omit" being the `none` realm's.
+// What the contract has every request go with: credentials "omit" being the `none` realm's, and
+// "same-origin" a `session` realm's.
 const INIT = {
   mode: "same-origin",
   cache: "no-store",
@@ -1309,8 +1642,9 @@ function opaqueRedirect(): Response {
 /**
  * A `fetch` that answers one case of `TRANSPORT_FIXTURE`, the case's exchanges in order, and
  * records what the transport sent. A request the next exchange does not name, one past the last,
- * or one not sent with the contract's `mode`, `cache`, `redirect` and `credentials` (a `none`
- * realm's) rejects and is reported through `reportError`, as the fake server does.
+ * or one not sent with the contract's `mode`, `cache`, `redirect` and the case's realm's
+ * `credentials` rejects and is reported through `reportError`, as the fake server does. Each
+ * exchange is answered by a fake signed in as its `account`.
  */
 export function serveTransportCase(c: TransportCase): ServedCase {
   const fixture = TRANSPORT_FIXTURE;
@@ -1319,15 +1653,28 @@ export function serveTransportCase(c: TransportCase): ServedCase {
     throw new Error(`transport fixture: ${c.name} names no row ${c.spec.operation}`);
   }
   const sent: Request[] = [];
-  const answer = (a: TransportAnswer, req: Request): Promise<Response> => {
+  const sentWith = {
+    ...INIT,
+    ...(c.opts?.account === undefined ? {} : { credentials: "same-origin" }),
+  };
+  const fakeFor = (account: string | undefined) =>
+    createFakeServer({
+      ...fixture,
+      setsCredential: ["session.change"],
+      ...(account === undefined ? {} : { account }),
+    });
+  const answer = (a: TransportAnswer, req: Request, account?: string): Promise<Response> => {
     switch (a.kind) {
       case "answer": {
-        const fake = createFakeServer(fixture);
-        fake.answer(ep, a.data, { status: a.status });
+        const fake = fakeFor(account);
+        fake.answer(ep, a.data, {
+          status: a.status,
+          ...(a.accountHint === undefined ? {} : { accountHint: a.accountHint }),
+        });
         return fake.fetch(req).then((res) => guarded(withHeaders(res, a.headers), req.signal));
       }
       case "refuse": {
-        const fake = createFakeServer(fixture);
+        const fake = fakeFor(account);
         fake.refuse(
           ep,
           a.code,
@@ -1355,7 +1702,7 @@ export function serveTransportCase(c: TransportCase): ServedCase {
       case "delay":
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
-            resolve(answer(a.answer, req));
+            resolve(answer(a.answer, req, account));
           }, a.ms);
           req.signal.addEventListener("abort", () => {
             clearTimeout(timer);
@@ -1377,7 +1724,7 @@ export function serveTransportCase(c: TransportCase): ServedCase {
         `${c.name} answers ${x.request.method} ${x.request.path}, got ${req.method} ${path}`,
       );
     }
-    for (const [k, v] of Object.entries(INIT)) {
+    for (const [k, v] of Object.entries(sentWith)) {
       const got = req[k as keyof typeof INIT];
       if (got !== v) {
         return fail(`${c.name} wants a request sent with ${k} ${v}, got ${got}`);
@@ -1386,7 +1733,7 @@ export function serveTransportCase(c: TransportCase): ServedCase {
     if (req.signal.aborted) {
       return Promise.reject(aborted(req.signal));
     }
-    return answer(x.answer, req);
+    return answer(x.answer, req, x.account);
   };
   return { fetch: served, sent };
 }

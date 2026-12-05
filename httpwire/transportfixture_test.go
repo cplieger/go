@@ -71,7 +71,8 @@ type transportCase struct {
 		PreLookup []string  `json:"preLookup"`
 	} `json:"spec"`
 	Opts *struct {
-		Key *string `json:"key"`
+		Key     *string          `json:"key"`
+		Account *json.RawMessage `json:"account"`
 	} `json:"opts"`
 	Exchanges []struct {
 		Answer  transportAnswer `json:"answer"`
@@ -97,6 +98,12 @@ func (c *transportCase) key() *string {
 		return nil
 	}
 	return c.Opts.Key
+}
+
+// session reports whether the case runs in a session realm, whose answers
+// TestTransportFixtureAnswersAreTheBinders does not serve.
+func (c *transportCase) session() bool {
+	return c.Opts != nil && c.Opts.Account != nil
 }
 
 // last is the answer the case's result comes from, a delay's own answer.
@@ -214,6 +221,11 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 				// An answer under another or no Wire-Version is no evidence of its code.
 				if !ok || w.Status != spec.Status {
 					t.Errorf("%s: refusing %q wants status %d, the catalog answers %d", c.Name, a.Code, w.Status, spec.Status)
+				}
+			case w.Failure == "superseded":
+				// An account check drops the answer, never its status.
+				if !ok || w.Status != spec.Status {
+					t.Errorf("%s: refusing %q wants superseded at %d, the catalog answers %d", c.Name, a.Code, w.Status, spec.Status)
 				}
 			case !ok || w.Failure != "http" || w.Code != a.Code || w.Status != spec.Status || w.NoEffect != flags.NoEffect || w.PreLookup != pre:
 				t.Errorf("%s: refusing %q wants %+v, the catalog answers %d noEffect %v preLookup %v", c.Name, a.Code, w, spec.Status, flags.NoEffect, pre)
@@ -496,7 +508,7 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	for i := range f.Cases {
 		c := &f.Cases[i]
 		a := c.last()
-		if a == nil || (a.Kind != "answer" && a.Kind != "refuse") {
+		if a == nil || (a.Kind != "answer" && a.Kind != "refuse") || c.session() {
 			continue
 		}
 		served++
