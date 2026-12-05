@@ -5,6 +5,9 @@
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cplieger/go.git",

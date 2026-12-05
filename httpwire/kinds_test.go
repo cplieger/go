@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,9 +21,9 @@ func ownAnswerAPI(t *testing.T, edit func(*apiCase), h http.HandlerFunc) (*httpw
 	c := newCase(t)
 	sink := &logSink{}
 	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
-	c.binds["archive.export"] = httpwire.BindRaw("archive.export", h)
+	c.binds["archive.export"] = bindHandler("archive.export", h)
 	c.binds["live.stream"] = httpwire.BindStream("live.stream", h)
-	c.binds["auth.sso"] = httpwire.BindRaw("auth.sso", h)
+	c.binds["auth.sso"] = bindHandler("auth.sso", h)
 	if edit != nil {
 		edit(c)
 	}
@@ -39,7 +40,12 @@ func writesStatus(code int) http.HandlerFunc {
 func TestOwnAnswerRowLogsAnUndeclaredSuccessStatus(t *testing.T) {
 	declare204 := func(name string) func(*apiCase) {
 		return func(c *apiCase) {
-			row(c.tb, name).Successes = []httpwire.Success{{Status: http.StatusNoContent}}
+			ep := row(c.tb, name)
+			ep.Successes = []httpwire.Success{{Status: http.StatusNoContent}}
+			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
+				op := paths["/api"+ep.Path].(map[string]any)[strings.ToLower(ep.Method)].(map[string]any)
+				op["responses"].(map[string]any)["204"] = map[string]any{"description": "No Content"}
+			}))
 		}
 	}
 	for name, tc := range map[string]struct {
@@ -135,22 +141,44 @@ func TestStreamRowStillFlushes(t *testing.T) {
 	}
 }
 
-// rawWriteAPI caps the fixture's Raw write row at 8 bytes and binds it to
-// h, counting its runs.
+// bytesExport makes the fixture's Raw write row take an
+// application/octet-stream body, in the table and the document.
+func bytesExport(t *testing.T, c *apiCase) {
+	t.Helper()
+	row(c.tb, "archive.export").RequestTypes = []string{"application/octet-stream"}
+	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
+		opOf(paths, "/api/archive", "post")["requestBody"] = map[string]any{
+			"required": true, "content": map[string]any{"application/octet-stream": map[string]any{"schema": map[string]any{}}},
+		}
+	}))
+}
+
+// rawWriteAPI caps the fixture's Raw write row, taking bytes, at 8 bytes
+// and binds it to h, counting its runs.
 func rawWriteAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *int) {
 	t.Helper()
 	runs := 0
-	api, _ := ownAnswerAPI(t, func(c *apiCase) { row(c.tb, "archive.export").MaxBody = 8 }, func(w http.ResponseWriter, r *http.Request) {
+	api, _ := ownAnswerAPI(t, func(c *apiCase) {
+		bytesExport(t, c)
+		row(c.tb, "archive.export").MaxBody = 8
+	}, func(w http.ResponseWriter, r *http.Request) {
 		runs++
 		h(w, r)
 	})
 	return api, &runs
 }
 
-// chunked is a request whose body length the server is not told.
+// exportUpload is a bytes request to the Raw write row.
+func exportUpload(body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/api/archive", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/octet-stream")
+	return r
+}
+
+// chunked is a bytes request whose body length the server is not told.
 func chunked(body string) *http.Request {
-	r := httptest.NewRequest(http.MethodPost, "/api/archive", io.MultiReader(strings.NewReader(body)))
-	r.ContentLength = -1
+	r := exportUpload(body)
+	r.Body, r.ContentLength = io.NopCloser(io.MultiReader(strings.NewReader(body))), -1
 	return r
 }
 
@@ -166,7 +194,7 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 	}
 	t.Run("a declared length over the cap runs no handler", func(t *testing.T) {
 		api, runs := rawWriteAPI(t, readsAll)
-		rec := serve(api, http.MethodPost, "/api/archive", "123456789")
+		rec := answer(api, exportUpload("123456789"))
 		if env := envelopeOf(t, rec); rec.Code != http.StatusRequestEntityTooLarge || env.Code != "body_too_large" || *runs != 0 {
 			t.Errorf("answer %d %s, handler ran %d times", rec.Code, env.Code, *runs)
 		}
@@ -187,7 +215,7 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 			})
 			rec := answer(outerHeaders(api), chunked("123456789"))
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusRequestEntityTooLarge || env.Code != "body_too_large" || *runs != 1 {
+			if rec.Code != http.StatusRequestEntityTooLarge || env.Code != "upload_over_cap" || *runs != 1 {
 				t.Errorf("answer %d %s, handler ran %d times", rec.Code, env.Code, *runs)
 			}
 			if rec.Header().Get("X-Handler") != "" || rec.Header().Get("Content-Disposition") != "" || rec.Header().Get("Wire-Version") == "" {
@@ -205,7 +233,7 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 		}
 	})
 	for name, r := range map[string]*http.Request{
-		"a body at the cap":              httptest.NewRequest(http.MethodPost, "/api/archive", strings.NewReader("12345678")),
+		"a body at the cap":              exportUpload("12345678"),
 		"an unannounced body at the cap": chunked("12345678"),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -218,10 +246,34 @@ func TestRawWriteBodyIsCapped(t *testing.T) {
 	t.Run("the table's cap when the row has none", func(t *testing.T) {
 		c := newCase(t)
 		c.tb.MaxBody = 4
-		c.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(readsAll))
-		rec := serve(c.mustBuild(t), http.MethodPost, "/api/archive", "12345")
+		bytesExport(t, c)
+		c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(readsAll))
+		rec := answer(c.mustBuild(t), exportUpload("12345"))
 		if env := envelopeOf(t, rec); env.Code != "body_too_large" {
 			t.Errorf("answer %d %s", rec.Code, env.Code)
 		}
 	})
+}
+
+// A Stream row declaring events is served on a table with no Sources and no
+// WithFeed: the change feed is not part of a stream.
+func TestStreamWithoutFeed(t *testing.T) {
+	const doc = `{"openapi": "3.1.0", "info": {"title": "stream fixture", "version": "1"}, "paths": {
+  "/api/watch": {"get": {"operationId": "agents.watch", "summary": "Watch the agent", "description": "Streams the agent's events.",
+    "responses": {"200": {"description": "OK", "content": {"text/event-stream": {"schema": {}}}}}}}}}`
+	tb := &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog(), Endpoints: []httpwire.Endpoint{{
+		Name: "agents.watch", Method: http.MethodGet, Path: "/watch", Summary: "Watch the agent", Description: "Streams the agent's events.",
+		Kind: httpwire.Stream, Access: public, Events: []httpwire.Event{{Name: "seen", Data: reflect.TypeFor[seenEvent]()}},
+	}}}
+	const stream = "event: seen\ndata: {\"at\":1}\n\n"
+	api, err := httpwire.New(tb, []httpwire.Binding{httpwire.BindStream("agents.watch", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, stream)
+	}))}, httpwire.WithSchema([]byte(doc)))
+	if err != nil {
+		t.Fatalf("New of a Stream row with events and no Sources: %v", err)
+	}
+	if rec := serve(api, http.MethodGet, "/api/watch", ""); rec.Code != http.StatusOK || rec.Body.String() != stream {
+		t.Errorf("GET /api/watch = %d %q, want 200 and the handler's stream", rec.Code, rec.Body)
+	}
 }

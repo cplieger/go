@@ -20,7 +20,7 @@ func TestNewAcceptsFixtureTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := api.Table()
-	for _, name := range []string{"jobs.list", "jobs.start", "events.wait", "auth.sso", "auth.keys", "auth.keyCreate"} {
+	for _, name := range []string{"jobs.list", "jobs.start", "events.wait", "auth.sso", "settings.save", "archive.export"} {
 		if g, w := row(got, name).Errors, row(want, name).Errors; !slices.Equal(g, w) {
 			t.Errorf("row %s Errors = %v, want Derive's %v", name, g, w)
 		}
@@ -35,7 +35,7 @@ func TestTableAnswersACopy(t *testing.T) {
 	first := api.Table()
 	row(first, "jobs.start").Errors[0] = "changed"
 	row(first, "jobs.start").Codes[0] = "changed"
-	row(first, "auth.keys").Changes[0] = "changed"
+	row(first, "jobs.get").Changes[0] = "changed"
 	first.Endpoints[0].Name = "changed.name"
 	again := api.Table()
 	if c := row(again, "jobs.start").Errors[0]; c != "job_busy" {
@@ -44,8 +44,8 @@ func TestTableAnswersACopy(t *testing.T) {
 	if c := row(again, "jobs.start").Codes[0]; c != "job_busy" {
 		t.Errorf("an edit of Table's Codes reached the API: %q", c)
 	}
-	if c := row(again, "auth.keys").Changes[0]; c != "keys" {
-		t.Errorf("an edit of a mount row reached the API: %q", c)
+	if c := row(again, "jobs.get").Changes[0]; c != "jobs" {
+		t.Errorf("an edit of Table's Changes reached the API: %q", c)
 	}
 	if again.Endpoints[0].Name != "jobs.list" {
 		t.Errorf("an edit of a row name reached the API: %q", again.Endpoints[0].Name)
@@ -55,16 +55,10 @@ func TestTableAnswersACopy(t *testing.T) {
 func TestNewPublicTableNeedsNoPrincipalOptions(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
-	c.tb.Mounts = nil
 	c.tb.ClientHeader = ""
+	c.tb.Schemes = nil
 	c.binds = map[string]httpwire.Binding{"auth.sso": c.binds["auth.sso"]}
-	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		for p := range paths {
-			if p != "/api/sso" {
-				delete(paths, p)
-			}
-		}
-	}))}
+	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(publicDoc(t))}
 	if _, err := c.build(); err != nil {
 		t.Fatalf("New of a Public table with only WithSchema: %v", err)
 	}
@@ -109,27 +103,24 @@ func TestNewRefusesBindings(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
 		"row with no binding": {func(_ *testing.T, c *apiCase) { delete(c.binds, "jobs.get") }, []string{`row "jobs.get" has no binding`}},
 		"binding with no row": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.gone"] = httpwire.BindRaw("jobs.gone", rawHandler())
+			c.binds["jobs.gone"] = bindHandler("jobs.gone", rawHandler())
 		}, []string{`binding "jobs.gone" names no row`}},
 		"zero Binding": {func(_ *testing.T, c *apiCase) { c.extra = append(c.extra, httpwire.Binding{}) }, []string{`binding "" names no row`}},
 		"name bound twice": {func(_ *testing.T, c *apiCase) {
-			c.extra = append(c.extra, httpwire.BindRaw("auth.sso", rawHandler()))
+			c.extra = append(c.extra, bindHandler("auth.sso", rawHandler()))
 		}, []string{`row "auth.sso" is bound twice`}},
-		"binding of a mount row": {func(_ *testing.T, c *apiCase) {
-			c.extra = append(c.extra, httpwire.BindRaw("auth.keys", rawHandler()))
-		}, []string{`binding "auth.keys" names a mount row, which its mount's Handler serves`}},
 		"nil handler": {func(_ *testing.T, c *apiCase) {
 			c.binds["jobs.list"] = httpwire.Bind[noP, jobQuery, noB, noH, []job]("jobs.list", nil)
 		}, []string{`binding "jobs.list" has a nil handler`}},
 		"nil raw handler": {func(_ *testing.T, c *apiCase) {
-			c.binds["auth.sso"] = httpwire.BindRaw("auth.sso", nil)
+			c.binds["auth.sso"] = bindHandler("auth.sso", nil)
 		}, []string{`binding "auth.sso" has a nil handler`}},
 		"nil stream handler": {func(_ *testing.T, c *apiCase) {
 			c.binds["live.stream"] = httpwire.BindStream("live.stream", nil)
 		}, []string{`binding "live.stream" has a nil handler`}},
 		"raw binding on a JSON row": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.list"] = httpwire.BindRaw("jobs.list", rawHandler())
-		}, []string{`row "jobs.list" is a JSON row, bound with BindRaw; bind it with Bind`}},
+			c.binds["jobs.list"] = bindHandler("jobs.list", rawHandler())
+		}, []string{`row "jobs.list" is a JSON row, bound with BindProducer; bind it with Bind`}},
 		"stream binding on a JSON row": {func(_ *testing.T, c *apiCase) {
 			c.binds["jobs.list"] = httpwire.BindStream("jobs.list", rawHandler())
 		}, []string{`row "jobs.list" is a JSON row, bound with BindStream; bind it with Bind`}},
@@ -137,13 +128,13 @@ func TestNewRefusesBindings(t *testing.T) {
 			c.binds["archive.export"] = httpwire.Bind("archive.export", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 				return httpwire.None{}, nil
 			})
-		}, []string{`row "archive.export" is a Raw row, bound with Bind; bind it with BindRaw`}},
+		}, []string{`row "archive.export" is a Raw row, bound with Bind; bind it with BindProducer`}},
 		"stream binding on a Redirect row": {func(_ *testing.T, c *apiCase) {
 			c.binds["auth.sso"] = httpwire.BindStream("auth.sso", rawHandler())
-		}, []string{`row "auth.sso" is a Redirect row, bound with BindStream; bind it with BindRaw`}},
+		}, []string{`row "auth.sso" is a Redirect row, bound with BindStream; bind it with BindProducer`}},
 		"raw binding on a Stream row": {func(_ *testing.T, c *apiCase) {
-			c.binds["live.stream"] = httpwire.BindRaw("live.stream", rawHandler())
-		}, []string{`row "live.stream" is a Stream row, bound with BindRaw; bind it with BindStream`}},
+			c.binds["live.stream"] = bindHandler("live.stream", rawHandler())
+		}, []string{`row "live.stream" is a Stream row, bound with BindProducer; bind it with BindStream`}},
 	})
 }
 
@@ -248,9 +239,6 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"no feed": {func(_ *testing.T, c *apiCase) { delete(c.opts, "feed") }, []string{
 			`row "jobs.list": a row with Changes needs WithFeed`,
 		}},
-		"a Keyed Raw row with no spool directory": {func(_ *testing.T, c *apiCase) { row(c.tb, "archive.export").Keyed = true }, []string{
-			`row "archive.export": a Keyed Raw row needs WithSpoolDir`,
-		}},
 	})
 }
 
@@ -261,16 +249,6 @@ func fixtureLimiter(t *testing.T) *httpserver.KeyedRateLimiter {
 		t.Fatal(err)
 	}
 	return l
-}
-
-func TestNewAcceptsAKeyedRawRowWithASpoolDirectory(t *testing.T) {
-	c := newCase(t)
-	row(c.tb, "archive.export").Keyed = true
-	c.opts["spool"] = httpwire.WithSpoolDir(t.TempDir())
-	c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-		paths["/api/archive"].(map[string]any)["post"].(map[string]any)["x-idempotency"] = policy(600, nil)
-	}))
-	c.mustBuild(t)
 }
 
 func TestNewLastOptionWins(t *testing.T) {
@@ -303,9 +281,6 @@ func TestNewRefusesTheDocument(t *testing.T) {
 		"a row with no operation": {func(t *testing.T, c *apiCase) {
 			c.opts["schema"] = httpwire.WithSchema(editDoc(t, deleteOp("/api/jobs/{id}", "get")))
 		}, []string{`row "jobs.get" has no operation of that operationId in the document`}},
-		"a mount row with no operation": {func(t *testing.T, c *apiCase) {
-			c.opts["schema"] = httpwire.WithSchema(editDoc(t, deleteOp("/api/auth/keys", "get")))
-		}, []string{`row "auth.keys" has no operation of that operationId in the document`}},
 		"an operation under another method": {func(t *testing.T, c *apiCase) {
 			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
 				item := paths["/api/jobs/{id}"].(map[string]any)
@@ -367,26 +342,25 @@ func TestNewRefusesADocumentOffTheRowTypes(t *testing.T) {
 			`row "jobs.get": Params field "id" has no path parameter in the document`,
 		}},
 		"a path parameter the document leaves optional": {doc(setParams("/api/jobs/{id}", "get", param("path", "id", false))), []string{
-			`row "jobs.get": Params field "id" is required, but the document's parameter is optional`,
+			`a path parameter is required (OpenAPI 3.1 section 4.8.12.2)`,
 		}},
 		"a request body the document lacks": {doc(func(paths map[string]any) { delete(opOf(paths, "/api/jobs", "post"), "requestBody") }), []string{
-			`row "jobs.start": the row decodes a Request, but the document's operation has no JSON request body`,
+			`row "jobs.start": the row takes a application/json request body, but the document's operation has none`,
 		}},
 		"a request body the document leaves optional": {doc(func(paths map[string]any) {
 			opOf(paths, "/api/jobs", "post")["requestBody"].(map[string]any)["required"] = false
-		}), []string{`row "jobs.start": the document's request body is not required, but the row always decodes one`}},
+		}), []string{`row "jobs.start": the document's request body is not required, but the row always takes one`}},
 		"a request body the row lacks": {doc(func(paths map[string]any) {
 			opOf(paths, "/api/sso", "get")["requestBody"] = map[string]any{
 				"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object"}}},
 			}
-		}), []string{`row "auth.sso": the document's operation has a JSON request body, but the row has no Request`}},
+		}), []string{`row "auth.sso": the document's operation has a request body, but the row takes none`}},
 	})
 }
 
 func TestNewIncludesDeriveRefusals(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
-		"an empty Summary":                {func(_ *testing.T, c *apiCase) { row(c.tb, "jobs.list").Summary = "" }, []string{`row "jobs.list": Summary is empty`}},
-		"a mount row with no Description": {func(_ *testing.T, c *apiCase) { row(c.tb, "auth.keys").Description = "" }, []string{`row "auth.keys": Description is empty`}},
+		"an empty Summary": {func(_ *testing.T, c *apiCase) { row(c.tb, "jobs.list").Summary = "" }, []string{`row "jobs.list": Summary is empty`}},
 		"two rows on one pattern": {func(t *testing.T, c *apiCase) {
 			dup := *row(c.tb, "jobs.get")
 			dup.Name = "jobs.again"

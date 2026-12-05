@@ -1,7 +1,6 @@
 package httpwire
 
 import (
-	"net/http"
 	"reflect"
 	"time"
 
@@ -33,8 +32,12 @@ type Endpoint struct {
 	// ContentTypes are a Raw row's 2xx media types, one or more, required
 	// there and only there.
 	ContentTypes []string
-	// Result names the read row that returns a Keyed row's result, for an
-	// answer too large to replay.
+	// RequestTypes are a bytes request's media types, type/subtype with no
+	// parameters, on a write with no Request. A row with neither takes no
+	// body: its handler reads an empty one.
+	RequestTypes []string
+	// Result names the read row that returns a Keyed row's result, which a
+	// client reads when it cannot tell whether its write ran.
 	Result string
 
 	// Successes are the success statuses the row answers besides Status. A
@@ -66,17 +69,24 @@ type Endpoint struct {
 	// Window is a Keyed row's idempotency window, 1 minute to 7 days; zero
 	// is the table's.
 	Window time.Duration
-	// MaxKept is a Keyed row's answers kept per credential; zero is no count
-	// bound.
-	MaxKept int
-	Kind    Kind
+	Kind   Kind
 
-	Keyed   bool // takes an Idempotency-Key
+	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
+	// naming one cookie or header scheme in Access.Schemes.
+	Keyed   bool
 	IfMatch bool // takes If-Match naming the Tag it was read at
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool
 	List        bool // a list read: takes Page, answers List[T]
+	// SetsCredential marks a row whose answer signs a principal in or out,
+	// naming the new account with SetAccountHint. Its writes need
+	// Account-Expect even signed out, and a HEAD to it answers
+	// method_not_allowed.
+	SetsCredential bool
+	// Feed marks the one Stream row serving the table's change feed, on a
+	// table with Sources.
+	Feed bool
 	// Personal marks a read whose rows differ per principal within one shape;
 	// it names a kind only in a OnePerson table.
 	Personal bool
@@ -119,7 +129,10 @@ type Access struct {
 	// Scope is the key scope: required on Scoped, optional on Key and on a
 	// PersonOnly Session row, refused on every other class.
 	Scope string
-	Class Class
+	// Schemes are the Table's Schemes this row accepts, any one admitting a
+	// request: none on a Public row, at least one on any other.
+	Schemes []string
+	Class   Class
 	// RecentAuth asks a session to have authenticated recently (a step-up).
 	RecentAuth bool
 	// PersonOnly refuses every API key whatever its scopes; valid only on a
@@ -157,21 +170,22 @@ const (
 	Redirect
 )
 
-// Table is an app's API: its rows, owners, feed kinds and mounts.
+// Table is an app's API: its rows, owners and feed kinds.
 type Table struct {
 	Catalog *Catalog
-	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1".
+	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1",
+	// or "" for rows at the root.
 	Prefix string
-	// ClientHeader is the header a client version floor reads; "" is no
-	// floor.
+	// ClientHeader is the header a client version floor reads, never one
+	// httpwire or the platform owns (docs/binder.md); "" is no floor.
 	ClientHeader string
 	Endpoints    []Endpoint
 	// Sources are the change feed's sources.
 	Sources []FeedSource
 	// Kinds are every change kind with its source; empty with no feed.
 	Kinds []FeedKind
-	// Mounts are rows served and guarded by a handler outside the binder.
-	Mounts []Mount
+	// Schemes are the ways the table's listener authenticates a request.
+	Schemes []Scheme
 	// MaxBody is the request body cap; zero is 64 KiB.
 	MaxBody int
 	// Window is how long a Keyed row with no Window of its own keeps an
@@ -183,13 +197,33 @@ type Table struct {
 	OnePerson bool
 }
 
-// Mount is a handler serving its own rows: they are in the table for the
-// client generator, the document and the unions, and the handler decodes and
-// guards them itself.
-type Mount struct {
-	Handler http.Handler
-	Rows    []Endpoint
+// Scheme is one way a listener authenticates a request, by the name rows
+// accept it under and the document's components key it.
+type Scheme struct {
+	// Name is in the code grammar, unique in the table.
+	Name string
+	// Param is the cookie or header an API key travels in: set on
+	// SchemeAPIKeyCookie and SchemeAPIKeyHeader only.
+	Param string
+	Kind  SchemeKind
 }
+
+// SchemeKind is how a Scheme carries its credential. The zero SchemeKind
+// is refused.
+type SchemeKind uint8
+
+// The scheme kinds, each an OpenAPI 3.1 security scheme type (section
+// 4.8.27) but SchemeNone.
+const (
+	SchemeAPIKeyCookie SchemeKind = iota + 1 // apiKey in a cookie
+	SchemeAPIKeyHeader                       // apiKey in a header
+	SchemeBearer                             // http bearer (RFC 6750)
+	SchemeMutualTLS                          // a client certificate
+	// SchemeNone is an admission OpenAPI has no type for, a socket peer or
+	// a token in the body: a row accepting it alone requires no scheme in
+	// the document.
+	SchemeNone
+)
 
 // FeedSource is one source of the change feed: a store with its own epoch
 // and revisions, or an in-memory set of parts.
@@ -219,3 +253,8 @@ const (
 	PersonSecretRetarget  = "secret_retarget"
 	PersonAccountsArchive = "accounts_archive"
 )
+
+// PersonOnlyDescription is the reach of every person-only action, one
+// sentence a generated document writes beside each.
+const PersonOnlyDescription = "Reachable only by a person's own session, stepped up where the row requires recent authentication, " +
+	"or by the owner's admin principal; never by an API key."

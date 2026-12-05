@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 )
@@ -27,6 +28,7 @@ const (
 	inPath      = "path"
 	inQuery     = "query"
 	inHeader    = "header"
+	inCookie    = "cookie"
 	partParams  = "Params"
 	partQuery   = "Query"
 	partHeaders = "Headers"
@@ -223,7 +225,57 @@ func refusalProblem(t reflect.Type) string {
 	return ""
 }
 
+// typeRangeProblem says why integer type t's Range cannot be what it holds:
+// empty, or reaching past its kind, which would publish values the decode
+// refuses.
+func typeRangeProblem(t reflect.Type) string {
+	r, ok := methodOf[ranged](t)
+	if !ok {
+		return ""
+	}
+	lo, hi := r.Range()
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+	default:
+		return fmt.Sprintf("type %s has a Range, which only a signed integer type takes", t)
+	}
+	bits := t.Bits()
+	lowest, highest := int64(math.MinInt64), int64(math.MaxInt64)
+	if bits < 64 {
+		lowest, highest = -(int64(1) << (bits - 1)), int64(1)<<(bits-1)-1
+	}
+	if lo > hi || lo < lowest || hi > highest {
+		return fmt.Sprintf("type %s has Range %d to %d, outside the %d to %d it holds", t, lo, hi, lowest, highest)
+	}
+	return ""
+}
+
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+	return typeProblems(t, seen, func(t reflect.Type) []string {
+		var out []string
+		for _, p := range []string{refusalProblem(t), typeRangeProblem(t), ambiguousProblem(t)} {
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+		return out
+	})
+}
+
+// answerRangeProblems is every Range an answer type t reaches that its
+// integer type cannot hold, which a generator would publish.
+func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
+	return typeProblems(t, seen, func(t reflect.Type) []string {
+		if p := typeRangeProblem(t); p != "" {
+			return []string{p}
+		}
+		return nil
+	})
+}
+
+// typeProblems is check's problems of every type t reaches through its
+// exported and embedded fields and its elements, each type once.
+func typeProblems(t reflect.Type, seen map[reflect.Type]bool, check func(reflect.Type) []string) []string {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -231,19 +283,16 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 		return nil
 	}
 	seen[t] = true
-	var out []string
-	if p := refusalProblem(t); p != "" {
-		out = append(out, p)
-	}
+	out := check(t)
 	switch t.Kind() {
 	case reflect.Struct:
 		for f := range t.Fields() {
 			if f.IsExported() || f.Anonymous {
-				out = append(out, refusalProblems(f.Type, seen)...)
+				out = append(out, typeProblems(f.Type, seen, check)...)
 			}
 		}
 	case reflect.Slice, reflect.Array, reflect.Map:
-		out = append(out, refusalProblems(t.Elem(), seen)...)
+		out = append(out, typeProblems(t.Elem(), seen, check)...)
 	}
 	return out
 }

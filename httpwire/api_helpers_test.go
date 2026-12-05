@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -45,6 +46,56 @@ func editDoc(t *testing.T, f func(paths map[string]any)) []byte {
 	return b
 }
 
+// editSchemes answers doc after f edits its components.securitySchemes,
+// dropping the member when f leaves it empty.
+func editSchemes(t *testing.T, doc []byte, f func(schemes map[string]any)) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(doc, &m); err != nil {
+		t.Fatal(err)
+	}
+	components := m["components"].(map[string]any)
+	schemes := components["securitySchemes"].(map[string]any)
+	f(schemes)
+	if len(schemes) == 0 {
+		delete(components, "securitySchemes")
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// publicDoc is the fixture document of auth.sso alone, a Public row,
+// declaring no scheme.
+func publicDoc(t *testing.T) []byte {
+	t.Helper()
+	doc := editDoc(t, func(paths map[string]any) {
+		for p := range paths {
+			if p != "/api/sso" {
+				delete(paths, p)
+			}
+		}
+	})
+	return editSchemes(t, doc, func(s map[string]any) { clear(s) })
+}
+
+// acceptKey makes jobs.get admit keyScheme beside a session, in the table
+// and in its document.
+func acceptKey(t *testing.T, c *apiCase) {
+	t.Helper()
+	c.tb.Schemes = append(c.tb.Schemes, keyScheme)
+	row(c.tb, "jobs.get").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "read"}
+	doc := editDoc(t, func(paths map[string]any) {
+		get := paths["/api/jobs/{id}"].(map[string]any)["get"].(map[string]any)
+		get["security"] = []any{map[string]any{"session": []any{"read"}}, map[string]any{"key": []any{"read"}}}
+	})
+	c.opts["schema"] = httpwire.WithSchema(editSchemes(t, doc, func(s map[string]any) {
+		s["key"] = map[string]any{"type": "http", "scheme": "bearer"}
+	}))
+}
+
 // fixtureIfMatch is an If-Match the fixture's IfMatch row takes; its
 // handler compares no tag.
 const fixtureIfMatch = `"0000000000000000.0"`
@@ -63,7 +114,11 @@ func (fixtureGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
 }
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
+func (fixtureGuard) AccountHint(*http.Request) (string, bool)    { return "", false }
 func (fixtureGuard) Person(context.Context) error                { return nil }
+
+// Scheme is the request's Scheme header, else "session".
+func (fixtureGuard) Scheme(r *http.Request) string { return cmp.Or(r.Header.Get("Scheme"), "session") }
 
 type fixtureFeed struct{}
 
@@ -76,8 +131,9 @@ type (
 	noH = httpwire.None
 )
 
-// fixtureBindings binds every row of fixtureTable, by name.
-func fixtureBindings() map[string]httpwire.Binding {
+// fixtureBindings binds fixtureTable; jobs.start commits its success to
+// the store store answers when it runs.
+func fixtureBindings(store func() committer) map[string]httpwire.Binding {
 	return map[string]httpwire.Binding{
 		"jobs.list": httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 			return []job{{ID: "a"}}, nil
@@ -85,13 +141,13 @@ func fixtureBindings() map[string]httpwire.Binding {
 		"jobs.get": httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
 			return job{ID: "one"}, nil
 		}),
-		"jobs.start": httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
-			return job{ID: "new"}, nil
+		"jobs.start": httpwire.Bind("jobs.start", func(ctx context.Context, _ httpwire.Call[noP, noQ, startRequest, noH]) (job, error) {
+			return keepJSON(ctx, store(), job{ID: "new"}, nil)
 		}),
 		"settings.save": httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),
-		"archive.export": httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		"archive.export": bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write([]byte("PK"))
 		})),
@@ -102,7 +158,7 @@ func fixtureBindings() map[string]httpwire.Binding {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "event: changed\ndata: {}\n\n")
 		})),
-		"auth.sso": httpwire.BindRaw("auth.sso", http.RedirectHandler("/signed-in", http.StatusFound)),
+		"auth.sso": bindHandler("auth.sso", http.RedirectHandler("/signed-in", http.StatusFound)),
 	}
 }
 
@@ -125,17 +181,32 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 	}
 }
 
-// apiCase is one New call over the fixture, which a test edits first.
+// apiCase is one New call over the fixture, which a test edits first. Each
+// build has a fresh store unless opts names "idempotency".
 type apiCase struct {
 	tb    *httpwire.Table
 	binds map[string]httpwire.Binding
 	opts  map[string]httpwire.Option
 	extra []httpwire.Binding
+	store *memStore // the last build's store
+}
+
+// docVersion is the Wire-Version of the document at path, which a Keyed
+// write to an API built from it names.
+func docVersion(t testing.TB, path string) string {
+	t.Helper()
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return httpwire.WireVersion(doc)
 }
 
 func newCase(t *testing.T) *apiCase {
 	t.Helper()
-	return &apiCase{tb: fixtureTable(t), binds: fixtureBindings(), opts: fixtureOptions(t)}
+	c := &apiCase{tb: fixtureTable(t), opts: fixtureOptions(t)}
+	c.binds = fixtureBindings(func() committer { return c.store })
+	return c
 }
 
 func (c *apiCase) build() (*httpwire.API, error) {
@@ -143,7 +214,8 @@ func (c *apiCase) build() (*httpwire.API, error) {
 	for _, name := range slices.Sorted(maps.Keys(c.binds)) {
 		bs = append(bs, c.binds[name])
 	}
-	var opts []httpwire.Option
+	c.store = newMemStore()
+	opts := []httpwire.Option{httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: c.store})}
 	for _, name := range slices.Sorted(maps.Keys(c.opts)) {
 		opts = append(opts, c.opts[name])
 	}
@@ -243,5 +315,17 @@ func (s *logSink) has(level string, parts ...string) bool {
 			}
 		}
 		return true
+	})
+}
+
+// bindHandler binds a Raw or Redirect row to h, a producer that never
+// reports a failure.
+func bindHandler(name string, h http.Handler) httpwire.Binding {
+	if h == nil {
+		return httpwire.BindProducer(name, nil)
+	}
+	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error {
+		h.ServeHTTP(w, r)
+		return nil
 	})
 }

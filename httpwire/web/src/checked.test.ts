@@ -63,6 +63,18 @@ const broken: Record<string, unknown> = {
   "upstream status 99": one({ ...failed, upstream: { ...upstream, status: 99 } }),
   "upstream status fractional": one({ ...failed, upstream: { ...upstream, status: 503.5 } }),
   "upstream on same": one({ ...same, upstream }),
+  "error detail an array": one({ ...failed, detail: [] }),
+  "error detail with a line break": one({ ...failed, detail: { msg: "a\nb" } }),
+  "error detail with a lone surrogate": one({ ...failed, detail: { msg: "a\ud800b" } }),
+  "error detail member name with a lone surrogate": one({ ...failed, detail: { "\udc00": 1 } }),
+  "error detail with a non-finite number": one({ ...failed, detail: { n: Infinity } }),
+  "error detail with NaN": one({ ...failed, detail: { n: Number.NaN } }),
+  "a source with a lone surrogate": one({ ...same, source: "son\ud800arr" }),
+  "an upstream message with a lone surrogate": one({
+    ...failed,
+    upstream: { ...upstream, message: "down\udc00" },
+  }),
+  "a row with a lone surrogate": one({ ...updated, row: { name: "x\ud800" } }),
   "the same source twice, with different answers": {
     sources: [same, { ...updated, source: "sonarr" }],
   },
@@ -80,6 +92,10 @@ const kept: Record<string, Checked<unknown>> = {
       { ...failed, source: "radarr", upstream: { ...upstream, status: 599 } },
     ],
   } as Checked<unknown>,
+  "error detail string of 512 bytes": one({
+    ...failed,
+    detail: { msg: "é".repeat(256) },
+  }) as Checked<unknown>,
   "a member the wire does not name": one({ ...same, seen_at: 1 }) as Checked<unknown>,
   "sources named alike in another case": {
     sources: [same, { ...same, source: "Sonarr" }],

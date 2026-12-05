@@ -201,15 +201,21 @@ func TestIfMatchMissingIsRequired(t *testing.T) {
 	}
 }
 
-func TestIfMatchIsReadAfterTheBody(t *testing.T) {
+// If-Match is read by the wire stage, after a body that is not JSON and
+// before the typed stage's path and body refusals.
+func TestIfMatchIsReadAfterTheWireBody(t *testing.T) {
 	s := newNoteStore(t, ifMatchDoc(t))
-	rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":7}`)
+	rec := serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{`)
 	if env := envelopeOf(t, rec); env.Code != "bad_body" {
-		t.Errorf("a bad body with no If-Match answered %d %q, want bad_body", rec.Code, env.Code)
+		t.Errorf("a body that is not JSON, with no If-Match, answered %d %q, want bad_body", rec.Code, env.Code)
+	}
+	rec = serveIfMatch(s.api, http.MethodPut, "/api/notes/a", `{"text":7}`)
+	if env := envelopeOf(t, rec); env.Code != "if_match_required" {
+		t.Errorf("a typed body fault with no If-Match answered %d %q, want if_match_required", rec.Code, env.Code)
 	}
 	rec = serveIfMatch(s.api, http.MethodPut, "/api/notes/"+strings.Repeat("a", 17), `{"text":"x"}`)
-	if env := envelopeOf(t, rec); env.Code != "not_found" {
-		t.Errorf("a bad path with no If-Match answered %d %q, want not_found", rec.Code, env.Code)
+	if env := envelopeOf(t, rec); env.Code != "if_match_required" {
+		t.Errorf("a bad path with no If-Match answered %d %q, want if_match_required", rec.Code, env.Code)
 	}
 }
 
@@ -235,8 +241,8 @@ func TestTagInABodyRefusedOffItsGrammar(t *testing.T) {
 			s := newNoteStore(t, ifMatchDoc(t))
 			rec := serve(s.api, http.MethodPost, "/api/notes/a/merge", body)
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{"base=malformed"}) {
-				t.Errorf("answered %d %q %v, want bad_body with base=malformed", rec.Code, env.Code, fieldCodes(env))
+			if rec.Code != http.StatusBadRequest || env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{"base=malformed"}) {
+				t.Errorf("answered %d %q %v, want invalid_body with base=malformed", rec.Code, env.Code, fieldCodes(env))
 			}
 			if len(s.got) != 0 {
 				t.Errorf("handler ran with %v", s.got)

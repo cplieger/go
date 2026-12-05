@@ -33,6 +33,12 @@ type Error struct {
 	Upstream *Upstream
 	Code     httpserver.ErrorCode
 	Message  string
+	// Detail is nil or Code's typed detail, a value of exactly the type
+	// SetDetail declared for Code. It is written with every string, member
+	// names included, cleaned to one line of at most 512 bytes; one over 100
+	// members per object or items per array, depth 8 (the detail is 1) or
+	// 4 KiB as RFC 8785 encodes it answers internal_error.
+	Detail any
 	// Reason is optional machine detail: the code grammar, at most 64 bytes.
 	Reason string
 	// remediation replaces the catalog's line where the binder completes
@@ -67,8 +73,12 @@ type Upstream struct {
 
 // FieldError names one refused part of a request: Path is the JSON path
 // ("items[1].key") or the query key, Code the field code.
+//
+//nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type FieldError struct {
 	Path    string `json:"path"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Range is set only on a FieldCodeRange refusal.
+	Range *FieldRange `json:"range,omitempty"`
 }

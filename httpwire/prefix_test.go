@@ -32,8 +32,8 @@ func prefixBindings() []httpwire.Binding {
 		})
 	}
 	return []httpwire.Binding{
-		httpwire.BindRaw("notes.read", answer("read")),
-		httpwire.BindRaw("notes.again", answer("again")),
+		bindHandler("notes.read", answer("read")),
+		bindHandler("notes.again", answer("again")),
 	}
 }
 

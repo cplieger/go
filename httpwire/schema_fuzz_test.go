@@ -9,15 +9,13 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-var schemaFieldCodes = []string{"malformed", "required", "unknown", "enum", "union", "range", "pattern"}
-
 // checkEntries holds the shape every CheckBody answer keeps: field codes from
 // the one map, one entry per path, a message on each.
 func checkEntries(t *testing.T, entries []httpwire.FieldError) {
 	t.Helper()
 	seen := map[string]bool{}
 	for _, e := range entries {
-		if !slices.Contains(schemaFieldCodes, e.Code) {
+		if !slices.Contains(httpwire.FieldCodes, e.Code) {
 			t.Errorf("entry %q has code %q, outside the field-code map", e.Path, e.Code)
 		}
 		if seen[e.Path] {
@@ -54,7 +52,7 @@ func FuzzCheckBody_verdictIgnoresLayout(f *testing.F) {
 		for _, op := range []string{"createItem", "putShape"} {
 			got := s.CheckBody(op, status, []byte(body))
 			checkEntries(t, got)
-			if again := s.CheckBody(op, status, []byte(body)); !slices.Equal(got, again) {
+			if again := s.CheckBody(op, status, []byte(body)); !slices.EqualFunc(got, again, fieldEqual) {
 				t.Fatalf("CheckBody is not deterministic: %v then %v", got, again)
 			}
 			if !json.Valid([]byte(body)) {
@@ -64,7 +62,7 @@ func FuzzCheckBody_verdictIgnoresLayout(f *testing.F) {
 			if err := json.Compact(&compact, []byte(body)); err != nil {
 				t.Fatal(err)
 			}
-			if other := s.CheckBody(op, status, compact.Bytes()); !slices.Equal(got, other) {
+			if other := s.CheckBody(op, status, compact.Bytes()); !slices.EqualFunc(got, other, fieldEqual) {
 				t.Fatalf("CheckBody(%q) = %v, but %v on its compact form", body, got, other)
 			}
 		}
@@ -80,6 +78,13 @@ func FuzzParseSchema_acceptedDocumentsCheck(f *testing.F) {
 	f.Add(schemaDoc(`{"Root":{"$ref":"#/components/schemas/B"},"B":{"$ref":"#/components/schemas/Root"}}`), `{}`)
 	f.Add(schemaDoc(`{"Root":{"type":"object","properties":{"a":{"anyOf":[{"$ref":"#/components/schemas/Root"},{"type":"null"}]}}}}`), `{"a":{"a":null}}`)
 	f.Add(schemaDoc(`{"Root":{"oneOf":[{"$ref":"#/components/schemas/A"}],"discriminator":{"propertyName":"k","mapping":{"a":"#/components/schemas/A"}}},"A":{"type":"object","properties":{"k":{"const":"a"}}}}`), `{"k":"a"}`)
+	f.Add(schemaDoc(`{"Root":{"oneOf":[{"$ref":"#/components/schemas/E"},{"$ref":"#/components/schemas/F"}],"discriminator":{"propertyName":"code","mapping":{"a":"#/components/schemas/E","b":"#/components/schemas/F"}}},`+
+		`"E":{"type":"object","additionalProperties":true,"properties":{"code":{"enum":["a"],"type":"string"}}},`+
+		`"F":{"type":"object","additionalProperties":{"type":"integer"},"properties":{"code":{"const":"b"},"detail":{"type":"object","properties":{"n":{"type":"integer"}}}}}}`),
+		`{"code":"b","detail":{"n":"x"},"more":"y"}`)
+	f.Add(`{"openapi":"3.1.0","security":[{"cert":[]}],"components":{"securitySchemes":{"cert":{"type":"mutualTLS"},`+
+		`"sid":{"type":"apiKey","in":"cookie","name":"sid"}}},"paths":{"/a":{"post":{"operationId":"op","security":[{},{"sid":["admin"]}],`+
+		`"responses":{"204":{"description":"No Content"}}}}}}`, `{}`)
 	f.Fuzz(func(t *testing.T, doc, body string) {
 		s, err := httpwire.ParseSchema([]byte(doc))
 		if err != nil {

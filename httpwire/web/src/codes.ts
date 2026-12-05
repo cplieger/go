@@ -3,6 +3,7 @@
  * requires: httpwire's own and httpserver's.
  */
 export const WIRE_CODES = [
+  "account_mismatch",
   "accounts_unavailable",
   "bad_body",
   "bad_header",
@@ -13,16 +14,21 @@ export const WIRE_CODES = [
   "cursor_invalid",
   "held_limit",
   "host_not_allowed",
-  "idempotency_answer_too_large",
+  "idempotency_credential_changed",
   "idempotency_in_flight",
   "idempotency_key_invalid",
   "idempotency_key_required",
   "idempotency_key_reused",
   "idempotency_key_unsupported",
+  "idempotency_record_expired",
+  "idempotency_record_stale",
   "idempotency_store_full",
   "if_match_invalid",
   "if_match_required",
   "internal_error",
+  "internal_not_run",
+  "invalid_body",
+  "invalid_path",
   "loopback_only",
   "maintenance",
   "method_not_allowed",
@@ -37,6 +43,7 @@ export const WIRE_CODES = [
   "too_many_auth_failures",
   "ui_unbuilt",
   "unsupported_media_type",
+  "upload_over_cap",
   "upgrade_required",
   "wire_mismatch",
 ] as const;

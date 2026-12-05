@@ -17,10 +17,10 @@ import (
 	"github.com/cplieger/go/sealed"
 )
 
-// TestAClosedKeyFileAnswersInternalError closes the key file under a
+// TestAClosedKeyFileAnswersInternalNotRun closes the key file under a
 // running API: its Sealer then holds no key, which is the server's fault,
 // so no answer tells the client to drop its cursor.
-func TestAClosedKeyFileAnswersInternalError(t *testing.T) {
+func TestAClosedKeyFileAnswersInternalNotRun(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -48,8 +48,8 @@ func TestAClosedKeyFileAnswersInternalError(t *testing.T) {
 	t.Run("a cursor", func(t *testing.T) {
 		n := s.ran()
 		rec := s.get(withCursor("/api/items", c, "limit", "3"), sessionA)
-		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
-			t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_not_run" {
+			t.Errorf("answered %d %q, want 500 internal_not_run", rec.Code, env.Code)
 		}
 		if s.ran() != n {
 			t.Error("the handler ran")

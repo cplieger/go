@@ -2,6 +2,8 @@ package httpwiretest_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"maps"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
 // recorder is a testing.TB whose failures are kept, not reported.
@@ -112,8 +115,12 @@ type probe struct {
 	Shape shape      `json:"shape"`
 }
 
+type probeName string
+
+func (probeName) MaxBytes() int { return 32 }
+
 type probeParams struct {
-	Name string `json:"name"`
+	Name probeName `json:"name"`
 }
 
 type runBody struct {
@@ -128,26 +135,26 @@ type (
 	principal = string
 )
 
-// script is the answer the fixture's mount gives one request URI.
+// script is the answer a probe row gives one request URI.
 type script struct {
 	header  map[string]string // set last, over the binder's headers
 	body    string
 	drop    []string             // headers removed
 	refuse  httpserver.ErrorCode // a code the catalog writes as the answer
-	keptID  string               // the refusal's request_id in place of this request's, as a replay keeps
 	want    string               // the request body the script answers; another is a 418
 	status  int                  // the status written; zero keeps the refusal's
 	noJSONC bool                 // write no application/json Content-Type
 }
 
-// fixture is an API over a store of jobs owned by four accounts, and a mount
-// whose answers each test scripts.
+// fixture is an API over a store of jobs owned by four accounts, and probe
+// rows whose answers each test scripts.
 type fixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
 	scripts map[string]script
 	seen    map[principal]int // jobs.all calls by credential
 	jobs    []job
+	store   *memStore
 	mu      sync.Mutex
 }
 
@@ -155,23 +162,21 @@ const goodProbe = `{"name":"p","state":"on","tags":["x"],"shape":{"kind":"circle
 
 func fixtureScripts() map[string]script {
 	return map[string]script{
-		"GET /api/probe":           {body: goodProbe},
-		"GET /api/probe?escaped":   {body: `{"name":"<b>&</b>","state":"off","tags":["<",">"],"shape":{"kind":"square","side":2}}`},
-		"GET /api/probe?dated":     {body: strings.Replace(goodProbe, `"name"`, `"at":"2026-11-15T10:00:00.5+01:00","name"`, 1)},
-		"GET /api/probe/thing":     {body: goodProbe},
-		"GET /api/probe/a%2Fb":     {body: goodProbe},
-		"GET /api/probe?missing":   {refuse: "probe_missing"},
-		"POST /api/probe":          {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
-		"POST /api/probe?again":    {status: http.StatusOK, body: goodProbe},
-		"DELETE /api/probe":        {status: http.StatusNoContent, noJSONC: true},
-		"GET /api/probe/file":      {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
-		"GET /api/probe/away":      {status: http.StatusFound, header: map[string]string{"Location": "/elsewhere"}, noJSONC: true},
-		"HEAD /api/probe":          {},
-		"HEAD /api/probe?missing":  {status: http.StatusNotFound},
-		"GET /api/probe?forbidden": {refuse: "auth_required"},
-		// Imitates a mount's replay: the refusal keeps the first request's id
-		// while the header is this request's.
-		"POST /api/keyed/run?replay": {refuse: "probe_missing", keptID: "first-id"},
+		"GET /api/probe":              {body: goodProbe},
+		"GET /api/probe?escaped":      {body: `{"name":"<b>&</b>","state":"off","tags":["<",">"],"shape":{"kind":"square","side":2}}`},
+		"GET /api/probe?dated":        {body: strings.Replace(goodProbe, `"name"`, `"at":"2026-11-15T10:00:00.5+01:00","name"`, 1)},
+		"GET /api/probes/thing":       {body: goodProbe},
+		"GET /api/probes/a%2Fb":       {body: goodProbe},
+		"GET /api/probe?missing":      {refuse: "probe_missing"},
+		"POST /api/probe":             {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
+		"POST /api/probe?again":       {status: http.StatusOK, body: goodProbe},
+		"DELETE /api/probe":           {status: http.StatusNoContent, noJSONC: true},
+		"GET /api/probe/file":         {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
+		"GET /api/probe/away":         {status: http.StatusFound, header: map[string]string{"Location": "/elsewhere"}, noJSONC: true},
+		"HEAD /api/probe":             {},
+		"HEAD /api/probe?missing":     {status: http.StatusNotFound},
+		"GET /api/probe?forbidden":    {refuse: "auth_required"},
+		"GET /api/probe/list?limit=2": {body: `{"items":[{"id":"a1","owner":"alice"},{"id":"a2","owner":"alice"}],"next_cursor":"n","offset":0,"total":6}`},
 	}
 }
 
@@ -181,13 +186,19 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		scripts: fixtureScripts(), seen: map[principal]int{},
 		jobs: []job{{"a1", "alice"}, {"a2", "alice"}, {"b1", "bob"}, {"b2", "bob"}, {"c1", "carol"}, {"d1", "dave"}},
 	}
-	f.catalog = httpwire.NewCatalog()
+	f.catalog, f.store = httpwire.NewCatalog(), newMemStore()
 	for code, status := range map[httpserver.ErrorCode]int{
 		"probe_missing": http.StatusNotFound, "job_missing": http.StatusNotFound,
 		"auth_required": http.StatusUnauthorized, "auth_forbidden": http.StatusForbidden,
 	} {
-		if err := f.catalog.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it."}); err != nil {
+		guard := strings.HasPrefix(string(code), "auth_")
+		if err := f.catalog.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it.", NoEffect: guard}); err != nil {
 			t.Fatal(err)
+		}
+		if guard {
+			if err := f.catalog.SetPreLookup(code); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	doc, err := os.ReadFile("testdata/contract.json")
@@ -201,15 +212,17 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithFeed(fixtureFeed{}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store}), allowKeyed(),
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	wirelink.Script(f.api, f, probeRows...)
 	return f
 }
 
 func (f *fixture) table(personal bool) *httpwire.Table {
-	session := httpwire.Access{Class: httpwire.Session}
+	session := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
 	public := httpwire.Access{Class: httpwire.Public}
 	row := func(name, method, path, summary string, a httpwire.Access) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: a}
@@ -228,10 +241,7 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	stream := row("live.stream", http.MethodGet, "/stream", "Stream", session)
 	stream.Kind, stream.Events = httpwire.Stream, []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[job]()}}
 	run := row("jobs.run", http.MethodPost, "/jobs/run", "Run a job", session)
-	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []httpserver.ErrorCode{"outcome_unknown"}, true
-	krun := row("keyed.run", http.MethodPost, "/keyed/run", "Run a keyed probe", session)
-	krun.Codes, krun.Keyed = []httpserver.ErrorCode{"probe_missing"}, true
-
+	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []httpserver.ErrorCode{"job_missing"}, true
 	pget := row("probe.get", http.MethodGet, "/probe", "Read the probe", public)
 	pget.Response, pget.Codes = reflect.TypeFor[probe](), []httpserver.ErrorCode{"probe_missing"}
 	pmake := row("probe.make", http.MethodPost, "/probe", "Make a probe", public)
@@ -242,27 +252,41 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	pfile.Kind, pfile.ContentTypes = httpwire.Raw, []string{"text/csv"}
 	paway := row("probe.away", http.MethodGet, "/probe/away", "Leave the probe", public)
 	paway.Kind = httpwire.Redirect
-	pitem := row("probe.item", http.MethodGet, "/probe/{name}", "Read a named probe", public)
+	pitem := row("probe.item", http.MethodGet, "/probes/{name}", "Read a named probe", public)
 	pitem.Params, pitem.Response = reflect.TypeFor[probeParams](), reflect.TypeFor[probe]()
+	plist := row("probe.list", http.MethodGet, "/probe/list", "List the probe's jobs", public)
+	plist.Query, plist.Response, plist.List = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true
 	return &httpwire.Table{
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
-		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run},
+		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
+		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pfile, paway, pitem, plist},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},
-		Mounts: []httpwire.Mount{
-			{Handler: f, Rows: []httpwire.Endpoint{pget, pmake, pdrop, pfile, paway, pitem}},
-			{Handler: f, Rows: []httpwire.Endpoint{krun}},
-		},
 	}
 }
 
+// probeRows are the fixture's rows each test scripts, answered by f itself.
+var probeRows = []string{"probe.get", "probe.make", "probe.drop", "probe.file", "probe.away", "probe.item", "probe.list"}
+
+// scripted binds each of rows of tb to a stub and makes h answer them.
+func scripted(tb *httpwire.Table, rows ...string) []httpwire.Binding {
+	var bs []httpwire.Binding
+	for i := range tb.Endpoints {
+		if slices.Contains(rows, tb.Endpoints[i].Name) {
+			b, _ := wirelink.Stub(&tb.Endpoints[i]).(httpwire.Binding)
+			bs = append(bs, b)
+		}
+	}
+	return bs
+}
+
 func (f *fixture) bindings() []httpwire.Binding {
-	return []httpwire.Binding{
+	return append(scripted(f.table(false), probeRows...),
 		httpwire.Bind("jobs.mine", f.mine),
 		httpwire.Bind("jobs.own", f.mine),
 		httpwire.Bind("jobs.all", f.all),
 		httpwire.Bind("jobs.get", f.get),
-		httpwire.BindRaw("jobs.csv", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindHandler("jobs.csv", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if account(r.Context()) == "erin" {
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -274,14 +298,14 @@ func (f *fixture) bindings() []httpwire.Binding {
 				}
 			}
 		})),
-		httpwire.Bind("jobs.run", func(context.Context, httpwire.Call[none, none, runBody, none]) (job, error) {
-			return job{}, &httpwire.Error{Code: "outcome_unknown", Message: "the queue did not answer"}
+		httpwire.Bind("jobs.run", func(ctx context.Context, _ httpwire.Call[none, none, runBody, none]) (job, error) {
+			return job{}, f.store.keepRefusal(ctx, &httpwire.Error{Code: "job_missing", Message: "no such job"})
 		}),
 		httpwire.BindStream("live.stream", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = w.Write([]byte("event: changed\ndata: {}\n\n"))
 		})),
-	}
+	)
 }
 
 // account is the account behind a request's credential.
@@ -330,7 +354,7 @@ func (f *fixture) get(_ context.Context, c jobCall) (job, error) {
 	return job{}, &httpwire.Error{Code: "job_missing", Message: "no such job"}
 }
 
-// ServeHTTP is the mount: it answers the script for the request URI.
+// ServeHTTP answers the probe rows: the script for the request URI.
 func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := r.Method + " " + r.URL.RequestURI()
 	s, ok := f.scripts[key+" as "+r.Header.Get("Principal")]
@@ -347,12 +371,10 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	status := http.StatusOK
 	body := []byte(s.body)
+	w.Header().Set("Cache-Control", "no-store")
 	if s.refuse != "" {
-		rec, kept := httptest.NewRecorder(), r
-		if s.keptID != "" {
-			kept = r.WithContext(httpserver.WithRequestID(r.Context(), s.keptID))
-		}
-		f.catalog.WriteError(rec, kept, &httpwire.Error{Code: s.refuse, Message: "refused"})
+		rec := httptest.NewRecorder()
+		f.catalog.WriteError(rec, r, &httpwire.Error{Code: s.refuse, Message: "refused"})
 		rec.Header().Del(httpserver.HeaderRequestID)
 		maps.Copy(w.Header(), rec.Header())
 		status, body = rec.Code, rec.Body.Bytes()
@@ -423,7 +445,28 @@ func (fixtureGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession}}
 }
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (fixtureGuard) Person(context.Context) error                { return nil }
+
+func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
+	if p := strings.Fields(r.Header.Get("Principal")); len(p) == 2 && p[0] == "session" {
+		return hintOf(p[1]), true
+	}
+	return "", false
+}
+
+// hintOf is account's session hint: 128 bits of base64url, as access mints
+// one, derived from the name so a test can expect it.
+func hintOf(account string) string {
+	sum := sha256.Sum256([]byte(account))
+	return base64.RawURLEncoding.EncodeToString(sum[:16])
+}
+func (fixtureGuard) Person(context.Context) error { return nil }
+
+func (fixtureGuard) Scheme(r *http.Request) string {
+	if strings.HasPrefix(r.Header.Get("Principal"), "key") {
+		return "key"
+	}
+	return "session"
+}
 
 type fixtureFeed struct{}
 
@@ -434,7 +477,7 @@ func request(t testing.TB, method, target, p string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), method, target, nil)
 	if p != "" {
-		r.Header.Set("Principal", p)
+		setPrincipal(r, p)
 	}
 	return r
 }
@@ -443,7 +486,26 @@ func request(t testing.TB, method, target, p string) *http.Request {
 func as(p string) func(*http.Request) *http.Request {
 	return func(r *http.Request) *http.Request {
 		c := r.Clone(r.Context())
-		c.Header.Set("Principal", p)
+		setPrincipal(c, p)
 		return c
 	}
+}
+
+// setPrincipal sets r's Principal header to p and its Account-Expect to
+// p's session account, as a client built for that account sends it.
+func setPrincipal(r *http.Request, p string) {
+	r.Header.Set("Principal", p)
+	r.Header.Del("Account-Expect")
+	if f := strings.Fields(p); len(f) == 2 && f[0] == "session" {
+		r.Header.Set("Account-Expect", `"`+hintOf(f[1])+`"`)
+	}
+}
+
+// bindHandler binds a Raw or Redirect row to h, a producer that never
+// reports a failure.
+func bindHandler(name string, h http.Handler) httpwire.Binding {
+	return httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error {
+		h.ServeHTTP(w, r)
+		return nil
+	})
 }

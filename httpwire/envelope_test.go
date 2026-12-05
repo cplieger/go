@@ -52,6 +52,12 @@ func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *h
 	if err := c.SetRemediation("not_found", "Check the row id in the list."); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.Add("arr_queued", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpwire.SetDetail[queueDetail](c, "arr_queued"); err != nil {
+		t.Fatal(err)
+	}
 	return func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, e) }
 }
 
@@ -79,6 +85,15 @@ func writerCases(t *testing.T) []writerCase {
 			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.FieldError{
 				{Path: "retention.days", Code: "range", Message: "Use 1 to 400."},
 				{Path: "items[1].key", Code: "required", Message: "Name the key."},
+			}},
+		},
+		{
+			name: "catalog-field-range", status: 400,
+			write: catalogWrites(t, &httpwire.Error{Code: "bad_body", Message: "Fix the marked fields.", Fields: []httpwire.FieldError{
+				httpwire.OutOfRange("tags", 1, 8, httpwire.RangeItems),
+			}}),
+			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.FieldError{
+				{Path: "tags", Code: "range", Message: "1 to 8 items", Range: &httpwire.FieldRange{Min: new(int64(1)), Max: new(int64(8)), Of: httpwire.RangeItems}},
 			}},
 		},
 		{
@@ -110,6 +125,22 @@ func writerCases(t *testing.T) []writerCase {
 			name: "catalog-upstream-message-control", status: 502,
 			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr refused the search.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad\x1b[31m key\nretry\u202e"}}),
 			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr refused the search.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad [31m key retry "}},
+		},
+		{
+			name: "catalog-detail", status: 409,
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_queued", Message: "A search is queued.", Detail: queueDetail{Queue: "sonarr", Position: 3}}),
+			want: httpwire.Envelope{
+				Code: "arr_queued", Message: "A search is queued.", Remediation: "Wait for the queued search to finish, then retry.", RequestID: "req-1",
+				Detail: json.RawMessage(`{"queue":"sonarr","position":3}`),
+			},
+		},
+		{
+			name: "catalog-detail-cleaned", status: 409,
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_queued", Message: "A search is queued.", Detail: queueDetail{Queue: "son\narr\u202e", Position: 3}}),
+			want: httpwire.Envelope{
+				Code: "arr_queued", Message: "A search is queued.", Remediation: "Wait for the queued search to finish, then retry.", RequestID: "req-1",
+				Detail: json.RawMessage(`{"queue":"son arr ","position":3}`),
+			},
 		},
 		{
 			name: "catalog-internal-error", status: 500,
@@ -179,6 +210,11 @@ func fieldsOf(n int) string {
 	return "[" + strings.Join(f, ",") + "]"
 }
 
+// fieldRange is a fields array of one range entry carrying raw as its range.
+func fieldRange(raw string) string {
+	return `[{"path":"n","code":"range","message":"x","range":` + raw + `}]`
+}
+
 func upstreamOf(service, status, message string) string {
 	return envelopeBody(member{"upstream", "{" + strings.Join(slices.DeleteFunc([]string{service, status, message}, func(s string) bool { return s == "" }), ",") + "}"})
 }
@@ -203,6 +239,18 @@ func handCases() map[string]envelopeFixture {
 		"valid-upstream-status-599":     upstreamOf(`"service":"github"`, `"status":599`, `"message":"x"`),
 		"valid-upstream-status-decimal": upstreamOf(`"service":"github"`, `"status":4.01e2`, `"message":"x"`),
 		"valid-upstream-message-at-cap": upstreamOf(`"service":"github"`, "", `"message":`+quoted(at512)),
+		"valid-detail-object":           envelopeBody(member{"detail", `{"queue":"sonarr","position":3}`}),
+		"valid-detail-empty-object":     envelopeBody(member{"detail", `{}`}),
+		"valid-field-range-both":        envelopeBody(member{"fields", fieldRange(`{"min":1,"max":8,"of":"items"}`)}),
+		"valid-field-range-min-only":    envelopeBody(member{"fields", fieldRange(`{"min":-9007199254740991,"of":"value"}`)}),
+		"valid-field-range-equal":       envelopeBody(member{"fields", fieldRange(`{"min":4,"max":4,"of":"characters"}`)}),
+		"valid-field-range-no-bounds":   envelopeBody(member{"fields", fieldRange(`{"of":"bytes"}`)}),
+		"valid-detail-at-cap":           envelopeBody(member{"detail", detailOfSize(4096)}),
+		"valid-detail-spaced-at-cap":    envelopeBody(member{"detail", strings.ReplaceAll(detailOfSize(4096), ",", " , ")}),
+		"valid-detail-string-at-cap":    envelopeBody(member{"detail", `{"q":` + quoted(at512) + `}`}),
+		"valid-detail-members-at-cap":   envelopeBody(member{"detail", detailMembers(100)}),
+		"valid-detail-items-at-cap":     envelopeBody(member{"detail", detailItems(100)}),
+		"valid-detail-depth-at-cap":     envelopeBody(member{"detail", detailDepth(8)}),
 	}
 	refused := map[string]string{
 		"refused-not-json":                    `{"code":`,
@@ -218,6 +266,8 @@ func handCases() map[string]envelopeFixture {
 		"refused-code-null":                   envelopeBody(member{"code", `null`}),
 		"refused-message-not-string":          envelopeBody(member{"message", `5`}),
 		"refused-message-null":                envelopeBody(member{"message", `null`}),
+		"refused-message-lone-surrogate":      envelopeBody(member{"message", `"a\ud800"`}),
+		"refused-unknown-member-surrogate":    envelopeBody(member{"extra", `{"\udc00":1}`}),
 		"refused-string-over-cap":             envelopeBody(member{"message", quoted(at4KiB + "a")}),
 		"refused-request-id-over-cap":         envelopeBody(member{"request_id", quoted(strings.Repeat("r", 4097))}),
 		"refused-reason-null":                 envelopeBody(member{"reason", `null`}),
@@ -247,6 +297,30 @@ func handCases() map[string]envelopeFixture {
 		"refused-upstream-status-null":        upstreamOf(`"service":"sonarr"`, `"status":null`, `"message":"x"`),
 		"refused-upstream-status-string":      upstreamOf(`"service":"sonarr"`, `"status":"401"`, `"message":"x"`),
 		"refused-upstream-message-over-cap":   upstreamOf(`"service":"sonarr"`, "", `"message":`+quoted(at512+"a")),
+		"refused-detail-null":                 envelopeBody(member{"detail", `null`}),
+		"refused-detail-array":                envelopeBody(member{"detail", `[{"queue":"sonarr"}]`}),
+		"refused-detail-string":               envelopeBody(member{"detail", `"sonarr"`}),
+		"refused-detail-number":               envelopeBody(member{"detail", `3`}),
+		"refused-detail-over-cap":             envelopeBody(member{"detail", detailOfSize(4097)}),
+		"refused-detail-multiline":            envelopeBody(member{"detail", `{"q":"a\nb"}`}),
+		"refused-detail-control":              envelopeBody(member{"detail", `{"q":"a\u0007"}`}),
+		"refused-detail-bidi":                 envelopeBody(member{"detail", `{"q":"a\u202e"}`}),
+		"refused-detail-name-multiline":       envelopeBody(member{"detail", `{"a\r":1}`}),
+		"refused-detail-nested-multiline":     envelopeBody(member{"detail", `{"a":[{"b":"x\ty"}]}`}),
+		"refused-detail-string-over-cap":      envelopeBody(member{"detail", `{"q":` + quoted(at512+"a") + `}`}),
+		"refused-detail-members-over-cap":     envelopeBody(member{"detail", detailMembers(101)}),
+		"refused-detail-items-over-cap":       envelopeBody(member{"detail", detailItems(101)}),
+		"refused-detail-too-deep":             envelopeBody(member{"detail", detailDepth(9)}),
+		"refused-field-range-min-over-max":    envelopeBody(member{"fields", fieldRange(`{"min":9,"max":8,"of":"items"}`)}),
+		"refused-field-range-unsafe-bound":    envelopeBody(member{"fields", fieldRange(`{"max":9007199254740992,"of":"value"}`)}),
+		"refused-field-range-unknown-unit":    envelopeBody(member{"fields", fieldRange(`{"max":8,"of":"lines"}`)}),
+		"refused-field-range-missing-unit":    envelopeBody(member{"fields", fieldRange(`{"max":8}`)}),
+		"refused-field-range-fraction":        envelopeBody(member{"fields", fieldRange(`{"max":8.5,"of":"value"}`)}),
+		"refused-field-range-bound-string":    envelopeBody(member{"fields", fieldRange(`{"max":"8","of":"value"}`)}),
+		"refused-field-range-bound-null":      envelopeBody(member{"fields", fieldRange(`{"max":null,"of":"value"}`)}),
+		"refused-field-range-null":            envelopeBody(member{"fields", fieldRange(`null`)}),
+		"refused-field-range-not-object":      envelopeBody(member{"fields", fieldRange(`[1,8]`)}),
+		"refused-field-range-on-required":     envelopeBody(member{"fields", `[{"path":"a","code":"required","message":"x","range":{"max":8,"of":"items"}}]`}),
 	}
 	out := make(map[string]envelopeFixture, len(valid)+len(refused))
 	for name, body := range valid {

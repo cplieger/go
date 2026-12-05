@@ -13,8 +13,8 @@ import (
 type Quiet int
 
 const (
-	// QuietWrites answers maintenance on every write row, a mount's
-	// included, and every Stream row.
+	// QuietWrites answers maintenance on every write row and every Stream
+	// row.
 	QuietWrites Quiet = iota + 1
 	// QuietAll also holds every other row: a request waits for resume, at
 	// most 5 s, then answers maintenance.
