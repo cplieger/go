@@ -84,6 +84,8 @@ type Reason struct {
 
 // LineCounts counts a batch's lines by state.
 type LineCounts struct {
+	Queued  int `json:"queued"`
+	Running int `json:"running"`
 	Done    int `json:"done"`
 	Skipped int `json:"skipped"`
 	Review  int `json:"review"`

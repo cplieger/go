@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/jobhttp.svg)](https://pkg.go.dev/github.com/cplieger/go/jobhttp) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=jobhttp%2Fgo.mod)](https://github.com/cplieger/go/blob/main/jobhttp/go.mod)
 
-jobhttp serves your Go app's background jobs over HTTP: the rows that start a job, list the live ones, read one, page through the ended ones and cancel one, declared as [`httpwire`](../httpwire) rows over a [`scheduler`](../scheduler) executor.
+jobhttp serves your Go app's background jobs over HTTP: the rows that start a job, list the live ones, read one, page through the ended ones, cancel one and wake a yielded one, declared as [`httpwire`](../httpwire) rows over a [`scheduler`](../scheduler) executor.
 
 It is licensed under Apache-2.0.
 
@@ -10,8 +10,9 @@ It is licensed under Apache-2.0.
 
 jobhttp is built for apps that run long work from a button or an API call and show its progress in a browser.
 
-- A start row is idempotent. A resend with the same `Idempotency-Key` answers the job the first request started, after a restart too, because the key lives on the job's own record.
+- A start row is idempotent. A resend with the same `Idempotency-Key` answers the job the first request started, after a restart too, because the key lives on the job's own record. A start that joined another job keeps its answer in your app's durable `IdempotencyStore`.
 - A start that finds the same work already queued or running joins that job instead of queuing a second one, and says so with `joined`.
+- A batch job's answer counts its lines in each state: queued, running, done, skipped and review.
 - `jobs.list` and `jobs.get` merge the executor's live counts (queue position, progress, a yielded job's wake time) over the stored records, so one read shows both.
 - `jobs.history` pages the ended jobs newest first in both directions, with an exact total and sealed cursors.
 - Every scheduler refusal answers one declared error code with its status and `Retry-After`.
@@ -37,10 +38,12 @@ if err != nil {
     return err
 }
 api, err := httpwire.New(table, append(jobhttp.Bindings(ex, records), scan),
-    httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(records, otherKeys, "scans.start")}),
+    httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(records, appKeys, "scans.start")}),
     // WithSchema, WithGuard, WithHold, WithFeed and the rest of your options
 )
 ```
+
+`appKeys` is your app's durable `httpwire.IdempotencyStore`, such as a bolttable one. It keeps the answers of joined starts, of `jobs.wake` and of your other Keyed rows, so a restart never replays one of those writes. jobhttp keeps no answers in memory.
 
 The executor's `Observer.Moved` is the one source of the `job_counts` feed kind, whatever store backs the executor. Wire it when you build the executor:
 
@@ -61,7 +64,7 @@ ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
 
 - `Endpoints` declares the job rows and `Bindings` binds them.
 - `Start` declares a start row and `BindStart` binds it to a kind.
-- `Keys` is the idempotency store that answers a start's key from its record.
+- `Keys` is the idempotency store that answers a start's key from its record and sends every other key to your store.
 - `CodeSpecs` declares the codes the rows answer.
 - `Quiescer` holds the executor during a snapshot swap.
 - `Proposal` answers a held proposal, or the `proposal_unknown` refusal, for an app's apply row.

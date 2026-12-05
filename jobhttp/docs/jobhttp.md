@@ -19,12 +19,15 @@ Append both on each table that serves them, the product table and the admin tabl
 | `jobs.get` | `GET /jobs/{id}` | read | one job with its batch lines, phase times and facts |
 | `jobs.history` | `GET /jobs/history` | read | an `httpwire.List` of ended jobs, newest first |
 | `jobs.cancel` | `POST /jobs/{id}/cancel` | write | `{stopping}` |
+| `jobs.wake` | `POST /jobs/{id}/wake` | write | the woken job; Keyed |
 | `jobs.dismiss` | `POST /jobs/{id}/lines/{n}/dismiss` | write | nothing; a line in review becomes skipped |
 
 - `jobs.list` takes `kind` and `idempotency_key` filters. A key filter matches only the keys of the request's own credential.
+- A batch job carries `lines`, the count of its lines in each state: `queued`, `running`, `done`, `skipped` and `review`.
 - `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` come from the live job of that id, so a job that is not live carries none of them.
 - `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner. A cursor the store cannot use answers `cursor_invalid`.
-- `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is true while the job has still to return; a repeat cancel after the job ended answers false.
+- `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is `Executor.Cancel`'s answer, passed through as it is: true while the job has still to return.
+- `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`. The row is `Keyed` with `jobs.get` as its result read, so the table needs `WithHold`, and a resend with the same `Idempotency-Key` answers the first wake.
 - Instants are RFC 3339 strings that keep the record's fraction of a second.
 
 ## Start rows
@@ -40,8 +43,8 @@ A start row is the app's own: it decides the path, the access and the request bo
 `Keys(r, others, starts...)` is the API's `httpwire.IdempotencyStore`.
 
 - A start row's key is answered from the record that holds it, with `Records.ByKey`, so a resend finds the job it started after a crash and restart.
-- A joined start leaves its key on no record, so its answer is held in memory until its window ends, at most `StartMaxKept` per credential.
-- Every other row's key goes to `others`. With `others` nil, no other row's answer is kept: a load finds nothing and a save fails.
+- Every other key goes to `others`, the app's durable `httpwire.IdempotencyStore` (bolttable's in a bolttable app). That covers a joined start, which leaves its key on no record, `jobs.wake`, and the app's other Keyed rows.
+- jobhttp keeps no answers in memory, so a restart never replays a write twice. With `others` nil, a load finds nothing and a save fails, and httpwire keeps that answer in its process memory only until the process ends.
 
 ## Codes
 
@@ -55,6 +58,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 | `job_unknown` | 404 | | no job has this id |
 | `job_not_cancellable` | 409 | | the job has ended |
 | `job_committing` | 409 | 5 s | the job is writing its result |
+| `job_not_yielded` | 409 | | the job is queued, running or ended, not waiting to return |
 | `line_unknown` | 404 | | the job has no line of this number |
 | `proposal_unknown` | 404 | | no proposal of this id is held for this credential |
 

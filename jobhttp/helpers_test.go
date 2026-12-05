@@ -33,6 +33,7 @@ const (
 	modeYield    = "yield"    // yields an hour ahead
 	modeProgress = "progress" // reports 3 of 10, then waits for release
 	modeReview   = "review"   // puts each line in review, ends with facts
+	modeLine     = "line"     // runs line 0 until release, then the rest
 )
 
 // The fixture's kinds: scan waits for its slot; batch is a batch kind,
@@ -118,6 +119,14 @@ func (r *rig) work(ctx context.Context, run *scheduler.Run[payload]) scheduler.E
 	case modeProgress:
 		run.Progress(3, 10)
 		return wait()
+	case modeLine:
+		for i := range j.Payload.Items {
+			_ = run.Item(ctx, i, func(context.Context) scheduler.Line {
+				_ = wait()
+				return scheduler.Line{State: scheduler.LineDone}
+			})
+		}
+		return scheduler.End{Result: scheduler.ResultOK}
 	case modeReview:
 		for i := range j.Payload.Items {
 			_ = run.Item(ctx, i, func(context.Context) scheduler.Line {
@@ -212,7 +221,7 @@ func fixtureOptions(t *testing.T, store scheduler.Records) []httpwire.Option {
 		httpwire.WithCursorOwner(credential),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithFeed(fixedFeed{}),
-		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(store, nil, wirefixture.StartRow, wirefixture.BatchRow)}),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(store, newKeptStore(), wirefixture.StartRow, wirefixture.BatchRow)}),
 	}
 }
 

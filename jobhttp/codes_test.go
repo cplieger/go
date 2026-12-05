@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ func TestCodeSpecs(t *testing.T) {
 		"job_committing":      {http.StatusConflict, true},
 		"line_unknown":        {http.StatusNotFound, true},
 		"proposal_unknown":    {http.StatusNotFound, true},
+		"job_not_yielded":     {http.StatusConflict, true},
 	}
 	specs := jobhttp.CodeSpecs()
 	if len(specs) != len(want) {
@@ -127,6 +129,17 @@ func TestCodesMapErrors(t *testing.T) {
 			eventually(t, "the scan commits", func() bool { return r.record(t, j.ID).Phase == "committing" })
 			return http.MethodPost, "/api/jobs/" + j.ID + "/cancel", ""
 		}, "job_committing", 409, 5 * time.Second},
+		{"job_not_yielded", func(t *testing.T, r *rig) (string, string, string) {
+			j := r.start(t, `{"target":"w","mode":"block"}`, "n1")
+			return http.MethodPost, "/api/jobs/" + j.ID + "/wake", ""
+		}, "job_not_yielded", 409, 0},
+		{"job_unknown on wake", func(*testing.T, *rig) (string, string, string) {
+			return http.MethodPost, "/api/jobs/nope/wake", ""
+		}, "job_unknown", 404, 0},
+		{"store_unavailable on wake", func(_ *testing.T, r *rig) (string, string, string) {
+			r.store.Fail(memrecords.OpGet, errDisk)
+			return http.MethodPost, "/api/jobs/nope/wake", ""
+		}, "store_unavailable", 503, 0},
 		{"line_unknown", func(t *testing.T, r *rig) (string, string, string) {
 			j := r.startBatch(t, `{"target":"lines","items":2}`, "l1")
 			return http.MethodPost, "/api/jobs/" + j.ID + "/lines/9/dismiss", ""
@@ -148,7 +161,7 @@ func TestCodesMapErrors(t *testing.T) {
 			r := newRig(t, memrecords.New())
 			method, target, body := tc.setup(t, r)
 			key := ""
-			if target == "/api/scans" {
+			if target == "/api/scans" || strings.HasSuffix(target, "/wake") {
 				key = "probe"
 			}
 			rec := r.do(method, target, body, "", key)

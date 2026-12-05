@@ -11,7 +11,6 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-// The codes this package declares.
 const (
 	codeQueueFull       httpserver.ErrorCode = "queue_full"
 	codeCapacity        httpserver.ErrorCode = "job_capacity"
@@ -21,6 +20,7 @@ const (
 	codeCommitting      httpserver.ErrorCode = "job_committing"
 	codeUnknownLine     httpserver.ErrorCode = "line_unknown"
 	codeUnknownProposal httpserver.ErrorCode = "proposal_unknown"
+	codeNotYielded      httpserver.ErrorCode = "job_not_yielded"
 )
 
 // CodeSpecs answers the codes the job rows and the start rows answer, for
@@ -36,6 +36,7 @@ func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
 		codeCommitting:      {Status: http.StatusConflict, Remediation: "The job is writing its result and will end shortly; read it after the Retry-After delay.", NoEffect: true},
 		codeUnknownLine:     {Status: http.StatusNotFound, Remediation: "Read the job again; it has no line of this number.", NoEffect: true},
 		codeUnknownProposal: {Status: http.StatusNotFound, Remediation: "Run the job that proposes it again; the proposal expired or was never held.", NoEffect: true},
+		codeNotYielded:      {Status: http.StatusConflict, Remediation: "Read the job again; it is queued, running or ended, not waiting to return.", NoEffect: true},
 	}
 }
 

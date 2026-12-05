@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,10 +87,6 @@ func TestKeyedStartReplaysAfterCrash(t *testing.T) {
 	if n := len(reopened.All()); n != 1 {
 		t.Errorf("the store holds %d records after the resend, want 1", n)
 	}
-	time.Sleep(20 * time.Millisecond)
-	if n := second.runCount(); n != 0 {
-		t.Errorf("the resend ran the job %d times, want 0", n)
-	}
 	if rec := second.do(http.MethodPost, "/api/scans", `{"target":"b"}`, "", "k1"); code(t, rec) != "idempotency_key_reused" {
 		t.Errorf("another body under the key answered %d %s, want idempotency_key_reused", rec.Code, rec.Body)
 	}
@@ -96,27 +94,45 @@ func TestKeyedStartReplaysAfterCrash(t *testing.T) {
 	if other.ID == job.ID {
 		t.Error("another key answered the first job")
 	}
+	eventually(t, "the other key's job runs", func() bool { return second.state(t, other.ID) == scheduler.StateRunning })
+	second.stop()
+	if n := second.runCount(); n != 1 {
+		t.Errorf("the second process ran %d jobs, want only the other key's", n)
+	}
 }
 
-// keptStore records what Keys hands it.
+// keptStore is the app's IdempotencyStore in these tests: it keeps what
+// it is handed and records each call.
 type keptStore struct {
+	kept         map[httpwire.IdempotencyKey]httpwire.KeptAnswer
 	loads, saves []httpwire.IdempotencyKey
+	mu           sync.Mutex
+}
+
+func newKeptStore() *keptStore {
+	return &keptStore{kept: map[httpwire.IdempotencyKey]httpwire.KeptAnswer{}}
 }
 
 func (s *keptStore) Load(_ context.Context, k httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.loads = append(s.loads, k)
-	return httpwire.KeptAnswer{Status: 201}, true, nil
+	a, ok := s.kept[k]
+	return a, ok, nil
 }
 
-func (s *keptStore) Save(_ context.Context, k httpwire.IdempotencyKey, _ httpwire.KeptAnswer) error {
+func (s *keptStore) Save(_ context.Context, k httpwire.IdempotencyKey, a httpwire.KeptAnswer) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.saves = append(s.saves, k)
+	s.kept[k] = a
 	return nil
 }
 
 func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	ctx := context.Background()
 	store := memrecords.New()
-	others := &keptStore{}
+	others := newKeptStore()
 	keys := jobhttp.Keys(store, others, "scans.start", "imports.start")
 	fp := [32]byte{7}
 	stored, _, err := store.Insert(ctx, scheduler.Record{ID: "j1", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
@@ -136,6 +152,12 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	if err := json.Unmarshal(kept.Body, &job); err != nil || job.ID != "j1" || job.State != scheduler.StateQueued {
 		t.Errorf("Load's body = %s (%v), want the stored job", kept.Body, err)
 	}
+	if len(others.loads)+len(others.saves) != 0 {
+		t.Errorf("a key the record holds reached the other store: %+v %+v", others.loads, others.saves)
+	}
+	if err := keys.Save(ctx, httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k1"}, httpwire.KeptAnswer{}); err != nil || len(others.saves) != 0 {
+		t.Errorf("Save(a key the record holds) = %v with saves %+v, want nil and none: the record holds it", err, others.saves)
+	}
 	for _, k := range []httpwire.IdempotencyKey{
 		{Credential: "s:bob", Row: "scans.start", Key: "k1"},
 		{Credential: "s:alice", Row: "imports.start", Key: "k1"},
@@ -145,22 +167,27 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 			t.Errorf("Load(%+v) = %v, %v, want no answer", k, ok, err)
 		}
 	}
-	if err := keys.Save(ctx, httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k3"}, httpwire.KeptAnswer{}); err != nil {
-		t.Errorf("Save(a start key) = %v, want nil: the record holds it", err)
+	if !slices.Contains(others.loads, httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k2"}) {
+		t.Errorf("a start key no record holds was not read from the other store: %+v", others.loads)
 	}
-	if len(others.loads)+len(others.saves) != 0 {
-		t.Errorf("start rows reached the other store: %+v %+v", others.loads, others.saves)
+
+	joined := httpwire.IdempotencyKey{Credential: "s:alice", Row: "scans.start", Key: "k3"}
+	if err := keys.Save(ctx, joined, httpwire.KeptAnswer{Status: http.StatusAccepted, Fingerprint: fp}); err != nil {
+		t.Fatalf("Save(a joined start's key) = %v", err)
+	}
+	if kept, ok, err := keys.Load(ctx, joined); !ok || err != nil || kept.Fingerprint != fp {
+		t.Errorf("Load(a joined start's key) = %+v, %v, %v, want the other store's answer", kept, ok, err)
 	}
 
 	other := httpwire.IdempotencyKey{Credential: "s:alice", Row: "settings.save", Key: "k1"}
+	if err := keys.Save(ctx, other, httpwire.KeptAnswer{Status: 201}); err != nil {
+		t.Errorf("Save(another row) = %v", err)
+	}
 	if kept, ok, err := keys.Load(ctx, other); !ok || err != nil || kept.Status != 201 {
 		t.Errorf("Load(another row) = %+v, %v, %v, want the other store's answer", kept, ok, err)
 	}
-	if err := keys.Save(ctx, other, httpwire.KeptAnswer{}); err != nil {
-		t.Errorf("Save(another row) = %v", err)
-	}
-	if len(others.loads) != 1 || len(others.saves) != 1 || others.loads[0] != other || others.saves[0] != other {
-		t.Errorf("the other store got loads %+v and saves %+v, want one of each for %+v", others.loads, others.saves, other)
+	if !slices.Contains(others.saves, other) || !slices.Contains(others.saves, joined) {
+		t.Errorf("the other store got saves %+v, want %+v and %+v", others.saves, joined, other)
 	}
 
 	store.Fail(memrecords.OpByKey, errDisk)
@@ -168,11 +195,14 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 		t.Error("Load over a failing store answered no error")
 	}
 
+	store.Fail(memrecords.OpByKey, nil)
 	bare := jobhttp.Keys(store, nil, "scans.start")
-	if _, ok, err := bare.Load(ctx, other); ok || err != nil {
-		t.Errorf("Load(another row, no other store) = %v, %v, want no answer", ok, err)
-	}
-	if err := bare.Save(ctx, other, httpwire.KeptAnswer{}); err == nil {
-		t.Error("Save(another row, no other store) answered no error")
+	for _, k := range []httpwire.IdempotencyKey{other, joined} {
+		if _, ok, err := bare.Load(ctx, k); ok || err != nil {
+			t.Errorf("Load(%+v, no other store) = %v, %v, want no answer", k, ok, err)
+		}
+		if err := bare.Save(ctx, k, httpwire.KeptAnswer{}); err == nil {
+			t.Errorf("Save(%+v, no other store) answered no error", k)
+		}
 	}
 }

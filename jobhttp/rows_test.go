@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,29 +23,33 @@ func TestEndpoints(t *testing.T) {
 	want := []struct {
 		name, method, path string
 		access             httpwire.Access
-		list               bool
+		list, keyed        bool
 		changes            []string
 	}{
-		{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, false, []string{"jobs", "job_counts"}},
-		{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, []string{"jobs", "job_counts"}},
-		{"jobs.history", http.MethodGet, "/jobs/history", wirefixture.Read, true, []string{"jobs"}},
-		{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, nil},
-		{"jobs.dismiss", http.MethodPost, "/jobs/{id}/lines/{n}/dismiss", wirefixture.Write, false, nil},
+		{"jobs.list", http.MethodGet, "/jobs", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
+		{"jobs.get", http.MethodGet, "/jobs/{id}", wirefixture.Read, false, false, []string{"jobs", "job_counts"}},
+		{"jobs.history", http.MethodGet, "/jobs/history", wirefixture.Read, true, false, []string{"jobs"}},
+		{"jobs.cancel", http.MethodPost, "/jobs/{id}/cancel", wirefixture.Write, false, false, nil},
+		{"jobs.wake", http.MethodPost, "/jobs/{id}/wake", wirefixture.Write, false, true, nil},
+		{"jobs.dismiss", http.MethodPost, "/jobs/{id}/lines/{n}/dismiss", wirefixture.Write, false, false, nil},
 	}
 	if len(eps) != len(want) {
 		t.Fatalf("Endpoints answered %d rows, want %d", len(eps), len(want))
 	}
 	for i, w := range want {
 		ep := eps[i]
-		if ep.Name != w.name || ep.Method != w.method || ep.Path != w.path || ep.Access != w.access || ep.List != w.list || !slices.Equal(ep.Changes, w.changes) || ep.Keyed {
+		if ep.Name != w.name || ep.Method != w.method || ep.Path != w.path || ep.Access != w.access || ep.List != w.list || !slices.Equal(ep.Changes, w.changes) || ep.Keyed != w.keyed {
 			t.Errorf("row %d = %s %s %s %+v list %v changes %v keyed %v, want %+v", i, ep.Name, ep.Method, ep.Path, ep.Access, ep.List, ep.Changes, ep.Keyed, w)
 		}
 		if ep.Summary == "" || ep.Description == "" {
 			t.Errorf("%s has no summary or description", ep.Name)
 		}
 	}
-	if eps[4].Response != nil {
-		t.Errorf("jobs.dismiss answers %v, want 204 with none", eps[4].Response)
+	if eps[5].Response != nil {
+		t.Errorf("jobs.dismiss answers %v, want 204 with none", eps[5].Response)
+	}
+	if wake := eps[4]; wake.Response != reflect.TypeFor[jobhttp.Job]() || wake.Result != "jobs.get" {
+		t.Errorf("jobs.wake answers %v with result %q, want the Job read back by jobs.get", wake.Response, wake.Result)
 	}
 }
 
@@ -89,6 +94,8 @@ func TestJobsRowsContract(t *testing.T) {
 		{Row: "jobs.cancel", Request: post("/api/jobs/" + live.ID + "/cancel")},
 		{Row: "jobs.cancel", Request: post("/api/jobs/" + review.ID + "/cancel")},
 		{Row: "jobs.cancel", Request: post("/api/jobs/nope/cancel")},
+		{Row: "jobs.wake", Request: request(http.MethodPost, "/api/jobs/"+live.ID+"/wake", "", "", "w1")},
+		{Row: "jobs.wake", Request: request(http.MethodPost, "/api/jobs/nope/wake", "", "", "w2")},
 		{Row: "jobs.dismiss", Request: post("/api/jobs/" + review.ID + "/lines/0/dismiss")},
 		{Row: "jobs.dismiss", Request: post("/api/jobs/" + review.ID + "/lines/7/dismiss")},
 		{Row: wirefixture.StartRow, Request: request(http.MethodPost, "/api/scans", `{"target":"e"}`, "", "k5")},
@@ -107,6 +114,9 @@ func TestJobsListLiveView(t *testing.T) {
 	joined := r.start(t, `{"target":"c","mode":"block"}`, "k4")
 	if !joined.Joined || joined.ID != third.ID {
 		t.Errorf("a start of a queued scope answered %s joined %v, want %s joined", joined.ID, joined.Joined, third.ID)
+	}
+	if again := r.start(t, `{"target":"c","mode":"block"}`, "k4"); !again.Joined || again.ID != third.ID {
+		t.Errorf("a resend of the joined start answered %s joined %v, want the kept %s joined", again.ID, again.Joined, third.ID)
 	}
 	if second.Joined || second.Position == nil || *second.Position != 0 || third.Position == nil || *third.Position != 1 {
 		t.Errorf("queued starts answered positions %v and %v, want 0 and 1", second.Position, third.Position)
@@ -135,10 +145,19 @@ func TestJobsListLiveView(t *testing.T) {
 		t.Errorf("the running scan carries line counts %+v, which only a batch has", run.Lines)
 	}
 	batch := r.startBatch(t, `{"target":"d","mode":"block","items":2}`, "k5")
-	if batch.Lines == nil || *batch.Lines != (jobhttp.LineCounts{}) {
-		t.Errorf("the started batch's line counts = %+v, want all zero", batch.Lines)
+	if batch.Lines == nil || *batch.Lines != (jobhttp.LineCounts{Queued: 2}) {
+		t.Errorf("the started batch's line counts = %+v, want 2 queued", batch.Lines)
 	}
 	r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/cancel", "", "", "")
+	lines := r.startBatch(t, `{"target":"l","mode":"line","items":2}`, "k6")
+	eventually(t, "the batch's first line runs", func() bool {
+		for _, j := range decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", "", "")).Jobs {
+			if j.ID == lines.ID {
+				return j.Lines != nil && *j.Lines == (jobhttp.LineCounts{Queued: 1, Running: 1})
+			}
+		}
+		return false
+	})
 	if body := r.do(http.MethodGet, "/api/jobs", "", "", "").Body.String(); strings.Contains(body, `"phases"`) || strings.Contains(body, `"facts"`) {
 		t.Errorf("jobs.list carries phases or facts: %s", body)
 	}
@@ -162,8 +181,8 @@ func TestJobsListLiveView(t *testing.T) {
 			t.Errorf("an ended job in the live view = %+v, want its end and no live counts", j)
 		}
 	}
-	if len(list.Jobs) != 4 {
-		t.Errorf("the live view holds %d ended jobs, want the 3 scans and the cancelled batch", len(list.Jobs))
+	if len(list.Jobs) != 5 {
+		t.Errorf("the live view holds %d ended jobs, want the 3 scans and the 2 batches", len(list.Jobs))
 	}
 }
 
@@ -211,7 +230,7 @@ func TestJobsGetAndHistory(t *testing.T) {
 	if len(page.Items) != 2 || page.Items[0].ID != ids[2] || page.Items[1].ID != ids[1] || page.Total != 3 || page.Offset != 0 || page.NextCursor == "" || page.PrevCursor != "" {
 		t.Fatalf("history page 1 = %+v, want the two newest of 3 with a next cursor", page)
 	}
-	if string(page.Items[0].Facts) != `{"seen":2}` || len(page.Items[0].Phases) == 0 || page.Items[0].Lines == nil || page.Items[0].Lines.Review != 2 {
+	if string(page.Items[0].Facts) != `{"seen":2}` || len(page.Items[0].Phases) == 0 || page.Items[0].Lines == nil || *page.Items[0].Lines != (jobhttp.LineCounts{Review: 2}) {
 		t.Errorf("a history item = %+v, want its facts, phases and line counts", page.Items[0])
 	}
 	next := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/history?limit=2&cursor="+page.NextCursor, "", "", ""))
@@ -257,9 +276,6 @@ func TestCancelAndDismissRows(t *testing.T) {
 		t.Error("cancelling a running job answered not stopping")
 	}
 	eventually(t, "the running scan ends", func() bool { return r.state(t, running.ID) == scheduler.StateEnded })
-	if s := cancel(running.ID); s.Stopping {
-		t.Error("a repeat cancel after the end answered stopping")
-	}
 	if s := cancel(queued.ID); s.Stopping {
 		t.Error("a repeat cancel of the queued job answered stopping")
 	}
@@ -285,6 +301,53 @@ func TestCancelAndDismissRows(t *testing.T) {
 	}
 	if rec := r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/lines/-1/dismiss", "", "", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("dismiss line -1 = %d, want 404", rec.Code)
+	}
+}
+
+// TestCancelRepeatAfterEndAnswersNotStopping stays red until scheduler's
+// Executor.Cancel answers stopping false for an ended job: jobs.cancel
+// passes Cancel's stopping through as given.
+func TestCancelRepeatAfterEndAnswersNotStopping(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
+	eventually(t, "the scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
+	if rec := r.do(http.MethodPost, "/api/jobs/"+running.ID+"/cancel", "", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("cancel = %d %s", rec.Code, rec.Body)
+	}
+	eventually(t, "the scan ends", func() bool { return r.state(t, running.ID) == scheduler.StateEnded })
+	rec := r.do(http.MethodPost, "/api/jobs/"+running.ID+"/cancel", "", "", "")
+	if s := decode[jobhttp.Stopping](t, rec); rec.Code != http.StatusOK || s.Stopping {
+		t.Errorf("a repeat cancel after the end = %d stopping %v, want 200 not stopping", rec.Code, s.Stopping)
+	}
+}
+
+func TestWakeRow(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	y := r.start(t, `{"target":"y","mode":"yield"}`, "k1")
+	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(y.ID)].Until.IsZero() })
+	rec := r.do(http.MethodPost, "/api/jobs/"+y.ID+"/wake", "", "", "w1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wake = %d %s, want 200", rec.Code, rec.Body)
+	}
+	woken := decode[jobhttp.Job](t, rec)
+	if woken.ID != y.ID || woken.Until != nil && woken.Until.After(time.Now()) {
+		t.Errorf("wake answered %+v, want the job with its until brought to now", woken)
+	}
+	eventually(t, "the woken scan ends", func() bool { return r.state(t, y.ID) == scheduler.StateEnded })
+	if again := r.do(http.MethodPost, "/api/jobs/"+y.ID+"/wake", "", "", "w1"); again.Code != http.StatusOK || again.Body.String() != rec.Body.String() {
+		t.Errorf("a resend of the wake = %d %s, want the kept answer %s", again.Code, again.Body, rec.Body)
+	}
+
+	running := r.start(t, `{"target":"a","mode":"block"}`, "k2")
+	eventually(t, "the second scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
+	if rec := r.do(http.MethodPost, "/api/jobs/"+running.ID+"/wake", "", "", "w2"); rec.Code != http.StatusConflict || code(t, rec) != "job_not_yielded" {
+		t.Errorf("waking a running job = %d %s, want 409 job_not_yielded", rec.Code, rec.Body)
+	}
+	if rec := r.do(http.MethodPost, "/api/jobs/"+y.ID+"/wake", "", "", "w3"); rec.Code != http.StatusConflict || code(t, rec) != "job_not_yielded" {
+		t.Errorf("waking an ended job = %d %s, want 409 job_not_yielded", rec.Code, rec.Body)
+	}
+	if rec := r.do(http.MethodPost, "/api/jobs/nope/wake", "", "", "w4"); rec.Code != http.StatusNotFound || code(t, rec) != "job_unknown" {
+		t.Errorf("waking an unknown job = %d %s, want 404 job_unknown", rec.Code, rec.Body)
 	}
 }
 

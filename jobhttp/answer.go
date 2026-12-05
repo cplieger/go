@@ -61,13 +61,16 @@ func jobOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) Job {
 		var n LineCounts
 		for _, l := range rec.Lines {
 			switch l.State {
+			case scheduler.LineQueued:
+				n.Queued++
+			case scheduler.LineRunning:
+				n.Running++
 			case scheduler.LineDone:
 				n.Done++
 			case scheduler.LineSkipped:
 				n.Skipped++
 			case scheduler.LineReview:
 				n.Review++
-			case scheduler.LineQueued, scheduler.LineRunning:
 			}
 		}
 		j.Lines = &n

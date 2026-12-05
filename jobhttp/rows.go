@@ -11,12 +11,13 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-// The row names.
+// The job rows' names; start rows name RowList as their Result.
 const (
 	RowList    = "jobs.list"
 	RowGet     = "jobs.get"
 	RowHistory = "jobs.history"
 	RowCancel  = "jobs.cancel"
+	RowWake    = "jobs.wake"
 	RowDismiss = "jobs.dismiss"
 )
 
@@ -28,7 +29,9 @@ const (
 )
 
 // Endpoints answers the job rows for a table: jobs.list, jobs.get and
-// jobs.history take read, jobs.cancel and jobs.dismiss take write.
+// jobs.history take read, jobs.cancel, jobs.wake and jobs.dismiss take
+// write. jobs.wake is Keyed, so the table needs WithHold and an
+// IdempotencyStore for it.
 func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 	return []httpwire.Endpoint{
 		{
@@ -59,6 +62,14 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 			Description: "Ends a queued job without running it, or stops a running one at the phase it reached; stopping is true while the job has still to return.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Stopping](),
 			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotCancellable, codeCommitting},
+		},
+		{
+			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write,
+			Summary:     "Wake a yielded job",
+			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is.",
+			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Job](),
+			Keyed: true, Result: RowGet,
+			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotYielded},
 		},
 		{
 			Name: RowDismiss, Method: http.MethodPost, Path: "/jobs/{id}/lines/{n}/dismiss", Access: write,
@@ -109,12 +120,10 @@ func Bindings[P any](e *scheduler.Executor[P], r scheduler.Records) []httpwire.B
 			if err != nil {
 				return Stopping{}, refusal(err)
 			}
-			// Cancel answers a repeat as the first did, stopping true after
-			// the job returned too; the wire's stopping is the job's now.
-			if stopping {
-				_, stopping = e.Live()[id]
-			}
 			return Stopping{Stopping: stopping}, nil
+		}),
+		httpwire.Bind(RowWake, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Job, error) {
+			return wake(ctx, e, r, scheduler.ID(c.Params.ID))
 		}),
 		httpwire.Bind(RowDismiss, func(ctx context.Context, c httpwire.Call[LineParams, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
 			if err := r.Dismiss(ctx, scheduler.ID(c.Params.ID), int(c.Params.N)); err != nil {
@@ -123,6 +132,22 @@ func Bindings[P any](e *scheduler.Executor[P], r scheduler.Records) []httpwire.B
 			return httpwire.None{}, nil
 		}),
 	}
+}
+
+// wake answers jobs.wake: the woken job from its record, job_not_yielded
+// for a recorded job Wake refused, and job_unknown for an id no record holds.
+func wake[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, id scheduler.ID) (Job, error) {
+	woke := e.Wake(id)
+	rec, ok, err := r.Get(ctx, id)
+	switch {
+	case err != nil:
+		return Job{}, storeRefusal(err)
+	case !ok:
+		return Job{}, refusal(scheduler.ErrUnknownJob)
+	case !woke:
+		return Job{}, &httpwire.Error{Code: codeNotYielded, Message: "the job is not yielded"}
+	}
+	return jobOf(&rec, e.Live()), nil
 }
 
 // listed reports whether rec passes jobs.list's filters; a key filter
