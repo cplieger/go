@@ -50,9 +50,13 @@ const (
 )
 
 // refusal answers the code a scheduler error is answered with, else
-// errUnnamed. A context error answers its bare sentinel: it is the
-// request's own ending.
-func refusal(err error) error {
+// errUnnamed.
+func refusal(err error) error { return refusalOr(err, errUnnamed) }
+
+// refusalOr answers the code a scheduler error is answered with, else
+// fallback. A context error answers its bare sentinel: it is the request's
+// own ending.
+func refusalOr(err, fallback error) error {
 	switch {
 	case err == nil:
 		return nil
@@ -80,7 +84,7 @@ func refusal(err error) error {
 	if recent, ok := errors.AsType[*scheduler.RecentError](err); ok {
 		return &httpwire.Error{Code: codeRecent, Message: "the job ran recently", RetryAfter: max(time.Until(recent.Until), time.Second)}
 	}
-	return errUnnamed
+	return fallback
 }
 
 // errUnnamed stands for an error no code names. httpwire logs the error a
@@ -90,12 +94,7 @@ var errUnnamed = errors.New("jobhttp: an error no code of the row names")
 
 // storeRefusal answers a failed Records call: its sentinel's code, else
 // store_unavailable, since every other error of the store is a fault of it.
-func storeRefusal(err error) error {
-	if r := refusal(err); r != errUnnamed {
-		return r
-	}
-	return unavailable()
-}
+func storeRefusal(err error) error { return refusalOr(err, unavailable()) }
 
 // running is a start's refusal when the scheduler answered it with another
 // job: one queued or running in its scope, or a proposing kind's job

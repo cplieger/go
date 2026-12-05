@@ -354,3 +354,9 @@ func (r *rig) record(t *testing.T, id string) scheduler.Record {
 func (r *rig) state(t *testing.T, id string) string { return r.record(t, id).State }
 
 var errDisk = errors.New("disk on fire")
+
+// sliceError is a value error of a non-comparable type: comparing it with
+// == panics.
+type sliceError []string
+
+func (e sliceError) Error() string { return strings.Join(e, " ") }

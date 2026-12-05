@@ -105,6 +105,10 @@ func TestCodesMapErrors(t *testing.T) {
 			r.store.Fail(memrecords.OpGet, errDisk)
 			return http.MethodGet, "/api/jobs/nope", ""
 		}, "store_unavailable", 503, 0},
+		{"store_unavailable on get with a non-comparable error", func(_ *testing.T, r *rig) (string, string, string) {
+			r.store.Fail(memrecords.OpGet, sliceError{"disk", "on fire"})
+			return http.MethodGet, "/api/jobs/nope", ""
+		}, "store_unavailable", 503, 0},
 		{"store_unavailable on list", func(_ *testing.T, r *rig) (string, string, string) {
 			r.store.Fail(memrecords.OpLive, errDisk)
 			return http.MethodGet, "/api/jobs", ""
