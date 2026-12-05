@@ -57,9 +57,10 @@ const (
 // table.Endpoints bound to a stub, and serves each row once per credential
 // over HTTPS. It fails t, naming the row and the credential, wherever the
 // answer is not the code the row's Access gives (docs/testing.md lists
-// them) or the row does not run as the credential's principal where
-// Access admits it; a row the guard answers without running it fails as
-// not served. A table New refuses fails t at once.
+// them), or the guard does not admit the request as the credential's
+// principal where Access admits it, or the binder then refuses that
+// principal; a row the guard answers without admitting it fails as not
+// served. A table New refuses fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, opts ...httpwire.Option) {
 	t.Helper()
 	switch {

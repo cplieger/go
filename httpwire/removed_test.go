@@ -87,8 +87,8 @@ func TestBindRawIsGone(t *testing.T) {
 	}
 }
 
-// Mount and Cacheable are not part of this API: AL8 replaces mounts with
-// its wrapping bindings and adds Cacheable back on Public rows.
+// Mount and Cacheable are not part of this API; a later tag replaces
+// mounts with wrapping bindings and adds Cacheable back on Public rows.
 func TestMountAndCacheableAreGone(t *testing.T) {
 	if _, ok := reflect.TypeFor[httpwire.Table]().FieldByName("Mounts"); ok {
 		t.Error("Table still has Mounts")

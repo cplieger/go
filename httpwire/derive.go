@@ -69,18 +69,18 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 	c.table()
 	c.offered = c.schemes()
 	c.feed()
-	refs := c.rowRefs()
+	refs := c.rows()
 	names := c.names(refs)
-	for _, r := range refs {
-		c.row(r, names)
+	for _, ep := range refs {
+		c.row(ep, names)
 	}
 	c.patterns(refs)
 	c.feedRow(refs)
 	c.usedSchemes(refs)
 	d.Window = cmp.Or(d.Window, defaultWindow)
-	for _, r := range refs {
-		if r.ep.Keyed && r.ep.Window == 0 {
-			r.ep.Window = d.Window
+	for _, ep := range refs {
+		if ep.Keyed && ep.Window == 0 {
+			ep.Window = d.Window
 		}
 	}
 	return d, c.errs
@@ -218,10 +218,6 @@ func cloneOwners(in []*Owner, done map[*Owner]*Owner) []*Owner {
 	return out
 }
 
-type rowRef struct {
-	ep *Endpoint
-}
-
 type tableChecker struct {
 	t      *Table
 	guard  func(Access) []httpserver.ErrorCode
@@ -285,10 +281,9 @@ func (c *tableChecker) feed() {
 
 // feedRow refuses a Feed mark anywhere but on one Stream row of a table
 // with Sources.
-func (c *tableChecker) feedRow(refs []rowRef) {
+func (c *tableChecker) feedRow(refs []*Endpoint) {
 	var feed *Endpoint
-	for _, r := range refs {
-		ep := r.ep
+	for _, ep := range refs {
 		switch {
 		case !ep.Feed:
 			continue
@@ -304,38 +299,38 @@ func (c *tableChecker) feedRow(refs []rowRef) {
 	}
 }
 
-func (c *tableChecker) rowRefs() []rowRef {
-	refs := make([]rowRef, 0, len(c.t.Endpoints))
+// rows answers a pointer to each of the table's rows.
+func (c *tableChecker) rows() []*Endpoint {
+	refs := make([]*Endpoint, len(c.t.Endpoints))
 	for i := range c.t.Endpoints {
-		refs = append(refs, rowRef{ep: &c.t.Endpoints[i]})
+		refs[i] = &c.t.Endpoints[i]
 	}
 	return refs
 }
 
 // names checks each name once and answers every row by name.
-func (c *tableChecker) names(refs []rowRef) map[string]*Endpoint {
+func (c *tableChecker) names(refs []*Endpoint) map[string]*Endpoint {
 	byName := map[string]*Endpoint{}
-	for _, r := range refs {
-		name := r.ep.Name
+	for _, ep := range refs {
+		name := ep.Name
 		switch {
 		case !isRowName(name):
 			c.fail(`row %q: the name is not "<area>.<verb>", dot-separated segments of a lowercase letter then letters and digits`, name)
 		case byName[name] != nil:
 			c.fail("row %q: the name is used twice", name)
 		default:
-			byName[name] = r.ep
+			byName[name] = ep
 		}
 	}
 	return byName
 }
 
-func (c *tableChecker) row(r rowRef, names map[string]*Endpoint) {
-	ep := r.ep
+func (c *tableChecker) row(ep *Endpoint, names map[string]*Endpoint) {
 	at := fmt.Sprintf("row %q", ep.Name)
 	c.shape(ep, at)
 	c.textParts(ep, at)
 	c.kindAndStatus(ep, at)
-	c.caching(ep, at)
+	c.setsCredential(ep, at)
 	for _, p := range accessProblems(ep.Access) {
 		c.fail("%s: %s", at, p)
 	}
@@ -712,9 +707,9 @@ func (c *tableChecker) keyed(ep *Endpoint, at string, names map[string]*Endpoint
 	}
 }
 
-// caching refuses SetsCredential on a row whose answer the binder cannot
+// setsCredential refuses SetsCredential on a row whose answer the binder cannot
 // hold until its handler returns.
-func (c *tableChecker) caching(ep *Endpoint, at string) {
+func (c *tableChecker) setsCredential(ep *Endpoint, at string) {
 	if ep.SetsCredential && (ep.Kind == JSON || ep.Kind == Stream) {
 		c.fail("%s: SetsCredential is set only on a Raw or Redirect row, whose answer the binder holds until its handler returns", at)
 	}
@@ -968,14 +963,13 @@ func (c *tableChecker) reasons(ep *Endpoint, at string) {
 // ServeMux, the router New builds, so two rows the mux would refuse
 // together (one method and pattern, or two patterns neither more specific)
 // are refused here, naming both.
-func (c *tableChecker) patterns(refs []rowRef) {
+func (c *tableChecker) patterns(refs []*Endpoint) {
 	if !validPrefix(c.t.Prefix) {
 		return
 	}
 	mux := http.NewServeMux()
 	var done []*Endpoint
-	for _, r := range refs {
-		ep := r.ep
+	for _, ep := range refs {
 		if _, err := pathWildcards(ep.Path); err != nil || !isRowMethod(ep.Method) {
 			continue
 		}

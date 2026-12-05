@@ -37,7 +37,7 @@ It also fails every write row whose union holds `outcome_unknown` and that is no
 | `Session` or `SessionRecent` on a `Key` row | `auth_key_required` |
 | `Session` or `SessionRecent` without the `Scope` of a `Scoped` row or a `PersonOnly` `Session` row | `auth_forbidden` |
 | `Session` on a `RecentAuth` row | `auth_recent_auth_required` |
-| any other | the row runs, as the credential's principal: a session or a key holding exactly its scopes |
+| any other | the guard admits it as the credential's principal (a session or a key holding exactly its scopes), and the binder does not refuse that account; a refusal of the bodiless request itself passes |
 
 Each refusal must come at the catalog's status, and a 401 must carry `WWW-Authenticate`. A row's `Scope` is checked only where the row names one, a session's before its step-up, and `RecentAuth` steps up sessions only. A row the guard answers without running it fails as not served, and a table `New` refuses fails at once. The package's own test serves nine: no credential, a session and a recently authenticated session whose role grants every scope, a session whose role grants none, keys holding `read`, `read` and `operate`, and every scope, a key of a scope no row names, and a revoked key. A credential's `Scopes` list every scope it passes, those its scopes imply included.
 

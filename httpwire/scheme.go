@@ -108,10 +108,10 @@ func schemeProblem(s Scheme) string {
 
 // usedSchemes refuses a table scheme no row names in Access.Schemes, so
 // the document declares exactly the schemes rows accept.
-func (c *tableChecker) usedSchemes(refs []rowRef) {
+func (c *tableChecker) usedSchemes(refs []*Endpoint) {
 	used := map[string]bool{}
-	for _, r := range refs {
-		for _, name := range r.ep.Access.Schemes {
+	for _, ep := range refs {
+		for _, name := range ep.Access.Schemes {
 			used[name] = true
 		}
 	}

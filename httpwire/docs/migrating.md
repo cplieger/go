@@ -1,6 +1,11 @@
 # Migrating to the first train-1 dev tag
 
-This v1.0.0 dev tag serves a smaller API than earlier dev tags. `Keyed` rows are refused at startup until a later tag ships them again, `Mount`, `Cacheable` and `BindRaw` are removed, and a table may no longer declare a scheme it does not use.
+This v1.0.0 dev tag serves a smaller API than earlier dev tags:
+
+- `New` refuses `Keyed` rows until a later v1.0.0 dev tag.
+- `Mount`, `Table.Mounts` and `Endpoint.Cacheable` are removed. `Cacheable` comes back in a later dev tag, on Public rows only.
+- `BindRaw` is removed, so `Raw` and `Redirect` rows bind through `BindProducer`.
+- `Derive` refuses a scheme no row accepts.
 
 ## Keyed rows
 
@@ -12,14 +17,14 @@ This v1.0.0 dev tag serves a smaller API than earlier dev tags. `Keyed` rows are
 
 ## Mounts
 
-`Mount` and `Table.Mounts` are removed. AL8's wrapping and upgrade bindings replace them. To upgrade:
+`Mount` and `Table.Mounts` are removed. A later v1.0.0 dev tag replaces them with wrapping and upgrade bindings. To upgrade:
 
 1. Move each mount row into `Table.Endpoints` and bind it with `BindProducer`, so the binder guards, decodes and answers it like any other row.
 2. Or serve the mounted handler outside the API, on its own path beside it, and remove its operations from the committed document.
 
 ## Cacheable rows
 
-`Endpoint.Cacheable` is removed, and every answer is `no-store`. AL8 adds it back, on Public rows only. To upgrade:
+`Endpoint.Cacheable` is removed, and every answer is `no-store`. A later v1.0.0 dev tag adds it back, on Public rows only. To upgrade:
 
 1. Remove `Cacheable` from each row.
 2. A `Conditional` row still answers 304 to a matching `If-None-Match`, so a client that keeps the body and its `ETag` still revalidates without reading the body again.
