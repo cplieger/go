@@ -3,7 +3,6 @@ package callgate
 import (
 	"errors"
 	"log/slog"
-	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -124,11 +123,9 @@ const (
 )
 
 // New builds a gate. It refuses a Config with no Classify, Disables or
-// Service, a Service outside the code grammar, a Disables or WriteCap.Store
-// that is not a non-nil pointer (a live gate tells its store from a copy by
-// identity), a TimeCap with no Window, a negative Cap or a
-// PoolCap value not above 0, and a WriteCap with no Store, no window or a
-// window whose Limit or Window is not above 0.
+// Service, a Service outside the code grammar, a TimeCap with no Window, a
+// negative Cap or a PoolCap value not above 0, and a WriteCap with no Store,
+// no window or a window whose Limit or Window is not above 0.
 func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -172,9 +169,9 @@ func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: N
 	switch old := g.cfg; {
 	case cfg.Service != old.Service:
 		return errors.New("callgate: Reconfigure cannot change Service on a live gate")
-	case !same(cfg.Disables, old.Disables):
+	case cfg.Disables != old.Disables:
 		return errors.New("callgate: Reconfigure cannot change Disables on a live gate")
-	case cfg.WriteCap != nil && g.writeStore != nil && !same(cfg.WriteCap.Store, g.writeStore):
+	case cfg.WriteCap != nil && g.writeStore != nil && cfg.WriteCap.Store != g.writeStore:
 		return errors.New("callgate: Reconfigure cannot change WriteCap.Store on a live gate")
 	}
 	if cfg.WriteCap != nil && g.writeStore == nil {
@@ -183,19 +180,6 @@ func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: N
 	g.set(&cfg)
 	g.publish(time.Now())
 	return nil
-}
-
-// same reports whether a and b are one store, by pointer identity: two
-// stores holding equal values are still two stores.
-func same(a, b any) bool {
-	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
-	return identifiable(va) && identifiable(vb) && va.Type() == vb.Type() && va.Pointer() == vb.Pointer()
-}
-
-// identifiable reports whether v is a non-nil pointer, the one kind of
-// store whose identity same tells from a copy.
-func identifiable(v reflect.Value) bool {
-	return v.Kind() == reflect.Pointer && !v.IsNil()
 }
 
 // Bind binds credential, the zero Secret for a service with none, and makes

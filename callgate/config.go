@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"reflect"
 	"slices"
 	"time"
 
@@ -20,7 +19,8 @@ type Config struct {
 	// never passed. Required.
 	Classify func(err error) Answer
 	// Disables holds the refused-credential record across restarts.
-	// Required.
+	// Required. Reconfigure tells it from another store with ==, so it is a
+	// pointer; a type == cannot compare panics there.
 	Disables DisableStore
 	// Budget is the upstream's own figures per pool, read only for a
 	// deferral's Until and the page's figures, never for a hold's end. Nil
@@ -58,8 +58,6 @@ func (c *Config) validate() error {
 		return errors.New("callgate: Config.Classify is required")
 	case c.Disables == nil:
 		return errors.New("callgate: Config.Disables is required")
-	case !identifiable(reflect.ValueOf(c.Disables)):
-		return errors.New("callgate: Config.Disables must be a non-nil pointer, so a live gate can tell its store from a copy")
 	case !isCode(c.Service):
 		return fmt.Errorf("callgate: Config.Service %q is not one or more lowercase letters, digits and underscores", c.Service)
 	}
@@ -124,7 +122,8 @@ type WriteCap struct {
 	// answer where it knows, else every method RFC 9110 section 9.2.1 does
 	// not define as safe.
 	Mutates func(*http.Request) bool
-	// Store keeps the counted writes across restarts. Required.
+	// Store keeps the counted writes across restarts. Required. Like
+	// Config.Disables it is a pointer, compared with == by Reconfigure.
 	Store   WriteStore
 	Windows []WriteWindow
 }
@@ -212,8 +211,6 @@ func (w *WriteCap) validate() error {
 		return nil
 	case w.Store == nil:
 		return errors.New("callgate: Config.WriteCap.Store is required")
-	case !identifiable(reflect.ValueOf(w.Store)):
-		return errors.New("callgate: Config.WriteCap.Store must be a non-nil pointer, so a live gate can tell its store from a copy")
 	case len(w.Windows) == 0:
 		return errors.New("callgate: Config.WriteCap needs a window")
 	}

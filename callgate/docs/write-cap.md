@@ -15,7 +15,7 @@ WriteCap: &callgate.WriteCap{
 },
 ```
 
-`Mutates` tells the attempts that count toward the cap. When it is nil, the cap counts by the write fact `Act` reads: `Config.WriteOf`'s answer where it knows, else every request whose method RFC 9110 section 9.2.1 does not define as safe, so the cap and `Act` never disagree about an attempt. A set `Mutates` is the cap's own counter, such as one that counts only some of the writes, and `Act` still tells a write by `WriteOf`, as [Writes and their outcome](actions.md) describes. `New` refuses a `WriteCap` with no `Store`, no window, or a window whose `Limit` or `Window` is not above 0, and a `Store` that is not a non-nil pointer.
+`Mutates` tells the attempts that count toward the cap. When it is nil, the cap counts by the write fact `Act` reads: `Config.WriteOf`'s answer where it knows, else every request whose method RFC 9110 section 9.2.1 does not define as safe, so the cap and `Act` never disagree about an attempt. A set `Mutates` is the cap's own counter, such as one that counts only some of the writes, and `Act` still tells a write by `WriteOf`, as [Writes and their outcome](actions.md) describes. `New` refuses a `WriteCap` with no `Store`, no window, or a window whose `Limit` or `Window` is not above 0.
 
 Every window is checked together. A write leaves its window exactly `Window` after it was made. GitHub's web interface counts toward the same limits, so leave a margin for the person's own writes there.
 

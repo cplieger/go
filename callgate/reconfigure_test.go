@@ -111,64 +111,66 @@ func TestReconfigureLeavesCallInFlight(t *testing.T) {
 	})
 }
 
-// valueStore and valueWrites are stores held by value: two copies are equal
-// yet a live gate could not tell one from the other.
+// valueStore and valueWrites are stores held by value: two copies holding
+// one pointer are one store under ==.
 type valueStore struct{ *store }
 
 type valueWrites struct{ *writeStore }
 
-// mapStore, chanStore and funcStore are stores of kinds with an identity
-// other than a pointer's; New refuses them before any method runs.
+// mapStore and funcStore are stores of types == cannot compare.
 type (
 	mapStore  map[string]int
-	chanStore chan int
 	funcStore func()
 )
 
-func (mapStore) Disables(context.Context, string) ([]callgate.Record, error)  { return nil, nil }
-func (mapStore) PutDisable(context.Context, string, callgate.Record) error    { return nil }
-func (mapStore) DeleteDisable(context.Context, string, string) error          { return nil }
-func (mapStore) Hash(context.Context, masked.Secret) (string, error)          { return "", nil }
-func (mapStore) Verify(context.Context, string, masked.Secret) (bool, error)  { return false, nil }
-func (chanStore) Disables(context.Context, string) ([]callgate.Record, error) { return nil, nil }
-func (chanStore) PutDisable(context.Context, string, callgate.Record) error   { return nil }
-func (chanStore) DeleteDisable(context.Context, string, string) error         { return nil }
-func (chanStore) Hash(context.Context, masked.Secret) (string, error)         { return "", nil }
-func (chanStore) Verify(context.Context, string, masked.Secret) (bool, error) { return false, nil }
-func (funcStore) Disables(context.Context, string) ([]callgate.Record, error) { return nil, nil }
-func (funcStore) PutDisable(context.Context, string, callgate.Record) error   { return nil }
-func (funcStore) DeleteDisable(context.Context, string, string) error         { return nil }
-func (funcStore) Hash(context.Context, masked.Secret) (string, error)         { return "", nil }
-func (funcStore) Verify(context.Context, string, masked.Secret) (bool, error) { return false, nil }
+func (mapStore) Disables(context.Context, string) ([]callgate.Record, error) { return nil, nil }
+func (mapStore) PutDisable(context.Context, string, callgate.Record) error   { return nil }
+func (mapStore) DeleteDisable(context.Context, string, string) error         { return nil }
+func (mapStore) Hash(context.Context, masked.Secret) (string, error)         { return "", nil }
+func (mapStore) Verify(context.Context, string, masked.Secret) (bool, error) { return false, nil }
 func (funcStore) CountSince(context.Context, time.Time) (int, time.Time, error) {
 	return 0, time.Time{}, nil
 }
 func (funcStore) AddWrite(context.Context, time.Time) error    { return nil }
 func (funcStore) PruneBefore(context.Context, time.Time) error { return nil }
 
-func TestStoresMustBePointers(t *testing.T) {
+func TestReconfigureComparesStores(t *testing.T) {
 	window := []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}
+	writes := func(w callgate.WriteStore) func(*callgate.Config) {
+		return func(c *callgate.Config) { c.WriteCap = &callgate.WriteCap{Store: w, Windows: window} }
+	}
+	t.Run("equal_values_are_one_store", func(t *testing.T) {
+		st, ws := newStore(), &writeStore{}
+		g, err := callgate.New(config(st, func(c *callgate.Config) { c.Disables = valueStore{st} }, writes(valueWrites{ws})))
+		if err != nil {
+			t.Fatalf("New with stores held by value: %v", err)
+		}
+		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Disables = valueStore{st} }, writes(valueWrites{ws}))); err != nil {
+			t.Errorf("Reconfigure with equal stores: %v", err)
+		}
+		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Disables = valueStore{newStore()} }, writes(valueWrites{ws}))); err == nil || !strings.Contains(err.Error(), "Disables") {
+			t.Errorf("Reconfigure with another value store = %v, want a refusal naming Disables", err)
+		}
+		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Disables = valueStore{st} }, writes(valueWrites{&writeStore{}}))); err == nil || !strings.Contains(err.Error(), "WriteCap.Store") {
+			t.Errorf("Reconfigure with another value write store = %v, want a refusal naming WriteCap.Store", err)
+		}
+	})
 	for name, mod := range map[string]func(*callgate.Config){
-		"disables":             func(c *callgate.Config) { c.Disables = valueStore{newStore()} },
-		"disables_nil_pointer": func(c *callgate.Config) { c.Disables = (*store)(nil) },
-		"disables_map":         func(c *callgate.Config) { c.Disables = mapStore{} },
-		"disables_chan":        func(c *callgate.Config) { c.Disables = make(chanStore) },
-		"disables_func":        func(c *callgate.Config) { c.Disables = funcStore(func() {}) },
-		"write_store_func": func(c *callgate.Config) {
-			c.WriteCap = &callgate.WriteCap{Store: funcStore(func() {}), Windows: window}
-		},
-		"write_store": func(c *callgate.Config) {
-			c.WriteCap = &callgate.WriteCap{Store: valueWrites{&writeStore{}}, Windows: window}
-		},
+		"disables_map":     func(c *callgate.Config) { c.Disables = mapStore{} },
+		"write_store_func": writes(funcStore(func() {})),
 	} {
-		t.Run(name, func(t *testing.T) {
-			if g, err := callgate.New(config(newStore(), mod)); err == nil || g != nil || !strings.Contains(err.Error(), "pointer") {
-				t.Errorf("New built a gate: %t, err %v; want a refusal asking for a pointer", g != nil, err)
+		t.Run(name+"_panics", func(t *testing.T) {
+			st := newStore()
+			g, err := callgate.New(config(st, mod))
+			if err != nil {
+				t.Fatalf("New with a store == cannot compare: %v", err)
 			}
-			g := newGate(t, newStore())
-			if err := g.Reconfigure(config(newStore(), mod)); err == nil {
-				t.Error("Reconfigure took a store held by value")
-			}
+			defer func() {
+				if recover() == nil {
+					t.Error("Reconfigure compared a store == cannot compare and did not panic")
+				}
+			}()
+			_ = g.Reconfigure(config(st, mod))
 		})
 	}
 }
