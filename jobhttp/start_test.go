@@ -385,3 +385,25 @@ func TestKeysSaveEndsOnAWaitingStore(t *testing.T) {
 		})
 	}
 }
+
+// A body the row's schema accepts can still ask for a job the kind
+// refuses: a scope outside the scheduler's grammar, or more items than
+// MaxItems. That is the caller's body, so it answers 400 bad_body.
+func TestStartOutsideTheKindAnswersBadBody(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	for _, c := range []struct{ what, path, body string }{
+		{"a scope outside the grammar", "/api/scans", `{"target":"MARKER"}`},
+		{"more items than MaxItems", "/api/batches", `{"target":"a","mode":"many"}`},
+	} {
+		rec := r.do(http.MethodPost, c.path, c.body, "", "k-"+c.path)
+		if rec.Code != http.StatusBadRequest || code(t, rec) != "bad_body" {
+			t.Errorf("a start asking %s = %d %s, want 400 bad_body", c.what, rec.Code, rec.Body)
+		}
+		if strings.Contains(rec.Body.String(), "MARKER") {
+			t.Errorf("a start asking %s answered its body's text: %s", c.what, rec.Body)
+		}
+	}
+	if n := len(r.store.All()); n != 0 {
+		t.Errorf("the store holds %d records, want none", n)
+	}
+}

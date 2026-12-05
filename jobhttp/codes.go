@@ -103,6 +103,16 @@ func running() *httpwire.Error {
 	return &httpwire.Error{Code: codeRunning, Message: "a job of this scope is already queued or running"}
 }
 
+// startRefusal answers a failed Executor.Start. A scope outside the
+// grammar or too many items is the body's, so it answers bad_body, with
+// fixed text since the scope holds the body's operands.
+func startRefusal(err error) error {
+	if errors.Is(err, scheduler.ErrScope) || errors.Is(err, scheduler.ErrBatchSize) {
+		return &httpwire.Error{Code: "bad_body", Message: "the body asks for a job its kind refuses"}
+	}
+	return refusal(err)
+}
+
 func unavailable() *httpwire.Error {
 	return &httpwire.Error{Code: "store_unavailable", Message: "the job record store is unavailable"}
 }

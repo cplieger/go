@@ -34,6 +34,7 @@ const (
 	modeProgress = "progress" // reports 3 of 10, then waits for release
 	modeReview   = "review"   // puts each line in review, ends with facts
 	modeLine     = "line"     // runs line 0 until release, then the rest
+	modeMany     = "many"     // asks for one item more than the batch kind's MaxItems
 )
 
 // The fixture's kinds: scan waits for its slot; batch is a batch kind,
@@ -146,7 +147,11 @@ func (r *rig) work(ctx context.Context, run *scheduler.Run[payload]) scheduler.E
 
 // startScan is the fixture start rows' StartFunc.
 func startScan(_ context.Context, b wirefixture.ScanBody) (scheduler.Job[payload], error) {
-	return scheduler.Job[payload]{Scope: "target:" + string(b.Target), Payload: payload{Mode: string(b.Mode), Items: max(int(b.Items), 1)}}, nil
+	items := max(int(b.Items), 1)
+	if b.Mode == modeMany {
+		items = 11
+	}
+	return scheduler.Job[payload]{Scope: "target:" + string(b.Target), Payload: payload{Mode: string(b.Mode), Items: items}}, nil
 }
 
 // newRig runs an executor over store and builds the fixture API on it.
