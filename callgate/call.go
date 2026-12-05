@@ -55,10 +55,15 @@ type sent struct {
 	answered bool
 }
 
-// arrive marks an attempt come to Wrap, refused or not.
-func (n *attempts) arrive() {
+// arrive marks attempt r come to Wrap, refused or not. When net/http follows
+// the write just sent with another method, which it does only after a 301,
+// 302 or 303, the redirect shows nothing of the write, so it may have run.
+func (n *attempts) arrive(r *http.Request) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.tr.write.ok && !n.tr.afterWrite && r.Response != nil && r.Response.Request != nil && r.Method != r.Response.Request.Method {
+		n.tr.write.outcome = OutcomeUnknown
+	}
 	if n.tr.write.ok && !n.tr.afterWrite {
 		n.tr.followed = lessSure(n.tr.followed, n.tr.write.outcome)
 	}
@@ -116,7 +121,9 @@ func classOf(ctx context.Context) Class {
 // Deferred answer comes back as an upstream_reserve *RefusedError wrapping
 // fn's error; every other error comes back as fn returned it. After a hold
 // with no stated end the first call runs alone as a trial, as
-// docs/admission-and-learning.md "The trial after a hold" states.
+// docs/admission-and-learning.md "The trial after a hold" states. fn must
+// not call its own gate: a nested Call takes a second slot, and its attempts
+// are not the outer call's.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
 	end, err := b.run(ctx, c, false, fn)
 	b.g.observeCall(c, end.result, end.took)

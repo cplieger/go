@@ -12,8 +12,10 @@ import (
 // after a 307 or 308, inside Act one whose write fact is unknown, one on a
 // held pool, a Background one at its pool's time cap, and a write the
 // WriteCap counts that finds a window full or cannot be committed. Every
-// attempt sent adds its response time to the time cap's window. The rules
-// and their order are in docs/write-cap.md.
+// attempt sent adds its response time to the time cap's window. next and
+// the client over it must not retry: the gate's hold is the retry policy, so
+// fn stops at its first error. The rules and their order are in
+// docs/write-cap.md.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
@@ -36,7 +38,7 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	write, known := cfg.writeOf(r)
 	if seen != nil {
-		seen.arrive()
+		seen.arrive(r)
 	}
 	if err := g.refuseAttempt(r, &cfg, seen, pool, write, known); err != nil {
 		if r.Body != nil {

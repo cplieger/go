@@ -141,7 +141,8 @@ type WriteWindow struct {
 // for a gate of a Set, so gates of any Service can share one store. Each gate
 // calls it one call at a time and never under its state lock; a store shared
 // by several gates is called by each of them at once, so it must be safe for
-// concurrent use. It must not call the gate.
+// concurrent use. It must not call the gate. It serves one process, as
+// bbolt's file lock already enforces.
 type DisableStore interface {
 	// Disables returns gate's records, none when it has none.
 	Disables(ctx context.Context, gate string) ([]Record, error)
@@ -169,7 +170,7 @@ type Record struct {
 // WriteStore keeps the write cap's counted writes. Each gate calls it one
 // call at a time and never under its state lock; a store shared by several
 // gates is called by each of them at once, so it must be safe for concurrent
-// use. It must not call the gate.
+// use. It must not call the gate. Like DisableStore it serves one process.
 type WriteStore interface {
 	// CountSince returns the writes at or after since and the oldest of
 	// them, zero when n is 0. It compares exact time.Time order, so a write

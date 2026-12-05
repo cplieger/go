@@ -117,11 +117,12 @@ func TestAdmissionRefusesLeftBinding(t *testing.T) {
 	})
 }
 
-// redirector answers 307 or 308 to the first attempt, at path "/", and 200
-// to the rest, recording each attempt's method and path.
+// redirector answers status to the first attempt, at path "/", and then,
+// 200 when zero, to the rest, recording each attempt's method and path.
 type redirector struct {
 	sent   []string
 	status int
+	then   int
 	mu     sync.Mutex
 }
 
@@ -134,9 +135,12 @@ func (u *redirector) RoundTrip(r *http.Request) (*http.Response, error) {
 	u.sent = append(u.sent, r.Method+" "+r.URL.Path)
 	u.mu.Unlock()
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("ok")), Request: r}
-	if r.URL.Path == "/" {
+	switch {
+	case r.URL.Path == "/":
 		resp.StatusCode = u.status
 		resp.Header.Set("Location", "/moved")
+	case u.then != 0:
+		resp.StatusCode = u.then
 	}
 	return resp, nil
 }
@@ -205,6 +209,45 @@ func TestWrapRefusesRedirectedWrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestActRedirectedWriteUnknown holds Act to OutcomeUnknown for a write
+// answered 301, 302 or 303: net/http follows it as a GET whose failure shows
+// nothing of the write, and a 303 is the usual answer to a POST that ran. A
+// client that stops at the redirect hands the status to fn, and the app's
+// classifier marks it Unsure.
+func TestActRedirectedWriteUnknown(t *testing.T) {
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther} {
+		for _, follow := range []bool{true, false} {
+			inBubble(t, fmt.Sprintf("%d_followed_%t", status, follow), func(t *testing.T) {
+				var s callgate.Set
+				g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy, func(c *callgate.Config) { c.Classify = redirectUnsure }})
+				up := &redirector{status: status, then: http.StatusNotFound}
+				client := &http.Client{Transport: g.Wrap(up)}
+				want := []string{"POST /", "GET /moved"}
+				if !follow {
+					client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+					want = want[:1]
+				}
+				res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error { return post(ctx, client, "write") })
+				if res.Outcome != callgate.OutcomeUnknown {
+					t.Errorf("Act outcome = %v (err %v), want OutcomeUnknown", res.Outcome, res.Err)
+				}
+				if got := up.sends(); !slices.Equal(got, want) {
+					t.Errorf("the upstream was sent %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+// redirectUnsure is a classifier marking a 3xx a write may have run under,
+// and reading any other error as OK.
+func redirectUnsure(err error) callgate.Answer {
+	if se, ok := errors.AsType[*httpclient.StatusError](err); ok && se.Code >= 300 && se.Code < 400 {
+		return callgate.Answer{Kind: callgate.OK, Status: se.Code, Unsure: true}
+	}
+	return callgate.Answer{Kind: callgate.OK}
 }
 
 // post sends a POST whose write fact is fact through client, which follows

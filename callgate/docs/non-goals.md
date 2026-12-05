@@ -4,7 +4,7 @@ This page lists what callgate leaves out on purpose, with the reason and what to
 
 | Left out | Why | Instead |
 | --- | --- | --- |
-| A retry loop | Outbound retries belong to the HTTP client, and a gate that retried could send a write twice | [httpclient](https://github.com/cplieger/go/tree/main/httpclient) retries reads, and an action sends its write once |
+| A retry loop | A gate that retried could send a write twice, and a retry below the gate sends again into a limit the gate has not learned yet | The gate's hold is the retry policy: a client under a gate runs with [httpclient](https://github.com/cplieger/go/tree/main/httpclient)'s retry off, and the next call after the hold sends again |
 | A status table | Which status means which `Kind` differs by upstream: a subtitle site answers 403 for a refused key, GitHub for a missing permission | The app's `Classify` maps its client's errors |
 | A budget reserve | Deferring reads at a reserve needs the pool a request draws on before it is sent, which only the upstream's client knows | The client defers and the classifier answers `Deferred` |
 | A counter shared across gates | Each gate holds its own service, and GitHub's concurrency and points limits arrive as secondary limits, which hold the connection | One gate per service, or a `Set` group for one App's gates |

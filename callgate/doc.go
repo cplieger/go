@@ -5,9 +5,11 @@
 //
 // A [Gate] serves one service, and a [Set] keeps one gate per connected
 // account. [Binding.Call] runs a read and [Binding.Act] a write, which its fn
-// sends at most once: the gate cannot see a retry inside fn. The app calls
-// [Cooldowns.Check] and [Cooldowns.Start] under the item's lock, so no second
-// request passes Check before the first starts its cooldown.
+// sends at most once: the gate cannot see a retry inside fn. A client under a
+// gate runs with httpclient's retry off, because the gate's hold is the retry
+// policy. The app calls [Cooldowns.Check] and [Cooldowns.Start] under the
+// item's lock, so no second request passes Check before the first starts its
+// cooldown.
 //
 // # GitHub answers
 //
