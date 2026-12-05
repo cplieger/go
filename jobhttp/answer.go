@@ -38,13 +38,18 @@ func coreOf(rec *scheduler.Record, live map[scheduler.ID]scheduler.LiveJob) JobC
 	if !ok {
 		return c
 	}
-	if rec.State == scheduler.StateQueued {
+	// The record and live are two reads, and the executor can move the job
+	// between them, so only the fields of the record's state are taken: an
+	// ended record carries no live part, a queued one only its position.
+	switch rec.State {
+	case scheduler.StateQueued:
 		c.Position = &l.Position
+	case scheduler.StateRunning:
+		if l.Total > 0 {
+			c.Done, c.Total = &l.Done, &l.Total
+		}
+		c.Until = instant(l.Until)
 	}
-	if l.Total > 0 {
-		c.Done, c.Total = &l.Done, &l.Total
-	}
-	c.Until = instant(l.Until)
 	return c
 }
 

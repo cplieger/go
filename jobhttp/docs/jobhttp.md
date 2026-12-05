@@ -24,7 +24,7 @@ Append both on each table that serves them, the product table and the admin tabl
 
 - `jobs.list` takes a `kind` filter.
 - A batch job carries `lines`, the count of its lines in each state: `queued`, `running`, `done`, `skipped` and `review`.
-- `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` come from the live job of that id, so a job that is not live carries none of them.
+- `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` (running jobs only) come from the live job of that id, so a job that is not live carries none of them. The record's state decides which are taken: a job the executor moved between the two reads answers its record's state with that state's fields only, so an ended job never carries progress and a queued one never carries `until`.
 - `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner. A cursor the store cannot use answers `cursor_invalid`.
 - `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is `Executor.Cancel`'s answer, passed through as it is: true while the job has still to return.
 - `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`. The row is `Keyed`, so the table needs `WithHold`, and a resend with the same `Idempotency-Key` answers the first wake.

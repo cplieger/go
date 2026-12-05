@@ -26,9 +26,9 @@ type Job struct {
 	Lines *LineCounts `json:"lines,omitempty"`
 }
 
-// JobCore is the members every job answer carries. Position, Done, Total
-// and Until come from the executor's live part, so a job that is not live
-// carries none of them.
+// JobCore is the members every job answer carries. Position (queued jobs
+// only), Done, Total and Until (running jobs only) come from the executor's
+// live part, so a job that is not live carries none of them.
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type JobCore struct {

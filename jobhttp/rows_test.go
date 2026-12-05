@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -424,4 +425,73 @@ func TestQuiescerCancelsYielded(t *testing.T) {
 	if _, err := q.Quiesce(ctx, httpwire.QuietAll); err == nil {
 		t.Error("Quiesce on a done context answered no error")
 	}
+}
+
+// restated answers each record in state, as a read lands when the executor
+// has moved on: a record already ended while its callback still reports,
+// or one read queued just before its job starts.
+type restated struct {
+	scheduler.Records
+	state string
+}
+
+func (s restated) as(rec scheduler.Record) scheduler.Record {
+	rec.State = s.state
+	if s.state == scheduler.StateEnded && rec.End == nil {
+		rec.End, rec.EndedAt = &scheduler.End{Result: scheduler.ResultOK}, time.Now()
+	}
+	return rec
+}
+
+func (s restated) Get(ctx context.Context, id scheduler.ID) (scheduler.Record, bool, error) {
+	rec, ok, err := s.Records.Get(ctx, id)
+	return s.as(rec), ok, err
+}
+
+func (s restated) Live(ctx context.Context, now time.Time) ([]scheduler.Record, error) {
+	recs, err := s.Records.Live(ctx, now)
+	for i := range recs {
+		recs[i] = s.as(recs[i])
+	}
+	return recs, err
+}
+
+func TestLiveFieldsFollowTheRecordState(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	check := func(t *testing.T, id, what string) {
+		t.Helper()
+		for _, state := range []string{scheduler.StateEnded, scheduler.StateQueued} {
+			table, err := wirefixture.Table()
+			if err != nil {
+				t.Fatal(err)
+			}
+			api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex, restated{r.store, state}), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.store))...)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			get := httptest.NewRecorder()
+			api.ServeHTTP(get, request(http.MethodGet, "/api/jobs/"+id, "", "", ""))
+			list := httptest.NewRecorder()
+			api.ServeHTTP(list, request(http.MethodGet, "/api/jobs", "", "", ""))
+			jobs := []jobhttp.JobCore{decode[jobhttp.Detail](t, get).JobCore}
+			for _, j := range decode[jobhttp.JobList](t, list).Jobs {
+				jobs = append(jobs, j.JobCore)
+			}
+			for _, j := range jobs {
+				if j.State != state || j.Done != nil || j.Total != nil || j.Until != nil || (state == scheduler.StateEnded && j.Position != nil) {
+					t.Errorf("%s job read %s = %+v, want %s with no running counts or until, and no position once ended", what, state, j, state)
+				}
+			}
+		}
+	}
+
+	prog := r.start(t, `{"target":"p","mode":"progress"}`, "k1")
+	eventually(t, "the scan reports", func() bool { return r.ex.Live()[scheduler.ID(prog.ID)].Total == 10 })
+	check(t, prog.ID, "a reporting")
+	r.unblock()
+	eventually(t, "the scan ends", func() bool { return r.state(t, prog.ID) == scheduler.StateEnded })
+
+	y := r.start(t, `{"target":"y","mode":"yield"}`, "k2")
+	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(y.ID)].Until.IsZero() })
+	check(t, y.ID, "a yielded")
 }
