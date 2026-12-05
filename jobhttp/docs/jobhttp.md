@@ -45,6 +45,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 - A start row's key is answered from the record that holds it, with `Records.ByKey`, so a resend finds the job it started after a crash and restart.
 - Every other key goes to `others`, the app's durable `httpwire.IdempotencyStore` (bolttable's in a bolttable app). That covers `jobs.wake`, the app's other Keyed rows, a start's kept refusals, which leave the key on no record, and a start whose answer passed `MaxAnswer`, kept with no body. `others` is read first, so a resend of that start answers `409 idempotency_answer_too_large`.
 - jobhttp keeps no answers in memory, so a restart never replays a write twice. `others` must not be nil.
+- httpwire saves an answer under a context that never ends and holds the key's slot until the save returns, so `Keys` gives each save, its `ByKey` read included, 30 seconds. A store that answers nothing by then fails the save with `context.DeadlineExceeded`, and httpwire keeps the answer in memory until it expires.
 
 ## Codes
 

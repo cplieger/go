@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/scheduler/v3"
@@ -19,7 +20,9 @@ import (
 // too, which is read first, so a resend of an oversize start answers
 // idempotency_answer_too_large. A failed store call answers a fixed error,
 // or its context sentinel: httpwire logs it, and a store's text can hold
-// the key or the credential.
+// the key or the credential. Save gives its store calls 30 seconds:
+// httpwire saves under a context that never ends and holds the key's slot
+// until Save returns.
 func Keys[P any](e *scheduler.Executor[P], others httpwire.IdempotencyStore, starts ...string) httpwire.IdempotencyStore {
 	return &keys{r: e.Records(), others: others, starts: slices.Clone(starts)}
 }
@@ -29,6 +32,9 @@ type keys struct {
 	others httpwire.IdempotencyStore
 	starts []string
 }
+
+// saveWait bounds a Keys Save, its record read included.
+const saveWait = 30 * time.Second
 
 var errKeys = errors.New("jobhttp: the idempotency store failed")
 
@@ -64,6 +70,8 @@ func (k *keys) Load(ctx context.Context, key httpwire.IdempotencyKey) (httpwire.
 }
 
 func (k *keys) Save(ctx context.Context, key httpwire.IdempotencyKey, a httpwire.KeptAnswer) error { //nolint:gocritic // hugeParam: the httpwire.IdempotencyStore signature
+	ctx, cancel := context.WithTimeout(ctx, saveWait)
+	defer cancel()
 	if !a.Oversize && slices.Contains(k.starts, key.Row) {
 		if _, held, err := k.r.ByKey(ctx, key.Credential, key.Row, key.Key); err != nil || held {
 			return storeErr(err)

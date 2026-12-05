@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/httpwire"
@@ -345,5 +346,42 @@ func TestKeysKeepsAnOversizeStart(t *testing.T) {
 	kept, ok, err := keys.Load(ctx, k)
 	if err != nil || !ok || !kept.Oversize || kept.Body != nil || kept.Fingerprint != fp {
 		t.Errorf("Load(an oversize start) = %+v, %v, %v, want the kept oversize answer", kept, ok, err)
+	}
+}
+
+// waitingRecords and waitingStore answer only when the call's context ends.
+type waitingRecords struct{ *memrecords.Store }
+
+func (waitingRecords) ByKey(ctx context.Context, _, _, _ string) (scheduler.Record, bool, error) {
+	<-ctx.Done()
+	return scheduler.Record{}, false, ctx.Err()
+}
+
+type waitingStore struct{}
+
+func (waitingStore) Load(ctx context.Context, _ httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
+	<-ctx.Done()
+	return httpwire.KeptAnswer{}, false, ctx.Err()
+}
+
+func (waitingStore) Save(ctx context.Context, _ httpwire.IdempotencyKey, _ httpwire.KeptAnswer) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// httpwire saves an answer under a context that never ends, so a store that
+// waits for its context must still give the slot back.
+func TestKeysSaveEndsOnAWaitingStore(t *testing.T) {
+	keys := jobhttp.Keys(executorOver(t, waitingRecords{memrecords.New()}), waitingStore{}, "scans.start")
+	for _, k := range []httpwire.IdempotencyKey{
+		{Credential: "s:alice", Row: "scans.start", Key: "k1"},
+		{Credential: "s:alice", Row: "settings.save", Key: "k1"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			err := keys.Save(context.WithoutCancel(context.Background()), k, httpwire.KeptAnswer{Status: http.StatusAccepted})
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("Save(%s) over a waiting store = %v, want context.DeadlineExceeded", k.Row, err)
+			}
+		})
 	}
 }
