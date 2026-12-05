@@ -8,11 +8,12 @@ import (
 
 // Wrap returns the per-attempt round tripper over next. It refuses an
 // attempt with a *RefusedError and sends it nowhere: one on a gate that left
-// its Set or, inside a call, on a released binding, inside Act one whose
-// write fact is unknown, one on a held pool, a Background one at its pool's
-// time cap, and a write the WriteCap counts that finds a window full or
-// cannot be committed. Every attempt sent adds its response time to the
-// time cap's window. The rules and their order are in docs/write-cap.md.
+// its Set or, inside a call, on a released binding, a write net/http follows
+// after a 307 or 308, inside Act one whose write fact is unknown, one on a
+// held pool, a Background one at its pool's time cap, and a write the
+// WriteCap counts that finds a window full or cannot be committed. Every
+// attempt sent adds its response time to the time cap's window. The rules
+// and their order are in docs/write-cap.md.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
@@ -37,15 +38,7 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if seen != nil {
 		seen.arrive()
 	}
-	err := g.leftRefusal(cfg.Service, seen != nil && seen.b.released.Load())
-	switch {
-	case err != nil:
-	case seen != nil && seen.act && !known:
-		err = g.writeUnclassified(r)
-	default:
-		err = g.admitSend(r, &cfg, pool, write, known)
-	}
-	if err != nil {
+	if err := g.refuseAttempt(r, &cfg, seen, pool, write, known); err != nil {
 		if r.Body != nil {
 			_ = r.Body.Close()
 		}
@@ -62,6 +55,23 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	resp.Body = &countedBody{ReadCloser: resp.Body, done: func() { g.count(pool, start) }}
 	return resp, nil
+}
+
+// refuseAttempt is Wrap's rules in their order, seen being the call r runs
+// under on this gate, nil for none.
+func (g *Gate) refuseAttempt(r *http.Request, cfg *Config, seen *attempts, pool string, write, known bool) error {
+	if err := g.leftRefusal(cfg.Service, seen != nil && seen.b.released.Load()); err != nil {
+		return err
+	}
+	switch {
+	case r.Response != nil && write:
+		// net/http sets r.Response only on a redirect it follows, and keeps a
+		// write's method and body only after a 307 or 308.
+		return &RefusedError{Code: CodeWriteRedirect, Service: cfg.Service, Err: ErrWriteRedirect}
+	case seen != nil && seen.act && !known:
+		return g.writeUnclassified(r)
+	}
+	return g.admitSend(r, cfg, pool, write, known)
 }
 
 // admitSend is the rules per attempt after the write fact: the service's

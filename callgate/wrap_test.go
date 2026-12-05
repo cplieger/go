@@ -3,11 +3,18 @@ package callgate_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpclient"
 )
 
 // TestWrapRefusesLeftBinding holds Wrap to refusing every attempt of a call
@@ -108,4 +115,111 @@ func TestAdmissionRefusesLeftBinding(t *testing.T) {
 			t.Errorf("err = %v, want it to match ErrClosed", err)
 		}
 	})
+}
+
+// redirector answers 307 or 308 to the first attempt, at path "/", and 200
+// to the rest, recording each attempt's method and path.
+type redirector struct {
+	sent   []string
+	status int
+	mu     sync.Mutex
+}
+
+func (u *redirector) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Body != nil {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+	}
+	u.mu.Lock()
+	u.sent = append(u.sent, r.Method+" "+r.URL.Path)
+	u.mu.Unlock()
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("ok")), Request: r}
+	if r.URL.Path == "/" {
+		resp.StatusCode = u.status
+		resp.Header.Set("Location", "/moved")
+	}
+	return resp, nil
+}
+
+func (u *redirector) sends() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.sent)
+}
+
+// TestWrapRefusesRedirectedWrite holds Wrap to refusing a write net/http
+// follows after a 307 or 308, which would send its body again: under Call,
+// under Act and outside any call, the redirect is sent nowhere and commits
+// no write-cap unit; a read is followed.
+func TestWrapRefusesRedirectedWrite(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		for _, under := range []string{"call", "act", "bare"} {
+			inBubble(t, fmt.Sprintf("%d_%s", status, under), func(t *testing.T) {
+				var s callgate.Set
+				ws := &writeStore{}
+				g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy, func(c *callgate.Config) {
+					c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
+				}})
+				up := &redirector{status: status}
+				client := &http.Client{Transport: g.Wrap(up)}
+				before := g.State()
+				fn := func(ctx context.Context) error { return post(ctx, client, "write") }
+				var err error
+				switch under {
+				case "call":
+					err = b.Call(t.Context(), callgate.Person, fn)
+				case "act":
+					res := b.Act(t.Context(), callgate.Person, fn)
+					if res.Outcome != callgate.OutcomeRefused {
+						t.Errorf("Act outcome = %v, want OutcomeRefused", res.Outcome)
+					}
+					err = res.Err
+				default:
+					err = fn(t.Context())
+				}
+				refusal(t, err, "write_redirect")
+				if !errors.Is(err, callgate.ErrWriteRedirect) {
+					t.Errorf("err = %v, want it to match ErrWriteRedirect", err)
+				}
+				if got, want := up.sends(), []string{"POST /"}; !slices.Equal(got, want) {
+					t.Errorf("the upstream was sent %v, want %v", got, want)
+				}
+				if n := len(ws.writes()); n != 1 {
+					t.Errorf("the write cap holds %d writes, want 1", n)
+				}
+				if after := g.State(); after != before {
+					t.Errorf("State after the refusal = %+v, want %+v", after, before)
+				}
+			})
+		}
+		inBubble(t, fmt.Sprintf("%d_read_followed", status), func(t *testing.T) {
+			var s callgate.Set
+			g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy})
+			up := &redirector{status: status}
+			client := &http.Client{Transport: g.Wrap(up)}
+			if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return post(ctx, client, "read") }); err != nil {
+				t.Fatalf("a redirected read: %v", err)
+			}
+			if got, want := up.sends(), []string{"POST /", "POST /moved"}; !slices.Equal(got, want) {
+				t.Errorf("the upstream was sent %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// post sends a POST whose write fact is fact through client, which follows
+// redirects, and answers the client's error or the final status's.
+func post(ctx context.Context, client *http.Client, fact string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/", strings.NewReader("body"))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Write", fact)
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	return httpclient.CheckStatus(resp)
 }

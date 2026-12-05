@@ -24,6 +24,9 @@ const (
 	// safe and whose write fact Config.WriteOf does not know: a fault in the
 	// app's code, never an answer for its client.
 	CodeWriteUnclassified errcode.Code = "write_unclassified"
+	// CodeWriteRedirect is a write net/http would follow after a 307 or
+	// 308, which resends its body to the Location's address.
+	CodeWriteRedirect errcode.Code = "write_redirect"
 	// CodeBindingReleased and CodeGateRemoved are a call or attempt on a
 	// released binding or on a gate that left its Set: faults in the app's
 	// code, never answers for its client.
@@ -38,7 +41,7 @@ type RefusedError struct {
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable, and the sentinel
 	// for binding_released (ErrReleased), gate_removed (ErrRemoved or
-	// ErrClosed) and write_unclassified.
+	// ErrClosed), write_redirect and write_unclassified.
 	Err     error
 	Code    errcode.Code
 	Service string
@@ -66,6 +69,8 @@ var (
 	ErrReleased = errors.New("callgate: the binding was released")
 	// ErrActionClass answers Act with Held.
 	ErrActionClass = errors.New("callgate: Held is no action class")
+	// ErrWriteRedirect is what a write_redirect refusal wraps.
+	ErrWriteRedirect = errors.New("callgate: a write was redirected by a 307 or 308, which would send its body again")
 	// ErrWriteUnclassified is what a write_unclassified refusal wraps.
 	ErrWriteUnclassified = errors.New("callgate: Config.WriteOf does not know whether an attempt inside Act with a method that is not safe writes")
 

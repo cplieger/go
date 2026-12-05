@@ -50,7 +50,7 @@ The package examples on pkg.go.dev show a held service, a write's outcome, the p
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle` and `Cooldowns`.
 - Reads: `Cache` and its options, `Checker` and `ReadSource` for an item's open check.
-- Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed` and `ErrWriteUnclassified`; and `ErrActionClass`.
+- Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed`, `ErrWriteRedirect` and `ErrWriteUnclassified`; and `ErrActionClass`.
 - The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal and an open check through httpwire, so an app that serves no API never requires httpwire or httpserver.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
@@ -79,7 +79,7 @@ Your classifier reads each error as a `Kind`: `OK`, `Refused`, `Limited`, `Trans
 
 ## Writes are sent once
 
-`Act` runs your write once and answers `OutcomeOK`, `OutcomeRefused` or `OutcomeUnknown`. callgate adds no `Idempotency-Key` header, so httpclient's retrying transport, which retries an unsafe method only with that header, never sends the write again. callgate adds no retry loop either. `Settle` re-reads an unknown write to learn whether it landed. Inside `Act`, `Config.WriteOf` tells each attempt whose method is not safe as a write or not, from your client's operation table, so a `POST` that only reads, such as a GraphQL query or a token mint, is no write. An attempt it does not know is refused before it is sent.
+`Act` runs your write once and answers `OutcomeOK`, `OutcomeRefused` or `OutcomeUnknown`. callgate adds no `Idempotency-Key` header, so httpclient's retrying transport, which retries an unsafe method only with that header, never sends the write again. callgate adds no retry loop either. `Settle` re-reads an unknown write to learn whether it landed. Inside `Act`, `Config.WriteOf` tells each attempt whose method is not safe as a write or not, from your client's operation table, so a `POST` that only reads, such as a GraphQL query or a token mint, is no write. An attempt it does not know is refused before it is sent. A write the upstream redirects with a 307 or 308 is refused `write_redirect` instead of followed, so its body is never sent twice.
 
 [Writes and their outcome](docs/actions.md) covers the outcome rules and the cooldowns.
 
