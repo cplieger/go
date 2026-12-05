@@ -2,7 +2,9 @@ import { createFakeServer, type GeneratedEndpoint } from "./fake.js";
 import type {
   TransportAnswer,
   TransportCase,
+  TransportCredential,
   TransportFixture,
+  TransportNone,
   TransportOptions,
   TransportRequest,
   TransportSession,
@@ -601,6 +603,113 @@ function accountCases(): TransportCase[] {
       calls: { onAccountChanged: 1, reported: 1 },
       account: at(A, 0),
     },
+  ];
+}
+
+// Two principals of one issuer, and an Authorization rotated under the first.
+const P1 = { principal: "cli:p1", authorization: "Bearer test-key-1" };
+const P2 = { principal: "cli:p2", authorization: "Bearer test-key-2" };
+const P1_ROTATED = { principal: "cli:p1", authorization: "Bearer test-key-3" };
+// Each credential() answer the transport reads as none.
+const BAD_CREDENTIALS: readonly (readonly [string, TransportCredential])[] = [
+  ["throwing", { throws: true }],
+  ["answering null", null],
+  ["with an empty principal", { principal: "", authorization: P1.authorization }],
+  ["with an empty authorization", { principal: P1.principal, authorization: "" }],
+  ["with a principal without a colon", { principal: "cli", authorization: P1.authorization }],
+  ["with a principal without an issuer", { principal: ":p1", authorization: P1.authorization }],
+  ["with a principal without an id", { principal: "cli:", authorization: P1.authorization }],
+];
+
+const credentialed = (
+  credential: TransportCredential,
+  more?: Omit<TransportNone, "mode" | "credential">,
+): TransportOptions => ({ account: { mode: "none", credential, ...more } });
+const withAuthorization = (req: TransportRequest, authorization: string): TransportRequest => ({
+  ...req,
+  headers: { ...req.headers, Authorization: authorization },
+});
+
+// client-contract "What pins it", the `none` realm and its credential: each case a fake fetch can
+// build.
+function credentialCases(): TransportCase[] {
+  const note: TransportAnswer = { kind: "answer", status: 200, data: NOTE };
+  const read1 = withAuthorization(readRequest, P1.authorization);
+  return [
+    {
+      name: "a credentialed read sends its Authorization and no Account-Expect",
+      spec: readSpec,
+      opts: credentialed(P1),
+      exchanges: [{ request: read1, answer: note }],
+      want: OK_NOTE,
+    },
+    {
+      name: "a credentialed write expecting its principal is delivered",
+      spec: saveSpec("second"),
+      opts: credentialed(P1, { expect: P1.principal }),
+      exchanges: [{ request: withAuthorization(saveRequest, P1.authorization), answer: note }],
+      want: OK_NOTE,
+    },
+    invalidCase(
+      "a credentialed write without expect is invalid",
+      saveSpec("second"),
+      credentialed(P1),
+    ),
+    invalidCase(
+      "setsAccount in a credentialed none realm is invalid",
+      sessionSpec(A),
+      credentialed(P1, { expect: P1.principal }),
+    ),
+    {
+      name: "a principal changed before the first send is superseded, not sent",
+      spec: saveSpec("second"),
+      opts: credentialed(P2, { expect: P1.principal }),
+      exchanges: [],
+      want: superseded(0, false, true),
+    },
+    {
+      name: "a principal changed across a reload is superseded, not sent",
+      spec: registerSpec,
+      opts: { key: KEY, ...credentialed(P2, { expect: P1.principal }) },
+      exchanges: [],
+      want: superseded(0, false, true),
+    },
+    {
+      name: "a principal changed during the body read is otherAccount",
+      spec: readSpec,
+      opts: credentialed(P1, { then: P2 }),
+      exchanges: [{ request: read1, answer: note }],
+      want: superseded(200, true, true),
+    },
+    {
+      name: "a principal changed before a send's network failure is otherAccount",
+      spec: saveSpec("second"),
+      opts: credentialed(P1, { expect: P1.principal, then: P2 }),
+      exchanges: [
+        {
+          request: withAuthorization(saveRequest, P1.authorization),
+          answer: { kind: "network" },
+        },
+      ],
+      want: superseded(0, true, true),
+    },
+    {
+      name: "a rotated authorization under one principal is delivered",
+      spec: readSpec,
+      opts: credentialed(P1, { then: P1_ROTATED }),
+      exchanges: [{ request: read1, answer: note }],
+      want: OK_NOTE,
+    },
+    ...BAD_CREDENTIALS.map(([how, bad]) =>
+      invalidCase(`a credential() ${how} at send is invalid`, readSpec, credentialed(bad)),
+    ),
+    ...BAD_CREDENTIALS.map(([how, bad]): TransportCase => ({
+      name: `a credential() ${how} after fetch is superseded without otherAccount`,
+      spec: readSpec,
+      opts: credentialed(P1, { then: bad }),
+      exchanges: [{ request: read1, answer: note }],
+      want: superseded(200, true, false),
+    })),
   ];
 }
 
@@ -1527,6 +1636,7 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
       want: RATE_LIMITED(1500),
     },
     ...accountCases(),
+    ...credentialCases(),
   ] satisfies readonly TransportCase[],
 };
 
@@ -1655,7 +1765,7 @@ export function serveTransportCase(c: TransportCase): ServedCase {
   const sent: Request[] = [];
   const sentWith = {
     ...INIT,
-    ...(c.opts?.account === undefined ? {} : { credentials: "same-origin" }),
+    ...(c.opts?.account?.mode === "session" ? { credentials: "same-origin" } : {}),
   };
   const fakeFor = (account: string | undefined) =>
     createFakeServer({

@@ -71,8 +71,13 @@ type transportCase struct {
 		PreLookup []string  `json:"preLookup"`
 	} `json:"spec"`
 	Opts *struct {
-		Key     *string          `json:"key"`
-		Account *json.RawMessage `json:"account"`
+		Key     *string `json:"key"`
+		Account *struct {
+			Credential *struct {
+				Authorization string `json:"authorization"`
+			} `json:"credential"`
+			Mode string `json:"mode"`
+		} `json:"account"`
 	} `json:"opts"`
 	Exchanges []struct {
 		Answer  transportAnswer `json:"answer"`
@@ -103,7 +108,16 @@ func (c *transportCase) key() *string {
 // session reports whether the case runs in a session realm, whose answers
 // TestTransportFixtureAnswersAreTheBinders does not serve.
 func (c *transportCase) session() bool {
-	return c.Opts != nil && c.Opts.Account != nil
+	return c.Opts != nil && c.Opts.Account != nil && c.Opts.Account.Mode == "session"
+}
+
+// authorization is the Authorization a none realm's credential() answers
+// at send, "" without one.
+func (c *transportCase) authorization() string {
+	if c.Opts == nil || c.Opts.Account == nil || c.Opts.Account.Mode != "none" || c.Opts.Account.Credential == nil {
+		return ""
+	}
+	return c.Opts.Account.Credential.Authorization
 }
 
 // last is the answer the case's result comes from, a delay's own answer.
@@ -168,8 +182,14 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 			if v, ok := h["Content-Type"]; ok != (c.Spec.Body != nil) || (isJSON && v != "application/json") {
 				t.Errorf("%s: Content-Type %q (sent %v); a JSON body goes as application/json, no body with none", c.Name, v, ok)
 			}
+			if v, ok := h["Authorization"]; ok != (c.authorization() != "") || v != c.authorization() {
+				t.Errorf("%s: Authorization %q (sent %v), the credential's is %q", c.Name, v, ok, c.authorization())
+			}
+			if _, ok := h["Account-Expect"]; ok && !c.session() {
+				t.Errorf("%s: Account-Expect sent outside a session realm", c.Name)
+			}
 			for name := range h {
-				if !slices.Contains([]string{"Content-Type", "Wire-Version", "If-Match", "If-None-Match", "Idempotency-Key", "Account-Expect"}, name) {
+				if !slices.Contains([]string{"Content-Type", "Wire-Version", "If-Match", "If-None-Match", "Idempotency-Key", "Account-Expect", "Authorization"}, name) {
 					t.Errorf("%s: header %q is not one the transport writes", c.Name, name)
 				}
 			}

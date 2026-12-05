@@ -7177,6 +7177,1295 @@
         "account": "AAAAAAAAAAAAAAAAAAAAAA",
         "generation": 0
       }
+    },
+    {
+      "name": "a credentialed read sends its Authorization and no Account-Expect",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      }
+    },
+    {
+      "name": "a credentialed write expecting its principal is delivered",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "expect": "cli:p1"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef",
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      }
+    },
+    {
+      "name": "a credentialed write without expect is invalid",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "setsAccount in a credentialed none realm is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "expect": "cli:p1"
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a principal changed before the first send is superseded, not sent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p2",
+            "authorization": "Bearer test-key-2"
+          },
+          "expect": "cli:p1"
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 0,
+        "sent": false,
+        "otherAccount": true
+      }
+    },
+    {
+      "name": "a principal changed across a reload is superseded, not sent",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000",
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p2",
+            "authorization": "Bearer test-key-2"
+          },
+          "expect": "cli:p1"
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 0,
+        "sent": false,
+        "otherAccount": true
+      }
+    },
+    {
+      "name": "a principal changed during the body read is otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "principal": "cli:p2",
+            "authorization": "Bearer test-key-2"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": true
+      }
+    },
+    {
+      "name": "a principal changed before a send's network failure is otherAccount",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "expect": "cli:p1",
+          "then": {
+            "principal": "cli:p2",
+            "authorization": "Bearer test-key-2"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef",
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "network"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 0,
+        "sent": true,
+        "otherAccount": true
+      }
+    },
+    {
+      "name": "a rotated authorization under one principal is delivered",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-3"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      }
+    },
+    {
+      "name": "a credential() throwing at send is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "throws": true
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a credential() answering null at send is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": null
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a credential() with an empty principal at send is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a credential() with an empty authorization at send is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": ""
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a credential() with a principal without a colon at send is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a credential() with a principal without an issuer at send is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": ":p1",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a credential() with a principal without an id at send is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a credential() throwing after fetch is superseded without otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "throws": true
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a credential() answering null after fetch is superseded without otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": null
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a credential() with an empty principal after fetch is superseded without otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "principal": "",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a credential() with an empty authorization after fetch is superseded without otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "principal": "cli:p1",
+            "authorization": ""
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a credential() with a principal without a colon after fetch is superseded without otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "principal": "cli",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a credential() with a principal without an issuer after fetch is superseded without otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "principal": ":p1",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
+    },
+    {
+      "name": "a credential() with a principal without an id after fetch is superseded without otherAccount",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "declared": {
+          "query": [],
+          "headers": []
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "mode": "none",
+          "credential": {
+            "principal": "cli:p1",
+            "authorization": "Bearer test-key-1"
+          },
+          "then": {
+            "principal": "cli:",
+            "authorization": "Bearer test-key-1"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Authorization": "Bearer test-key-1"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "superseded",
+        "status": 200,
+        "sent": true,
+        "otherAccount": false
+      }
     }
   ]
 }

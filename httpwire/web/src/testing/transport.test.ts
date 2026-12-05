@@ -8,6 +8,9 @@ import {
   TRANSPORT_FIXTURE,
   type TransportAccount,
   type TransportCase,
+  type TransportCredential,
+  type TransportNone,
+  type TransportSession,
   type TransportWant,
 } from "./index.js";
 
@@ -25,8 +28,8 @@ const corpus = JSON.parse(transportFile) as {
 };
 
 const ORIGIN = "https://app.invalid";
-// What the contract has every request go with, in a `none` realm; a `session` realm's
-// credentials are "same-origin".
+// What the contract has every request go with, in a `none` realm, credentialed or not; a
+// `session` realm's credentials are "same-origin".
 const INIT = {
   mode: "same-origin",
   cache: "no-store",
@@ -59,6 +62,7 @@ const SENT_HEADERS = [
   "If-None-Match",
   "Idempotency-Key",
   "Account-Expect",
+  "Authorization",
 ];
 
 function mediaType(h: Headers): string {
@@ -127,13 +131,52 @@ function parseJSON(buf: ArrayBuffer): unknown {
   }) as unknown;
 }
 
+function sessionOf(c: TransportCase): TransportSession | undefined {
+  const realm = c.opts?.account;
+  return realm?.mode === "session" ? realm : undefined;
+}
+
+function noneOf(c: TransportCase): TransportNone | undefined {
+  const realm = c.opts?.account;
+  return realm?.mode === "none" ? realm : undefined;
+}
+
+// "The expected account", `none`: a principal is `<issuer>:<id>`, the issuer holding no `:`.
+const PRINCIPAL = /^[^:]+:.+$/;
+
+// What `credential()` answers, read as the transport reads it: a throw, `null`, an empty field or
+// a malformed principal is no credential.
+function wellFormed(
+  cred: TransportCredential,
+): { readonly principal: string; readonly authorization: string } | undefined {
+  const call = (): TransportCredential => {
+    if (cred !== null && "throws" in cred) {
+      throw new Error("credential() threw");
+    }
+    return cred;
+  };
+  let got: TransportCredential;
+  try {
+    got = call();
+  } catch {
+    return undefined;
+  }
+  return got !== null &&
+    !("throws" in got) &&
+    got.authorization !== "" &&
+    PRINCIPAL.test(got.principal)
+    ? got
+    : undefined;
+}
+
 // Rule 1's checks that a case's spec and options can fail.
 function invalid(c: TransportCase): boolean {
   const { spec, opts } = c;
   const url = new URL(spec.path, ORIGIN);
   const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
   const read = spec.method === "GET" || spec.method === "HEAD";
-  const session = opts?.account;
+  const session = sessionOf(c);
+  const none = noneOf(c);
   try {
     new Headers(spec.headers);
   } catch {
@@ -144,6 +187,8 @@ function invalid(c: TransportCase): boolean {
     (session !== undefined &&
       !read &&
       (session.expect === undefined || session.expect.account === UNKNOWN)) ||
+    (none !== undefined &&
+      (wellFormed(none.credential) === undefined || (!read && none.expect === undefined))) ||
     url.origin !== ORIGIN ||
     url.username !== "" ||
     url.password !== "" ||
@@ -290,7 +335,7 @@ async function clientRequest(
   fetchFn: typeof fetch,
   calls: Calls,
 ): Promise<{ readonly got: TransportWant; readonly account?: TransportAccount }> {
-  const realm = c.opts?.account;
+  const realm = sessionOf(c);
   const start = { account: realm?.account ?? UNKNOWN, generation: realm?.generation ?? 0 };
   const a: Account | undefined =
     realm === undefined
@@ -362,6 +407,14 @@ async function send(
       headers.set("Account-Expect", `"${expect.account}"`);
     }
   }
+  const none = noneOf(c);
+  const cred = none === undefined ? undefined : wellFormed(none.credential);
+  if (none !== undefined && cred !== undefined) {
+    if (none.expect !== undefined && none.expect !== cred.principal) {
+      return { ok: false, failure: "superseded", status: 0, sent: false, otherAccount: true };
+    }
+    headers.set("Authorization", cred.authorization);
+  }
   const ctrl = new AbortController();
   let source: "timeout" | "cancelled" | undefined;
   const timer =
@@ -383,13 +436,16 @@ async function send(
         ...(body === undefined ? {} : { body }),
       });
     } catch {
-      return answeredAt(c, a, { ok: false, failure: source ?? "network", status: 0, sent: true });
+      return deliverNone(
+        c,
+        answeredAt(c, a, { ok: false, failure: source ?? "network", status: 0, sent: true }),
+      );
     }
     if (opts.abort === "duringBody") {
       source ??= "cancelled";
       ctrl.abort();
     }
-    return deliver(c, a, await choose(c, res, write, () => source, calls, a));
+    return deliverNone(c, deliver(c, a, await choose(c, res, write, () => source, calls, a)));
   } finally {
     clearTimeout(timer);
   }
@@ -401,8 +457,29 @@ function answeredAt(c: TransportCase, a: Account | undefined, got: TransportWant
   return deliver(c, a, got);
 }
 
+// A `none` realm's check on every exit after send: only the principal sent as is delivered, and
+// only another well-formed principal is otherAccount.
+function deliverNone(c: TransportCase, got: TransportWant): TransportWant {
+  const none = noneOf(c);
+  const sentAs = none === undefined ? undefined : wellFormed(none.credential);
+  if (none === undefined || sentAs === undefined) {
+    return got;
+  }
+  const now = none.then === undefined ? sentAs : wellFormed(none.then);
+  if (now?.principal === sentAs.principal) {
+    return got;
+  }
+  return {
+    ok: false,
+    failure: "superseded",
+    status: got.status,
+    sent: true,
+    otherAccount: now !== undefined,
+  };
+}
+
 function arrive(c: TransportCase, a: Account | undefined): void {
-  const then = c.opts?.account?.then;
+  const then = sessionOf(c)?.then;
   if (a !== undefined && then !== undefined) {
     a.state = { ...then };
   }
@@ -709,6 +786,34 @@ describe("TRANSPORT_FIXTURE", () => {
     expect(want.filter((n) => !names.has(n))).toEqual([]);
   });
 
+  // client-contract "What pins it", the `none` realm and its credential: each item a fake fetch can build.
+  it("names a case for each none-realm item a fake fetch can build", () => {
+    const bad = [
+      "throwing",
+      "answering null",
+      "with an empty principal",
+      "with an empty authorization",
+      "with a principal without a colon",
+      "with a principal without an issuer",
+      "with a principal without an id",
+    ];
+    const want = [
+      "a credentialed read sends its Authorization and no Account-Expect",
+      "a credentialed write expecting its principal is delivered",
+      "a credentialed write without expect is invalid",
+      "setsAccount in a credentialed none realm is invalid",
+      "a principal changed before the first send is superseded, not sent",
+      "a principal changed across a reload is superseded, not sent",
+      "a principal changed during the body read is otherAccount",
+      "a principal changed before a send's network failure is otherAccount",
+      "a rotated authorization under one principal is delivered",
+      ...bad.map((b) => `a credential() ${b} at send is invalid`),
+      ...bad.map((b) => `a credential() ${b} after fetch is superseded without otherAccount`),
+    ];
+    const names = new Set(TRANSPORT_FIXTURE.cases.map((c) => c.name));
+    expect(want.filter((n) => !names.has(n))).toEqual([]);
+  });
+
   // A raw answer is one the decoder-checked fake cannot write, so it never stands in for an
   // answer the fake can check.
   it.each(
@@ -756,7 +861,7 @@ describe("TRANSPORT_FIXTURE", () => {
       onAccountChanged: c.calls?.onAccountChanged ?? 0,
       reported: c.calls?.reported ?? 0,
     });
-    const realm = c.opts?.account;
+    const realm = sessionOf(c);
     const arrived = realm?.then ?? {
       account: realm?.account ?? UNKNOWN,
       generation: realm?.generation ?? 0,

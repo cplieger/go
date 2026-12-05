@@ -56,7 +56,29 @@ export interface TransportOptions {
   /** `onWireChanged`, `onAuthLost` and `onAccountChanged` throw when called. */
   readonly throwingHooks?: true;
   /** The realm's account mode; absent is a `none` realm without a credential. */
-  readonly account?: TransportSession;
+  readonly account?: TransportSession | TransportNone;
+}
+
+/**
+ * What a `none` realm's `credential()` answers: a namespaced principal (`<issuer>:<id>`, the
+ * issuer holding no `:`) and its `Authorization` value, `null`, or a throw.
+ */
+export type TransportCredential =
+  { readonly principal: string; readonly authorization: string } | { readonly throws: true } | null;
+
+/**
+ * A `none` realm with a `credential()`: its answer at send, the principal the call's expectation
+ * captured at intent, and `then`, its answer once the request's answer or failure arrives.
+ */
+export interface TransportNone {
+  /** The realm's mode. */
+  readonly mode: "none";
+  /** What `credential()` answers at send. */
+  readonly credential: TransportCredential;
+  /** The principal captured at intent; absent on a read, which captures the one at send. */
+  readonly expect?: string;
+  /** What `credential()` answers after send; absent when unchanged. */
+  readonly then?: TransportCredential;
 }
 
 /** An account and its generation: the document's `D` and `G`, or a request's expectation. */
@@ -92,8 +114,8 @@ export interface TransportRequest {
   /** The request's path. */
   readonly path: string;
   /**
-   * `Content-Type`, `Wire-Version`, `If-Match`, `If-None-Match`, `Idempotency-Key` and
-   * `Account-Expect` as sent; a header not listed is not sent.
+   * `Content-Type`, `Wire-Version`, `If-Match`, `If-None-Match`, `Idempotency-Key`,
+   * `Account-Expect` and `Authorization` as sent; a header not listed is not sent.
    */
   readonly headers: Readonly<Record<string, string>>;
 }
