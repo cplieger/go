@@ -559,7 +559,8 @@ func validateServers(servers []Server) error {
 
 // validateServer checks one server: a URL, every {name} in it a variable,
 // every variable used, each default present and, beside an enum, one of its
-// values, and the URL a usable reference under every combination of values.
+// values, and the URL a usable reference under every combination of values
+// before its path (serverExpansions).
 func validateServer(sv *Server) error {
 	if sv.URL == "" {
 		return errors.New("has a server with no URL")
@@ -609,17 +610,32 @@ func checkServerValues(raw, name string, v *ServerVariable) error {
 	return nil
 }
 
-// maxServerExpansions caps the URLs one server expands to, so a server of
-// many enum variables cannot make Generate check exponentially many.
+// maxServerExpansions caps the combinations of a server's variables before
+// its path that Generate checks, so many enum variables there cannot make it
+// check exponentially many URLs.
 const maxServerExpansions = 1024
 
-// serverExpansions are sv's URL with every combination of its variables'
-// values substituted, a variable without an enum at its default: every URL a
-// client may build. It refuses a server with more than maxServerExpansions.
+// serverExpansions are sv's URL under each combination of the values of its
+// variables before the path (serverPathStart), every later variable at its
+// default: a value after the path start cannot change how the URL before it
+// parses, and checkServerValues holds it to the path's characters. A variable
+// without an enum keeps its default.
 func serverExpansions(sv *Server) ([]string, error) {
-	names, values, total := serverValues(sv)
+	names, values := serverValues(sv)
+	start := serverPathStart(sv.URL)
+	total := 1
+	for i, n := range names {
+		if strings.Index(sv.URL, "{"+n+"}") > start {
+			values[i] = values[i][:1]
+		}
+		if total > math.MaxInt/len(values[i]) {
+			total = math.MaxInt
+		} else {
+			total *= len(values[i])
+		}
+	}
 	if total > maxServerExpansions {
-		return nil, fmt.Errorf("server %q has %d combinations of its variables' values, more than the %d wiregen checks", sv.URL, total, maxServerExpansions)
+		return nil, fmt.Errorf("server %q has %d combinations of the values of its variables before the path, more than the %d wiregen checks", sv.URL, total, maxServerExpansions)
 	}
 	out := make([]string, 0, total)
 	pairs := make([]string, 2*len(names))
@@ -633,13 +649,29 @@ func serverExpansions(sv *Server) ([]string, error) {
 	return out, nil
 }
 
-// serverValues returns sv's variable names, sorted, each one's distinct
-// values (its default first) and how many combinations they make,
-// saturating at math.MaxInt.
-func serverValues(sv *Server) (names []string, values [][]string, total int) {
+// serverPathStart is the index in raw of a literal / that starts the path of
+// every expansion, len(raw) when none is sure to: the first literal / right
+// after a literal character other than / and :. The scheme, an authority's
+// "//" and its end, and the colon rule for a relative first segment all fall
+// at or before it (RFC 3986 section 3, and Go's url.Parse), and a value
+// holds no ? or #. raw has passed serverPlaceholders.
+func serverPathStart(raw string) int {
+	for i := 0; i < len(raw); i++ {
+		switch {
+		case raw[i] == '{':
+			i += strings.IndexByte(raw[i:], '}')
+		case raw[i] == '/' && i > 0 && !strings.ContainsRune("/:}", rune(raw[i-1])):
+			return i
+		}
+	}
+	return len(raw)
+}
+
+// serverValues returns sv's variable names, sorted, and each one's distinct
+// values, its default first.
+func serverValues(sv *Server) (names []string, values [][]string) {
 	names = slices.Sorted(maps.Keys(sv.Variables))
 	values = make([][]string, len(names))
-	total = 1
 	for i, n := range names {
 		v := sv.Variables[n]
 		values[i] = []string{v.Default}
@@ -648,13 +680,8 @@ func serverValues(sv *Server) (names []string, values [][]string, total int) {
 				values[i] = append(values[i], val)
 			}
 		}
-		if total > math.MaxInt/len(values[i]) {
-			total = math.MaxInt
-		} else {
-			total *= len(values[i])
-		}
 	}
-	return names, values, total
+	return names, values
 }
 
 // checkServerURL refuses expanded, server raw's URL with its values

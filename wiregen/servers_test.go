@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/wiregen/v3"
@@ -127,7 +128,10 @@ func TestWithServers(t *testing.T) {
 		{"two enums whose empty values together leave no host", wiregen.Server{URL: "https://{a}{b}/", Variables: map[string]wiregen.ServerVariable{
 			"a": {Default: "x", Enum: []string{"x", ""}}, "b": {Default: "y", Enum: []string{"y", ""}},
 		}}, `server "https://{a}{b}/" names no host (as "https:///")`},
-		{"more value combinations than are checked", manyCombinations(11), `server "http://h/{v0}{v1}{v2}{v3}{v4}{v5}{v6}{v7}{v8}{v9}{v10}" has 2048 combinations of its variables' values, more than the 1024 wiregen checks`},
+		{"a path-absolute URL whose empty values together open an authority with no host", wiregen.Server{URL: "/{a}{b}/", Variables: map[string]wiregen.ServerVariable{
+			"a": {Default: "x", Enum: []string{"x", ""}}, "b": {Default: "y", Enum: []string{"y", ""}},
+		}}, `server "/{a}{b}/" names no host (as "//")`},
+		{"more authority value combinations than are checked", manyCombinations("http://", "", "/", 11), `server "http://{v0}{v1}{v2}{v3}{v4}{v5}{v6}{v7}{v8}{v9}{v10}/" has 2048 combinations of the values of its variables before the path, more than the 1024 wiregen checks`},
 		{"a default that is not UTF-8", wiregen.Server{URL: "http://{h}/", Variables: map[string]wiregen.ServerVariable{"h": {Default: "\xff"}}}, `variable "h" value "\xff" is not valid UTF-8`},
 	} {
 		t.Run(tc.name+" is refused", func(t *testing.T) {
@@ -140,20 +144,29 @@ func TestWithServers(t *testing.T) {
 			requireGenerateError(t, withServers(t, wiregen.Server{URL: u}), fmt.Sprintf("server %q holds %q outside a placeholder", u, c))
 		})
 	}
+	t.Run("independent path choices after a fixed host are accepted", func(t *testing.T) {
+		mustGen(t, withServers(t, manyCombinations("https://h/", "/", "", 11)).openapiFile)
+	})
+	t.Run("each path choice is still checked", func(t *testing.T) {
+		sv := manyCombinations("https://h/", "/", "", 11)
+		sv.Variables["v10"] = wiregen.ServerVariable{Default: "a", Enum: []string{"a", "%zz"}}
+		requireGenerateError(t, withServers(t, sv), `variable "v10" value "%zz" holds '%'`)
+	})
 	t.Run("percent-encoding, IPv6 literals and a relative URL are accepted", func(t *testing.T) {
 		mustGen(t, withServers(t, wiregen.Server{URL: "http://h/a%20b"}, wiregen.Server{URL: "http://[fe80::1%25eth0]/"},
 			wiregen.Server{URL: "http://[::1]:8119"}, wiregen.Server{URL: "/api"}).openapiFile)
 	})
 }
 
-// manyCombinations is a server of n variables of two values each, whose
-// URLs number 2^n.
-func manyCombinations(n int) wiregen.Server {
-	sv := wiregen.Server{URL: "http://h/", Variables: map[string]wiregen.ServerVariable{}}
+// manyCombinations is a server of prefix, then n placeholders joined by sep,
+// then suffix, each variable of two values.
+func manyCombinations(prefix, sep, suffix string, n int) wiregen.Server {
+	sv := wiregen.Server{Variables: map[string]wiregen.ServerVariable{}}
+	names := make([]string, n)
 	for i := range n {
-		name := fmt.Sprintf("v%d", i)
-		sv.URL += "{" + name + "}"
-		sv.Variables[name] = wiregen.ServerVariable{Default: "a", Enum: []string{"a", "b"}}
+		names[i] = fmt.Sprintf("v%d", i)
+		sv.Variables[names[i]] = wiregen.ServerVariable{Default: "a", Enum: []string{"a", "b"}}
 	}
+	sv.URL = prefix + "{" + strings.Join(names, "}"+sep+"{") + "}" + suffix
 	return sv
 }
