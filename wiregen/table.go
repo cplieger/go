@@ -83,9 +83,9 @@ func tableSchemes(schemes []httpwire.Scheme) map[string]SecurityScheme {
 	for _, s := range schemes {
 		switch s.Kind {
 		case httpwire.SchemeAPIKeyCookie:
-			out[s.Name] = SecurityScheme{Type: "apiKey", In: "cookie", Name: s.Param}
+			out[s.Name] = SecurityScheme{Type: typeAPIKey, In: inCookie, Name: s.Param}
 		case httpwire.SchemeAPIKeyHeader:
-			out[s.Name] = SecurityScheme{Type: "apiKey", In: "header", Name: s.Param}
+			out[s.Name] = SecurityScheme{Type: typeAPIKey, In: inHeader, Name: s.Param}
 		case httpwire.SchemeBearer:
 			out[s.Name] = SecurityScheme{Type: "http", Scheme: "bearer"}
 		case httpwire.SchemeMutualTLS:

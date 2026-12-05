@@ -49,6 +49,8 @@ const (
 	kwContent     = "content"
 	kwPattern     = "pattern"
 	inHeader      = "header"
+	inCookie      = "cookie"
+	typeAPIKey    = "apiKey"
 	schemaString  = "string"
 	schemaNull    = "null"
 	schemaObject  = "object"
@@ -122,8 +124,8 @@ func validateSecurityScheme(s *SecurityScheme) error {
 		if s.In != "" || s.Name != "" {
 			return errors.New("type http takes no In or Name")
 		}
-	case "apiKey":
-		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != "cookie") {
+	case typeAPIKey:
+		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != inCookie) {
 			return errors.New("type apiKey needs a Name and In of header, query or cookie")
 		}
 		if s.Scheme != "" {

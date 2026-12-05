@@ -334,12 +334,3 @@ func TestNewChecksRequestTypes(t *testing.T) {
 		})
 	}
 }
-
-func containsCode[C ~string](codes []C, code string) bool {
-	for _, c := range codes {
-		if string(c) == code {
-			return true
-		}
-	}
-	return false
-}

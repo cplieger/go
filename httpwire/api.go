@@ -318,7 +318,7 @@ func (a *API) recoverRow(aw *answerWriter) {
 	case http.ErrAbortHandler:
 		panic(v)
 	default:
-		if _, held := aw.ResponseWriter.(*heldWriter); held && a.overCap(aw) {
+		if _, held := aw.ResponseWriter.(*heldWriter); held && answerOverCap(aw) {
 			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", "row", aw.ep.Name, "panic", v)
 			return
 		}
@@ -349,7 +349,7 @@ func (a *API) failRow(aw *answerWriter, msg string, args ...any) {
 func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 	markRan(r)
 	err := b.produce(aw, r)
-	if a.overCap(aw) {
+	if answerOverCap(aw) {
 		return
 	}
 	if err != nil {
@@ -368,10 +368,10 @@ func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 	hw.finish()
 }
 
-// overCap answers upload_over_cap for a producer that read past its upload
+// answerOverCap answers upload_over_cap for a producer that read past its upload
 // cap, whatever it returned, while nothing of its answer went out, else
 // aborts; it reports false for one that did not.
-func (a *API) overCap(aw *answerWriter) bool {
+func answerOverCap(aw *answerWriter) bool {
 	if aw.body == nil || !aw.body.over || aw.dropped {
 		return false
 	}

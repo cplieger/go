@@ -61,7 +61,9 @@ func (h *heldWriter) Write(p []byte) (int, error) {
 		h.left -= int64(len(p))
 		return h.w.Write(p)
 	}
-	k := int(h.left) - 1
+	// h.left is at most len(p) here; slicing by it and taking the length
+	// keeps the count an int without a narrowing conversion.
+	k := len(p[:h.left]) - 1
 	if n, err := h.w.Write(p[:k]); err != nil {
 		return n, err
 	}

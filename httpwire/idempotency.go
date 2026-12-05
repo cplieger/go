@@ -308,17 +308,6 @@ func isAccountHint(s string) bool {
 	return err == nil && len(b) == 16
 }
 
-// isHintText reports whether s is printable ASCII, all an sf-string holds
-// (RFC 9651 section 3.3.3).
-func isHintText(s string) bool {
-	for i := range len(s) {
-		if s[i] < 0x20 || s[i] > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
 // fingerprint is SHA-256 over the row name and the request as sent: its
 // path values, query and declared headers, its If-Match tag and a JSON
 // body in canonical form, so a body's

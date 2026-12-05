@@ -1,0 +1,7 @@
+# Test vectors, not secrets: idempotency-key fixtures (bytes 0x00 to 0x0f, and
+# the SHA-256 of the empty string in base64url and standard base64). JSON holds
+# no comment, so the inline gitleaks:allow marker cannot be used there.
+httpwire/web/testdata/idempotency-keys.json:generic-api-key:11
+httpwire/web/testdata/idempotency-keys.json:generic-api-key:15
+httpwire/web/testdata/idempotency-keys.json:generic-api-key:47
+httpwire/web/testdata/idempotency-keys.json:generic-api-key:51
