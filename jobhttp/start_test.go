@@ -3,6 +3,7 @@ package jobhttp_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"reflect"
 	"slices"
@@ -277,5 +278,53 @@ func TestStartResendPastTheStoreAnswersItsJob(t *testing.T) {
 	}
 	if n := len(r.store.All()); n != 2 {
 		t.Errorf("the store holds %d records, want 2", n)
+	}
+}
+
+// getFails is a Records whose reads by id fail while its writes succeed.
+type getFails struct{ *memrecords.Store }
+
+func (getFails) Get(context.Context, scheduler.ID) (scheduler.Record, bool, error) {
+	return scheduler.Record{}, false, errors.New("get down")
+}
+
+func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
+	store := memrecords.New()
+	r := &rig{t: t, store: store, release: make(chan struct{})}
+	recs := getFails{store}
+	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Records: recs, Kinds: []scheduler.KindSpec[payload]{scanSpec(r), batchSpec(r)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ex = ex
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = ex.Run(ctx) }()
+	t.Cleanup(func() { r.unblock(); cancel(); <-done })
+	scan, err := jobhttp.BindStart(ex, recs, wirefixture.StartRow, scanSpec(r), scheduler.TriggerAPI, startScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := jobhttp.BindStart(ex, recs, wirefixture.BatchRow, batchSpec(r), scheduler.TriggerAPI, startScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(ex, recs), scan, batch), fixtureOptions(t, fixtureKeys(recs))...); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"k1", "k1"} {
+		rec := r.do(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, "", key)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("a start (key %s) whose record read fails = %d %s, want 202 with the admitted job", key, rec.Code, rec.Body)
+		}
+		job := decode[jobhttp.Job](t, rec)
+		all := store.All()
+		if len(all) != 1 || job.ID != string(all[0].ID) || !job.QueuedAt.Equal(all[0].QueuedAt) || job.Scope != "target:a" {
+			t.Errorf("start answered %+v, want the one stored record %+v", job, all)
+		}
 	}
 }
