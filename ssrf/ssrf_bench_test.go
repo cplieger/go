@@ -61,25 +61,14 @@ import (
 //     *Error, and the refusal path is the one an attacker picks. So the property
 //     asserted below is not "refusal is as cheap as acceptance" — it is not —
 //     but "refusal is BOUNDED and does not track the attacker's payload".
-//   - Two refusals do move with the payload, both logarithmically, and both are
-//     bounded rather than pinned. A rejected HOST is interpolated into the
-//     *Error message, which measures 6 allocations for ValidateURL from a
-//     16-byte bare hostname through 4 KiB and 9 at 64 KiB (5 through 8 for
-//     IsPublicHost; a whitespace-padded host rejects earlier and stays flat at
-//     4). A rejected redirect HOP is worse in kind: the policy logs
-//     req.URL.Redacted(), so the whole URL is materialized, giving 9 through
-//     4 KiB and 10 at 64 KiB. Both are fmt.Sprintf and the log handler doubling
-//     buffers, so the growth is logarithmic in the payload rather than
-//     proportional to it.
-//   - Those two numbers moved when the logging changed, and the direction is the
-//     point. The validation path stopped logging (it returns the *Error and lets
-//     the caller decide), so a rejected host costs what building the message
-//     costs and nothing more: refusing a private IP went 6 -> 4 and localhost
-//     4 -> 2. The redirect hop is now bounded to maxURLLog before the handler
-//     ever sees it, so a 64 KiB hop stopped growing the handler's buffer: 12 -> 10.
-//     Sanitizing is not free, but bounding first paid for it.
-//   - The Control hook's malformed-address refusal has the same logarithmic shape
-//     (5 allocations at 16 bytes, 7 at 4 KiB, 9 at 64 KiB) and is deliberately
+//   - Refusals are bounded rather than pinned. A refusal's message is fixed
+//     text and the host sits capped behind [Error.Host], so ValidateURL measures 5
+//     allocations for a 16-byte bare hostname and 6 from 256 bytes to 64 KiB
+//     (4 then 5 for IsPublicHost; a whitespace-padded host stays flat at 4).
+//     A refused redirect HOP logs only its reason and capped host, so it is
+//     flat too: 8 allocations from 16 bytes to 64 KiB, 10 for a bare hostname.
+//   - The Control hook's malformed-address refusal caps its address the same
+//     way (5 allocations at 16 bytes, 7 from 4 KiB to 64 KiB) and is deliberately
 //     NOT asserted: that address is built by this package from an
 //     already-validated IP literal, so its length is not a caller's to choose.
 //
@@ -721,8 +710,8 @@ func TestHostValidationCostIsIndependentOfHostSize(t *testing.T) {
 }
 
 // TestRefusalCostDoesNotGrowWithTheHost bounds allocation GROWTH on refusal,
-// where the input is the attacker's. A refusal builds an *Error whose message
-// interpolates the host, so it allocates, and the check is a ceiling plus a
+// where the input is the attacker's. A refusal builds an *Error carrying the
+// capped host, so it allocates, and the check is a ceiling plus a
 // growth bound across payloadLadder (checkBoundedRefusal) rather than equality.
 // Byte volume is not gated: the *Error goes to the caller, and this path logs
 // nothing.
@@ -930,26 +919,11 @@ func TestRedirectPolicyAcceptedHopCostIsIndependentOfURLSize(t *testing.T) {
 		counts, payloadLadder[0], payloadLadder[len(payloadLadder)-1])
 }
 
-// TestRedirectRefusalCostDoesNotGrowWithTheHopURL records the one refusal in this
-// package whose cost is driven by the whole URL rather than by the host, and
-// bounds it.
-//
-// The measurement is the reason this is a separate test from the accepted hop
-// above: refusing a hop costs 9 allocations from 16 bytes through 4 KiB and 10
-// at 64 KiB, where refusing the same host through ValidateURL is flat. The
-// difference is the log line. ValidateURL does not log at all; the redirect
-// policy logs req.URL.Redacted(), which calls URL.String() and therefore
-// materializes the entire hop URL — path, query and all — into a fresh string on
-// every refusal.
-//
-// That is a deliberate diagnostic: a blocked redirect is not diagnosable from
-// the host alone, since the chain is the interesting part. The allocation COUNT
-// stays bounded, which is what this asserts, and the BYTE cost is now bounded
-// too — urlForLog caps the attribute at maxURLLog, which is why the 64 KiB rung
-// costs 10 rather than the 12 it cost when the whole URL reached the handler.
-// What is still proportional to the far end's URL is the Redacted() string
-// itself, built before the cap can apply; bounding that would mean not logging
-// the URL at all, and the diagnostic is worth one materialization.
+// TestRedirectRefusalCostDoesNotGrowWithTheHopURL bounds the cost of refusing a
+// redirect hop as its URL grows. The refusal logs a line, unlike ValidateURL,
+// but the line carries only the reason and the capped host, never the URL, so
+// the far end's path and query cost nothing: 8 allocations from 16 bytes to
+// 64 KiB, 10 for a bare-hostname hop.
 func TestRedirectRefusalCostDoesNotGrowWithTheHopURL(t *testing.T) {
 	pinBlockLogger(t)
 

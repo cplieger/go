@@ -4,13 +4,17 @@ This page lists the errors ssrf returns and what each one asks you to do, for a 
 
 ## The error type
 
-Every refusal is an `*ssrf.Error` with `Kind`, `Host`, `Msg` and `Err` fields. `ValidateURL`, `URLPolicy.Validate`, the redirect policies and the transport's checks all return it, and `errors.As` finds it inside the error an `http.Client` returns. A redirect hop that the [`next` function](transport.md#redirect-policies) you pass refuses returns that function's own error instead.
+Every refusal is an `*ssrf.Error` with the `Kind` and `Msg` fields and the `Host()`, `Value()` and `Unwrap()` accessors. Its message is `Msg` alone, the package's own fixed text. It never holds the refused host, the refused value or the cause's text, so you can show or log `err.Error()` as it is. The refused host, the refused value and the cause sit in unexported fields, so no default rendering of the error carries them either: `json.Marshal`, a nested slog record, `%#v` and a copy of the struct all print the kind and the fixed message alone. The cause stays behind `Unwrap()`, and `errors.Is` and `errors.As` reach it. `ValidateURL`, `URLPolicy.Validate`, the redirect policies and the transport's checks all return it, and `errors.As` finds it inside the error an `http.Client` returns. A redirect hop that the [`next` function](transport.md#redirect-policies) you pass refuses returns that function's own error instead.
 
-An ordinary connection failure after the checks pass, or a cancelled context, is returned as a plain wrapped error instead, naming the host it dialed. A message starts with `SSRF` only when a check refused the request, so a failed DNS lookup, which is a `KindDNSFailed` error, does not.
+An ordinary connection failure after the checks pass, or a cancelled context, is returned as a plain wrapped error instead. Its message is fixed text too, and `errors.Is` and `errors.As` reach the dial error or the context's error. A message starts with `SSRF` only when a check refused the request, so a failed DNS lookup, which is a `KindDNSFailed` error, does not.
 
 A `KindDNSFailed` error wraps the resolver's own error when the lookup failed. When the resolver answered with no address, it wraps a `*net.DNSError` with `IsNotFound` set, the error `net.Resolver` returns for a name that does not resolve. So with the standard resolver, or any resolver that reports a failed lookup as a `*net.DNSError`, `errors.As` finds a `*net.DNSError` in every `KindDNSFailed` error.
 
-`Host`, when set, holds the host the refusal is about, such as the host part of a URL or a redirect target. It can contain untrusted input, so sanitize it before you log or display it.
+`Host()` returns the host the refusal is about, such as the host part of a URL or a redirect target, and `""` when the refusal names none. It arrives sanitized to one line and capped at 253 bytes, the longest a DNS name can be. The `...` that marks a cut counts inside the 253. Compare it for equality only against a host you know is legal.
+
+`Value()` returns a refused value that is not a host, such as the scheme, the port text, the address or the zone identifier, and `""` when none is at fault. It arrives sanitized to one line and capped at 259 bytes, the longest `host:port` address, marker included.
+
+Both accessors hand back text your own caller supplied, the URL or host it asked you to reach, so the library leaves the decision to record it with you: write it into a message a person reads, not into a log line, unless you know that value is not a secret. Sanitizing bounds the damage a hostile value can do to a text sink, removing control and bidirectional characters while keeping `<` and `"`. It says nothing about confidentiality. An HTML page or a JSON document you build yourself still needs that format's own encoder.
 
 ## Kinds
 

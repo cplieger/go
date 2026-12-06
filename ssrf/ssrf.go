@@ -117,33 +117,103 @@ const (
 )
 
 // Error is a structured SSRF validation error with a machine-readable Kind.
+// The refused host, the refused value and the underlying cause are the three
+// members that can hold caller text, so all three live in unexported fields:
+// no default rendering of this error carries them, [json.Marshal], a nested
+// slog record, %#v and a copy of the struct included. [Error.Host],
+// [Error.Value] and [Error.Unwrap] reach them.
 type Error struct {
-	// Err is the underlying error, if any.
-	Err error
-	// Msg is a human-readable description.
+	cause *causeHolder
+	host  *string
+	value *string
+	// Msg is the package's own fixed description of the refusal. It never
+	// holds the refused value or the cause's text; those are behind
+	// [Error.Host], [Error.Value] and [Error.Unwrap].
 	Msg string
-	// Host is the hostname or IP that triggered the error (may be empty).
-	Host string
 	// Kind classifies the refusal; switch on it after errors.As.
 	Kind ErrorKind
-	// msgCoversErr: Msg already says what Err says, so Error leaves Err's
-	// text out while errors.As still reaches Err.
-	msgCoversErr bool
 }
 
-// Error renders Msg, followed by Err's text when Msg does not already say it.
-func (e *Error) Error() string {
-	if e.Err != nil && !e.msgCoversErr {
-		return e.Msg + ": " + e.Err.Error()
+// Error renders Msg alone. The cause stays reachable through Unwrap.
+func (e *Error) Error() string { return e.Msg }
+
+// Host returns the hostname or IP that triggered the error, and "" when the
+// refusal names none. It is caller-supplied text and must not be logged. It is
+// sanitized to one line and capped at 253 bytes, RFC 1035's maximum DNS name
+// length, the "..." marking a cut included, so compare it for equality only
+// against a host you know is legal.
+func (e *Error) Host() string {
+	if e.host == nil {
+		return ""
 	}
-	return e.Msg
+	return *e.host
 }
 
-// Unwrap returns Err, so errors.Is and errors.As reach the underlying cause.
-func (e *Error) Unwrap() error { return e.Err }
+// Value returns the refused value when it is not a host, and "" when none is:
+// the scheme, the port text, the address or the zone identifier. It is
+// caller-supplied text and must not be logged. It is sanitized to one line and
+// capped at 259 bytes, marker included.
+func (e *Error) Value() string {
+	if e.value == nil {
+		return ""
+	}
+	return *e.value
+}
 
+// Unwrap returns the underlying cause, so errors.Is and errors.As reach it.
+func (e *Error) Unwrap() error { return e.cause.unwrap() }
+
+// causeHolder keeps a cause out of every default rendering of an Error. A
+// resolver's error can be a value type, such as net.InvalidAddrError, whose
+// value is its own text; held in an error field it prints under %#v on the
+// error and under %+v on a copy of it. A pointer to this holder prints as an
+// address instead, and Unwrap hands back the original error.
+type causeHolder struct{ err error }
+
+// holdCause boxes err, and returns nil for a nil error so Unwrap keeps
+// answering nil.
+func holdCause(err error) *causeHolder {
+	if err == nil {
+		return nil
+	}
+	return &causeHolder{err: err}
+}
+
+// unwrap returns the held error, and nil for no holder.
+func (h *causeHolder) unwrap() error {
+	if h == nil {
+		return nil
+	}
+	return h.err
+}
+
+// NewError builds an *Error with kind, the fixed message msg and cause, which
+// [Error.Unwrap] returns. It is for a caller that needs a typed refusal of its
+// own, such as a test fixture: the host and the value are the package's own
+// operands, boxed behind [Error.Host] and [Error.Value], and a refusal this
+// package returns is the way to obtain one carrying them.
+func NewError(kind ErrorKind, msg string, cause error) *Error {
+	return ssrfErr(kind, "", msg, cause)
+}
+
+// ssrfErr builds the package's error. It is the SINGLE producer of the boxed
+// host and cause, so the sanitize-and-bound policy holds at every call site
+// without any of them repeating it.
 func ssrfErr(kind ErrorKind, host, msg string, err error) *Error {
-	return &Error{Kind: kind, Host: host, Msg: msg, Err: err}
+	e := &Error{Kind: kind, Msg: msg, cause: holdCause(err)}
+	if h := hostForLog(host); h != "" {
+		e.host = &h
+	}
+	return e
+}
+
+// withValue sets the boxed value under its sanitize-and-cap policy and
+// returns e.
+func (e *Error) withValue(v string) *Error {
+	if s := valueForLog(v); s != "" {
+		e.value = &s
+	}
+	return e
 }
 
 // AddressPolicy controls whether a resolved IP address is allowed or denied.
@@ -343,10 +413,10 @@ func ValidateURL(raw string) error {
 func classifyURL(u *url.URL, schemes []string) *Error {
 	if schemes == nil {
 		if !urlform.EqualASCIIFold(u.Scheme, schemeHTTPS) {
-			return ssrfErr(KindBadScheme, "", fmt.Sprintf("URL scheme must be https, got %q", u.Scheme), nil)
+			return ssrfErr(KindBadScheme, "", "URL scheme must be https", nil).withValue(u.Scheme)
 		}
 	} else if !slices.ContainsFunc(schemes, func(s string) bool { return urlform.EqualASCIIFold(s, u.Scheme) }) {
-		return ssrfErr(KindBadScheme, "", fmt.Sprintf("URL scheme %q is not allowed", u.Scheme), nil)
+		return ssrfErr(KindBadScheme, "", "URL scheme is not allowed", nil).withValue(u.Scheme)
 	}
 	host := u.Hostname()
 	if host == "" {
@@ -474,25 +544,15 @@ func normalizeHostForValidation(host string) (string, *Error) {
 // passes, by design — "metadata.google.internal" and "a.localhost" are the
 // canonical examples. Only [SafeTransport]'s post-resolution checks stop those.
 func canonicalHostError(host string) *Error {
-	// Refuse non-ASCII outright rather than converting. A U-label such as
-	// "bücher.de" is not reachable by a Go consumer at all: measured on
-	// go1.27.0, net.Resolver refuses it before emitting a packet, while its
-	// A-label "xn--bcher-kva.de" resolves normally. Converting here would also
-	// couple the verdict to THIS package's Unicode tables while the consumer's
-	// client uses its own, and a validator that canonicalizes differently from
-	// its client is the shape of a real bypass class. A caller holding a U-label
-	// converts it to an A-label before validating.
-	//
+	// Why non-ASCII is refused and not converted: docs/host-validation.md.
 	// This check is a DIAGNOSTIC, not the guard. The label byte class below
-	// already refuses every non-ASCII byte, so deleting this loop would not open
-	// a hole; what it would lose is the message naming the remedy, and the
-	// correct Kind for a SINGLE-LABEL U-label ("bücher" reports KindInvalidHost
-	// with this check and KindBareHostname without it, which is a worse answer
-	// because the problem is not the missing dot). Verified by mutation.
+	// already refuses every non-ASCII byte, so deleting this loop would open no
+	// hole; it buys the message naming the remedy, and the correct Kind for a
+	// SINGLE-LABEL U-label ("bücher" reports KindBareHostname without it).
+	// Verified by mutation.
 	for i := range len(host) {
 		if host[i] >= utf8.RuneSelf {
-			return ssrfErr(KindInvalidHost, host,
-				fmt.Sprintf("URL host is not ASCII, supply an A-label: %q", host), nil)
+			return ssrfErr(KindInvalidHost, host, "URL host is not ASCII, supply an A-label", nil)
 		}
 	}
 
@@ -502,8 +562,7 @@ func canonicalHostError(host string) *Error {
 	// silently reinterpreted. Stripping them was how smokescreen's deny list was
 	// bypassed (CVE-2022-29188).
 	if strings.ContainsAny(host, "[]") {
-		return ssrfErr(KindInvalidHost, host,
-			fmt.Sprintf("URL host carries authority syntax, pass a bare host: %q", host), nil)
+		return ssrfErr(KindInvalidHost, host, "URL host carries authority syntax, pass a bare host", nil)
 	}
 
 	// The DNS presentation-form limit. Checked before splitting so an
@@ -515,7 +574,7 @@ func canonicalHostError(host string) *Error {
 
 	labels := strings.Split(host, ".")
 	if len(labels) < 2 {
-		return ssrfErr(KindBareHostname, host, fmt.Sprintf("URL points to bare hostname: %q", host), nil)
+		return ssrfErr(KindBareHostname, host, "URL points to bare hostname", nil)
 	}
 	for _, label := range labels {
 		if verr := hostLabelError(host, label); verr != nil {
@@ -528,28 +587,24 @@ func canonicalHostError(host string) *Error {
 	// libc resolver accepts: dotted-octal "0177.0.0.1", dotted-hex "0x7f.0.0.1",
 	// short-form "127.1", oversized inet_aton "192.168.257".
 	if endsInNumber(labels[len(labels)-1]) {
-		return ssrfErr(KindNonPublicIP, host,
-			fmt.Sprintf("URL host is a non-canonical IP encoding: %q", host), nil)
+		return ssrfErr(KindNonPublicIP, host, "URL host is a non-canonical IP encoding", nil)
 	}
 	return nil
 }
 
 // hostLabelError returns the *Error describing why label is not a legal DNS
-// label, or nil if it is. host is carried only so the message names the whole
+// label, or nil if it is. host is carried only so [Error.Host] names the whole
 // host the caller passed rather than the fragment that failed.
 func hostLabelError(host, label string) *Error {
 	if label == "" || len(label) > maxDNSLabel {
-		return ssrfErr(KindInvalidHost, host,
-			fmt.Sprintf("URL host has an empty or oversized label: %q", host), nil)
+		return ssrfErr(KindInvalidHost, host, "URL host has an empty or oversized label", nil)
 	}
 	if label[0] == '-' || label[len(label)-1] == '-' {
-		return ssrfErr(KindInvalidHost, host,
-			fmt.Sprintf("URL host has a label bounded by a hyphen: %q", host), nil)
+		return ssrfErr(KindInvalidHost, host, "URL host has a label bounded by a hyphen", nil)
 	}
 	for i := range len(label) {
 		if !isHostLabelByte(label[i]) {
-			return ssrfErr(KindInvalidHost, host,
-				fmt.Sprintf("URL host is not a canonical DNS name: %q", host), nil)
+			return ssrfErr(KindInvalidHost, host, "URL host is not a canonical DNS name", nil)
 		}
 	}
 	return nil
@@ -635,12 +690,11 @@ func hostValidationError(host string) *Error {
 		// link-local, and WHATWG omits zone support from URL host parsing
 		// outright ("Support for <zone_id> is intentionally omitted").
 		if addr.Zone() != "" {
-			return ssrfErr(KindInvalidHost, host,
-				fmt.Sprintf("URL host carries a zone identifier: %q", host), nil)
+			return ssrfErr(KindInvalidHost, host, "URL host carries a zone identifier", nil).withValue(addr.Zone())
 		}
 		addr = addr.Unmap()
 		if !isPublicAddr(addr) {
-			return ssrfErr(KindNonPublicIP, host, fmt.Sprintf("URL points to non-public IP: %q", host), nil)
+			return ssrfErr(KindNonPublicIP, host, "URL points to non-public IP", nil)
 		}
 		return nil
 	}
@@ -746,66 +800,35 @@ const (
 	maxHostLog = 253
 	// maxAddrLog is a host, ":", and the longest port text ("65535").
 	maxAddrLog = maxHostLog + len(":") + len("65535")
-	// maxURLLog bounds a redirect target. A URL has no ceiling in RFC 3986, so
-	// this is the de-facto browser and proxy limit; it keeps one refusal inside
-	// a log pipeline's per-line budget.
-	maxURLLog = 2048
-	// maxPortLog bounds the raw port TEXT, which is only ever logged when it
-	// failed to parse as a uint16 and is therefore not a port at all.
-	maxPortLog = 8
-	// maxErrLog bounds a wrapped error's rendered text. It can quote the host:
-	// net.DNSError carries the name it could not resolve, so a resolver error
-	// is as attacker-shaped as the host itself.
-	maxErrLog = 512
 )
 
-// hostForLog returns host sanitized and bounded for use as a log attribute
-// value.
+// hostForLog returns host sanitized and bounded for the host [Error] boxes.
 //
-// Every log site on the transport path routes its untrusted text through one of
-// these helpers instead of calling textsafe directly. That keeps one policy per
+// Every site that keeps untrusted text routes it through one of these helpers
+// instead of calling textsafe directly. That keeps one policy per
 // key in one place, so a site added later cannot silently pick a different
 // bound, and it keeps the choice of preset out of the call site.
 //
-// The preset is [textsafe.SanitizeSingleLineBounded] rather than a plain byte
+// The preset is [textsafe.SanitizeSingleLineCapped] rather than a plain byte
 // cap because a cap alone is not enough: slog's JSONHandler escapes only what
-// JSON requires (below U+0020), so C1 controls, Unicode Bidi_Control and
-// U+2028/U+2029 reach a JSON log sink intact. It is not the [textsafe.Untrusted]
-// type either, whose LogValue resolves to the unbounded multi-line form.
+// JSON requires plus U+2028/U+2029, so C1 controls and Unicode Bidi_Control
+// reach a JSON log sink intact. The marker counts inside the cap, so each bound
+// is the attribute's total. It is not the [textsafe.Untrusted] type either,
+// whose LogValue resolves to the unbounded multi-line form.
 func hostForLog(host string) string {
-	return textsafe.SanitizeSingleLineBounded(host, maxHostLog)
+	return capForLog(host, maxHostLog)
 }
 
-// addrForLog returns a "host:port" address sanitized and bounded for a log
-// attribute value. See [hostForLog] for the policy.
-func addrForLog(addr string) string {
-	return textsafe.SanitizeSingleLineBounded(addr, maxAddrLog)
+// valueForLog returns a refused non-host value sanitized and bounded for
+// [Error.Value]; the widest value it carries is an address. See [hostForLog].
+func valueForLog(v string) string {
+	return capForLog(v, maxAddrLog)
 }
 
-// urlForLog returns a URL sanitized and bounded for a log attribute value. Pass
-// the output of (*url.URL).Redacted so userinfo is stripped before this point;
-// this helper bounds and sanitizes, it does not redact. See [hostForLog] for
-// the policy.
-func urlForLog(raw string) string {
-	return textsafe.SanitizeSingleLineBounded(raw, maxURLLog)
-}
-
-// portForLog returns unparseable port text sanitized and bounded for a log
-// attribute value. See [hostForLog] for the policy.
-func portForLog(port string) string {
-	return textsafe.SanitizeSingleLineBounded(port, maxPortLog)
-}
-
-// errTextForLog renders err and returns it sanitized and bounded for a log
-// attribute value, or "" for a nil err. It returns a STRING rather than the
-// error so the sanitized form is what every handler encodes: an error logged as
-// itself is rendered by the handler, which would put the raw text back.
-// See [hostForLog] for the policy.
-func errTextForLog(err error) string {
-	if err == nil {
-		return ""
-	}
-	return textsafe.SanitizeSingleLineBounded(err.Error(), maxErrLog)
+// capForLog is the one preset every ForLog helper applies.
+func capForLog(s string, n int) string {
+	text, _ := textsafe.SanitizeSingleLineCapped(s, n, "...")
+	return text
 }
 
 // --- Blocked ranges ---
@@ -994,10 +1017,9 @@ func (p URLPolicy) RedirectPolicy(
 			// errors.As(&ssrf.Error).Kind sees the real reason (bad scheme,
 			// empty host, non-public IP, ...) rather than a blanket value.
 			kind := verr.Kind
-			orDefault(p.logger).Warn("ssrf redirect blocked",
-				"url", urlForLog(req.URL.Redacted()), "reason", reasonLabel(kind), "error", errTextForLog(verr))
-			e := ssrfErr(kind, req.URL.Hostname(), "redirect blocked (SSRF): "+verr.Error(), verr)
-			e.msgCoversErr = true
+			orDefault(p.logger).Warn("ssrf redirect blocked", "reason", reasonLabel(kind))
+			e := ssrfErr(kind, req.URL.Hostname(), "redirect blocked (SSRF): "+verr.Msg, verr)
+			e.value = verr.value
 			return e
 		}
 		if next != nil {
@@ -1019,12 +1041,12 @@ func (p URLPolicy) RedirectPolicy(
 func checkAllowedPort(allowedPorts map[uint16]struct{}, logger *slog.Logger, host, portStr, stage string) error {
 	p, parseErr := strconv.ParseUint(portStr, 10, 16)
 	if parseErr != nil {
-		orDefault(logger).Warn("ssrf "+stage+" blocked", "host", hostForLog(host), "port", portForLog(portStr), "reason", "bad_port")
-		return ssrfErr(KindBadPort, host, fmt.Sprintf("SSRF %s: invalid port %q", stage, portStr), parseErr)
+		orDefault(logger).Warn("ssrf "+stage+" blocked", "reason", "bad_port")
+		return ssrfErr(KindBadPort, host, "SSRF "+stage+": invalid port", parseErr).withValue(portStr)
 	}
 	if _, ok := allowedPorts[uint16(p)]; !ok {
-		orDefault(logger).Warn("ssrf "+stage+" blocked", "host", hostForLog(host), "port", uint16(p), "reason", "port_not_allowed")
-		return ssrfErr(KindBadPort, host, fmt.Sprintf("SSRF %s: port %d is not allowed", stage, p), nil)
+		orDefault(logger).Warn("ssrf "+stage+" blocked", "reason", "port_not_allowed")
+		return ssrfErr(KindBadPort, host, "SSRF "+stage+": port is not allowed", nil).withValue(portStr)
 	}
 	return nil
 }
@@ -1041,19 +1063,17 @@ func safeControl(policy AddressPolicy, allowedPorts map[uint16]struct{}, logger 
 	}
 	return func(network, address string, _ syscall.RawConn) error {
 		if network != "tcp4" && network != "tcp6" {
-			// network is logged without a ForLog helper: net/http supplies it
-			// from its own constants ("tcp", "tcp4", "tcp6"), so it has no path
-			// from caller input. TestTransportRefusalLogsAreSafe drives only the
-			// refusal sites that log caller-derived text, so it has no case for
-			// this branch.
-			orDefault(logger).Warn("ssrf control blocked", "network", network, "reason", "disallowed_network")
-			return ssrfErr(KindNonPublicIP, "", fmt.Sprintf("SSRF control: disallowed network %q", network), nil)
+			// The network is not logged: SafeDialContext is exported, so the
+			// argument is the caller's, and Go hands Control the UDP variants of
+			// a network too (net/dial.go:206-215,303-317).
+			orDefault(logger).Warn("ssrf control blocked", "reason", "disallowed_network")
+			return ssrfErr(KindNonPublicIP, "", "SSRF control: disallowed network", nil).withValue(network)
 		}
 
 		host, portStr, err := net.SplitHostPort(address)
 		if err != nil {
-			orDefault(logger).Warn("ssrf control blocked", "address", addrForLog(address), "reason", "invalid_address")
-			return ssrfErr(KindInvalidURL, "", fmt.Sprintf("SSRF control: invalid address %q", address), err)
+			orDefault(logger).Warn("ssrf control blocked", "reason", "invalid_address")
+			return ssrfErr(KindInvalidURL, "", "SSRF control: invalid address", err).withValue(address)
 		}
 
 		// Validate port at dial time.
@@ -1064,14 +1084,13 @@ func safeControl(policy AddressPolicy, allowedPorts map[uint16]struct{}, logger 
 		// Validate IP at dial time (defense-in-depth).
 		addr, parseErr := netip.ParseAddr(host)
 		if parseErr != nil {
-			orDefault(logger).Warn("ssrf control blocked", "ip", hostForLog(host), "reason", "unparseable_ip")
-			return ssrfErr(KindNonPublicIP, host, fmt.Sprintf("SSRF control: cannot parse IP %q", host), parseErr)
+			orDefault(logger).Warn("ssrf control blocked", "reason", "unparseable_ip")
+			return ssrfErr(KindNonPublicIP, host, "SSRF control: cannot parse IP", parseErr)
 		}
 		addr = addr.Unmap()
 		if !policy(addr) {
-			orDefault(logger).Warn("ssrf control blocked",
-				"ip", addr.String(), "reason", reasonLabel(policyDenyKind))
-			return ssrfErr(policyDenyKind, host, fmt.Sprintf("SSRF control: IP %s is not public", addr), nil)
+			orDefault(logger).Warn("ssrf control blocked", "reason", reasonLabel(policyDenyKind))
+			return ssrfErr(policyDenyKind, host, "SSRF control: IP is not public", nil).withValue(addr.String())
 		}
 		return nil
 	}
@@ -1103,8 +1122,8 @@ func safeDialContext(dialer *net.Dialer, policy AddressPolicy, resolver Resolver
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
-			orDefault(logger).Warn("ssrf dial blocked", "address", addrForLog(addr), "reason", "invalid_address")
-			return nil, ssrfErr(KindInvalidURL, "", fmt.Sprintf("SSRF dial: invalid address %q", addr), err)
+			orDefault(logger).Warn("ssrf dial blocked", "reason", "invalid_address")
+			return nil, ssrfErr(KindInvalidURL, "", "SSRF dial: invalid address", err).withValue(addr)
 		}
 
 		// Validate port at resolve time (fail fast).
@@ -1116,7 +1135,7 @@ func safeDialContext(dialer *net.Dialer, policy AddressPolicy, resolver Resolver
 		if err != nil {
 			return nil, err
 		}
-		return dialValidatedIPs(ctx, dialer, logger, network, host, port, safe)
+		return dialValidatedIPs(ctx, dialer, logger, network, port, safe)
 	}
 }
 
@@ -1131,17 +1150,15 @@ func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPo
 	ips, err := resolver.LookupNetIP(dnsCtx, "ip", host)
 	cancel()
 	if err != nil {
-		orDefault(logger).Debug("ssrf dial failed", "host", hostForLog(host), "reason", "dns_failed", "error", errTextForLog(err))
-		return nil, ssrfErr(KindDNSFailed, host, fmt.Sprintf("dial: DNS lookup failed for %q", host), err)
+		orDefault(logger).Debug("ssrf dial failed", "reason", "dns_failed")
+		return nil, ssrfErr(KindDNSFailed, host, "dial: DNS lookup failed", err)
 	}
 	if len(ips) == 0 {
-		orDefault(logger).Debug("ssrf dial failed", "host", hostForLog(host), "reason", "no_ips_resolved")
+		orDefault(logger).Debug("ssrf dial failed", "reason", "no_ips_resolved")
 		// net.Resolver answers a name with no address as this not-found
 		// *net.DNSError, so a caller's errors.As sees one DNS verdict for both.
 		notFound := &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
-		e := ssrfErr(KindDNSFailed, host, fmt.Sprintf("dial: no IPs resolved for %q", host), notFound)
-		e.msgCoversErr = true
-		return nil, e
+		return nil, ssrfErr(KindDNSFailed, host, "dial: no IPs resolved", notFound)
 	}
 
 	// Copy the slice so we never mutate the resolver's cached return value.
@@ -1149,9 +1166,8 @@ func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPo
 	for i := range ips {
 		safe[i] = ips[i].Unmap()
 		if !policy(safe[i]) {
-			orDefault(logger).Warn("ssrf dial blocked",
-				"host", hostForLog(host), "resolved_ip", safe[i].String(), "reason", reasonLabel(policyDenyKind))
-			return nil, ssrfErr(policyDenyKind, host, fmt.Sprintf("SSRF dial: resolved IP %s for %q is not public", safe[i], host), nil)
+			orDefault(logger).Warn("ssrf dial blocked", "reason", reasonLabel(policyDenyKind))
+			return nil, ssrfErr(policyDenyKind, host, "SSRF dial: resolved IP is not public", nil).withValue(safe[i].String())
 		}
 	}
 	return safe, nil
@@ -1162,7 +1178,7 @@ func resolveAndValidate(ctx context.Context, resolver Resolver, policy AddressPo
 // attacker-controlled resolver returning many policy-passing-but-blackholed
 // IPs. The cap never gates validation (every address in safe was already
 // policy-checked); it only limits how many are dialed.
-func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logger, network, host, port string, safe []netip.Addr) (net.Conn, error) {
+func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logger, network, port string, safe []netip.Addr) (net.Conn, error) {
 	// maxDialIPs is applied ONLY here, after resolveAndValidate validated every
 	// resolved IP and failed closed on the first non-public one. Do NOT hoist
 	// this truncation into validation to skip validating IPs we won't dial: a
@@ -1171,16 +1187,14 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 	// it must never gate which IPs get validated.
 	dialList := safe
 	if len(dialList) > maxDialIPs {
-		orDefault(logger).Warn("ssrf dial capped",
-			"host", hostForLog(host), "resolved", len(safe), "dialing", maxDialIPs)
+		orDefault(logger).Warn("ssrf dial capped", "resolved", len(safe), "dialing", maxDialIPs)
 		dialList = dialList[:maxDialIPs]
 	}
 	var lastErr error
 	for _, ip := range dialList {
 		if ctx.Err() != nil {
-			orDefault(logger).Debug("ssrf dial aborted",
-				"host", hostForLog(host), "reason", "context_cancelled", "error", errTextForLog(ctx.Err()))
-			return nil, fmt.Errorf("dial %q: %w", host, ctx.Err())
+			orDefault(logger).Debug("ssrf dial aborted", "reason", "context_cancelled")
+			return nil, &dialError{msg: "dial: context done before a connection", err: ctx.Err()}
 		}
 		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		if dialErr == nil {
@@ -1188,10 +1202,20 @@ func dialValidatedIPs(ctx context.Context, dialer *net.Dialer, logger *slog.Logg
 		}
 		lastErr = dialErr
 	}
-	orDefault(logger).Debug("ssrf dial failed",
-		"host", hostForLog(host), "ips_tried", len(dialList), "error", errTextForLog(lastErr))
-	return nil, fmt.Errorf("dial %q: all %d addresses failed: %w", host, len(dialList), lastErr)
+	orDefault(logger).Debug("ssrf dial failed", "reason", "all_addresses_failed", "ips_tried", len(dialList))
+	return nil, &dialError{msg: fmt.Sprintf("dial: all %d addresses failed", len(dialList)), err: lastErr}
 }
+
+// dialError is a connection failure after every check passed, so it is not an
+// *Error: nothing was refused. Its message is fixed text, since the cause names
+// the resolved address, and the cause stays reachable through Unwrap.
+type dialError struct {
+	err error
+	msg string
+}
+
+func (e *dialError) Error() string { return e.msg }
+func (e *dialError) Unwrap() error { return e.err }
 
 // SafeTransport returns an *http.Transport hardened against SSRF and
 // DNS rebinding. Use [WithAddressPolicy], [WithDialer], [WithResolver],
