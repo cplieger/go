@@ -24,7 +24,7 @@ Each code but `upstream_credential_disabled` carries `retry_after_ms` and a `Ret
 Four more codes never come from callwire's `CodeSpecs`:
 
 - `store_unavailable` answers a write-cap store that failed. It is the server's own code, already in every app's catalog, so callgate names it and never declares it again.
-- `write_unclassified` is an attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know. It wraps `ErrWriteUnclassified`, is a fault in the app's code and never reaches the wire.
+- `write_unclassified` is an attempt inside `Act` whose method is not safe and whose write fact `Config.WriteOf` does not know, or an `Attempt` `Admit` is given there with `Known` false. It wraps `ErrWriteUnclassified`, is a fault in the app's code and never reaches the wire.
 - `binding_released` and `gate_removed` are a call or attempt on a binding after `Release`, or on a gate after `Remove` or `Close`. They wrap `ErrReleased`, `ErrRemoved` or `ErrClosed`, are faults in the app's code and never reach the wire.
 
 ## Answering a refusal

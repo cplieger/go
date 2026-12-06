@@ -76,6 +76,26 @@ func TestWrapRefusesLeftBinding(t *testing.T) {
 	}
 }
 
+// TestWrapRequestRulesBeforeAdmit holds Wrap to its rules that read the
+// request running before Admit's: a released binding's attempt outside
+// Destinations is refused destination_refused, sent nowhere.
+func TestWrapRequestRulesBeforeAdmit(t *testing.T) {
+	inBubble(t, "released_outside", func(t *testing.T) {
+		var s callgate.Set
+		g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy, prefixed})
+		up := &redirector{}
+		client := &http.Client{Transport: g.Wrap(up)}
+		err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			b.Release()
+			return to(ctx, client, http.MethodGet, "http://other.test/api/v3/x", "read")
+		})
+		refusal(t, err, "destination_refused")
+		if n := len(up.sends()); n != 0 {
+			t.Errorf("the upstream was sent %v, want nothing", up.sends())
+		}
+	})
+}
+
 // TestAdmissionRefusesLeftBinding holds Call's admission to answering a
 // released binding or a gate that left its Set with the same refusal Wrap
 // gives, fn never run.
