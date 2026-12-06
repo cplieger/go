@@ -157,8 +157,7 @@ func (c *transportCase) last() *transportAnswer {
 }
 
 func TestTransportFixtureHeadersParse(t *testing.T) {
-	var f transportFixture
-	readCorpus(t, transportFile, &f)
+	f, _ := readTransport(t)
 	methods := map[string]string{}
 	for _, r := range f.Rows {
 		methods[r.Name] = r.Method
@@ -222,8 +221,7 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 }
 
 func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
-	var f transportFixture
-	readCorpus(t, transportFile, &f)
+	f, _ := readTransport(t)
 	cat := httpwire.NewCatalog()
 	for code, spec := range f.ErrorCodes {
 		got, ok := cat.Lookup(httpserver.ErrorCode(code))
@@ -285,8 +283,7 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 // with a code outside its row's union names one the derived row lacks too;
 // a code every row may answer would leave the case untested.
 func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
-	var f transportFixture
-	readCorpus(t, transportFile, &f)
+	f, _ := readTransport(t)
 	table := &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog()}
 	derived := map[string]*httpwire.Endpoint{
 		"users.register": {
@@ -603,8 +600,7 @@ var wireVersionGrammar = regexp.MustCompile(`^[0-9a-f]{16}$`)
 // body or envelope, and its code's flags. A case's header overrides are the
 // fixture's own, laid over the server's answer, so they are not compared.
 func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
-	var f transportFixture
-	readCorpus(t, transportFile, &f)
+	f, _ := readTransport(t)
 	if !wireVersionGrammar.MatchString(f.WireVersion) {
 		t.Fatalf("the fixture's wireVersion %q is not a Wire-Version", f.WireVersion)
 	}

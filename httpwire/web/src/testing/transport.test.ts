@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import transportFile from "../../testdata/transport.json?raw";
 import { decodeEnvelope } from "../envelope.js";
 import { idempotencyKeyHeader } from "../headers.js";
 import {
@@ -13,19 +12,6 @@ import {
   type TransportSession,
   type TransportWant,
 } from "./index.js";
-
-const corpus = JSON.parse(transportFile) as {
-  readonly wireVersion: string;
-  readonly errorCodes: unknown;
-  readonly rows: readonly {
-    readonly name: string;
-    readonly method: string;
-    readonly path: string;
-    readonly codes: readonly string[];
-    readonly statuses: readonly number[];
-  }[];
-  readonly cases: readonly unknown[];
-};
 
 const ORIGIN = "https://app.invalid";
 // What the contract has every request go with, in a `none` realm, credentialed or not; a
@@ -45,6 +31,7 @@ const IMF_DATE = /^[A-Z][a-z]{2}, (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // Rule 1's transport-set names.
 const TRANSPORT_HEADERS_NAMED = [
+  "Accept",
   "Content-Type",
   "If-None-Match",
   "Idempotency-Key",
@@ -611,16 +598,6 @@ function catalogStatus(code: string): number | undefined {
 }
 
 describe("TRANSPORT_FIXTURE", () => {
-  it("holds the shared corpus the Go parse checks", () => {
-    expect(TRANSPORT_FIXTURE.wireVersion).toBe(corpus.wireVersion);
-    expect(TRANSPORT_FIXTURE.errorCodes).toEqual(corpus.errorCodes);
-    expect(TRANSPORT_FIXTURE.cases).toEqual(corpus.cases);
-    const rows = Object.values(TRANSPORT_FIXTURE.endpoints).map(
-      ({ name, method, path, codes, statuses }) => ({ name, method, path, codes, statuses }),
-    );
-    expect(rows).toEqual(corpus.rows);
-  });
-
   it("keys each endpoint by its row name", () => {
     for (const [name, ep] of Object.entries(TRANSPORT_FIXTURE.endpoints)) {
       expect(ep.name).toBe(name);
@@ -674,10 +651,12 @@ describe("TRANSPORT_FIXTURE", () => {
   it("names a case for each arm a fake fetch can build", () => {
     const wire = ["absent", "malformed", "doubled", "another"].flatMap((v) =>
       ["read", "write"].flatMap((op) =>
-        ["success", "refusal"].map((kind) => `a ${op}'s ${kind} with Wire-Version ${v}`),
+        ["success", "refusal"].map((kind) => `an answer's Wire-Version (a ${op}'s ${kind}, ${v})`),
       ),
     );
-    const named = TRANSPORT_HEADERS_NAMED.map((n) => `a row header named ${n} is invalid`);
+    const named = ["If-Match twice", ...TRANSPORT_HEADERS_NAMED].map(
+      (n) => `a row header named twice or set by the transport is invalid (${n})`,
+    );
     const want = [
       "a lost reply resent with the same key replays 200",
       "a second request under a key in flight is idempotency_in_flight",
@@ -707,7 +686,6 @@ describe("TRANSPORT_FIXTURE", () => {
       "a synthesized HEAD descriptor reads its GET route",
       "a path on another origin is invalid",
       "a path with userinfo is invalid",
-      "a row header named twice in any case is invalid",
       ...named,
       "ifNoneMatch on a PUT is invalid",
       "setsAccount with replay is invalid",

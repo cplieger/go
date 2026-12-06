@@ -1,4 +1,4 @@
-import type { ErrorCodeSpec, GeneratedEndpoints } from "./fake.js";
+import type { ErrorCodeSpec, GeneratedEndpoint, GeneratedEndpoints } from "./fake.js";
 
 /** What a declared success status's body is: none, JSON, or bytes of one of `types`. */
 export type TransportAnswerShape =
@@ -254,6 +254,18 @@ export interface TransportFixture {
   readonly errorCodes: Readonly<Record<string, ErrorCodeSpec>>;
   /** The rows, as a generated client's `ENDPOINTS`. */
   readonly endpoints: GeneratedEndpoints;
+  /** The cases, each named once. */
+  readonly cases: readonly TransportCase[];
+}
+
+/** `testdata/transport.json` with its parameterized cases expanded, as `TRANSPORT_FIXTURE` is built from it. */
+export interface TransportSource {
+  /** The `Wire-Version` writes send and answers carry. */
+  readonly wireVersion: string;
+  /** Each code's catalog status and remediation. */
+  readonly errorCodes: Readonly<Record<string, ErrorCodeSpec>>;
+  /** The rows without their decoders, which `TRANSPORT_FIXTURE.endpoints` adds. */
+  readonly rows: readonly Omit<GeneratedEndpoint<unknown>, "decode">[];
   /** The cases, each named once. */
   readonly cases: readonly TransportCase[];
 }
