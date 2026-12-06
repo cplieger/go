@@ -4,7 +4,7 @@ This page describes the optional fast-check module wiregen can write. It is for 
 
 ## The module
 
-`WithArbitrariesFile("arbitraries.gen.ts")` writes a [fast-check](https://fast-check.dev) arbitrary for each registered type and enum, plus a lookup table. The arbitraries come from the same parsed model as the decoders:
+`WithArbitraries(true)` writes `arbitraries.gen.ts`, a [fast-check](https://fast-check.dev) arbitrary for each registered type and enum, plus a lookup table. The arbitraries come from the same parsed model as the decoders:
 
 ```ts
 export const arbUser: fc.Arbitrary<User> = arbModel.User;
@@ -12,7 +12,7 @@ export const arbStatus: fc.Arbitrary<Status> = fc.constantFrom("active", "banned
 export const ARBITRARY_BY_TYPE: globalThis.Record<string, fc.Arbitrary<unknown>> = { User: arbUser, ... };
 ```
 
-The module imports fast-check as its default export, `fc`, from `"fast-check"` unless `WithArbitrariesImport` changes the specifier.
+The module imports fast-check as its default export, `fc`, from `"fast-check"`.
 
 A property test iterates the table instead of keeping one arbitrary per type by hand. It can also assert that every struct row has an exported decoder and every exported decoder has a row. Enum rows have no decoder, so that check skips them. A hand-kept list can fall behind the registry without anyone noticing. A deleted wire type takes its generated arbitrary with it, and a new type that no decoder matches fails the check.
 

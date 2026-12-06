@@ -88,7 +88,7 @@ console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]))
 		}
 	})
 	t.Run("type arbitrary", func(t *testing.T) {
-		r := newTestRegistry(wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+		r := newTestRegistry(wiregen.WithArbitraries(true))
 		r.Types = []wiregen.Type{{PkgPath: clashPkg, Name: "__proto__"}}
 		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,[["__proto__"]]]`+"\n"; out != want {
 			t.Errorf("node output = %q, want %q", out, want)
@@ -96,7 +96,7 @@ console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]))
 	})
 	t.Run("enum arbitrary", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{protoEnum})
-		r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+		r.opts = append(r.opts, wiregen.WithArbitraries(true))
 		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,[]]`+"\n"; out != want {
 			t.Errorf("node output = %q, want %q", out, want)
 		}

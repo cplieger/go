@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
 )
@@ -36,9 +35,7 @@ var (
 )
 
 func newRegistry() *testRegistry {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./test-validators.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[basic.Address](),
 		wiregen.TypeRef[basic.User](),
@@ -94,7 +91,7 @@ func TestGenerateDecoders(t *testing.T) {
 	if !strings.Contains(out, `address: decodeAddress(reqRaw(o, "address", "$.user")),`) {
 		t.Errorf("a required struct field should be checked present, then decoded, got:\n%s", out)
 	}
-	if !strings.Contains(out, `from "./test-validators.js"`) {
+	if !strings.Contains(out, `from "./validators.gen.js"`) {
 		t.Errorf("missing validators import, got:\n%s", out)
 	}
 }
@@ -173,7 +170,7 @@ func TestGenerateToDir(t *testing.T) {
 }
 
 // An output in a folder that does not exist yet is created with its folders,
-// a TS file named under a subfolder of the TS directory and an OpenAPI file
+// a TS file in a TS directory that does not exist and an OpenAPI file
 // beside it alike, on every platform: Windows refuses filesafe's
 // mode-proving option, so the folders are created like os.MkdirAll.
 func TestGenerate_CreatesMissingOutputFolders(t *testing.T) {
@@ -181,8 +178,7 @@ func TestGenerate_CreatesMissingOutputFolders(t *testing.T) {
 	dir := t.TempDir()
 	openapi := filepath.Join(dir, "api", "v1", "openapi.json")
 	err := r.Generate(t.Context(), append(r.opts,
-		wiregen.WithTSDir(dir),
-		wiregen.WithTypesFile("gen/wire/types.gen.ts"),
+		wiregen.WithTSDir(filepath.Join(dir, "gen", "wire")),
 		wiregen.WithOpenAPIFiles(openapi))...)
 	if err != nil {
 		t.Fatalf("Generate with outputs in missing folders failed: %v", err)
@@ -365,31 +361,8 @@ func TestGenerateConstants_Empty(t *testing.T) {
 	}
 }
 
-// TestValidatorsImportDefaultsToValidatorsFile pins that with no
-// WithValidatorsImport each module imports the validators module, and the
-// others, by its relative path from that module's own file.
-func TestValidatorsImportDefaultsToValidatorsFile(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsFile("lib/v.gen.ts"),
-		wiregen.WithDecodersFile("wire/decoders.gen.ts"), wiregen.WithEventsFile("wire/sse/events.gen.ts"))
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Notification]()}
-	r.Events = []wiregen.Event{r.event("a", "Notification")}
-	for role, wants := range map[string][]string{
-		"decoders": {`from "../lib/v.gen.js";`, `from "../types.gen.js";`},
-		"events":   {`from "../../lib/v.gen.js";`, `from "../decoders.gen.js";`, `from "../../types.gen.js";`},
-	} {
-		out := mustGen(t, func(ctx context.Context) (string, error) { return r.file(ctx, role) })
-		for _, want := range wants {
-			if !strings.Contains(out, want) {
-				t.Errorf("%s file lacks %s; got:\n%s", role, want, out)
-			}
-		}
-	}
-}
-
 func TestUnexportedFieldsSkipped(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasUnexported]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  name: string;") {
@@ -401,9 +374,7 @@ func TestUnexportedFieldsSkipped(t *testing.T) {
 }
 
 func TestByteSliceToString(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasBytes]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  data: string;") {
@@ -419,9 +390,7 @@ func TestByteSliceToString(t *testing.T) {
 }
 
 func TestOmitzeroMakesOptional(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasOmitzero]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  value?: string;") {
@@ -433,9 +402,7 @@ func TestOmitzeroMakesOptional(t *testing.T) {
 }
 
 func TestJSONStringTag(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasJSONString]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "  big_id: string;") {
@@ -447,129 +414,8 @@ func TestJSONStringTag(t *testing.T) {
 	}
 }
 
-func TestTypesImportPath(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-		wiregen.WithTypesImport("../shared/types.gen.js"),
-	)
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.User](), wiregen.TypeRef[basic.Address]()}
-	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status]()}
-	dec := mustGen(t, r.decodersFile)
-	if !strings.Contains(dec, `from "../shared/types.gen.js"`) {
-		t.Errorf("should use custom TypesImportPath, got:\n%s", dec)
-	}
-	if strings.Contains(dec, `from "./types.gen.js"`) {
-		t.Errorf("should NOT use default types import path, got:\n%s", dec)
-	}
-}
-
-func TestOptions_Defaults(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status]()}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "// Code generated by wiregen. DO NOT EDIT.") {
-		t.Errorf("expected default header comment, got:\n%s", out)
-	}
-}
-
-func TestOptions_FileNames(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-		wiregen.WithTransportImport("./t.js"),
-		wiregen.WithClientFile("my_client.ts"),
-		wiregen.WithTypesFile("my_types.ts"), wiregen.WithDecodersFile("my_decoders.ts"), wiregen.WithEventsFile("my_events.ts"), wiregen.WithConstantsFile("my_consts.ts"),
-	)
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	r.Constants = []wiregen.Const{{TSName: "X", Value: 1}}
-	withRows(t, r, httpwire.Endpoint{Name: "getAddr", Method: "GET", Path: "/api/addr", Response: typ[basic.Address]()}, httpwire.Endpoint{
-		Name: "events", Method: "GET", Path: "/api/events", Kind: httpwire.Stream,
-		Events: []httpwire.Event{{Name: "addr", Data: typ[basic.Address]()}},
-	})
-	dir := t.TempDir()
-	if err := r.generate(t.Context(), dir); err != nil {
-		t.Fatalf("Generate failed: %v", err)
-	}
-	for _, f := range []string{"my_types.ts", "my_decoders.ts", "my_events.ts", "my_consts.ts", "my_client.ts"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			t.Errorf("expected file %s to exist: %v", f, err)
-		}
-	}
-}
-
-// TestFileOptions_CrossImportsFollowTheNames pins the module specifiers the
-// generated files use to import each OTHER against the renamed files. A
-// renamed decoders file that the events module still imports as
-// "./decoders.gen.js", or a renamed types file the decoders still import as
-// "./types.gen.js", is a generated tree that does not resolve — the exact case
-// the file options exist for, and the case the file-existence checks above miss.
-func TestFileOptions_CrossImportsFollowTheNames(t *testing.T) {
-	newReg := func() *testRegistry {
-		r := newTestRegistry(
-			wiregen.WithValidatorsImport("./v.js"),
-			wiregen.WithTypesFile("my_types.ts"), wiregen.WithDecodersFile("my_decoders.ts"),
-		)
-		r.Types = []wiregen.Type{wiregen.TypeRef[basic.Notification]()}
-		r.Events = []wiregen.Event{r.event("notif", "Notification")}
-		return r
-	}
-	t.Run("eventsImportDecoders", func(t *testing.T) {
-		out := mustGen(t, newReg().eventsFile)
-		if !strings.Contains(out, `from "./my_decoders.js"`) {
-			t.Errorf("events module = missing `from \"./my_decoders.js\"`, got:\n%s", out)
-		}
-		if strings.Contains(out, "decoders.gen.js") {
-			t.Errorf("events module = still names the default decoders module, got:\n%s", out)
-		}
-	})
-	t.Run("decodersImportTypes", func(t *testing.T) {
-		out := mustGen(t, newReg().decodersFile)
-		if !strings.Contains(out, `from "./my_types.js"`) {
-			t.Errorf("GenerateDecoders() = missing `from \"./my_types.js\"`, got:\n%s", out)
-		}
-		if strings.Contains(out, "types.gen.js") {
-			t.Errorf("GenerateDecoders() = still names the default types module, got:\n%s", out)
-		}
-	})
-	t.Run("explicitTypesImportPathWins", func(t *testing.T) {
-		r := newReg()
-		r.opts = append(r.opts, wiregen.WithTypesImport("../shared/types.js"))
-		out := mustGen(t, r.decodersFile)
-		if !strings.Contains(out, `from "../shared/types.js"`) {
-			t.Errorf("GenerateDecoders() = explicit TypesImportPath ignored, got:\n%s", out)
-		}
-	})
-}
-
-// TestFileOptions_ModuleSpecifierExtensions pins the source-to-module
-// extension rewrite for the TypeScript extensions a consumer can legitimately
-// use: .mts and .cts emit .mjs and .cjs, every other extension (and a name
-// with none) emits .js.
-func TestFileOptions_ModuleSpecifierExtensions(t *testing.T) {
-	for _, tc := range []struct{ decoders, want string }{
-		{"my_decoders.ts", `from "./my_decoders.js"`},
-		{"my_decoders.tsx", `from "./my_decoders.js"`},
-		{"my_decoders.mts", `from "./my_decoders.mjs"`},
-		{"my_decoders.cts", `from "./my_decoders.cjs"`},
-		{"my_decoders", `from "./my_decoders.js"`},
-	} {
-		t.Run(tc.decoders, func(t *testing.T) {
-			r := newTestRegistry(
-				wiregen.WithValidatorsImport("./v.js"),
-				wiregen.WithDecodersFile(tc.decoders),
-			)
-			r.Types = []wiregen.Type{wiregen.TypeRef[basic.Notification]()}
-			r.Events = []wiregen.Event{r.event("notif", "Notification")}
-			out := mustGen(t, r.eventsFile)
-			if !strings.Contains(out, tc.want) {
-				t.Errorf("events module with Decoders=%q = missing %s, got:\n%s", tc.decoders, tc.want, out)
-			}
-		})
-	}
-}
-
 func TestOptions_NilIgnored(t *testing.T) {
-	r := newTestRegistry(nil, nil, wiregen.WithValidatorsImport("./v.js"), nil)
+	r := newTestRegistry(nil, wiregen.WithRequireJSONTags(true), nil)
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
 	if out := mustGen(t, r.typesFile); out == "" {
 		t.Error("nil options should be ignored and still generate output")
@@ -577,58 +423,44 @@ func TestOptions_NilIgnored(t *testing.T) {
 }
 
 func TestOptions_OrderIndependent(t *testing.T) {
-	r1 := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-		wiregen.WithTransportImport("./t.js"),
-		wiregen.WithHeaderComment("// H\n\n"),
-	)
-	r2 := newTestRegistry(
-		wiregen.WithHeaderComment("// H\n\n"),
-		wiregen.WithTransportImport("./t.js"),
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r1 := newTestRegistry(wiregen.WithArbitraries(true), wiregen.WithRequireJSONTags(true))
+	r2 := newTestRegistry(wiregen.WithRequireJSONTags(true), wiregen.WithArbitraries(true))
 	r1.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
 	r2.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	if mustGen(t, r1.typesFile) != mustGen(t, r2.typesFile) {
+	if mustGen(t, r1.arbitrariesFile) != mustGen(t, r2.arbitrariesFile) {
 		t.Error("option order should not affect output")
 	}
 }
 
+// The last of two same options wins (the Option contract).
 func TestOptions_LastWriterWins(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithHeaderComment("// first\n\n"),
-		wiregen.WithHeaderComment("// second\n\n"),
-	)
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "// second") {
-		t.Errorf("last writer should win, got:\n%s", out)
-	}
-}
-
-func TestFileOptions_EmptyKeepsDefaults(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-		wiregen.WithTypesFile(""), wiregen.WithDecodersFile(""), wiregen.WithEventsFile(""), wiregen.WithConstantsFile(""),
-	)
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	r.Events = []wiregen.Event{r.event("a", "Address")}
-	r.Constants = []wiregen.Const{{TSName: "X", Value: 1}}
-	dir := t.TempDir()
-	if err := r.generate(t.Context(), dir); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{"types.gen.ts", "decoders.gen.ts", "events.gen.ts", "constants.gen.ts"} {
-		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
-			t.Errorf("an empty file name should keep default %s: %v", f, err)
-		}
+	for _, tc := range []struct {
+		name  string
+		order []bool
+		want  bool
+	}{
+		{"off after on", []bool{true, false}, false},
+		{"on after off", []bool{false, true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRegistry(wiregen.WithArbitraries(tc.order[0]), wiregen.WithArbitraries(tc.order[1]))
+			r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
+			dir := t.TempDir()
+			if err := r.generate(t.Context(), dir); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(filepath.Join(dir, "arbitraries.gen.ts"))
+			if got := err == nil; got != tc.want {
+				t.Errorf("arbitraries.gen.ts written = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
 // --- JSDoc/Comment tests ---
 
 func TestJSDocPassthrough(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.User](), wiregen.TypeRef[basic.Address]()}
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status]()}
 	out := mustGen(t, r.typesFile)
@@ -725,7 +557,7 @@ func ExampleRegistry_Generate() {
 // without %w, so only newASTEngine's context.Cause keeps errors.Is working.
 func TestGenerate_ContextCancellation(t *testing.T) {
 	newReg := func() *testRegistry {
-		r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+		r := newTestRegistry()
 		r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
 		return r
 	}
@@ -799,7 +631,7 @@ func TestGenerate_UnknownTypeErrors(t *testing.T) {
 		{"a string type", "Priority", "wiregen: registered type " + pkg + ".Priority is not a struct or a map; register an enum with StringEnum or TextEnum, or map the type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+			r := newTestRegistry()
 			r.Types = []wiregen.Type{{PkgPath: pkg, Name: tc.typeName}}
 			err := r.generate(t.Context(), t.TempDir())
 			if err == nil || err.Error() != tc.want {
@@ -841,7 +673,7 @@ func TestGenerate_RejectsDuplicateTypeNames(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+			r := newTestRegistry()
 			r.Types = tc.types
 			err := r.generate(t.Context(), t.TempDir())
 			if err == nil {
@@ -855,7 +687,7 @@ func TestGenerate_RejectsDuplicateTypeNames(t *testing.T) {
 }
 
 func TestGenerate_PackageLoadFailureErrors(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{
 		{PkgPath: "github.com/totally/nonexistent/package/path", Name: "Foo"},
 	}
@@ -867,7 +699,7 @@ func TestGenerate_PackageLoadFailureErrors(t *testing.T) {
 // TestGenerate_RejectsUnsanitizableConstant: a Const whose TSName
 // sanitizes to an empty TS identifier fails Generate, which writes nothing.
 func TestGenerate_RejectsUnsanitizableConstant(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+	r := newTestRegistry()
 	r.Constants = []wiregen.Const{
 		{TSName: "MaxRetries", Value: 3},
 		{TSName: "404", Value: 5}, // digits only: sanitizes to ""
@@ -892,14 +724,14 @@ func TestGenerate_RejectsUnsanitizableConstant(t *testing.T) {
 // --- empty / constants-only registries ---
 
 func TestGenerate_EmptyRegistry(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+	r := newTestRegistry()
 	if err := r.generate(t.Context(), t.TempDir()); err != nil {
 		t.Fatalf("empty registry should generate fine, got: %v", err)
 	}
 }
 
 func TestGenerate_ConstantsOnly(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+	r := newTestRegistry()
 	r.Constants = []wiregen.Const{
 		{TSName: "FOO", Value: 42},
 		{TSName: "BAR", Value: -1},

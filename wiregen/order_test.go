@@ -145,7 +145,7 @@ func TestDeclarationOrderInvariant(t *testing.T) {
 			wiregen.TextEnum[unions.Kind](),
 		}
 		reg := func(perm func(int) []int) *testRegistry {
-			r := newTestRegistry(wiregen.WithValidatorsImport("./v.js"))
+			r := newTestRegistry()
 			r.Types = permute(types, perm)
 			r.Enums = permute(enums, perm)
 			r.Unions = permute([]wiregen.Union{timingUnion(), shapeUnion()}, perm)

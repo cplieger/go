@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/transport"
 )
 
@@ -36,13 +35,11 @@ func transportRegistry(t *testing.T) *testRegistry {
 		t.Fatalf("Derive: %v", err)
 	}
 	r := tableRegistry(t, d)
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./fetch-client.js"))
 	return r
 }
 
 func TestClientTypeChecksAgainstHTTPWire(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.js"))
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
 	client, err := os.ReadFile(dir + "/client.gen.ts")
 	if err != nil {

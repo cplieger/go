@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,8 +17,68 @@ import (
 )
 
 // nodeArgs run a TS module by stripping its types, which node does natively
-// from 22.6 (https://nodejs.org/api/typescript.html#type-stripping).
-var nodeArgs = []string{"--experimental-strip-types", "--no-warnings"}
+// from 22.6 (https://nodejs.org/api/typescript.html#type-stripping), with
+// the hooks nodeModules writes beside it.
+var nodeArgs = []string{"--experimental-strip-types", "--no-warnings", "--import", "./" + hooksFile}
+
+// hooksFile is where a project holds tsResolveHooks.
+const hooksFile = "hooks.mjs"
+
+// tsResolveHooks lets node run TS sources whose imports name the .js file
+// tsc emits, as @cplieger/httpwire's and the generated client's do: a
+// missing .js specifier resolves to its .ts file. Node refuses to strip the
+// types of a file under node_modules
+// (https://nodejs.org/api/typescript.html#type-stripping-in-dependencies),
+// where the installed package's sources sit, so the load hook strips them.
+const tsResolveHooks = `import { registerHooks, stripTypeScriptTypes } from "node:module";
+import { readFileSync } from "node:fs";
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (err) {
+      if (err?.code !== "ERR_MODULE_NOT_FOUND" || !specifier.endsWith(".js")) {
+        throw err;
+      }
+      return nextResolve(specifier.slice(0, -3) + ".ts", context);
+    }
+  },
+  load(url, context, nextLoad) {
+    if (url.startsWith("file:") && url.includes("/node_modules/") && url.endsWith(".ts")) {
+      const source = stripTypeScriptTypes(readFileSync(new URL(url), "utf8"));
+      return { format: "module", source, shortCircuit: true };
+    }
+    return nextLoad(url, context);
+  },
+});
+`
+
+// transportFiles are the testdata transports a test writes into a project.
+var transportFiles = []string{"api-client.ts", "fetch-client.ts"}
+
+// projectPackage is a project's package.json. A project holding one of the
+// testdata transports takes the name @cplieger/reactive and exports it as
+// ./fetch, so the client's fixed import of @cplieger/reactive/fetch
+// resolves, under tsc and node alike, to that file by package
+// self-reference (https://nodejs.org/api/packages.html#self-referencing-a-package-using-its-name)
+// and a test importing the transport by its path shares its module instance.
+func projectPackage(tb testing.TB, files map[string]string) string {
+	tb.Helper()
+	var transport string
+	for _, name := range transportFiles {
+		if _, ok := files[name]; !ok {
+			continue
+		}
+		if transport != "" {
+			tb.Fatalf("a project holds two transports, %s and %s", transport, name)
+		}
+		transport = name
+	}
+	if transport == "" {
+		return `{"type": "module"}`
+	}
+	return `{"type": "module", "name": "@cplieger/reactive", "exports": {"./fetch": "./` + transport + `"}}`
+}
 
 // nodeBin returns node from PATH, failing the test when it is absent.
 func nodeBin(tb testing.TB) string {
@@ -29,19 +90,16 @@ func nodeBin(tb testing.TB) string {
 	return bin
 }
 
-// nodeModules generates r into a fresh directory as modules node can import
-// by their .ts names, beside files, and returns the directory.
+// nodeModules generates r into a fresh directory beside files, with the
+// hooks nodeArgs import, and returns the directory.
 func nodeModules(tb testing.TB, ctx context.Context, r *testRegistry, files map[string]string) string {
 	tb.Helper()
 	dir := tb.TempDir()
-	opts := append(append([]wiregen.Option{}, r.opts...),
-		wiregen.WithTSDir(dir),
-		wiregen.WithValidatorsImport("./validators.gen.ts"),
-		wiregen.WithTypesImport("./types.gen.ts"))
-	if err := r.Generate(ctx, opts...); err != nil {
+	if err := r.Generate(ctx, append(slices.Clone(r.opts), wiregen.WithTSDir(dir))...); err != nil {
 		tb.Fatalf("generate: %v", err)
 	}
-	files["package.json"] = `{"type": "module"}`
+	files[hooksFile] = tsResolveHooks
+	files["package.json"] = projectPackage(tb, files)
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			tb.Fatal(err)
@@ -78,7 +136,7 @@ func runDecoder(t *testing.T, r *testRegistry, decoder string, bodies []string, 
 		"  try {\n    const d = " + decoder + "(JSON.parse(b));\n    console.log(" + answer + ");\n" +
 		"  } catch (e) {\n    console.log(e instanceof Error ? e.message : String(e));\n  }\n}\n"
 	dir := nodeModules(t, t.Context(), r, map[string]string{"main.ts": main})
-	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(nodeArgs, "main.ts")...)
+	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "main.ts")...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -110,7 +168,7 @@ func startREPL(tb testing.TB, r *testRegistry, imports, handler string) *nodeREP
 	// The process outlives the fuzz target's setup call, so no test context
 	// bounds it; Cleanup ends it.
 	dir := nodeModules(tb, context.Background(), r, map[string]string{"main.ts": main})
-	cmd := exec.Command(nodeBin(tb), append(nodeArgs, "main.ts")...)
+	cmd := exec.Command(nodeBin(tb), append(slices.Clone(nodeArgs), "main.ts")...)
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()

@@ -75,9 +75,9 @@ for (const body of ['{}', '{"x":1}', '[]']) {
 // registry whose maps reference nothing names no tie parameter, and recursive
 // maps tie to themselves.
 func TestMapType_ArbitrariesTypeCheck(t *testing.T) {
-	plain := newTestRegistry(wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	plain := newTestRegistry(wiregen.WithArbitraries(true))
 	plain.Types = []wiregen.Type{wiregen.TypeRef[maps.Settings](), wiregen.TypeRef[maps.Lists](), wiregen.TypeRef[maps.Ranked]()}
-	recursive := newTestRegistry(wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	recursive := newTestRegistry(wiregen.WithArbitraries(true))
 	recursive.Types = []wiregen.Type{
 		wiregen.TypeRef[maps.Tree](), wiregen.TypeRef[maps.Left](), wiregen.TypeRef[maps.Right](),
 		wiregen.TypeRef[maps.Node](), wiregen.TypeRef[maps.Kids](),

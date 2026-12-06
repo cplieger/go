@@ -406,7 +406,7 @@ func (s edgeSet) add(id, goPkg, goSym, ts string) {
 // whose package deadset enumerates, by identifier.
 func (g *generator) generatedEdges(engine *astEngine, sc *edgeScope) map[string]edge {
 	s := edgeSet{sc: sc, out: map[string]edge{}}
-	typesMod := sc.module(g.o.typesFilename) + "#"
+	typesMod := sc.module(typesFile) + "#"
 	g.typeEdges(engine, s, typesMod)
 	g.enumEdges(engine, s, typesMod)
 	return s.out
@@ -468,7 +468,7 @@ func (s edgeSet) member(ti *typeInfo, owner *Type, goName, ts string) {
 // enumEdges adds each enum's edge and its constants': a constant pairs with
 // the decoders' member list when emitted, else with the enum's alias.
 func (g *generator) enumEdges(engine *astEngine, s edgeSet, typesMod string) {
-	decoders := s.sc.module(g.o.decodersFilename) + "#"
+	decoders := s.sc.module(decodersFile) + "#"
 	_, used := g.decoderBodies(engine)
 	for _, name := range enumNamesSlice(g.enums) {
 		def := g.enums[name]

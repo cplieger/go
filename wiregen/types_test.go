@@ -20,9 +20,7 @@ const edgesPkg = "github.com/cplieger/go/wiregen/v3/testdata/edges"
 // registered types. Shared by the type-mapping, embedding, tag, and decoder
 // test files.
 func edgesReg(types ...wiregen.Type) *testRegistry {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = types
 	return r
 }
@@ -157,9 +155,7 @@ func TestDeepTimeAlias(t *testing.T) {
 }
 
 func TestTimeToString(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasTime]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "created: string;") {

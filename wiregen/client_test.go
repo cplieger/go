@@ -45,17 +45,13 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.ts"))
 	dir := nodeModules(t, t.Context(), r, map[string]string{
-		"api-client.ts": string(transport),
-		// The client imports its decoders by their .js name, which node does
-		// not resolve to the .ts file.
-		"decoders.gen.js": "export * from \"./decoders.gen.ts\";\n",
-		"httpwire.ts":     unitHTTPWire,
-		"hooks.mjs":       unitHTTPWireHooks,
-		"main.ts":         main,
+		"api-client.ts":      string(transport),
+		"httpwire.ts":        unitHTTPWire,
+		"httpwire-hooks.mjs": unitHTTPWireHooks,
+		"main.ts":            main,
 	})
-	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./hooks.mjs", "main.ts")...)
+	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./httpwire-hooks.mjs", "main.ts")...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -217,23 +213,6 @@ func TestRowNameIsOperationID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			requireGenerateError(t, newEndpointRegistry(t, tc.eps...), tc.wants...)
 		})
-	}
-}
-
-// TestDefaultTransportImport: the client calls @cplieger/reactive/fetch
-// unless WithTransportImport names another module.
-func TestDefaultTransportImport(t *testing.T) {
-	r := newEndpointRegistry(t, get("getItem", "/api/item"))
-	r.opts = r.opts[:len(r.opts)-1]
-	out := mustGen(t, r.clientFile)
-	want := "import { clientRequest } from \"@cplieger/reactive/fetch\";\n" +
-		"import type { ClientResult, EndpointSpec, Expect } from \"@cplieger/reactive/fetch\";\n"
-	if !strings.Contains(out, want) {
-		t.Errorf("client without WithTransportImport does not import %q:\n%s", want, out)
-	}
-	r.opts = append(r.opts, wiregen.WithTransportImport("./transport.js"))
-	if out := mustGen(t, r.clientFile); !strings.Contains(out, "import { clientRequest } from \"./transport.js\";\n") || strings.Contains(out, "@cplieger/reactive/fetch") {
-		t.Errorf("client with WithTransportImport(./transport.js) imports another module:\n%s", out)
 	}
 }
 

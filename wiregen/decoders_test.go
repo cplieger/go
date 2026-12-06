@@ -52,9 +52,7 @@ func TestEmptyStructDecoder(t *testing.T) {
 }
 
 func TestNoEmptyTypeImport(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasBytes]()}
 	dec := mustGen(t, r.decodersFile)
 	// HasBytes references no other registered type, so type imports are empty —
@@ -179,9 +177,7 @@ func TestDecoders_NullHandling(t *testing.T) {
 // passes a present null through as data, like its required
 // form, while every other optional field reads null as absent.
 func TestDecoders_OptionalPassthroughKeepsNull(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasOptionalPassthrough]()}
 	dec := mustGen(t, r.decodersFile)
 	for _, want := range []string{

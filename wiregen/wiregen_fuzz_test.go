@@ -170,23 +170,3 @@ func FuzzConstTSName(f *testing.F) {
 		}
 	})
 }
-
-func FuzzImportPathInjection(f *testing.F) {
-	f.Add("./validators.js")
-	f.Add(`"; import("evil"); "`)
-	f.Add("path\nwith\nnewlines")
-	f.Add(`back\slash`)
-	f.Add("quote\"break")
-
-	f.Fuzz(func(t *testing.T, input string) {
-		r := mustGenerator(t, &Registry{Events: []Event{{Name: "test", Data: Type{PkgPath: "example.com/p", Name: "Dummy"}}}},
-			WithValidatorsImport(input))
-		var w strings.Builder
-		r.generateEvents(&w)
-		for line := range strings.SplitSeq(w.String(), "\n") {
-			if strings.Contains(line, "from \"") && unescapedQuotes(line)%2 != 0 {
-				t.Errorf("unbalanced quotes for import path=%q: line=%q", input, line)
-			}
-		}
-	})
-}

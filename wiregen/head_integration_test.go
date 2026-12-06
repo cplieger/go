@@ -4,8 +4,6 @@ package wiregen_test
 
 import (
 	"testing"
-
-	"github.com/cplieger/go/wiregen/v3"
 )
 
 const headRecordingMain = `import { clientRequest, recorded, respondWith, useWire, wireChanges } from "./api-client.js";
@@ -50,15 +48,14 @@ console.log(JSON.stringify({ ok: r.ok, status: r.status, method, wire, changed: 
 // httpwire's isWrite in derive.go treats only GET and HEAD as reads).
 func TestHeadSpecIsRead(t *testing.T) {
 	for name, c := range map[string]struct {
-		src                         func(*testing.T) string
-		transport, file, main, want string
+		src              func(*testing.T) string
+		file, main, want string
 	}{
-		"recording": {transportTS, "./api-client.js", "api-client.ts", headRecordingMain, `{"ok":true,"status":200,"method":"HEAD","changed":["fedcba9876543210"]}`},
-		"fetch":     {fetchTS, "./fetch-client.js", "fetch-client.ts", headFetchMain, `{"ok":true,"status":200,"method":"HEAD","wire":null,"changed":["fedcba9876543210"]}`},
+		"recording": {transportTS, "api-client.ts", headRecordingMain, `{"ok":true,"status":200,"method":"HEAD","changed":["fedcba9876543210"]}`},
+		"fetch":     {fetchTS, "fetch-client.ts", headFetchMain, `{"ok":true,"status":200,"method":"HEAD","wire":null,"changed":["fedcba9876543210"]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := tableRegistry(t, derivedTable(t))
-			r.opts = append(r.opts, wiregen.WithTransportImport(c.transport))
 			if out := runHTTPWireTS(t, r, map[string]string{c.file: c.src(t), "main.ts": c.main}); out != c.want+"\n" {
 				t.Errorf("node output:\n%s\nwant:\n%s", out, c.want)
 			}

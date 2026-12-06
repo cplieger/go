@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/cplieger/go/wiregen/v3"
 )
 
 const tableMain = `import { json, marked, respondWith } from "./api-client.js";
@@ -32,7 +30,6 @@ log("file.ok", (await filesGet({ name: "a.txt" })).ok);
 // by name, with the row's statuses, the primary first.
 func TestTableClientAgainstTransport(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
-	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": tableMain})
 	want := strings.Join([]string{
 		`rows [["archive.export","archive.export",[200]],["auth.sso","auth.sso",[303]],["covers.get","covers.get",[200]],` +
@@ -59,7 +56,6 @@ func TestTableClientAgainstTransport(t *testing.T) {
 func TestConditionalClient(t *testing.T) {
 	newReg := func() *testRegistry {
 		r := tableRegistry(t, derivedTable(t))
-		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 		return r
 	}
 	main := `import { marked, recorded, respondWith, useWire } from "./api-client.js";
@@ -205,17 +201,12 @@ func transportRegistries(t *testing.T) map[string]struct {
 	files map[string]string
 } {
 	t.Helper()
-	withImport := func(path string) *testRegistry {
-		r := tableRegistry(t, derivedTable(t))
-		r.opts = append(r.opts, wiregen.WithTransportImport(path))
-		return r
-	}
 	return map[string]struct {
 		reg   *testRegistry
 		files map[string]string
 	}{
-		"recording": {withImport("./api-client.js"), map[string]string{"api-client.ts": transportTS(t), "serve.ts": recordingServe}},
-		"fetch":     {withImport("./fetch-client.js"), map[string]string{"fetch-client.ts": fetchTS(t), "serve.ts": fetchServe}},
+		"recording": {tableRegistry(t, derivedTable(t)), map[string]string{"api-client.ts": transportTS(t), "serve.ts": recordingServe}},
+		"fetch":     {tableRegistry(t, derivedTable(t)), map[string]string{"fetch-client.ts": fetchTS(t), "serve.ts": fetchServe}},
 	}
 }
 
@@ -388,7 +379,6 @@ func TestBinaryDownloadBytes(t *testing.T) {
 func TestOpenReasonTSType(t *testing.T) {
 	newReg := func() *testRegistry {
 		r := tableRegistry(t, derivedTable(t))
-		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 		return r
 	}
 	main := `import type { NotesSaveReasons } from "./client.gen.js";

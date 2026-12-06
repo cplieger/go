@@ -39,19 +39,19 @@ func TestDeadsetRefForm(t *testing.T) {
 		}
 	})
 
-	for _, tc := range []struct{ name, file, dir, want string }{
-		{"'#' in a file", "a#b.ts", "wire", "wire/a%23b.ts"},
-		{"a space in a file", "my file.ts", "wire", "wire/my%20file.ts"},
-		{"'*' in a file", "x*.ts", "wire", "wire/x%2A.ts"},
-		{"'%' in a file", "100%.ts", "wire", "wire/100%25.ts"},
-		{"brackets kept", "[id].tsx", "wire", "wire/[id].tsx"},
-		{"non-ASCII kept", "größe.ts", "wire", "wire/größe.ts"},
-		{"'?' in a directory", "types.gen.ts", "q?", "q%3F/types.gen.ts"},
-		{"U+00A0 in a directory", "types.gen.ts", "nb\u00a0sp", "nb%C2%A0sp/types.gen.ts"},
-		{"U+202E in a directory", "types.gen.ts", "rlo\u202e", "rlo%E2%80%AE/types.gen.ts"},
-		{"U+3000 in a directory", "types.gen.ts", "ideo\u3000sp", "ideo%E3%80%80sp/types.gen.ts"},
-		{"byte 0xFF in a directory", "types.gen.ts", "bad\xff", "bad%FF/types.gen.ts"},
-		{"a zero-width space kept", "types.gen.ts", "zw\u200bsp", "zw\u200bsp/types.gen.ts"},
+	for _, tc := range []struct{ name, dir, want string }{
+		{"'#' in a directory", "a#b", "a%23b"},
+		{"a space in a directory", "my dir", "my%20dir"},
+		{"'*' in a directory", "x*", "x%2A"},
+		{"'%' in a directory", "100%", "100%25"},
+		{"brackets kept", "[id]", "[id]"},
+		{"non-ASCII kept", "größe", "größe"},
+		{"'?' in a directory", "q?", "q%3F"},
+		{"U+00A0 in a directory", "nb\u00a0sp", "nb%C2%A0sp"},
+		{"U+202E in a directory", "rlo\u202e", "rlo%E2%80%AE"},
+		{"U+3000 in a directory", "ideo\u3000sp", "ideo%E3%80%80sp"},
+		{"byte 0xFF in a directory", "bad\xff", "bad%FF"},
+		{"a zero-width space kept", "zw\u200bsp", "zw\u200bsp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, pkg := edgesProject(t, `{"name": "app"}`)
@@ -59,15 +59,8 @@ func TestDeadsetRefForm(t *testing.T) {
 			if err := os.MkdirAll(tsDir, 0o755); err != nil {
 				t.Skipf("this file system holds no directory %q: %v", tc.dir, err)
 			}
-			probe := filepath.Join(tsDir, tc.file)
-			if err := os.WriteFile(probe, nil, 0o644); err != nil {
-				t.Skipf("this file system holds no file %q: %v", tc.file, err)
-			}
-			if err := os.Remove(probe); err != nil {
-				t.Fatal(err)
-			}
 			r := wireRegistry(pkg, "User")
-			err := r.Generate(t.Context(), wiregen.WithTSDir(tsDir), wiregen.WithTypesFile(tc.file), wiregen.WithDeadsetEdges(root))
+			err := r.Generate(t.Context(), wiregen.WithTSDir(tsDir), wiregen.WithDeadsetEdges(root))
 			if err != nil {
 				t.Fatalf("Generate: %v", err)
 			}
@@ -76,7 +69,7 @@ func TestDeadsetRefForm(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, edges := readEdges(t, string(data))
-			if got, want := edges["wiregen/User"].UsedBy, "ts://app/src/"+tc.want+"#User"; got != want {
+			if got, want := edges["wiregen/User"].UsedBy, "ts://app/src/"+tc.want+"/types.gen.ts#User"; got != want {
 				t.Errorf("wiregen/User used_by = %q, want %q", got, want)
 			}
 		})

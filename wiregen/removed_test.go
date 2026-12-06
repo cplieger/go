@@ -86,6 +86,9 @@ func TestRemoved(t *testing.T) {
 		"checkDocumentRefs", "refCheck", "refWalk", "checkRef", "resolvesIn", "pointerTokens", "unescapeToken", "arrayIndex", "pointerToken", "schemaOne", "schemaList", "schemaMaps",
 		"WithServers", "Server", "ServerVariable", "validateServers", "validateServer", "checkServerValues", "maxServerExpansions", "serverExpansions",
 		"serverPathStart", "serverValues", "checkServerURL", "serverPlaceholders", "serverLiteral", "serverRuneRule", "badServerValue", "badServerRune", "serversValue",
+		"WithValidatorsFile", "WithValidatorsImport", "WithArbitrariesFile", "WithArbitrariesImport", "WithTransportImport", "WithClientFile",
+		"WithTypesFile", "WithDecodersFile", "WithEventsFile", "WithConstantsFile", "WithTypesImport", "WithHeaderComment",
+		"options.resolve", "defaultHeaderComment", "moduleSpecifier",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {

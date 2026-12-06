@@ -47,7 +47,7 @@ var conflict = regexp.MustCompile(`(?m)^([\w.-]+\.ts)\(\d+,\d+\): error TS(?:230
 func TestGenerated_namesGlobalsThroughGlobalThis(t *testing.T) {
 	r := fullReg(t)
 	r.Types = append(r.Types, wiregen.TypeRef[basic.HasMap](), wiregen.TypeRef[basic.HasRaw]())
-	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	r.opts = append(r.opts, wiregen.WithArbitraries(true))
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
 	stub := filepath.Join(dir, "node_modules", "fast-check")
 	if err := os.MkdirAll(stub, 0o755); err != nil {

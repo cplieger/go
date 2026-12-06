@@ -845,7 +845,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		g.emitEndpoint(&body, e, args[e.Name], st)
 	}
 
-	w.WriteString(g.o.headerComment)
+	w.WriteString(headerComment)
 	g.emitClientImports(w, st)
 	if st.functions {
 		w.WriteString("/** Options accepted by every generated client function. */\n")
@@ -1403,14 +1403,13 @@ func jsDoc(summary, description string) string {
 // emitClientImports writes the client's imports: the transport, the
 // validators helper, the decoders and the types the endpoints use.
 func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
-	transport := tsStringLiteral(g.o.transportImport)
 	var types []string
 	if st.spec {
 		types = append(types, tsEndpointSpec)
 	}
 	if st.functions {
 		types = append(types, tsClientResult, tsExpect)
-		w.WriteString("import { clientRequest } from \"" + transport + "\";\n")
+		w.WriteString("import { clientRequest } from \"" + transportModule + "\";\n")
 	}
 	if st.keyed {
 		types = append(types, tsActionState, tsKeyedResult, tsPrepared)
@@ -1420,19 +1419,19 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	}
 	slices.Sort(types)
 	if len(types) > 0 {
-		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transport + "\";\n")
+		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transportModule + "\";\n")
 	}
 	if formatters := formatterImports(g.endpoints); len(formatters) > 0 {
 		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}
 	if st.used.helpers[helperDecodeArray] {
-		w.WriteString("import { decodeArray } from \"" + g.validatorsSpec(g.o.clientFilename) + "\";\n")
+		w.WriteString("import { decodeArray } from \"" + moduleImport(validatorsFile) + "\";\n")
 	}
 	if decoders := slices.Sorted(maps.Keys(st.used.decoders)); len(decoders) > 0 {
-		w.WriteString("import { " + strings.Join(decoders, ", ") + " } from \"" + g.decodersSpec(g.o.clientFilename) + "\";\n")
+		w.WriteString("import { " + strings.Join(decoders, ", ") + " } from \"" + moduleImport(decodersFile) + "\";\n")
 	}
 	if types := slices.Sorted(maps.Keys(st.used.types)); len(types) > 0 {
-		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + g.typesSpec(g.o.clientFilename) + "\";\n")
+		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + moduleImport(typesFile) + "\";\n")
 	}
 	w.WriteString("\n")
 }

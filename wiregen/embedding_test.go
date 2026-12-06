@@ -30,9 +30,7 @@ func ifaceBody(out, name string) string {
 }
 
 func TestEmbeddedStructFlatten(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.WithEmbedding]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "id: number;") {

@@ -1,7 +1,6 @@
 package wiregen
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -267,7 +266,7 @@ func (g *generator) claimIdents() (map[string]string, error) {
 		c.claim("the client module", g.clientConstants()...)
 	}
 	c.claim("the client module", formatterImports(g.endpoints)...)
-	if g.o.arbitrariesFilename != "" {
+	if g.o.arbitraries {
 		c.claim("the arbitraries module", arbitrariesIdents...)
 	}
 	return c.taken, errors.Join(c.errs...)
@@ -277,7 +276,7 @@ func (g *generator) claimIdents() (map[string]string, error) {
 // files carry and of every enum.
 func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) error {
 	c := identClaims{taken: taken}
-	arbs := g.o.arbitrariesFilename != ""
+	arbs := g.o.arbitraries
 	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
 		label := g.typeLabel(ti.Name)
 		c.claim(label, ti.Name, g.decoderName(ti.Name))
@@ -310,16 +309,4 @@ func (c *identClaims) claim(who string, ids ...string) {
 		}
 		c.taken[id] = who
 	}
-}
-
-func (g *generator) typesSpec(from string) string {
-	return tsStringLiteral(cmp.Or(g.o.typesImport, moduleSpecifier(from, g.o.typesFilename)))
-}
-
-func (g *generator) validatorsSpec(from string) string {
-	return tsStringLiteral(cmp.Or(g.o.validatorsImport, moduleSpecifier(from, g.o.validatorsFilename)))
-}
-
-func (g *generator) decodersSpec(from string) string {
-	return tsStringLiteral(moduleSpecifier(from, g.o.decodersFilename))
 }

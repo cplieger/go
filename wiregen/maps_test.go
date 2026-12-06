@@ -264,7 +264,7 @@ func TestMapType_RequestForm(t *testing.T) {
 // arbitrary draws keys encoding/json can read back.
 func TestMapType_IntegerKeys(t *testing.T) {
 	r := mapReg(t)
-	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	r.opts = append(r.opts, wiregen.WithArbitraries(true))
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
 		t.Errorf("Ranked = %s, want decimal property names", got)

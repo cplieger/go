@@ -312,7 +312,7 @@ func TestUnion_PayloadOpenAPI(t *testing.T) {
 }
 
 func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+	r := newTestRegistry()
 	u := commandUnion()
 	u.PayloadTypes["rename"] = wiregen.TypeRef[unions.Nested]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Rename]()}

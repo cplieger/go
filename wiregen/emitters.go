@@ -26,7 +26,7 @@ const (
 // --- types generation ---
 
 func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
-	w.WriteString(g.o.headerComment)
+	w.WriteString(headerComment)
 	g.emitEnumTypes(w)
 	g.emitUnionTypes(w, engine)
 	g.emitStructInterfaces(w, engine)
@@ -140,7 +140,7 @@ func (u *usedIdents) decoderRef(name string) { u.decoders[name] = true }
 func (g *generator) generateDecoders(w *strings.Builder, engine *astEngine) {
 	body, used := g.decoderBodies(engine)
 
-	w.WriteString(g.o.headerComment)
+	w.WriteString(headerComment)
 	g.emitHelperImports(w, used, len(engine.types) > 0)
 	g.emitTypeImports(w, used, engine)
 	g.emitEnumConsts(w, used)
@@ -180,7 +180,7 @@ func (g *generator) emitHelperImports(w *strings.Builder, used *usedIdents, deco
 		names = append(names, "type Decoder")
 	}
 	if len(names) > 0 {
-		w.WriteString("import { " + strings.Join(names, ", ") + " } from \"" + g.validatorsSpec(g.o.decodersFilename) + "\";\n")
+		w.WriteString("import { " + strings.Join(names, ", ") + " } from \"" + moduleImport(validatorsFile) + "\";\n")
 	}
 }
 
@@ -204,7 +204,7 @@ func (g *generator) emitTypeImports(w *strings.Builder, used *usedIdents, engine
 	if len(sorted) > 0 {
 		w.WriteString("import type { ")
 		w.WriteString(strings.Join(sorted, ", "))
-		w.WriteString(" } from \"" + g.typesSpec(g.o.decodersFilename) + "\";\n")
+		w.WriteString(" } from \"" + moduleImport(typesFile) + "\";\n")
 	}
 	w.WriteString("\n")
 }
@@ -507,8 +507,8 @@ func (g *generator) generateArbitraries(w *strings.Builder, engine *astEngine) {
 	g.emitTypeArbitraries(&body, engine)
 	g.emitArbitraryTable(&body, engine)
 
-	w.WriteString(g.o.headerComment)
-	w.WriteString("import fc from \"" + tsStringLiteral(g.o.arbitrariesImport) + "\";\n")
+	w.WriteString(headerComment)
+	w.WriteString("import fc from \"" + fastCheckModule + "\";\n")
 	g.emitArbTypeImports(w, engine)
 	w.WriteString(body.String())
 }
@@ -525,7 +525,7 @@ func (g *generator) emitArbTypeImports(w *strings.Builder, engine *astEngine) {
 	}
 	sorted := slices.Sorted(maps.Keys(names))
 	if len(sorted) > 0 {
-		w.WriteString("import type { " + strings.Join(sorted, ", ") + " } from \"" + g.typesSpec(g.o.arbitrariesFilename) + "\";\n")
+		w.WriteString("import type { " + strings.Join(sorted, ", ") + " } from \"" + moduleImport(typesFile) + "\";\n")
 	}
 	w.WriteString("\n")
 }
@@ -866,7 +866,7 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 // event's name and data, EVENT_DECODERS with one decoder per name, and
 // decodeEventFrame, which decodes one frame and throws on an unknown name.
 func (g *generator) generateEvents(w *strings.Builder) {
-	w.WriteString(g.o.headerComment)
+	w.WriteString(headerComment)
 	events := g.Events
 	decoders := map[string]bool{}
 	types := map[string]bool{}
@@ -874,9 +874,9 @@ func (g *generator) generateEvents(w *strings.Builder) {
 		decoders[g.decoderName(ev.Data.Name)] = true
 		types[ev.Data.Name] = true
 	}
-	w.WriteString("import { " + strings.Join(slices.Sorted(maps.Keys(decoders)), ", ") + " } from \"" + g.decodersSpec(g.o.eventsFilename) + "\";\n")
-	w.WriteString("import type { " + strings.Join(slices.Sorted(maps.Keys(types)), ", ") + " } from \"" + g.typesSpec(g.o.eventsFilename) + "\";\n")
-	w.WriteString("import type { Decoder } from \"" + g.validatorsSpec(g.o.eventsFilename) + "\";\n\n")
+	w.WriteString("import { " + strings.Join(slices.Sorted(maps.Keys(decoders)), ", ") + " } from \"" + moduleImport(decodersFile) + "\";\n")
+	w.WriteString("import type { " + strings.Join(slices.Sorted(maps.Keys(types)), ", ") + " } from \"" + moduleImport(typesFile) + "\";\n")
+	w.WriteString("import type { Decoder } from \"" + moduleImport(validatorsFile) + "\";\n\n")
 
 	w.WriteString("export type EventFrame =")
 	for _, ev := range events {
@@ -907,7 +907,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 // generateConstants relies on validateConstants having refused a TSName
 // with no identifier character.
 func (g *generator) generateConstants(w *strings.Builder) {
-	w.WriteString(g.o.headerComment)
+	w.WriteString(headerComment)
 	for _, c := range g.Constants {
 		fmt.Fprintf(w, "export const %s = %d;\n", sanitizeTSIdent(c.TSName), c.Value)
 	}
@@ -919,7 +919,7 @@ func (g *generator) generateConstants(w *strings.Builder) {
 // the Decoder<T> alias the generated decoders import. Its content does not
 // depend on the registry.
 func (g *generator) generateValidators(w *strings.Builder) {
-	w.WriteString(g.o.headerComment)
+	w.WriteString(headerComment)
 	w.WriteString(validatorsBody)
 }
 

@@ -1,6 +1,7 @@
-// Command gen regenerates chartdata's committed contract, contract/frame.ts
-// and deadset-edges.json. Run it from the internal/gen module's directory
-// (go run ./cmd/gen), as CI's drift step does before diffing the tree.
+// Command gen regenerates chartdata's committed contract,
+// contract/types.gen.ts and deadset-edges.json. Run it from the internal/gen
+// module's directory (go run ./cmd/gen), as CI's drift step does before
+// diffing the tree.
 package main
 
 import (
@@ -18,6 +19,10 @@ import (
 // root is the chartdata module directory, from the internal/gen module's.
 const root = "../.."
 
+// typesFile is the committed contract: the types file wiregen writes, under
+// contract.
+var typesFile = filepath.Join("contract", "types.gen.ts")
+
 // edgesCap is deadset-spec contract/config.schema.json x-max-bytes, the
 // largest edges file Generate reads.
 const edgesCap = 16 << 20
@@ -29,12 +34,12 @@ func main() {
 	}
 }
 
-// run writes contract/frame.ts and deadset-edges.json under dir from a
+// run writes contract/types.gen.ts and deadset-edges.json under dir from a
 // Generate over the chartdata module at module into a temporary tree. The contract is types only, so the
 // decoders and validators the run also writes stay there. The run starts
 // from dir's edges file, so its description and hand-written edges are kept.
 func run(ctx context.Context, module, dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, "contract", gen.TypesFile)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, typesFile)); err != nil {
 		return fmt.Errorf("%s holds no chartdata contract; run from chartdata/internal/gen: %w", dir, err)
 	}
 	tmp, err := os.MkdirTemp("", "chartdata-gen-")
@@ -58,7 +63,7 @@ func copyOut(tmp, dir string) error {
 		return err
 	}
 	defer out.Close()
-	for _, file := range []string{filepath.Join("contract", gen.TypesFile), "deadset-edges.json"} {
+	for _, file := range []string{typesFile, "deadset-edges.json"} {
 		data, err := os.ReadFile(filepath.Join(tmp, file))
 		if err == nil {
 			err = out.WriteFile(file, data, 0o600)

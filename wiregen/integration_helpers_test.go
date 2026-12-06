@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +39,7 @@ func tsProject(t *testing.T, r *testRegistry, files map[string]string) string {
 		t.Fatalf("generate: %v", err)
 	}
 	files["tsconfig.json"] = tsconfig
-	files["package.json"] = `{"type": "module"}`
+	files["package.json"] = projectPackage(t, files)
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -139,40 +140,11 @@ func tsc(t *testing.T, dir string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// tsResolveHooks lets node run TS sources whose imports name the .js file
-// tsc emits, as @cplieger/httpwire's and the generated client's do: a
-// missing .js specifier resolves to its .ts file. Node refuses to strip the
-// types of a file under node_modules
-// (https://nodejs.org/api/typescript.html#type-stripping-in-dependencies),
-// where the installed package's sources sit, so the load hook strips them.
-const tsResolveHooks = `import { registerHooks, stripTypeScriptTypes } from "node:module";
-import { readFileSync } from "node:fs";
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    try {
-      return nextResolve(specifier, context);
-    } catch (err) {
-      if (err?.code !== "ERR_MODULE_NOT_FOUND" || !specifier.endsWith(".js")) {
-        throw err;
-      }
-      return nextResolve(specifier.slice(0, -3) + ".ts", context);
-    }
-  },
-  load(url, context, nextLoad) {
-    if (url.startsWith("file:") && url.includes("/node_modules/") && url.endsWith(".ts")) {
-      const source = stripTypeScriptTypes(readFileSync(new URL(url), "utf8"));
-      return { format: "module", source, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
-`
-
 // httpwireProject is tsProject with the installed @cplieger scope linked
 // into its own node_modules, which a test may add stubs to.
 func httpwireProject(t *testing.T, r *testRegistry, files map[string]string) string {
 	t.Helper()
-	files["hooks.mjs"] = tsResolveHooks
+	files[hooksFile] = tsResolveHooks
 	dir := tsProject(t, r, files)
 	modules := filepath.Join(dir, "node_modules")
 	if err := os.MkdirAll(modules, 0o755); err != nil {
@@ -193,7 +165,7 @@ func runHTTPWireTS(t *testing.T, r *testRegistry, files map[string]string) strin
 	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Fatalf("tsc: %v\n%s", err, out)
 	}
-	out, err := tool(t, dir, "node", "--experimental-strip-types", "--no-warnings", "--import", "./hooks.mjs", "main.ts")
+	out, err := tool(t, dir, "node", append(slices.Clone(nodeArgs), "main.ts")...)
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}

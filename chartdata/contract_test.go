@@ -22,7 +22,7 @@ import (
 	"github.com/cplieger/go/measure/v2"
 )
 
-// fixtureDir holds the golden fixtures @cplieger/ui vendors beside frame.ts.
+// fixtureDir holds the golden fixtures @cplieger/ui vendors beside contract/types.gen.ts.
 const fixtureDir = "contract/fixtures"
 
 const fixtureUpdateRefused = "UPDATE_GOLDEN=1 is refused in CI, which compares the fixtures and never writes them"

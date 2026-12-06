@@ -44,7 +44,7 @@ func init() {
 // file is always rendered and the openapi role writes "openapi.json"; opts
 // override all three.
 func RenderFile(ctx context.Context, r *Registry, role string, opts ...Option) (string, error) {
-	defaults := []Option{WithTSDir("."), WithArbitrariesFile("arbitraries.gen.ts")}
+	defaults := []Option{WithTSDir("."), WithArbitraries(true)}
 	if role == "openapi" {
 		defaults = append(defaults, WithOpenAPIFiles("openapi.json"))
 	}

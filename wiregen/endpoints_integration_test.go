@@ -329,7 +329,6 @@ for (const second of ["\uD800", ".."]) {
 // A getter argument is read once, so the value checked is the value sent.
 func TestUnsafePathArguments(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))
-	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": unsafePathMain})
 	invalid := `{"ok":false,"failure":"invalid","status":0}`
 	want := strings.Join([]string{
@@ -387,7 +386,6 @@ console.log(JSON.stringify({
 func TestEndpointSpecShape(t *testing.T) {
 	d := derivedTable(t)
 	r := tableRegistry(t, d)
-	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": specShapeMain})
 	var got map[string]map[string]any
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
@@ -622,7 +620,6 @@ export async function run(maybe: string | undefined): Promise<void> {
 func TestResultNarrowing(t *testing.T) {
 	newReg := func() *testRegistry {
 		r := tableRegistry(t, derivedTable(t))
-		r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 		return r
 	}
 	t.Run("narrows", func(t *testing.T) {
@@ -635,7 +632,6 @@ func TestResultNarrowing(t *testing.T) {
 	// the stored specs type-check against it too.
 	t.Run("narrows through the fetch transport", func(t *testing.T) {
 		r := tableRegistry(t, derivedTable(t))
-		r.opts = append(r.opts, wiregen.WithTransportImport("./fetch-client.js"))
 		main := strings.ReplaceAll(resultNarrowingMain, "./api-client.js", "./fetch-client.js")
 		dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": main})
 		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
@@ -708,7 +704,6 @@ func TestConditionalOnlyTable(t *testing.T) {
 	d := derivedTable(t)
 	d.Endpoints = slices.DeleteFunc(d.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name != "covers.get" })
 	r := tableRegistry(t, d)
-	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": `import { coversGet } from "./client.gen.js";
 export const r = coversGet({ id: "a" }, "\"v1\"");
 `})

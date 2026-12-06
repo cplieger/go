@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/cplieger/go/chartdata/internal/gen"
 )
 
 // module is the chartdata module directory, from this package's.
@@ -28,7 +26,7 @@ func writeFile(t *testing.T, p string, data []byte) {
 func committedCopy(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, file := range []string{filepath.Join("contract", gen.TypesFile), "deadset-edges.json"} {
+	for _, file := range []string{typesFile, "deadset-edges.json"} {
 		data, err := os.ReadFile(filepath.Join(module, file))
 		if err != nil {
 			t.Fatal(err)
@@ -84,7 +82,7 @@ func TestRunKeepsHandEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	const description = "chartdata's edges, kept by hand"
-	hand := map[string]any{"because": "kept by hand", "provides": "go://github.com/cplieger/go/chartdata#BinsFrame", "used_by": "ts://./contract/frame.ts#BinsFrame"}
+	hand := map[string]any{"because": "kept by hand", "provides": "go://github.com/cplieger/go/chartdata#BinsFrame", "used_by": "ts://./contract/types.gen.ts#BinsFrame"}
 	doc["description"] = description
 	doc["edges"].(map[string]any)["hand/BinsFrame"] = hand
 	data, err = json.Marshal(doc)
@@ -117,8 +115,8 @@ func TestRunKeepsHandEdits(t *testing.T) {
 }
 
 // The contract is types only: CI's drift step stages every *.gen.* file the
-// generator leaves in the tree, so a decoder written beside frame.ts would
-// fail it.
+// generator leaves in the tree, so a decoder written beside the types file
+// would fail it.
 func TestRunWritesTypesOnly(t *testing.T) {
 	dir := committedCopy(t)
 	if err := run(t.Context(), module, dir); err != nil {
@@ -128,12 +126,12 @@ func TestRunWritesTypesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != gen.TypesFile {
+	if len(entries) != 1 || entries[0].Name() != filepath.Base(typesFile) {
 		var names []string
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		t.Errorf("contract holds %v, want only %s", names, gen.TypesFile)
+		t.Errorf("contract holds %v, want only %s", names, filepath.Base(typesFile))
 	}
 }
 

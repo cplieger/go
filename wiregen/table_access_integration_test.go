@@ -23,12 +23,10 @@ func recordedClient(t *testing.T, r *testRegistry, main string, opts ...wiregen.
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.opts = append(slices.Clone(r.opts), append([]wiregen.Option{wiregen.WithTransportImport("./api-client.ts")}, opts...)...)
+	r.opts = append(slices.Clone(r.opts), opts...)
 	dir := nodeModules(t, t.Context(), r, map[string]string{
-		"api-client.ts":   string(transport),
-		"decoders.gen.js": "export * from \"./decoders.gen.ts\";\n",
-		"hooks.mjs":       tsResolveHooks,
-		"main.ts":         main,
+		"api-client.ts": string(transport),
+		"main.ts":       main,
 	})
 	if err := os.MkdirAll(filepath.Join(dir, "node_modules"), 0o755); err != nil {
 		t.Fatal(err)
@@ -36,7 +34,7 @@ func recordedClient(t *testing.T, r *testRegistry, main string, opts ...wiregen.
 	if err := os.Symlink(filepath.Join(packages(t), "@cplieger"), filepath.Join(dir, "node_modules", "@cplieger")); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./hooks.mjs", "main.ts")...)
+	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "main.ts")...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -251,6 +249,5 @@ export const r = notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789
 func apiClientRegistry(t *testing.T) *testRegistry {
 	t.Helper()
 	r := tableRegistry(t, derivedTable(t))
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.js"))
 	return r
 }

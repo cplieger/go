@@ -19,9 +19,7 @@ import (
 // struct), the three recursion shapes (mutual cycle,
 // self slice, self map) and a discriminated union.
 func newArbRegistry() *testRegistry {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./test-validators.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[basic.Address](),
 		wiregen.TypeRef[basic.User](),
@@ -287,49 +285,30 @@ func TestGenerateArbitraries_RecursionThroughNestedSliceIsCapped(t *testing.T) {
 	}
 }
 
-// TestGenerate_ArbitrariesFileWrittenOnlyWhenNamed: the option is additive, so a
-// consumer that does not name the file gets exactly the files it got before.
-func TestGenerate_ArbitrariesFileWrittenOnlyWhenNamed(t *testing.T) {
-	t.Run("named", func(t *testing.T) {
-		dir := t.TempDir()
-		r := newArbRegistry()
-		r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
-		if err := r.generate(t.Context(), dir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.ReadFile(filepath.Join(dir, "arbitraries.gen.ts")); err != nil {
-			t.Fatalf("arbitraries file not written: %v", err)
-		}
-	})
-	t.Run("unnamed", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := newArbRegistry().generate(t.Context(), dir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.ReadFile(filepath.Join(dir, "arbitraries.gen.ts")); err == nil {
-			t.Error("arbitraries file written with no ArbitrariesFilename set")
-		}
-	})
-}
-
-// TestWithArbitrariesOptions: the file lands at the named path importing the
-// named module, and the import specifier defaults to fast-check.
-func TestWithArbitrariesOptions(t *testing.T) {
-	dir := t.TempDir()
-	r := newArbRegistry()
-	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbs.ts"), wiregen.WithArbitrariesImport("fast-check/lite"))
-	if err := r.generate(t.Context(), dir); err != nil {
-		t.Fatal(err)
-	}
-	named, err := os.ReadFile(filepath.Join(dir, "arbs.ts"))
-	if err != nil {
-		t.Fatalf("arbitraries file not written at arbs.ts: %v", err)
-	}
-	if !strings.Contains(string(named), `import fc from "fast-check/lite";`) {
-		t.Errorf("arbitraries import ignores WithArbitrariesImport; got:\n%s", firstLines(string(named), 5))
-	}
-	out := mustGen(t, newArbRegistry().arbitrariesFile)
-	if !strings.Contains(out, `import fc from "fast-check";`) {
-		t.Errorf("default arbitraries import is not fast-check; got:\n%s", firstLines(out, 5))
+// TestGenerate_ArbitrariesWrittenOnlyWhenAsked: the option is additive, so a
+// consumer that does not ask for the module gets exactly the files it got
+// before.
+func TestGenerate_ArbitrariesWrittenOnlyWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []wiregen.Option
+		want bool
+	}{
+		{"asked", []wiregen.Option{wiregen.WithArbitraries(true)}, true},
+		{"declined", []wiregen.Option{wiregen.WithArbitraries(false)}, false},
+		{"not named", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			r := newArbRegistry()
+			r.opts = append(r.opts, tc.opts...)
+			if err := r.generate(t.Context(), dir); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(filepath.Join(dir, "arbitraries.gen.ts"))
+			if got := err == nil; got != tc.want {
+				t.Errorf("arbitraries.gen.ts written = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
