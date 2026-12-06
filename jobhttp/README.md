@@ -65,7 +65,7 @@ ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
 
 Register `Trigger`, `JobState`, `Result` and `LineState` with `wiregen.StringEnum`, so your schema enumerates them.
 
-[`docs/jobhttp.md`](docs/jobhttp.md) covers the rows, the start rows, the idempotency store, the codes, the feed kinds and the quiescer.
+[`docs/jobhttp.md`](docs/jobhttp.md) covers the rows, the start rows, the idempotency store, the codes and the feed kinds.
 
 ## API
 
@@ -73,7 +73,6 @@ Register `Trigger`, `JobState`, `Result` and `LineState` with `wiregen.StringEnu
 - `Start` declares a start row and `BindStart` binds it to a kind.
 - `Keys` is the idempotency store that answers a start's key from its record and sends every other key to your store.
 - `CodeSpecs` declares the codes the rows answer.
-- `Quiescer` holds the executor during a snapshot swap.
 - `Proposal` answers a held proposal, or the `proposal_unknown` refusal, for an app's apply row.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/jobhttp).

@@ -1,6 +1,6 @@
 # jobhttp
 
-jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page covers each row, the start rows, the idempotency store, the codes, the feed kinds and the quiescer.
+jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page covers each row, the start rows, the idempotency store, the codes and the feed kinds.
 
 ## Two halves
 
@@ -101,7 +101,3 @@ ex, err := scheduler.NewExecutor(scheduler.Config[Payload]{
 ```
 
 The two kinds carry different facts under different names, because the client keeps one watermark per kind and a feed refuses one kind name in two sources.
-
-## The quiescer
-
-`Quiescer(e)` answers an `httpwire.Quiescer` for a snapshot swap's `Quiet` list. `QuietAll` holds the executor with `Hold(ctx, true)`, which ends every queued, running and yielded job as interrupted. `QuietWrites` holds it with `Hold(ctx, false)`, which changes no job.

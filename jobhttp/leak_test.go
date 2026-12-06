@@ -3,7 +3,6 @@ package jobhttp_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -145,12 +144,5 @@ func TestConfigErrorsCarryNoOperand(t *testing.T) {
 	}
 	if _, err := jobhttp.BindStart(ex, wirefixture.StartRow, markKind+"x", scheduler.TriggerAPI, startScan); err == nil || strings.Contains(err.Error(), markKind) {
 		t.Errorf("BindStart(an unknown kind) = %v, want a refusal that does not name the kind", err)
-	}
-	_, err := jobhttp.Quiescer(ex).Quiesce(t.Context(), httpwire.Quiet(97))
-	if err == nil || strings.Contains(err.Error(), "97") {
-		t.Errorf("Quiesce(Quiet 97) = %v, want a refusal that does not name the level", err)
-	}
-	if errors.Is(err, context.Canceled) {
-		t.Errorf("Quiesce(Quiet 97) = %v, want no cancellation", err)
 	}
 }

@@ -417,50 +417,6 @@ func TestInstantsAreRFC3339WithFraction(t *testing.T) {
 	}
 }
 
-func TestQuiescerCancelsYielded(t *testing.T) {
-	r := newRig(t, memrecords.New())
-	q := jobhttp.Quiescer(r.ex)
-	yielded := r.start(t, `{"target":"y","mode":"yield"}`, "k1")
-	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(yielded.ID)].Until.IsZero() })
-	running := r.start(t, `{"target":"a","mode":"block"}`, "k2")
-	eventually(t, "the second scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
-	queued := r.start(t, `{"target":"b","mode":"block"}`, "k3")
-
-	resume, err := q.Quiesce(context.Background(), httpwire.QuietWrites)
-	if err != nil {
-		t.Fatalf("Quiesce(QuietWrites) = %v", err)
-	}
-	if r.state(t, running.ID) != scheduler.StateRunning || r.state(t, queued.ID) != scheduler.StateQueued {
-		t.Error("QuietWrites changed a job")
-	}
-	resume()
-
-	resume, err = q.Quiesce(context.Background(), httpwire.QuietAll)
-	if err != nil {
-		t.Fatalf("Quiesce(QuietAll) = %v", err)
-	}
-	for _, id := range []string{yielded.ID, running.ID, queued.ID} {
-		if rec := r.record(t, id); rec.State != scheduler.StateEnded || rec.End.Result != scheduler.ResultInterrupted {
-			t.Errorf("job %s after QuietAll = %s %+v, want ended interrupted", id, rec.State, rec.End)
-		}
-	}
-	if len(r.ex.Live()) != 0 {
-		t.Errorf("QuietAll left live jobs: %+v", r.ex.Live())
-	}
-	if rec := r.do(http.MethodPost, "/api/scans", `{"target":"c"}`, "", "k4"); code(t, rec) != "queue_full" {
-		t.Errorf("a start while quiet = %d %s, want queue_full", rec.Code, rec.Body)
-	}
-	resume()
-	resume()
-	r.start(t, `{"target":"c"}`, "k5")
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := q.Quiesce(ctx, httpwire.QuietAll); err == nil {
-		t.Error("Quiesce on a done context answered no error")
-	}
-}
-
 // restated answers each record in its set state, as a read lands when the
 // executor has moved on: a record already ended while its callback still
 // reports, or one read queued just before its job starts. An empty state
