@@ -152,9 +152,6 @@ type Codecs struct {
 	ByKey map[MisleadingKey]bool `json:"by_key"`
 }
 
-// Millis is an integer a mapping gives its own wire form.
-type Millis int64
-
 // Digit is a bounded integer.
 type Digit int
 
@@ -169,7 +166,6 @@ type Quoted struct {
 	PP     **int   `json:"pp,string"`
 	Lvl    Level   `json:"lvl,string"`
 	F      float64 `json:"f,string"`
-	M      Millis  `json:"m,string"`
 	D      Digit   `json:"d,string"`
 }
 
@@ -214,3 +210,14 @@ func (Coded) MarshalText() ([]byte, error) { return []byte("one"), nil }
 
 // MarshalJSON implements json.Marshaler.
 func (Coded) MarshalJSON() ([]byte, error) { return []byte(`1`), nil }
+
+// HoldsJSON names an unregistered type that encodes through MarshalJSON.
+type HoldsJSON struct {
+	O JSONObj `json:"o"`
+}
+
+// Builtins holds the marshaler types wiregen writes itself.
+type Builtins struct {
+	At  time.Time       `json:"at"`
+	Raw json.RawMessage `json:"raw"`
+}

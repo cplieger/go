@@ -1075,8 +1075,6 @@ func urlScalar(f *fieldInfo) bool {
 	switch f.Kind {
 	case kindSlice, kindMap, kindStruct, kindRaw, kindBytes, kindRefused:
 		return false
-	case kindMapped:
-		return f.TSType == tsString || f.TSType == tsNumber || f.TSType == tsBoolean
 	}
 	return true
 }

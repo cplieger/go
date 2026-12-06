@@ -81,6 +81,8 @@ func TestRemoved(t *testing.T) {
 		"WireVersion",
 		"Registry.DocumentOnly", "generator.checkDocumentOnly", "generator.clientEndpoints", "generator.clientEvents", "astEngine.clientTypes", "generator.clientRoots", "astEngine.reachTS",
 		"Registry.TSNameOverride", "Registry.EnumTSNameOverride", "Registry.PathNameOverride", "generator.validateOverrideKeys", "generator.tsName", "generator.tsEnumName", "sanitizeTypeIdent",
+		"Registry.Mappings", "Mapping", "generator.validateMappingsUsed", "kindMapped",
+		"generator.mappingKey", "aliasKey", "mappedElemDecode", "arbMappedExpr", "usedIdents.opaqueExpr", "usedIdents.opaqueRefs", "isIdentReferenced", "isIdentChar",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {

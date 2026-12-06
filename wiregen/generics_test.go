@@ -353,17 +353,17 @@ func TestGenerics_Refusals(t *testing.T) {
 		{
 			"an unregistered instantiation as a field",
 			[]wiregen.Type{wiregen.TypeRef[generics.HasUnregistered]()},
-			[]string{inst("List[string]") + " is neither registered nor mapped"},
+			[]string{inst("List[string]") + " is not registered"},
 		},
 		{
 			"a field instance whose argument is another package's namesake",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]](), wiregen.TypeRef[generics.HasOtherPeers]()},
-			[]string{inst("List["+genericsPkg+"/other.Peer]") + " is neither registered nor mapped"},
+			[]string{inst("List["+genericsPkg+"/other.Peer]") + " is not registered"},
 		},
 		{
 			"a field instance whose derived name a declared type holds",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List_Peer](), wiregen.TypeRef[generics.HasPeerList]()},
-			[]string{inst("List["+genericsPkg+".Peer]") + " is neither registered nor mapped"},
+			[]string{inst("List["+genericsPkg+".Peer]") + " is not registered"},
 		},
 		{
 			"the generic declaration itself",
@@ -464,23 +464,6 @@ func TestGenerics_DottedPackageArgument(t *testing.T) {
 	r.Types = []wiregen.Type{wiregen.TypeRef[dotted.Peer](), wiregen.TypeRef[generics.List[dotted.Peer]]()}
 	out := mustGen(t, r.typesFile)
 	for _, want := range []string{"export interface List_Peer {", "items: Peer[];"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("types missing %q, got:\n%s", want, out)
-		}
-	}
-}
-
-// A Mappings key spelled with type arguments maps that instantiation, and
-// the generic's key maps every other one.
-func TestGenerics_MappingsKeys(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[generics.Holder]()}
-	r.Mappings = map[string]wiregen.Mapping{
-		genericsPkg + ".List[" + genericsPkg + ".Peer]": {TS: "ByInstance"},
-		genericsPkg + ".List":                           {TS: "ByGeneric"},
-	}
-	out := mustGen(t, r.typesFile)
-	for _, want := range []string{"peers: ByInstance;", "counts: ByGeneric;"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("types missing %q, got:\n%s", want, out)
 		}

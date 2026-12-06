@@ -22,8 +22,7 @@ type Union struct {
 	// Required maps a Cases key to the fields that case always sends, the
 	// payload included: the TS member drops `?`, OpenAPI requires it, and the
 	// decoder refuses it absent or null. A non-payload json.RawMessage keeps
-	// null as data; a Mapping's Decoder judges both, and with none only
-	// presence is checked. The server must write it; the tag, a field every
+	// null as data, so only its presence is checked. The server must write it; the tag, a field every
 	// case sends non-null, or one the case lacks is refused.
 	Required map[string][]string
 	Type     Type
@@ -313,7 +312,7 @@ func (e *astEngine) typedPayload(raw *fieldInfo, pt Type) *fieldInfo {
 		// A registered named map is referenced as one, its Elem nil.
 		f.Kind = kindMap
 	}
-	f.Elem, f.Bounds, f.Mapping, f.Refusals, f.InRefusals = nil, nil, nil, nil, nil
+	f.Elem, f.Bounds, f.Refusals, f.InRefusals = nil, nil, nil, nil
 	// A json.RawMessage can be null twice over: encoding/json writes its nil
 	// as null, which an omit option drops, and writes bytes holding null, such
 	// as a request null decoded into it, which no omit option sees. The nil is

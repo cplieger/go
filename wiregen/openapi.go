@@ -71,11 +71,6 @@ func (g *generator) validateOpenAPI() error {
 	if err := validateServers(g.o.servers); err != nil {
 		return err
 	}
-	for _, key := range slices.Sorted(maps.Keys(g.Mappings)) {
-		if g.Mappings[key].Schema == nil {
-			return fmt.Errorf("wiregen: mapping %s has no Schema, which the OpenAPI document needs", key)
-		}
-	}
 	return nil
 }
 
@@ -137,8 +132,7 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 	if err := checkDocumentRefs(written); err != nil {
 		return "", err
 	}
-	// The binder starts from this document, so one it cannot read (a
-	// Mapping's schema keyword or pattern outside its closed set) fails here
+	// The binder starts from this document, so one it cannot read fails here
 	// rather than at the app's start.
 	if _, err := httpwire.ParseSchema([]byte(out.String())); err != nil {
 		return "", fmt.Errorf("wiregen: the OpenAPI document is not one httpwire reads: %w", err)
@@ -313,10 +307,10 @@ func checkRef(doc any, m map[string]any, at string) error {
 	}
 	ref, ok := raw.(string)
 	if !ok {
-		return fmt.Errorf("wiregen: the $ref at %s is not a string; a Mappings Schema gives every $ref wiregen does not write", cmp.Or(at, "/"))
+		return fmt.Errorf("wiregen: the $ref at %s is not a string", cmp.Or(at, "/"))
 	}
 	if !resolvesIn(doc, ref) {
-		return fmt.Errorf("wiregen: the OpenAPI document's $ref %q at %s names nothing in the document; a Mappings Schema gives every $ref wiregen does not write", ref, cmp.Or(at, "/"))
+		return fmt.Errorf("wiregen: the OpenAPI document's $ref %q at %s names nothing in the document", ref, cmp.Or(at, "/"))
 	}
 	return nil
 }
@@ -647,8 +641,6 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	switch f.Kind {
 	case kindRaw:
 		return map[string]any{}
-	case kindMapped:
-		return maps.Clone(f.Mapping.Schema)
 	case kindEnum:
 		return map[string]any{kwRef: componentsRef + f.GoTypeName}
 	case kindStruct:

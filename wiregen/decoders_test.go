@@ -196,47 +196,6 @@ func TestDecoders_OptionalPassthroughKeepsNull(t *testing.T) {
 	}
 }
 
-// TestDecoders_OptionalMappedField: an optional field of a consumer-mapped
-// type reads an absent key or a null as absent, never calling the consumer's
-// decoder on it, then decodes through that decoder when one is mapped and
-// casts to the mapped TS type when not.
-func TestDecoders_OptionalMappedField(t *testing.T) {
-	const customID = "github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID"
-	cases := []struct {
-		name    string
-		decoder string
-		wants   []string
-	}{
-		{
-			name:    "decoder mapping",
-			decoder: "decodeCustomID",
-			wants: []string{
-				`const $v = own(o, "id");`,
-				`if ($v !== undefined && $v !== null) out.id = decodeCustomID(o, "id", "$.has_optional_mapped");`,
-			},
-		},
-		{
-			name:  "type mapping only",
-			wants: []string{`if ($v !== undefined && $v !== null) out.id = own(o, "id") as CustomRef;`},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newTestRegistry(
-				wiregen.WithValidatorsImport("./v.js"),
-			)
-			r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasOptionalMapped]()}
-			r.Mappings = map[string]wiregen.Mapping{customID: {TS: "CustomRef", Decoder: tc.decoder}}
-			dec := mustGen(t, r.decodersFile)
-			for _, want := range tc.wants {
-				if !strings.Contains(dec, want) {
-					t.Errorf("HasOptionalMapped decoder missing %q\n--- output ---\n%s", want, dec)
-				}
-			}
-		})
-	}
-}
-
 const integersPkg = "github.com/cplieger/go/wiregen/v3/testdata/integers"
 
 // Each integer decodes only as an integer within its declared Range, else

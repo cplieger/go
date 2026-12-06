@@ -12,7 +12,6 @@ import (
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums"
-	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
@@ -85,18 +84,6 @@ const given = await protoQuery(JSON.parse('{"__proto__":"x","constructor":"c"}')
 console.log(JSON.stringify([omitted.ok, given.ok, recorded.map((s) => s.path)]));
 `)
 		if want := `[true,true,["/p","/p?__proto__=x&constructor=c"]]` + "\n"; out != want {
-			t.Errorf("node output = %q, want %q", out, want)
-		}
-	})
-	t.Run("mapped element", func(t *testing.T) {
-		r := newTestRegistry()
-		r.Types = []wiregen.Type{wiregen.TypeRef[openapi.ProtoStamps]()}
-		r.Mappings = map[string]wiregen.Mapping{openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum"}}
-		out := runTS(t, r, map[string]string{"main.ts": `import { decodeProtoStamps } from "./decoders.gen.js";
-const d = decodeProtoStamps(JSON.parse('{"__proto__":[1,2]}'));
-console.log(JSON.stringify([Object.hasOwn(d, "__proto__"), d]));
-`})
-		if want := `[true,{"__proto__":[1,2]}]` + "\n"; out != want {
 			t.Errorf("node output = %q, want %q", out, want)
 		}
 	})

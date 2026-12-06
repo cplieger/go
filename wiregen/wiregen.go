@@ -73,14 +73,7 @@ type Registry struct {
 	Table *httpwire.Table
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
-	OpenAPI OpenAPIInfo
-	// Mappings replaces wiregen's reading of a Go type, keyed by its
-	// importpath.Name, with the consumer's own TS type, decoder and schema. An
-	// instantiation's key is importpath.Name[args], or its generic's key.
-	//
-	// A key no registered type's field reaches is a generation error listing
-	// every such key, so a misspelt key cannot leave a mapping silently off.
-	Mappings  map[string]Mapping
+	OpenAPI   OpenAPIInfo
 	Enums     []EnumRef
 	Types     []Type
 	Unions    []Union
@@ -88,19 +81,6 @@ type Registry struct {
 	// Events are the frames a types-only registry writes into the events
 	// module, by name; a Table gives its stream rows' own.
 	Events []Event
-}
-
-// Mapping is a Go type's wire form, written by the consumer for a type whose
-// encoding wiregen cannot read (a json.Marshaler, say).
-type Mapping struct {
-	// Schema is the value's JSON Schema; required when OpenAPI files are
-	// written. A $ref in it must be a string naming something in the document.
-	Schema map[string]any
-	// TS is the TS type expression the value has.
-	TS string
-	// Decoder is a TS expression called as (obj, key, path) that returns the
-	// field's value or throws; empty casts the value unchecked.
-	Decoder string
 }
 
 // EnumRef registers an enum by its type. Generate lists as members the
@@ -384,7 +364,6 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 		}
 	}
 	g.o.resolve()
-	g.Mappings = maps.Clone(r.Mappings)
 	g.Unions = slices.Clone(r.Unions)
 	for i := range g.Unions {
 		g.Unions[i].PayloadTypes = maps.Clone(g.Unions[i].PayloadTypes)
@@ -417,11 +396,6 @@ func (g *generator) validate() error {
 	if err := g.validateConstants(); err != nil {
 		return err
 	}
-	for _, key := range slices.Sorted(maps.Keys(g.Mappings)) {
-		if g.Mappings[key].TS == "" {
-			return fmt.Errorf("wiregen: mapping %s has no TS type", key)
-		}
-	}
 	if err := g.validateEvents(); err != nil {
 		return err
 	}
@@ -444,21 +418,6 @@ func (g *generator) validate() error {
 	}
 	g.taken = taken
 	return g.validateOpenAPI()
-}
-
-// validateMappingsUsed refuses a Mappings key no field the engine resolved
-// reached, listing every one in a single error.
-func (g *generator) validateMappingsUsed(e *astEngine) error {
-	var unused []string
-	for _, k := range slices.Sorted(maps.Keys(g.Mappings)) {
-		if !e.usedMappings[k] {
-			unused = append(unused, fmt.Sprintf("%q", k))
-		}
-	}
-	if len(unused) > 0 {
-		return fmt.Errorf("wiregen: Mappings keys no registered type's field reaches: %s", strings.Join(unused, ", "))
-	}
-	return nil
 }
 
 // typeNames and enums share one bare-name space, each name also the type's
@@ -635,9 +594,6 @@ func (r *Registry) render(ctx context.Context, opts []Option) (*generator, []gen
 	args, err := g.validateEndpointTypes(engine)
 	if err != nil {
 		return nil, nil, err
-	}
-	if mapErr := g.validateMappingsUsed(engine); mapErr != nil {
-		return nil, nil, mapErr
 	}
 	files, err := g.buildGenFiles(engine, args)
 	return g, files, err

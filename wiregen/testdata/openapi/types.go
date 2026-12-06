@@ -141,20 +141,9 @@ type Retime struct {
 	Shift Shift `json:"shift"`
 }
 
-// Stamp marshals itself, so only a mapping gives it a shape.
-type Stamp struct{ ms int64 }
-
-// MarshalJSON writes the stamp as an integer.
-func (s Stamp) MarshalJSON() ([]byte, error) { return json.Marshal(s.ms) }
-
-// Stamped carries a mapped type.
+// Stamped is the answer to a retime.
 type Stamped struct {
-	At Stamp `json:"at"`
-}
-
-// ProtoStamps holds mapped elements under a field named __proto__.
-type ProtoStamps struct {
-	S []Stamp `json:"__proto__"`
+	At int32 `json:"at"`
 }
 
 // BadRange declares Range on a string.

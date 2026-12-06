@@ -37,12 +37,11 @@ The generated files import each other by their paths relative to one another, so
 | `Types` | `[]Type` | Structs, and named maps (see [Type mapping](type-mapping.md#named-maps)), or instantiations of generic ones (see [Generic types](type-mapping.md#generic-types)), to generate types, decoders and schemas for. A type a row, event or union names joins them without being listed. |
 | `Enums` | `[]EnumRef` | Enums, each registered with `StringEnum[T]()` or `TextEnum[T]()`. See [Type mapping](type-mapping.md#enums). |
 | `Unions` | `[]Union` | Registered structs tagged by one field. See [Type mapping](type-mapping.md#unions). |
-| `Mappings` | `map[string]Mapping` | The consumer's own TypeScript type, decoder and schema for a Go type, keyed by full `importpath.Type`. See [Type mapping](type-mapping.md#mappings). |
 | `Events` | `[]Event` | The named frames of a registry with no `Table`. A non-empty list writes the events module. A `Table`'s stream rows give their own. |
 | `OpenAPI` | `OpenAPIInfo` | The document's title, version and description. Its security schemes are the `Table`'s `Schemes` that rows name, each row's requirements its `Access.Schemes`. |
 | `Constants` | `[]Const` | Integer constants to write into the constants file. |
 
-Types and enums are keyed by bare Go name, which is also their TypeScript name, so one name registered from two packages is refused: rename one, or register only one. A Go name TypeScript reserves, such as `object` or `let`, is refused too: rename the Go type. An instantiation whose derived name another registered type, enum or instantiation takes is refused too: rename the declared type, or register a named type in place of the instantiation. A `Mappings` key that no registered type's field reaches is a generation error that lists every such key, so a misspelt key cannot leave a mapping silently off. `Generate` reads the registry and never modifies it, so one `Registry` can be generated more than once.
+Types and enums are keyed by bare Go name, which is also their TypeScript name, so one name registered from two packages is refused: rename one, or register only one. A Go name TypeScript reserves, such as `object` or `let`, is refused too: rename the Go type. An instantiation whose derived name another registered type, enum or instantiation takes is refused too: rename the declared type, or register a named type in place of the instantiation. `Generate` reads the registry and never modifies it, so one `Registry` can be generated more than once.
 
 ## Helper types
 
@@ -80,13 +79,6 @@ type Union struct {
     Type         Type
     Tag          string
     Payload      string // "": no typed payload
-}
-
-// Mapping is a Go type's wire form, written by the consumer.
-type Mapping struct {
-    Schema  map[string]any // required when OpenAPI files are written
-    TS      string
-    Decoder string // called as (obj, key, path); empty casts unchecked
 }
 
 // Event is one named frame of an event-stream endpoint.

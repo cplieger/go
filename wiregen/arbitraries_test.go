@@ -16,7 +16,7 @@ import (
 
 // newArbRegistry is the arbitraries emitter's fixture: every field shape the
 // emitter routes on (enum, bytes, time, raw, interface, slice, map, embedded
-// struct, consumer-mapped type), the three recursion shapes (mutual cycle,
+// struct), the three recursion shapes (mutual cycle,
 // self slice, self map) and a discriminated union.
 func newArbRegistry() *testRegistry {
 	r := newTestRegistry(
@@ -31,8 +31,6 @@ func newArbRegistry() *testRegistry {
 		wiregen.TypeRef[basic.HasMap](),
 		wiregen.TypeRef[basic.HasJSONString](),
 		wiregen.TypeRef[basic.WithEmbedding](),
-		wiregen.TypeRef[basic.HasCustomMapped](),
-		wiregen.TypeRef[basic.HasMappedSlice](),
 		wiregen.TypeRef[edges.CycleA](),
 		wiregen.TypeRef[edges.CycleB](),
 		wiregen.TypeRef[edges.SelfSlice](),
@@ -45,11 +43,6 @@ func newArbRegistry() *testRegistry {
 	}
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status](), wiregen.StringEnum[basic.Priority](), wiregen.TextEnum[unions.Kind]()}
 	r.Unions = []wiregen.Union{timingUnion(), shapeUnion()}
-	r.Mappings = map[string]wiregen.Mapping{
-		// A mapping to a non-primitive TS type is the one shape wiregen has no
-		// model for, so it is the shape the fixture has to carry.
-		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "Record<string, string>"},
-	}
 	return r
 }
 

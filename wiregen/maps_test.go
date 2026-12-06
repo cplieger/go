@@ -363,16 +363,6 @@ func TestMapType_TextDecodersAccepted(t *testing.T) {
 	mustGen(t, r.decodersFile)
 }
 
-// A mapping replaces wiregen's reading of a type's wire form, so a request of
-// a text-only type that a mapping gives its own shape generates.
-func TestMapType_MappedTextDecoderAccepted(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
-	r := mapReg(t)
-	r.Table.Endpoints[0].Request = typ[maps.HasLevel]()
-	r.Mappings = map[string]wiregen.Mapping{pkg + ".Level": {TS: "string", Schema: map[string]any{"type": "string"}}}
-	mustGen(t, r.decodersFile)
-}
-
 // The PtrID fixture reads back only its prefixed form, so encoding/json's
 // decimal key is the refusal TestMapType_Refusals pins.
 func TestMapType_PtrIDFixture(t *testing.T) {

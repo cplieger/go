@@ -113,19 +113,14 @@ func writeDoc(w *strings.Builder, doc, indent string) {
 // --- decoders generation ---
 
 // usedIdents accumulates the identifiers decoder emission actually uses, so
-// the import/const header lines are derived from what was emitted rather than
-// re-discovered by scanning the emitted text (a heuristic that could match an
-// identifier inside an emitted string literal). The one place text scanning
-// survives is `opaque`: Mappings values are consumer-supplied TS
-// expressions emitted verbatim, so any contract helper, type name, or enum
-// const array they reference is found by scanning those (small) expressions —
-// never the generated body.
+// the import/const header lines come from what was emitted rather than from
+// scanning the emitted text, which could match an identifier inside an
+// emitted string literal.
 type usedIdents struct {
 	helpers  map[string]bool // validators-contract helpers called
 	types    map[string]bool // TS type / enum-type names referenced
 	enums    map[string]bool // Go enum names whose const value array is referenced
 	decoders map[string]bool // generated decoder functions referenced (client emission)
-	opaque   []string        // consumer-supplied mapping expressions emitted verbatim
 }
 
 func newUsedIdents() *usedIdents {
@@ -141,20 +136,6 @@ func (u *usedIdents) helper(name string)     { u.helpers[name] = true }
 func (u *usedIdents) typeRef(tsName string)  { u.types[tsName] = true }
 func (u *usedIdents) enumUse(goName string)  { u.enums[goName] = true }
 func (u *usedIdents) decoderRef(name string) { u.decoders[name] = true }
-func (u *usedIdents) opaqueExpr(expr string) {
-	u.opaque = append(u.opaque, expr)
-}
-
-// opaqueRefs reports whether any consumer-supplied mapping expression
-// references ident.
-func (u *usedIdents) opaqueRefs(ident string) bool {
-	for _, expr := range u.opaque {
-		if isIdentReferenced(expr, ident) {
-			return true
-		}
-	}
-	return false
-}
 
 func (g *generator) generateDecoders(w *strings.Builder, engine *astEngine) {
 	body, used := g.decoderBodies(engine)
@@ -191,7 +172,7 @@ func (g *generator) decoderBodies(engine *astEngine) (string, *usedIdents) {
 func (g *generator) emitHelperImports(w *strings.Builder, used *usedIdents, decoders bool) {
 	var names []string
 	for _, h := range validatorsExports[1:] {
-		if used.helpers[h] || used.opaqueRefs(h) {
+		if used.helpers[h] {
 			names = append(names, h)
 		}
 	}
@@ -215,7 +196,7 @@ func (g *generator) emitTypeImports(w *strings.Builder, used *usedIdents, engine
 	}
 	usedSet := map[string]bool{}
 	for _, n := range candidateNames {
-		if used.types[n] || used.opaqueRefs(n) {
+		if used.types[n] {
 			usedSet[n] = true
 		}
 	}
@@ -249,9 +230,9 @@ func (g *generator) emitEnumConsts(w *strings.Builder, used *usedIdents) {
 }
 
 // emitsEnumConst reports whether the decoders module declares enum name's
-// value array, which it does only where a decoder or mapping reads it.
+// value array, which it does only where a decoder reads it.
 func (g *generator) emitsEnumConst(used *usedIdents, name string) bool {
-	return used.enums[name] || used.opaqueRefs(g.enumConstName(name))
+	return used.enums[name]
 }
 
 func (g *generator) emitDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
@@ -286,7 +267,7 @@ func (g *generator) emitMapDecoder(w *strings.Builder, ti *typeInfo, tn, path st
 	used.helper(helperDecodeRecord)
 	used.typeRef(tn)
 	// The body's path, "$.x", is passed as the segment x under "$", so every
-	// nested path, a mapped decoder's included, names the body as a field's
+	// nested path names the body as a field's
 	// value would.
 	decode := helperDecodeRecord + "(v, " + g.elemDecoderExpr(ti.Map.Elem, strings.TrimPrefix(path, "$."), "$", used) + ", \"" + path + "\")"
 	w.WriteString("export const " + g.decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => v === null ? {} : " + decode + ";\n\n")
@@ -342,8 +323,7 @@ func ownRead(wn string, used *usedIdents) string {
 // reqDecode is reqExpr before the bound checks and the nullable guard.
 // refusesNull decides whether null is refused (presence.go); otherwise null
 // reaches it only as raw JSON, kept as data, or as encoding/json's nil
-// collection or []byte, which reads as empty. A mapped field is judged by
-// its Decoder, or with none only checked present.
+// collection or []byte, which reads as empty.
 func (g *generator) reqDecode(f *fieldInfo, path string, used *usedIdents) string {
 	wn := tsStringLiteral(f.WireName)
 	at := ", \"" + path + "\")"
@@ -362,13 +342,6 @@ func (g *generator) reqDecode(f *fieldInfo, path string, used *usedIdents) strin
 		return ownRead(wn, used) + " === null ? \"\" : reqStr(o, \"" + wn + "\"" + at
 	case kindSlice, kindMap:
 		return g.collectionDecode(f, wn, path, used)
-	case kindMapped:
-		if f.Mapping.Decoder != "" {
-			used.opaqueExpr(f.Mapping.Decoder)
-			return f.Mapping.Decoder + "(o, \"" + wn + "\"" + at
-		}
-		used.opaqueExpr(f.TSType)
-		return wholeRead(f, wn, path, used) + " as " + f.TSType
 	case kindEnum:
 		used.helper("reqOneOf")
 		used.enumUse(f.GoTypeName)
@@ -454,23 +427,6 @@ func (g *generator) elemDecoderExpr(elem *fieldInfo, wn, path string, used *used
 	return dec
 }
 
-// mappedElemDecode calls a mapped element's Decoder through a one-key
-// object under the field's escaped wire name wn, or casts it unchecked when
-// the mapping has none.
-func mappedElemDecode(elem *fieldInfo, wn, path string, used *usedIdents) string {
-	if elem.Mapping.Decoder == "" {
-		used.opaqueExpr(elem.TSType)
-		return "(v) => v as " + elem.TSType
-	}
-	used.opaqueExpr(elem.Mapping.Decoder)
-	// "__proto__" escapes to itself; as a literal key it sets the prototype.
-	key := "\"" + wn + "\""
-	if wn == protoKey {
-		key = "[" + key + "]"
-	}
-	return "(v) => " + elem.Mapping.Decoder + "({" + key + ": v} as globalThis.Record<string, unknown>, \"" + wn + "\", \"" + path + "\")"
-}
-
 // elemDecode is elemDecoderExpr before the element's bound checks and its
 // null guard. Each collection level with no pointer accepts null as empty,
 // as encoding/json writes a nil one, unless a Count lower bound refuses it.
@@ -490,8 +446,6 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 			return "(v) => " + decode
 		}
 		return "(v) => v === null ? " + empty + " : " + decode
-	case kindMapped:
-		return mappedElemDecode(elem, wn, path, used)
 	case kindStruct:
 		return g.decoderName(elem.GoTypeName)
 	case kindEnum:
@@ -693,15 +647,12 @@ func (g *generator) arbRecord(fields []*fieldInfo, indent string, recursive func
 		if !f.optional() {
 			required = append(required, "\""+tsStringLiteral(f.WireName)+"\"")
 		}
-		expr, note := g.arbFieldExpr(f)
+		expr := g.arbFieldExpr(f)
 		if fx, ok := fixed[f.WireName]; ok {
-			expr, note = fx, ""
+			expr = fx
 		}
 		if end := arbLeafEnd(f); leaf && end != "" {
-			expr, note = end, ""
-		}
-		if note != "" {
-			b.WriteString(indent + "    // " + note + "\n")
+			expr = end
 		}
 		b.WriteString(indent + "    " + tsLiteralKey(f.WireName) + ": " + expr + ",\n")
 	}
@@ -787,18 +738,14 @@ func reachableFrom(start []string, edges map[string][]string) map[string]bool {
 	return seen
 }
 
-// arbFieldExpr returns the arbitrary expression for one struct field, and a
-// note to emit above it when the expression is opaque. Each draw satisfies
-// the validator the field's decoder emits.
-func (g *generator) arbFieldExpr(f *fieldInfo) (expr, note string) {
-	expr = g.arbElemValue(f)
-	if f.Kind == kindMapped {
-		expr, note = arbMappedExpr(f.GoTypeName, f.TSType)
-	}
+// arbFieldExpr returns the arbitrary expression for one struct field. Each
+// draw satisfies the validator the field's decoder emits.
+func (g *generator) arbFieldExpr(f *fieldInfo) string {
+	expr := g.arbElemValue(f)
 	if f.nullable() && !f.optional() {
 		expr = "fc.option(" + expr + ", { nil: null })"
 	}
-	return expr, note
+	return expr
 }
 
 // arbElemExpr returns the arbitrary for a slice element or map value,
@@ -828,9 +775,6 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 			keys = fmt.Sprintf("fc.integer({ min: %d, max: %d }).map(globalThis.String)", r[0], r[1])
 		}
 		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem) + ", " + arbRecordConstraints + ")"
-	case kindMapped:
-		expr, _ := arbMappedExpr(f.GoTypeName, f.TSType)
-		return expr
 	case kindStruct:
 		return "tie(\"" + f.GoTypeName + "\")"
 	case kindEnum:
@@ -881,20 +825,6 @@ func arbBoundedPrim(tsType string, b *bounds) string {
 		expr = fmt.Sprintf("%s.filter((s) => new globalThis.TextEncoder().encode(s).length <= %d)", expr, b.maxBytes)
 	}
 	return expr
-}
-
-// arbMappedExpr renders a consumer-mapped type's arbitrary. A mapping to a
-// primitive TS type is honoured exactly; anything else is opaque, because the
-// mapping's shape lives in the consumer's TS expression and not in wiregen's
-// parsed model — so the value is an arbitrary JSON one and the annotation is a
-// cast, the same trust the emitted decoder's cast to T already extends.
-func arbMappedExpr(goTypeName, tsType string) (expr, note string) {
-	switch tsType {
-	case tsString, tsNumber, tsBoolean:
-		return arbPrim(tsType), ""
-	}
-	return "fc.jsonValue().filter((v) => v !== null) as unknown as fc.Arbitrary<" + tsType + ">",
-		"opaque: " + goTypeName + " is consumer-mapped, so its shape is not in wiregen's model"
 }
 
 // arbPrim is the arbitrary for a primitive TS type, mirroring primHelpers'

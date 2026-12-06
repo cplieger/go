@@ -59,19 +59,6 @@ func TestFieldDoc_scopedToDeclaringField(t *testing.T) {
 		"export interface Beta {\n  /** BetaPathDoc marks beta. */\n  path: string;\n}")
 }
 
-// TestTypeKey_fullyQualifiesNamedType pins that typeKey returns the full
-// "pkgpath.Name" for a named type with a package: a mapping keyed by the
-// SHORT name must therefore NOT match, so the field is refused as unmapped.
-func TestTypeKey_fullyQualifiesNamedType(t *testing.T) {
-	r := &Registry{}
-	r.Types = []Type{{PkgPath: basicPkg, Name: "HasCustomMapped"}}
-	r.Mappings = map[string]Mapping{"CustomID": {TS: "ShortMapped"}}
-	_, err := r.typesFile(t.Context())
-	if err == nil || !strings.Contains(err.Error(), basicPkg+".HasCustomMapped.ID: struct "+basicPkg+".CustomID is neither registered nor mapped") {
-		t.Errorf("a short-keyed mapping matched or the refusal is missing: %v", err)
-	}
-}
-
 // TestPackagesError_formatsErrorsWithAndWithoutPosition pins how packagesError
 // assembles a load/type-error message: an error carrying a source position is
 // rendered "wiregen: package <path>: <pos>: <msg>" (the position lets a

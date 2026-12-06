@@ -73,9 +73,6 @@ func fullReg(t testing.TB) *testRegistry {
 		Type: wiregen.TypeRef[openapi.Shift](), Tag: "kind",
 		Cases: map[string][]string{"none": {}, "shift": {"ms"}},
 	}}
-	r.Mappings = map[string]wiregen.Mapping{
-		openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"type": "integer"}},
-	}
 	r.OpenAPI.Title, r.OpenAPI.Version, r.OpenAPI.Description = "Fixture API", "0", "The fixture."
 	return r
 }
@@ -451,9 +448,6 @@ func TestOpenAPIOperations(t *testing.T) {
 			t.Errorf("error responses = %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
 		}
 	})
-	if got := prop(t, component(t, doc, "Stamped"), "at"); got != `{"type":"integer"}` {
-		t.Errorf("a mapped field's schema = %s, want the mapping's", got)
-	}
 }
 
 func TestOpenAPIRefusals(t *testing.T) {
@@ -463,9 +457,6 @@ func TestOpenAPIRefusals(t *testing.T) {
 		want string
 	}{
 		{"no title", func(r *testRegistry) { r.OpenAPI.Title = "" }, "needs Registry.OpenAPI's Title and Version"},
-		{"mapping without a schema", func(r *testRegistry) {
-			r.Mappings[openapiPkg+".Stamp"] = wiregen.Mapping{TS: "number"}
-		}, "mapping " + openapiPkg + ".Stamp has no Schema"},
 		{"one route twice", func(r *testRegistry) { row(t, r, "listItems").Path = "/api/events" }, "endpoints events and listItems are both GET /api/events"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -579,53 +570,6 @@ func collectRefs(v any) []string {
 	return out
 }
 
-// A Mappings Schema's $ref that is not a string or names no schema under
-// #/components/schemas/ is refused before any file is written; one naming
-// an emitted component passes. The binder reads a schema's $ref only as such
-// a name.
-func TestOpenAPI_refusesDanglingRef(t *testing.T) {
-	const notASchema = "names no schema under #/components/schemas/"
-	const at = "/components/schemas/Stamped/properties/at"
-	cases := map[string]struct {
-		ref  any
-		want string
-	}{
-		"a missing component":          {"#/components/schemas/Missing", `$ref "#/components/schemas/Missing" at ` + at},
-		"another document":             {"https://example.com/stamp.json", `$ref "https://example.com/stamp.json"`},
-		"a number":                     {1, `the $ref at ` + at + ` is not a string`},
-		"an index with a leading zero": {"#/components/schemas/ShiftInput/oneOf/01", `$ref "#/components/schemas/ShiftInput/oneOf/01"`},
-		"an index with a sign":         {"#/components/schemas/ShiftInput/oneOf/+0", `$ref "#/components/schemas/ShiftInput/oneOf/+0"`},
-		"the index past the end":       {"#/components/schemas/ShiftInput/oneOf/-", `$ref "#/components/schemas/ShiftInput/oneOf/-"`},
-		"a tilde escaping nothing":     {"#/paths/~1api~1items~1{id}/get/x-a~b", `$ref "#/paths/~1api~1items~1{id}/get/x-a~b"`},
-		"an emitted component":         {"#/components/schemas/Item", ""},
-		"an array element":             {"#/components/schemas/ShiftInput/oneOf/0", notASchema},
-		"a path item":                  {"#/paths/~1api~1items~1{id}", notASchema},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			r := fullReg(t)
-			r.Mappings = map[string]wiregen.Mapping{
-				openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"$ref": tc.ref}},
-			}
-			dir := t.TempDir()
-			tsDir := filepath.Join(dir, "ts")
-			err := r.Generate(t.Context(), append(r.opts, wiregen.WithTSDir(tsDir), wiregen.WithOpenAPIFiles(filepath.Join(dir, "openapi.json")))...)
-			if tc.want == "" {
-				if err != nil {
-					t.Fatalf("Generate refused a $ref naming a value: %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Generate = %v, want a refusal naming %s", err, tc.want)
-			}
-			if entries, _ := os.ReadDir(dir); len(entries) > 0 {
-				t.Errorf("a refused Generate wrote %d entries", len(entries))
-			}
-		})
-	}
-}
-
 // TestRefPropertyName: the keys of a schema's properties are payload names
 // (JSON Schema 2020-12, 10.3.2.1), so a member named "$ref" is no reference,
 // while a $ref inside a property's schema is still checked.
@@ -646,13 +590,6 @@ func TestRefPropertyName(t *testing.T) {
 		if got := mustJSON(t, doc["servers"]); got != `[{"url":"http://{$ref}/","variables":{"$ref":{"default":"h"}}}]` {
 			t.Errorf("servers = %s", got)
 		}
-	})
-	t.Run("a dangling $ref under properties is refused", func(t *testing.T) {
-		r := fullReg(t)
-		r.Mappings = map[string]wiregen.Mapping{openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: map[string]any{
-			"type": "object", "properties": map[string]any{"ms": map[string]any{"$ref": "#/components/schemas/Missing"}},
-		}}}
-		requireGenerateError(t, r, `$ref "#/components/schemas/Missing" at /components/schemas/Stamped/properties/at/properties/ms names nothing in the document; a Mappings Schema gives every $ref wiregen does not write`)
 	})
 }
 

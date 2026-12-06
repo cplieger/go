@@ -192,17 +192,6 @@ func TestUnion_RecursiveArbitraryCapped(t *testing.T) {
 	}
 }
 
-// TestMappings_UnreachedKeyIsRefused pins that a Mappings key no registered
-// type's field reaches is a generation error naming it.
-func TestMappings_UnreachedKeyIsRefused(t *testing.T) {
-	r := unionReg()
-	r.Mappings = map[string]wiregen.Mapping{"example.com/nowhere.Thing": {TS: "string"}}
-	_, err := r.typesFile(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "no registered type's field reaches") || !strings.Contains(err.Error(), `"example.com/nowhere.Thing"`) {
-		t.Fatalf("Generate = %v, want an error naming the unreached Mappings key", err)
-	}
-}
-
 // TestGenerate_NilRegistryOrContext pins the documented error in place of a
 // panic.
 func TestGenerate_NilRegistryOrContext(t *testing.T) {
@@ -412,8 +401,7 @@ func TestUnion_PayloadTypeNotAStruct(t *testing.T) {
 	}
 }
 
-// A payload type with its own MarshalJSON is refused under its role, with
-// the one fix a role can take: Mappings cannot stand in for a payload type.
+// A payload type with its own MarshalJSON is refused under its role.
 func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 	r := newTestRegistry()
 	u := commandUnion()
@@ -421,8 +409,8 @@ func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 	r.Unions = []wiregen.Union{u}
 	err := r.generate(t.Context(), t.TempDir())
 	want := `github.com/cplieger/go/wiregen/v3/testdata/unions.Custom: is the union case "create" payload type, but implements json.Marshaler`
-	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "Mappings") {
-		t.Errorf("Generate() error = %v, want %q and no Mappings hint", err, want)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Generate() error = %v, want %q", err, want)
 	}
 }
 

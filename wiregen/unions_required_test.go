@@ -348,14 +348,11 @@ func TestGolden_UnionRequired(t *testing.T) {
 const unionsPkg = "github.com/cplieger/go/wiregen/v3/testdata/unions"
 
 // parcelReg registers the Parcel union: full requires each nullable or
-// omittable field and the mapped one, empty leaves them to their own rule.
+// omittable field, empty leaves them to their own rule.
 func parcelReg() *testRegistry {
 	r := newTestRegistry()
-	r.Mappings = map[string]wiregen.Mapping{
-		unionsPkg + ".Stamp": {TS: "number", Schema: map[string]any{"type": "integer"}},
-	}
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Labels]()}
-	fields := []string{"data", "tags", "labels", "at"}
+	fields := []string{"data", "tags", "labels"}
 	r.Unions = []wiregen.Union{{
 		Type: wiregen.TypeRef[unions.Parcel](), Tag: "kind",
 		Cases:    map[string][]string{"empty": fields, "full": fields},
@@ -366,8 +363,7 @@ func parcelReg() *testRegistry {
 }
 
 // In the case that lists them, a []byte, slice and named map are read
-// with no null-to-empty fallback, so null is refused, and a mapped field
-// with no Decoder is checked present; the case that does not list them
+// with no null-to-empty fallback, so null is refused; the case that does not list them
 // reads each as optional.
 func TestUnionRequired_NullableFieldsDecoder(t *testing.T) {
 	out := mustGen(t, parcelReg().decodersFile)
@@ -376,7 +372,6 @@ func TestUnionRequired_NullableFieldsDecoder(t *testing.T) {
 		`data: reqStr(o, "data", "$.parcel"),`,
 		`tags: decodeArray(own(o, "tags"), `,
 		`labels: decodeLabels(asObject(own(o, "labels"), "$.parcel.labels")),`,
-		`at: reqRaw(o, "at", "$.parcel") as number,`,
 	} {
 		if !strings.Contains(full, want) {
 			t.Errorf("case full missing %q:\n%s", want, full)
@@ -386,7 +381,7 @@ func TestUnionRequired_NullableFieldsDecoder(t *testing.T) {
 		t.Errorf("case full still reads a listed field as optional or null as empty:\n%s", full)
 	}
 	empty := caseBlock(t, out, "empty")
-	for _, f := range []string{"data", "tags", "labels", "at"} {
+	for _, f := range []string{"data", "tags", "labels"} {
 		if !strings.Contains(empty, `const $v = own(o, "`+f+`");`) {
 			t.Errorf("case empty does not read %s as optional:\n%s", f, empty)
 		}
@@ -401,7 +396,7 @@ func TestUnionRequired_NullableFieldsOpenAPI(t *testing.T) {
 	withRows(t, r, httpwire.Endpoint{Name: "putParcel", Method: "POST", Path: "/api/parcel", Request: typ[unions.Parcel](), Response: typ[unions.Parcel]()})
 	doc := mustGen(t, r.openapiFile)
 	for _, name := range []string{"Parcel.full", "ParcelInput.full"} {
-		if got := requiredOf(t, component(t, doc, name)); !slices.Equal(got, []string{"at", "data", "kind", "labels", "tags"}) {
+		if got := requiredOf(t, component(t, doc, name)); !slices.Equal(got, []string{"data", "kind", "labels", "tags"}) {
 			t.Errorf("%s required = %v, want every field", name, got)
 		}
 	}
@@ -415,10 +410,10 @@ func TestUnionRequired_NullableFieldsOpenAPI(t *testing.T) {
 	}
 	s := compiled(t, doc, "#/components/schemas/ParcelInput")
 	for body, ok := range map[string]bool{
-		`{"kind":"full","data":"","tags":[],"labels":{},"at":1}`:   true,
-		`{"kind":"full","data":"","tags":null,"labels":{},"at":1}`: false,
-		`{"kind":"full","data":"","labels":{},"at":1}`:             false,
-		`{"kind":"empty","data":null,"tags":null,"labels":null}`:   true,
+		`{"kind":"full","data":"","tags":[],"labels":{}}`:        true,
+		`{"kind":"full","data":"","tags":null,"labels":{}}`:      false,
+		`{"kind":"full","data":"","labels":{}}`:                  false,
+		`{"kind":"empty","data":null,"tags":null,"labels":null}`: true,
 		`{"kind":"empty"}`: true,
 	} {
 		if err := validates(t, s, body); (err == nil) != ok {

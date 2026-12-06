@@ -230,46 +230,6 @@ func jsString(s string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// isIdentReferenced reports whether ident occurs in body with identifier
-// boundaries on both sides. Import/const selection is owned by the
-// usedIdents collector (identifiers recorded at their emission sites), so
-// this scan runs ONLY over the consumer-supplied Mappings
-// expressions (usedIdents.opaque) — never over the generated body, whose
-// string literals (wire names, paths) could false-positively match.
-func isIdentReferenced(body, ident string) bool {
-	if ident == "" {
-		return false
-	}
-	for i := 0; i < len(body); {
-		j := strings.Index(body[i:], ident)
-		if j < 0 {
-			return false
-		}
-		j += i
-		if j > 0 {
-			c := body[j-1]
-			if isIdentChar(c) {
-				i = j + len(ident)
-				continue
-			}
-		}
-		end := j + len(ident)
-		if end < len(body) {
-			c := body[end]
-			if isIdentChar(c) {
-				i = end
-				continue
-			}
-		}
-		return true
-	}
-	return false
-}
-
-func isIdentChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
-}
-
 func enumNamesSlice(m map[string]enumDef) []string {
 	return slices.Sorted(maps.Keys(m))
 }

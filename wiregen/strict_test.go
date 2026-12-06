@@ -146,14 +146,45 @@ func TestStrictMarshalers(t *testing.T) {
 	})
 }
 
+// A field whose type writes itself through MarshalJSON has no shape wiregen
+// can read, so it is refused naming the field; the types encoding/json
+// writes specially and wiregen maps itself still generate.
+func TestMarshalerRefused(t *testing.T) {
+	t.Run("an unregistered json.Marshaler field is refused", func(t *testing.T) {
+		err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.HoldsJSON]()))
+		wantRefusals(t, err, "HoldsJSON.O")
+		if err != nil && !strings.Contains(err.Error(), strictPkg+".JSONObj implements json.Marshaler") {
+			t.Errorf("refusal does not name the marshaler:\n%v", err)
+		}
+		if err != nil && strings.Contains(err.Error(), "Mappings") {
+			t.Errorf("refusal names Mappings, which no longer exists:\n%v", err)
+		}
+	})
+	t.Run("a registered json.Marshaler type names no Mappings", func(t *testing.T) {
+		err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.JSONObj]()))
+		if err == nil || !strings.Contains(err.Error(), strictPkg+".JSONObj: is registered, but implements json.Marshaler") {
+			t.Fatalf("want the registered marshaler refused, got %v", err)
+		}
+		if strings.Contains(err.Error(), "Mappings") {
+			t.Errorf("refusal names Mappings, which no longer exists:\n%v", err)
+		}
+	})
+	t.Run("time.Time and json.RawMessage generate", func(t *testing.T) {
+		out := mustGen(t, strictReg(nil, wiregen.TypeRef[strict.Builtins]()).typesFile)
+		for _, want := range []string{"at: string;", "raw: unknown;"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("types file lacks %q:\n%s", want, out)
+			}
+		}
+	})
+}
+
 // The ,string option applies where encoding/json applies it, a boolean,
 // number or string under at most one pointer with no marshaler, and is
 // refused elsewhere, where encoding/json ignores it.
 func TestStrictQuoted(t *testing.T) {
-	r := strictReg(nil, wiregen.TypeRef[strict.Quoted]())
-	r.Mappings = map[string]wiregen.Mapping{strictPkg + ".Millis": {TS: "number", Decoder: "reqNum"}}
-	err := generateErr(t, r)
-	wantRefusals(t, err, "Quoted.Values", "Quoted.PP", "Quoted.Lvl", "Quoted.M", "Quoted.D")
+	err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Quoted]()))
+	wantRefusals(t, err, "Quoted.Values", "Quoted.PP", "Quoted.Lvl", "Quoted.D")
 	if err != nil {
 		for _, ok := range []string{"Quoted.N:", "Quoted.P:", "Quoted.F:"} {
 			if strings.Contains(err.Error(), ok) {

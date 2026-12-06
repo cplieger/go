@@ -29,7 +29,6 @@ var (
 	_ basic.HasBytes
 	_ basic.HasOmitzero
 	_ basic.HasJSONString
-	_ basic.HasCustomMapped
 	_ basic.HasTime
 	_ basic.HasRaw
 	_ basic.HasMap
@@ -445,66 +444,6 @@ func TestJSONStringTag(t *testing.T) {
 	dec := mustGen(t, r.decodersFile)
 	if !strings.Contains(dec, "reqStr(o, \"big_id\"") {
 		t.Errorf("json:\",string\" decoder should use reqStr, got:\n%s", dec)
-	}
-}
-
-func TestMappings(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasCustomMapped]()}
-	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
-	}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "  id: string;") {
-		t.Errorf("the mapping should type CustomID as string, got:\n%s", out)
-	}
-	dec := mustGen(t, r.decodersFile)
-	if !strings.Contains(dec, "reqStr(o, \"id\"") {
-		t.Errorf("the mapping's decoder should decode CustomID, got:\n%s", dec)
-	}
-}
-
-// TestMappings_CollectionElement pins the mapped-element routing: a
-// slice of a mapped type decodes per element through
-// decodeArray — never as a whole-field scalar mapped call, which would hand
-// the raw array to a scalar decoder — and the element decoder's synthesized
-// single-key object carries the real wire name and type path so its error
-// messages locate the actual field (the index prefix comes from decodeArray).
-func TestMappings_CollectionElement(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasMappedSlice]()}
-	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string", Decoder: "reqStr"},
-	}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "  ids: string[];") {
-		t.Errorf("mapped slice element should type as string[], got:\n%s", out)
-	}
-	dec := mustGen(t, r.decodersFile)
-	want := `ids: own(o, "ids") === null ? [] : decodeArray(own(o, "ids"), (v) => reqStr({"ids": v} as globalThis.Record<string, unknown>, "ids", "$.has_mapped_slice"), "$.has_mapped_slice.ids"),`
-	if !strings.Contains(dec, want) {
-		t.Errorf("mapped slice should decode per element, missing %q, got:\n%s", want, dec)
-	}
-	if strings.Contains(dec, `ids: reqStr(o, "ids"`) {
-		t.Errorf("mapped slice must not decode as a whole-field scalar mapped call, got:\n%s", dec)
-	}
-}
-
-func TestMappingsWithoutDecoder(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasCustomMapped]()}
-	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "string"},
-	}
-	dec := mustGen(t, r.decodersFile)
-	if !strings.Contains(dec, `id: reqRaw(o, "id", "$.has_custom_mapped") as string,`) {
-		t.Errorf("a required field mapped without a decoder should be checked present, then cast, got:\n%s", dec)
 	}
 }
 

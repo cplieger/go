@@ -24,11 +24,6 @@ import (
 
 const oraclePkg = "github.com/cplieger/go/wiregen/v3/testdata/oracle"
 
-var oracleMappings = map[string]wiregen.Mapping{
-	oraclePkg + ".Stamp":  {TS: "number", Decoder: "reqNum", Schema: map[string]any{"type": "integer"}},
-	oraclePkg + ".Millis": {TS: "number", Decoder: "reqNum", Schema: map[string]any{"type": "integer"}},
-}
-
 // oracleCase is one registry the oracle runs: its response and request body
 // types, each drawn from by the value generator.
 type oracleCase struct {
@@ -48,7 +43,6 @@ func newOracleCase(tb testing.TB, response, request []reflect.Type, more ...wire
 	r := withRows(tb, newTestRegistry(), rows...)
 	r.Types = more
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[oracle.Color](), wiregen.TextEnum[oracle.Level]()}
-	r.Mappings = oracleMappings
 	return oracleCase{reg: r, response: response, request: request}
 }
 
@@ -393,9 +387,6 @@ func TestOracle_acceptedOrRefusedByField(t *testing.T) {
 		"embedded pointer to an unexported struct in a request": {
 			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedReqEmbedPtr]()}), "SeedReqEmbedPtr.hidden.H",
 		},
-		"a mapped type under ,string": {
-			newOracleCase(t, []reflect.Type{reflect.TypeFor[oracle.SeedQuotedMapped]()}, nil), "SeedQuotedMapped.M",
-		},
 		"a text marshaler with no UnmarshalText in a request": {
 			newOracleCase(t, nil, []reflect.Type{reflect.TypeFor[oracle.SeedTextNoUnmarshal]()}), "SeedTextNoUnmarshal.L",
 		},
@@ -494,7 +485,6 @@ func newValueGen(r *rand.Rand) *valueGen {
 		reflect.TypeFor[oracle.Color]():    pick(oracle.Red, oracle.Blue),
 		reflect.TypeFor[oracle.Level]():    pick(oracle.Low, oracle.High),
 		reflect.TypeFor[oracle.Text]():     func() reflect.Value { return reflect.ValueOf(oracle.NewText(g.str())) },
-		reflect.TypeFor[oracle.Stamp]():    func() reflect.Value { return reflect.ValueOf(oracle.NewStamp(g.r.Int64N(1 << 53))) },
 		reflect.TypeFor[json.RawMessage](): pick(json.RawMessage(nil), json.RawMessage(`null`), json.RawMessage(`1`), json.RawMessage(`"x"`), json.RawMessage(`[1,{"a":null}]`), json.RawMessage(`{}`)),
 		timeType:                           g.time,
 	}

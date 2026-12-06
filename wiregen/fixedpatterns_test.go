@@ -10,7 +10,6 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
-	"github.com/cplieger/go/wiregen/v3/testdata/openapi"
 	"github.com/cplieger/go/wiregen/v3/testdata/patterns"
 )
 
@@ -151,44 +150,4 @@ func TestGoldenDocumentsParse(t *testing.T) {
 			}
 		})
 	}
-}
-
-// stampedReg registers Stamped, whose field's schema is the Mapping schema.
-func stampedReg(schema map[string]any) *testRegistry {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[openapi.Stamped]()}
-	r.Mappings = map[string]wiregen.Mapping{openapiPkg + ".Stamp": {TS: "number", Decoder: "reqNum", Schema: schema}}
-	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "1"}
-	return r
-}
-
-// A Mapping's schema reaches the document as written, so Generate holds it to
-// what httpwire's ParseSchema reads: a pattern of its own or a keyword
-// outside the closed set is refused, naming the place.
-func TestMappingSchemaHeldToParseSchema(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		schema map[string]any
-		want   string
-	}{
-		{"an app pattern", map[string]any{"type": "string", "pattern": "^[a-z]+$"}, `/components/schemas/Stamped/properties/at: pattern "^[a-z]+$" is not one of the fixed wire patterns`},
-		{"a keyword outside the set", map[string]any{"type": "integer", "multipleOf": 5}, `/components/schemas/Stamped/properties/at`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := stampedReg(tc.schema)
-			_, err := r.openapiFile(t.Context())
-			if err == nil {
-				t.Fatal("Generate accepted a document httpwire cannot read")
-			}
-			for _, want := range []string{"wiregen: the OpenAPI document is not one httpwire reads", tc.want} {
-				if !strings.Contains(err.Error(), want) {
-					t.Errorf("error = %v, want it to name %q", err, want)
-				}
-			}
-		})
-	}
-	t.Run("a schema inside the set", func(t *testing.T) {
-		r := stampedReg(map[string]any{"type": "string", "maxLength": 20, "pattern": httpwire.PatternJSONInt})
-		mustGen(t, r.openapiFile)
-	})
 }

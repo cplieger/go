@@ -48,9 +48,8 @@ type embedInfo struct {
 // rules; every emitter reads it and none re-derives a rule.
 type fieldInfo struct {
 	// Elem is a slice's element or a map's value, planned like a field.
-	Elem    *fieldInfo
-	Bounds  *bounds  // from the field type's bound methods; nil: none
-	Mapping *Mapping // the Registry.Mappings entry of a kindMapped value
+	Elem   *fieldInfo
+	Bounds *bounds // from the field type's bound methods; nil: none
 	// KeyRange is an integer map key's range, which encoding/json writes and
 	// reads as decimal text; nil for a string or encoding.TextMarshaler key.
 	KeyRange *[2]int64
@@ -68,8 +67,7 @@ type fieldInfo struct {
 	TSType   string
 	Doc      string // JSDoc for the field
 	Const    string // the one value a wiregen const tag pins; "" for none
-	// GoTypeName keys the registered struct, enum or Mappings entry a value
-	// names.
+	// GoTypeName keys the registered struct or enum a value names.
 	GoTypeName string
 	// InRefusals are why encoding/json cannot decode this field, which
 	// refuse it only in a type a request carries.
@@ -110,7 +108,6 @@ const (
 	kindRaw    // any JSON value
 	kindEnum
 	kindStruct // a registered struct
-	kindMapped
 	kindSlice
 	kindMap
 )
@@ -124,9 +121,8 @@ func (fi *fieldInfo) refuse(reason string) {
 
 // astEngine loads Go packages and resolves type information from source.
 type astEngine struct {
-	byName       map[string]*typeInfo
-	pkgs         map[string]*packages.Package
-	usedMappings map[string]bool // the Mappings keys a resolved field reached
+	byName map[string]*typeInfo
+	pkgs   map[string]*packages.Package
 	// expanding holds the unregistered named types being planned inline, so
 	// one that reaches itself is refused rather than expanded without end.
 	expanding map[string]bool
@@ -140,7 +136,7 @@ type astEngine struct {
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
-	e := &astEngine{gen: g, byName: make(map[string]*typeInfo), usedMappings: make(map[string]bool), expanding: make(map[string]bool)}
+	e := &astEngine{gen: g, byName: make(map[string]*typeInfo), expanding: make(map[string]bool)}
 
 	pkgPaths := g.rootPackages()
 	if len(pkgPaths) == 0 {
@@ -625,7 +621,7 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 	case c != codecPlain && role != "":
 		e.refusals = append(e.refusals, full+": is the "+role+", but "+c.why()+"; drop the method")
 	case c != codecPlain:
-		e.refusals = append(e.refusals, full+": is registered, but "+c.why()+"; map it with Mappings or drop the method")
+		e.refusals = append(e.refusals, full+": is registered, but "+c.why()+"; drop the method")
 	}
 	if mp != nil {
 		e.resolveMapTypeInfo(ti, mp, full)
@@ -928,8 +924,6 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 // encoding, held to that encoding's grammar.
 func (fi *fieldInfo) quote() {
 	switch {
-	case fi.Kind == kindMapped:
-		fi.refuse("a Mappings entry states this field's wire form, which the ,string option rewrites as text; drop the option or the mapping")
 	case fi.Bounds != nil:
 		fi.refuse("is bounded, and a ,string field crosses as text its bounds do not describe")
 	case fi.Kind != kindRefused:
@@ -1042,13 +1036,6 @@ func (e *astEngine) resolveInto(t types.Type, fi *fieldInfo) {
 		fi.refuse("a time.Duration encodes as integer nanoseconds; send int64 milliseconds")
 		return
 	}
-	key := e.gen.mappingKey(t)
-	if m, ok := e.gen.Mappings[key]; ok {
-		e.usedMappings[key] = true
-		fi.Kind, fi.TSType, fi.Mapping, fi.GoTypeName = kindMapped, m.TS, &m, key
-		fi.needDecoder(t)
-		return
-	}
 	switch ut := t.(type) {
 	case *types.Alias:
 		e.resolveInto(types.Unalias(ut), fi)
@@ -1120,7 +1107,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		fi.needDecoder(ut)
 	case codecPlain:
 		if _, ok := ut.Underlying().(*types.Struct); ok {
-			fi.refuse("struct " + fullName + " is neither registered nor mapped")
+			fi.refuse("struct " + fullName + " is not registered")
 			return
 		}
 		if !e.resolveInline(ut, fullName, fi) {
@@ -1128,7 +1115,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		}
 		fi.needDecoder(ut)
 	default:
-		fi.refuse(fullName + " " + codec.why() + "; map it with Mappings")
+		fi.refuse(fullName + " " + codec.why())
 		return
 	}
 	e.applyBounds(ut, fullName, fi)
@@ -1206,9 +1193,7 @@ func (fi *fieldInfo) needDecoder(t types.Type) {
 			fi.InRefusals = append(fi.InRefusals, t.String()+" implements encoding.TextMarshaler but not encoding.TextUnmarshaler, so encoding/json cannot decode it")
 		}
 	case codecPlain:
-		// A mapping replaces wiregen's reading of the wire form, so its
-		// claim stands unchecked, as every mapping's does.
-		if why := textOnlyDecoder(t); why != "" && fi.Kind != kindMapped {
+		if why := textOnlyDecoder(t); why != "" {
 			fi.InRefusals = append(fi.InRefusals, why)
 		}
 	}
@@ -1575,41 +1560,6 @@ func typeKey(t types.Type) string {
 	default:
 		return t.String()
 	}
-}
-
-// mappingKey returns the Mappings key for t: its resolved importpath.Type,
-// or for an alias the alias's own spelling when Mappings holds that. go/types
-// resolves an alias past its name, and the stdlib re-homes types behind
-// aliases (json.RawMessage became an alias of jsontext.Value in Go 1.27), so
-// a mapping keyed by the spelling the consumer's source shows must still match.
-// An instantiation matches importpath.Name[args] before its generic's key,
-// which typeKey names it by and which maps every instantiation.
-func (g *generator) mappingKey(t types.Type) string {
-	if a, ok := t.(*types.Alias); ok {
-		if alias := aliasKey(a); alias != "" {
-			if _, ok := g.Mappings[alias]; ok {
-				return alias
-			}
-		}
-	}
-	if n, ok := types.Unalias(t).(*types.Named); ok && n.TypeArgs().Len() > 0 {
-		if sp, ok := spellingOf(n); ok {
-			if _, ok := g.Mappings[sp.text()]; ok {
-				return sp.text()
-			}
-		}
-	}
-	return typeKey(t)
-}
-
-// aliasKey returns the importpath.Type spelling of an alias declaration, or ""
-// for a universe alias (any, byte, rune), which has no package to name.
-func aliasKey(a *types.Alias) string {
-	obj := a.Obj()
-	if obj.Pkg() == nil {
-		return ""
-	}
-	return obj.Pkg().Path() + "." + obj.Name()
 }
 
 func basicKind(b *types.Basic) (kind wireKind, ts string) {
