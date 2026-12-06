@@ -172,7 +172,7 @@ func TestMapErrorAnswersInternalErrorForAWiringBug(t *testing.T) {
 	}{
 		"an Error outside the union":    {&httpwire.Error{Code: "job_busy", Message: "busy"}, []string{"row=jobs.get", "code=job_busy"}},
 		"an Error with an empty code":   {&httpwire.Error{Message: "what"}, []string{"row=jobs.get"}},
-		"an error matching no owner":    {errUnmapped, []string{"row=jobs.get", "secret.db"}},
+		"an error matching no owner":    {errUnmapped, []string{"row=jobs.get", "error_type=*errors.errorString"}},
 		"a nil Error pointer":           {(*httpwire.Error)(nil), []string{"row=jobs.get"}},
 		"an owner sentinel kept inside": {errLocked, []string{"row=jobs.get"}},
 	} {

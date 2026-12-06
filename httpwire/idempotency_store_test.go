@@ -147,7 +147,7 @@ func TestNewBindsOneStorePerAPI(t *testing.T) {
 	t.Run("a failed sweep is logged", func(t *testing.T) {
 		s := &faultStore{memStore: newMemStore(), sweep: errors.New("sweep failed")}
 		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
-		if !kf.log.has("ERROR", "sweep failed") {
+		if !kf.log.has("ERROR", "could not sweep", "error_type=*errors.errorString") {
 			t.Errorf("log %q, want an ERROR line naming the sweep's error", kf.log.all())
 		}
 	})
@@ -362,14 +362,14 @@ func TestStoreErrors(t *testing.T) {
 	t.Run("load", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: &faultStore{memStore: newMemStore(), load: errors.New("disk gone")}}, nil)
 		rec := kf.quickJob(testKey("l"))
-		if codeOf(t, rec) != "store_unavailable" || kf.runsOf("jobs.quick") != 0 || !kf.log.has("ERROR", "row=jobs.quick", "disk gone") {
+		if codeOf(t, rec) != "store_unavailable" || kf.runsOf("jobs.quick") != 0 || !kf.log.has("ERROR", "row=jobs.quick", "error_type=*errors.errorString") {
 			t.Errorf("answered %d %s after %d runs, log %q; want store_unavailable, no run, an ERROR line", rec.Code, rec.Body, kf.runsOf("jobs.quick"), kf.log.all())
 		}
 	})
 	t.Run("confirm", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: &faultStore{memStore: newMemStore(), confirm: errors.New("disk full")}}, nil)
 		kf.quickJob(testKey("c"))
-		if !kf.log.has("ERROR", "row=jobs.quick", "disk full") {
+		if !kf.log.has("ERROR", "row=jobs.quick", "error_type=*errors.errorString") {
 			t.Errorf("log %q, want an ERROR line naming the Confirm error", kf.log.all())
 		}
 	})

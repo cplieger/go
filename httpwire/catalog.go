@@ -411,7 +411,7 @@ func (c *Catalog) encodeDetail(e *Error) (detail json.RawMessage, problem string
 	}
 	b, err := json.Marshal(e.Detail)
 	if err != nil {
-		return nil, "the detail does not encode: " + err.Error()
+		return nil, fmt.Sprintf("the detail does not encode (%T)", err)
 	}
 	return boundDetail(b, false)
 }

@@ -33,7 +33,7 @@ func RequirePerson(ctx context.Context, action string) error {
 	e, ok := errors.AsType[*Error](err)
 	switch {
 	case !ok || e == nil || !slices.Contains(ep.Errors, e.Code):
-		a.log().ErrorContext(ctx, "httpwire: RequirePerson got a guard answer outside its row's union", "row", ep.Name, "error", err)
+		a.log().ErrorContext(ctx, "httpwire: RequirePerson got a guard answer outside its row's union", "row", ep.Name, "error_type", errType(err))
 		return &Error{Code: codeInternal}
 	case e.Code == codePerson:
 		refusal := *e

@@ -40,7 +40,7 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 	}
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(body); err != nil {
-		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "error", err)
+		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
@@ -98,7 +98,7 @@ func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
 	case isErr:
 		a.log().Log(ctx, level, "httpwire: a handler answered a code outside its row's union", "row", ep.Name, "code", e.Code)
 	default:
-		a.log().Log(ctx, level, "httpwire: a handler's error matches no code of its row", "row", ep.Name, "error", err)
+		a.log().Log(ctx, level, "httpwire: a handler's error matches no code of its row", "row", ep.Name, "error_type", errType(err))
 	}
 	return &Error{Code: codeInternal}
 }

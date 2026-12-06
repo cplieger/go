@@ -176,7 +176,7 @@ func TestAHeldKeyWhoseLoadFailsIsAnUnknownOutcome(t *testing.T) {
 	kf.quickJob(testKey("u"))
 	s.load = errors.New("disk gone")
 	again := kf.quickJob(testKey("u"))
-	if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 || !kf.log.has("ERROR", "held key", "disk gone") {
+	if codeOf(t, again) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 || !kf.log.has("ERROR", "held key", "error_type=") {
 		t.Errorf("a resend answered %q after %d runs, log %q; want outcome_unknown after 1 and an ERROR line", again.Body, kf.runsOf("jobs.quick"), kf.log.all())
 	}
 }

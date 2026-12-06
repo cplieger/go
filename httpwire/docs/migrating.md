@@ -6,6 +6,10 @@
 
 1. `New` takes a `WithSealer` sealer that holds no key, a nil one included, where it refused one. An app whose key file is not yet created can pass its `Sealer` and start serving.
 
+### Logs
+
+1. The binder's log lines name an error by its Go type in an `error_type` attribute and no longer carry its text in `error`. Log the error's text in your own code, where you know it holds no secret, before you return it.
+
 ### Wire
 
 1. Regenerate the committed document with the wiregen release that pins this tag: every `List` row's union gains `sealing_key_unavailable`.

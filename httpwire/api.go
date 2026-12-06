@@ -353,7 +353,7 @@ func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
 		return
 	}
 	if err != nil {
-		a.failRow(aw, "httpwire: a row's producer failed", "error", err)
+		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
 		return
 	}
 	hw, held := aw.ResponseWriter.(*heldWriter)
@@ -705,6 +705,13 @@ func (a *API) log() *slog.Logger {
 		return a.logger
 	}
 	return slog.Default()
+}
+
+// errType names err in a log line by its Go type: a driver's or encoder's
+// error text can carry a connection string or the value it refused (access
+// app-security-standard rule 10.2).
+func errType(err error) string {
+	return fmt.Sprintf("%T", err)
 }
 
 type newChecker struct {
