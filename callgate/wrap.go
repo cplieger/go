@@ -2,14 +2,18 @@ package callgate
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
 // Wrap returns the per-attempt round tripper over next. It refuses an
 // attempt with a *RefusedError and sends it nowhere: one on a gate that left
 // its Set or, inside a call, on a released binding, one net/http follows
-// after a 307 or 308 that is a write or whose write fact is unknown, inside
+// to another origin (scheme, host and port), one it follows after a 307 or
+// 308 that is a write or whose write fact is unknown, inside
 // Act one whose write fact is unknown, one on a held pool, a Background one
 // at its pool's time cap, and a write the WriteCap counts that finds a
 // window full or cannot be committed. Every attempt sent adds its response
@@ -55,6 +59,10 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		g.count(pool, start)
 		return nil, err
 	}
+	if resp.Request == nil {
+		// sameOrigin reads the request a redirect follows from here.
+		resp.Request = r
+	}
 	resp.Body = &countedBody{ReadCloser: resp.Body, done: func() { g.count(pool, start) }}
 	return resp, nil
 }
@@ -66,6 +74,10 @@ func (g *Gate) refuseAttempt(r *http.Request, cfg *Config, seen *attempts, pool 
 		return err
 	}
 	switch {
+	case r.Response != nil && !sameOrigin(r):
+		// net/http drops only its own credential headers, and only off the
+		// first host's domain: a key in the client's own header goes along.
+		return &RefusedError{Code: CodeCrossOriginRedirect, Service: cfg.Service, Err: ErrCrossOriginRedirect}
 	case r.Response != nil && (write || !known):
 		// net/http sets r.Response only on a redirect it follows, and keeps a
 		// write's method and body only after a 307 or 308. A safe method is
@@ -113,6 +125,30 @@ func (g *Gate) writeUnclassified(r *http.Request) error {
 	g.mu.Unlock()
 	logger.ErrorContext(r.Context(), "callgate: an attempt inside Act was refused before it was sent: its method is not safe and Config.WriteOf does not know whether it writes", "gate", name, "method", r.Method)
 	return &RefusedError{Code: CodeWriteUnclassified, Service: svc, Err: ErrWriteUnclassified}
+}
+
+// sameOrigin reports whether r, which net/http follows from a redirect,
+// stays on the RFC 6454 origin of the request it follows, false when that
+// request is unknown. Every hop passes it, so a chain keeps its first
+// request's origin.
+func sameOrigin(r *http.Request) bool {
+	from := r.Response.Request
+	return from != nil && from.URL != nil && origin(from.URL) == origin(r.URL)
+}
+
+// origin is u's scheme, host and port, lower-cased, the port the scheme's
+// default when u names none.
+func origin(u *url.URL) string {
+	scheme, port := strings.ToLower(u.Scheme), u.Port()
+	if port == "" {
+		switch scheme {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 // safe reports a method RFC 9110 section 9.2.1 defines as safe, "" being

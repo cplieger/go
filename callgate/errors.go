@@ -28,6 +28,11 @@ const (
 	// know, that net/http would follow after a 307 or 308, which resends its
 	// body to the Location's address.
 	CodeWriteRedirect errcode.Code = "write_redirect"
+	// CodeCrossOriginRedirect is an attempt net/http would follow to an
+	// origin (scheme, host and port) other than the one of the request it
+	// follows, which would send that request's headers, a key among them,
+	// to that origin.
+	CodeCrossOriginRedirect errcode.Code = "cross_origin_redirect"
 	// CodeBindingReleased and CodeGateRemoved are a call or attempt on a
 	// released binding or on a gate that left its Set: faults in the app's
 	// code, never answers for its client.
@@ -43,7 +48,8 @@ type RefusedError struct {
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable, and the sentinel
 	// for binding_released (ErrReleased), gate_removed (ErrRemoved or
-	// ErrClosed), write_redirect and write_unclassified.
+	// ErrClosed), write_redirect, cross_origin_redirect and
+	// write_unclassified.
 	Err     error
 	Code    errcode.Code
 	Service string
@@ -73,6 +79,8 @@ var (
 	ErrActionClass = errors.New("callgate: Held is no action class")
 	// ErrWriteRedirect is what a write_redirect refusal wraps.
 	ErrWriteRedirect = errors.New("callgate: a write was redirected by a 307 or 308, which would send its body again")
+	// ErrCrossOriginRedirect is what a cross_origin_redirect refusal wraps.
+	ErrCrossOriginRedirect = errors.New("callgate: a redirect led to another origin, which would send the request's headers there")
 	// ErrWriteUnclassified is what a write_unclassified refusal wraps.
 	ErrWriteUnclassified = errors.New("callgate: Config.WriteOf does not know whether an attempt inside Act with a method that is not safe writes")
 

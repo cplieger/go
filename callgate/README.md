@@ -50,7 +50,7 @@ The package examples on pkg.go.dev show a held service, a write's outcome and it
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, and `Cooldowns` with `Clear` and `ClearAll`.
 - Reads: `Cache` with its options, `Forget` and `ForgetAll`, `Checker` and `ReadSource` for an item's open check.
-- Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed`, `ErrWriteRedirect` and `ErrWriteUnclassified`; and `ErrActionClass`.
+- Errors: `*RefusedError` with its `Code` and `Until`; the sentinels its `Err` wraps, `ErrReleased`, `ErrRemoved`, `ErrClosed`, `ErrWriteRedirect`, `ErrCrossOriginRedirect` and `ErrWriteUnclassified`; and `ErrActionClass`.
 - The companion [callwire](https://github.com/cplieger/go/tree/main/callwire) module answers a refusal through httpwire, so an app that serves no API never requires httpwire or httpserver.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callgate).
@@ -74,6 +74,8 @@ An app may adopt both from this tag; what it finds while adopting the second lis
 ## Rate limits and refused credentials
 
 Your classifier reads each error as a `Kind`: `OK`, `Refused`, `Limited`, `Transient` or `Deferred`. The gate names no status, so a 403 can mean a refused key on one upstream and a missing permission on another. A refusal attributed to the credential disables it at once, and three in a row otherwise. A success resets the count. Every hold is capped at 24 hours.
+
+`Wrap` refuses every attempt net/http would follow to another origin, by scheme, host or port, with `cross_origin_redirect`, inside a call or not, so a key in a header of your client's own, such as `X-Api-Key`, never reaches another host. A redirect on the same origin is followed. Give the upstream's base URL as the origin it answers on: an `http` address its server moves to `https` is refused too.
 
 [How the gate admits and learns](docs/admission-and-learning.md) has the full order, and [Classifying GitHub answers](docs/github.md) gives the GitHub table.
 
