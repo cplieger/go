@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.1
 	github.com/cplieger/go/filesafe v1.2.0
 	github.com/cplieger/go/httpserver/v2 v2.0.0
-	github.com/cplieger/go/httpwire v1.0.0-dev.15
+	github.com/cplieger/go/httpwire v1.0.0-dev.17
 	github.com/cplieger/go/sealed v1.0.0
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.27
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
@@ -23,3 +23,5 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
+
+retract v3.0.0-dev.12 // requires httpwire v1.0.0-dev.15, which lacks the API it uses, so it does not build outside the workspace
