@@ -127,8 +127,14 @@ func TestLockAllPanicsOnEqualDistinctKeys(t *testing.T) {
 	byTens := func(a, b int) int { return cmp.Compare(a/10, b/10) }
 	s := keylock.New(byTens)
 	r := mustPanic(t, func() { _, _ = s.LockAll(t.Context(), []int{12, 30, 11}) })
-	if msg, _ := r.(string); !strings.Contains(msg, "distinct keys") {
-		t.Errorf("panic = %v, want it to name the distinct keys", r)
+	msg, _ := r.(string)
+	if !strings.Contains(msg, "strict weak ordering") || !strings.Contains(msg, "distinct keys equal") {
+		t.Errorf("panic = %v, want it to name the broken ordering contract", r)
+	}
+	for _, key := range []string{"12", "30", "11"} {
+		if strings.Contains(msg, key) {
+			t.Errorf("panic = %q, names the key %s", msg, key)
+		}
 	}
 	assertEntries(t, s, 0)
 }
@@ -145,7 +151,7 @@ func TestPanicsOnNaNKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := mustPanic(t, tc.lock)
 			if msg, _ := r.(string); !strings.Contains(msg, "not equal to itself") {
-				t.Errorf("panic = %v, want it to name the key", r)
+				t.Errorf("panic = %v, want it to name the broken key contract", r)
 			}
 			assertEntries(t, s, 0)
 		})
@@ -157,7 +163,8 @@ func TestPanicsOnNaNKey(t *testing.T) {
 func TestLockAllPanicsOnUncomparableKey(t *testing.T) {
 	descending := func(a, b any) int { return strings.Compare(fmt.Sprint(b), fmt.Sprint(a)) }
 	s := keylock.New(descending)
-	mustPanic(t, func() { _, _ = s.LockAll(t.Context(), []any{"a", []int{1}}) })
+	r := mustPanic(t, func() { _, _ = s.LockAll(t.Context(), []any{"a", []int{1}}) })
+	assertUncomparablePanic(t, r)
 
 	done := make(chan error, 1)
 	go func() {
@@ -352,4 +359,106 @@ func TestLockAllNoKeys(t *testing.T) {
 	}
 	unlock()
 	assertEntries(t, s, 0)
+}
+
+// credKey carries a credential-shaped field beside the one its order reads,
+// so a key rendered into a panic is visible in the test's output.
+type credKey struct {
+	Token string
+	Score float64
+}
+
+const credToken = "AKIAIOSFODNN7EXAMPLE-wJalrXUtnFEMI"
+
+// Neither panic renders a key, so a key carrying a credential cannot reach a
+// crash log through one.
+func TestPanicsRenderNoKey(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		lock func(t *testing.T) func()
+	}{
+		{
+			name: "a key not equal to itself",
+			lock: func(t *testing.T) func() {
+				s := keylock.New(func(a, b credKey) int { return cmp.Compare(a.Score, b.Score) })
+				return func() { _, _ = s.Lock(t.Context(), credKey{Token: credToken, Score: math.NaN()}) }
+			},
+		},
+		{
+			name: "an order that calls distinct keys equal",
+			lock: func(t *testing.T) func() {
+				s := keylock.New(func(credKey, credKey) int { return 0 })
+				keys := []credKey{{Token: credToken, Score: 1}, {Token: credToken + "-2", Score: 2}}
+				return func() { _, _ = s.LockAll(t.Context(), keys) }
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := mustPanic(t, tc.lock(t))
+			msg, ok := r.(string)
+			if !ok {
+				t.Fatalf("panic value = %#v (%T), want this package's own string", r, r)
+			}
+			if !strings.HasPrefix(msg, "keylock: ") {
+				t.Errorf("panic = %q, want this package's own text", msg)
+			}
+			if strings.Contains(msg, credToken) {
+				t.Errorf("panic = %q, names the key's token", msg)
+			}
+		})
+	}
+}
+
+// assertUncomparablePanic holds the uncomparable-key panic to this package's
+// own string: the runtime's own panic for == on such a value renders the
+// dynamic type, struct tags included.
+func assertUncomparablePanic(t *testing.T, r any) {
+	t.Helper()
+	msg, ok := r.(string)
+	if !ok {
+		t.Fatalf("panic value = %#v (%T), want this package's own string", r, r)
+	}
+	const want = "keylock: a key's dynamic type cannot be compared, such as an any holding a struct with a slice, map or function field"
+	if msg != want {
+		t.Errorf("panic = %q, want exactly %q", msg, want)
+	}
+}
+
+// A key whose dynamic type carries a credential in a struct tag, and one that
+// hides an uncomparable value inside a comparable struct, each panic with this
+// package's fixed text: the runtime's own panic for == renders the dynamic
+// type with its tags, and a composite key's type is comparable while its
+// field's value is not.
+func TestLockPanicsOnADynamicallyUncomparableKey(t *testing.T) {
+	const credential = "test-token-0123456789abcdef" // gitleaks:allow
+	tagged := struct {
+		Values []int `json:"test-token-0123456789abcdef"`
+	}{Values: []int{1}}
+	composite := struct {
+		Name string
+		Any  any
+	}{Name: "n", Any: map[string]string{credential: "1"}}
+	for _, tc := range []struct {
+		name string
+		key  any
+	}{
+		{"a struct with a slice field and a credential in its tag", tagged},
+		{"a comparable struct holding an uncomparable value", composite},
+		{"an array of such structs", [1]any{tagged}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := keylock.New(func(a, b any) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
+			r := mustPanic(t, func() { _, _ = s.Lock(t.Context(), tc.key) })
+			assertUncomparablePanic(t, r)
+			if msg, _ := r.(string); strings.Contains(msg, credential) {
+				t.Errorf("panic = %q, carries the key's credential", msg)
+			}
+			// The panic came before any lock was taken, so the Set is free.
+			unlock, err := s.Lock(t.Context(), "free")
+			if err != nil {
+				t.Fatalf("Lock after the panic = %v, want the Set usable", err)
+			}
+			unlock()
+		})
+	}
 }
