@@ -84,6 +84,8 @@ func TestRemoved(t *testing.T) {
 		"Registry.Mappings", "Mapping", "generator.validateMappingsUsed", "kindMapped",
 		"generator.mappingKey", "aliasKey", "mappedElemDecode", "arbMappedExpr", "usedIdents.opaqueExpr", "usedIdents.opaqueRefs", "isIdentReferenced", "isIdentChar",
 		"checkDocumentRefs", "refCheck", "refWalk", "checkRef", "resolvesIn", "pointerTokens", "unescapeToken", "arrayIndex", "pointerToken", "schemaOne", "schemaList", "schemaMaps",
+		"WithServers", "Server", "ServerVariable", "validateServers", "validateServer", "checkServerValues", "maxServerExpansions", "serverExpansions",
+		"serverPathStart", "serverValues", "checkServerURL", "serverPlaceholders", "serverLiteral", "serverRuneRule", "badServerValue", "badServerRune", "serversValue",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {
@@ -91,7 +93,7 @@ func TestRemoved(t *testing.T) {
 			}
 		})
 	}
-	for _, file := range []string{"check.go", "check_test.go", "check_internal_test.go", "wireversion.go", "documentonly_internal_test.go"} {
+	for _, file := range []string{"check.go", "check_test.go", "check_internal_test.go", "wireversion.go", "documentonly_internal_test.go", "servers_test.go"} {
 		t.Run(file, func(t *testing.T) {
 			if _, err := os.Lstat(file); err == nil {
 				t.Errorf("%s still exists", file)

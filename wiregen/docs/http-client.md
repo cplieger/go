@@ -14,7 +14,7 @@ This page is for a developer whose front end calls a Go JSON API. It shows how t
 
 Every error body is `httpwire.Envelope`, and every type a row names joins the document and the TypeScript files as if listed in `Types`. A registry with a `Table` sets no `Events`, and needs `WithOpenAPIFiles`, since the binder validates every request against the document and its hash is the client's `WIRE_VERSION`. The security schemes are the table's `Schemes` its rows name. [A table's access and headers](#a-tables-access-and-headers) and [A table's client constants](#a-tables-client-constants) list what else a row adds.
 
-An app serving two tables, such as its product API and a host's own, runs `Generate` once per table, each with its own TS directory and document, and passes each server its own document: a document lists only its table's rows, and `httpwire.New` refuses one whose operations and rows differ. `WithServers` writes the document's root `servers`, the addresses that table's listener answers on, such as an ops listener on its own port; no operation carries servers of its own. The TypeScript client still calls same-origin paths.
+An app serving two tables, such as its product API and a host's own, runs `Generate` once per table, each with its own TS directory and document, and passes each server its own document: a document lists only its table's rows, and `httpwire.New` refuses one whose operations and rows differ. The document has no `servers`, so each path is relative to where the document is served (OAS 3.1, [OpenAPI Object](https://spec.openapis.org/oas/v3.1.0#openapi-object)), and the TypeScript client calls same-origin paths.
 
 ## What a row may hold
 
@@ -136,7 +136,6 @@ The table is validated before any file is written, and each failure is a named e
 - a success after the first with no status, a status listed twice, a status that does not fit the kind or its place (an event stream's first success other than 200), or a body its status or kind cannot carry or none where its status needs one. Each error names the row, the status and the fix.
 - a `Table` beside `Events`, without `WithOpenAPIFiles`, underived (a row with no `Errors`, or no `Catalog`), with a code its catalog lacks, with an event name of two data types, with a scheme whose name holds a character outside ASCII letters, digits, `.`, `-` and `_` or whose `Kind` httpwire does not define, or with a `ClientHeader` naming `Idempotency-Key`, `If-Match`, `If-None-Match` or `Wire-Version`, or with a row declaring `Headers`, whose header parameters wiregen does not write yet.
 - an error code that is not lower snake case or is listed twice on one row.
-- a `WithServers` server with no URL, a placeholder no variable defines, a variable its URL does not use, a variable with no `Default` or one outside its `Enum`, or a URL or value holding a query, fragment, space, control character, double quote, any of ``<>\^`|``, a brace in a value or a `%` that starts no percent-encoding ([OAS 3.2.0](https://spec.openapis.org/oas/v3.2.0#server-variable-object)), or whose URL, under any combination of its variables' values, does not parse as a URL reference or has an authority with no host, such as `http://:8119`; a server whose variables before its path combine their values more than 1024 ways is refused. The path starts at the first literal `/` right after a literal character other than `/` or `:`; a variable after it cannot reach the scheme or host, so its values are checked only for the characters a path holds and do not count toward the 1024.
 
 ## Transport module
 
@@ -178,6 +177,5 @@ A CLI, a script or an agent calling the API reads the same document. What a lost
 - its success responses, each at its status: a JSON schema, one content entry per media type of a raw body, `text/event-stream` with `x-events` naming each event's data schema, a redirect's `Location` header, or no content for a bodiless success.
 - its errors grouped by status, each with the `Envelope` schema and `x-error-codes` mapping each code to its catalog entry.
 - `security` from the row's `Access.Schemes`, one Security Requirement Object per typed scheme, each with the row's scope as its role list (`[{"session": ["chats:read"]}, {"key": ["chats:read"]}]`), `[]` for a public row, and the typed `Schemes` the rows name as `components.securitySchemes`. A role list may name roles for every scheme type in OAS 3.1.
-- the root `servers` from `WithServers`, when given. The TypeScript client still calls same-origin paths.
 
 [Type mapping](type-mapping.md#null-and-presence) covers how each type becomes a component.

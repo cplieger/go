@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -233,4 +235,44 @@ func TestDefaultTransportImport(t *testing.T) {
 	if out := mustGen(t, r.clientFile); !strings.Contains(out, "import { clientRequest } from \"./transport.js\";\n") || strings.Contains(out, "@cplieger/reactive/fetch") {
 		t.Errorf("client with WithTransportImport(./transport.js) imports another module:\n%s", out)
 	}
+}
+
+// TestOneRouteModel: routes come from a Table alone, the document lists
+// only its paths (OAS 3.1 "OpenAPI Object": with no servers, a path is
+// relative to where the document is served), and a types-only registry
+// writes no client.
+func TestOneRouteModel(t *testing.T) {
+	t.Run("the Registry holds no route list", func(t *testing.T) {
+		if _, ok := reflect.TypeFor[wiregen.Registry]().FieldByName("Endpoints"); ok {
+			t.Error("Registry still has an Endpoints field")
+		}
+	})
+	t.Run("a table document has no servers", func(t *testing.T) {
+		doc := decodeDoc(t, mustGen(t, tableRegistry(t, derivedTable(t)).openapiFile))
+		if _, ok := doc["servers"]; ok {
+			t.Errorf("the document writes root servers %v", doc["servers"])
+		}
+		for path, item := range obj(doc["paths"]) {
+			for method, op := range obj(item) {
+				if _, ok := obj(op)["servers"]; ok {
+					t.Errorf("%s %s carries operation servers", method, path)
+				}
+			}
+		}
+	})
+	t.Run("a types-only registry writes no client", func(t *testing.T) {
+		r := newTestRegistry()
+		r.Types = []wiregen.Type{wiregen.TypeRef[client.Item]()}
+		r.Events = []wiregen.Event{{Name: "tick", Data: wiregen.TypeRef[client.Tick]()}}
+		dir := t.TempDir()
+		if err := r.generate(t.Context(), dir); err != nil {
+			t.Fatalf("Generate() = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "client.gen.ts")); !os.IsNotExist(err) {
+			t.Errorf("a types-only registry wrote client.gen.ts (stat err %v)", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "events.gen.ts")); err != nil {
+			t.Errorf("events.gen.ts not written: %v", err)
+		}
+	})
 }

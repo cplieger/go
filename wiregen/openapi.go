@@ -66,9 +66,6 @@ func (g *generator) validateOpenAPI() error {
 	if g.OpenAPI.Title == "" || g.OpenAPI.Version == "" {
 		return errors.New("wiregen: WithOpenAPIFiles needs Registry.OpenAPI's Title and Version")
 	}
-	if err := validateServers(g.o.servers); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -109,9 +106,6 @@ func (g *generator) renderOpenAPI(engine *astEngine) (string, error) {
 		"info":       omitEmpty(map[string]any{"title": g.OpenAPI.Title, "version": g.OpenAPI.Version, kwDescription: g.OpenAPI.Description}),
 		"paths":      paths,
 		"components": components,
-	}
-	if len(g.o.servers) > 0 {
-		doc["servers"] = serversValue(g.o.servers)
 	}
 	if g.Table != nil && g.Table.ClientHeader != "" {
 		doc["x-client-floor"] = g.Table.ClientHeader
@@ -456,27 +450,6 @@ func securityValue(reqs []securityRequirement) []any {
 			alt[name] = append([]string{}, roles...)
 		}
 		out = append(out, alt)
-	}
-	return out
-}
-
-// serversValue renders an operation's servers.
-func serversValue(servers []Server) []any {
-	out := make([]any, 0, len(servers))
-	for _, sv := range servers {
-		srv := omitEmpty(map[string]any{"url": sv.URL, kwDescription: sv.Description})
-		if len(sv.Variables) > 0 {
-			vars := make(map[string]any, len(sv.Variables))
-			for name, v := range sv.Variables {
-				vv := omitEmpty(map[string]any{"default": v.Default, kwDescription: v.Description})
-				if len(v.Enum) > 0 {
-					vv["enum"] = append([]string{}, v.Enum...)
-				}
-				vars[name] = vv
-			}
-			srv["variables"] = vars
-		}
-		out = append(out, srv)
 	}
 	return out
 }

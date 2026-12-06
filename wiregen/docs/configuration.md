@@ -24,7 +24,6 @@ Options apply in the order you pass them, and a later option for the same settin
 | `WithOpenAPIFiles(paths ...string)` | _(unset)_ | Writes the OpenAPI 3.1 document at each path, relative to the working directory and outside the TS directory's confinement, in the same pass as the TypeScript files. `Registry.OpenAPI` must name a title and a version. Required with a `Table`. |
 | `WithDeadsetEdges(targetRoot string)` | _(unset)_ | Writes the [deadset](https://github.com/cplieger/deadset) edges file in `targetRoot`, relative to the working directory, which must contain the TS directory unless `WithDeadsetEdgesFile` moves the file, and, when a type or an enum is registered, a Go package that gets an edge: one of theirs, or one declaring a struct they embed, directly or through another embed. See [Deadset edges file](generated-files.md#deadset-edges-file). |
 | `WithDeadsetEdgesFile(path string)` | `targetRoot/deadset-edges.json` | Writes the `WithDeadsetEdges` file at `path`, relative to the working directory, instead. The TS directory must then lie below the file's directory, and the Go packages are still found in `targetRoot`. Refused without `WithDeadsetEdges`. See [Writing into another tree](generated-files.md#writing-into-another-tree). |
-| `WithServers(servers ...Server)` | _(unset)_ | Writes the OpenAPI document's root `servers`, the addresses the table's listener answers on. Each URL and variable is checked as [Validation](http-client.md#validation) lists. |
 | `WithRequireJSONTags(require bool)` | off | With `true`, makes an exported field without a `json` tag a generation error naming its path. Otherwise such a field takes its Go name, as `encoding/json` gives it. |
 
 The generated files import each other by their paths relative to one another, so a module in a subdirectory imports `../types.gen.js`. Two outputs that are one file, however spelled, through a symlink or differing only in case, are refused before anything is written. The final extension is rewritten the way TypeScript rewrites it, so `.mts` becomes `.mjs`, `.cts` becomes `.cjs` and any other extension becomes `.js`.
@@ -96,21 +95,5 @@ type OpenAPIInfo struct {
 type Const struct {
     TSName string
     Value  int
-}
-```
-
-`Server` and `ServerVariable` are OpenAPI's [Server Object](https://spec.openapis.org/oas/v3.1.0#server-object) and [Server Variable Object](https://spec.openapis.org/oas/v3.1.0#server-variable-object), which `WithServers` takes:
-
-```go
-type Server struct {
-    Variables   map[string]ServerVariable // one per {name} in URL
-    URL         string
-    Description string
-}
-
-type ServerVariable struct {
-    Default     string // required; one of Enum when Enum is set
-    Description string
-    Enum        []string
 }
 ```

@@ -582,14 +582,6 @@ func TestRefPropertyName(t *testing.T) {
 			t.Errorf("RefNamed.$ref = %s, want a string schema", got)
 		}
 	})
-	t.Run("a server variable named $ref generates", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t))
-		r.opts = append(r.opts, wiregen.WithServers(wiregen.Server{URL: "http://{$ref}/", Variables: map[string]wiregen.ServerVariable{"$ref": {Default: "h"}}}))
-		doc := decodeDoc(t, mustGen(t, r.openapiFile))
-		if got := mustJSON(t, doc["servers"]); got != `[{"url":"http://{$ref}/","variables":{"$ref":{"default":"h"}}}]` {
-			t.Errorf("servers = %s", got)
-		}
-	})
 }
 
 // TestClosedObjects holds every struct component closed and a map open, and

@@ -133,7 +133,6 @@ type options struct {
 	deadsetRoot         string
 	deadsetEdgesFile    string
 	openAPIFiles        []string
-	servers             []Server
 	requireJSONTags     bool
 }
 
@@ -226,14 +225,6 @@ func WithRequireJSONTags(require bool) Option {
 // Registry.OpenAPI must name a title and a version.
 func WithOpenAPIFiles(paths ...string) Option {
 	return func(o *options) { o.openAPIFiles = slices.Clone(paths) }
-}
-
-// WithServers makes the OpenAPI document list servers as its root servers
-// (https://spec.openapis.org/oas/v3.1.0#openapi-object), the addresses the
-// table's listener answers on; none, the default, writes no servers member.
-// Generate refuses a URL or variable OAS 3.2.0's server grammar refuses.
-func WithServers(servers ...Server) Option {
-	return func(o *options) { o.servers = slices.Clone(servers) }
 }
 
 // WithDeadsetEdges makes Generate write deadset-edges.json at targetRoot, the
