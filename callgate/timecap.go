@@ -23,6 +23,7 @@ func (g *Gate) count(pool string, start time.Time) {
 		return
 	}
 	now := time.Now()
+	g.drop(now, g.cfg.TimeCap.Window)
 	g.spent = append(g.spent, attemptTime{end: now, pool: pool, took: now.Sub(start)})
 	g.publish(now)
 }
@@ -54,7 +55,7 @@ func (g *Gate) poolPaced(now time.Time, pool string) (time.Time, bool) {
 // and when the sum is at limit returns the moment it drops below: an
 // attempt leaves the window Window after it ended.
 func (g *Gate) atCap(now time.Time, window, limit time.Duration, in func(attemptTime) bool) (time.Time, bool) {
-	g.spent = slices.DeleteFunc(g.spent, func(a attemptTime) bool { return !a.end.Add(window).After(now) })
+	g.drop(now, window)
 	var sum time.Duration
 	for _, a := range g.spent {
 		if in(a) {
@@ -73,6 +74,13 @@ func (g *Gate) atCap(now time.Time, window, limit time.Duration, in func(attempt
 		}
 	}
 	return time.Time{}, false
+}
+
+// drop removes the attempts that left the window by now; count calls it too,
+// since a pool with no PoolCap and no service Cap is never queried. g.mu is
+// held.
+func (g *Gate) drop(now time.Time, window time.Duration) {
+	g.spent = slices.DeleteFunc(g.spent, func(a attemptTime) bool { return !a.end.Add(window).After(now) })
 }
 
 // countedBody counts its attempt when the body is read to its end or
