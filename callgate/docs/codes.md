@@ -4,7 +4,7 @@ This page lists the codes a gate's refusals carry, for anyone serving an API who
 
 ## The codes
 
-Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it names and, where its cause ends, `Until`. Nothing was sent, so every code is `NoEffect`: a client may send the same request again once the wait has passed.
+Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it names and, where its cause ends, `Until`. The refused attempt sent nothing, so every code is `NoEffect`: a client may send that request again once the wait has passed. An earlier attempt of the same call may have been sent, so before repeating an action read `Act`'s `Result.Outcome`, and `Settle` an unknown one.
 
 | Code | Status | When |
 | --- | --- | --- |

@@ -29,7 +29,7 @@ Two gates can share a credential. Each keeps its own state and its own disable r
 7. After a hold with no stated end, the first call runs alone as a trial and the rest wait for its answer (below).
 8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls in order, each waiting `Spacing` after the previous `Background` start. A `Background` call's start is the moment it holds its slot, so one that waited for a slot past its paced time spaces the next from when it really started, and one that never starts (its caller left, or the second admission refused it) gives its start back.
 
-Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. Nothing was sent.
+Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. The refused call or attempt sent nothing; an attempt `Wrap` refuses may follow one the call already sent, so `Act`'s `Result.Outcome` tells whether a write ran.
 
 ## Learning
 
@@ -38,7 +38,7 @@ The app's `Classify` reads every error a call returns and answers an `Answer`. A
 - A success resets the credential's refusal count, ends a cooldown and sets both curves back to one minute.
 - `OK` with an error is a refusal of this request alone, such as a missing permission or a permanent 4xx. It changes no state: it neither resets the count nor ends a cooldown.
 - `Refused` and `Attributed` disables the credential at once.
-- When a `Refused` answer is not attributed, the first and second refusals start waits of 5 and 30 minutes, every class refused meanwhile, and the third in a row disables. Only a success resets the count, so 401, 404, 401, 401, with the 404 classified `OK`, disables at the third 401. An older credential is never disabled: a refusal that would disable it starts the 30-minute wait instead.
+- When a `Refused` answer is not attributed, the first and second refusals start waits of 5 and 30 minutes, every class refused meanwhile, and the third in a row disables. Only a success resets the count, so 401, 404, 401, 401, with the 404 classified `OK`, disables at the third 401. An older credential is disabled like the newest, alone: its record leaves the newest credential's calls and `State()` as they were.
 - `Limited` holds the pool it names, or the whole service (below). It never counts toward a disable, and it is learned even on a released binding, because the limit is the service's.
 - Five `Transient` answers within ten minutes start a cooldown for `Background` calls, one minute doubling per repeat to 15 minutes. A success between them does not clear the count of the ten minutes: the count is a rate of failures, and a success does not make the upstream less flaky. It ends a running cooldown. A `Person` call still goes. The state names the last cause, such as "does not resolve", "timed out" or "answered 503".
 - `Deferred` is the app's own client holding the call at its reserve and sending nothing. It changes no state, and `Call` answers it as `upstream_reserve` with `Until` the reset `Config.Budget` reports for the answer's pool.
@@ -86,7 +86,7 @@ Once a hold with no stated end has passed, the first call of any class runs alon
 `Config.Observer` has two functions, either of which may be nil, and both run with no gate lock held:
 
 - `Call` fires once per call with the gate's name, the class, the result and the time the call ran after admission. The result is `ok`, `refused`, `limited`, `transient`, `deferred`, `canceled`, `error`, or the refusal's code.
-- `State` fires when the state changes. A state's `Until` passing is a change, so an open page hears a hold or a wait end with no call made.
+- `State` fires when the state changes. A state's `Until` passing is a change, so an open page hears a hold or a wait end with no call made. The changes arrive one at a time, in the order they happened, and the observer may call the gate, `Forget` included, though not its Set's `Remove` or `Close`.
 
 The app owns its metrics and log lines, so callgate imports no metrics library.
 

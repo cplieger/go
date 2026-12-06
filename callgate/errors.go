@@ -34,7 +34,8 @@ const (
 	CodeGateRemoved     errcode.Code = "gate_removed"
 )
 
-// RefusedError is the gate refusing a call or an attempt; nothing was sent.
+// RefusedError is the gate refusing a call or an attempt, which sent
+// nothing; an earlier attempt of the same call may have been sent.
 type RefusedError struct {
 	// Until is when the refusal's cause ends, zero when it names none.
 	Until time.Time

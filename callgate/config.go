@@ -189,7 +189,8 @@ type Observer struct {
 	// and the time it ran after admission.
 	Call func(gate string, c Class, result string, took time.Duration)
 	// State fires when the gate's State changes, its Until passing included,
-	// so a page hears a hold or a wait end with no call made.
+	// so a page hears a hold or a wait end with no call made. The changes
+	// arrive one at a time, in order.
 	State func(gate string, s State)
 }
 

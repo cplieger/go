@@ -39,7 +39,17 @@ func (g *Gate) lockRecords(ctx context.Context) error {
 	}
 }
 
-func (g *Gate) unlockRecords() { <-g.records }
+// unlockRecords releases the records lock, then delivers the states
+// published under it, so an observer may call Forget.
+func (g *Gate) unlockRecords() {
+	<-g.records
+	g.mu.Lock()
+	drain := g.claimDrain()
+	g.mu.Unlock()
+	if drain {
+		g.drain()
+	}
+}
 
 // disable keeps b's credential off at once and returns the save its record
 // needs, nil when it is stored or pending already; g.mu is held, and the
@@ -85,7 +95,7 @@ func (g *Gate) save(ctx context.Context, s *disableSave) {
 	err := g.put(ctx, st, logger, s)
 	g.mu.Lock()
 	g.saved(ctx, s, err)
-	g.unlock()
+	g.mu.Unlock()
 }
 
 // put adds s's record, first dropping the oldest records while the gate
@@ -166,7 +176,7 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 		return g.busy()
 	}
 	g.mu.Lock()
-	defer g.unlock()
+	defer g.mu.Unlock()
 	c := g.credential(b.key)
 	if len(found) > 0 {
 		c.disabled, c.reason = true, found[0].Reason
@@ -212,7 +222,7 @@ func (g *Gate) clearRecord(ctx context.Context, cfg *Config, credential masked.S
 	}
 	key := credential.Key()
 	g.mu.Lock()
-	defer g.unlock()
+	defer g.mu.Unlock()
 	if !credential.IsZero() && g.clearMemory(key) {
 		deleted = true
 	}
@@ -246,7 +256,7 @@ func (g *Gate) Forget(ctx context.Context, credential masked.Secret) error {
 		return fmt.Errorf("callgate: the credential's disable records could not be forgotten: %w", err)
 	}
 	g.mu.Lock()
-	defer g.unlock()
+	defer g.mu.Unlock()
 	g.clearMemory(credential.Key())
 	g.publish(time.Now())
 	return nil

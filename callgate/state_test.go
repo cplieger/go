@@ -170,6 +170,77 @@ func TestObserverStateAtUntil(t *testing.T) {
 	})
 }
 
+// TestObserverMayForget: a state change met while the records lock is held
+// reaches the observer after that lock is released, so it may call Forget.
+func TestObserverMayForget(t *testing.T) {
+	watch := func(t *testing.T, st *store) (*callgate.Gate, func() []error) {
+		t.Helper()
+		var (
+			mu   sync.Mutex
+			errs []error
+			g    *callgate.Gate
+		)
+		g = newGate(t, st, func(c *callgate.Config) {
+			c.Observer.State = func(string, callgate.State) {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				err := g.Forget(ctx, secret("key-other"))
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		})
+		return g, func() []error {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(errs)
+		}
+	}
+	check := func(t *testing.T, errs []error) {
+		t.Helper()
+		if len(errs) == 0 {
+			t.Error("the observer heard no state change")
+		}
+		for _, err := range errs {
+			if err != nil {
+				t.Errorf("Forget from the observer: %v", err)
+			}
+		}
+	}
+	inBubble(t, "record_read_after_restart", func(t *testing.T) {
+		st := newStore()
+		disable(t, newGate(t, st).Bind(secret("key-a")))
+		g, errs := watch(t, st)
+		_, _ = ran(t, g.Bind(secret("key-a")), callgate.Person)
+		check(t, errs())
+	})
+	inBubble(t, "record_write_fails", func(t *testing.T) {
+		st := newStore()
+		st.fault(&st.putErr, errBusy)
+		g, errs := watch(t, st)
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		check(t, errs())
+	})
+	inBubble(t, "probe_clears_record", func(t *testing.T) {
+		g, errs := watch(t, newStore())
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		if _, err := g.Probe(t.Context(), secret("key-a"), returns(nil)); err != nil {
+			t.Fatalf("Probe: %v", err)
+		}
+		check(t, errs())
+	})
+	inBubble(t, "forget_clears_record", func(t *testing.T) {
+		g, errs := watch(t, newStore())
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(attributedRefused()))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		defer cancel()
+		if err := g.Forget(ctx, secret("key-a")); err != nil {
+			t.Fatalf("Forget: %v", err)
+		}
+		check(t, errs())
+	})
+}
+
 func TestObserverCall(t *testing.T) {
 	type call struct {
 		class  callgate.Class

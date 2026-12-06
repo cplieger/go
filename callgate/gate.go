@@ -58,6 +58,8 @@ type Gate struct {
 	writes writes
 	latest [32]byte // the newest binding's credential key
 	silent bool
+	// draining is set while one goroutine delivers pending: see drain.
+	draining bool
 }
 
 // credState is one credential's memory; disabled mirrors a stored record
@@ -312,23 +314,50 @@ func (g *Gate) armEnd(d time.Duration) {
 
 // unlock releases g.mu, then hands the observer each state published under
 // it, so the observer may call back into the gate, and tells the group a
-// hold this gate's learning set.
+// hold this gate's learning set. A holder of the records lock releases g.mu
+// with g.mu.Unlock instead, and unlockRecords delivers.
 func (g *Gate) unlock() {
-	pending, name, observe, moved := g.pending, g.name, g.cfg.Observer.State, g.moved
-	g.pending, g.moved = nil, groupHold{}
+	moved, drain := g.moved, g.claimDrain()
+	g.moved = groupHold{}
 	g.mu.Unlock()
-	if observe != nil && len(pending) > 0 {
+	if drain {
+		g.drain()
+	}
+	if moved.set {
+		g.group.tell(g, moved)
+	}
+}
+
+// claimDrain makes the caller the observer's one deliverer when states are
+// queued and none delivers; g.mu is held.
+func (g *Gate) claimDrain() bool {
+	if len(g.pending) == 0 || g.draining {
+		return false
+	}
+	g.draining = true
+	return true
+}
+
+// drain hands the observer the queued states in publication order until
+// none is left; the caller claimed it with claimDrain and holds no lock. A
+// state published meanwhile, by the observer's own call too, joins the queue.
+func (g *Gate) drain() {
+	g.mu.Lock()
+	for len(g.pending) > 0 {
+		pending, name, observe := g.pending, g.name, g.cfg.Observer.State
+		g.pending = nil
+		g.mu.Unlock()
 		g.obs.RLock()
-		if !g.silent {
+		if observe != nil && !g.silent {
 			for _, s := range pending {
 				observe(name, s)
 			}
 		}
 		g.obs.RUnlock()
+		g.mu.Lock()
 	}
-	if moved.set {
-		g.group.tell(g, moved)
-	}
+	g.draining = false
+	g.mu.Unlock()
 }
 
 // moveGroup marks this member's trial with h, the group hold its own
