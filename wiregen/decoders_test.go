@@ -3,6 +3,7 @@ package wiregen_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -369,5 +370,43 @@ func TestMachineIntegerWidth(t *testing.T) {
 				t.Errorf("query parameters = %s, want the key's schema %s", params, tc.i)
 			}
 		})
+	}
+}
+
+// TestFieldRangeDecoder holds the table's generated decodeEnvelope to
+// httpwire's FieldRange: each range httpwire writes decodes member for member
+// into the value httpwire's own DecodeEnvelope reads, and a unit outside
+// RangeUnit is refused by both.
+func TestFieldRangeDecoder(t *testing.T) {
+	lo := int64(2)
+	written := []httpwire.FieldError{
+		httpwire.OutOfRange("tags", 1, 8, httpwire.RangeItems),
+		httpwire.OutOfRange("days", 1, 400, httpwire.RangeValue),
+		{Path: "name", Code: httpwire.FieldCodeRange, Message: "at least 2 bytes", Range: &httpwire.FieldRange{Min: &lo, Of: httpwire.RangeBytes}},
+		{Path: "title", Code: httpwire.FieldCodeRequired, Message: "required"},
+	}
+	env := httpwire.Envelope{Code: "invalid_input", Message: "m", Remediation: "r", RequestID: "req-1", Fields: written}
+	body, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := httpwire.DecodeEnvelope(body)
+	if err != nil {
+		t.Fatalf("httpwire refused its own envelope: %v", err)
+	}
+	badUnit := strings.Replace(string(body), `"of":"items"`, `"of":"furlongs"`, 1)
+	if _, err := httpwire.DecodeEnvelope([]byte(badUnit)); err == nil {
+		t.Fatal("httpwire accepted the unit furlongs; the refusal case below has no source")
+	}
+	got := decodeResults(t, tableRegistry(t, derivedTable(t)), "decodeEnvelope", []string{string(body), badUnit})
+	var decoded httpwire.Envelope
+	if err := json.Unmarshal([]byte(got[0]), &decoded); err != nil {
+		t.Fatalf("decodeEnvelope answered %q: %v", got[0], err)
+	}
+	if !reflect.DeepEqual(decoded.Fields, want.Fields) {
+		t.Errorf("decoded fields = %s, want httpwire's %s", got[0], body)
+	}
+	if !strings.Contains(got[1], "$.field_range.of: expected one of value|characters|bytes|items") {
+		t.Errorf("decodeEnvelope of the unit furlongs = %q, want the of refusal", got[1])
 	}
 }
