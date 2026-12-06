@@ -78,6 +78,7 @@ func TestRemoved(t *testing.T) {
 	names := declared(t)
 	for _, name := range []string{
 		"Registry.Check", "Drift", "DriftKind", "DriftStale", "DriftMissing", "DriftExtra", "sameEdges", "readRegular", "storedName",
+		"WireVersion",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {
@@ -85,7 +86,7 @@ func TestRemoved(t *testing.T) {
 			}
 		})
 	}
-	for _, file := range []string{"check.go", "check_test.go", "check_internal_test.go"} {
+	for _, file := range []string{"check.go", "check_test.go", "check_internal_test.go", "wireversion.go"} {
 		t.Run(file, func(t *testing.T) {
 			if _, err := os.Lstat(file); err == nil {
 				t.Errorf("%s still exists", file)

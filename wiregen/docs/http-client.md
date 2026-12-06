@@ -118,7 +118,7 @@ After `ENDPOINTS`, a table's client exports, each `as const`:
 - `KINDS`: each of `Table.Kinds` to its source; `LOGGED_SOURCES`: each of `Table.Sources` with `Log`; `CHANGES`: each row with `Changes`, by row name, so a view knows which kinds to watch after a read.
 - `FEED_VERSION`: on a table with `Sources` and a row named `events.stream`, `feedwire.Version` from the `sse/v2` module the build resolves. That row's operation carries the same value as `x-feed: {"version": N}`, so a change of frame format changes the wire version too. An app passes `FEED_VERSION` to `createFeed`, which refuses a parser of another format.
 
-Every client exports `WIRE_VERSION`, the document's `wiregen.WireVersion` (`httpwire.WireVersion`: the first 16 hex characters of the SHA-256 of its normal form, which drops `summary`, `description`, `info` and each `x-error-codes` remediation). The transport compares it with each answer's `Wire-Version`, so an open page learns of a new build. The document is rendered before the client, which holds its hash.
+Every client exports `WIRE_VERSION`, the document's `httpwire.WireVersion` (the first 16 hex characters of the SHA-256 of its normal form, which drops `summary`, `description`, `info` and each `x-error-codes` remediation). The transport compares it with each answer's `Wire-Version`, so an open page learns of a new build. The document is rendered before the client, which holds its hash.
 
 ## Validation
 

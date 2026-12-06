@@ -10,7 +10,6 @@ import (
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/hosttable"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -295,8 +294,8 @@ func TestTablesGenerateApart(t *testing.T) {
 		}
 	})
 	t.Run("two wire versions", func(t *testing.T) {
-		if wiregen.WireVersion(product) == wiregen.WireVersion(host) {
-			t.Errorf("both documents hash to %s", wiregen.WireVersion(host))
+		if httpwire.WireVersion(product) == httpwire.WireVersion(host) {
+			t.Errorf("both documents hash to %s", httpwire.WireVersion(host))
 		}
 	})
 	t.Run("each document starts its own table and refuses the other", func(t *testing.T) {

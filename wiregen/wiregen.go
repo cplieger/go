@@ -702,7 +702,7 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 		if doc, err = g.renderOpenAPI(engine); err != nil {
 			return nil, err
 		}
-		g.wireVersion = WireVersion([]byte(doc))
+		g.wireVersion = httpwire.WireVersion([]byte(doc))
 	}
 	files := slices.Clone(g.files)
 	render := map[string]func(*strings.Builder){

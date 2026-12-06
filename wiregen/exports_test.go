@@ -12,7 +12,6 @@ import (
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sse/v2/feedwire"
-	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/base"
 	"github.com/cplieger/go/wiregen/v3/testdata/wireversion/bounded"
@@ -139,7 +138,7 @@ func TestFeedExtension(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if httpwire.WireVersion(rewritten) == wiregen.WireVersion([]byte(raw)) {
+		if httpwire.WireVersion(rewritten) == httpwire.WireVersion([]byte(raw)) {
 			t.Error("rewriting x-feed.version alone left the wire version unchanged")
 		}
 	})

@@ -145,9 +145,6 @@ func TestWireVersionConstant(t *testing.T) {
 	if want == "" || got.WireVersion != want {
 		t.Errorf("WIRE_VERSION = %q, want httpwire.WireVersion of the written document, %q", got.WireVersion, want)
 	}
-	if v := wiregen.WireVersion(doc); v != want {
-		t.Errorf("wiregen.WireVersion = %q, want %q", v, want)
-	}
 }
 
 func TestFeedVersionConstant(t *testing.T) {
