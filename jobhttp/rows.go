@@ -86,7 +86,10 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 // their names, over e and its Records, which e must be configured with.
 // admin reports whether the request's caller may act on any job;
 // jobs.cancel, jobs.wake and jobs.dismiss let every other caller act only on
-// a job whose Owner is its credential. It refuses a nil admin.
+// a job whose Owner is its credential. They call admin only for a caller who
+// did not start the job, once per request, and its false is the job_not_owned
+// refusal, so admin is where the app records each refused authorization.
+// It refuses a nil admin.
 func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool) ([]httpwire.Binding, error) {
 	if e == nil || admin == nil {
 		return nil, errors.New("jobhttp: Bindings needs an executor and an admin predicate")
@@ -145,7 +148,7 @@ func owned(ctx context.Context, r scheduler.Records, admin func(context.Context)
 		return scheduler.Record{}, storeRefusal(err)
 	case !ok:
 		return scheduler.Record{}, refusal(scheduler.ErrUnknownJob)
-	case !admin(ctx) && (rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx)):
+	case (rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx)) && !admin(ctx):
 		return scheduler.Record{}, &httpwire.Error{Code: codeNotOwned, Message: "the job was started by another caller"}
 	}
 	return rec, nil

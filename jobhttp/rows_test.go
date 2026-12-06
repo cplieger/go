@@ -584,3 +584,58 @@ func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 		t.Error("Bindings with no admin predicate = nil error, want a refusal")
 	}
 }
+
+// TestAdminIsAskedOnlyOfANonStarter checks the admin predicate runs only for
+// a caller who did not start the job, once per write, so an app that records
+// a refusal in its predicate records each job_not_owned and no starter's act.
+func TestAdminIsAskedOnlyOfANonStarter(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	var mu sync.Mutex
+	var asked []string
+	counting := func(ctx context.Context) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, httpwire.CredentialOf(ctx))
+		return isAdmin(ctx)
+	}
+	rows, err := jobhttp.Bindings(r.ex, counting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.api, err = httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...); err != nil {
+		t.Fatal(err)
+	}
+	askedOf := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(asked)
+	}
+
+	batch := r.startBatch(t, `{"target":"c","mode":"review","items":2}`, "k1")
+	eventually(t, "alice's batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+	if rec := r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/lines/0/dismiss", "", "", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("alice dismissing her own line = %d %s, want 204", rec.Code, rec.Body)
+	}
+	y := r.start(t, `{"target":"y","mode":"yield"}`, "k2")
+	eventually(t, "alice's scan yields", func() bool {
+		return r.ex.Live()[scheduler.ID(y.ID)].Until.After(time.Now().Add(30 * time.Minute))
+	})
+	if rec := r.do(http.MethodPost, "/api/jobs/"+y.ID+"/wake", "", "", "w1"); rec.Code != http.StatusOK {
+		t.Fatalf("alice waking her own job = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "alice's woken scan ends", func() bool { return r.state(t, y.ID) == scheduler.StateEnded })
+	if got := askedOf(); len(got) != 0 {
+		t.Errorf("the starter's dismiss and wake asked the predicate for %q, want never", got)
+	}
+
+	if rec := r.do(http.MethodPost, "/api/jobs/"+batch.ID+"/lines/1/dismiss", "", "s:bob", ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("bob dismissing alice's line = %d %s, want 403", rec.Code, rec.Body)
+	}
+	if got := askedOf(); !slices.Equal(got, []string{"s:bob"}) {
+		t.Errorf("bob's refused dismiss asked the predicate for %q, want once for s:bob", got)
+	}
+}
