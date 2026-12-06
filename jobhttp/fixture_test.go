@@ -2,7 +2,6 @@ package jobhttp_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"flag"
 	"os"
@@ -44,7 +43,7 @@ func TestWireFixture(t *testing.T) {
 			"key":     {Type: "http", Scheme: "bearer"},
 		}},
 	}
-	if err := reg.Generate(context.Background(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc)); err != nil {
+	if err := reg.Generate(t.Context(), wiregen.WithTSDir(dir), wiregen.WithOpenAPIFiles(doc)); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
 	got, err := os.ReadFile(doc)

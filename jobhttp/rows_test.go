@@ -532,7 +532,7 @@ func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 	}
 	eventually(t, "the admin's cancel ends alice's scan", func() bool { return r.state(t, other.ID) == scheduler.StateEnded })
 
-	timer, err := r.ex.Start(context.Background(), scheduler.Job[payload]{Kind: scanKind, Scope: "target:t", Trigger: scheduler.TriggerSchedule, Payload: payload{Mode: modeBlock}})
+	timer, err := r.ex.Start(t.Context(), scheduler.Job[payload]{Kind: scanKind, Scope: "target:t", Trigger: scheduler.TriggerSchedule, Payload: payload{Mode: modeBlock}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 	}
 	eventually(t, "alice's woken scan ends", func() bool { return r.state(t, y.ID) == scheduler.StateEnded })
 
-	ty, err := r.ex.Start(context.Background(), scheduler.Job[payload]{Kind: scanKind, Scope: "target:ty", Trigger: scheduler.TriggerSchedule, Payload: payload{Mode: modeYield}})
+	ty, err := r.ex.Start(t.Context(), scheduler.Job[payload]{Kind: scanKind, Scope: "target:ty", Trigger: scheduler.TriggerSchedule, Payload: payload{Mode: modeYield}})
 	if err != nil {
 		t.Fatal(err)
 	}

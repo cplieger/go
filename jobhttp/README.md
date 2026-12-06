@@ -11,7 +11,7 @@ It is licensed under Apache-2.0.
 jobhttp is built for apps that run long work from a button or an API call and show its progress in a browser.
 
 - A start row is idempotent. A resend with the same `Idempotency-Key` answers the job the first request started, after a restart too, because the key lives on the job's own record.
-- A start that finds the same work already queued or running is refused with `409 job_running` instead of queuing a second job. The screen that started it already shows the live jobs, and `jobs.list?kind=` answers that job. A start inside the kind's window after that work ended, or while a proposing kind's ended job still holds its owner's proposal, is refused with `429 job_recent`, its `Retry-After` at the window's end.
+- A start that finds the same work already queued or running is refused with `409 job_running` instead of queuing a second job. The screen that started it already shows the live jobs, and `jobs.list?kind=` answers that job. A start inside the kind's window after that work ended, or while a proposing kind's ended job still holds its owner's proposal, is refused with `429 job_recent`, with a `Retry-After`.
 - A batch job's answer counts its lines in each state: queued, running, done, skipped and review.
 - `jobs.list` and `jobs.get` merge the executor's live counts (queue position, progress, a yielded job's wake time) over the stored records, so one read shows both.
 - `jobs.history` pages the ended jobs newest first in both directions, with an exact total and sealed cursors.

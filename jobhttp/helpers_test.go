@@ -398,7 +398,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 // record answers the stored record of id.
 func (r *rig) record(t *testing.T, id string) scheduler.Record {
 	t.Helper()
-	rec, ok, err := r.store.Get(context.Background(), scheduler.ID(id))
+	rec, ok, err := r.store.Get(t.Context(), scheduler.ID(id))
 	if err != nil || !ok {
 		t.Fatalf("Get(%s) = %v, %v", id, ok, err)
 	}

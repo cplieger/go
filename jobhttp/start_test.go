@@ -107,7 +107,7 @@ func TestKeyedStartReplaysAfterCrash(t *testing.T) {
 // TestStartAfterWindowStartsAgain is held red until scheduler/v3's
 // Records.Insert and ByKey treat a key past its Until as absent.
 func TestStartAfterWindowStartsAgain(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	store := memrecords.New()
 	old, _, err := store.Insert(ctx, scheduler.Record{ID: "old", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
 		&scheduler.Key{Credential: "s:alice", Row: wirefixture.StartRow, Key: "k1", Window: time.Nanosecond})
@@ -154,7 +154,7 @@ func (s *keptStore) Save(_ context.Context, k httpwire.IdempotencyKey, a httpwir
 }
 
 func TestKeysRoutesStartRowsToRecords(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	store := memrecords.New()
 	others := newKeptStore()
 	keys := jobhttp.Keys(executorOver(t, store), others, "scans.start", "imports.start")
@@ -344,7 +344,7 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 // An answer httpwire kept with no body, past its MaxAnswer, is replayed as
 // idempotency_answer_too_large even when a record holds its key.
 func TestKeysKeepsAnOversizeStart(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	store := memrecords.New()
 	keys := jobhttp.Keys(executorOver(t, store), newKeptStore(), "scans.start")
 	fp := [32]byte{9}
@@ -392,7 +392,7 @@ func TestKeysSaveEndsOnAWaitingStore(t *testing.T) {
 		{Credential: "s:alice", Row: "settings.save", Key: "k1"},
 	} {
 		synctest.Test(t, func(t *testing.T) {
-			err := keys.Save(context.WithoutCancel(context.Background()), k, httpwire.KeptAnswer{Status: http.StatusAccepted})
+			err := keys.Save(t.Context(), k, httpwire.KeptAnswer{Status: http.StatusAccepted})
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Errorf("Save(%s) over a waiting store = %v, want context.DeadlineExceeded", k.Row, err)
 			}

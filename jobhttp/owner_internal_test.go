@@ -25,7 +25,7 @@ func TestNoCredentialOwnsNoJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	timer, err := ex.Start(ctx, scheduler.Job[struct{}]{Kind: "scan", Scope: "target:t", Trigger: scheduler.TriggerSchedule})
 	if err != nil {
 		t.Fatal(err)

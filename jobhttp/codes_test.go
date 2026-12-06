@@ -1,7 +1,6 @@
 package jobhttp_test
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"net/http"
@@ -75,7 +74,7 @@ func TestCodesMapErrors(t *testing.T) {
 		retry  time.Duration // 0 is none; -1 is about an hour
 	}{
 		{"queue_full", func(t *testing.T, r *rig) (string, string, string) {
-			resume, err := r.ex.Hold(context.Background(), true)
+			resume, err := r.ex.Hold(t.Context(), true)
 			if err != nil {
 				t.Fatal(err)
 			}
