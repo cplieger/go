@@ -82,12 +82,14 @@ func (k *keys) Load(ctx context.Context, key httpwire.IdempotencyKey) (httpwire.
 }
 
 // mayReplay reports whether a kept jobs.wake answer is the caller's to
-// replay: one that names no job, or one whose job owned lets the caller act
-// on now. Its false leaves the slot to the row, whose live check refuses.
+// replay: one naming a job owned lets the caller act on now. Its false
+// leaves the slot to the row, which runs as a fresh request, so a key
+// reused on another request then runs rather than answering
+// idempotency_key_reused: httpwire compares fingerprints only on a replay.
 func (k *keys) mayReplay(ctx context.Context, a *httpwire.KeptAnswer) bool {
 	var j Job
-	if a.Status != http.StatusOK || a.Oversize || json.Unmarshal(a.Body, &j) != nil || j.ID == "" {
-		return true
+	if json.Unmarshal(a.Body, &j) != nil || j.ID == "" {
+		return false
 	}
 	_, err := k.g.owned(ctx, scheduler.ID(j.ID), nil)
 	return err == nil

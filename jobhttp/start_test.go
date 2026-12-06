@@ -153,6 +153,26 @@ func (s *keptStore) Save(_ context.Context, k httpwire.IdempotencyKey, a httpwir
 	return nil
 }
 
+// TestKeysFailsClosedOnAKeptWakeNamingNoJob gives Load kept jobs.wake
+// answers whose body names no job: none replays, so the row runs live.
+func TestKeysFailsClosedOnAKeptWakeNamingNoJob(t *testing.T) {
+	ctx := t.Context()
+	others := newKeptStore()
+	keys := keysWith(t, executorOver(t, memrecords.New()), isAdmin, canRead, others)
+	for i, a := range []httpwire.KeptAnswer{
+		{Status: http.StatusOK, ContentType: "application/json", Body: []byte(`{"state":"ended"}`)},
+		{Status: http.StatusNotFound, ContentType: "application/json", Body: []byte(`{"error":{"code":"job_unknown"}}`)},
+		{Status: http.StatusOK, Oversize: true},
+		{Status: http.StatusOK, Body: []byte("not json")},
+	} {
+		k := httpwire.IdempotencyKey{Credential: "s:alice", Row: jobhttp.RowWake, Key: "w" + strconv.Itoa(i)}
+		others.kept[k] = a
+		if _, ok, err := keys.Load(ctx, k); ok || err != nil {
+			t.Errorf("Load(a kept wake %d %q oversize %v) = %v, %v, want no answer", a.Status, a.Body, a.Oversize, ok, err)
+		}
+	}
+}
+
 func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	ctx := t.Context()
 	store := memrecords.New()

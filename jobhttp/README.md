@@ -59,7 +59,7 @@ api, err := httpwire.New(table, append(rows, scan),
 )
 ```
 
-`appKeys` is your app's durable `httpwire.IdempotencyStore`, such as a bolttable one. It keeps the answers of `jobs.wake`, of your other Keyed rows and a start's kept refusals, so a restart never replays one of those writes. jobhttp keeps no answers in memory. httpwire replays a kept answer before the row's handler runs, so a Keyed row of yours that acts on an object rechecks the caller against it in `appKeys`' `Load`, as `Keys` does for `jobs.wake`.
+`appKeys` is your app's durable `httpwire.IdempotencyStore`, such as a bolttable one. It keeps the answers of `jobs.wake`, of your other Keyed rows and a start's kept refusals, so a restart never replays one of those writes. jobhttp keeps no answers in memory. httpwire replays a kept answer before the row's handler runs, so a Keyed row of yours that acts on an object rechecks the caller against it in `appKeys`' `Load`, as `Keys` does for `jobs.wake`. A refused recheck runs the request as a fresh one, so a key reused on a different request then runs it rather than answering `idempotency_key_reused`.
 
 The executor's `Observer.Moved` is the one source of the `job_counts` feed kind, whatever store backs the executor. Wire it when you build the executor:
 

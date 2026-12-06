@@ -818,3 +818,31 @@ func TestHiddenKindsJobsAreAbsent(t *testing.T) {
 		t.Errorf("the scan reader's dismiss moved the hidden batch's line 0: %+v", rec.Lines[0])
 	}
 }
+
+// TestJobsListAsksReadOncePerKind lists a scan and two batch jobs as the
+// scan reader: the read check is asked once for each kind, so an app that
+// records each refused read records one line for the request.
+func TestJobsListAsksReadOncePerKind(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	var mu sync.Mutex
+	asked := map[string]int{}
+	r.api = apiWith(t, r, isAdmin, func(ctx context.Context, kind string) bool {
+		if httpwire.CredentialOf(ctx) == scanReader {
+			mu.Lock()
+			asked[kind]++
+			mu.Unlock()
+		}
+		return canRead(ctx, kind)
+	})
+	scan := r.start(t, `{"target":"a"}`, "k1")
+	r.startBatch(t, `{"target":"b","mode":"review","items":2}`, "k2")
+	r.startBatch(t, `{"target":"c","mode":"review","items":2}`, "k3")
+	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", scanReader, "")); len(l.Jobs) != 1 || l.Jobs[0].ID != scan.ID {
+		t.Errorf("jobs.list as the scan reader = %+v, want only the scan %s", l.Jobs, scan.ID)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := map[string]int{string(scanKind): 1, string(batchKind): 1}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("jobs.list asked read %v, want once per kind %v", asked, want)
+	}
+}
