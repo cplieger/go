@@ -56,13 +56,14 @@ type sent struct {
 	answered bool
 }
 
-// arrive marks attempt r come to Wrap, refused or not. When net/http follows
-// the write just sent with another method, which it does only after a 301,
-// 302 or 303, the redirect shows nothing of the write, so it may have run.
-func (n *attempts) arrive(r *http.Request) {
+// arrive marks an attempt come to the gate, refused or not, rewritten when
+// net/http follows the attempt before it with another method. It does that
+// only after a 301, 302 or 303, which shows nothing of the write just sent,
+// so that write may have run.
+func (n *attempts) arrive(rewritten bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.tr.write.ok && !n.tr.afterWrite && r.Response != nil && r.Response.Request != nil && r.Method != r.Response.Request.Method {
+	if n.tr.write.ok && !n.tr.afterWrite && rewritten {
 		n.tr.write.outcome = OutcomeUnknown
 	}
 	if n.tr.write.ok && !n.tr.afterWrite {
@@ -292,7 +293,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 		// The upstream's limit is the service's, so a released binding's
 		// answer still holds it.
 		g.mu.Lock()
-		g.hold(cfg, a)
+		g.hold(a)
 		g.unlock()
 	case Refused, Transient:
 		var s *disableSave

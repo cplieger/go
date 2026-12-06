@@ -211,18 +211,25 @@ func TestHoldOutlivesSuccess(t *testing.T) {
 	})
 }
 
-func TestPoolHoldWithoutPoolOfHoldsService(t *testing.T) {
+// TestPoolHoldWithoutPoolOf: with no PoolOf a pool answer still holds only
+// its pool, and Wrap refuses every attempt while it runs, since none names
+// a pool; a call that sends nothing runs.
+func TestPoolHoldWithoutPoolOf(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		u := &upstream{}
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b, rt := g.Bind(secret("key-a")), g.Wrap(u)
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "download", RetryAfter: 2 * time.Minute})))
-		called, err := ran(t, b, callgate.Person)
-		if called {
-			t.Error("a call ran while a pool answer held a gate with no PoolOf")
+		if called, err := ran(t, b, callgate.Person); !called || err != nil {
+			t.Errorf("a call sending nothing under a pool hold: ran %v, err %v; want it run", called, err)
 		}
-		refusedUntil(t, err, "upstream_held", start.Add(2*time.Minute))
-		stateIs(t, g, callgate.StateSlowed, start.Add(2*time.Minute))
+		heldOn(t, b, rt, u, "", start.Add(2*time.Minute))
+		stateIs(t, g, callgate.StateHeld, start.Add(2*time.Minute))
+		time.Sleep(2 * time.Minute)
+		if err := sendOn(t, b, rt, ""); err != nil {
+			t.Errorf("an attempt after the pool hold ended: %v", err)
+		}
 	})
 }
 

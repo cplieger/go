@@ -19,11 +19,10 @@ type writes struct {
 // which the write fits, zero when one has no known moment; a store that
 // cannot be read or written refuses with store_unavailable. It first prunes
 // writes older than the longest window, logging a prune that fails.
-func (g *Gate) commit(r *http.Request, wc *WriteCap, svc string) error {
+func (g *Gate) commit(ctx context.Context, wc *WriteCap, svc string) error {
 	g.mu.Lock()
 	name, logger := g.name, g.logger
 	g.mu.Unlock()
-	ctx := r.Context()
 	w := &g.writes
 	w.mu.Lock()
 	defer w.mu.Unlock()

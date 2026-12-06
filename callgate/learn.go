@@ -88,7 +88,7 @@ func (g *Gate) succeeded(key [32]byte) {
 // it states, else the whole gate until that end or on the curve. A ScopeGroup
 // answer holds the gate's group instead, and a secondary (no Pool) that
 // another member drew inside the minute holds the group too; g.mu is held.
-func (g *Gate) hold(cfg *Config, a Answer) {
+func (g *Gate) hold(a Answer) {
 	now := time.Now()
 	if a.Scope == ScopeGroup && g.group != nil {
 		g.moveGroup(g.group.hold(a, now))
@@ -96,7 +96,7 @@ func (g *Gate) hold(cfg *Config, a Answer) {
 		return
 	}
 	secondary := a.Pool == "" || a.Scope == ScopeGroup
-	pool, end := g.holdEnd(cfg, a, secondary, now)
+	pool, end := g.holdEnd(a, secondary, now)
 	maps.DeleteFunc(g.holds, func(_ string, u time.Time) bool { return !u.After(now) })
 	if end.After(g.holds[pool]) {
 		g.holds[pool] = end
@@ -114,11 +114,9 @@ func (g *Gate) hold(cfg *Config, a Answer) {
 // running whole-service hold, owes the trial at that hold's end; a
 // whole-service stated end owes none unless a curve hold runs past it;
 // g.mu is held.
-func (g *Gate) holdEnd(cfg *Config, a Answer, secondary bool, now time.Time) (string, time.Time) {
+func (g *Gate) holdEnd(a Answer, secondary bool, now time.Time) (string, time.Time) {
 	pool := a.Pool
-	if secondary || cfg.PoolOf == nil {
-		// With no PoolOf no attempt names a pool, so only a whole-service
-		// hold refuses.
+	if secondary {
 		pool = ""
 	}
 	end, stated := statedEnd(a, now)

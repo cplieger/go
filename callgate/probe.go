@@ -53,7 +53,7 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	a := cfg.answer(err)
 	if a.Kind == Limited {
 		g.mu.Lock()
-		g.hold(&cfg, a)
+		g.hold(a)
 		g.unlock()
 	}
 	result = kindResult(a.Kind)
