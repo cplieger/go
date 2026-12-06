@@ -639,3 +639,34 @@ func TestAdminIsAskedOnlyOfANonStarter(t *testing.T) {
 		t.Errorf("bob's refused dismiss asked the predicate for %q, want once for s:bob", got)
 	}
 }
+
+// TestProposingJobIsCancelledByAnAdminOnly checks a proposing kind's job,
+// which holds its starter's proposal, is cancelled by an admin only, while
+// the starter of any other kind's job still cancels it.
+func TestProposingJobIsCancelledByAnAdminOnly(t *testing.T) {
+	r := newPlanRig(t, nil)
+	cancel := func(id, cred string) *httptest.ResponseRecorder {
+		return r.do(http.MethodPost, "/api/jobs/"+id+"/cancel", "", cred, "")
+	}
+	plan := r.start(t, `{"target":"a","mode":"block"}`, "k1")
+	eventually(t, "alice's plan runs", func() bool { return r.state(t, plan.ID) == scheduler.StateRunning })
+	for _, c := range []struct{ who, cred string }{{"alice, its starter", ""}, {"bob", "s:bob"}} {
+		if rec := cancel(plan.ID, c.cred); rec.Code != http.StatusForbidden || code(t, rec) != "job_not_owned" {
+			t.Errorf("%s cancelling alice's plan = %d %s, want 403 job_not_owned", c.who, rec.Code, rec.Body)
+		}
+	}
+	if got := r.state(t, plan.ID); got != scheduler.StateRunning {
+		t.Errorf("alice's plan after the refused cancels is %s, want running", got)
+	}
+	if rec := cancel(plan.ID, admin); rec.Code != http.StatusOK {
+		t.Errorf("the admin cancelling alice's plan = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "the admin's cancel ends alice's plan", func() bool { return r.state(t, plan.ID) == scheduler.StateEnded })
+
+	batch := r.startBatch(t, `{"target":"b","mode":"line","items":2}`, "k2")
+	eventually(t, "alice's batch runs", func() bool { return r.state(t, batch.ID) == scheduler.StateRunning })
+	if rec := cancel(batch.ID, ""); rec.Code != http.StatusOK {
+		t.Errorf("alice cancelling her own batch = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "alice's cancel ends her batch", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+}

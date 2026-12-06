@@ -425,16 +425,24 @@ func TestStartOutsideTheKindAnswersBadBody(t *testing.T) {
 // newPlanRig serves a proposing kind "plan" on the start row, with fresh as
 // its Fresh (nil for none). A plan's ended job holds its owner's proposal of
 // the scope, so the scheduler answers a new start of that scope Joined with
-// the ended job.
+// the ended job. A plan started in block mode waits, once it proposed, for
+// release or a cancel.
 func newPlanRig(t *testing.T, fresh func(string) time.Duration) *rig {
 	t.Helper()
 	store := memrecords.New()
 	r := &rig{t: t, store: store, release: make(chan struct{})}
 	plan := scheduler.KindSpec[payload]{
 		Kind: "plan", Slot: "plan", Kept: jobhttp.StartWindow, Proposes: true, Fresh: fresh,
-		Run: func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
+		Run: func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
 			if _, err := run.Propose("the plan"); err != nil {
 				return scheduler.End{Result: scheduler.ResultFailed}
+			}
+			if run.Job().Payload.Mode == modeBlock {
+				select {
+				case <-r.release:
+				case <-ctx.Done():
+					return scheduler.End{Result: scheduler.ResultCancelled}
+				}
 			}
 			return scheduler.End{Result: scheduler.ResultOK}
 		},
