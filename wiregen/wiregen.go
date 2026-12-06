@@ -124,9 +124,9 @@ type options struct {
 	arbitraries      bool
 }
 
-// WithTSDir names the directory every TS file is written under; required.
-// Generate writes through an [os.Root] there, so no symlink can redirect a
-// file out. The files' names, imports and header are fixed
+// WithTSDir makes Generate write the TS files under dir; without it Generate
+// writes none. It writes through an [os.Root] there, so no symlink can
+// redirect a file out. The files' names, imports and header are fixed
 // (docs/generated-files.md).
 func WithTSDir(dir string) Option { return func(o *options) { o.tsDir = dir } }
 
@@ -147,7 +147,7 @@ func WithRequireJSONTags(require bool) Option {
 
 // WithOpenAPIFiles makes Generate write the OpenAPI 3.1 document of the
 // registry to each path, relative to the working directory and outside the
-// TS directory's confinement, in the same pass as the TS files.
+// TS directory's confinement, in the same pass as any TS files.
 // Registry.OpenAPI must name a title and a version.
 func WithOpenAPIFiles(paths ...string) Option {
 	return func(o *options) { o.openAPIFiles = slices.Clone(paths) }
@@ -237,6 +237,9 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	g.Enums = slices.Clone(r.Enums)
 	g.Types = slices.Clone(r.Types)
 	g.Events = slices.Clone(r.Events)
+	if err := g.checkOutputs(); err != nil {
+		return nil, err
+	}
 	if err := g.fromTable(); err != nil {
 		return nil, err
 	}
@@ -253,9 +256,6 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 // validate rejects a registry or option set no file can be generated from.
 // It rejects a duplicate bare type name because the engine keys types by it.
 func (g *generator) validate() error {
-	if g.o.tsDir == "" {
-		return errors.New("wiregen: WithTSDir must be set")
-	}
 	if err := g.registerNames(); err != nil {
 		return err
 	}
@@ -275,9 +275,11 @@ func (g *generator) validate() error {
 		return err
 	}
 	g.files = files
-	taken, err := g.claimIdents()
-	if err != nil {
-		return err
+	taken := map[string]string{}
+	if g.o.tsDir != "" {
+		if taken, err = g.claimIdents(); err != nil {
+			return err
+		}
 	}
 	if err := g.validateEndpoints(taken); err != nil {
 		return err
@@ -383,6 +385,27 @@ func (g *generator) referencedTypes() []typeReference {
 // eventsIdents are the names the events module exports.
 var eventsIdents = []string{"EventFrame", "EventName", "EVENT_DECODERS", "decodeEventFrame"}
 
+// checkOutputs refuses an option set that writes nothing, and an input only
+// the TS files carry when no TS file is written.
+func (g *generator) checkOutputs() error {
+	if g.o.tsDir != "" {
+		return nil
+	}
+	switch {
+	case len(g.o.openAPIFiles) == 0:
+		return errors.New("wiregen: Generate writes nothing: set WithOpenAPIFiles, WithTSDir or both")
+	case g.Table == nil:
+		return errors.New("wiregen: a Registry with no Table writes types only and needs WithTSDir")
+	case len(g.Constants) > 0:
+		return errors.New("wiregen: Registry.Constants are written to constants.gen.ts and need WithTSDir")
+	case g.o.arbitraries:
+		return errors.New("wiregen: WithArbitraries writes a TS file and needs WithTSDir")
+	case g.o.deadsetRoot != "" || g.o.deadsetEdgesFile != "":
+		return errors.New("wiregen: WithDeadsetEdges pairs Go symbols with TS files and needs WithTSDir")
+	}
+	return nil
+}
+
 // validateEvents rejects an event with no data, a duplicate name, or a name
 // an SSE event field cannot carry (https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream).
 func (g *generator) validateEvents() error {
@@ -407,13 +430,13 @@ func (g *generator) validateEvents() error {
 
 // registerName records wt's bare name in seen, keyed to its package, and
 // rejects a type with no package or name, a bare name registered twice
-// (wiregen keys types and enums by bare name), or a name TypeScript reserves,
-// since the bare name is the TS name.
+// (wiregen keys types and enums by bare name), or, when TS files are
+// written, a name TypeScript reserves, since the bare name is the TS name.
 func (g *generator) registerName(seen map[string]string, role string, wt Type) error {
 	if wt.PkgPath == "" || wt.Name == "" {
 		return fmt.Errorf("wiregen: a registered %s %+v names no package-level type; register a named type", role, wt)
 	}
-	if tsReservedWords[wt.Name] {
+	if g.o.tsDir != "" && tsReservedWords[wt.Name] {
 		return fmt.Errorf("wiregen: %s takes the TS name %s, which TypeScript reserves; rename the Go type", g.goName(wt), wt.Name)
 	}
 	if prev, dup := seen[wt.Name]; dup {
@@ -453,8 +476,10 @@ func (r *Registry) render(ctx context.Context, opts []Option) (*generator, []gen
 	if err != nil {
 		return nil, nil, err
 	}
-	if claimErr := g.claimTypeIdents(engine, g.taken); claimErr != nil {
-		return nil, nil, claimErr
+	if g.o.tsDir != "" {
+		if claimErr := g.claimTypeIdents(engine, g.taken); claimErr != nil {
+			return nil, nil, claimErr
+		}
 	}
 	args, err := g.validateEndpointTypes(engine)
 	if err != nil {

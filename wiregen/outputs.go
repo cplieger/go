@@ -49,21 +49,20 @@ type genFile struct {
 // file reaching out of the TS directory through a symlink, and two outputs
 // that are one file, before anything is created.
 func (g *generator) outputs() ([]genFile, error) {
-	out := []genFile{
-		{role: "types", name: typesFile, ts: true},
-		{role: "decoders", name: decodersFile, ts: true},
-		{role: "validators", name: validatorsFile, ts: true},
-	}
+	var out []genFile
 	for _, opt := range []struct {
 		role, name string
 		on         bool
 	}{
+		{"types", typesFile, true},
+		{"decoders", decodersFile, true},
+		{"validators", validatorsFile, true},
 		{"events", eventsFile, len(g.Events) > 0},
 		{"constants", constantsFile, len(g.Constants) > 0},
 		{"client", clientFile, len(g.endpoints) > 0},
 		{"arbitraries", arbitrariesFile, g.o.arbitraries},
 	} {
-		if opt.on {
+		if opt.on && g.o.tsDir != "" {
 			out = append(out, genFile{role: opt.role, name: opt.name, ts: true})
 		}
 	}
@@ -77,6 +76,9 @@ func (g *generator) outputs() ([]genFile, error) {
 	if on {
 		out = append(out, edges)
 	}
+	if g.o.tsDir == "" {
+		return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(nil, target{}) })
+	}
 	tsDir, err := locate(g.o.tsDir)
 	if err != nil {
 		return nil, fmt.Errorf("wiregen: the TS directory %q: %w", g.o.tsDir, err)
@@ -88,19 +90,25 @@ func (g *generator) outputs() ([]genFile, error) {
 		}
 		defer root.Close()
 	}
+	return out, claimOnce(out, func(f *genFile) (target, error) { return f.locate(root, tsDir) })
+}
+
+// claimOnce locates each output, resolving its name, and refuses two that are
+// one file.
+func claimOnce(out []genFile, locate func(*genFile) (target, error)) error {
 	claimed := make([]target, 0, len(out))
 	for i := range out {
 		f := &out[i]
-		t, err := f.locate(root, tsDir)
+		t, err := locate(f)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if j := slices.IndexFunc(claimed, t.same); j >= 0 {
-			return nil, fmt.Errorf("wiregen: the %s and %s files %q and %q are one file", out[j].role, f.role, out[j].name, f.name)
+			return fmt.Errorf("wiregen: the %s and %s files %q and %q are one file", out[j].role, f.role, out[j].name, f.name)
 		}
 		claimed = append(claimed, t)
 	}
-	return out, nil
+	return nil
 }
 
 // locate finds f's target, naming f in an error: a TS file below tsDir,
@@ -279,17 +287,32 @@ func splitPath(p string) []string {
 	return slices.DeleteFunc(strings.Split(filepath.ToSlash(p), "/"), func(n string) bool { return n == "" || n == "." })
 }
 
-// writeFiles stages every file as a filesafe pending file, the TS files
-// through an os.Root of tsDir, then commits each.
-func writeFiles(ctx context.Context, tsDir string, files []genFile) error {
+// openTSRoot creates tsDir and opens it as a root; nil for an empty tsDir.
+func openTSRoot(tsDir string) (*os.Root, error) {
+	if tsDir == "" {
+		return nil, nil
+	}
 	if err := os.MkdirAll(tsDir, 0o755); err != nil {
-		return fmt.Errorf("wiregen: create %s: %w", tsDir, err)
+		return nil, fmt.Errorf("wiregen: create %s: %w", tsDir, err)
 	}
 	root, err := os.OpenRoot(tsDir)
 	if err != nil {
-		return fmt.Errorf("wiregen: open %s: %w", tsDir, err)
+		return nil, fmt.Errorf("wiregen: open %s: %w", tsDir, err)
 	}
-	defer root.Close()
+	return root, nil
+}
+
+// writeFiles stages every file as a filesafe pending file, the TS files
+// through an os.Root of tsDir, which is empty when there are none, then
+// commits each.
+func writeFiles(ctx context.Context, tsDir string, files []genFile) error {
+	root, err := openTSRoot(tsDir)
+	if err != nil {
+		return err
+	}
+	if root != nil {
+		defer root.Close()
+	}
 	pending := make([]*filesafe.PendingFile, 0, len(files))
 	defer func() {
 		for _, p := range pending {

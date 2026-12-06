@@ -476,7 +476,7 @@ func TestEventUnion(t *testing.T) {
 }
 
 // TestGenerateWritesUnderTSDir: every TS file lands under WithTSDir's
-// directory and nothing outside it; with no WithTSDir Generate refuses.
+// directory and nothing outside it; with no output option Generate refuses.
 func TestGenerateWritesUnderTSDir(t *testing.T) {
 	root := t.TempDir()
 	tsDir := filepath.Join(root, "web", "wire")
@@ -508,8 +508,8 @@ func TestGenerateWritesUnderTSDir(t *testing.T) {
 		t.Errorf("Generate wrote:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	if err := (&wiregen.Registry{}).Generate(t.Context()); err == nil || !strings.Contains(err.Error(), "WithTSDir must be set") {
-		t.Errorf("Generate() without WithTSDir = %v, want the WithTSDir refusal", err)
+	if err := (&wiregen.Registry{}).Generate(t.Context()); err == nil || !strings.Contains(err.Error(), "Generate writes nothing") {
+		t.Errorf("Generate() without an output option = %v, want the writes-nothing refusal", err)
 	}
 }
 
