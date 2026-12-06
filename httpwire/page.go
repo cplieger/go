@@ -234,9 +234,9 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 // WithSealer sets the sealer list cursors and Seal's handles are sealed
 // under, such as a sealed.KeyFile's Sealer, so they outlive a restart.
 // Without it, New uses sealed.NewEphemeral, so cursors stop opening at a
-// restart. New refuses a nil Sealer and one holding no key: an app whose
-// key file is lost omits the option until it has one. A Sealer whose
-// KeyFile is closed answers internal_error, so close the API first.
+// restart. A Sealer holding no key, such as a nil KeyFile's or one not yet
+// created, is taken too: until it holds one, every List row answers
+// sealing_key_unavailable, as it does once the KeyFile closes.
 func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }
@@ -412,19 +412,30 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	}
 	d.list = &listCursor{sealer: a.sealer, purpose: cursorPurpose(ep.Name, formHash(query), formHash(d.sent.headers), CursorOwnerOf(r.Context()), d.sent.path)}
 	d.limit = cmp.Or(int(p.Limit), defaultLimit)
+	// Every page but the last seals its next cursor, so a keyless sealer is
+	// refused before the handler runs rather than after it read the page.
+	if a.sealer.KeyIDs().Current == "" {
+		a.log().ErrorContext(r.Context(), "httpwire: the sealer holds no key", "row", ep.Name)
+		return keyless()
+	}
 	if p.Cursor == "" {
 		return nil
 	}
 	dir, pos, err := openCursor(a.sealer, d.list.purpose, string(p.Cursor))
 	switch {
 	case errors.Is(err, sealed.ErrNoKey):
-		a.log().ErrorContext(r.Context(), "httpwire: the sealer holds no key", "row", ep.Name, "error", err)
-		return &Error{Code: codeInternal}
+		return keyless()
 	case err != nil:
 		return &Error{Code: codeCursor, Message: "the cursor does not open for this list"}
 	}
 	d.position, d.backward = pos, dir == backward
 	return nil
+}
+
+// keyless answers a row that needs the sealer's key while it holds none,
+// such as a key file not yet created or already closed.
+func keyless() *Error {
+	return &Error{Code: codeKeyless, Message: "the server's sealing key is not loaded", RetryAfter: 5 * time.Second}
 }
 
 // listProblems names how ep misuses Page or List; every list read is a

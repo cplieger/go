@@ -305,11 +305,11 @@ func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	}
 }
 
-func TestUnionListRowCarriesCursorInvalid(t *testing.T) {
+func TestUnionListRowCarriesItsCursorCodes(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").List = true
 	u := httpwire.Union(tb, row(tb, "jobs.list"), guardCodes)
-	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
+	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
 	if !slices.Equal(u, want) {
 		t.Errorf("Union = %v, want %v", u, want)
 	}

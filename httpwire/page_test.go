@@ -1055,14 +1055,35 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 	})
 }
 
-func TestNewRefusesASealerWithNoKey(t *testing.T) {
-	s := &pageStore{keys: map[uint64]bool{}}
-	for name, sl := range map[string]*sealed.Sealer{"nil": nil, "the zero Sealer": {}} {
+// TestAKeylessSealerAnswersSealingKeyUnavailable serves a list under a
+// sealer holding no key, as an app whose key file is not yet created runs:
+// every list read needs the key, and the answer says to wait, never that
+// the server failed or that the cursor is bad.
+func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
+	c := pageOf(t, newPageStore(t, 10).get("/api/items?limit=3", sessionA)).NextCursor
+	for name, sl := range map[string]*sealed.Sealer{
+		"a nil KeyFile's Sealer": (*sealed.KeyFile)(nil).Sealer(),
+		"the zero Sealer":        {},
+	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := s.newAPI(t, httpwire.WithSealer(sl)); err == nil || !strings.Contains(err.Error(), "WithSealer") {
-				t.Errorf("New = %v, want an error naming WithSealer", err)
+			s := newPageStore(t, 10, httpwire.WithSealer(sl))
+			for _, path := range []string{"/api/items?limit=3", withCursor("/api/items", c, "limit", "3")} {
+				t.Run(path, func(t *testing.T) { wantKeyless(t, s.get(path, sessionA)) })
 			}
 		})
+	}
+}
+
+// wantKeyless holds a list read under a keyless sealer to its answer: 503
+// sealing_key_unavailable with its wait in Retry-After and retry_after_ms.
+func wantKeyless(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	env := envelopeOf(t, rec)
+	if rec.Code != http.StatusServiceUnavailable || env.Code != "sealing_key_unavailable" {
+		t.Errorf("answered %d %q, want 503 sealing_key_unavailable", rec.Code, env.Code)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "5" || env.RetryAfterMS != 5000 {
+		t.Errorf("Retry-After %q, retry_after_ms %d; want 5 and 5000", got, env.RetryAfterMS)
 	}
 }
 

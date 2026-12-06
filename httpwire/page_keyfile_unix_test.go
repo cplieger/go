@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,10 +16,10 @@ import (
 	"github.com/cplieger/go/sealed"
 )
 
-// TestAClosedKeyFileAnswersInternalNotRun closes the key file under a
-// running API: its Sealer then holds no key, which is the server's fault,
+// TestAClosedKeyFileAnswersSealingKeyUnavailable closes the key file under
+// a running API: its Sealer then holds no key, which is the server's fault,
 // so no answer tells the client to drop its cursor.
-func TestAClosedKeyFileAnswersInternalNotRun(t *testing.T) {
+func TestAClosedKeyFileAnswersSealingKeyUnavailable(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -48,9 +47,7 @@ func TestAClosedKeyFileAnswersInternalNotRun(t *testing.T) {
 	t.Run("a cursor", func(t *testing.T) {
 		n := s.ran()
 		rec := s.get(withCursor("/api/items", c, "limit", "3"), sessionA)
-		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_not_run" {
-			t.Errorf("answered %d %q, want 500 internal_not_run", rec.Code, env.Code)
-		}
+		wantKeyless(t, rec)
 		if s.ran() != n {
 			t.Error("the handler ran")
 		}
@@ -59,10 +56,7 @@ func TestAClosedKeyFileAnswersInternalNotRun(t *testing.T) {
 		}
 	})
 	t.Run("a first page", func(t *testing.T) {
-		rec := s.get("/api/items?limit=3", sessionA)
-		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
-			t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
-		}
+		wantKeyless(t, s.get("/api/items?limit=3", sessionA))
 	})
 	t.Run("Seal", func(t *testing.T) {
 		got := sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {

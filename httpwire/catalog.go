@@ -55,6 +55,7 @@ const (
 	codeKeyUnsupported  = "idempotency_key_unsupported"
 	codeHeld            = "held_limit"
 	codeMethod          = "method_not_allowed"
+	codeKeyless         = "sealing_key_unavailable"
 	internalMessage     = "internal error"
 	notRunMessage       = "the server failed before running the request"
 )
@@ -86,6 +87,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeStoreDown:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	codeMaintenance:     {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then retry.", NoEffect: true},
+	codeKeyless:         {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
 	codeOutcome:         {Status: http.StatusBadGateway, Remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first."},
 	codeRecordStale:     {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
 	codeRecordExpired:   {Status: http.StatusUnprocessableEntity, Remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", NoEffect: true},
@@ -104,7 +106,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 var preLookupCodes = []httpserver.ErrorCode{
 	codeUpgrade, codeAccountMismatch, codeWire, codeMaintenance, codeAccounts, codeStoreDown, codeHeld, codePerson,
 	codeMediaType, codeCursor, codeIfMatchReq, codeIfMatchBad, codeKeyInvalid, codeKeyRequired, codeKeyUnsupported,
-	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull,
+	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull, codeKeyless,
 }
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs: true for

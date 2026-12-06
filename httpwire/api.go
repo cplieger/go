@@ -881,9 +881,6 @@ func (c *newChecker) sealer() *sealed.Sealer {
 	if !c.o.sealerSet {
 		return sealed.NewEphemeral()
 	}
-	if c.o.sealer.KeyIDs().Current == "" {
-		c.fail("WithSealer: the sealer holds no key")
-	}
 	return c.o.sealer
 }
 
