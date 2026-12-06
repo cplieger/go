@@ -46,7 +46,10 @@ func (binderGuard) Shape(*http.Request) httpwire.Shape {
 }
 
 func (binderGuard) AccountHint(*http.Request) (string, bool) { return "", false }
-func (binderGuard) Scheme(*http.Request) string              { return "" }
+
+// Scheme is the session cookie, which every row of the served fixture
+// table that is not Public accepts.
+func (binderGuard) Scheme(*http.Request) string { return "session" }
 
 func (binderGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
