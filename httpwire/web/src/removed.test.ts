@@ -54,3 +54,17 @@ describe("the key minter", () => {
     expect(transportTypes).not.toMatch(/\breadonly declared\b/);
   });
 });
+
+// A form's error mapping belongs to the form library that renders it, so the wire package has none.
+describe("the form error mapping", () => {
+  it.each(["formErrors", "FormErrors", "FormFieldError", "FormWideError"])(
+    "%s is not exported",
+    (name) => {
+      expect(mainIndex).not.toMatch(new RegExp(`\\b${name}\\b`));
+    },
+  );
+
+  it("leaves no form module behind", () => {
+    expect(Object.keys(import.meta.glob("./*.ts"))).not.toContain("./form.ts");
+  });
+});
