@@ -203,7 +203,7 @@ func (r *rig) build(t *testing.T) *httpwire.API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...)
+	api, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(t, r.ex))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -245,9 +245,22 @@ func executorOver(t *testing.T, store scheduler.Records) *scheduler.Executor[pay
 	return ex
 }
 
-// fixtureKeys is the fixture API's idempotency store over ex's Records.
-func fixtureKeys(ex *scheduler.Executor[payload]) httpwire.IdempotencyStore {
-	return jobhttp.Keys(ex, newKeptStore(), wirefixture.StartRow, wirefixture.BatchRow)
+// fixtureKeys is the fixture API's idempotency store over ex's Records,
+// with the fixture's admin and read check.
+func fixtureKeys(t *testing.T, ex *scheduler.Executor[payload]) httpwire.IdempotencyStore {
+	t.Helper()
+	return keysWith(t, ex, isAdmin, canRead, newKeptStore())
+}
+
+// keysWith answers Keys over ex with admin, read and others, for the
+// fixture's two start rows.
+func keysWith(t *testing.T, ex *scheduler.Executor[payload], admin func(context.Context) bool, read func(context.Context, string) bool, others httpwire.IdempotencyStore) httpwire.IdempotencyStore {
+	t.Helper()
+	k, err := jobhttp.Keys(ex, admin, read, others, wirefixture.StartRow, wirefixture.BatchRow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
 }
 
 func fixtureOptions(t *testing.T, keys httpwire.IdempotencyStore) []httpwire.Option {
@@ -437,4 +450,23 @@ func bindings(t *testing.T, ex *scheduler.Executor[payload]) []httpwire.Binding 
 		t.Fatal(err)
 	}
 	return b
+}
+
+// apiWith builds the fixture API on r's executor with admin and read in
+// place of the fixture's.
+func apiWith(t *testing.T, r *rig, admin func(context.Context) bool, read func(context.Context, string) bool) *httpwire.API {
+	t.Helper()
+	rows, err := jobhttp.Bindings(r.ex, admin, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t, keysWith(t, r.ex, admin, read, newKeptStore()))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api
 }

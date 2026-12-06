@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,11 +62,11 @@ func TestNewRefusesHalfTheRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t, fixtureKeys(r.ex))...); err == nil {
+	if _, err := httpwire.New(table, r.starts(t), fixtureOptions(t, fixtureKeys(t, r.ex))...); err == nil {
 		t.Error("New(the job rows with no Bindings) answered no error")
 	}
 	table.Endpoints = table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write)):]
-	if _, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...); err == nil {
+	if _, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(t, r.ex))...); err == nil {
 		t.Error("New(Bindings with no job rows) answered no error")
 	}
 }
@@ -350,6 +351,65 @@ func TestWakeRow(t *testing.T) {
 	}
 }
 
+// TestWakeReplayIsRecheckedForTheCaller checks a jobs.wake resend replays
+// its kept answer only to a caller the live wake would still let act on the
+// job: once the admin predicate or the read check refuses the caller, the
+// resend answers as a live wake would, and the kept answer replays again
+// once they allow it.
+func TestWakeReplayIsRecheckedForTheCaller(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	var adminOff, readOff atomic.Bool
+	adminNow := func(ctx context.Context) bool { return !adminOff.Load() && isAdmin(ctx) }
+	readNow := func(ctx context.Context, kind string) bool { return !readOff.Load() && canRead(ctx, kind) }
+	r.api = apiWith(t, r, adminNow, readNow)
+	wake := func(id, cred, key string) *httptest.ResponseRecorder {
+		return r.do(http.MethodPost, "/api/jobs/"+id+"/wake", "", cred, key)
+	}
+	yielded := func(id string) func() bool {
+		return func() bool { return r.ex.Live()[scheduler.ID(id)].Until.After(time.Now().Add(30 * time.Minute)) }
+	}
+	envelope := func(rec *httptest.ResponseRecorder) (int, httpwire.Envelope) {
+		t.Helper()
+		env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+		if err != nil {
+			t.Fatalf("decode envelope from %d %q: %v", rec.Code, rec.Body, err)
+		}
+		env.RequestID = ""
+		return rec.Code, env
+	}
+
+	y := r.start(t, `{"target":"y","mode":"yield"}`, "k1")
+	eventually(t, "alice's scan yields", yielded(y.ID))
+	byAdmin := wake(y.ID, admin, "w1")
+	if byAdmin.Code != http.StatusOK {
+		t.Fatalf("the admin waking alice's scan = %d %s, want 200", byAdmin.Code, byAdmin.Body)
+	}
+	adminOff.Store(true)
+	if rec := wake(y.ID, admin, "w1"); rec.Code != http.StatusForbidden || code(t, rec) != "job_not_owned" {
+		t.Errorf("the admin's resend once the predicate refuses it = %d %s, want 403 job_not_owned as a live wake", rec.Code, rec.Body)
+	}
+	adminOff.Store(false)
+	if rec := wake(y.ID, admin, "w1"); rec.Code != http.StatusOK || rec.Body.String() != byAdmin.Body.String() {
+		t.Errorf("the admin's resend once the predicate allows it again = %d %s, want the kept answer %s", rec.Code, rec.Body, byAdmin.Body)
+	}
+
+	z := r.start(t, `{"target":"z","mode":"yield"}`, "k2")
+	eventually(t, "alice's second scan yields", yielded(z.ID))
+	byStarter := wake(z.ID, "", "w2")
+	if byStarter.Code != http.StatusOK {
+		t.Fatalf("alice waking her scan = %d %s, want 200", byStarter.Code, byStarter.Body)
+	}
+	readOff.Store(true)
+	wantCode, want := envelope(wake("0123456789abcdef0123456789abcdef", "", "w3"))
+	if gotCode, got := envelope(wake(z.ID, "", "w2")); wantCode != http.StatusNotFound || gotCode != wantCode || !reflect.DeepEqual(got, want) {
+		t.Errorf("alice's resend once the read check refuses the kind = %d %+v, want %d %+v as an unknown id", gotCode, got, wantCode, want)
+	}
+	readOff.Store(false)
+	if rec := wake(z.ID, "", "w2"); rec.Code != http.StatusOK || rec.Body.String() != byStarter.Body.String() {
+		t.Errorf("alice's resend once the read check allows it again = %d %s, want the kept answer %s", rec.Code, rec.Body, byStarter.Body)
+	}
+}
+
 // TestReadOnlyPrincipalCannotWrite serves a principal holding only the read
 // access against every write row: each is refused before it acts.
 func TestReadOnlyPrincipalCannotWrite(t *testing.T) {
@@ -586,6 +646,16 @@ func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 	if _, err := jobhttp.Bindings(r.ex, isAdmin, nil); err == nil {
 		t.Error("Bindings with no read check = nil error, want a refusal")
 	}
+	for _, k := range []struct {
+		what  string
+		admin func(context.Context) bool
+		read  func(context.Context, string) bool
+		other httpwire.IdempotencyStore
+	}{{"no admin predicate", nil, canRead, newKeptStore()}, {"no read check", isAdmin, nil, newKeptStore()}, {"no store", isAdmin, canRead, nil}} {
+		if _, err := jobhttp.Keys(r.ex, k.admin, k.read, k.other, wirefixture.StartRow); err == nil {
+			t.Errorf("Keys with %s = nil error, want a refusal", k.what)
+		}
+	}
 }
 
 // TestAdminIsAskedOnlyOfANonStarter checks the admin predicate runs only for
@@ -609,7 +679,7 @@ func TestAdminIsAskedOnlyOfANonStarter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...); err != nil {
+	if r.api, err = httpwire.New(table, append(rows, r.starts(t)...), fixtureOptions(t, fixtureKeys(t, r.ex))...); err != nil {
 		t.Fatal(err)
 	}
 	askedOf := func() []string {

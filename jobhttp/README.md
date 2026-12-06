@@ -47,13 +47,19 @@ rows, err := jobhttp.Bindings(ex, isAdmin, canRead)
 if err != nil {
     return err
 }
+// Keys replays a kept jobs.wake answer only to a caller isAdmin and canRead
+// let act on its job now.
+keys, err := jobhttp.Keys(ex, isAdmin, canRead, appKeys, "scans.start")
+if err != nil {
+    return err
+}
 api, err := httpwire.New(table, append(rows, scan),
-    httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(ex, appKeys, "scans.start")}),
+    httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: keys}),
     // WithSchema, WithGuard, WithHold, WithFeed and the rest of your options
 )
 ```
 
-`appKeys` is your app's durable `httpwire.IdempotencyStore`, such as a bolttable one. It keeps the answers of `jobs.wake`, of your other Keyed rows and a start's kept refusals, so a restart never replays one of those writes. jobhttp keeps no answers in memory.
+`appKeys` is your app's durable `httpwire.IdempotencyStore`, such as a bolttable one. It keeps the answers of `jobs.wake`, of your other Keyed rows and a start's kept refusals, so a restart never replays one of those writes. jobhttp keeps no answers in memory. httpwire replays a kept answer before the row's handler runs, so a Keyed row of yours that acts on an object rechecks the caller against it in `appKeys`' `Load`, as `Keys` does for `jobs.wake`.
 
 The executor's `Observer.Moved` is the one source of the `job_counts` feed kind, whatever store backs the executor. Wire it when you build the executor:
 

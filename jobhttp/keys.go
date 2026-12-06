@@ -12,20 +12,25 @@ import (
 	"github.com/cplieger/go/scheduler/v3"
 )
 
-// Keys answers the API's idempotency store: a start row's key is answered
-// from the record that holds it in e's Records, which e must be configured
-// with, and every other key goes to others, the app's durable
-// IdempotencyStore, which must not be nil. starts names the start rows. A
-// start's kept refusal and its Oversize answer go to others too, which is
-// read first, so a resend of an oversize start answers
-// idempotency_answer_too_large. A failed store call answers a fixed error
-// or its context sentinel, and Save gives its store calls 30 seconds.
-func Keys[P any](e *scheduler.Executor[P], others httpwire.IdempotencyStore, starts ...string) httpwire.IdempotencyStore {
-	return &keys{r: e.Records(), others: others, starts: slices.Clone(starts)}
+// Keys answers the API's idempotency store: a start row's key from the
+// record that holds it in e's Records, and every other key, a start's kept
+// refusal and its oversize answer from others, the app's durable store, read
+// first. starts names the start rows. A kept jobs.wake answer replays only to
+// a caller that admin and read, Bindings' two, let act on its job now, else
+// the row runs as a live call. A failed store call answers a fixed error or
+// its context sentinel, and Save gives its store calls 30 seconds.
+// It refuses a nil e, admin, read or others.
+func Keys[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool, read func(ctx context.Context, kind string) bool, others httpwire.IdempotencyStore, starts ...string) (httpwire.IdempotencyStore, error) {
+	if e == nil || admin == nil || read == nil || others == nil {
+		return nil, errors.New("jobhttp: Keys needs an executor, an admin predicate, a read check and a store")
+	}
+	r := e.Records()
+	return &keys{r: r, g: &guard{r: r, admin: admin, read: read}, others: others, starts: slices.Clone(starts)}, nil
 }
 
 type keys struct {
 	r      scheduler.Records
+	g      *guard
 	others httpwire.IdempotencyStore
 	starts []string
 }
@@ -53,8 +58,14 @@ func storeErr(err error) error {
 
 func (k *keys) Load(ctx context.Context, key httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
 	a, ok, err := k.others.Load(ctx, key)
-	if err != nil || ok || !slices.Contains(k.starts, key.Row) {
-		return a, ok, storeErr(err)
+	switch {
+	case err != nil:
+		return httpwire.KeptAnswer{}, false, storeErr(err)
+	case ok && key.Row == RowWake:
+		mine := k.mayReplay(ctx, &a)
+		return a, mine, nil
+	case ok || !slices.Contains(k.starts, key.Row):
+		return a, ok, nil
 	}
 	rec, ok, err := k.r.ByKey(ctx, key.Credential, key.Row, key.Key)
 	if err != nil || !ok {
@@ -68,6 +79,18 @@ func (k *keys) Load(ctx context.Context, key httpwire.IdempotencyKey) (httpwire.
 		Status: http.StatusAccepted, ContentType: "application/json", Body: body,
 		Fingerprint: rec.Key.Fingerprint, Expires: rec.Key.Until,
 	}, true, nil
+}
+
+// mayReplay reports whether a kept jobs.wake answer is the caller's to
+// replay: one that names no job, or one whose job owned lets the caller act
+// on now. Its false leaves the slot to the row, whose live check refuses.
+func (k *keys) mayReplay(ctx context.Context, a *httpwire.KeptAnswer) bool {
+	var j Job
+	if a.Status != http.StatusOK || a.Oversize || json.Unmarshal(a.Body, &j) != nil || j.ID == "" {
+		return true
+	}
+	_, err := k.g.owned(ctx, scheduler.ID(j.ID), nil)
+	return err == nil
 }
 
 func (k *keys) Save(ctx context.Context, key httpwire.IdempotencyKey, a httpwire.KeptAnswer) error { //nolint:gocritic // hugeParam: the httpwire.IdempotencyStore signature

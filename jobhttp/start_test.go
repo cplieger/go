@@ -157,7 +157,10 @@ func TestKeysRoutesStartRowsToRecords(t *testing.T) {
 	ctx := t.Context()
 	store := memrecords.New()
 	others := newKeptStore()
-	keys := jobhttp.Keys(executorOver(t, store), others, "scans.start", "imports.start")
+	keys, err := jobhttp.Keys(executorOver(t, store), isAdmin, canRead, others, "scans.start", "imports.start")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fp := [32]byte{7}
 	stored, _, err := store.Insert(ctx, scheduler.Record{ID: "j1", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
 		&scheduler.Key{Credential: "s:alice", Row: "scans.start", Key: "k1", Fingerprint: fp, Window: jobhttp.StartWindow})
@@ -325,7 +328,7 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(bindings(t, ex), scan, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
+	if r.api, err = httpwire.New(table, append(bindings(t, ex), scan, batch), fixtureOptions(t, fixtureKeys(t, ex))...); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"k1", "k1"} {
@@ -346,7 +349,10 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 func TestKeysKeepsAnOversizeStart(t *testing.T) {
 	ctx := t.Context()
 	store := memrecords.New()
-	keys := jobhttp.Keys(executorOver(t, store), newKeptStore(), "scans.start")
+	keys, err := jobhttp.Keys(executorOver(t, store), isAdmin, canRead, newKeptStore(), "scans.start")
+	if err != nil {
+		t.Fatal(err)
+	}
 	fp := [32]byte{9}
 	if _, _, err := store.Insert(ctx, scheduler.Record{ID: "j1", Kind: scanKind, Scope: "target:a", Trigger: scheduler.TriggerAPI, Owner: "s:alice", State: scheduler.StateQueued},
 		&scheduler.Key{Credential: "s:alice", Row: "scans.start", Key: "k1", Fingerprint: fp, Window: jobhttp.StartWindow}); err != nil {
@@ -386,7 +392,10 @@ func (waitingStore) Save(ctx context.Context, _ httpwire.IdempotencyKey, _ httpw
 // httpwire saves an answer under a context that never ends, so a store that
 // waits for its context must still give the slot back.
 func TestKeysSaveEndsOnAWaitingStore(t *testing.T) {
-	keys := jobhttp.Keys(executorOver(t, waitingRecords{memrecords.New()}), waitingStore{}, "scans.start")
+	keys, err := jobhttp.Keys(executorOver(t, waitingRecords{memrecords.New()}), isAdmin, canRead, waitingStore{}, "scans.start")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, k := range []httpwire.IdempotencyKey{
 		{Credential: "s:alice", Row: "scans.start", Key: "k1"},
 		{Credential: "s:alice", Row: "settings.save", Key: "k1"},
@@ -468,7 +477,7 @@ func newPlanRig(t *testing.T, fresh func(string) time.Duration) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(bindings(t, ex), start, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
+	if r.api, err = httpwire.New(table, append(bindings(t, ex), start, batch), fixtureOptions(t, fixtureKeys(t, ex))...); err != nil {
 		t.Fatal(err)
 	}
 	return r

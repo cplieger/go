@@ -40,7 +40,7 @@ A kind, a phase and a reason code are the app's own, so they stay strings.
 - `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner. A cursor the store cannot use answers `cursor_invalid`.
 - `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is `Executor.Cancel`'s answer, passed through as it is: true while the job has still to return.
 - `jobs.cancel`, `jobs.wake` and `jobs.dismiss` act on a job only for its starter, the caller whose `httpwire.CredentialOf` is the job's `Owner`, or an admin; any other caller is answered `403 job_not_owned` and the job and its lines stay as they were. A job with no person owner, such as a scheduled one, is an admin's alone, and `jobs.cancel` of a proposing kind's job, which holds its starter's proposal, is an admin's alone too. The admin test is the predicate the app passes to `Bindings`, `func(ctx context.Context) bool`; it is required, so no default lets every caller act on every job. The three rows call it only for a caller the job's `Owner` does not let act (one who did not start the job, or the starter cancelling a proposing kind's job), once per request, and its `false` is the `job_not_owned` refusal, so the predicate is where the app records each refused authorization in its security log. An id no record holds answers `job_unknown`.
-- `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`. The row is `Keyed`, so the table needs `WithHold`, and a resend with the same `Idempotency-Key` answers the first wake.
+- `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`. The row is `Keyed`, so the table needs `WithHold`, and a resend with the same `Idempotency-Key` answers the first wake. `Keys` replays that answer only after the checks a live wake makes, the read check for the job's kind and the ownership rule, so a resend from a caller they now refuse answers as a live wake would: `404 job_unknown` or `403 job_not_owned`.
 - Instants are RFC 3339 strings that keep the record's fraction of a second.
 
 ## Start rows
@@ -54,12 +54,13 @@ A start row is the app's own: it decides the path, the access and the request bo
 
 ## The idempotency store
 
-`Keys(e, others, starts...)` is the API's `httpwire.IdempotencyStore`.
+`Keys(e, admin, read, others, starts...)` is the API's `httpwire.IdempotencyStore`. `admin` and `read` are the two `Bindings` takes; `Keys` refuses a nil one, a nil `others` and a nil executor.
 
 - A start row's key is answered from the record that holds it, with `Records.ByKey`, so a resend finds the job it started after a crash and restart.
 - Every other key goes to `others`, the app's durable `httpwire.IdempotencyStore` (bolttable's in a bolttable app). That covers `jobs.wake`, the app's other Keyed rows, a start's kept refusals, which leave the key on no record, and a start whose answer passed `MaxAnswer`, kept with no body. `others` is read first, so a resend of that start answers `409 idempotency_answer_too_large`.
-- jobhttp keeps no answers in memory, so a restart never replays a write twice. `others` must not be nil.
-- httpwire saves an answer under a context that never ends and holds the key's slot until the save returns, so `Keys` gives each save, its `ByKey` read included, 30 seconds. A store that answers nothing by then fails the save with `context.DeadlineExceeded`, and httpwire keeps the answer in memory until it expires.
+- A kept `jobs.wake` answer is replayed only to a caller the live wake would let act on its job now, checked through `admin` and `read`; otherwise `Load` answers no kept answer, the row runs, and its refusal is kept by no one. httpwire replays a kept answer before the handler runs, so an app's own Keyed row that acts on an object rechecks that object in its own store's `Load` the same way.
+- jobhttp keeps no answers in memory, so a restart never replays a write twice.
+- httpwire saves an answer under a context that never ends and holds the key's slot until the save returns, so `Keys` gives each save, its `ByKey` read included, 30 seconds. A store that answers nothing by then fails the save with `context.DeadlineExceeded`, and httpwire keeps the answer in memory until it expires. httpwire replays that memory copy without calling `Load`, so it is not rechecked.
 
 ## Codes
 

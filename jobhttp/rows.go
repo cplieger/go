@@ -82,20 +82,13 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 	}
 }
 
-// Bindings answers the handlers of the rows Endpoints declares, bound by
-// their names, over e and its Records, which e must be configured with.
-// read reports whether the request's caller may read jobs of kind, and of
-// every kind for ""; every row asks it before it counts or answers a job,
-// and a job of a kind it refuses is absent: the reads leave it out of their
-// items and totals, and jobs.get and the write rows answer job_unknown, as
-// for an id no record holds.
-// admin reports whether the request's caller may act on any job;
-// jobs.cancel, jobs.wake and jobs.dismiss let every other caller act only on
-// a job whose Owner is its credential, and jobs.cancel lets only an admin
-// cancel a proposing kind's job. They call admin only for a caller the job's
-// Owner does not let act, once per request, and its false is the
-// job_not_owned refusal, so admin is where the app records each refused
-// authorization.
+// Bindings answers the handlers of the rows Endpoints declares over e and
+// its Records, which e must be configured with. read reports whether the
+// caller may read jobs of kind, and of every kind for ""; a job of a kind it
+// refuses is absent from every row and its id answers job_unknown. admin
+// reports whether the caller may act on any job; it is asked only of a
+// caller the job's Owner does not let act, once per request, and its false
+// is the job_not_owned refusal, so the app records each refusal there.
 // It refuses a nil admin or read.
 func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool, read func(ctx context.Context, kind string) bool) ([]httpwire.Binding, error) {
 	if e == nil || admin == nil || read == nil {

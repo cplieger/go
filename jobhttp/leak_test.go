@@ -117,7 +117,7 @@ func TestErrorsCarryNoCallerText(t *testing.T) {
 			if scan == nil {
 				scan = startScan
 			}
-			log := leakRig(t, r, jobhttp.Keys(r.ex, others, wirefixture.StartRow, wirefixture.BatchRow), scan)
+			log := leakRig(t, r, keysWith(t, r.ex, isAdmin, canRead, others), scan)
 			if tc.err != nil {
 				r.store.Fail(tc.fail, tc.err)
 			}
