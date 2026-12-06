@@ -364,7 +364,7 @@ func (transportIDValue) MaxBytes() int { return 64 }
 func transportTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t), Schemes: fixtureSchemes(),
+		Prefix: "/api", Catalog: fixtureCatalog(t), Schemes: append(fixtureSchemes(), keyScheme),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
@@ -404,6 +404,25 @@ type transportGuard struct {
 	account *string
 }
 
+type transportSchemeKey struct{}
+
+// Wrap admits every request by the row's first scheme, which Scheme
+// answers: a non-public row runs only on a scheme its Access names.
+func (transportGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
+	if len(ep.Access.Schemes) == 0 {
+		return next
+	}
+	s := ep.Access.Schemes[0]
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), transportSchemeKey{}, s)))
+	})
+}
+
+func (transportGuard) Scheme(r *http.Request) string {
+	s, _ := r.Context().Value(transportSchemeKey{}).(string)
+	return s
+}
+
 func (g transportGuard) AccountHint(*http.Request) (string, bool) {
 	if g.account == nil {
 		return "", false
@@ -413,18 +432,19 @@ func (g transportGuard) AccountHint(*http.Request) (string, bool) {
 
 // binderCodes are the refusals the binder writes from the request alone;
 // the server below causes each, and its handlers return every other code.
-var binderCodes = []string{"wire_mismatch", "idempotency_key_reused", "idempotency_in_flight"}
+var binderCodes = []string{"wire_mismatch", "bad_body", "idempotency_key_reused", "idempotency_in_flight"}
 
 // transportServer answers the case in a through the Go binder.
 type transportServer struct {
 	a       *transportAnswer
 	account *string
 	store   *memStore
+	cat     *httpwire.Catalog
 	held    chan struct{} // set: users.register waits on it
 	running chan struct{}
 }
 
-func (s *transportServer) refusal() error {
+func (s *transportServer) refusal() *httpwire.Error {
 	if s.a.Kind != "refuse" {
 		return nil
 	}
@@ -472,7 +492,11 @@ func (s *transportServer) bindings() []httpwire.Binding {
 		httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[transportNudge], error) {
 			return transportStatus[transportNudge](s)
 		}),
-		httpwire.BindRaw("session.change", func(w http.ResponseWriter, r *http.Request) error {
+		httpwire.BindProducer("session.change", func(w http.ResponseWriter, r *http.Request) error {
+			if e := s.refusal(); e != nil {
+				s.cat.WriteError(w, r, e)
+				return nil
+			}
 			v, err := transportData[transportHint](s)
 			if err != nil {
 				return err
@@ -483,9 +507,10 @@ func (s *transportServer) bindings() []httpwire.Binding {
 			w.Header().Set("Content-Type", "application/json")
 			return json.NewEncoder(w).Encode(v)
 		}),
-		httpwire.BindRaw("files.read", func(w http.ResponseWriter, _ *http.Request) error {
-			if err := s.refusal(); err != nil {
-				return err
+		httpwire.BindProducer("files.read", func(w http.ResponseWriter, r *http.Request) error {
+			if e := s.refusal(); e != nil {
+				s.cat.WriteError(w, r, e)
+				return nil
 			}
 			w.Header().Set("Content-Type", "text/plain")
 			_, err := w.Write(s.a.Data)
@@ -501,7 +526,9 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 		t.Fatal(err)
 	}
 	s.store = newMemStore()
-	api, err := httpwire.New(transportTable(t), s.bindings(),
+	table := transportTable(t)
+	s.cat = table.Catalog
+	api, err := httpwire.New(table, s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
 		httpwire.WithCredential(func(*http.Request) string { return "s:transport" }),
 		httpwire.WithCursorOwner(func(*http.Request) string { return "u:transport" }),
@@ -516,8 +543,9 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 
 // sendCase sends the case's request with the document's Wire-Version in
 // place of the fixture's, except where the answer is the binder's
-// wire_mismatch, and the spec's body (or body in place of it).
-func sendCase(api http.Handler, c *transportCase, version string, body []byte, timeout time.Duration) *httptest.ResponseRecorder {
+// wire_mismatch, and the spec's body (or body in place of it). A budget
+// above zero is its server's WriteTimeout, the time a join waits.
+func sendCase(api http.Handler, c *transportCase, version string, body []byte, budget time.Duration) *httptest.ResponseRecorder {
 	q := c.Exchanges[0].Request
 	if body == nil && c.Spec.Body != nil {
 		body = c.Spec.Body.Value
@@ -529,13 +557,11 @@ func sendCase(api http.Handler, c *transportCase, version string, body []byte, t
 		}
 		r.Header.Set(k, v)
 	}
-	if timeout > 0 {
-		ctx, cancel := context.WithTimeout(r.Context(), timeout)
-		defer cancel()
-		r = r.WithContext(ctx)
+	if budget > 0 {
+		r = r.WithContext(context.WithValue(r.Context(), http.ServerContextKey, &http.Server{WriteTimeout: budget}))
 	}
 	rec := httptest.NewRecorder()
-	api.ServeHTTP(deadlined(rec), r)
+	api.ServeHTTP(rec, r)
 	return rec
 }
 
@@ -550,6 +576,8 @@ func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder,
 	}
 	api, version := transportAPI(t, s)
 	switch a.Code {
+	case "bad_body":
+		return sendCase(api, c, version, []byte(`{`), 0), version
 	case "idempotency_key_reused":
 		if rec := sendCase(api, c, version, []byte(`{"name":"first"}`), 0); rec.Code != http.StatusCreated {
 			t.Fatalf("the first run under the key = %d %s", rec.Code, rec.Body)

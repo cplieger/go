@@ -338,7 +338,7 @@ const invalidCase = (
 
 // Two canonical hints ("The hint": 22 base64url characters), and "" signed out.
 const A = "AAAAAAAAAAAAAAAAAAAAAA";
-const B = "BBBBBBBBBBBBBBBBBBBBBB";
+const B = "BBBBBBBBBBBBBBBBBBBBBA";
 const UNKNOWN = "unknown";
 
 const expectHeader = (account: string): Readonly<Record<string, string>> =>

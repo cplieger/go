@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Hint": {
+        "additionalProperties": false,
         "properties": {
           "hint": {
             "type": "string"
@@ -35,6 +36,7 @@
         "type": "object"
       },
       "NoteBody": {
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string"
@@ -57,6 +59,7 @@
         "type": "object"
       },
       "Registration": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string"
@@ -263,6 +266,24 @@
       "post": {
         "description": "Registers a user, or answers the one a resend registered.",
         "operationId": "users.register",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -303,12 +324,11 @@
         "summary": "Register",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
         }
       }
     }
-  },
-  "x-replay-revision": "httpwire-replay-2"
+  }
 }
