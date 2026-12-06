@@ -524,15 +524,16 @@ func TestCooldownClear(t *testing.T) {
 	})
 }
 
-// TestActWriteThenRefusedRead: the write Act sends decides its outcome, and
-// a read refused after it changes nothing.
+// TestActWriteThenRefusedRead: a read refused after the write leaves the
+// write's outcome to what the gate saw of it, and a 2xx, whose verdict was
+// fn's to read, may have run.
 func TestActWriteThenRefusedRead(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		write roundTripFunc
 		want  callgate.Outcome
 	}{
-		{"accepted", status(http.StatusOK), callgate.OutcomeOK},
+		{"accepted", status(http.StatusOK), callgate.OutcomeUnknown},
 		{"conflict", status(http.StatusConflict), callgate.OutcomeRefused},
 		{"rate_limited", status(http.StatusTooManyRequests), callgate.OutcomeRefused},
 		{"unavailable", status(http.StatusServiceUnavailable), callgate.OutcomeUnknown},
@@ -557,9 +558,6 @@ func TestActWriteThenRefusedRead(t *testing.T) {
 			})
 			if res.Outcome != tc.want {
 				t.Errorf("Act = %+v, want outcome %d", res, tc.want)
-			}
-			if tc.want == callgate.OutcomeOK && res.Err != nil {
-				t.Errorf("Act = %+v, want no error for an accepted write", res)
 			}
 			if s := g.State(); s.Code == callgate.StateUnreachable {
 				t.Errorf("State = %+v, want no cooldown from one action", s)
@@ -618,7 +616,7 @@ func TestActWriteByWriteOf(t *testing.T) {
 	}{
 		{name: "cut_put_uncounted", put: cut, want: callgate.OutcomeUnknown, uncounted: true},
 		{name: "cut_put_then_answered_post", put: cut, back: status(http.StatusOK), then: notFound, want: callgate.OutcomeUnknown},
-		{name: "accepted_put_then_refused_post", put: status(http.StatusOK), back: status(http.StatusNotFound), then: notFound, want: callgate.OutcomeOK},
+		{name: "accepted_put_then_refused_post", put: status(http.StatusOK), back: status(http.StatusNotFound), then: notFound, want: callgate.OutcomeUnknown},
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore(), writesBy, func(c *callgate.Config) {
@@ -740,8 +738,8 @@ func TestActWriteOf(t *testing.T) {
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			return sendAs(ctx, rt, http.MethodPost, "", "write", conflict)
 		})
-		if res.Outcome != callgate.OutcomeOK || res.Err != nil {
-			t.Errorf("Act = %+v, want OutcomeOK: the write was answered 2xx", res)
+		if res.Outcome != callgate.OutcomeRefused || !errors.Is(res.Err, conflict) {
+			t.Errorf("Act = %+v, want OutcomeRefused with fn's error: fn read the 2xx as refused", res)
 		}
 	})
 	for _, tc := range []struct {
@@ -796,4 +794,49 @@ func TestActWriteOf(t *testing.T) {
 			t.Errorf("Call = %v after %d sends, want a POST with no write fact outside Act sent", err, len(u.sends()))
 		}
 	})
+}
+
+// TestActCallerReadsTwoHundred: after a write answered 2xx, the outcome is
+// fn's reading of the answer, and the gate learns nothing from it.
+func TestActCallerReadsTwoHundred(t *testing.T) {
+	gqlErrors := answer(callgate.Answer{Kind: callgate.OK, Status: http.StatusOK})
+	noVerdict := answer(callgate.Answer{Kind: callgate.OK, Status: http.StatusOK, Unsure: true})
+	for _, tc := range []struct {
+		then  error
+		name  string
+		want  callgate.Outcome
+		reads int
+	}{
+		{name: "accepted", want: callgate.OutcomeOK},
+		{name: "graphql_errors", then: gqlErrors, want: callgate.OutcomeRefused},
+		{name: "no_verdict_yet", then: noVerdict, want: callgate.OutcomeUnknown},
+		{name: "refused_after_a_read", then: gqlErrors, reads: 1, want: callgate.OutcomeUnknown},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			st := newStore()
+			g := newGate(t, st, writesBy)
+			b := g.Bind(secret("key-a"))
+			rt := g.Wrap(status(http.StatusOK))
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+				if err := sendAs(ctx, rt, http.MethodPost, "graphql", "write", nil); err != nil {
+					return err
+				}
+				for range tc.reads {
+					if err := send(ctx, rt, http.MethodGet, "", nil); err != nil {
+						return err
+					}
+				}
+				return tc.then
+			})
+			if res.Outcome != tc.want || !errors.Is(res.Err, tc.then) || (tc.then == nil) != (res.Err == nil) {
+				t.Errorf("Act = %+v, want outcome %d with fn's error %v", res, tc.want, tc.then)
+			}
+			if s := g.State(); s.Health != callgate.HealthOK || s.Code != "" {
+				t.Errorf("State = %+v, want OK: a 2xx teaches the gate nothing", s)
+			}
+			if _, found := st.record(t); found {
+				t.Error("a 2xx fn read as refused disabled the credential")
+			}
+		})
+	}
 }

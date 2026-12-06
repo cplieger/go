@@ -13,7 +13,7 @@ type Outcome uint8
 
 // The outcomes.
 const (
-	OutcomeOK      Outcome = iota + 1 // the write was accepted
+	OutcomeOK      Outcome = iota + 1 // the write was accepted, by the caller's reading of its answer
 	OutcomeRefused                    // the write did not run: nothing was sent, or the upstream itself refused it
 	OutcomeUnknown                    // the write may have run
 )
@@ -99,7 +99,7 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 	case tr.write.ok:
 		o = tr.followed
 		w := tr.write
-		if tr.afterWrite || !w.answered || w.outcome == OutcomeOK {
+		if tr.afterWrite || !w.answered {
 			o = lessSure(o, w.outcome)
 		}
 		if !tr.afterWrite {
@@ -115,31 +115,16 @@ func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) err
 	default:
 		o = OutcomeOf(err, end.answer)
 	}
-	if o == OutcomeOK {
-		return Result{Outcome: OutcomeOK}
-	}
 	return Result{Outcome: o, Answer: end.answer, Err: err}
 }
 
-// lessSure is the outcome of two writes' outcomes: one that may have run
-// makes it OutcomeUnknown, else one that ran OutcomeOK, since a 2xx shows a
-// write ran whatever else was refused.
+// lessSure is the outcome of two failed writes' outcomes: OutcomeUnknown
+// when either may have run, else OutcomeRefused.
 func lessSure(a, b Outcome) Outcome {
-	rank := func(o Outcome) int {
-		switch o {
-		case OutcomeRefused:
-			return 1
-		case OutcomeOK:
-			return 2
-		case OutcomeUnknown:
-			return 3
-		}
-		return 0
+	if a == OutcomeUnknown || b == OutcomeUnknown {
+		return OutcomeUnknown
 	}
-	if rank(b) > rank(a) {
-		return b
-	}
-	return a
+	return OutcomeRefused
 }
 
 // sendContext is ctx's values and deadline without its cancel.

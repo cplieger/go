@@ -72,9 +72,10 @@ func (n *attempts) arrive(r *http.Request) {
 }
 
 // answered records an attempt sent on pool, a write when write is set, and
-// the response or error it met. A 2xx ran, a status httpclient retries other
-// than 429 may have, any other status did not, and no answer is told by its
-// cause as OutcomeOf tells it. A 429 teaches a limit on pool with its
+// the response or error it met. A 2xx may have run, since only fn reads
+// whether the upstream applied it; so may a status httpclient retries other
+// than 429; any other status did not, and no answer is told by its cause as
+// OutcomeOf tells it. A 429 teaches a limit on pool with its
 // Retry-After and a retried status a Transient answer, both unattributed.
 func (n *attempts) answered(write bool, pool string, resp *http.Response, err error) {
 	a := sent{ok: true, outcome: OutcomeRefused}
@@ -88,7 +89,7 @@ func (n *attempts) answered(write bool, pool string, resp *http.Response, err er
 		se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
 		switch {
 		case !failed:
-			a.outcome = OutcomeOK
+			a.outcome = OutcomeUnknown
 		case errors.Is(se, httpclient.ErrRateLimited):
 			a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter, Pool: pool}
 		case se.IsTransient():
