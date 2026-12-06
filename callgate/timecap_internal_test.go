@@ -10,7 +10,7 @@ import (
 // samples of a pool that has no PoolCap, so counting must.
 func TestCountDropsExpiredTimes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g, err := New(Config{Service: "svc", Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}, TimeCap: &TimeCap{Window: time.Minute, PoolCap: map[string]time.Duration{"graphql": time.Hour}}})
+		g, err := New(Config{Service: "svc", Destinations: []string{"http://svc.test/"}, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}, TimeCap: &TimeCap{Window: time.Minute, PoolCap: map[string]time.Duration{"graphql": time.Hour}}})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}

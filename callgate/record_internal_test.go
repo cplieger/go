@@ -21,7 +21,7 @@ func (noRecords) Verify(context.Context, string, masked.Secret) (bool, error) {
 // after its record check is checked again before it is sent, so a disabled
 // key never runs on lost memory.
 func TestUncheckedCredentialNeverAdmitted(t *testing.T) {
-	g, err := New(Config{Service: "svc", Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}})
+	g, err := New(Config{Service: "svc", Destinations: []string{"http://svc.test/"}, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

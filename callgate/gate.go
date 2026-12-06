@@ -126,7 +126,9 @@ const (
 )
 
 // New builds a gate. It refuses a Config with no Classify, Disables or
-// Service, a Service outside the code grammar, a TimeCap with no Window, a
+// Service, a Service outside the code grammar, no Destinations or an entry
+// that is not an absolute http or https URL with a host and no userinfo,
+// query, fragment or dot segment, a TimeCap with no Window, a
 // negative Cap or a PoolCap value not above 0, and a WriteCap with no Store,
 // no window or a window whose Limit or Window is not above 0.
 func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared

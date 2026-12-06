@@ -29,6 +29,18 @@ On REST, GitHub answers both limits with a 403 or a 429. On a GraphQL document, 
 - A bare 403 is a working credential that lacks the permission for one resource, such as code scanning on a repository the token cannot read or a merge without write access. It is `OK` with the error, so one repository's settings never hold or disable the connection, and an action answered so is `OutcomeRefused`.
 - A primary limit holds its pool alone. The other pools keep running, and an attempt `Config.PoolOf` cannot place is refused while any pool is held.
 
+## Destinations
+
+A forge's REST and GraphQL endpoints share no version prefix, so a forge gate's `Config.Destinations` has two entries: the instance's REST subtree, ending in `/`, and the exact GraphQL endpoint, with no `/` after it.
+
+| Instance | REST subtree | GraphQL endpoint |
+| --- | --- | --- |
+| GitHub.com | `https://api.github.com/` | `https://api.github.com/graphql`, already inside the subtree |
+| GitHub Enterprise Server | `https://ghe.example/api/v3/` | `https://ghe.example/api/graphql` |
+| GitLab | `https://gitlab.example/api/v4/` | `https://gitlab.example/api/graphql` |
+
+A forge client built on forgeapi passes the entries forgeapi's `DestinationOf` returns for its connection rather than deriving them. GitHub answers a renamed repository's request with a redirect inside the REST subtree ([Follow redirects](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#follow-redirects)), which `Wrap` follows, a write's 307 or 308 with its body.
+
 ## What the gate does not count
 
 The time cap, the write cap and the two call slots do not enforce GitHub's other secondary limits ([REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), "About secondary rate limits"):

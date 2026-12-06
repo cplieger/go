@@ -1,13 +1,16 @@
 package callgate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/masked"
@@ -50,6 +53,15 @@ type Config struct {
 	// Service names the upstream in the code grammar ("sonarr", "github").
 	// Required.
 	Service string
+	// Destinations are where the credential may go, at least one absolute
+	// http or https URL with no userinfo, query, fragment or dot segment.
+	// An entry ending in "/" is a subtree ("https://ghe.example/api/v3/"
+	// admits /api/v3/repos/x, never /api/v3x), any other its exact path
+	// ("https://ghe.example/api/graphql"), a bare origin "/". Wrap refuses
+	// an attempt, first send or redirect, inside none, destination_refused,
+	// judged by the Config its call was admitted under. Required.
+	Destinations []string
+	dests        []destination
 	// Spacing is the gap between Background starts; 0 is none.
 	Spacing time.Duration
 }
@@ -65,16 +77,29 @@ func (c *Config) validate() error {
 	case !isCode(c.Service):
 		return fmt.Errorf("callgate: Config.Service %q is not one or more lowercase letters, digits and underscores", c.Service)
 	}
+	if len(c.Destinations) == 0 {
+		return errors.New("callgate: Config.Destinations needs an entry")
+	}
+	for i, raw := range c.Destinations {
+		if _, ok := parseDestination(raw); !ok {
+			return fmt.Errorf("callgate: Config.Destinations[%d] is not an absolute http or https URL with a host and no userinfo, query, fragment or dot segment", i)
+		}
+	}
 	if err := c.TimeCap.validate(); err != nil {
 		return err
 	}
 	return c.WriteCap.validate()
 }
 
-// owned is c with its own copies of the caps, so a caller editing its Config
-// afterwards changes no live gate.
+// owned is c, validated, with its own copies of the caps, so a caller
+// editing its Config afterwards changes no live gate.
 func (c *Config) owned() Config {
 	out := *c
+	out.Destinations = slices.Clone(c.Destinations)
+	out.dests = make([]destination, len(c.Destinations))
+	for i, raw := range c.Destinations {
+		out.dests[i], _ = parseDestination(raw)
+	}
 	if c.TimeCap != nil {
 		t := *c.TimeCap
 		t.PoolCap = maps.Clone(t.PoolCap)
@@ -86,6 +111,59 @@ func (c *Config) owned() Config {
 		out.WriteCap = &w
 	}
 	return out
+}
+
+// destination is one Destinations entry: an origin and an escaped path, a
+// subtree when the path ends in "/".
+type destination struct {
+	origin, path string
+}
+
+// parseDestination is raw as an entry, ok false unless it is an absolute
+// http or https URL with a host and no userinfo, query, fragment or dot
+// segment.
+func parseDestination(raw string) (d destination, ok bool) {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil, u.Scheme != "http" && u.Scheme != "https", u.Host == "", u.Opaque != "", u.User != nil,
+		u.RawQuery != "", u.ForceQuery, strings.Contains(raw, "#"), dotted(u.Path):
+		return destination{}, false
+	}
+	return destination{origin: origin(u), path: escapedPath(u)}, true
+}
+
+// inside reports whether u is in one of dests, with no dot segment.
+func inside(dests []destination, u *url.URL) bool {
+	if u.Opaque != "" || dotted(u.Path) {
+		return false
+	}
+	o, p := origin(u), escapedPath(u)
+	for _, d := range dests {
+		if o != d.origin {
+			continue
+		}
+		if p == d.path || strings.HasSuffix(d.path, "/") && (p+"/" == d.path || strings.HasPrefix(p, d.path)) {
+			return true
+		}
+	}
+	return false
+}
+
+// escapedPath is u's escaped path, "/" when it has none (RFC 9110 section
+// 4.2.3).
+func escapedPath(u *url.URL) string {
+	return cmp.Or(u.EscapedPath(), "/")
+}
+
+// dotted reports a "." or ".." segment in a decoded path, which the server
+// resolves away (RFC 3986 section 5.2.4), so it could leave the prefix.
+func dotted(path string) bool {
+	for seg := range strings.SplitSeq(path, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // isCode reports whether s is in the code grammar: one or more lowercase

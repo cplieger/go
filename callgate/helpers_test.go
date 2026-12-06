@@ -177,7 +177,7 @@ func secret(s string) masked.Secret { return masked.NewSecret(s) }
 
 // config is a gate's Config over st, edited by each mod.
 func config(st *store, mods ...func(*callgate.Config)) callgate.Config {
-	cfg := callgate.Config{Service: service, Classify: classify, Disables: st}
+	cfg := callgate.Config{Service: service, Destinations: []string{"http://upstream.test/"}, Classify: classify, Disables: st}
 	for _, m := range mods {
 		m(&cfg)
 	}

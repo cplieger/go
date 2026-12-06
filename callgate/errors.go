@@ -29,11 +29,10 @@ const (
 	// 303 net/http would follow as a GET: it is not followed, and the write
 	// may have run.
 	CodeWriteRedirect errcode.Code = "write_redirect"
-	// CodeCrossOriginRedirect is an attempt net/http would follow to an
-	// origin (scheme, host and port) other than the one of the request it
-	// follows, which would send that request's headers, a key among them,
-	// to that origin.
-	CodeCrossOriginRedirect errcode.Code = "cross_origin_redirect"
+	// CodeDestinationRefused is an attempt outside Config.Destinations, a
+	// first send or a redirect net/http would follow: it is sent nowhere,
+	// so the credential never reaches a place it was not approved for.
+	CodeDestinationRefused errcode.Code = "destination_refused"
 	// CodeBindingReleased and CodeGateRemoved are a call or attempt on a
 	// released binding or on a gate that left its Set: faults in the app's
 	// code, never answers for its client.
@@ -49,7 +48,7 @@ type RefusedError struct {
 	// Err is the cause behind the refusal: the client's own error for
 	// upstream_reserve, the store's for store_unavailable, and the sentinel
 	// for binding_released (ErrReleased), gate_removed (ErrRemoved or
-	// ErrClosed), write_redirect, cross_origin_redirect and
+	// ErrClosed), write_redirect, destination_refused and
 	// write_unclassified.
 	Err     error
 	Code    errcode.Code
@@ -80,8 +79,8 @@ var (
 	ErrActionClass = errors.New("callgate: Held is no action class")
 	// ErrWriteRedirect is what a write_redirect refusal wraps.
 	ErrWriteRedirect = errors.New("callgate: a write the server redirected with a method change was not followed; it may have run")
-	// ErrCrossOriginRedirect is what a cross_origin_redirect refusal wraps.
-	ErrCrossOriginRedirect = errors.New("callgate: a redirect led to another origin, which would send the request's headers there")
+	// ErrDestinationRefused is what a destination_refused refusal wraps.
+	ErrDestinationRefused = errors.New("callgate: an attempt outside Config.Destinations was not sent")
 	// ErrWriteUnclassified is what a write_unclassified refusal wraps.
 	ErrWriteUnclassified = errors.New("callgate: Config.WriteOf does not know whether an attempt inside Act with a method that is not safe writes")
 

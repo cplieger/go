@@ -121,11 +121,12 @@ func TestAdmissionRefusesLeftBinding(t *testing.T) {
 }
 
 // redirector answers status with Location loc, "/moved" when empty, to the
-// first attempt, at path "/", and then, 200 when zero, to the rest,
+// first attempt, at path from, "/" when empty, and then, 200 when zero, to the rest,
 // recording each attempt's method, host and path, and its path and body.
 // With bare its responses name no Request, as a fake transport's may.
 type redirector struct {
 	loc    string
+	from   string
 	sent   []string
 	bodies []string
 	status int
@@ -151,7 +152,7 @@ func (u *redirector) RoundTrip(r *http.Request) (*http.Response, error) {
 		resp.Request = r
 	}
 	switch {
-	case r.URL.Path == "/":
+	case r.URL.Path == cmp.Or(u.from, "/"):
 		resp.StatusCode = u.status
 		resp.Header.Set("Location", cmp.Or(u.loc, "/moved"))
 	case u.then != 0:
@@ -333,13 +334,14 @@ func TestWrapRefusesMethodChangedWrite(t *testing.T) {
 	}
 }
 
-// TestWrapRefusesCrossOriginRedirect holds Wrap to refusing any attempt
-// net/http follows to another origin, by host, scheme or port, under Call,
-// under Act and outside any call, with the second origin sent nothing, so a
-// key in the client's own header never leaves its host; a redirect on the
-// same origin, its default port written out or its host in capitals, is
-// followed. A transport whose response names no Request changes neither.
-func TestWrapRefusesCrossOriginRedirect(t *testing.T) {
+// TestWrapRefusesOtherOriginRedirect holds Wrap to refusing any attempt
+// net/http follows to an origin, by host, scheme or port, other than
+// Destination's, under Call, under Act and outside any call, with the second
+// origin sent nothing, so a key in the client's own header never leaves its
+// host; a redirect on the same origin, its default port written out or its
+// host in capitals, is followed. A transport whose response names no Request
+// changes neither.
+func TestWrapRefusesOtherOriginRedirect(t *testing.T) {
 	statuses := []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect}
 	for _, loc := range []string{"http://other.test/moved", "https://upstream.test/moved", "http://upstream.test:8080/moved"} {
 		for _, status := range statuses {
@@ -365,9 +367,9 @@ func TestWrapRefusesCrossOriginRedirect(t *testing.T) {
 						default:
 							err = fn(t.Context())
 						}
-						refusal(t, err, "cross_origin_redirect")
-						if !errors.Is(err, callgate.ErrCrossOriginRedirect) {
-							t.Errorf("err = %v, want it to match ErrCrossOriginRedirect", err)
+						refusal(t, err, "destination_refused")
+						if !errors.Is(err, callgate.ErrDestinationRefused) {
+							t.Errorf("err = %v, want it to match ErrDestinationRefused", err)
 						}
 						if got, want := up.sends(), []string{"GET upstream.test/"}; !slices.Equal(got, want) {
 							t.Errorf("the upstream was sent %v, want %v", got, want)
@@ -402,19 +404,19 @@ func TestWrapRefusesCrossOriginRedirect(t *testing.T) {
 	}
 }
 
-// TestActCrossOriginRedirectedWrite holds Act to a write's own redirect to
+// TestActOtherOriginRedirectedWrite holds Act to a write's own redirect to
 // another origin, its follow-up refused: after a 303 the write may have run,
 // so the refusal is write_redirect and OutcomeUnknown, by Act and OutcomeOf
-// alike, and after a 307 it did not, so cross_origin_redirect and
+// alike, and after a 307 it did not, so destination_refused and
 // OutcomeRefused; neither commits a second write-cap unit.
-func TestActCrossOriginRedirectedWrite(t *testing.T) {
+func TestActOtherOriginRedirectedWrite(t *testing.T) {
 	for _, c := range []struct {
 		code   errcode.Code
 		status int
 		want   callgate.Outcome
 	}{
 		{"write_redirect", http.StatusSeeOther, callgate.OutcomeUnknown},
-		{"cross_origin_redirect", http.StatusTemporaryRedirect, callgate.OutcomeRefused},
+		{"destination_refused", http.StatusTemporaryRedirect, callgate.OutcomeRefused},
 	} {
 		inBubble(t, strconv.Itoa(c.status), func(t *testing.T) {
 			var s callgate.Set

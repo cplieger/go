@@ -81,9 +81,10 @@ func classifyStatus(err error) callgate.Answer {
 // so the next call is refused before anything is sent.
 func ExampleBinding_Call() {
 	gate, err := callgate.New(callgate.Config{
-		Service:  "indexer",
-		Classify: classifyStatus,
-		Disables: &memStore{recs: map[string][]callgate.Record{}},
+		Service:      "indexer",
+		Destinations: []string{"http://indexer.test/api/"},
+		Classify:     classifyStatus,
+		Disables:     &memStore{recs: map[string][]callgate.Record{}},
 	})
 	if err != nil {
 		fmt.Println(err)

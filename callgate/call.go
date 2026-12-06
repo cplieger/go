@@ -29,10 +29,11 @@ const (
 // attempts is what g's Wrap saw of one call's attempts; act is set under
 // Act, where every attempt that may write needs a known write fact.
 type attempts struct {
-	b   *Binding
-	tr  trail
-	mu  sync.Mutex
-	act bool
+	b     *Binding
+	dests []destination
+	tr    trail
+	mu    sync.Mutex
+	act   bool
 }
 
 // trail is the attempts of a call: the last one sent, the last write sent,
@@ -116,14 +117,12 @@ func classOf(ctx context.Context) Class {
 }
 
 // Call admits a call of class c, runs fn and learns from its error. A
-// refusal, with fn never run, is a *RefusedError. When ctx
-// ended and fn failed, Call returns ctx's error and learns nothing. A
-// Deferred answer comes back as an upstream_reserve *RefusedError wrapping
-// fn's error; every other error comes back as fn returned it. After a hold
-// with no stated end the first call runs alone as a trial, as
-// docs/admission-and-learning.md "The trial after a hold" states. fn must
-// not call its own gate: a nested Call takes a second slot, and its attempts
-// are not the outer call's.
+// refusal, with fn never run, is a *RefusedError. When ctx ended and fn
+// failed, Call returns ctx's error and learns nothing. A Deferred answer is
+// an upstream_reserve *RefusedError wrapping fn's error; any other error is
+// fn's own. After a hold with no stated end the first call is a trial
+// (docs/admission-and-learning.md). fn must not call its own gate: a nested
+// Call takes a second slot, and its attempts are not the outer call's.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
 	end, err := b.run(ctx, c, false, fn)
 	b.g.observeCall(c, end.result, end.took)
@@ -187,7 +186,7 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
-	seen := &attempts{b: b, act: act}
+	seen := &attempts{b: b, act: act, dests: cfg.dests}
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
