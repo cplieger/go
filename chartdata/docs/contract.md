@@ -26,21 +26,18 @@ The refusal fixtures cover the rules from `length` to `read`. `declaration` and 
 
 ## Keeping it current
 
-Two tests are the drift check, and CI runs both on every change:
-
-- `TestTheFixturesAreCurrent`, in this module, rebuilds every fixture through the constructors and fails when a committed file differs, is missing or is not one the constructors produce.
-- `TestTheContractIsGenerated`, in the nested `internal/gen` module, runs wiregen over `WireTypes`, `WireEnums` and `WireUnions` and fails when `contract/frame.ts` or `deadset-edges.json` differs.
+`TestTheFixturesAreCurrent`, in this module, is the fixtures' drift check: it rebuilds every fixture through the constructors and fails when a committed file differs, is missing or is not one the constructors produce. The contract's drift check is CI's: it runs the generator, `go run ./cmd/gen` in the nested `internal/gen` module, which runs wiregen over `WireTypes`, `WireEnums` and `WireUnions` and rewrites `contract/frame.ts` and `deadset-edges.json`, and fails when the tree then differs from the commit. The generator keeps the edges file's `description` and hand-written edges.
 
 `TestDecodersReadEveryFixture`, in `internal/gen` too, runs every frame, count and read fixture through the decoders an app's wiregen run writes, under node, and checks that a read's `as_of` decodes as a string, or `null` before the first whole read, and that a state outside the six is refused.
 
-After changing a wire type or a fixture, regenerate both and commit the result with the change:
+After changing a wire type or a fixture, regenerate both and commit the result with the change, then sync @cplieger/ui's copy of `contract/`:
 
 ```sh
 cd chartdata && UPDATE_GOLDEN=1 go test ./ -run TestTheFixturesAreCurrent
-cd internal/gen && UPDATE_GOLDEN=1 go test ./...
+cd internal/gen && go run ./cmd/gen
 ```
 
-Both refuse `UPDATE_GOLDEN=1` when `CI` is set, before writing anything, so CI only compares.
+`TestTheFixturesAreCurrent` refuses `UPDATE_GOLDEN=1` when `CI` is set, before writing anything, so CI only compares.
 
 The generator lives in a module of its own, `chartdata/internal/gen`, so wiregen and its dependencies never enter the module graph of an app that imports chartdata. It is under `internal/`, so it is never published as a module of its own.
 

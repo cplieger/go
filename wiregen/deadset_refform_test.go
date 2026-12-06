@@ -131,19 +131,6 @@ func TestEdgesFileOverCapRefused(t *testing.T) {
 		}
 	})
 
-	// Check reads the edges file as Generate does, so one over the cap is an
-	// error, as a non-regular output is, rather than a drift.
-	t.Run("Check refuses a document over the cap", func(t *testing.T) {
-		root, pkg := edgesProject(t, `{"name": "app"}`)
-		name := filepath.Join(root, "deadset-edges.json")
-		base := mustGenerateEdges(t, root, wireRegistry(pkg, "User"))
-		writeFile(t, name, base+strings.Repeat(" ", edgesCap+1-len(base)))
-		_, err := wireRegistry(pkg, "User").Check(t.Context(), wiregen.WithTSDir(filepath.Join(root, "web", "src", "wire")), wiregen.WithDeadsetEdges(root))
-		if err == nil || !strings.Contains(err.Error(), fmt.Sprint(edgesCap)) || !strings.Contains(err.Error(), name) {
-			t.Errorf("Check = %v, want the file refused naming it and the cap", err)
-		}
-	})
-
 	// A document under the cap whose rewrite would pass it is refused rather
 	// than written, since neither deadset nor the next Generate would read it.
 	t.Run("a rewrite past the cap", func(t *testing.T) {

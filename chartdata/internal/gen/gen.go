@@ -24,12 +24,6 @@ func Generate(ctx context.Context, root, tsDir, edges string) error {
 	return r.Generate(ctx, options(root, tsDir, edges)...)
 }
 
-// Check lists each file Generate with the same arguments would change.
-func Check(ctx context.Context, root, tsDir, edges string) ([]wiregen.Drift, error) {
-	r := registry()
-	return r.Check(ctx, options(root, tsDir, edges)...)
-}
-
 func registry() wiregen.Registry {
 	var r wiregen.Registry
 	for _, t := range chartdata.WireTypes() {

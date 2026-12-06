@@ -12,6 +12,9 @@ import (
 	"github.com/cplieger/go/wiregen/v3"
 )
 
+// root is the chartdata module directory, from this package's.
+const root = "../.."
+
 // interfaces maps each exported interface, type alias and union in a
 // generated types file to its declaration.
 func interfaces(t *testing.T, file string) map[string]string {

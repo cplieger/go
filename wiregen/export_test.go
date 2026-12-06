@@ -38,17 +38,6 @@ func init() {
 	}
 }
 
-// CheckBetween is Check with between run after the render and before the
-// comparison with the files on disk.
-func CheckBetween(ctx context.Context, r *Registry, between func(), opts ...Option) ([]Drift, error) {
-	g, files, err := r.render(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	between()
-	return g.drift(ctx, files)
-}
-
 // RenderFile renders one generated file in memory, exactly as Generate would
 // write it: role is types, decoders, validators, events, constants, client,
 // arbitraries or openapi. The TS directory defaults to ".", the arbitraries

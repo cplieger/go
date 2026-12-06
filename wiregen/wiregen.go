@@ -371,10 +371,7 @@ type generator struct {
 	// schemeDocs is components.securitySchemes: the typed schemes the
 	// rows' requirements name, so a declared scheme no row accepts is absent.
 	schemeDocs map[string]any
-	// edges are the generated edges the edges file holds, which Check
-	// compares; set by renderDeadsetEdges.
-	edges map[string]edge
-	files []genFile // every output, content unrendered
+	files      []genFile // every output, content unrendered
 	// taken is the TS identifiers claimed before the packages load, which
 	// claimTypeIdents joins.
 	taken map[string]string
