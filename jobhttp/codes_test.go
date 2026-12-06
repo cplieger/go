@@ -158,16 +158,23 @@ func TestCodesMapErrors(t *testing.T) {
 			j := r.startBatch(t, `{"target":"lines","items":2}`, "l1")
 			return http.MethodPost, "/api/jobs/" + j.ID + "/lines/9/dismiss", ""
 		}, "line_unknown", 404, 0},
-		{"line_unknown wrapped by the store", func(_ *testing.T, r *rig) (string, string, string) {
+		{"line_unknown wrapped by the store", func(t *testing.T, r *rig) (string, string, string) {
+			j := r.startBatch(t, `{"target":"lines","items":2}`, "l1")
 			r.store.Fail(memrecords.OpDismiss, wrap(scheduler.ErrUnknownLine))
-			return http.MethodPost, "/api/jobs/nope/lines/0/dismiss", ""
+			return http.MethodPost, "/api/jobs/" + j.ID + "/lines/0/dismiss", ""
 		}, "line_unknown", 404, 0},
 		{"job_unknown on dismiss", func(*testing.T, *rig) (string, string, string) {
 			return http.MethodPost, "/api/jobs/nope/lines/0/dismiss", ""
 		}, "job_unknown", 404, 0},
-		{"store_unavailable on dismiss", func(_ *testing.T, r *rig) (string, string, string) {
+		{"store_unavailable on dismiss", func(t *testing.T, r *rig) (string, string, string) {
+			j := r.startBatch(t, `{"target":"lines","items":2}`, "l1")
 			r.store.Fail(memrecords.OpDismiss, errDisk)
-			return http.MethodPost, "/api/jobs/nope/lines/0/dismiss", ""
+			return http.MethodPost, "/api/jobs/" + j.ID + "/lines/0/dismiss", ""
+		}, "store_unavailable", 503, 0},
+		{"store_unavailable on the dismiss's ownership read", func(t *testing.T, r *rig) (string, string, string) {
+			j := r.startBatch(t, `{"target":"lines","items":2}`, "l1")
+			r.store.Fail(memrecords.OpGet, errDisk)
+			return http.MethodPost, "/api/jobs/" + j.ID + "/lines/0/dismiss", ""
 		}, "store_unavailable", 503, 0},
 	}
 	for _, tc := range cases {

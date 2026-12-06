@@ -415,7 +415,7 @@ type sliceError []string
 
 func (e sliceError) Error() string { return strings.Join(e, " ") }
 
-// admin is the fixture's admin credential: it may cancel any job.
+// admin is the fixture's admin credential: it may act on any job.
 const admin = "s:root"
 
 func isAdmin(ctx context.Context) bool { return httpwire.CredentialOf(ctx) == admin }

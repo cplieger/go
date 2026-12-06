@@ -494,16 +494,25 @@ func TestLiveFieldsFollowTheRecordState(t *testing.T) {
 	check(t, y.ID, "a yielded")
 }
 
-func TestCancelIsTheOwnersOrAnAdmins(t *testing.T) {
+func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 	r := newRig(t, memrecords.New())
 	cancel := func(id, cred string) *httptest.ResponseRecorder {
 		return r.do(http.MethodPost, "/api/jobs/"+id+"/cancel", "", cred, "")
+	}
+	wake := func(id, cred, key string) *httptest.ResponseRecorder {
+		return r.do(http.MethodPost, "/api/jobs/"+id+"/wake", "", cred, key)
+	}
+	dismiss := func(id, n, cred string) *httptest.ResponseRecorder {
+		return r.do(http.MethodPost, "/api/jobs/"+id+"/lines/"+n+"/dismiss", "", cred, "")
 	}
 	refused := func(what string, rec *httptest.ResponseRecorder) {
 		t.Helper()
 		if rec.Code != http.StatusForbidden || code(t, rec) != "job_not_owned" {
 			t.Errorf("%s = %d %s, want 403 job_not_owned", what, rec.Code, rec.Body)
 		}
+	}
+	yielded := func(id string) bool {
+		return r.ex.Live()[scheduler.ID(id)].Until.After(time.Now().Add(30 * time.Minute))
 	}
 
 	mine := r.start(t, `{"target":"a","mode":"block"}`, "k1")
@@ -521,6 +530,7 @@ func TestCancelIsTheOwnersOrAnAdmins(t *testing.T) {
 	if rec := cancel(other.ID, admin); rec.Code != http.StatusOK {
 		t.Errorf("the admin cancelling alice's job = %d %s, want 200", rec.Code, rec.Body)
 	}
+	eventually(t, "the admin's cancel ends alice's scan", func() bool { return r.state(t, other.ID) == scheduler.StateEnded })
 
 	timer, err := r.ex.Start(context.Background(), scheduler.Job[payload]{Kind: scanKind, Scope: "target:t", Trigger: scheduler.TriggerSchedule, Payload: payload{Mode: modeBlock}})
 	if err != nil {
@@ -528,8 +538,46 @@ func TestCancelIsTheOwnersOrAnAdmins(t *testing.T) {
 	}
 	id := string(timer.Job)
 	refused("alice cancelling a timer job", cancel(id, ""))
+	if got := r.state(t, id); got == scheduler.StateEnded {
+		t.Error("a refused cancel ended the timer job")
+	}
 	if rec := cancel(id, admin); rec.Code != http.StatusOK {
 		t.Errorf("the admin cancelling a timer job = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "the timer job ends", func() bool { return r.state(t, id) == scheduler.StateEnded })
+
+	y := r.start(t, `{"target":"y","mode":"yield"}`, "k3")
+	eventually(t, "alice's scan yields", func() bool { return yielded(y.ID) })
+	refused("bob waking alice's job", wake(y.ID, "s:bob", "w1"))
+	if !yielded(y.ID) {
+		t.Error("bob's refused wake woke alice's job")
+	}
+	if rec := wake(y.ID, admin, "w2"); rec.Code != http.StatusOK {
+		t.Errorf("the admin waking alice's job = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "alice's woken scan ends", func() bool { return r.state(t, y.ID) == scheduler.StateEnded })
+
+	ty, err := r.ex.Start(context.Background(), scheduler.Job[payload]{Kind: scanKind, Scope: "target:ty", Trigger: scheduler.TriggerSchedule, Payload: payload{Mode: modeYield}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the timer job yields", func() bool { return yielded(string(ty.Job)) })
+	refused("alice waking a timer job", wake(string(ty.Job), "", "w3"))
+	if !yielded(string(ty.Job)) {
+		t.Error("alice's refused wake woke the timer job")
+	}
+
+	batch := r.startBatch(t, `{"target":"c","mode":"review","items":2}`, "k4")
+	eventually(t, "alice's batch ends", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+	refused("bob dismissing alice's line", dismiss(batch.ID, "1", "s:bob"))
+	if rec := r.record(t, batch.ID); rec.Lines[1].State != scheduler.LineReview {
+		t.Errorf("bob's refused dismiss moved line 1: %+v", rec.Lines[1])
+	}
+	if rec := dismiss(batch.ID, "1", admin); rec.Code != http.StatusNoContent {
+		t.Errorf("the admin dismissing alice's line = %d %s, want 204", rec.Code, rec.Body)
+	}
+	if rec := r.record(t, batch.ID); rec.Lines[1].State != scheduler.LineSkipped {
+		t.Errorf("line 1 after the admin's dismiss = %+v, want skipped", rec.Lines[1])
 	}
 
 	if _, err := jobhttp.Bindings(r.ex, nil); err == nil {

@@ -37,7 +37,8 @@ scan, err := jobhttp.BindStart(ex, "scans.start", scanKind, scheduler.TriggerAPI
 if err != nil {
     return err
 }
-// isAdmin reports whether the request's caller may cancel any job.
+// isAdmin reports whether the request's caller may cancel, wake or dismiss
+// the lines of any job.
 rows, err := jobhttp.Bindings(ex, isAdmin)
 if err != nil {
     return err

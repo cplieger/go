@@ -1585,7 +1585,7 @@
               },
               "job_not_owned": {
                 "no_effect": true,
-                "remediation": "Ask the job's starter or an admin to cancel it.",
+                "remediation": "Ask the job's starter or an admin to act on it.",
                 "status": 403
               }
             }
@@ -1737,7 +1737,7 @@
     },
     "/api/jobs/{id}/lines/{n}/dismiss": {
       "post": {
-        "description": "Moves a batch line from review to skipped, keeping its reason; a line not in review is left as it is.",
+        "description": "Moves a batch line from review to skipped, keeping its reason; a line not in review is left as it is. Only the job's starter or an admin may dismiss its lines, and a scheduled job's only an admin; any other caller is refused with job_not_owned.",
         "operationId": "jobs.dismiss",
         "parameters": [
           {
@@ -1818,7 +1818,7 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
+            "description": "Forbidden: job_not_owned, cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
               "auth_forbidden": {
                 "no_effect": false,
@@ -1833,6 +1833,11 @@
               "host_not_allowed": {
                 "no_effect": false,
                 "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              },
+              "job_not_owned": {
+                "no_effect": true,
+                "remediation": "Ask the job's starter or an admin to act on it.",
                 "status": 403
               }
             }
@@ -1979,7 +1984,7 @@
     },
     "/api/jobs/{id}/wake": {
       "post": {
-        "description": "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is.",
+        "description": "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is. Only the job's starter or an admin may wake it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
         "operationId": "jobs.wake",
         "parameters": [
           {
@@ -2073,7 +2078,7 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
+            "description": "Forbidden: job_not_owned, cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
               "auth_forbidden": {
                 "no_effect": false,
@@ -2088,6 +2093,11 @@
               "host_not_allowed": {
                 "no_effect": false,
                 "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              },
+              "job_not_owned": {
+                "no_effect": true,
+                "remediation": "Ask the job's starter or an admin to act on it.",
                 "status": 403
               }
             }

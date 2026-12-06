@@ -67,26 +67,26 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 		{
 			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write,
 			Summary:     "Wake a yielded job",
-			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is.",
+			Description: "Brings a yielded job's return to its slot forward to now and answers the job; a job that is not yielded is left as it is. Only the job's starter or an admin may wake it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Job](),
 			Keyed: true,
-			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotYielded},
+			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotOwned, codeNotYielded},
 		},
 		{
 			Name: RowDismiss, Method: http.MethodPost, Path: "/jobs/{id}/lines/{n}/dismiss", Access: write,
 			Summary:     "Dismiss a batch line",
-			Description: "Moves a batch line from review to skipped, keeping its reason; a line not in review is left as it is.",
+			Description: "Moves a batch line from review to skipped, keeping its reason; a line not in review is left as it is. Only the job's starter or an admin may dismiss its lines, and a scheduled job's only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[LineParams](),
-			Codes:       []httpserver.ErrorCode{codeUnknownJob, codeUnknownLine},
+			Codes:       []httpserver.ErrorCode{codeUnknownJob, codeNotOwned, codeUnknownLine},
 		},
 	}
 }
 
 // Bindings answers the handlers of the rows Endpoints declares, bound by
 // their names, over e and its Records, which e must be configured with.
-// admin reports whether the request's caller may cancel any job; jobs.cancel
-// lets every other caller cancel only a job whose Owner is its credential.
-// It refuses a nil admin.
+// admin reports whether the request's caller may act on any job;
+// jobs.cancel, jobs.wake and jobs.dismiss let every other caller act only on
+// a job whose Owner is its credential. It refuses a nil admin.
 func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool) ([]httpwire.Binding, error) {
 	if e == nil || admin == nil {
 		return nil, errors.New("jobhttp: Bindings needs an executor and an admin predicate")
@@ -126,32 +126,35 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 			return cancel(ctx, e, r, admin, scheduler.ID(c.Params.ID))
 		}),
 		httpwire.Bind(RowWake, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Job, error) {
-			return wake(ctx, e, r, scheduler.ID(c.Params.ID))
+			return wake(ctx, e, r, admin, scheduler.ID(c.Params.ID))
 		}),
 		httpwire.Bind(RowDismiss, func(ctx context.Context, c httpwire.Call[LineParams, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
-			if err := r.Dismiss(ctx, scheduler.ID(c.Params.ID), int(c.Params.N)); err != nil {
-				return httpwire.None{}, storeRefusal(err)
-			}
-			return httpwire.None{}, nil
+			return httpwire.None{}, dismiss(ctx, r, admin, scheduler.ID(c.Params.ID), int(c.Params.N))
 		}),
 	}, nil
 }
 
-// cancel answers jobs.cancel: an admin cancels any job, every other caller
-// only one whose Owner is its credential, so a job with no person owner is
-// an admin's alone. A caller who is not an admin is answered job_unknown for
-// an id no record holds, as jobs.get answers it.
+// owned answers id's record when the request's caller may act on the job:
+// an admin on any job, every other caller only on one whose Owner is its
+// credential, so a job with no person owner is an admin's alone. An id no
+// record holds answers job_unknown, as jobs.get answers it.
+func owned(ctx context.Context, r scheduler.Records, admin func(context.Context) bool, id scheduler.ID) (scheduler.Record, error) {
+	rec, ok, err := r.Get(ctx, id)
+	switch {
+	case err != nil:
+		return scheduler.Record{}, storeRefusal(err)
+	case !ok:
+		return scheduler.Record{}, refusal(scheduler.ErrUnknownJob)
+	case !admin(ctx) && (rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx)):
+		return scheduler.Record{}, &httpwire.Error{Code: codeNotOwned, Message: "the job was started by another caller"}
+	}
+	return rec, nil
+}
+
+// cancel answers jobs.cancel for a caller owned lets act on the job.
 func cancel[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, admin func(context.Context) bool, id scheduler.ID) (Stopping, error) {
-	if !admin(ctx) {
-		rec, ok, err := r.Get(ctx, id)
-		switch {
-		case err != nil:
-			return Stopping{}, storeRefusal(err)
-		case !ok:
-			return Stopping{}, refusal(scheduler.ErrUnknownJob)
-		case rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx):
-			return Stopping{}, &httpwire.Error{Code: codeNotOwned, Message: "the job was started by another caller"}
-		}
+	if _, err := owned(ctx, r, admin, id); err != nil {
+		return Stopping{}, err
 	}
 	stopping, err := e.Cancel(ctx, id)
 	if err != nil {
@@ -160,20 +163,29 @@ func cancel[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Re
 	return Stopping{Stopping: stopping}, nil
 }
 
-// wake answers jobs.wake: the woken job from its record, job_not_yielded
-// for a recorded job Wake refused, and job_unknown for an id no record holds.
-// It reads the record before it wakes, so a refusal leaves the job as it was.
-func wake[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, id scheduler.ID) (Job, error) {
-	rec, ok, err := r.Get(ctx, id)
-	switch {
-	case err != nil:
-		return Job{}, storeRefusal(err)
-	case !ok:
-		return Job{}, refusal(scheduler.ErrUnknownJob)
-	case !e.Wake(id):
+// wake answers jobs.wake for a caller owned lets act on the job: the woken
+// job from its record, or job_not_yielded for a job Wake refused. It reads
+// the record before it wakes, so a refusal leaves the job as it was.
+func wake[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, admin func(context.Context) bool, id scheduler.ID) (Job, error) {
+	rec, err := owned(ctx, r, admin, id)
+	if err != nil {
+		return Job{}, err
+	}
+	if !e.Wake(id) {
 		return Job{}, &httpwire.Error{Code: codeNotYielded, Message: "the job is not yielded"}
 	}
 	return jobOf(&rec, e.Live()), nil
+}
+
+// dismiss answers jobs.dismiss for a caller owned lets act on the job.
+func dismiss(ctx context.Context, r scheduler.Records, admin func(context.Context) bool, id scheduler.ID, n int) error {
+	if _, err := owned(ctx, r, admin, id); err != nil {
+		return err
+	}
+	if err := r.Dismiss(ctx, id, n); err != nil {
+		return storeRefusal(err)
+	}
+	return nil
 }
 
 // history answers one jobs.history page. The store's cursor is the sealed
