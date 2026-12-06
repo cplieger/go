@@ -11,7 +11,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.1 // indirect
 	github.com/cplieger/go/filesafe v1.2.0 // indirect
 	github.com/cplieger/go/httpserver/v2 v2.0.0 // indirect
-	github.com/cplieger/go/httpwire v1.0.0-dev.15 // indirect
+	github.com/cplieger/go/httpwire v1.0.0-dev.17 // indirect
 	github.com/cplieger/go/masked v1.0.0 // indirect
 	github.com/cplieger/go/measure/v2 v2.1.0 // indirect
 	github.com/cplieger/go/sealed v1.0.0 // indirect
