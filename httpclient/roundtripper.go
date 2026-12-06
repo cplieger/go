@@ -316,7 +316,7 @@ func newElapsedError(cause error) *elapsedError {
 	return &elapsedError{err: boxValue(cause)}
 }
 
-func (e *elapsedError) Error() string { return ErrMaxElapsed.Error() }
+func (*elapsedError) Error() string { return ErrMaxElapsed.Error() }
 
 func (e *elapsedError) cause() error { return unbox(e.err) }
 

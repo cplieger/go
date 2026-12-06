@@ -188,7 +188,7 @@ func NewResponseTooLargeError(limit int64) *ResponseTooLargeError {
 	return &ResponseTooLargeError{limit: boxValue(limit)}
 }
 
-func (e *ResponseTooLargeError) Error() string { return "response body exceeds its limit" }
+func (*ResponseTooLargeError) Error() string { return "response body exceeds its limit" }
 
 // Limit returns the cap that was exceeded. It is a method because a field
 // would put the caller's configured limit in a JSON log record of the error.
