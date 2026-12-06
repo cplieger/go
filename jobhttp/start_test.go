@@ -239,11 +239,12 @@ func TestStartOfALiveScopeAnswersJobRunning(t *testing.T) {
 	if n := len(r.store.All()); n != 2 {
 		t.Errorf("the store holds %d records, want the 2 started jobs only", n)
 	}
+}
 
-	// Held red until scheduler/v3's admission joins an API start of a
-	// running scope of a non-proposing kind instead of queueing a follow-up.
-	r = newRig(t, memrecords.New())
-	running = r.start(t, `{"target":"a","mode":"block"}`, "k1")
+// Held red until scheduler/v3 stops queueing a follow-up behind a running scope.
+func TestStartOfAScopeRunningOutsideItsFreshWindowAnswersJobRunning(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
 	eventually(t, "the scan runs", func() bool { return r.state(t, running.ID) == scheduler.StateRunning })
 	if rec := r.do(http.MethodPost, "/api/scans", `{"target":"a","mode":"block"}`, "", "k2"); rec.Code != http.StatusConflict || code(t, rec) != "job_running" {
 		t.Errorf("a start of a scope running outside its Fresh window = %d %s, want 409 job_running", rec.Code, rec.Body)
