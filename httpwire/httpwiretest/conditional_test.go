@@ -5,9 +5,9 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
-	"github.com/cplieger/go/httpwire/internal/cond"
 )
 
 // poster is how the fixture's handler answers a Conditional row: the ETag
@@ -27,7 +27,7 @@ func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.stale != "" && inm != "" {
 		tag = p.stale
 	}
-	if p.always304 || !p.ignoreINM && tag != "" && cond.IfNoneMatch(r.Header, tag) {
+	if p.always304 || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(r.Header, tag) {
 		if tag != "" && !p.bare304 {
 			w.Header().Set("ETag", tag)
 		}

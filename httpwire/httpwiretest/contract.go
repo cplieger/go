@@ -18,7 +18,6 @@ import (
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/httpwire/internal/cond"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
@@ -281,7 +280,7 @@ func (c *checker) validator(r *http.Request, a answer) {
 		a.fail("a 304 while the request without If-None-Match answers %d", current.Code)
 		return
 	}
-	if etag := current.Header().Get("ETag"); !cond.IfNoneMatch(r.Header, etag) {
+	if etag := current.Header().Get("ETag"); !httpserver.IfNoneMatch(r.Header, etag) {
 		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(r.Header.Values(headerIfNoneMatch), ", "), etag)
 	}
 	for _, name := range []string{"ETag", "Cache-Control", "Vary", "Expires"} {
