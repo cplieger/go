@@ -80,6 +80,7 @@ func TestRemoved(t *testing.T) {
 		"Registry.Check", "Drift", "DriftKind", "DriftStale", "DriftMissing", "DriftExtra", "sameEdges", "readRegular", "storedName",
 		"WireVersion",
 		"Registry.DocumentOnly", "generator.checkDocumentOnly", "generator.clientEndpoints", "generator.clientEvents", "astEngine.clientTypes", "generator.clientRoots", "astEngine.reachTS",
+		"Registry.TSNameOverride", "Registry.EnumTSNameOverride", "Registry.PathNameOverride", "generator.validateOverrideKeys", "generator.tsName", "generator.tsEnumName", "sanitizeTypeIdent",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {

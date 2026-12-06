@@ -63,7 +63,7 @@ func TestPathName_snakeCase(t *testing.T) {
 		{"fooBar", "foo_bar"},         // plain camelCase boundary
 	}
 	for _, c := range cases {
-		if got := r.pathName(c.in, c.in); got != c.want {
+		if got := r.pathName(c.in); got != c.want {
 			t.Errorf("pathName(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}

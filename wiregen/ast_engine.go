@@ -200,7 +200,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 
 	// Sort by TS name for deterministic output.
 	slices.SortStableFunc(e.types, func(a, b *typeInfo) int {
-		return cmp.Compare(g.tsName(a.Name), g.tsName(b.Name))
+		return cmp.Compare(a.Name, b.Name)
 	})
 	return e, nil
 }
@@ -1100,7 +1100,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		return
 	}
 	if en, ok := e.gen.enums[name]; ok && en.pkgPath == pkgPath {
-		fi.Kind, fi.TSType, fi.GoTypeName = kindEnum, e.gen.tsEnumName(name), name
+		fi.Kind, fi.TSType, fi.GoTypeName = kindEnum, name, name
 		fi.needDecoder(ut)
 		return
 	}
@@ -1164,9 +1164,9 @@ func (e *astEngine) referenceRegistered(ut *types.Named, name, fullName string, 
 	case codec != codecPlain:
 		fi.refuse(fullName + " is registered, but " + codec.why())
 	case isMap:
-		fi.Kind, fi.TSType, fi.GoTypeName = kindMap, e.gen.tsName(name), name
+		fi.Kind, fi.TSType, fi.GoTypeName = kindMap, name, name
 	default:
-		fi.Kind, fi.TSType, fi.GoTypeName = kindStruct, e.gen.tsName(name), name
+		fi.Kind, fi.TSType, fi.GoTypeName = kindStruct, name, name
 	}
 }
 

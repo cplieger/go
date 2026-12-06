@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 )
 
@@ -162,8 +163,8 @@ for (const ep of Object.values(ENDPOINTS)) {
 	}
 	t.Run("a type named ENDPOINTS refused", func(t *testing.T) {
 		r := newEndpointRegistry(t, get("getItem", "/api/item"))
-		r.TSNameOverride = map[string]string{"Item": "ENDPOINTS"}
-		requireGenerateError(t, r, "the client module and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier ENDPOINTS")
+		r.Types = append(r.Types, wiregen.TypeRef[clash.ENDPOINTS]())
+		requireGenerateError(t, r, "the client module and type "+clashPkg+".ENDPOINTS both emit the TS identifier ENDPOINTS")
 	})
 }
 

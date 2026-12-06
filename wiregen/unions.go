@@ -308,7 +308,7 @@ func payloadField(u *Union, ti *typeInfo, values []string) (*fieldInfo, error) {
 // and omit options, with pt's shape, one more pointer level and RawNull.
 func (e *astEngine) typedPayload(raw *fieldInfo, pt Type) *fieldInfo {
 	f := *raw
-	f.Kind, f.TSType, f.GoTypeName = kindStruct, e.gen.tsName(pt.Name), pt.Name
+	f.Kind, f.TSType, f.GoTypeName = kindStruct, pt.Name, pt.Name
 	if ti := e.byName[pt.Name]; ti != nil && ti.Map != nil {
 		// A registered named map is referenced as one, its Elem nil.
 		f.Kind = kindMap
@@ -480,7 +480,7 @@ func isComponentNamePart(s string) bool {
 // not changes only its doc lines when a field gains a doc.
 func (g *generator) emitUnionType(w *strings.Builder, ti *typeInfo) {
 	w.WriteString(ti.Doc)
-	w.WriteString("export type " + g.tsName(ti.Name) + " =")
+	w.WriteString("export type " + ti.Name + " =")
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		fields := ti.caseFields(uc)
@@ -497,8 +497,8 @@ func (g *generator) emitUnionType(w *strings.Builder, ti *typeInfo) {
 }
 
 func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
-	tn := g.tsName(ti.Name)
-	path := "$." + g.pathName(ti.Name, tn)
+	tn := ti.Name
+	path := "$." + g.pathName(tn)
 	used.helper("asObject")
 	used.helper("reqOneOf")
 	used.typeRef(tn)

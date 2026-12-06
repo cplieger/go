@@ -192,36 +192,6 @@ func TestUnion_RecursiveArbitraryCapped(t *testing.T) {
 	}
 }
 
-// TestOverrideKeys_UnknownKeyIsRefused pins that a misspelt override key is a
-// generation error naming every bad key, so a rename cannot be silently off.
-func TestOverrideKeys_UnknownKeyIsRefused(t *testing.T) {
-	r := unionReg()
-	r.TSNameOverride = map[string]string{"Holdr": "Box"}
-	r.PathNameOverride = map[string]string{"Shap": "shape"}
-	r.EnumTSNameOverride = map[string]string{"Knd": "K"}
-	_, err := r.typesFile(t.Context())
-	if err == nil {
-		t.Fatal("Generate accepted override keys that name nothing")
-	}
-	for _, want := range []string{`TSNameOverride["Holdr"]`, `PathNameOverride["Shap"]`, `EnumTSNameOverride["Knd"]`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %s", err, want)
-		}
-	}
-}
-
-// TestOverrideKeys_KnownKeysAreAccepted pins the other side: keys naming a
-// registered type, a referenced union type and a registered enum pass.
-func TestOverrideKeys_KnownKeysAreAccepted(t *testing.T) {
-	r := unionReg()
-	r.TSNameOverride = map[string]string{"Holder": "Box"}
-	r.PathNameOverride = map[string]string{"Shape": "shape_v2"}
-	r.EnumTSNameOverride = map[string]string{"Kind": "ShapeKind"}
-	if _, err := r.typesFile(t.Context()); err != nil {
-		t.Fatalf("Generate refused override keys that name registered types: %v", err)
-	}
-}
-
 // TestMappings_UnreachedKeyIsRefused pins that a Mappings key no registered
 // type's field reaches is a generation error naming it.
 func TestMappings_UnreachedKeyIsRefused(t *testing.T) {

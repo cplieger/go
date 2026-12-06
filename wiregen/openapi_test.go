@@ -639,16 +639,6 @@ func TestRefPropertyName(t *testing.T) {
 			t.Errorf("RefNamed.$ref = %s, want a string schema", got)
 		}
 	})
-	t.Run("a component named properties generates", func(t *testing.T) {
-		r := newTestRegistry()
-		r.Types = []wiregen.Type{wiregen.TypeRef[openapi.RefNamed]()}
-		r.TSNameOverride = map[string]string{"RefNamed": "properties"}
-		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
-		doc := mustGen(t, r.openapiFile)
-		if got := prop(t, component(t, doc, "properties"), "$ref"); got != `{"type":"string"}` {
-			t.Errorf("properties.$ref = %s, want a string schema", got)
-		}
-	})
 	t.Run("a server variable named $ref generates", func(t *testing.T) {
 		r := tableRegistry(t, derivedTable(t))
 		r.opts = append(r.opts, wiregen.WithServers(wiregen.Server{URL: "http://{$ref}/", Variables: map[string]wiregen.ServerVariable{"$ref": {Default: "h"}}}))

@@ -134,18 +134,6 @@ func TestGenerics_LaterSuccessInstance(t *testing.T) {
 	}
 }
 
-func TestGenerics_TSNameOverrideKeysTheDerivedName(t *testing.T) {
-	r := genericsReg(t)
-	r.TSNameOverride = map[string]string{"List_Peer": "PeerPage"}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "export interface PeerPage {") {
-		t.Errorf("List_Peer should be renamed PeerPage, got:\n%s", out)
-	}
-	if !strings.Contains(ifaceBody(out, "Holder"), "peers: PeerPage;") {
-		t.Errorf("Holder.peers should reference PeerPage, got:\n%s", out)
-	}
-}
-
 // TestGolden_Generics pins the whole types, decoders and OpenAPI files of
 // genericsReg; the tests above pin its names independently.
 func TestGolden_Generics(t *testing.T) {
@@ -424,15 +412,14 @@ func TestGenerics_Refusals(t *testing.T) {
 	})
 }
 
-// A collision found after an instantiation is renamed names it by its Go
-// spelling, as the app registered it.
+// A collision with an instantiation's derived name names the instantiation by
+// its Go spelling, as the app registered it.
 func TestGenerics_LateCollisionsNameTheGoType(t *testing.T) {
 	listPeer := "type " + genericsPkg + ".List[" + genericsPkg + ".Peer]"
 	t.Run("a TS identifier", func(t *testing.T) {
 		r := newTestRegistry()
-		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]]()}
-		r.TSNameOverride = map[string]string{"List_Peer": "Peer"}
-		requireGenerateError(t, r, listPeer+" and type "+genericsPkg+".Peer both emit the TS identifier Peer")
+		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]](), {PkgPath: clashPkg, Name: "decodeList_Peer"}}
+		requireGenerateError(t, r, listPeer+" and type "+clashPkg+".decodeList_Peer both emit the TS identifier decodeList_Peer")
 	})
 	t.Run("a request component", func(t *testing.T) {
 		r := withRows(t, newTestRegistry(), httpwire.Endpoint{

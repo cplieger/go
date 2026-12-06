@@ -74,24 +74,12 @@ type Registry struct {
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
 	OpenAPI OpenAPIInfo
-	// TSNameOverride renames a registered type's TS identifier, keyed by its
-	// bare Go name, an instantiation's derived name.
-	TSNameOverride map[string]string
-	// EnumTSNameOverride renames a registered enum's TS identifier, keyed by
-	// its bare Go name.
-	EnumTSNameOverride map[string]string
-	// PathNameOverride replaces the snake_case name a decoder's error paths
-	// use for a registered type, keyed by its bare Go name, an
-	// instantiation's derived name.
-	PathNameOverride map[string]string
 	// Mappings replaces wiregen's reading of a Go type, keyed by its
 	// importpath.Name, with the consumer's own TS type, decoder and schema. An
 	// instantiation's key is importpath.Name[args], or its generic's key.
 	//
-	// A key in any of the three override maps that names no registered type
-	// or enum, and a Mappings key no registered type's field reaches, is a
-	// generation error listing every such key, so a misspelt key cannot
-	// leave a rename or a mapping silently off.
+	// A key no registered type's field reaches is a generation error listing
+	// every such key, so a misspelt key cannot leave a mapping silently off.
 	Mappings  map[string]Mapping
 	Enums     []EnumRef
 	Types     []Type
@@ -396,9 +384,6 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 		}
 	}
 	g.o.resolve()
-	g.TSNameOverride = maps.Clone(r.TSNameOverride)
-	g.EnumTSNameOverride = maps.Clone(r.EnumTSNameOverride)
-	g.PathNameOverride = maps.Clone(r.PathNameOverride)
 	g.Mappings = maps.Clone(r.Mappings)
 	g.Unions = slices.Clone(r.Unions)
 	for i := range g.Unions {
@@ -461,35 +446,6 @@ func (g *generator) validate() error {
 	return g.validateOpenAPI()
 }
 
-// validateOverrideKeys refuses a TSNameOverride, PathNameOverride or
-// EnumTSNameOverride key that names no registered type or enum, listing every
-// one in a single error.
-func (g *generator) validateOverrideKeys() error {
-	var bad []string
-	for _, m := range []struct {
-		keys  map[string]string
-		known func(string) bool
-		field string
-	}{
-		{g.TSNameOverride, g.isTypeName, "TSNameOverride"},
-		{g.PathNameOverride, g.isTypeName, "PathNameOverride"},
-		{g.EnumTSNameOverride, g.isEnumName, "EnumTSNameOverride"},
-	} {
-		for _, k := range slices.Sorted(maps.Keys(m.keys)) {
-			if !m.known(k) {
-				bad = append(bad, fmt.Sprintf("%s[%q]", m.field, k))
-			}
-		}
-	}
-	if len(bad) > 0 {
-		return fmt.Errorf("wiregen: override keys name no registered type or enum: %s", strings.Join(bad, ", "))
-	}
-	return nil
-}
-
-func (g *generator) isTypeName(name string) bool { _, ok := g.typeNames[name]; return ok }
-func (g *generator) isEnumName(name string) bool { _, ok := g.enums[name]; return ok }
-
 // validateMappingsUsed refuses a Mappings key no field the engine resolved
 // reached, listing every one in a single error.
 func (g *generator) validateMappingsUsed(e *astEngine) error {
@@ -505,8 +461,8 @@ func (g *generator) validateMappingsUsed(e *astEngine) error {
 	return nil
 }
 
-// typeNames and enums share one bare-name space, which the override maps'
-// keys must name.
+// typeNames and enums share one bare-name space, each name also the type's
+// TS name.
 func (g *generator) registerNames() error {
 	if err := g.nameInstances(); err != nil {
 		return err
@@ -525,10 +481,7 @@ func (g *generator) registerNames() error {
 		}
 		g.enums[ref.Type.Name] = enumDef{pkgPath: ref.Type.PkgPath}
 	}
-	if err := g.checkTypeArguments(); err != nil {
-		return err
-	}
-	return g.validateOverrideKeys()
+	return g.checkTypeArguments()
 }
 
 // registerTypes fills typeNames from Types, then appends each type the
@@ -628,11 +581,15 @@ func (g *generator) validateEvents() error {
 }
 
 // registerName records wt's bare name in seen, keyed to its package, and
-// rejects a type with no package or name, or a bare name registered twice:
-// wiregen keys types and enums by bare name.
+// rejects a type with no package or name, a bare name registered twice
+// (wiregen keys types and enums by bare name), or a name TypeScript reserves,
+// since the bare name is the TS name.
 func (g *generator) registerName(seen map[string]string, role string, wt Type) error {
 	if wt.PkgPath == "" || wt.Name == "" {
 		return fmt.Errorf("wiregen: a registered %s %+v names no package-level type; register a named type", role, wt)
+	}
+	if tsReservedWords[wt.Name] {
+		return fmt.Errorf("wiregen: %s takes the TS name %s, which TypeScript reserves; rename the Go type", g.goName(wt), wt.Name)
 	}
 	if prev, dup := seen[wt.Name]; dup {
 		if prev == wt.PkgPath {

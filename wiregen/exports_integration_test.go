@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sse/v2/feedwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 )
 
 // clientExports is what a node run reads from a generated table client: the
@@ -106,8 +107,8 @@ func TestKindsSourcesChanges(t *testing.T) {
 	}
 	t.Run("a type named KINDS refused", func(t *testing.T) {
 		r := tableRegistry(t, derivedTable(t))
-		r.TSNameOverride = map[string]string{"Note": "KINDS"}
-		requireGenerateError(t, r, "the client module and type github.com/cplieger/go/wiregen/v3/testdata/table.Note both emit the TS identifier KINDS")
+		r.Types = append(r.Types, wiregen.TypeRef[clash.KINDS]())
+		requireGenerateError(t, r, "the client module and type "+clashPkg+".KINDS both emit the TS identifier KINDS")
 	})
 }
 

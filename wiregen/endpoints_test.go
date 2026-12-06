@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/crossref"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
@@ -469,9 +470,8 @@ func TestEventUnion(t *testing.T) {
 	}
 	t.Run("type shadowing an export refused", func(t *testing.T) {
 		r := newTestRegistry()
-		r.Events = []wiregen.Event{{Name: "a", Data: wiregen.TypeRef[client.Tick]()}}
-		r.TSNameOverride = map[string]string{"Tick": "EventFrame"}
-		requireGenerateError(t, r, "the events module and type github.com/cplieger/go/wiregen/v3/testdata/client.Tick both emit the TS identifier EventFrame")
+		r.Events = []wiregen.Event{{Name: "a", Data: wiregen.TypeRef[clash.EventFrame]()}}
+		requireGenerateError(t, r, "the events module and type "+clashPkg+".EventFrame both emit the TS identifier EventFrame")
 	})
 }
 

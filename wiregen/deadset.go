@@ -415,7 +415,7 @@ func (g *generator) generatedEdges(engine *astEngine, sc *edgeScope) map[string]
 // typeEdges adds each registered type's edge and its fields'.
 func (g *generator) typeEdges(engine *astEngine, s edgeSet, typesMod string) {
 	for _, ti := range engine.types {
-		tn := typesMod + g.tsName(ti.Name)
+		tn := typesMod + ti.Name
 		decl := g.declaration(Type{PkgPath: g.typeNames[ti.Name], Name: ti.Name})
 		s.add(edgeSegment(ti.Name), decl.PkgPath, decl.Name, tn)
 		for _, em := range ti.Embeds {
@@ -472,7 +472,7 @@ func (g *generator) enumEdges(engine *astEngine, s edgeSet, typesMod string) {
 	_, used := g.decoderBodies(engine)
 	for _, name := range enumNamesSlice(g.enums) {
 		def := g.enums[name]
-		alias := typesMod + g.tsEnumName(name)
+		alias := typesMod + name
 		s.add(edgeSegment(name), def.pkgPath, name, alias)
 		member := alias
 		if g.emitsEnumConst(used, name) {

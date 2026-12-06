@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
-	"github.com/cplieger/go/wiregen/v3/testdata/enums"
 )
 
 // Two outputs at one path, however spelled, are refused before anything is
@@ -147,21 +146,12 @@ func TestGenerate_RefusesIdentifierCollisions(t *testing.T) {
 		setup func(r *testRegistry)
 		want  string
 	}{
-		{"two types renamed alike", func(r *testRegistry) {
-			r.Types = append(r.Types, wiregen.TypeRef[basic.User]())
-			r.TSNameOverride = map[string]string{"User": "Address"}
-		}, "type github.com/cplieger/go/wiregen/v3/testdata/basic.Address and type github.com/cplieger/go/wiregen/v3/testdata/basic.User both emit the TS identifier Address"},
-		{"an enum renamed onto a type", func(r *testRegistry) {
-			r.Enums = []wiregen.EnumRef{wiregen.TextEnum[enums.Level]()}
-			r.EnumTSNameOverride = map[string]string{"Level": "Address"}
-		}, "type github.com/cplieger/go/wiregen/v3/testdata/basic.Address and enum github.com/cplieger/go/wiregen/v3/testdata/enums.Level both emit the TS identifier Address"},
-		{"a type renamed onto a decoder", func(r *testRegistry) {
-			r.Types = append(r.Types, wiregen.TypeRef[basic.User]())
-			r.TSNameOverride = map[string]string{"User": "decodeAddress"}
-		}, "both emit the TS identifier decodeAddress"},
-		{"a type renamed onto a validators export", func(r *testRegistry) {
-			r.TSNameOverride = map[string]string{"Address": "asObject"}
-		}, "the validators module and type github.com/cplieger/go/wiregen/v3/testdata/basic.Address"},
+		{"a type named as another's decoder", func(r *testRegistry) {
+			r.Types = append(r.Types, wiregen.Type{PkgPath: clashPkg, Name: "decodeAddress"})
+		}, "type github.com/cplieger/go/wiregen/v3/testdata/basic.Address and type " + clashPkg + ".decodeAddress both emit the TS identifier decodeAddress"},
+		{"a type named as a validators export", func(r *testRegistry) {
+			r.Types = append(r.Types, wiregen.Type{PkgPath: clashPkg, Name: "asObject"})
+		}, "the validators module and type " + clashPkg + ".asObject both emit the TS identifier asObject"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -1,7 +1,6 @@
 package wiregen
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -34,27 +33,12 @@ func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
 }
 
 // emitEnumTypes writes the `export type X = "a" | "b";` string-union aliases,
-// then ENUM_VALUES listing each one's values, deduplicated and sorted by TS
-// name. Dedup iterates Go names in sorted order
-// so a TS-name collision has a deterministic winner (the first Go name in
-// sort order), matching emitEnumConsts' dedup order.
+// then ENUM_VALUES listing each one's values, sorted by name.
 func (g *generator) emitEnumTypes(w *strings.Builder) {
-	enumNames := make([]string, 0, len(g.enums))
-	seenEnumTS := map[string]bool{}
-	for _, name := range enumNamesSlice(g.enums) {
-		tn := g.tsEnumName(name)
-		if seenEnumTS[tn] {
-			continue
-		}
-		seenEnumTS[tn] = true
-		enumNames = append(enumNames, name)
-	}
-	slices.SortStableFunc(enumNames, func(a, b string) int {
-		return cmp.Compare(g.tsEnumName(a), g.tsEnumName(b))
-	})
+	enumNames := enumNamesSlice(g.enums)
 	for _, name := range enumNames {
 		def := g.enums[name]
-		w.WriteString("export type " + g.tsEnumName(name) + " = ")
+		w.WriteString("export type " + name + " = ")
 		writeQuoted(w, def.values, " | ")
 		w.WriteString(";\n\n")
 	}
@@ -63,7 +47,7 @@ func (g *generator) emitEnumTypes(w *strings.Builder) {
 	}
 	w.WriteString("export const " + enumValuesIdent + " = {\n")
 	for _, name := range enumNames {
-		w.WriteString("  " + tsLiteralKey(g.tsEnumName(name)) + ": [")
+		w.WriteString("  " + tsLiteralKey(name) + ": [")
 		writeQuoted(w, g.enums[name].values, ", ")
 		w.WriteString("],\n")
 	}
@@ -97,10 +81,10 @@ func (g *generator) emitStructInterfaces(w *strings.Builder, engine *astEngine) 
 			w.WriteString(ti.Doc)
 		}
 		if ti.Map != nil {
-			w.WriteString("export type " + g.tsName(ti.Name) + " = " + ti.Map.TSType + ";\n\n")
+			w.WriteString("export type " + ti.Name + " = " + ti.Map.TSType + ";\n\n")
 			continue
 		}
-		w.WriteString("export interface " + g.tsName(ti.Name) + " {\n")
+		w.WriteString("export interface " + ti.Name + " {\n")
 		for i := range ti.Fields {
 			emitInterfaceField(w, &ti.Fields[i], "  ")
 		}
@@ -222,17 +206,12 @@ func (g *generator) emitHelperImports(w *strings.Builder, used *usedIdents, deco
 // emitTypeImports writes the `import type { … }` line for the type/enum names
 // the emitted decoders reference, sorted; it emits nothing when none are used.
 func (g *generator) emitTypeImports(w *strings.Builder, used *usedIdents, engine *astEngine) {
-	candidateNames := make([]string, 0)
+	candidateNames := make([]string, 0, len(engine.types)+len(g.enums))
 	for _, ti := range engine.types {
-		candidateNames = append(candidateNames, g.tsName(ti.Name))
+		candidateNames = append(candidateNames, ti.Name)
 	}
-	enumSeen := map[string]bool{}
 	for name := range g.enums {
-		tn := g.tsEnumName(name)
-		if !enumSeen[tn] {
-			enumSeen[tn] = true
-			candidateNames = append(candidateNames, tn)
-		}
+		candidateNames = append(candidateNames, name)
 	}
 	usedSet := map[string]bool{}
 	for _, n := range candidateNames {
@@ -276,8 +255,8 @@ func (g *generator) emitsEnumConst(used *usedIdents, name string) bool {
 }
 
 func (g *generator) emitDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
-	tn := g.tsName(ti.Name)
-	path := "$." + g.pathName(ti.Name, tn)
+	tn := ti.Name
+	path := "$." + g.pathName(tn)
 	if ti.Map != nil {
 		g.emitMapDecoder(w, ti, tn, path, used)
 		return
@@ -518,8 +497,8 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 	case kindEnum:
 		constName := g.enumConstName(elem.GoTypeName)
 		used.enumUse(elem.GoTypeName)
-		used.typeRef(g.tsEnumName(elem.GoTypeName))
-		return "(v) => { const s = v as string; if (!" + constName + ".includes(s as never)) throw new globalThis.TypeError(\"invalid enum value: \" + s); return s as " + g.tsEnumName(elem.GoTypeName) + "; }"
+		used.typeRef(elem.GoTypeName)
+		return "(v) => { const s = v as string; if (!" + constName + ".includes(s as never)) throw new globalThis.TypeError(\"invalid enum value: \" + s); return s as " + elem.GoTypeName + "; }"
 	case kindBytes:
 		check := "if (typeof v !== \"string\") throw new globalThis.TypeError(\"expected string\"); return v; }"
 		if elem.nullable() {
@@ -585,10 +564,10 @@ func (g *generator) generateArbitraries(w *strings.Builder, engine *astEngine) {
 func (g *generator) emitArbTypeImports(w *strings.Builder, engine *astEngine) {
 	names := map[string]bool{}
 	for _, ti := range engine.types {
-		names[g.tsName(ti.Name)] = true
+		names[ti.Name] = true
 	}
 	for name := range g.enums {
-		names[g.tsEnumName(name)] = true
+		names[name] = true
 	}
 	sorted := slices.Sorted(maps.Keys(names))
 	if len(sorted) > 0 {
@@ -602,15 +581,9 @@ func (g *generator) emitArbTypeImports(w *strings.Builder, engine *astEngine) {
 // membership check accepts, from the same members the check was emitted from.
 func (g *generator) emitEnumArbitraries(w *strings.Builder) {
 	emitted := 0
-	seen := map[string]bool{}
-	for _, name := range enumNamesSlice(g.enums) {
-		tn := g.tsEnumName(name)
-		if seen[tn] {
-			continue
-		}
-		seen[tn] = true
+	for _, tn := range enumNamesSlice(g.enums) {
 		emitted++
-		def := g.enums[name]
+		def := g.enums[tn]
 		w.WriteString("export const " + arbName(tn) + ": fc.Arbitrary<" + tn + "> = ")
 		w.WriteString("fc.constantFrom(")
 		for i, v := range def.values {
@@ -639,7 +612,7 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	// no consumer's typecheck reports.
 	w.WriteString("const arbModel = fc.letrec<{\n")
 	for _, ti := range engine.types {
-		tn := g.tsName(ti.Name)
+		tn := ti.Name
 		w.WriteString("  " + tn + ": " + tn + ";\n")
 	}
 	edges := g.arbEdges(engine)
@@ -647,7 +620,7 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	var model strings.Builder
 	tied := false
 	for _, ti := range engine.types {
-		model.WriteString("  " + tsLiteralKey(g.tsName(ti.Name)) + ": " + g.arbForType(ti, reaches) + ",\n")
+		model.WriteString("  " + tsLiteralKey(ti.Name) + ": " + g.arbForType(ti, reaches) + ",\n")
 		tied = tied || len(edges[ti.Name]) > 0
 	}
 	// The callback names tie only when an arbitrary calls it, so a consumer's
@@ -660,7 +633,7 @@ func (g *generator) emitTypeArbitraries(w *strings.Builder, engine *astEngine) {
 	w.WriteString(model.String())
 	w.WriteString("}));\n\n")
 	for _, ti := range engine.types {
-		tn := g.tsName(ti.Name)
+		tn := ti.Name
 		w.WriteString("export const " + arbName(tn) + ": fc.Arbitrary<" + tn + "> = arbModel." + tn + ";\n")
 	}
 	w.WriteString("\n")
@@ -847,7 +820,7 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		return "fc.array(" + g.arbElemExpr(f.Elem) + ", " + arbArrayConstraintsFor(f.Bounds) + ")"
 	case kindMap:
 		if f.mapRef() {
-			return "tie(\"" + g.tsName(f.GoTypeName) + "\")"
+			return "tie(\"" + f.GoTypeName + "\")"
 		}
 		keys := "fc.string()"
 		if r := f.KeyRange; r != nil {
@@ -859,9 +832,9 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		expr, _ := arbMappedExpr(f.GoTypeName, f.TSType)
 		return expr
 	case kindStruct:
-		return "tie(\"" + g.tsName(f.GoTypeName) + "\")"
+		return "tie(\"" + f.GoTypeName + "\")"
 	case kindEnum:
-		return arbName(g.tsEnumName(f.GoTypeName))
+		return arbName(f.GoTypeName)
 	case kindBytes:
 		return arbBase64
 	case kindRaw:
@@ -945,10 +918,10 @@ func arbPrim(tsType string) string {
 func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 	rows := map[string]bool{}
 	for _, ti := range engine.types {
-		rows[g.tsName(ti.Name)] = true
+		rows[ti.Name] = true
 	}
 	for name := range g.enums {
-		rows[g.tsEnumName(name)] = true
+		rows[name] = true
 	}
 	w.WriteString("export const ARBITRARY_BY_TYPE: globalThis.Record<string, fc.Arbitrary<unknown>> = {\n")
 	for _, name := range slices.Sorted(maps.Keys(rows)) {
@@ -969,7 +942,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	types := map[string]bool{}
 	for _, ev := range events {
 		decoders[g.decoderName(ev.Data.Name)] = true
-		types[g.tsName(ev.Data.Name)] = true
+		types[ev.Data.Name] = true
 	}
 	w.WriteString("import { " + strings.Join(slices.Sorted(maps.Keys(decoders)), ", ") + " } from \"" + g.decodersSpec(g.o.eventsFilename) + "\";\n")
 	w.WriteString("import type { " + strings.Join(slices.Sorted(maps.Keys(types)), ", ") + " } from \"" + g.typesSpec(g.o.eventsFilename) + "\";\n")
@@ -977,7 +950,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 
 	w.WriteString("export type EventFrame =")
 	for _, ev := range events {
-		w.WriteString("\n  | { readonly event: \"" + tsStringLiteral(ev.Name) + "\"; readonly data: " + g.tsName(ev.Data.Name) + " }")
+		w.WriteString("\n  | { readonly event: \"" + tsStringLiteral(ev.Name) + "\"; readonly data: " + ev.Data.Name + " }")
 	}
 	w.WriteString(";\n\n")
 	w.WriteString("export type EventName = EventFrame[\"event\"];\n\n")

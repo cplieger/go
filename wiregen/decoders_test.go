@@ -15,8 +15,7 @@ import (
 )
 
 // Tests for decoder emission: the primitive validators chosen per field, the
-// empty / all-optional struct shapes, the decoder path-segment override, and
-// the absence of an empty `import type {}` line.
+// empty / all-optional struct shapes, and the absence of an empty `import type {}` line.
 
 func TestAllKindsDecoders(t *testing.T) {
 	r := edgesReg(wiregen.TypeRef[edges.AllKinds]())
@@ -49,15 +48,6 @@ func TestEmptyStructDecoder(t *testing.T) {
 	// It checks the value is an object and binds nothing it would not read.
 	if !strings.Contains(dec, "  asObject(v, \"$.empty_struct\");\n  return {};") || strings.Contains(dec, "const o =") {
 		t.Errorf("decoder should check for an object and return {}, got:\n%s", dec)
-	}
-}
-
-func TestPathNameOverride(t *testing.T) {
-	r := edgesReg(wiregen.TypeRef[edges.Inner]())
-	r.PathNameOverride = map[string]string{"Inner": "custom_path"}
-	dec := mustGen(t, r.decodersFile)
-	if !strings.Contains(dec, "$.custom_path") {
-		t.Errorf("expected custom path, got:\n%s", dec)
 	}
 }
 
@@ -244,25 +234,6 @@ func TestDecoders_OptionalMappedField(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestPathNameOverride_KeyedByGoName pins the key the map takes: a type renamed
-// in TS by TSNameOverride still takes its path override under its Go name, and
-// a key spelt as the TS name names no registered type and is refused.
-func TestPathNameOverride_KeyedByGoName(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	r.TSNameOverride = map[string]string{"Address": "Addr"}
-	r.PathNameOverride = map[string]string{"Address": "the_addr"}
-	dec := mustGen(t, r.decodersFile)
-	if !strings.Contains(dec, `asObject(v, "$.the_addr")`) || strings.Contains(dec, `"$.addr"`) {
-		t.Errorf("decoder does not use the override keyed by the Go name:\n%s", dec)
-	}
-
-	r.PathNameOverride = map[string]string{"Addr": "the_addr"}
-	if _, err := r.decodersFile(t.Context()); err == nil || !strings.Contains(err.Error(), `PathNameOverride["Addr"]`) {
-		t.Errorf("a PathNameOverride keyed by the TS name = %v, want it refused", err)
 	}
 }
 

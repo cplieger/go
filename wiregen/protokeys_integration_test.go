@@ -16,13 +16,15 @@ import (
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
 )
 
+// protoEnum is a string enum whose Go name, and so TS name, is __proto__.
+var protoEnum = wiregen.EnumRef{Type: wiregen.Type{PkgPath: "github.com/cplieger/go/wiregen/v3/testdata/clash/protoenum", Name: "__proto__"}}
+
 // An object literal's "__proto__" key, bare or quoted, sets the prototype
 // instead of an own property (ECMA-262 PropertyDefinitionEvaluation), so
 // every generated record keeps a key of that name as an own property.
 func TestProtoKeys(t *testing.T) {
 	t.Run("ENUM_VALUES", func(t *testing.T) {
-		r := enumsReg([]wiregen.EnumRef{wiregen.TextEnum[enums.Level]()}, wiregen.TypeRef[enums.Job]())
-		r.EnumTSNameOverride = map[string]string{"Level": "__proto__"}
+		r := enumsReg([]wiregen.EnumRef{protoEnum}, wiregen.TypeRef[enums.Job]())
 		out := runTS(t, r, map[string]string{"main.ts": `import { ENUM_VALUES } from "./types.gen.js";
 console.log(JSON.stringify([Object.hasOwn(ENUM_VALUES, "__proto__"), Object.keys(ENUM_VALUES), ENUM_VALUES]));
 `})
@@ -98,18 +100,16 @@ console.log(JSON.stringify([Object.hasOwn(d, "__proto__"), d]));
 			t.Errorf("node output = %q, want %q", out, want)
 		}
 	})
-	t.Run("renamed type arbitrary", func(t *testing.T) {
+	t.Run("type arbitrary", func(t *testing.T) {
 		r := newTestRegistry(wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
-		r.Types = []wiregen.Type{wiregen.TypeRef[client.Tick]()}
-		r.TSNameOverride = map[string]string{"Tick": "__proto__"}
+		r.Types = []wiregen.Type{{PkgPath: clashPkg, Name: "__proto__"}}
 		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,[["__proto__"]]]`+"\n"; out != want {
 			t.Errorf("node output = %q, want %q", out, want)
 		}
 	})
-	t.Run("renamed enum arbitrary", func(t *testing.T) {
-		r := enumsReg([]wiregen.EnumRef{wiregen.TextEnum[enums.Level]()})
+	t.Run("enum arbitrary", func(t *testing.T) {
+		r := enumsReg([]wiregen.EnumRef{protoEnum})
 		r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
-		r.EnumTSNameOverride = map[string]string{"Level": "__proto__"}
 		if out, want := runArbitraries(t, r), `[true,["__proto__"],true,[]]`+"\n"; out != want {
 			t.Errorf("node output = %q, want %q", out, want)
 		}

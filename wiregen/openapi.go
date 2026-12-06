@@ -472,7 +472,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 	c := components{schemas: map[string]any{}, owner: map[string]string{}}
 	for _, name := range enumNamesSlice(b.g.enums) {
 		values := b.g.enums[name].values
-		if err := c.add(b.g.tsEnumName(name), b.g.enumLabel(name), map[string]any{kwType: schemaString, "enum": slices.Clone(values)}); err != nil {
+		if err := c.add(name, b.g.enumLabel(name), map[string]any{kwType: schemaString, "enum": slices.Clone(values)}); err != nil {
 			return nil, err
 		}
 	}
@@ -499,10 +499,10 @@ type components struct {
 // or one another type or enum already took.
 func (c *components) add(name, who string, schema any) error {
 	if !isComponentNamePart(name) {
-		return fmt.Errorf("wiregen: OpenAPI component name %q, of %s, holds a character outside ASCII letters, digits, '.', '-' and '_' (https://spec.openapis.org/oas/v3.1.0#components-object); rename it through TSNameOverride or EnumTSNameOverride", name, who)
+		return fmt.Errorf("wiregen: OpenAPI component name %q, of %s, holds a character outside ASCII letters, digits, '.', '-' and '_' (https://spec.openapis.org/oas/v3.1.0#components-object); rename the Go type", name, who)
 	}
 	if prev, dup := c.owner[name]; dup {
-		return fmt.Errorf("wiregen: OpenAPI component %s is named by both %s and %s; rename one through TSNameOverride or EnumTSNameOverride", name, prev, who)
+		return fmt.Errorf("wiregen: OpenAPI component %s is named by both %s and %s; rename one of the Go types", name, prev, who)
 	}
 	c.owner[name] = who
 	c.schemas[name] = schema
@@ -530,13 +530,12 @@ func (b *docBuilder) componentDirections(name string) []direction {
 }
 
 // componentName is the component of registered type goName in direction d:
-// its TS name, suffixed Input for a request form that differs.
+// its name, suffixed Input for a request form that differs.
 func (b *docBuilder) componentName(goName string, d direction) string {
-	name := b.g.tsName(goName)
 	if d == dirRequest && b.differs[goName] {
-		name += "Input"
+		return goName + "Input"
 	}
-	return name
+	return goName
 }
 
 func (b *docBuilder) ref(goName string, d direction) map[string]any {
@@ -651,7 +650,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 	case kindMapped:
 		return maps.Clone(f.Mapping.Schema)
 	case kindEnum:
-		return map[string]any{kwRef: componentsRef + b.g.tsEnumName(f.GoTypeName)}
+		return map[string]any{kwRef: componentsRef + f.GoTypeName}
 	case kindStruct:
 		return b.ref(f.GoTypeName, d)
 	case kindBytes:

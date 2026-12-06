@@ -41,11 +41,8 @@ The generated files import each other by their paths relative to one another, so
 | `Events` | `[]Event` | The named frames of a registry with no `Table`. A non-empty list writes the events module. A `Table`'s stream rows give their own. |
 | `OpenAPI` | `OpenAPIInfo` | The document's title, version and description. Its security schemes are the `Table`'s `Schemes` that rows name, each row's requirements its `Access.Schemes`. |
 | `Constants` | `[]Const` | Integer constants to write into the constants file. |
-| `TSNameOverride` | `map[string]string` | TypeScript name for a struct, keyed by Go name, or by an instantiation's derived name such as `List_Peer`. |
-| `EnumTSNameOverride` | `map[string]string` | TypeScript name for an enum, keyed by Go name. |
-| `PathNameOverride` | `map[string]string` | Path segment a decoder reports in its errors for a type, keyed by Go name, or by an instantiation's derived name. |
 
-Types and enums are keyed by bare Go name, so one name registered from two packages is refused: rename one, or register only one. An instantiation whose derived name another registered type, enum or instantiation takes is refused too: rename the declared type, or register a named type in place of the instantiation. A key in one of the three override maps that names no registered type or enum, and a `Mappings` key that no registered type's field reaches, is a generation error that lists every such key, so a misspelt key cannot leave a rename or a mapping silently off. `Generate` reads the registry and never modifies it, so one `Registry` can be generated more than once.
+Types and enums are keyed by bare Go name, which is also their TypeScript name, so one name registered from two packages is refused: rename one, or register only one. A Go name TypeScript reserves, such as `object` or `let`, is refused too: rename the Go type. An instantiation whose derived name another registered type, enum or instantiation takes is refused too: rename the declared type, or register a named type in place of the instantiation. A `Mappings` key that no registered type's field reaches is a generation error that lists every such key, so a misspelt key cannot leave a mapping silently off. `Generate` reads the registry and never modifies it, so one `Registry` can be generated more than once.
 
 ## Helper types
 

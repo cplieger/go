@@ -959,7 +959,7 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 		}
 	}
 	if e.Request != (Type{}) {
-		args.body = g.tsName(e.Request.Name)
+		args.body = e.Request.Name
 	}
 	return args, nil
 }
@@ -1595,7 +1595,7 @@ func (g *generator) jsonBody(s success, st *clientState) successBody {
 	if t == (Type{}) {
 		return successBody{tsType: tsUndefined, call: tsUndefined}
 	}
-	tn := g.tsName(t.Name)
+	tn := t.Name
 	dec := g.decoderName(t.Name)
 	st.used.typeRef(tn)
 	st.used.decoderRef(dec)

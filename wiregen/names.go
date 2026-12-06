@@ -10,51 +10,13 @@ import (
 	"strings"
 )
 
-func (g *generator) tsName(goName string) string {
-	if override, ok := g.TSNameOverride[goName]; ok {
-		if s := sanitizeTypeIdent(override); s != "" {
-			return s
-		}
-	}
-	return goName
-}
-
-func (g *generator) tsEnumName(goName string) string {
-	if override, ok := g.EnumTSNameOverride[goName]; ok {
-		if s := sanitizeTypeIdent(override); s != "" {
-			return s
-		}
-	}
-	return goName
-}
-
-// sanitizeTypeIdent sanitizes a consumer-supplied TS type-name override —
-// the ONE sanitizer for both struct (TSNameOverride) and enum (EnumTSNameOverride)
-// overrides, so the same raw override string always yields the same
-// identifier: case-preserving character stripping plus the reserved-word
-// suffix guard.
-func sanitizeTypeIdent(s string) string {
-	t := sanitizeTSIdent(s)
-	if t == "" {
-		return ""
-	}
-	if tsReservedWords[t] {
-		return t + "Val"
-	}
-	return t
-}
-
 func (g *generator) decoderName(typeName string) string {
-	return "decode" + g.tsName(typeName)
+	return "decode" + typeName
 }
 
-// pathName returns a decoder's error-path name for the registered Go type
-// goName, whose TS identifier is typeName: PathNameOverride's entry for
-// goName, else typeName in snake_case.
-func (g *generator) pathName(goName, typeName string) string {
-	if override, ok := g.PathNameOverride[goName]; ok {
-		return tsStringLiteral(override)
-	}
+// pathName returns a decoder's error-path name for a registered type: its TS
+// name in snake_case.
+func (g *generator) pathName(typeName string) string {
 	var b strings.Builder
 	runes := []rune(typeName)
 	for i, ru := range runes {
@@ -86,7 +48,7 @@ func needsWordBreak(runes []rune, i int) bool {
 }
 
 func (g *generator) enumConstName(goTypeName string) string {
-	name := g.tsEnumName(goTypeName)
+	name := goTypeName
 	var b strings.Builder
 	runes := []rune(name)
 	for i, ru := range runes {
@@ -219,7 +181,7 @@ var esBindingReserved = map[string]bool{
 	"yield": true, "await": true, "eval": true, "arguments": true,
 }
 
-// tsReservedWords are the identifiers a renamed type or an endpoint function
+// tsReservedWords are the identifiers a type, an enum or an endpoint function
 // must never take: esBindingReserved, the two globals the other modules read
 // bare (`undefined`, and `globalThis`, through which they name every other),
 // the predefined type names no interface or type alias may take (TS2427,
@@ -358,16 +320,16 @@ func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) 
 	arbs := g.o.arbitrariesFilename != ""
 	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
 		label := g.typeLabel(ti.Name)
-		c.claim(label, g.tsName(ti.Name), g.decoderName(ti.Name))
+		c.claim(label, ti.Name, g.decoderName(ti.Name))
 		if arbs {
-			c.claim("the arbitrary of "+label, arbName(g.tsName(ti.Name)))
+			c.claim("the arbitrary of "+label, arbName(ti.Name))
 		}
 	}
 	for _, name := range enumNamesSlice(g.enums) {
 		label := g.enumLabel(name)
-		c.claim(label, g.tsEnumName(name), g.enumConstName(name))
+		c.claim(label, name, g.enumConstName(name))
 		if arbs {
-			c.claim("the arbitrary of "+label, arbName(g.tsEnumName(name)))
+			c.claim("the arbitrary of "+label, arbName(name))
 		}
 	}
 	return errors.Join(c.errs...)
@@ -383,7 +345,7 @@ type identClaims struct {
 func (c *identClaims) claim(who string, ids ...string) {
 	for _, id := range ids {
 		if prev, dup := c.taken[id]; dup {
-			c.errs = append(c.errs, fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one through TSNameOverride or EnumTSNameOverride", prev, who, id))
+			c.errs = append(c.errs, fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one of the Go types", prev, who, id))
 			continue
 		}
 		c.taken[id] = who
