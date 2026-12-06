@@ -152,49 +152,63 @@ func (u *redirector) sends() []string {
 }
 
 // TestWrapRefusesRedirectedWrite holds Wrap to refusing a write net/http
-// follows after a 307 or 308, which would send its body again: under Call,
-// under Act and outside any call, the redirect is sent nowhere and commits
-// no write-cap unit; a read is followed.
+// follows after a 307 or 308, which would send its body again, and so a
+// non-safe attempt WriteOf does not know or any when WriteOf is nil: under
+// Call, under Act and outside any call, the redirect is sent nowhere and
+// commits no write-cap unit; a read is followed.
 func TestWrapRefusesRedirectedWrite(t *testing.T) {
+	// Act refuses an unknown fact write_unclassified before the first send.
+	facts := []struct {
+		name  string
+		fact  string
+		mods  []func(*callgate.Config)
+		under []string
+	}{
+		{"write", "write", []func(*callgate.Config){writesBy}, []string{"call", "act", "bare"}},
+		{"unknown", "unknown", []func(*callgate.Config){writesBy}, []string{"call", "bare"}},
+		{"no_writeof", "write", nil, []string{"call", "bare"}},
+	}
 	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
-		for _, under := range []string{"call", "act", "bare"} {
-			inBubble(t, fmt.Sprintf("%d_%s", status, under), func(t *testing.T) {
-				var s callgate.Set
-				ws := &writeStore{}
-				g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy, func(c *callgate.Config) {
-					c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
-				}})
-				up := &redirector{status: status}
-				client := &http.Client{Transport: g.Wrap(up)}
-				before := g.State()
-				fn := func(ctx context.Context) error { return post(ctx, client, "write") }
-				var err error
-				switch under {
-				case "call":
-					err = b.Call(t.Context(), callgate.Person, fn)
-				case "act":
-					res := b.Act(t.Context(), callgate.Person, fn)
-					if res.Outcome != callgate.OutcomeRefused {
-						t.Errorf("Act outcome = %v, want OutcomeRefused", res.Outcome)
+		for _, f := range facts {
+			for _, under := range f.under {
+				inBubble(t, fmt.Sprintf("%d_%s_%s", status, f.name, under), func(t *testing.T) {
+					var s callgate.Set
+					ws := &writeStore{}
+					g, b := add(t, &s, newStore(), "user:1", append(slices.Clone(f.mods), func(c *callgate.Config) {
+						c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
+					}))
+					up := &redirector{status: status}
+					client := &http.Client{Transport: g.Wrap(up)}
+					before := g.State()
+					fn := func(ctx context.Context) error { return post(ctx, client, f.fact) }
+					var err error
+					switch under {
+					case "call":
+						err = b.Call(t.Context(), callgate.Person, fn)
+					case "act":
+						res := b.Act(t.Context(), callgate.Person, fn)
+						if res.Outcome != callgate.OutcomeRefused {
+							t.Errorf("Act outcome = %v, want OutcomeRefused", res.Outcome)
+						}
+						err = res.Err
+					default:
+						err = fn(t.Context())
 					}
-					err = res.Err
-				default:
-					err = fn(t.Context())
-				}
-				refusal(t, err, "write_redirect")
-				if !errors.Is(err, callgate.ErrWriteRedirect) {
-					t.Errorf("err = %v, want it to match ErrWriteRedirect", err)
-				}
-				if got, want := up.sends(), []string{"POST /"}; !slices.Equal(got, want) {
-					t.Errorf("the upstream was sent %v, want %v", got, want)
-				}
-				if n := len(ws.writes()); n != 1 {
-					t.Errorf("the write cap holds %d writes, want 1", n)
-				}
-				if after := g.State(); after != before {
-					t.Errorf("State after the refusal = %+v, want %+v", after, before)
-				}
-			})
+					refusal(t, err, "write_redirect")
+					if !errors.Is(err, callgate.ErrWriteRedirect) {
+						t.Errorf("err = %v, want it to match ErrWriteRedirect", err)
+					}
+					if got, want := up.sends(), []string{"POST /"}; !slices.Equal(got, want) {
+						t.Errorf("the upstream was sent %v, want %v", got, want)
+					}
+					if n := len(ws.writes()); n != 1 {
+						t.Errorf("the write cap holds %d writes, want 1", n)
+					}
+					if after := g.State(); after != before {
+						t.Errorf("State after the refusal = %+v, want %+v", after, before)
+					}
+				})
+			}
 		}
 		inBubble(t, fmt.Sprintf("%d_read_followed", status), func(t *testing.T) {
 			var s callgate.Set

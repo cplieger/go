@@ -24,8 +24,9 @@ const (
 	// safe and whose write fact Config.WriteOf does not know: a fault in the
 	// app's code, never an answer for its client.
 	CodeWriteUnclassified errcode.Code = "write_unclassified"
-	// CodeWriteRedirect is a write net/http would follow after a 307 or
-	// 308, which resends its body to the Location's address.
+	// CodeWriteRedirect is a write, or an attempt Config.WriteOf does not
+	// know, that net/http would follow after a 307 or 308, which resends its
+	// body to the Location's address.
 	CodeWriteRedirect errcode.Code = "write_redirect"
 	// CodeBindingReleased and CodeGateRemoved are a call or attempt on a
 	// released binding or on a gate that left its Set: faults in the app's

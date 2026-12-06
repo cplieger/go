@@ -16,7 +16,7 @@ Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it name
 | `upstream_paced` | 429 | A `Background` call or attempt at the response-time cap |
 | `write_cap_reached` | 429 | A write the write cap has no room for |
 | `cooldown_active` | 429 | An action on an item inside its cooldown |
-| `write_redirect` | 502 | The upstream answered a write with a 307 or 308, which `Wrap` does not follow, since it would send the write again |
+| `write_redirect` | 502 | The upstream answered a write, or an attempt `Config.WriteOf` does not know, with a 307 or 308, which `Wrap` does not follow, since it would send the write again |
 
 Each code but `upstream_credential_disabled` carries `retry_after_ms` and a `Retry-After` header when its `Until` is known. 503 with `Retry-After` is the status for a service the server cannot reach for now (RFC 9110 section 15.6.4), and 429 is for the app's own rate (RFC 6585 section 4).
 

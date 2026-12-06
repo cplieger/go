@@ -36,9 +36,9 @@ type Config struct {
 	// WriteOf tells whether an attempt whose method is not safe may change
 	// the upstream, known false when it cannot tell; it is never asked about
 	// a safe method, which is a read. Inside Act an attempt it does not
-	// know, or any such attempt when it is nil, is refused write_unclassified;
-	// a write it names that net/http follows after a 307 or 308 is refused
-	// write_redirect.
+	// know, or any such attempt when it is nil, is refused write_unclassified.
+	// Inside a call or not, net/http following such an attempt or a write it
+	// names after a 307 or 308 is refused write_redirect.
 	WriteOf func(*http.Request) (write, known bool)
 	// Logger receives the gate's own failures, such as a disable record it
 	// could not write; nil is slog.Default().
