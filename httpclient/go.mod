@@ -1,4 +1,4 @@
-module github.com/cplieger/go/httpclient
+module github.com/cplieger/go/httpclient/v2
 
 go 1.27.4
 

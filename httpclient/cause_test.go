@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // get issues one GET through client and returns its transport error.
@@ -148,7 +148,7 @@ func TestCauseOf(t *testing.T) {
 			return &net.OpError{Op: "read", Net: "tcp", Err: errTimeout{}}
 		}, httpclient.CauseTimeout},
 		{"too_large", func(*testing.T) error {
-			return fmt.Errorf("feed: %w", &httpclient.ResponseTooLargeError{Limit: 1 << 20})
+			return fmt.Errorf("feed: %w", httpclient.NewResponseTooLargeError(1<<20))
 		}, httpclient.CauseTooLarge},
 		{"max_bytes", func(*testing.T) error { return &http.MaxBytesError{Limit: 1 << 20} }, httpclient.CauseTooLarge},
 		{"through_permanent", func(*testing.T) error {
@@ -250,7 +250,7 @@ func TestIsTransientFollowsCause(t *testing.T) {
 		io.ErrUnexpectedEOF,
 		&net.OpError{Op: "read", Err: errTimeout{}},
 		x509.UnknownAuthorityError{},
-		&httpclient.ResponseTooLargeError{Limit: 1},
+		httpclient.NewResponseTooLargeError(1),
 		&http.MaxBytesError{Limit: 1},
 		errors.New("plain"),
 	}

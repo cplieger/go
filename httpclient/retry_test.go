@@ -22,7 +22,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // bufLogger returns a debug-level text logger writing into buf.
@@ -307,8 +307,8 @@ func TestGetBytes_body_size_limit(t *testing.T) {
 	if !errors.As(err, &tooLarge) {
 		t.Fatalf("Retry(oversize) error = %v, want *ResponseTooLargeError", err)
 	}
-	if tooLarge.Limit != 10<<20 {
-		t.Errorf("ResponseTooLargeError.Limit = %d, want %d", tooLarge.Limit, int64(10<<20))
+	if tooLarge.Limit() != 10<<20 {
+		t.Errorf("ResponseTooLargeError.Limit = %d, want %d", tooLarge.Limit(), int64(10<<20))
 	}
 	if err.Error() != tooLarge.Error() {
 		t.Errorf("Retry(oversize) error = %q, want the *ResponseTooLargeError itself, unwrapped", err)
@@ -451,8 +451,11 @@ func TestGetBytes_returns_typed_StatusError_on_exhaustion(t *testing.T) {
 	if target.Code != 503 {
 		t.Errorf("Code = %d, want 503", target.Code)
 	}
-	if got := httpclient.StatusErrorURL(target); got != srv.URL {
-		t.Errorf("URL = %q, want %q", got, srv.URL)
+	if got, want := target.Error(), fmt.Sprintf("HTTP %d", target.Code); got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	if got := target.RequestOrigin(); got != srv.URL {
+		t.Errorf("RequestOrigin() = %q, want %q", got, srv.URL)
 	}
 	if !errors.Is(err, httpclient.ErrServerError) {
 		t.Error("want errors.Is(ErrServerError)")
@@ -494,8 +497,11 @@ func TestGetBytes_4xx_returns_typed_StatusError(t *testing.T) {
 	if target.Code != 404 {
 		t.Errorf("Code = %d, want 404", target.Code)
 	}
-	if got := httpclient.StatusErrorURL(target); got != srv.URL {
-		t.Errorf("URL = %q, want %q", got, srv.URL)
+	if got, want := target.Error(), fmt.Sprintf("HTTP %d", target.Code); got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	if got := target.RequestOrigin(); got != srv.URL {
+		t.Errorf("RequestOrigin() = %q, want %q", got, srv.URL)
 	}
 }
 
@@ -536,8 +542,8 @@ func TestReadLimitedBody(t *testing.T) {
 				if !errors.As(err, &tooLarge) {
 					t.Fatalf("err = %v, want *ResponseTooLargeError", err)
 				}
-				if tooLarge.Limit != tc.limit {
-					t.Errorf("ResponseTooLargeError.Limit = %d, want %d", tooLarge.Limit, tc.limit)
+				if tooLarge.Limit() != tc.limit {
+					t.Errorf("ResponseTooLargeError.Limit = %d, want %d", tooLarge.Limit(), tc.limit)
 				}
 				if data != nil {
 					t.Errorf("data = %q, want nil bytes on overflow", data)
@@ -773,8 +779,9 @@ func TestGetBytes_retries_on_transient_transport_error(t *testing.T) {
 }
 
 func TestGetBytes_create_request_error_fails_fast(t *testing.T) {
-	// DEL control character (0x7f) makes http.NewRequestWithContext fail;
-	// LogSafeError drops the url.Error wrapper so the url-parse cause is returned.
+	// DEL control character (0x7f) makes http.NewRequestWithContext fail, and
+	// net/url quotes the whole URL it refused, so the door reports the parse
+	// class instead.
 	_, err := httpclient.GetBytes(t.Context(), http.DefaultClient, "http://example.com/\x7f",
 		httpclient.WithBaseDelay(time.Millisecond))
 	if err == nil {
@@ -783,17 +790,24 @@ func TestGetBytes_create_request_error_fails_fast(t *testing.T) {
 	if strings.Contains(err.Error(), "retries exhausted") {
 		t.Errorf("error = %v, want fast-fail (not retries-exhausted wrap)", err)
 	}
-	if !strings.Contains(err.Error(), "invalid control character") {
-		t.Errorf("error = %v, want URL-parse failure cause", err)
+	if err.Error() != "bad request url" {
+		t.Errorf("error = %q, want the fixed parse reason %q", err, "bad request url")
+	}
+	if strings.Contains(err.Error(), "example.com") || strings.Contains(err.Error(), "\x7f") {
+		t.Errorf("error = %q, still renders the refused URL", err)
 	}
 }
+
+// errBodyRead is the body reader's own failure, whose text the reduction
+// must not render.
+var errBodyRead = errors.New("read boom")
 
 func TestGetBytes_read_response_body_error(t *testing.T) {
 	client := &http.Client{
 		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 			return &http.Response{
 				StatusCode: http.StatusOK,
-				Body:       &errReadCloser{err: errors.New("read boom")},
+				Body:       &errReadCloser{err: errBodyRead},
 				Header:     http.Header{},
 			}, nil
 		}),
@@ -803,8 +817,11 @@ func TestGetBytes_read_response_body_error(t *testing.T) {
 	if err == nil {
 		t.Fatal("Retry with erroring body = nil, want error")
 	}
-	if !strings.Contains(err.Error(), "read response") {
-		t.Errorf("error = %v, want containing read response", err)
+	if strings.Contains(err.Error(), "read boom") {
+		t.Errorf("error = %v, want the reader's own text classified", err)
+	}
+	if !errors.Is(err, errBodyRead) {
+		t.Errorf("error = %v, want errors.Is to reach the reader's error", err)
 	}
 }
 
@@ -1307,6 +1324,144 @@ func TestRetryRoundTripper_body_without_GetBody_is_sent_once(t *testing.T) {
 			resp.Body.Close()
 			if got := calls.Load(); got != 1 {
 				t.Errorf("calls = %d, want 1", got)
+			}
+		})
+	}
+}
+
+// GetBytes's three log lines carry the request URL's scheme and host alone,
+// whatever the path, query or userinfo held, and WithLabel's operation
+// attribute, so a marker in a path segment reaches none of them.
+func TestGetBytes_log_lines_carry_the_origin_and_label(t *testing.T) {
+	const (
+		marker = "tok3n-marker"
+		label  = "fetch-items"
+	)
+	check := func(t *testing.T, logged, msg, origin string) {
+		t.Helper()
+		var line string
+		for l := range strings.SplitSeq(logged, "\n") {
+			if strings.Contains(l, fmt.Sprintf("msg=%q", msg)) {
+				line = l
+			}
+		}
+		if line == "" {
+			t.Fatalf("no %q line in:\n%s", msg, logged)
+		}
+		if strings.Contains(line, marker) || strings.Contains(line, "/v1") || strings.Contains(line, "key=") {
+			t.Errorf("line = %q, renders the request path or query", line)
+		}
+		if !strings.Contains(line, "url="+origin+" ") {
+			t.Errorf("line = %q, want url=%s", line, origin)
+		}
+		if strings.Count(line, "operation="+label) != 1 {
+			t.Errorf("line = %q, want operation=%s once", line, label)
+		}
+	}
+	t.Run("retry and exhaustion", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+		var buf bytes.Buffer
+		_, err := httpclient.GetBytes(t.Context(), srv.Client(), srv.URL+"/v1/"+marker+"/items?key=k",
+			httpclient.WithMaxAttempts(2), httpclient.WithBaseDelay(time.Microsecond),
+			httpclient.WithLogger(bufLogger(&buf)), httpclient.WithLabel(label))
+		if err == nil {
+			t.Fatal("GetBytes = nil error, want the exhaustion error")
+		}
+		if strings.Contains(err.Error(), marker) {
+			t.Errorf("GetBytes err = %q, renders the marker", err)
+		}
+		check(t, buf.String(), "http request failed, will retry", srv.URL)
+		check(t, buf.String(), "http retries exhausted", srv.URL)
+	})
+	t.Run("slow upstream", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(11 * time.Second)
+				_, _ = w.Write([]byte("ok"))
+			}))
+			var buf bytes.Buffer
+			if _, err := httpclient.GetBytes(t.Context(), srv.Client(), srv.URL+"/v1/"+marker+"/items?key=k",
+				httpclient.WithLogger(bufLogger(&buf)), httpclient.WithLabel(label)); err != nil {
+				t.Fatalf("GetBytes = %v, want nil", err)
+			}
+			check(t, buf.String(), "slow upstream response", srv.URL)
+		})
+	})
+}
+
+// WithLabel's value is written to Do's log lines as their operation attribute
+// only: every message is the library's own words, each line carries the label
+// once, and no label means no attribute.
+func TestDo_label_is_an_attribute_never_the_message(t *testing.T) {
+	const label = "acme-prod-/run/secrets/x"
+	fail := errors.New("flaky")
+	cases := []struct {
+		name  string
+		fn    func(calls int) error
+		opts  []httpclient.DoOption
+		msgs  []string
+		label bool
+	}{
+		{
+			"retry then exhaustion", func(int) error { return httpclient.MarkTransient(fail) },
+			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
+			[]string{"httpclient: request failed, retrying", "httpclient: retries exhausted"},
+			true,
+		},
+		{
+			"retry then success", func(calls int) error {
+				if calls == 1 {
+					return httpclient.MarkTransient(fail)
+				}
+				return nil
+			},
+			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label)},
+			[]string{"httpclient: request failed, retrying", "httpclient: request succeeded after retry"},
+			true,
+		},
+		{
+			"rate-limit-only exhaustion", func(int) error { return &httpclient.StatusError{Code: http.StatusTooManyRequests} },
+			[]httpclient.DoOption{httpclient.WithMaxAttempts(2), httpclient.WithLabel(label), httpclient.WithRateLimitOnly(time.Millisecond)},
+			[]string{"httpclient: request failed, retrying", "httpclient: rate limit retries exhausted"},
+			true,
+		},
+		{
+			"no label", func(int) error { return httpclient.MarkTransient(fail) },
+			[]httpclient.DoOption{httpclient.WithMaxAttempts(2)},
+			[]string{"httpclient: request failed, retrying", "httpclient: retries exhausted"},
+			false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			calls := 0
+			opts := append([]httpclient.DoOption{httpclient.WithBaseDelay(time.Microsecond), httpclient.WithLogger(bufLogger(&buf))}, tc.opts...)
+			_, _ = httpclient.Do(t.Context(), func(context.Context) (int, error) {
+				calls++
+				return 0, tc.fn(calls)
+			}, opts...)
+			lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+			if len(lines) != len(tc.msgs) {
+				t.Fatalf("logged %d lines, want %d:\n%s", len(lines), len(tc.msgs), buf.String())
+			}
+			for i, line := range lines {
+				if !strings.Contains(line, fmt.Sprintf("msg=%q", tc.msgs[i])) {
+					t.Errorf("line %d = %q, want msg=%q", i, line, tc.msgs[i])
+				}
+				want := 0
+				if tc.label {
+					want = 1
+				}
+				if got := strings.Count(line, label); got != want || strings.Count(line, "operation="+label) != want {
+					t.Errorf("line %d = %q, want the label %d time(s), as operation=", i, line, want)
+				}
+				if strings.Contains(line, "operation=") != tc.label {
+					t.Errorf("line %d = %q, want an operation attribute = %v", i, line, tc.label)
+				}
 			}
 		})
 	}

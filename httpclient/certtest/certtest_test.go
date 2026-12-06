@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient/certtest"
+	"github.com/cplieger/go/httpclient/v2/certtest"
 )
 
 func TestSelfSignedCA(t *testing.T) {
