@@ -580,8 +580,11 @@ func TestJobWritesAreTheOwnersOrAnAdmins(t *testing.T) {
 		t.Errorf("line 1 after the admin's dismiss = %+v, want skipped", rec.Lines[1])
 	}
 
-	if _, err := jobhttp.Bindings(r.ex, nil); err == nil {
+	if _, err := jobhttp.Bindings(r.ex, nil, canRead); err == nil {
 		t.Error("Bindings with no admin predicate = nil error, want a refusal")
+	}
+	if _, err := jobhttp.Bindings(r.ex, isAdmin, nil); err == nil {
+		t.Error("Bindings with no read check = nil error, want a refusal")
 	}
 }
 
@@ -598,7 +601,7 @@ func TestAdminIsAskedOnlyOfANonStarter(t *testing.T) {
 		asked = append(asked, httpwire.CredentialOf(ctx))
 		return isAdmin(ctx)
 	}
-	rows, err := jobhttp.Bindings(r.ex, counting)
+	rows, err := jobhttp.Bindings(r.ex, counting, canRead)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,4 +672,79 @@ func TestProposingJobIsCancelledByAnAdminOnly(t *testing.T) {
 		t.Errorf("alice cancelling her own batch = %d %s, want 200", rec.Code, rec.Body)
 	}
 	eventually(t, "alice's cancel ends her batch", func() bool { return r.state(t, batch.ID) == scheduler.StateEnded })
+}
+
+// TestHiddenKindsJobsAreAbsent checks a job of a kind the read check hides
+// from the caller is absent from every row: the reads leave it out of their
+// items and totals, and jobs.get and the write rows answer it exactly as an
+// id no record holds.
+func TestHiddenKindsJobsAreAbsent(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	scan := r.start(t, `{"target":"a"}`, "k1")
+	batch := r.startBatch(t, `{"target":"b","mode":"review","items":2}`, "k2")
+	eventually(t, "both jobs end", func() bool {
+		return r.state(t, scan.ID) == scheduler.StateEnded && r.state(t, batch.ID) == scheduler.StateEnded
+	})
+	ids := func(jobs []jobhttp.Job) []string {
+		var out []string
+		for i := range jobs {
+			out = append(out, jobs[i].ID)
+		}
+		return out
+	}
+
+	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", scanReader, "")); !slices.Equal(ids(l.Jobs), []string{scan.ID}) {
+		t.Errorf("jobs.list as the scan reader = %v, want only the scan %s", ids(l.Jobs), scan.ID)
+	}
+	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs?kind=batch", "", scanReader, "")); len(l.Jobs) != 0 {
+		t.Errorf("jobs.list?kind=batch as the scan reader = %v, want none", ids(l.Jobs))
+	}
+	if l := decode[jobhttp.JobList](t, r.do(http.MethodGet, "/api/jobs", "", "", "")); len(l.Jobs) != 2 {
+		t.Errorf("jobs.list as alice = %v, want both jobs", ids(l.Jobs))
+	}
+	for _, q := range []struct {
+		query string
+		want  []string
+	}{{"?kind=batch", nil}, {"?kind=scan", []string{scan.ID}}} {
+		page := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/history"+q.query, "", scanReader, ""))
+		var got []string
+		for i := range page.Items {
+			got = append(got, page.Items[i].ID)
+		}
+		if !slices.Equal(got, q.want) || page.Total != int64(len(q.want)) {
+			t.Errorf("jobs.history%s as the scan reader = %v total %d, want %v", q.query, got, page.Total, q.want)
+		}
+	}
+
+	if rec := r.do(http.MethodGet, "/api/jobs/history", "", scanReader, ""); rec.Code != http.StatusBadRequest || code(t, rec) != "bad_query" || !strings.Contains(rec.Body.String(), `"path":"kind"`) {
+		t.Errorf("jobs.history of every kind as the scan reader = %d %s, want 400 bad_query naming kind", rec.Code, rec.Body)
+	}
+	if page := decode[httpwire.List[jobhttp.Ended]](t, r.do(http.MethodGet, "/api/jobs/history", "", "", "")); page.Total != 2 {
+		t.Errorf("jobs.history of every kind as alice = total %d, want 2", page.Total)
+	}
+
+	unknown := func(rec *httptest.ResponseRecorder) (int, httpwire.Envelope) {
+		t.Helper()
+		env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+		if err != nil {
+			t.Fatalf("decode envelope from %d %q: %v", rec.Code, rec.Body, err)
+		}
+		env.RequestID = ""
+		return rec.Code, env
+	}
+	for _, w := range []struct{ method, path, unknownKey, hiddenKey string }{
+		{http.MethodGet, "/api/jobs/%s", "", ""},
+		{http.MethodPost, "/api/jobs/%s/cancel", "", ""},
+		{http.MethodPost, "/api/jobs/%s/wake", "w1", "w2"},
+		{http.MethodPost, "/api/jobs/%s/lines/0/dismiss", "", ""},
+	} {
+		wantCode, want := unknown(r.do(w.method, strings.Replace(w.path, "%s", "0123456789abcdef0123456789abcdef", 1), "", scanReader, w.unknownKey))
+		gotCode, got := unknown(r.do(w.method, strings.Replace(w.path, "%s", batch.ID, 1), "", scanReader, w.hiddenKey))
+		if wantCode != http.StatusNotFound || gotCode != wantCode || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s %s of the hidden batch = %d %+v, want %d %+v as an unknown id", w.method, w.path, gotCode, got, wantCode, want)
+		}
+	}
+	if rec := r.record(t, batch.ID); rec.Lines[0].State != scheduler.LineReview {
+		t.Errorf("the scan reader's dismiss moved the hidden batch's line 0: %+v", rec.Lines[0])
+	}
 }

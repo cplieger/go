@@ -1117,7 +1117,7 @@
     },
     "/api/jobs/history": {
       "get": {
-        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts.",
+        "description": "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query.",
         "operationId": "jobs.history",
         "parameters": [
           {

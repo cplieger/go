@@ -420,10 +420,19 @@ const admin = "s:root"
 
 func isAdmin(ctx context.Context) bool { return httpwire.CredentialOf(ctx) == admin }
 
-// bindings answers the job rows' bindings over ex with the fixture's admin.
+// scanReader is a credential the fixture's read check lets read the scan
+// kind's jobs only, so not every kind ("").
+const scanReader = "s:dave"
+
+func canRead(ctx context.Context, kind string) bool {
+	return httpwire.CredentialOf(ctx) != scanReader || kind == string(scanKind)
+}
+
+// bindings answers the job rows' bindings over ex with the fixture's admin
+// and read check.
 func bindings(t *testing.T, ex *scheduler.Executor[payload]) []httpwire.Binding {
 	t.Helper()
-	b, err := jobhttp.Bindings(ex, isAdmin)
+	b, err := jobhttp.Bindings(ex, isAdmin, canRead)
 	if err != nil {
 		t.Fatal(err)
 	}

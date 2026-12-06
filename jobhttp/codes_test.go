@@ -54,7 +54,7 @@ func TestCodeSpecs(t *testing.T) {
 	// The package also writes codes httpwire's catalog declares.
 	written := maps.Clone(specs)
 	catalog := httpwire.NewCatalog()
-	for _, c := range []httpserver.ErrorCode{"store_unavailable", "cursor_invalid", "bad_body"} {
+	for _, c := range []httpserver.ErrorCode{"store_unavailable", "cursor_invalid", "bad_body", "bad_query"} {
 		s, ok := catalog.Lookup(c)
 		if !ok {
 			t.Fatalf("httpwire's catalog has no %s", c)

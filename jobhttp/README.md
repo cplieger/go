@@ -40,8 +40,10 @@ if err != nil {
 // isAdmin reports whether the request's caller may cancel, wake or dismiss
 // the lines of any job, and cancel a proposing kind's job. jobhttp asks it
 // only of a caller the job's Owner does not let act, so its false is a
-// refused authorization: record it there.
-rows, err := jobhttp.Bindings(ex, isAdmin)
+// refused authorization: record it there. canRead reports whether the
+// caller may read a kind's jobs, and every kind's for ""; a job of a kind it
+// refuses is absent from every row.
+rows, err := jobhttp.Bindings(ex, isAdmin, canRead)
 if err != nil {
     return err
 }

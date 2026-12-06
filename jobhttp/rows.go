@@ -53,7 +53,7 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 		{
 			Name: RowHistory, Method: http.MethodGet, Path: "/jobs/history", Access: read, List: true,
 			Summary:     "Page through the ended jobs",
-			Description: "Answers the ended jobs newest first, one page at a time, with their phase times and facts.",
+			Description: "Answers the ended jobs newest first, one page at a time, with their phase times and facts. A caller who may read only some kinds' jobs names a kind, else is refused with bad_query.",
 			Query:       reflect.TypeFor[HistoryQuery](), Response: reflect.TypeFor[httpwire.List[Ended]](),
 			Changes: []string{ChangeJobs},
 		},
@@ -84,6 +84,11 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 
 // Bindings answers the handlers of the rows Endpoints declares, bound by
 // their names, over e and its Records, which e must be configured with.
+// read reports whether the request's caller may read jobs of kind, and of
+// every kind for ""; every row asks it before it counts or answers a job,
+// and a job of a kind it refuses is absent: the reads leave it out of their
+// items and totals, and jobs.get and the write rows answer job_unknown, as
+// for an id no record holds.
 // admin reports whether the request's caller may act on any job;
 // jobs.cancel, jobs.wake and jobs.dismiss let every other caller act only on
 // a job whose Owner is its credential, and jobs.cancel lets only an admin
@@ -91,10 +96,10 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 // Owner does not let act, once per request, and its false is the
 // job_not_owned refusal, so admin is where the app records each refused
 // authorization.
-// It refuses a nil admin.
-func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool) ([]httpwire.Binding, error) {
-	if e == nil || admin == nil {
-		return nil, errors.New("jobhttp: Bindings needs an executor and an admin predicate")
+// It refuses a nil admin or read.
+func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool, read func(ctx context.Context, kind string) bool) ([]httpwire.Binding, error) {
+	if e == nil || admin == nil || read == nil {
+		return nil, errors.New("jobhttp: Bindings needs an executor, an admin predicate and a read check")
 	}
 	r := e.Records()
 	return []httpwire.Binding{
@@ -104,10 +109,11 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 				return JobList{}, storeRefusal(err)
 			}
 			live := e.Live()
+			readable := readableKinds(ctx, read)
 			out := JobList{Jobs: []Job{}}
 			for i := range recs {
 				rec := &recs[i]
-				if c.Query.Kind != "" && string(rec.Kind) != string(c.Query.Kind) {
+				if c.Query.Kind != "" && string(rec.Kind) != string(c.Query.Kind) || !readable(rec.Kind) {
 					continue
 				}
 				out.Jobs = append(out.Jobs, jobOf(rec, live))
@@ -115,43 +121,74 @@ func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) b
 			return out, nil
 		}),
 		httpwire.Bind(RowGet, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Detail, error) {
-			rec, ok, err := r.Get(ctx, scheduler.ID(c.Params.ID))
-			switch {
-			case err != nil:
-				return Detail{}, storeRefusal(err)
-			case !ok:
-				return Detail{}, refusal(scheduler.ErrUnknownJob)
+			rec, err := find(ctx, r, read, scheduler.ID(c.Params.ID))
+			if err != nil {
+				return Detail{}, err
 			}
 			return detailOf(&rec, e.Live()), nil
 		}),
 		httpwire.Bind(RowHistory, func(ctx context.Context, c httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
-			return history(ctx, r, &c)
+			return history(ctx, r, read, &c)
 		}),
 		httpwire.Bind(RowCancel, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Stopping, error) {
-			return cancel(ctx, e, r, admin, scheduler.ID(c.Params.ID))
+			return cancel(ctx, e, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID))
 		}),
 		httpwire.Bind(RowWake, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Job, error) {
-			return wake(ctx, e, r, admin, scheduler.ID(c.Params.ID))
+			return wake(ctx, e, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID))
 		}),
 		httpwire.Bind(RowDismiss, func(ctx context.Context, c httpwire.Call[LineParams, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
-			return httpwire.None{}, dismiss(ctx, r, admin, scheduler.ID(c.Params.ID), int(c.Params.N))
+			return httpwire.None{}, dismiss(ctx, &guard{r: r, admin: admin, read: read}, scheduler.ID(c.Params.ID), int(c.Params.N))
 		}),
 	}, nil
 }
 
-// owned answers id's record when the request's caller may act on the job:
-// an admin on any job, every other caller only on one whose Owner is its
-// credential and that adminOnly, when given, does not mark as an admin's, so
-// a job with no person owner is an admin's alone. An id no record holds
-// answers job_unknown, as jobs.get answers it.
-func owned(ctx context.Context, r scheduler.Records, admin func(context.Context) bool, id scheduler.ID, adminOnly func(*scheduler.Record) bool) (scheduler.Record, error) {
+// find answers id's record when the request's caller may read its kind,
+// else job_unknown, as for an id no record holds, so the answer never tells
+// a hidden job exists.
+func find(ctx context.Context, r scheduler.Records, read func(context.Context, string) bool, id scheduler.ID) (scheduler.Record, error) {
 	rec, ok, err := r.Get(ctx, id)
 	switch {
 	case err != nil:
 		return scheduler.Record{}, storeRefusal(err)
-	case !ok:
+	case !ok || !read(ctx, string(rec.Kind)):
 		return scheduler.Record{}, refusal(scheduler.ErrUnknownJob)
-	case (rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx) || adminOnly != nil && adminOnly(&rec)) && !admin(ctx):
+	}
+	return rec, nil
+}
+
+// readableKinds answers read for each kind, asking it once per kind within
+// the request, so an app that records each refused read records it once.
+func readableKinds(ctx context.Context, read func(context.Context, string) bool) func(scheduler.Kind) bool {
+	asked := map[scheduler.Kind]bool{}
+	return func(k scheduler.Kind) bool {
+		ok, seen := asked[k]
+		if !seen {
+			ok = read(ctx, string(k))
+			asked[k] = ok
+		}
+		return ok
+	}
+}
+
+// guard is the write rows' authorization: the records, the admin predicate
+// and the read check Bindings was given.
+type guard struct {
+	r     scheduler.Records
+	admin func(context.Context) bool
+	read  func(context.Context, string) bool
+}
+
+// owned answers id's record when the request's caller may act on the job:
+// find's for a job of a kind it may read, then an admin on any job, every
+// other caller only on one whose Owner is its credential and that
+// adminOnly, when given, does not mark as an admin's, so a job with no
+// person owner is an admin's alone.
+func (g *guard) owned(ctx context.Context, id scheduler.ID, adminOnly func(*scheduler.Record) bool) (scheduler.Record, error) {
+	rec, err := find(ctx, g.r, g.read, id)
+	switch {
+	case err != nil:
+		return scheduler.Record{}, err
+	case (rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx) || adminOnly != nil && adminOnly(&rec)) && !g.admin(ctx):
 		return scheduler.Record{}, &httpwire.Error{Code: codeNotOwned, Message: "the caller may not act on this job"}
 	}
 	return rec, nil
@@ -159,12 +196,12 @@ func owned(ctx context.Context, r scheduler.Records, admin func(context.Context)
 
 // cancel answers jobs.cancel for a caller owned lets act on the job, an
 // admin alone for a proposing kind's job, which holds its starter's proposal.
-func cancel[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, admin func(context.Context) bool, id scheduler.ID) (Stopping, error) {
+func cancel[P any](ctx context.Context, e *scheduler.Executor[P], g *guard, id scheduler.ID) (Stopping, error) {
 	proposing := func(rec *scheduler.Record) bool {
 		spec, ok := e.Kind(rec.Kind)
 		return ok && spec.Proposes
 	}
-	if _, err := owned(ctx, r, admin, id, proposing); err != nil {
+	if _, err := g.owned(ctx, id, proposing); err != nil {
 		return Stopping{}, err
 	}
 	stopping, err := e.Cancel(ctx, id)
@@ -177,8 +214,8 @@ func cancel[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Re
 // wake answers jobs.wake for a caller owned lets act on the job: the woken
 // job from its record, or job_not_yielded for a job Wake refused. It reads
 // the record before it wakes, so a refusal leaves the job as it was.
-func wake[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, admin func(context.Context) bool, id scheduler.ID) (Job, error) {
-	rec, err := owned(ctx, r, admin, id, nil)
+func wake[P any](ctx context.Context, e *scheduler.Executor[P], g *guard, id scheduler.ID) (Job, error) {
+	rec, err := g.owned(ctx, id, nil)
 	if err != nil {
 		return Job{}, err
 	}
@@ -189,20 +226,32 @@ func wake[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Reco
 }
 
 // dismiss answers jobs.dismiss for a caller owned lets act on the job.
-func dismiss(ctx context.Context, r scheduler.Records, admin func(context.Context) bool, id scheduler.ID, n int) error {
-	if _, err := owned(ctx, r, admin, id, nil); err != nil {
+func dismiss(ctx context.Context, g *guard, id scheduler.ID, n int) error {
+	if _, err := g.owned(ctx, id, nil); err != nil {
 		return err
 	}
-	if err := r.Dismiss(ctx, id, n); err != nil {
+	if err := g.r.Dismiss(ctx, id, n); err != nil {
 		return storeRefusal(err)
 	}
 	return nil
 }
 
-// history answers one jobs.history page. The store's cursor is the sealed
-// position, so httpwire binds it to the row, the query and the owner, and
-// the store still checks its own kind and direction.
-func history(ctx context.Context, r scheduler.Records, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
+// history answers one jobs.history page, an empty one for a kind read
+// refuses. A page of every kind asks read of "": the store counts every
+// kind's records, so a caller who may not read them all is answered
+// bad_query and names a kind. The store's cursor is the sealed position, so
+// httpwire binds it to the row, the query and the owner, and the store still
+// checks its own kind and direction.
+func history(ctx context.Context, r scheduler.Records, read func(context.Context, string) bool, c *httpwire.Call[httpwire.None, HistoryQuery, httpwire.None, httpwire.None]) (httpwire.List[Ended], error) {
+	switch {
+	case c.Query.Kind == "" && !read(ctx, ""):
+		return httpwire.List[Ended]{}, &httpwire.Error{
+			Code: "bad_query", Message: "the caller may read only some kinds' jobs",
+			Fields: []httpwire.FieldError{{Path: "kind", Code: "required", Message: "name a kind the caller may read"}},
+		}
+	case c.Query.Kind != "" && !read(ctx, string(c.Query.Kind)):
+		return httpwire.List[Ended]{Items: []Ended{}}, nil
+	}
 	l, err := r.History(ctx, scheduler.Kind(c.Query.Kind), scheduler.Page{Cursor: string(c.Position), Limit: c.Limit, Backward: c.Backward})
 	if err != nil {
 		return httpwire.List[Ended]{}, storeRefusal(err)

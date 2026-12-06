@@ -31,7 +31,8 @@ func TestNoCredentialOwnsNoJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := func(context.Context) bool { return false }
-	_, err = cancel(ctx, ex, store, member, timer.Job)
+	everyKind := func(context.Context, string) bool { return true }
+	_, err = cancel(ctx, ex, &guard{r: store, admin: member, read: everyKind}, timer.Job)
 	if he, ok := errors.AsType[*httpwire.Error](err); !ok || he.Code != codeNotOwned {
 		t.Errorf("cancelling a timer job with no credential = %v, want job_not_owned", err)
 	}

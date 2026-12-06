@@ -7,7 +7,7 @@ jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page cov
 The rows come in httpwire's two halves:
 
 - `Endpoints(read, write)` answers the rows for a table. It needs no executor, so wiregen reads the table at `go generate`.
-- `Bindings(e, admin)` answers their handlers for `httpwire.New`, matched by name. They read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may act on any job (see the ownership rule below); `Bindings` refuses a nil one.
+- `Bindings(e, admin, read)` answers their handlers for `httpwire.New`, matched by name. They read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may act on any job (see the ownership rule below), and `read` whether it may read a kind's jobs (see the read rule below); `Bindings` refuses a nil one of either.
 
 Append both on each table that serves them, the product table and the admin table alike.
 
@@ -34,6 +34,7 @@ A kind, a phase and a reason code are the app's own, so they stay strings.
 | `jobs.dismiss` | `POST /jobs/{id}/lines/{n}/dismiss` | write | nothing; a line in review becomes skipped |
 
 - `jobs.list` takes a `kind` filter.
+- Every row asks the app's read check, `func(ctx context.Context, kind string) bool`, before it counts or answers a job, so a table whose callers may read only some kinds serves the rows to all of them. It is required, so no default lets every caller read every kind. A job of a kind the check refuses is absent: `jobs.list` and `jobs.history` leave it out of their items and their `total`, and `jobs.get`, `jobs.cancel`, `jobs.wake` and `jobs.dismiss` answer `404 job_unknown`, the same status and body as an id no record holds, so the answer never tells the job exists. `jobs.list` asks the check once per kind in the request. A `jobs.history` page of every kind asks it of `""`: the store counts every kind's jobs at once, so a caller the check does not let read every kind is answered `400 bad_query` naming `kind`, and pages one kind at a time.
 - A batch job carries `lines`, the count of its lines in each state: `queued`, `running`, `done`, `skipped` and `review`.
 - `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` (running jobs only) come from the live job of that id, so a job that is not live carries none of them. The record's state decides which are taken: a job the executor moved between the two reads answers its record's state with that state's fields only, so an ended job never carries progress and a queued one never carries `until`.
 - `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner. A cursor the store cannot use answers `cursor_invalid`.
@@ -78,7 +79,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 | `line_unknown` | 404 | | the job has no line of this number |
 | `proposal_unknown` | 404 | | no proposal of this id is held for this credential |
 
-`store_unavailable` is answered for a failed record store but is the recovery gate's code, so `CodeSpecs` does not declare it. `cursor_invalid` is httpwire's.
+`store_unavailable` is answered for a failed record store but is the recovery gate's code, so `CodeSpecs` does not declare it. `cursor_invalid` and `bad_query` are httpwire's.
 
 `Proposal(e, owner, id)` answers a held proposal for an app's row that applies one, or `proposal_unknown`.
 
