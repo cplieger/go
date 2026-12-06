@@ -597,7 +597,7 @@
   "paths": {
     "/api/batches": {
       "post": {
-        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent, with a Retry-After.",
+        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent and a Retry-After, which for a held proposal outside the kind's window may be a one-second fallback until the scheduler says when the hold ends.",
         "operationId": "batches.start",
         "parameters": [
           {
@@ -2287,7 +2287,7 @@
     },
     "/api/scans": {
       "post": {
-        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent, with a Retry-After.",
+        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent and a Retry-After, which for a held proposal outside the kind's window may be a one-second fallback until the scheduler says when the hold ends.",
         "operationId": "scans.start",
         "parameters": [
           {
