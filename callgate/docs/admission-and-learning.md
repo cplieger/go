@@ -83,10 +83,12 @@ Once a hold with no stated end has passed, the first call of any class runs alon
 
 `State()` answers what the service's row shows: a `Health` of `ok`, `degraded` or `disabled`, a `Code`, `Until`, a `Reason` and, for a group's hold, `Group`. The worst state shows: a disabled credential, then a cooldown, the credential's wait, the latest hold and the time cap. The codes are `held`, `slowed`, `unreachable`, `credential_wait`, `credential_disabled` and `paced`, and an app uses them as its condition codes.
 
+`State().Pools` gives each pool's row, so a page shows which pool is held and until when while the header reads the worst state. The rows list `Config.Budget`'s pools in its order, then every other pool held on its own or named by `TimeCap.PoolCap`, by name. A row's `Health`, `Code`, `Reason` and `Until` say what holds that pool: `held` for its own hold, or a group's with `Group` set, `slowed` for a whole-service hold, which every row shows, and `paced` at its `PoolCap`. The hold that ends last wins, a group's on a tie. `Remaining`, `Limit` and `Reset` are `Budget`'s figures, and `Reported` is false for a pool `Budget` does not list, whose figures are unknown. A credential's state and a cooldown are the service's, so they show in the summary alone. `State()` and the observer call `Budget` with no gate lock held, and each `State` they hand out owns its `Pools` slice.
+
 `Config.Observer` has two functions, either of which may be nil, and both run with no gate lock held:
 
 - `Call` fires once per call with the gate's name, the class, the result and the time the call ran after admission. The result is `ok`, `refused`, `limited`, `transient`, `deferred`, `canceled`, `error`, or the refusal's code.
-- `State` fires when the state changes. A state's `Until` passing is a change, so an open page hears a hold or a wait end with no call made. The changes arrive one at a time, in the order they happened, and the observer may call the gate, `Forget` included, though not its Set's `Remove` or `Close`.
+- `State` fires when the state changes, a pool's row included, though never for `Budget`'s figures alone. A state's or a pool's `Until` passing is a change, so an open page hears a hold or a wait end with no call made. The changes arrive one at a time, in the order they happened, and the observer may call the gate, `Forget` included, though not its Set's `Remove` or `Close`.
 
 The app owns its metrics and log lines, so callgate imports no metrics library.
 

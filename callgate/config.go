@@ -25,9 +25,9 @@ type Config struct {
 	// Required. Reconfigure tells it from another store with ==, so it is a
 	// pointer; a type == cannot compare panics there.
 	Disables DisableStore
-	// Budget is the upstream's own figures per pool, read only for a
-	// deferral's Until and the page's figures, never for a hold's end. Nil
-	// for an upstream that reports none.
+	// Budget is the upstream's own figures per pool, read with no gate lock
+	// held, only for a deferral's Until and State's pool rows, never for a
+	// hold's end. Nil for an upstream that reports none.
 	Budget func() []Pool
 	// PoolOf names the pool an attempt draws on, for TimeCap and for
 	// refusing an attempt on a held pool. Nil is one pool.

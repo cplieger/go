@@ -105,7 +105,7 @@ const (
 	StatePaced              StateCode = "paced"               // Background at the time cap
 )
 
-// State is what the service's row shows.
+// State is what the service's row shows: the worst state, and each pool's.
 type State struct {
 	Until  time.Time
 	Health Health
@@ -113,6 +113,27 @@ type State struct {
 	Reason string
 	// Group names the group whose hold this is, empty for the gate's own.
 	Group string
+	// Pools lists Config.Budget's pools in its order, then every other pool
+	// held on its own or named by TimeCap.PoolCap, by name.
+	Pools []PoolState
+	// rest is the row of a pool with no hold or cap of its own.
+	rest PoolState
+}
+
+// PoolState is one pool's row: what holds it, coded as State is (held, or
+// slowed for a whole-service hold, Group naming a group's), or paced at its
+// PoolCap, and the figures Config.Budget reports for it.
+type PoolState struct {
+	Reset     time.Time // Budget's reset, zero when unknown
+	Until     time.Time
+	Name      string
+	Health    Health
+	Code      StateCode
+	Reason    string
+	Group     string
+	Remaining int  // Budget's figure
+	Limit     int  // Budget's figure
+	Reported  bool // Budget lists the pool; false leaves its figures unknown
 }
 
 const (
@@ -147,7 +168,7 @@ func build(cfg *Config, name, storeName string, grp *group) *Gate {
 	if cfg.WriteCap != nil {
 		g.writeStore = cfg.WriteCap.Store
 	}
-	g.published = State{Health: HealthOK}
+	g.published = State{Health: HealthOK, rest: PoolState{Health: HealthOK}}
 	return g
 }
 
@@ -206,11 +227,42 @@ func (g *Gate) Bind(credential masked.Secret) *Binding {
 func (b *Binding) Release() { b.released.Store(true) }
 
 // State returns the service's state now: a disabled credential first, then a
-// cooldown, the credential's wait, the latest hold and the time cap.
+// cooldown, the credential's wait, the latest hold and the time cap, and
+// each pool's row. It calls Config.Budget with no gate lock held.
 func (g *Gate) State() State {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.stateAt(time.Now())
+	s, budget := g.stateAt(time.Now()), g.cfg.Budget
+	g.mu.Unlock()
+	return s.withBudget(budgetOf(budget))
+}
+
+// budgetOf is budget's pools, none when budget is nil.
+func budgetOf(budget func() []Pool) []Pool {
+	if budget == nil {
+		return nil
+	}
+	return budget()
+}
+
+// withBudget is s with budget's pools first, each with its figures, then
+// s's other rows; the slice is new, so a caller's edit never reaches the gate.
+func (s State) withBudget(budget []Pool) State { //nolint:gocritic // hugeParam: a value, returned changed
+	rows := make([]PoolState, 0, len(budget)+len(s.Pools))
+	for _, p := range budget {
+		r := s.rest
+		if i := slices.IndexFunc(s.Pools, func(q PoolState) bool { return q.Name == p.Name }); i >= 0 {
+			r = s.Pools[i]
+		}
+		r.Name, r.Reset, r.Remaining, r.Limit, r.Reported = p.Name, p.Reset, p.Remaining, p.Limit, true
+		rows = append(rows, r)
+	}
+	for i := range s.Pools {
+		if !slices.ContainsFunc(budget, func(p Pool) bool { return p.Name == s.Pools[i].Name }) {
+			rows = append(rows, s.Pools[i])
+		}
+	}
+	s.Pools = rows
+	return s
 }
 
 // credential returns key's state, creating it, and marks it most recently
@@ -249,7 +301,57 @@ func (g *Gate) setDisabled(key [32]byte, on bool, reason string) {
 	}
 }
 
+// stateAt is the state now, its pool rows without Budget's; g.mu is held.
 func (g *Gate) stateAt(now time.Time) State {
+	s := g.summaryAt(now)
+	s.rest = g.poolRow(now, "")
+	var names []string
+	for p, u := range g.holds {
+		if p != "" && u.After(now) {
+			names = append(names, p)
+		}
+	}
+	if g.cfg.TimeCap != nil {
+		for p := range g.cfg.TimeCap.PoolCap {
+			if !slices.Contains(names, p) {
+				names = append(names, p)
+			}
+		}
+	}
+	slices.Sort(names)
+	for _, p := range names {
+		s.Pools = append(s.Pools, g.poolRow(now, p))
+	}
+	return s
+}
+
+// poolRow is pool's row: the hold that ends last of its group's, the
+// service's and its own, group first on a tie, else its PoolCap. Pool ""
+// is a pool with no hold or cap of its own. g.mu is held.
+func (g *Gate) poolRow(now time.Time, pool string) PoolState {
+	own, whole, gu := g.holds[pool], g.holds[""], g.groupHold(now)
+	if pool == "" {
+		own = time.Time{}
+	}
+	switch {
+	case gu.After(now) && !gu.Before(own) && !gu.Before(whole):
+		name := g.group.name
+		return PoolState{Name: pool, Health: HealthDegraded, Code: StateHeld, Until: gu, Reason: "rate limited across group " + name, Group: name}
+	case whole.After(now) && !whole.Before(own):
+		return PoolState{Name: pool, Health: HealthDegraded, Code: StateSlowed, Until: whole, Reason: "rate limited"}
+	case own.After(now):
+		return PoolState{Name: pool, Health: HealthDegraded, Code: StateHeld, Until: own, Reason: "rate limited on " + pool}
+	}
+	if pool != "" {
+		if until, capped := g.poolPaced(now, pool); capped {
+			return PoolState{Name: pool, Health: HealthDegraded, Code: StatePaced, Until: until, Reason: "at the response-time cap on " + pool}
+		}
+	}
+	return PoolState{Name: pool, Health: HealthOK}
+}
+
+// summaryAt is the worst state now; g.mu is held.
+func (g *Gate) summaryAt(now time.Time) State {
 	latest := g.lookup(g.latest)
 	switch s := g.unstored[g.latest]; {
 	case s != nil:
@@ -286,18 +388,39 @@ func (g *Gate) stateAt(now time.Time) State {
 // and unlock delivers it.
 func (g *Gate) publish(now time.Time) {
 	s := g.stateAt(now)
-	if old := g.published; s.Health == old.Health && s.Code == old.Code && s.Reason == old.Reason && s.Group == old.Group && s.Until.Equal(old.Until) {
+	if old := g.published; samePool(stateRow(&s), stateRow(&old)) && samePool(s.rest, old.rest) && slices.EqualFunc(s.Pools, old.Pools, samePool) {
 		return
 	}
 	g.published = s
 	if g.cfg.Observer.State != nil {
 		g.pending = append(g.pending, s)
 	}
-	g.armEnd(s.Until.Sub(now))
+	next := s.Until
+	for i := range len(s.Pools) + 1 {
+		u := s.rest.Until
+		if i < len(s.Pools) {
+			u = s.Pools[i].Until
+		}
+		if u.After(now) && (!next.After(now) || u.Before(next)) {
+			next = u
+		}
+	}
+	g.armEnd(next.Sub(now))
 }
 
-// armEnd republishes the state after d, when the published state's Until
-// passes with no call to notice it; d not above 0, or a gate out of its
+// stateRow is s's summary as a row, for samePool.
+func stateRow(s *State) PoolState {
+	return PoolState{Until: s.Until, Health: s.Health, Code: s.Code, Reason: s.Reason, Group: s.Group}
+}
+
+// samePool reports whether two rows the gate built read alike; Budget's
+// figures are added after publish and never compared.
+func samePool(a, b PoolState) bool { //nolint:gocritic // hugeParam: slices.EqualFunc's shape
+	return a.Name == b.Name && a.Health == b.Health && a.Code == b.Code && a.Reason == b.Reason && a.Group == b.Group && a.Until.Equal(b.Until)
+}
+
+// armEnd republishes the state after d, when the published state's or a
+// pool's Until passes with no call to notice it; d not above 0, or a gate out of its
 // Set, is no end. g.mu is held.
 func (g *Gate) armEnd(d time.Duration) {
 	if g.ends != nil {
@@ -346,13 +469,13 @@ func (g *Gate) claimDrain() bool {
 func (g *Gate) drain() {
 	g.mu.Lock()
 	for len(g.pending) > 0 {
-		pending, name, observe := g.pending, g.name, g.cfg.Observer.State
+		pending, name, observe, budget := g.pending, g.name, g.cfg.Observer.State, g.cfg.Budget
 		g.pending = nil
 		g.mu.Unlock()
 		g.obs.RLock()
 		if observe != nil && !g.silent {
-			for _, s := range pending {
-				observe(name, s)
+			for i := range pending {
+				observe(name, pending[i].withBudget(budgetOf(budget)))
 			}
 		}
 		g.obs.RUnlock()

@@ -33,10 +33,10 @@ The callwire module's `Refusal` builds a refusal's httpwire error and its `CodeS
 
 ## State codes
 
-`State().Code` names why a service is not ok, for a condition on its row, and an app uses them as its condition codes:
+`State().Code` names why a service is not ok, for a condition on its row, and an app uses them as its condition codes. A row of `State().Pools` carries `held`, `slowed` or `paced` for its own pool, or no code when nothing holds it:
 
 - `held` is a pool or the group held.
 - `slowed` is the whole service held.
 - `unreachable` is cooling after transient failures.
 - `credential_wait` and `credential_disabled` are the refused credential's wait and disable.
-- `paced` is `Background` calls stopped at the response-time cap.
+- `paced` is `Background` calls stopped at the response-time cap, or on a pool's row its `PoolCap`.

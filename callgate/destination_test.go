@@ -130,7 +130,7 @@ func TestWrapRefusesFirstSendOutsideDestination(t *testing.T) {
 				if n := len(up.sends()); n != 0 {
 					t.Errorf("the upstream was sent %v, want nothing", up.sends())
 				}
-				if after := g.State(); after != before {
+				if after := g.State(); !sameState(after, before) {
 					t.Errorf("State after the refusal = %+v, want %+v", after, before)
 				}
 			})

@@ -450,3 +450,12 @@ func (s *sleepyReader) Read(p []byte) (int, error) {
 }
 
 func (*sleepyReader) Close() error { return nil }
+
+// sameState reports whether two states read alike, pool by pool.
+func sameState(a, b callgate.State) bool {
+	return a.Health == b.Health && a.Code == b.Code && a.Reason == b.Reason && a.Group == b.Group && a.Until.Equal(b.Until) &&
+		slices.EqualFunc(a.Pools, b.Pools, func(p, q callgate.PoolState) bool {
+			return p.Name == q.Name && p.Health == q.Health && p.Code == q.Code && p.Reason == q.Reason && p.Group == q.Group &&
+				p.Until.Equal(q.Until) && p.Reset.Equal(q.Reset) && p.Remaining == q.Remaining && p.Limit == q.Limit && p.Reported == q.Reported
+		})
+}

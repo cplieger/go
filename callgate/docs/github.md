@@ -4,7 +4,7 @@ This page gives the table a GitHub classifier follows to turn an answer into a c
 
 ## Read the answer, not the budget
 
-GitHub sends the `x-ratelimit-*` headers with every answer and calls them "the authoritative source for your current rate limit status", which "may differ from values reported by the `GET /rate_limit` endpoint" ([REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), "Checking the status of your rate limit"). So the classifier reads the remaining figure, the reset time and the secondary-limit mark from the answer itself. `Config.Budget` serves only a deferral's end and the figures a page shows.
+GitHub sends the `x-ratelimit-*` headers with every answer and calls them "the authoritative source for your current rate limit status", which "may differ from values reported by the `GET /rate_limit` endpoint" ([REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), "Checking the status of your rate limit"). So the classifier reads the remaining figure, the reset time and the secondary-limit mark from the answer itself. `Config.Budget` serves only a deferral's end and the figures of `State().Pools`.
 
 callgate names no status code. Each row below keys on what the answer says, and the status is how GitHub carries it.
 

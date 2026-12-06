@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -136,7 +137,9 @@ func TestObserverStateAtUntil(t *testing.T) {
 		cool(t, b)
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "search", RetryAfter: 10 * time.Minute})))
 		time.Sleep(time.Hour)
-		want := []seen{{callgate.StateUnreachable, 0}, {callgate.StateHeld, time.Minute}, {"", 10 * time.Minute}}
+		// The search hold changes its pool's row under the cooldown, so it
+		// is heard as a second unreachable state.
+		want := []seen{{callgate.StateUnreachable, 0}, {callgate.StateUnreachable, 0}, {callgate.StateHeld, time.Minute}, {"", 10 * time.Minute}}
 		if !slices.Equal(got(), want) {
 			t.Errorf("Observer.State = %v, want %v", got(), want)
 		}
@@ -334,5 +337,139 @@ func TestDeferredAnswersReserve(t *testing.T) {
 			c.Budget = func() []callgate.Pool { return []callgate.Pool{{Name: "graphql", Reset: time.Now().Add(time.Hour)}} }
 		}).Bind(secret("key-a"))
 		refusedUntil(t, b.Call(t.Context(), callgate.Background, returns(wrapped())), "upstream_reserve", time.Time{})
+	})
+}
+
+// poolRow is the part of a PoolState a test compares.
+type poolRow struct {
+	until     time.Time
+	reset     time.Time
+	name      string
+	code      callgate.StateCode
+	group     string
+	remaining int
+	limit     int
+	reported  bool
+}
+
+func rows(s callgate.State) []poolRow {
+	var got []poolRow
+	for _, p := range s.Pools {
+		if (p.Code == "") != (p.Health == callgate.HealthOK) || (p.Code == "") != (p.Reason == "") {
+			got = append(got, poolRow{name: "health or reason disagrees with code: " + p.Name + " " + string(p.Health) + " " + p.Reason})
+			continue
+		}
+		got = append(got, poolRow{until: p.Until, reset: p.Reset, name: p.Name, code: p.Code, group: p.Group, remaining: p.Remaining, limit: p.Limit, reported: p.Reported})
+	}
+	return got
+}
+
+func samePools(t *testing.T, s callgate.State, want []poolRow) {
+	t.Helper()
+	got := rows(s)
+	if !slices.EqualFunc(got, want, func(a, b poolRow) bool {
+		return a.name == b.name && a.code == b.code && a.group == b.group && a.until.Equal(b.until) && a.reset.Equal(b.reset) && a.remaining == b.remaining && a.limit == b.limit && a.reported == b.reported
+	}) {
+		t.Errorf("State().Pools =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// TestStatePerPool: State reports each pool's figures and hold beside the
+// worst state, so a page shows which pool is held and until when.
+func TestStatePerPool(t *testing.T) {
+	inBubble(t, "two_pools_one_held", func(t *testing.T) {
+		reset := time.Now().Add(50 * time.Minute)
+		g, b, rt, u := pooled(t, func(c *callgate.Config) {
+			c.Budget = func() []callgate.Pool {
+				return []callgate.Pool{{Name: "core", Remaining: 4000, Limit: 5000, Reset: reset}}
+			}
+		})
+		samePools(t, g.State(), []poolRow{{name: "core", remaining: 4000, limit: 5000, reset: reset, reported: true}})
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "search", RetryAfter: 10 * time.Minute})))
+		s := g.State()
+		stateIs(t, g, callgate.StateHeld, start.Add(10*time.Minute))
+		samePools(t, s, []poolRow{
+			{name: "core", remaining: 4000, limit: 5000, reset: reset, reported: true},
+			{name: "search", code: callgate.StateHeld, until: start.Add(10 * time.Minute)},
+		})
+		if i := slices.IndexFunc(s.Pools, func(p callgate.PoolState) bool { return p.Name == "search" }); i < 0 || !strings.Contains(s.Pools[i].Reason, "search") {
+			t.Errorf("the held pool's reason does not name it: %+v", s.Pools)
+		}
+		runsOn(t, b, rt, u, "core")
+		time.Sleep(10 * time.Minute)
+		samePools(t, g.State(), []poolRow{{name: "core", remaining: 4000, limit: 5000, reset: reset, reported: true}})
+	})
+	inBubble(t, "service_hold_on_every_pool", func(t *testing.T) {
+		g, b, _, _ := pooled(t, func(c *callgate.Config) {
+			c.Budget = func() []callgate.Pool { return []callgate.Pool{{Name: "core"}, {Name: "graphql"}} }
+		})
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: 2 * time.Minute})))
+		samePools(t, g.State(), []poolRow{
+			{name: "core", code: callgate.StateSlowed, until: start.Add(2 * time.Minute), reported: true},
+			{name: "graphql", code: callgate.StateSlowed, until: start.Add(2 * time.Minute), reported: true},
+		})
+	})
+	inBubble(t, "group_hold_names_its_group", func(t *testing.T) {
+		var s callgate.Set
+		st := newStore()
+		g, b := add(t, &s, st, "user:1", []func(*callgate.Config){func(c *callgate.Config) {
+			c.Budget = func() []callgate.Pool { return []callgate.Pool{{Name: "core"}} }
+		}}, callgate.InGroup("app:1"))
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 3 * time.Minute})))
+		samePools(t, g.State(), []poolRow{{name: "core", code: callgate.StateHeld, group: "app:1", until: start.Add(3 * time.Minute), reported: true}})
+	})
+	inBubble(t, "pool_at_its_time_cap", func(t *testing.T) {
+		g := newGate(t, newStore(), func(c *callgate.Config) {
+			c.PoolOf = poolOf
+			c.TimeCap = &callgate.TimeCap{Window: time.Minute, PoolCap: map[string]time.Duration{"search": 30 * time.Second}}
+		})
+		rt := g.Wrap(&upstream{took: 30 * time.Second})
+		start := time.Now()
+		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Background, attempt(rt, "search", nil))
+		samePools(t, g.State(), []poolRow{{name: "search", code: callgate.StatePaced, until: start.Add(90 * time.Second)}})
+	})
+	inBubble(t, "observer_hears_each_pool", func(t *testing.T) {
+		var (
+			mu  sync.Mutex
+			got [][]poolRow
+		)
+		_, b, _, _ := pooled(t, func(c *callgate.Config) {
+			c.Observer.State = func(_ string, s callgate.State) {
+				mu.Lock()
+				got = append(got, rows(s))
+				mu.Unlock()
+				if len(s.Pools) > 0 {
+					s.Pools[0].Name = "changed by the observer"
+				}
+			}
+		})
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "search", RetryAfter: 10 * time.Minute})))
+		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "core", RetryAfter: 5 * time.Minute})))
+		// A success changes no hold, so it publishes nothing, whatever the
+		// observer did to the slice it was handed.
+		time.Sleep(time.Minute)
+		_ = b.Call(t.Context(), callgate.Person, returns(nil))
+		time.Sleep(time.Hour)
+		search := poolRow{name: "search", code: callgate.StateHeld, until: start.Add(10 * time.Minute)}
+		want := [][]poolRow{
+			{search},
+			{{name: "core", code: callgate.StateHeld, until: start.Add(5 * time.Minute)}, search},
+			{search},
+			nil,
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(got) != len(want) {
+			t.Fatalf("Observer.State heard %d states %+v, want %d %+v", len(got), got, len(want), want)
+		}
+		for i := range want {
+			if !slices.EqualFunc(got[i], want[i], func(a, b poolRow) bool { return a.name == b.name && a.code == b.code && a.until.Equal(b.until) }) {
+				t.Errorf("state %d pools = %+v, want %+v", i, got[i], want[i])
+			}
+		}
 	})
 }

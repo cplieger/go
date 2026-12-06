@@ -339,10 +339,7 @@ func (c *Config) answer(err error) Answer {
 
 // reserveEnd is the end Budget gives pool, zero when it names none.
 func reserveEnd(cfg *Config, pool string) time.Time {
-	if cfg.Budget == nil {
-		return time.Time{}
-	}
-	for _, p := range cfg.Budget() {
+	for _, p := range budgetOf(cfg.Budget) {
 		if p.Name == pool {
 			return p.Reset
 		}
