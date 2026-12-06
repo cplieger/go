@@ -25,7 +25,13 @@ var (
 	// Stub answers an httpwire.Binding New accepts for any *httpwire.Endpoint
 	// of its table, whose handler answers internal_error.
 	Stub func(ep any) any
-	// RequestID answers the request id an *httpwire.API answers r under, and
-	// r carrying it, so serving the returned request answers that id.
-	RequestID func(r *http.Request) (out *http.Request, id string)
+	// PageProblem answers the page rule a List row's success body breaks
+	// for r's limit, or "" when it keeps them or does not decode as a page.
+	PageProblem func(r *http.Request, body []byte) string
+	// Script makes h answer the named rows of an *httpwire.API in place of
+	// their bindings, for httpwiretest's own tests.
+	Script func(api any, h http.Handler, rows ...string)
+	// AllowKeyed answers the httpwire.Option letting New serve Keyed rows,
+	// which this dev tag refuses, for httpwiretest's own tests.
+	AllowKeyed func() any
 )

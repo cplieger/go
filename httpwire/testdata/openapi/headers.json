@@ -1,4 +1,13 @@
 {
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
+    }
+  },
   "info": {
     "title": "headers fixture",
     "version": "1"
@@ -84,7 +93,7 @@
         "summary": "Read the agent"
       }
     },
-    "/api/agents/act": {
+    "/api/agent/act": {
       "post": {
         "description": "Runs one action as the calling agent.",
         "operationId": "agents.act",
@@ -161,12 +170,21 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
+                "additionalProperties": false,
                 "properties": {
                   "name": {
                     "type": "string",
@@ -185,6 +203,7 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "additionalProperties": false,
                   "properties": {
                     "id": {
                       "type": "string"
@@ -198,10 +217,15 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act as the agent",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
         }
@@ -371,6 +395,7 @@
                 },
                 "x-events": {
                   "seen": {
+                    "additionalProperties": false,
                     "properties": {
                       "at": {
                         "type": "integer"
@@ -483,6 +508,7 @@
           "content": {
             "application/json": {
               "schema": {
+                "additionalProperties": false,
                 "properties": {
                   "name": {
                     "type": "string",

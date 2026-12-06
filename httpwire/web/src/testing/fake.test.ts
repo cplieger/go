@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { decodeEnvelope } from "../envelope.js";
+import { formErrors } from "../form.js";
 import { createFakeServer, type GeneratedEndpoint } from "./index.js";
 
 const WIRE = "0123456789abcdef";
@@ -34,6 +35,7 @@ function decodeJob(v: unknown): Job {
 const jobsGet = row("jobs.get", "GET", "/api/jobs/{id}", decodeJob, [200], ["job_missing"]);
 const jobsNew = row("jobs.new", "GET", "/api/jobs/new", decodeJob, [200]);
 const jobsSave = row("jobs.save", "POST", "/api/jobs", decodeJob, [200], ["stale_version"]);
+const jobsEdit = row("jobs.edit", "PUT", "/api/jobs/{id}", decodeJob, [200], ["bad_body"]);
 const filesGet = row("files.get", "GET", "/api/files/{rest...}", (v) => v, [200]);
 const home = row("home.read", "GET", "/api/{$}", (v) => v, [200]);
 const wait = row(
@@ -61,6 +63,7 @@ const endpoints = {
   "jobs.get": jobsGet,
   "jobs.new": jobsNew,
   "jobs.save": jobsSave,
+  "jobs.edit": jobsEdit,
   "files.get": filesGet,
   "home.read": home,
   "events.wait": wait,
@@ -267,6 +270,30 @@ describe("refuse", () => {
     expect(() => {
       f.refuse(jobsGet, "job_missing", { fields });
     }).toThrow(/not a valid envelope/);
+  });
+
+  it("hands a form its field errors and the rest of a refusal it served", async () => {
+    const f = fake();
+    f.refuse(jobsEdit, "bad_body", {
+      status: 400,
+      fields: [
+        { path: "name", code: "required", message: "Enter a name." },
+        { path: "steps[0].cmd", code: "required", message: "Enter a command." },
+      ],
+    });
+    const r = await f.fetch("https://x.invalid/api/jobs/a", { method: "PUT" });
+    const env = decodeEnvelope(await json(r));
+    if (env === undefined) {
+      throw new TypeError("the fake's envelope did not decode");
+    }
+    const input = { name: "name" };
+    const got = formErrors(env, (path) => (path === "name" ? input : undefined));
+    expect(got.errors).toEqual([
+      { field: input, message: "Enter a name." },
+      { message: "Enter a command." },
+    ]);
+    expect(got.requestId).toBe(r.headers.get("X-Request-Id"));
+    expect(got.remediation).toBe(env.remediation);
   });
 
   it("refuses by path parameters beside an answer", async () => {

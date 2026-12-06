@@ -25,7 +25,7 @@ func TestJSONRowAnswersItsPrimaryStatus(t *testing.T) {
 		want               string
 	}{
 		"a 200 read":                  {http.MethodGet, "/api/jobs", "", nil, http.StatusOK, "[{\"id\":\"a\"}]\n"},
-		"a declared 202":              {http.MethodPost, "/api/jobs", `{"kind":"x"}`, []string{"Idempotency-Key", `"k"`}, http.StatusAccepted, "{\"id\":\"new\"}\n"},
+		"a declared 202":              {http.MethodPost, "/api/jobs", `{"kind":"x"}`, []string{"Idempotency-Key", testKey("k"), "Wire-Version", httpwire.WireVersion(apiDoc(t))}, http.StatusAccepted, "{\"id\":\"new\"}\n"},
 		"a row with no Response, 204": {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -231,6 +231,9 @@ type wrappedStatus struct {
 func TestATypeEmbeddingStatusIsAPlainBody(t *testing.T) {
 	c := newCase(t)
 	row(c.tb, "jobs.get").Response = reflect.TypeFor[wrappedStatus]()
+	c.opts["schema"] = httpwire.WithSchema(editComponent(t, "Job", func(s map[string]any) {
+		s["additionalProperties"], s["properties"], s["required"] = true, map[string]any{}, []any{}
+	}))
 	c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (wrappedStatus, error) {
 		return wrappedStatus{httpwire.Answer(http.StatusCreated, nudge{At: 3})}, nil
 	})

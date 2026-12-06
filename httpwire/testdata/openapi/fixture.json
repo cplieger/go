@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Changed": {
+        "additionalProperties": false,
         "properties": {
           "kinds": {
             "items": {
@@ -14,6 +15,7 @@
         "type": "object"
       },
       "Job": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -23,6 +25,7 @@
         "type": "object"
       },
       "Nudge": {
+        "additionalProperties": false,
         "properties": {
           "at": {
             "type": "integer"
@@ -32,6 +35,7 @@
         "type": "object"
       },
       "OtherBody": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string"
@@ -41,6 +45,7 @@
         "type": "object"
       },
       "StartRequest": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "type": "string"
@@ -48,6 +53,13 @@
         },
         "required": ["kind"],
         "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
       }
     }
   },
@@ -71,56 +83,12 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Export"
-      }
-    },
-    "/api/auth/keys": {
-      "get": {
-        "description": "Lists the API keys.",
-        "operationId": "auth.keys",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Job"
-                  },
-                  "type": ["array", "null"]
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "List keys"
-      },
-      "post": {
-        "description": "Creates an API key.",
-        "operationId": "auth.keyCreate",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OtherBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Job"
-                }
-              }
-            },
-            "description": "Created"
-          }
-        },
-        "summary": "Create a key"
       }
     },
     "/api/events/wait": {
@@ -142,6 +110,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Wait"
       }
     },
@@ -174,6 +147,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "List jobs"
       },
       "post": {
@@ -183,6 +161,14 @@
           {
             "in": "header",
             "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
             "required": true,
             "schema": {
               "type": "string"
@@ -211,13 +197,17 @@
             "description": "Accepted"
           }
         },
+        "security": [
+          {
+            "session": ["operate"]
+          }
+        ],
         "summary": "Start a job",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 86400,
-          "max_kept": 1000,
           "result": "jobs.list"
         }
       }
@@ -248,6 +238,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read a job"
       }
     },
@@ -280,6 +275,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Save sign-in"
       }
     },
@@ -316,6 +316,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Stream"
       }
     }

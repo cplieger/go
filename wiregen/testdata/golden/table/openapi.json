@@ -2,10 +2,12 @@
   "components": {
     "schemas": {
       "Envelope": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "type": "string"
           },
+          "detail": {},
           "fields": {
             "items": {
               "$ref": "#/components/schemas/FieldError"
@@ -42,6 +44,7 @@
         "type": "object"
       },
       "FieldError": {
+        "additionalProperties": false,
         "properties": {
           "code": {
             "type": "string"
@@ -51,6 +54,9 @@
           },
           "path": {
             "type": "string"
+          },
+          "range": {
+            "$ref": "#/components/schemas/FieldRange"
           }
         },
         "required": [
@@ -60,7 +66,30 @@
         ],
         "type": "object"
       },
+      "FieldRange": {
+        "additionalProperties": false,
+        "properties": {
+          "max": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "min": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "of": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "of"
+        ],
+        "type": "object"
+      },
       "Job": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -72,6 +101,7 @@
         "type": "object"
       },
       "JobStart": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "type": "string"
@@ -83,6 +113,7 @@
         "type": "object"
       },
       "KeySecret": {
+        "additionalProperties": false,
         "properties": {
           "key": {
             "type": "string"
@@ -94,6 +125,7 @@
         "type": "object"
       },
       "List_Note": {
+        "additionalProperties": false,
         "properties": {
           "items": {
             "items": {
@@ -129,6 +161,7 @@
         "type": "object"
       },
       "Note": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -148,6 +181,7 @@
         "type": "object"
       },
       "NoteBody": {
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string"
@@ -159,6 +193,7 @@
         "type": "object"
       },
       "NoteChanged": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -170,6 +205,7 @@
         "type": "object"
       },
       "Registration": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string"
@@ -181,6 +217,7 @@
         "type": "object"
       },
       "Upstream": {
+        "additionalProperties": false,
         "properties": {
           "message": {
             "type": "string"
@@ -201,6 +238,7 @@
         "type": "object"
       },
       "User": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -268,12 +306,14 @@
             "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -290,7 +330,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -347,6 +388,24 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -355,11 +414,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -376,16 +441,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -442,12 +510,14 @@
             "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -504,6 +574,24 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -512,11 +600,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -533,16 +627,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -612,12 +709,14 @@
             "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -634,7 +733,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -665,8 +765,13 @@
                 }
               }
             },
-            "description": "Not Found: not_found",
+            "description": "Not Found: invalid_path, not_found",
             "x-error-codes": {
+              "invalid_path": {
+                "no_effect": true,
+                "remediation": "Check the path's values; nothing is served at them.",
+                "status": 404
+              },
               "not_found": {
                 "no_effect": false,
                 "remediation": "Check the path; nothing is served at it.",
@@ -691,6 +796,24 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -699,11 +822,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -720,16 +849,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -795,12 +927,14 @@
             "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -817,7 +951,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -874,6 +1009,24 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "429": {
             "content": {
               "application/json": {
@@ -886,6 +1039,7 @@
             "x-error-codes": {
               "held_limit": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for an open request or stream to end, then retry.",
                 "status": 429
               }
@@ -899,11 +1053,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -920,16 +1080,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -990,12 +1153,37 @@
                 }
               }
             },
-            "description": "Bad Request: upgrade_required",
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Sign in, then retry.",
+                "status": 401
               }
             }
           },
@@ -1024,8 +1212,13 @@
                 }
               }
             },
-            "description": "Not Found: not_found",
+            "description": "Not Found: invalid_path, not_found",
             "x-error-codes": {
+              "invalid_path": {
+                "no_effect": true,
+                "remediation": "Check the path's values; nothing is served at them.",
+                "status": 404
+              },
               "not_found": {
                 "no_effect": false,
                 "remediation": "Check the path; nothing is served at it.",
@@ -1050,6 +1243,24 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -1058,11 +1269,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -1075,16 +1292,24 @@
                 }
               }
             },
-            "description": "Service Unavailable: accounts_unavailable, maintenance",
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
             }
@@ -1167,25 +1392,34 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
+            "description": "Bad Request: bad_body, invalid_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
             "x-error-codes": {
               "bad_body": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Fix the request body as the fields describe, then resend it.",
                 "status": 400
               },
               "idempotency_key_invalid": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
                 "status": 400
               },
               "idempotency_key_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "invalid_body": {
+                "no_effect": true,
+                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -1202,7 +1436,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -1219,12 +1454,14 @@
             "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
               "auth_forbidden": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Use a key with the scope this needs.",
                 "status": 403
               },
               "cross_origin_refused": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
                 "status": 403
               },
@@ -1277,11 +1514,17 @@
                 }
               }
             },
-            "description": "Conflict: job_busy, idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "description": "Conflict: job_busy, idempotency_in_flight, idempotency_credential_changed, wire_mismatch, account_mismatch",
             "x-error-codes": {
-              "idempotency_answer_too_large": {
-                "no_effect": false,
-                "remediation": "The request completed; its result is no longer replayable.",
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
+              "idempotency_credential_changed": {
+                "no_effect": true,
+                "remediation": "This key belongs to another sign-in; read the outcome before acting again.",
                 "status": 409
               },
               "idempotency_in_flight": {
@@ -1295,7 +1538,8 @@
                 "status": 409
               },
               "wire_mismatch": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
                 "status": 409
               }
@@ -1312,7 +1556,8 @@
             "description": "Request Entity Too Large: body_too_large",
             "x-error-codes": {
               "body_too_large": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send a smaller request body.",
                 "status": 413
               }
@@ -1330,6 +1575,7 @@
             "x-error-codes": {
               "unsupported_media_type": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the body as JSON, with Content-Type: application/json.",
                 "status": 415
               }
@@ -1343,11 +1589,21 @@
                 }
               }
             },
-            "description": "Unprocessable Entity: idempotency_key_reused",
+            "description": "Unprocessable Entity: idempotency_key_reused, idempotency_record_expired, idempotency_record_stale",
             "x-error-codes": {
               "idempotency_key_reused": {
-                "no_effect": false,
-                "remediation": "Use a new Idempotency-Key for a different request.",
+                "no_effect": true,
+                "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
+                "status": 422
+              },
+              "idempotency_record_expired": {
+                "no_effect": true,
+                "remediation": "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.",
+                "status": 422
+              },
+              "idempotency_record_stale": {
+                "no_effect": true,
+                "remediation": "The first request may have completed. Read the outcome first; never resend it under a new key.",
                 "status": 422
               }
             }
@@ -1364,11 +1620,13 @@
             "x-error-codes": {
               "held_limit": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for an open request or stream to end, then retry.",
                 "status": 429
               },
               "rate_limited": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 429
               }
@@ -1382,12 +1640,35 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
                 "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Gateway: outcome_unknown",
+            "x-error-codes": {
+              "outcome_unknown": {
+                "no_effect": false,
+                "remediation": "The request may have run. Resend it with the same Idempotency-Key, or read its result first.",
+                "status": 502
               }
             }
           },
@@ -1403,21 +1684,25 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "idempotency_store_full": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for earlier keyed requests to expire, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -1425,9 +1710,6 @@
           }
         },
         "security": [
-          {
-            "session": []
-          },
           {
             "key": [
               "operate"
@@ -1441,7 +1723,7 @@
         },
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
         }
@@ -1513,25 +1795,34 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
+            "description": "Bad Request: bad_body, invalid_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
             "x-error-codes": {
               "bad_body": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Fix the request body as the fields describe, then resend it.",
                 "status": 400
               },
               "idempotency_key_invalid": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
                 "status": 400
               },
               "idempotency_key_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "invalid_body": {
+                "no_effect": true,
+                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -1548,7 +1839,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -1566,6 +1858,7 @@
             "x-error-codes": {
               "cross_origin_refused": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
                 "status": 403
               },
@@ -1618,11 +1911,17 @@
                 }
               }
             },
-            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "description": "Conflict: idempotency_in_flight, idempotency_credential_changed, wire_mismatch, account_mismatch",
             "x-error-codes": {
-              "idempotency_answer_too_large": {
-                "no_effect": false,
-                "remediation": "The request completed; its result is no longer replayable.",
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
+              "idempotency_credential_changed": {
+                "no_effect": true,
+                "remediation": "This key belongs to another sign-in; read the outcome before acting again.",
                 "status": 409
               },
               "idempotency_in_flight": {
@@ -1631,7 +1930,8 @@
                 "status": 409
               },
               "wire_mismatch": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
                 "status": 409
               }
@@ -1648,7 +1948,8 @@
             "description": "Request Entity Too Large: body_too_large",
             "x-error-codes": {
               "body_too_large": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send a smaller request body.",
                 "status": 413
               }
@@ -1666,6 +1967,7 @@
             "x-error-codes": {
               "unsupported_media_type": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the body as JSON, with Content-Type: application/json.",
                 "status": 415
               }
@@ -1679,11 +1981,21 @@
                 }
               }
             },
-            "description": "Unprocessable Entity: idempotency_key_reused",
+            "description": "Unprocessable Entity: idempotency_key_reused, idempotency_record_expired, idempotency_record_stale",
             "x-error-codes": {
               "idempotency_key_reused": {
-                "no_effect": false,
-                "remediation": "Use a new Idempotency-Key for a different request.",
+                "no_effect": true,
+                "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
+                "status": 422
+              },
+              "idempotency_record_expired": {
+                "no_effect": true,
+                "remediation": "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.",
+                "status": 422
+              },
+              "idempotency_record_stale": {
+                "no_effect": true,
+                "remediation": "The first request may have completed. Read the outcome first; never resend it under a new key.",
                 "status": 422
               }
             }
@@ -1700,6 +2012,7 @@
             "x-error-codes": {
               "held_limit": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for an open request or stream to end, then retry.",
                 "status": 429
               }
@@ -1713,12 +2026,35 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
                 "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Gateway: outcome_unknown",
+            "x-error-codes": {
+              "outcome_unknown": {
+                "no_effect": false,
+                "remediation": "The request may have run. Resend it with the same Idempotency-Key, or read its result first.",
+                "status": 502
               }
             }
           },
@@ -1734,21 +2070,25 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "idempotency_store_full": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for earlier keyed requests to expire, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -1766,8 +2106,7 @@
         },
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
-          "max_kept": 1000,
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 86400
         }
@@ -1821,12 +2160,14 @@
             "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -1843,7 +2184,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -1861,6 +2203,7 @@
             "x-error-codes": {
               "cross_origin_refused": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
                 "status": 403
               },
@@ -1870,7 +2213,8 @@
                 "status": 403
               },
               "person_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Do this from a signed-in session; an API key cannot.",
                 "status": 403
               }
@@ -1918,10 +2262,17 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
                 "status": 409
               }
@@ -1935,11 +2286,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -1956,16 +2313,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -2065,22 +2425,25 @@
             "description": "Bad Request: bad_query, cursor_invalid, idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "bad_query": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Fix the query parameters as the fields describe, then resend the request.",
                 "status": 400
               },
               "cursor_invalid": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Read the list again from its first page, without a cursor.",
                 "status": 400
               },
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -2097,7 +2460,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -2154,6 +2518,24 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -2162,11 +2544,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -2183,16 +2571,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -2276,25 +2667,34 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
+            "description": "Bad Request: bad_body, invalid_body, idempotency_key_invalid, idempotency_key_required, upgrade_required",
             "x-error-codes": {
               "bad_body": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Fix the request body as the fields describe, then resend it.",
                 "status": 400
               },
               "idempotency_key_invalid": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
                 "status": 400
               },
               "idempotency_key_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+                "status": 400
+              },
+              "invalid_body": {
+                "no_effect": true,
+                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -2311,7 +2711,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -2329,6 +2730,7 @@
             "x-error-codes": {
               "cross_origin_refused": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
                 "status": 403
               },
@@ -2381,11 +2783,17 @@
                 }
               }
             },
-            "description": "Conflict: idempotency_in_flight, idempotency_answer_too_large, wire_mismatch",
+            "description": "Conflict: idempotency_in_flight, idempotency_credential_changed, wire_mismatch, account_mismatch",
             "x-error-codes": {
-              "idempotency_answer_too_large": {
-                "no_effect": false,
-                "remediation": "The request completed; its result is no longer replayable.",
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
+              "idempotency_credential_changed": {
+                "no_effect": true,
+                "remediation": "This key belongs to another sign-in; read the outcome before acting again.",
                 "status": 409
               },
               "idempotency_in_flight": {
@@ -2394,7 +2802,8 @@
                 "status": 409
               },
               "wire_mismatch": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
                 "status": 409
               }
@@ -2411,7 +2820,8 @@
             "description": "Request Entity Too Large: body_too_large",
             "x-error-codes": {
               "body_too_large": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send a smaller request body.",
                 "status": 413
               }
@@ -2429,6 +2839,7 @@
             "x-error-codes": {
               "unsupported_media_type": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the body as JSON, with Content-Type: application/json.",
                 "status": 415
               }
@@ -2442,11 +2853,21 @@
                 }
               }
             },
-            "description": "Unprocessable Entity: idempotency_key_reused",
+            "description": "Unprocessable Entity: idempotency_key_reused, idempotency_record_expired, idempotency_record_stale",
             "x-error-codes": {
               "idempotency_key_reused": {
-                "no_effect": false,
-                "remediation": "Use a new Idempotency-Key for a different request.",
+                "no_effect": true,
+                "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
+                "status": 422
+              },
+              "idempotency_record_expired": {
+                "no_effect": true,
+                "remediation": "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.",
+                "status": 422
+              },
+              "idempotency_record_stale": {
+                "no_effect": true,
+                "remediation": "The first request may have completed. Read the outcome first; never resend it under a new key.",
                 "status": 422
               }
             }
@@ -2463,6 +2884,7 @@
             "x-error-codes": {
               "held_limit": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for an open request or stream to end, then retry.",
                 "status": 429
               }
@@ -2476,12 +2898,35 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
                 "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Gateway: outcome_unknown",
+            "x-error-codes": {
+              "outcome_unknown": {
+                "no_effect": false,
+                "remediation": "The request may have run. Resend it with the same Idempotency-Key, or read its result first.",
+                "status": 502
               }
             }
           },
@@ -2497,21 +2942,25 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "idempotency_store_full": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for earlier keyed requests to expire, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -2529,191 +2978,10 @@
         },
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "result": "notes.list",
           "scope": "credential,operation",
           "window_s": 600
-        }
-      }
-    },
-    "/api/notes/recent": {
-      "get": {
-        "description": "Lists the latest notes, or none.",
-        "operationId": "notes.recent",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Fixture-Version",
-            "required": false,
-            "schema": {
-              "pattern": "^[\\x20-\\x7E]*$",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Note"
-                  },
-                  "type": [
-                    "array",
-                    "null"
-                  ]
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "204": {
-            "description": "No Content"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
-            "x-error-codes": {
-              "idempotency_key_unsupported": {
-                "no_effect": false,
-                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
-                "status": 400
-              },
-              "upgrade_required": {
-                "no_effect": true,
-                "remediation": "Install the client release the message names.",
-                "status": 400
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Unauthorized: auth_required",
-            "x-error-codes": {
-              "auth_required": {
-                "no_effect": false,
-                "remediation": "Sign in, then retry.",
-                "status": 401
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Forbidden: host_not_allowed",
-            "x-error-codes": {
-              "host_not_allowed": {
-                "no_effect": false,
-                "remediation": "Use one of the server's configured host names.",
-                "status": 403
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Not Found: not_found",
-            "x-error-codes": {
-              "not_found": {
-                "no_effect": false,
-                "remediation": "Check the path; nothing is served at it.",
-                "status": 404
-              }
-            }
-          },
-          "405": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Method Not Allowed: method_not_allowed",
-            "x-error-codes": {
-              "method_not_allowed": {
-                "no_effect": false,
-                "remediation": "Resend with a method the Allow header lists.",
-                "status": 405
-              }
-            }
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Internal Server Error: internal_error",
-            "x-error-codes": {
-              "internal_error": {
-                "no_effect": false,
-                "remediation": "Retry the request; if it fails again, report its request id.",
-                "status": 500
-              }
-            }
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
-            "x-error-codes": {
-              "accounts_unavailable": {
-                "no_effect": true,
-                "remediation": "Wait for the server's account store to open, then retry.",
-                "status": 503
-              },
-              "maintenance": {
-                "no_effect": true,
-                "remediation": "Wait for the Retry-After delay, then retry.",
-                "status": 503
-              },
-              "store_unavailable": {
-                "no_effect": true,
-                "remediation": "Wait for the server's data store to open, then retry.",
-                "status": 503
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Recent notes",
-        "x-access": {
-          "class": "session"
         }
       }
     },
@@ -2768,12 +3036,14 @@
             "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -2790,7 +3060,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -2808,6 +3079,7 @@
             "x-error-codes": {
               "cross_origin_refused": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
                 "status": 403
               },
@@ -2826,8 +3098,13 @@
                 }
               }
             },
-            "description": "Not Found: not_found",
+            "description": "Not Found: invalid_path, not_found",
             "x-error-codes": {
+              "invalid_path": {
+                "no_effect": true,
+                "remediation": "Check the path's values; nothing is served at them.",
+                "status": 404
+              },
               "not_found": {
                 "no_effect": false,
                 "remediation": "Check the path; nothing is served at it.",
@@ -2860,10 +3137,17 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
                 "status": 409
               }
@@ -2877,11 +3161,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -2898,16 +3188,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -2970,12 +3263,14 @@
             "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -2992,7 +3287,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -3023,8 +3319,13 @@
                 }
               }
             },
-            "description": "Not Found: note_missing, not_found",
+            "description": "Not Found: note_missing, invalid_path, not_found",
             "x-error-codes": {
+              "invalid_path": {
+                "no_effect": true,
+                "remediation": "Check the path's values; nothing is served at them.",
+                "status": 404
+              },
               "not_found": {
                 "no_effect": false,
                 "remediation": "Check the path; nothing is served at it.",
@@ -3054,6 +3355,24 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
           "500": {
             "content": {
               "application/json": {
@@ -3062,11 +3381,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -3083,16 +3408,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -3181,25 +3509,34 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, if_match_invalid, idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: bad_body, invalid_body, if_match_invalid, idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "bad_body": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Fix the request body as the fields describe, then resend it.",
                 "status": 400
               },
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
                 "status": 400
               },
               "if_match_invalid": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send If-Match as the quoted tag a read of the row returned.",
+                "status": 400
+              },
+              "invalid_body": {
+                "no_effect": true,
+                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -3216,7 +3553,8 @@
             "description": "Unauthorized: auth_required",
             "x-error-codes": {
               "auth_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Sign in, then retry.",
                 "status": 401
               }
@@ -3234,6 +3572,7 @@
             "x-error-codes": {
               "cross_origin_refused": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
                 "status": 403
               },
@@ -3252,8 +3591,13 @@
                 }
               }
             },
-            "description": "Not Found: note_missing, not_found",
+            "description": "Not Found: note_missing, invalid_path, not_found",
             "x-error-codes": {
+              "invalid_path": {
+                "no_effect": true,
+                "remediation": "Check the path's values; nothing is served at them.",
+                "status": 404
+              },
               "not_found": {
                 "no_effect": false,
                 "remediation": "Check the path; nothing is served at it.",
@@ -3291,10 +3635,17 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
                 "status": 409
               }
@@ -3311,7 +3662,7 @@
             "description": "Precondition Failed: stale_version",
             "x-error-codes": {
               "stale_version": {
-                "no_effect": false,
+                "no_effect": true,
                 "remediation": "Read the row again, reapply the change, and resend with the new tag.",
                 "status": 412
               }
@@ -3328,7 +3679,8 @@
             "description": "Request Entity Too Large: body_too_large",
             "x-error-codes": {
               "body_too_large": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send a smaller request body.",
                 "status": 413
               }
@@ -3346,6 +3698,7 @@
             "x-error-codes": {
               "unsupported_media_type": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the body as JSON, with Content-Type: application/json.",
                 "status": 415
               }
@@ -3362,7 +3715,8 @@
             "description": "Precondition Required: if_match_required",
             "x-error-codes": {
               "if_match_required": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Read the row, then resend with If-Match set to the tag the read returned.",
                 "status": 428
               }
@@ -3376,11 +3730,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -3397,16 +3757,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
@@ -3435,6 +3798,217 @@
               "archived"
             ]
           }
+        }
+      }
+    },
+    "/api/recent-notes": {
+      "get": {
+        "description": "Lists the latest notes, or none.",
+        "operationId": "notes.recent",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Fixture-Version",
+            "required": false,
+            "schema": {
+              "pattern": "^[\\x20-\\x7E]*$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Note"
+                  },
+                  "type": [
+                    "array",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Bad Request: idempotency_key_unsupported, upgrade_required",
+            "x-error-codes": {
+              "idempotency_key_unsupported": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "upgrade_required": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Install the client release the message names.",
+                "status": 400
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Forbidden: host_not_allowed",
+            "x-error-codes": {
+              "host_not_allowed": {
+                "no_effect": false,
+                "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Not Found: not_found",
+            "x-error-codes": {
+              "not_found": {
+                "no_effect": false,
+                "remediation": "Check the path; nothing is served at it.",
+                "status": 404
+              }
+            }
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Method Not Allowed: method_not_allowed",
+            "x-error-codes": {
+              "method_not_allowed": {
+                "no_effect": false,
+                "remediation": "Resend with a method the Allow header lists.",
+                "status": 405
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Conflict: account_mismatch",
+            "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Internal Server Error: internal_error, internal_not_run",
+            "x-error-codes": {
+              "internal_error": {
+                "no_effect": false,
+                "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
+                "status": 500
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "x-error-codes": {
+              "accounts_unavailable": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Wait for the server's account store to open, then retry.",
+                "status": 503
+              },
+              "maintenance": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
+                "status": 503
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Recent notes",
+        "x-access": {
+          "class": "session"
         }
       }
     },
@@ -3503,20 +4077,28 @@
                 }
               }
             },
-            "description": "Bad Request: bad_body, idempotency_key_unsupported, upgrade_required",
+            "description": "Bad Request: bad_body, invalid_body, idempotency_key_unsupported, upgrade_required",
             "x-error-codes": {
               "bad_body": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Fix the request body as the fields describe, then resend it.",
                 "status": 400
               },
               "idempotency_key_unsupported": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Resend without the Idempotency-Key header; this endpoint does not take one.",
+                "status": 400
+              },
+              "invalid_body": {
+                "no_effect": true,
+                "remediation": "Fix the request body as the fields describe, then resend it under a new key.",
                 "status": 400
               },
               "upgrade_required": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Install the client release the message names.",
                 "status": 400
               }
@@ -3534,6 +4116,7 @@
             "x-error-codes": {
               "cross_origin_refused": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the request from a page served by this server's own origin.",
                 "status": 403
               },
@@ -3586,10 +4169,17 @@
                 }
               }
             },
-            "description": "Conflict: wire_mismatch",
+            "description": "Conflict: wire_mismatch, account_mismatch",
             "x-error-codes": {
+              "account_mismatch": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+                "status": 409
+              },
               "wire_mismatch": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Reload the client: the server's API changed since it loaded.",
                 "status": 409
               }
@@ -3606,7 +4196,8 @@
             "description": "Request Entity Too Large: body_too_large",
             "x-error-codes": {
               "body_too_large": {
-                "no_effect": false,
+                "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send a smaller request body.",
                 "status": 413
               }
@@ -3624,6 +4215,7 @@
             "x-error-codes": {
               "unsupported_media_type": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Send the body as JSON, with Content-Type: application/json.",
                 "status": 415
               }
@@ -3637,11 +4229,17 @@
                 }
               }
             },
-            "description": "Internal Server Error: internal_error",
+            "description": "Internal Server Error: internal_error, internal_not_run",
             "x-error-codes": {
               "internal_error": {
                 "no_effect": false,
                 "remediation": "Retry the request; if it fails again, report its request id.",
+                "status": 500
+              },
+              "internal_not_run": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id.",
                 "status": 500
               }
             }
@@ -3658,16 +4256,19 @@
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's account store to open, then retry.",
                 "status": 503
               },
               "maintenance": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
                 "status": 503
               },
               "store_unavailable": {
                 "no_effect": true,
+                "pre_lookup": true,
                 "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }

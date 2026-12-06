@@ -383,7 +383,7 @@ func TestEndpointSpecShape(t *testing.T) {
 		"notes.read":     `{"method": "GET", "path": "/api/notes/n%2F1", "answers": ` + json200 + `}`,
 		"notes.save":     `{"method": "PUT", "path": "/api/notes/n1", "headers": {"If-Match": "\"0000000000000000.1\""}, "body": {"kind": "json", "value": {"text": "t"}}, "answers": ` + json200 + `}`,
 		"notes.remove":   `{"method": "DELETE", "path": "/api/notes/n1", "answers": {"204": {"body": "none"}}}`,
-		"notes.recent":   `{"method": "GET", "path": "/api/notes/recent", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,
+		"notes.recent":   `{"method": "GET", "path": "/api/recent-notes", "answers": {"200": {"body": "json"}, "204": {"body": "none"}}}`,
 		"jobs.start":     `{"method": "POST", "path": "/api/jobs", "body": {"kind": "json", "value": {"kind": "x"}}, "answers": {"202": {"body": "json"}}}`,
 		"users.register": `{"method": "POST", "path": "/api/users", "body": {"kind": "json", "value": {"name": "n"}}, "answers": {"201": {"body": "json"}, "200": {"body": "json"}}}`,
 		"archive.export": `{"method": "GET", "path": "/api/archive", "answers": ` + bytes200(`["application/zip", "application/gzip"]`) + `}`,
@@ -544,8 +544,8 @@ func TestQueryStringsThroughBinder(t *testing.T) {
 	bindings := append([]httpwire.Binding{list}, productBindings()[1:]...)
 	var key [32]byte
 	key[0] = 1
-	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, table.Table(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
-	api, err := httpwire.New(table.Table(), bindings, opts...)
+	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, table.ServedTable(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
+	api, err := httpwire.New(table.ServedTable(), bindings, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

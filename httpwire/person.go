@@ -38,7 +38,9 @@ func RequirePerson(ctx context.Context, action string) error {
 	case e.Code == codePerson:
 		refusal := *e
 		refusal.Reason = action
+		personRefused(ctx, e.Code)
 		return &refusal
 	}
+	personRefused(ctx, e.Code)
 	return e
 }

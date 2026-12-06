@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v2"
@@ -45,7 +46,8 @@ func (personGuard) Person(ctx context.Context) error {
 func personTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "archive.export", Method: http.MethodPost, Path: "/archive", Summary: "Export an archive", Description: "Export an archive.",
@@ -57,7 +59,7 @@ func personTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate a key", Description: "Rotate a key.",
-				Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true}, PersonActions: []string{httpwire.PersonKeyRotate},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true}, PersonActions: []string{httpwire.PersonKeyRotate},
 			},
 		},
 	}
@@ -83,7 +85,7 @@ func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
 		return httpwire.None{}, err
 	}
 	pc.api, err = httpwire.New(tb, []httpwire.Binding{
-		httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			err := httpwire.RequirePerson(r.Context(), pc.action)
 			pc.got = append(pc.got, err)
 			if e, ok := errors.AsType[*httpwire.Error](err); ok {
@@ -163,5 +165,22 @@ func TestRequirePersonOutsideARequestIsInternalError(t *testing.T) {
 	}
 	if !sink.has("ERROR", "RequirePerson") {
 		t.Errorf("no ERROR line: %q", sink.all())
+	}
+}
+
+// TestPersonOnlyDescriptionGeneric holds the shared reach sentence to one
+// line naming no deployment or app, since every app's document carries it.
+func TestPersonOnlyDescriptionGeneric(t *testing.T) {
+	d := httpwire.PersonOnlyDescription
+	if d == "" || strings.ContainsAny(d, "\r\n") || strings.Count(d, ".") != 1 || !strings.HasSuffix(d, ".") {
+		t.Fatalf("PersonOnlyDescription = %q, want one sentence on one line", d)
+	}
+	for _, word := range []string{"fleet", "access", "grelot", "marotte", "manade", "subflux", "seadex", "knell", "animap", "plex", "homelab", "socket"} {
+		if strings.Contains(strings.ToLower(d), word) {
+			t.Errorf("PersonOnlyDescription names %q: %q", word, d)
+		}
+	}
+	if !strings.Contains(d, "never by an API key") {
+		t.Errorf("PersonOnlyDescription = %q, want it to say no API key reaches the row", d)
 	}
 }

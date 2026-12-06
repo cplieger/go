@@ -136,7 +136,8 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
     },
     idempotency_key_reused: {
       status: 422,
-      remediation: "Use a new Idempotency-Key for a different request.",
+      remediation:
+        "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
     },
     if_match_invalid: {
       status: 400,
@@ -268,22 +269,12 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
       want: { ok: true, status: 200, data: { id: "u1", name: "ada" } },
     },
     {
-      name: "register escapes a quote and a backslash in its key",
+      name: "register with a key outside base64url sends nothing",
       row: "users.register",
       params: {},
       body: { name: "grace" },
       key: 'a"b\\c',
-      request: {
-        method: "POST",
-        path: "/api/users",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": '"a\\"b\\\\c"',
-          "Wire-Version": "0123456789abcdef",
-        },
-      },
-      answer: { kind: "answer", status: 201, data: { id: "u2", name: "grace" } },
-      want: { ok: true, status: 201, data: { id: "u2", name: "grace" } },
+      want: { ok: false, failure: "invalid", status: 0 },
     },
     {
       name: "register while its first run is in flight",
@@ -309,6 +300,14 @@ export const TRANSPORT_FIXTURE: TransportFixture = {
       params: {},
       body: { name: "ada" },
       key: "",
+      want: { ok: false, failure: "invalid", status: 0 },
+    },
+    {
+      name: "register with a 21-character key sends nothing",
+      row: "users.register",
+      params: {},
+      body: { name: "ada" },
+      key: "kkkkkkkkkkkkkkkkkkkkk",
       want: { ok: false, failure: "invalid", status: 0 },
     },
     {

@@ -5,6 +5,9 @@
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cplieger/go.git",
@@ -72,6 +75,9 @@
   },
   "overrides": {
     "qs": "^6.15.2",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.1",
+    "@typescript-eslint/typescript-estree": {
+      "@typescript/native": "$@typescript/native"
+    }
   }
 }

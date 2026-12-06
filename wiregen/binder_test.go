@@ -22,6 +22,12 @@ type none = httpwire.None
 
 // stub binds a JSON row with no Headers to a handler answering R's zero
 // value.
+// notFound is a producer that answers 404.
+func notFound(w http.ResponseWriter, r *http.Request) error {
+	http.NotFound(w, r)
+	return nil
+}
+
 func stub[P, Q, B, R any](name string) httpwire.Binding {
 	return httpwire.Bind(name, func(context.Context, httpwire.Call[P, Q, B, none]) (R, error) {
 		var r R
@@ -38,6 +44,12 @@ func (binderGuard) Codes(a httpwire.Access) []httpserver.ErrorCode            { 
 func (binderGuard) Shape(*http.Request) httpwire.Shape {
 	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
 }
+
+func (binderGuard) AccountHint(*http.Request) (string, bool) { return "", false }
+
+// Scheme is the session cookie, which every row of the served fixture
+// table that is not Public accepts.
+func (binderGuard) Scheme(*http.Request) string { return "session" }
 
 func (binderGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
@@ -56,14 +68,12 @@ func productBindings() []httpwire.Binding {
 		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"),
 		stub[table.NoteParams, none, none, none]("notes.remove"),
 		stub[none, none, none, httpwire.Status[[]table.Note]]("notes.recent"),
-		stub[none, none, table.JobStart, table.Job]("jobs.start"),
-		stub[none, none, table.JobStart, table.Job]("jobs.import"),
-		stub[none, none, table.NoteBody, table.Note]("notes.import"),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
-		httpwire.BindRaw("archive.export", http.NotFoundHandler()),
-		httpwire.BindRaw("covers.get", http.NotFoundHandler()),
-		httpwire.BindRaw("auth.sso", http.NotFoundHandler()),
+		httpwire.BindProducer("archive.export", notFound),
+		httpwire.BindProducer("covers.get", notFound),
+		httpwire.BindProducer("auth.sso", notFound),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
+		httpwire.BindProducer("files.get", notFound),
 		stub[none, none, none, table.KeySecret]("keys.rotate"),
 	}
 }
@@ -142,10 +152,10 @@ func paramOf(t *testing.T, op map[string]any, in, name string) map[string]any {
 }
 
 func TestDocumentStartsBinder(t *testing.T) {
-	doc := generatedDoc(t, table.Table(), table.GuardCodes)
+	doc := generatedDoc(t, table.ServedTable(), table.GuardCodes)
 	t.Run("the generated document", func(t *testing.T) {
 		opts := append(productOptions(t), httpwire.WithSchema(doc))
-		if _, err := httpwire.New(table.Table(), productBindings(), opts...); err != nil {
+		if _, err := httpwire.New(table.ServedTable(), productBindings(), opts...); err != nil {
 			t.Fatalf("New refused the generated document:\n%v", err)
 		}
 	})
@@ -191,7 +201,7 @@ func TestDocumentStartsBinder(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			bad := editOperation(t, doc, c.method, c.path, c.edit)
 			opts := append(productOptions(t), httpwire.WithSchema(bad))
-			_, err := httpwire.New(table.Table(), productBindings(), opts...)
+			_, err := httpwire.New(table.ServedTable(), productBindings(), opts...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New(edited document) = %v, want an error containing %q", err, c.want)
 			}

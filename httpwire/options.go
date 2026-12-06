@@ -23,16 +23,26 @@ type options struct {
 	floor       *ClientFloor
 	sealer      *sealed.Sealer
 	logger      *slog.Logger
-	spoolDir    string
 	schema      []byte
 	idem        IdempotencyOptions
 	keyRateSet  bool
 	schemaSet   bool
 	sealerSet   bool
+	keyed       bool // the test hook letting New serve Keyed rows
 }
 
 type feedPosition interface {
 	Position(r *http.Request, kinds []string) string
+}
+
+// keyedServed is whether New serves Keyed rows by default: false, since
+// this dev tag ships none; only the package's tests set it.
+var keyedServed bool
+
+// withKeyed lets New serve Keyed rows; httpwiretest's tests reach it
+// through wirelink.
+func withKeyed() Option {
+	return func(o *options) { o.keyed = true }
 }
 
 // WithSchema hands New the table's committed OpenAPI document, which every
@@ -84,20 +94,17 @@ type ClientFloor struct {
 	// Message is the one line naming this server's version and the client
 	// release to install.
 	Message func(version string) string
+	// Required reports whether r must carry the client header; a request
+	// it answers true for without one is refused with Message(""). Nil
+	// requires it on no request. A present header is always checked.
+	Required func(r *http.Request) bool
 }
 
-// WithClientFloor turns on the client version floor. New requires it
-// exactly when the table names a ClientHeader, with both functions set.
+// WithClientFloor turns on the client version floor, which ServeHTTP
+// checks on every request before routing. New requires it exactly when
+// the table names a ClientHeader, with Below and Message set.
 func WithClientFloor(f ClientFloor) Option {
 	return func(o *options) { o.floor = &f }
-}
-
-// WithSpoolDir names the private directory a Keyed Raw row's body is spooled
-// in; New requires it for such a row. New removes the regular files in dir
-// named httpwire-spool-*, which a crash left, and nothing else; it refuses a
-// dir it cannot read.
-func WithSpoolDir(dir string) Option {
-	return func(o *options) { o.spoolDir = dir }
 }
 
 // WithFeed sets the change feed whose position seeds Feed-Position on every
@@ -109,8 +116,9 @@ func WithFeed(f interface {
 	return func(o *options) { o.feed = f }
 }
 
-// WithLogger names where the binder's lines go. Without it, each line goes
-// to slog.Default() as it is when the line is written.
+// WithLogger names where the binder's lines go, Catalog.WriteError's for a
+// request this API serves included. Without it, each line goes to
+// slog.Default() as it is when the line is written.
 func WithLogger(l *slog.Logger) Option {
 	return func(o *options) { o.logger = l }
 }
@@ -118,9 +126,8 @@ func WithLogger(l *slog.Logger) Option {
 // WithOutage reports, per request, which file cannot open: "accounts",
 // "store" or "" when both are open. While it names one, every row not
 // marked DuringOutage answers accounts_unavailable or store_unavailable
-// before its guard runs; a mount is refused only while the accounts file is
-// out. Any other answer is a wiring bug, answered internal_error. nil is
-// no outage.
+// before its guard runs. Any other answer is a wiring bug, answered
+// internal_error. nil is no outage.
 func WithOutage(fn func() string) Option {
 	return func(o *options) { o.outage = fn }
 }

@@ -3,6 +3,7 @@ package httpwire
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/textproto"
 	"reflect"
@@ -19,7 +20,7 @@ import (
 var ownedHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
 	"Transfer-Encoding", "Upgrade", "Content-Type", "Content-Length", "Host", "Authorization", "Cookie",
-	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
+	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
 }
 
 // CheckHeaders answers every reason Derive refuses t as a table row's
@@ -30,28 +31,23 @@ func CheckHeaders(t reflect.Type, clientHeader string) error {
 		return errors.New("httpwire: CheckHeaders of a nil type")
 	}
 	var errs []error
-	for _, p := range headerProblems(t, clientHeader, true, map[reflect.Type]bool{}) {
+	for _, p := range headerProblems(t, clientHeader, map[reflect.Type]bool{}) {
 		errs = append(errs, errors.New(p))
 	}
 	return errors.Join(errs...)
 }
 
 // headerProblems is every reason t cannot be a row's Headers: its names,
-// and on a table row (types) its value types and their Refusals, seen
-// shared with the row's other parts so a type is named once.
-func headerProblems(t reflect.Type, clientHeader string, types bool, seen map[reflect.Type]bool) []string {
-	_, problems := headerFields(t, clientHeader, types)
-	if types {
-		problems = append(problems, refusalProblems(t, seen)...)
-	}
-	return problems
+// its value types and their Refusals, seen shared with the row's other
+// parts so a type is named once.
+func headerProblems(t reflect.Type, clientHeader string, seen map[reflect.Type]bool) []string {
+	_, problems := headerFields(t, clientHeader)
+	return append(problems, refusalProblems(t, seen)...)
 }
 
 // headerFields lists struct t's fields, each named by its header tag in
-// canonical form, with every reason one cannot be decoded. On a mount row
-// (types false) only the names are checked, since its handler parses the
-// values itself.
-func headerFields(t reflect.Type, clientHeader string, types bool) (fields []textField, problems []string) {
+// canonical form, with every reason one cannot be decoded.
+func headerFields(t reflect.Type, clientHeader string) (fields []textField, problems []string) {
 	if t.Kind() != reflect.Struct {
 		return nil, []string{fmt.Sprintf("Headers %s is not a struct", t)}
 	}
@@ -67,7 +63,7 @@ func headerFields(t reflect.Type, clientHeader string, types bool) (fields []tex
 			continue
 		}
 		seen[tf.name] = true
-		if p := headerTypeProblem(tf, f.Type); types && p != "" {
+		if p := headerTypeProblem(tf, f.Type); p != "" {
 			problems = append(problems, p)
 		}
 		fields = append(fields, *tf)
@@ -114,23 +110,73 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 	return ""
 }
 
-// decodeHeaders parses ep's Headers from r's header, and answers the
-// values given for its fields, or one entry per refused header: missing
-// when required, given twice, or whose value does not parse or fails its
-// schema. A header no field names is ignored.
-func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, given map[string][]string, refused []FieldError) {
-	hv := reflect.New(ep.Headers).Elem()
-	fields, _ := headerFields(ep.Headers, a.table.ClientHeader, true)
-	var c checker
-	given = map[string][]string{}
+// sentHeaders answers the values r carries for each header ep's Headers
+// declares, by name, in request order.
+func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
+	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
+	given := map[string][]string{}
 	for _, f := range fields {
-		vs := r.Header.Values(f.name)
-		if len(vs) > 0 {
+		if vs := r.Header.Values(f.name); len(vs) > 0 {
 			given[f.name] = vs
 		}
-		if code, message := a.textValue(hv, ep, inHeader, &f, vs); code != "" {
-			c.add(f.name, refusalCode(f.typ, code), message)
+	}
+	return given
+}
+
+// decodeHeaders parses ep's Headers from r's header, or answers one entry
+// per refused header: missing when required, given twice, or whose value
+// does not parse or fails its schema. A header no field names is ignored.
+func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
+	hv := reflect.New(ep.Headers).Elem()
+	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
+	var c checker
+	for _, f := range fields {
+		if refused := a.textValue(hv, ep, inHeader, &f, r.Header.Values(f.name)); refused != nil {
+			c.addField(refusalAt(f.typ, f.name, refused))
 		}
 	}
-	return hv.Interface(), given, c.out
+	return hv.Interface(), c.out
+}
+
+// HeaderField describes one field of a Headers type as a header parameter.
+type HeaderField struct {
+	Schema   map[string]any
+	Name     string
+	Required bool
+}
+
+// HeaderFields answers t's fields as header parameters, or CheckHeaders's
+// error for t and clientHeader.
+func HeaderFields(t reflect.Type, clientHeader string) ([]HeaderField, error) {
+	if err := CheckHeaders(t, clientHeader); err != nil {
+		return nil, err
+	}
+	fields, _ := headerFields(t, clientHeader)
+	out := make([]HeaderField, 0, len(fields))
+	for i := range fields {
+		f := &fields[i]
+		out = append(out, HeaderField{Name: f.name, Required: !f.optional, Schema: textSchema(f.typ)})
+	}
+	return out, nil
+}
+
+// textSchema is the JSON Schema of a value of t, one of inBinderSet's
+// types, holding the bounds parseText checks.
+func textSchema(t reflect.Type) map[string]any {
+	s := map[string]any{}
+	switch {
+	case isTextType(t) || t.Kind() == reflect.String:
+		s["type"] = typeNameString
+	case t.Kind() == reflect.Bool:
+		s["type"] = typeNameBoolean
+	case t.Kind() == reflect.Uint64:
+		s["type"], s["minimum"], s["maximum"] = typeNameInteger, int64(0), uint64(math.MaxUint64)
+	default:
+		lo, hi := rangeOf(t)
+		s["type"], s["minimum"], s["maximum"] = typeNameInteger, lo, hi
+	}
+	if m, ok := methodOf[maxBytes](t); ok {
+		s["x-max-bytes"] = m.MaxBytes()
+	}
+	return s
 }

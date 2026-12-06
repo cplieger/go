@@ -92,6 +92,7 @@
         "type": "object"
       },
       "Stored": {
+        "additionalProperties": false,
         "properties": {
           "path": {
             "type": "string"

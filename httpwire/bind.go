@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"reflect"
 )
@@ -15,6 +16,10 @@ type Call[P, Q, B, H any] struct {
 	Body    B
 	Headers H
 	list    *listCursor
+	// Upload is a bytes row's body, held to the row's cap, and UploadType
+	// the RequestTypes entry it was sent as; nil and empty on any other row.
+	Upload     io.Reader
+	UploadType string
 	// Position is the position a List row's cursor sealed; nil on the first
 	// page. See SealNext and SealPrev.
 	Position []byte
@@ -86,13 +91,15 @@ const (
 	bindStream
 )
 
-var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindRaw", bindStream: "BindStream"}
+var bindNames = map[bindKind]string{bindJSON: "Bind", bindRaw: "BindProducer", bindStream: "BindStream"}
 
 // Binding pairs a row, by name, with its handler. New checks it against
 // the row.
 type Binding struct {
 	params, query, body, headers, result reflect.Type
-	handler                              http.Handler
+	// produce writes a Raw, Redirect or Stream row's answer, answering
+	// the error it failed with.
+	produce func(http.ResponseWriter, *http.Request) error
 	// run answers the handler's status, zero for the row's primary one,
 	// its body and its error.
 	run        func(context.Context, *decoded) (int, any, error)
@@ -100,6 +107,7 @@ type Binding struct {
 	kind       bindKind
 	nilHandler bool
 	stub       bool // serves any row of its kind, its types unchecked
+	document   bool // New sets handler to WithSchema's bytes
 }
 
 // decoded is a request's decoded parts, each a value of the binding's type
@@ -107,10 +115,12 @@ type Binding struct {
 type decoded struct {
 	params, query, body, headers any
 	list                         *listCursor
-	sent                         sent
+	upload                       io.Reader
 	key                          string
+	uploadType                   string
+	sent                         sent
 	position                     []byte
-	rawBody                      []byte // a Keyed Raw row's body digest
+	jsonBody                     []byte // the JSON body as received
 	ifMatch                      Tag
 	limit                        int
 	backward                     bool
@@ -153,6 +163,7 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 			c.Headers = v
 		}
 		c.IfMatch = d.ifMatch
+		c.Upload, c.UploadType = d.upload, d.uploadType
 		c.Position, c.Backward, c.Limit, c.list = d.position, d.backward, d.limit, d.list
 		r, err := h(ctx, c)
 		if s, ok := any(r).(statusAnswer); ok && isStatus {
@@ -172,19 +183,28 @@ func stubBinding(ep *Endpoint) Binding {
 	return Binding{
 		name: ep.Name, kind: kindBinding(ep.Kind), stub: true,
 		run:     func(context.Context, *decoded) (int, any, error) { return 0, nil, errStub },
-		handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(errStub) }),
+		produce: func(http.ResponseWriter, *http.Request) error { panic(errStub) },
 	}
 }
 
-// BindRaw binds a Raw or Redirect row to a handler that writes its own
-// answer.
-func BindRaw(name string, h http.Handler) Binding {
-	return Binding{name: name, kind: bindRaw, handler: h, nilHandler: h == nil}
+// BindProducer binds a Raw or Redirect row to a producer that writes its
+// answer and returns the error it failed with: before anything of the
+// answer went out the row answers internal_error, after it the connection
+// aborts, so a client never reads a failed producer's answer as whole.
+func BindProducer(name string, p func(w http.ResponseWriter, r *http.Request) error) Binding {
+	return Binding{name: name, kind: bindRaw, produce: p, nilHandler: p == nil}
 }
 
 // BindStream binds a Stream row to a handler that writes the event stream.
 func BindStream(name string, h http.Handler) Binding {
-	return Binding{name: name, kind: bindStream, handler: h, nilHandler: h == nil}
+	return Binding{name: name, kind: bindStream, produce: serve(h), nilHandler: h == nil}
+}
+
+func serve(h http.Handler) func(http.ResponseWriter, *http.Request) error {
+	if h == nil {
+		return nil
+	}
+	return func(w http.ResponseWriter, r *http.Request) error { h.ServeHTTP(w, r); return nil }
 }
 
 func kindBinding(k Kind) bindKind {
@@ -220,6 +240,11 @@ func typeName(t reflect.Type) string {
 // bindingProblems answers why b cannot serve ep, each naming the row.
 func bindingProblems(ep *Endpoint, b *Binding) []string {
 	at := fmt.Sprintf("row %q", ep.Name)
+	if b.document {
+		if p := documentProblem(ep); p != "" {
+			return []string{p}
+		}
+	}
 	if want := kindBinding(ep.Kind); b.kind != want {
 		return []string{fmt.Sprintf("%s is a %s row, bound with %s; bind it with %s", at, kindNames[ep.Kind], bindNames[b.kind], bindNames[want])}
 	}

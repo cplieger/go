@@ -10,6 +10,8 @@ export interface Envelope {
   /** RetryAfterMS is the wait before a retry, in milliseconds; 0 is none. */
   retry_after_ms?: number;
   upstream?: Upstream;
+  /** Detail is the code's typed detail, a JSON object, kept undecoded. */
+  detail?: unknown;
   request_id: string;
 }
 
@@ -21,6 +23,19 @@ export interface FieldError {
   path: string;
   code: string;
   message: string;
+  /** Range is set only on a FieldCodeRange refusal. */
+  range?: FieldRange;
+}
+
+/**
+ * FieldRange is the bounds a FieldCodeRange refusal broke; a nil bound is
+ * none. The writer leaves out a range on any other code, one with Min above
+ * Max, a bound past ±(2^53 - 1) or an unknown unit.
+ */
+export interface FieldRange {
+  min?: number;
+  max?: number;
+  of: string;
 }
 
 /** FileParams names a mounted file's path wildcard. */
@@ -47,8 +62,9 @@ export interface KeySecret {
  * List is a List row's Response, or embedded in it beside the app's own
  * fields. The binder writes a nil Items as [] and answers internal_error,
  * writing nothing, unless 0 <= Offset <= Total <= 999,999,999,999,999,
- * Offset+len(Items) <= Total, PrevCursor is absent exactly when Offset is
- * 0, and NextCursor is absent exactly when the page ends at Total.
+ * Offset+len(Items) <= Total, len(Items) <= the request's Limit, PrevCursor
+ * is absent exactly when Offset is 0, NextCursor is absent exactly when the
+ * page ends at Total, and a page naming a NextCursor holds an item.
  */
 export interface List_Note {
   items: Note[];

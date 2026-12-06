@@ -781,5 +781,278 @@
       ]
     },
     "valid": false
+  },
+  {
+    "name": "error-detail",
+    "body": {
+      "sources": [
+        {
+          "detail": {
+            "queue": "sonarr",
+            "position": 3
+          },
+          "source": "sonarr",
+          "answer": "error",
+          "code": "upstream_queued",
+          "stored": false
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "same-detail",
+    "body": {
+      "sources": [
+        {
+          "source": "sonarr",
+          "answer": "same",
+          "detail": {
+            "queue": "sonarr",
+            "position": 3
+          },
+          "stored": false
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "updated-detail",
+    "body": {
+      "sources": [
+        {
+          "row": {
+            "name": "Frieren S01E01"
+          },
+          "source": "sonarr",
+          "answer": "updated",
+          "position": "store=1234;epoch=\"9f2c4e1a7b3d5f60819a2b3c4d5e6f70\"",
+          "detail": {
+            "queue": "sonarr",
+            "position": 3
+          },
+          "stored": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "gone-detail",
+    "body": {
+      "sources": [
+        {
+          "source": "sonarr",
+          "answer": "gone",
+          "position": "store=1234;epoch=\"9f2c4e1a7b3d5f60819a2b3c4d5e6f70\"",
+          "detail": {
+            "queue": "sonarr",
+            "position": 3
+          },
+          "stored": true
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "error-detail-not-object",
+    "body": {
+      "sources": [
+        {
+          "source": "sonarr",
+          "answer": "error",
+          "code": "upstream_queued",
+          "detail": [
+            {
+              "queue": "sonarr",
+              "position": 3
+            }
+          ],
+          "stored": false
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "error-detail-null",
+    "body": {
+      "sources": [
+        {
+          "source": "sonarr",
+          "answer": "error",
+          "code": "upstream_queued",
+          "detail": null,
+          "stored": false
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "error-detail-cleaned",
+    "body": {
+      "sources": [
+        {
+          "detail": {
+            "queue": "son arr",
+            "position": 3
+          },
+          "source": "sonarr",
+          "answer": "error",
+          "code": "upstream_queued",
+          "stored": false
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "error-detail-over-cap",
+    "body": {
+      "sources": [
+        {
+          "source": "sonarr",
+          "answer": "error",
+          "code": "upstream_listed",
+          "detail": {
+            "queues": [
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+              "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+            ]
+          },
+          "stored": false
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "error-detail-items-over-cap",
+    "body": {
+      "sources": [
+        {
+          "source": "sonarr",
+          "answer": "error",
+          "code": "upstream_listed",
+          "detail": {
+            "queues": [
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q",
+              "q"
+            ]
+          },
+          "stored": false
+        }
+      ]
+    },
+    "valid": false
   }
 ]

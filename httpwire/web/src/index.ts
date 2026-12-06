@@ -2,8 +2,10 @@ export { CHECK_ANSWERS, checkChecked, NOT_STORED } from "./checked.js";
 export type { CheckAnswer, Checked, NotStored, SourceCheck } from "./checked.js";
 export { WIRE_CODES } from "./codes.js";
 export type { WireCode } from "./codes.js";
-export { decodeEnvelope, SCHEMA_FIELD_CODES } from "./envelope.js";
-export type { ErrorEnvelope, FieldError } from "./envelope.js";
+export { decodeEnvelope, MAX_DETAIL_BYTES, RANGE_UNITS, SCHEMA_FIELD_CODES } from "./envelope.js";
+export type { ErrorEnvelope, FieldError, FieldRange } from "./envelope.js";
+export { formErrors } from "./form.js";
+export type { FormErrors, FormFieldError, FormWideError } from "./form.js";
 export {
   IDEMPOTENCY_HEADER,
   idempotencyKeyHeader,

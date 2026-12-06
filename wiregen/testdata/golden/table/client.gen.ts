@@ -44,7 +44,7 @@ function decodeBlob(v: unknown): globalThis.Blob {
   return v;
 }
 
-const archiveExportCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const archiveExportCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type ArchiveExportError = (typeof archiveExportCodes)[number];
 
@@ -66,7 +66,7 @@ export const archiveExportEndpoint = {
       operation: "archive.export",
       answers: { 200: { body: "bytes", types: ["application/zip", "application/gzip"] } },
       codes: archiveExportCodes,
-      noEffect: ["upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -86,7 +86,7 @@ export function archiveExport(opts?: ClientOpts): globalThis.Promise<ClientResul
   return clientRequest<globalThis.Blob, ArchiveExportError, 200>(archiveExportEndpoint.request(), archiveExportEndpoint.decode, opts);
 }
 
-const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type AuthSsoError = (typeof authSsoCodes)[number];
 
@@ -108,7 +108,7 @@ export const authSsoEndpoint = {
       operation: "auth.sso",
       answers: {},
       codes: authSsoCodes,
-      noEffect: ["upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -125,7 +125,7 @@ export interface CoversGetArgs {
   readonly ifNoneMatch?: string;
 }
 
-const coversGetCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const coversGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type CoversGetError = (typeof coversGetCodes)[number];
 
@@ -151,7 +151,7 @@ export const coversGetEndpoint = {
       answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
       ...(args.ifNoneMatch === undefined ? {} : { ifNoneMatch: args.ifNoneMatch }),
       codes: coversGetCodes,
-      noEffect: ["upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -177,7 +177,7 @@ export function coversGet(args: CoversGetArgs, opts?: ClientOpts): globalThis.Pr
   return clientRequest<globalThis.Blob, CoversGetError, 200>(spec, coversGetEndpoint.decode, opts);
 }
 
-const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type EventsStreamError = (typeof eventsStreamCodes)[number];
 
@@ -199,7 +199,7 @@ export const eventsStreamEndpoint = {
       operation: "events.stream",
       answers: { 200: { body: "bytes", types: ["text/event-stream"] } },
       codes: eventsStreamCodes,
-      noEffect: ["held_limit", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -214,7 +214,7 @@ export interface FilesGetArgs {
   readonly name: string;
 }
 
-const filesGetCodes = ["upgrade_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const filesGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type FilesGetError = (typeof filesGetCodes)[number];
 
@@ -239,7 +239,7 @@ export const filesGetEndpoint = {
       operation: "files.get",
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
-      noEffect: ["upgrade_required", "accounts_unavailable", "maintenance"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -267,7 +267,7 @@ export interface JobsImportArgs {
   readonly body: JobStart;
 }
 
-const jobsImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_answer_too_large", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const jobsImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type JobsImportError = (typeof jobsImportCodes)[number];
 
@@ -291,7 +291,7 @@ export const jobsImportEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 202: { body: "json" } },
       codes: jobsImportCodes,
-      noEffect: ["unsupported_media_type", "idempotency_in_flight", "idempotency_store_full", "held_limit", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Job => {
@@ -315,7 +315,7 @@ export interface JobsStartArgs {
   readonly body: JobStart;
 }
 
-const jobsStartCodes = ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_answer_too_large", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const jobsStartCodes = ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type JobsStartError = (typeof jobsStartCodes)[number];
 
@@ -339,7 +339,7 @@ export const jobsStartEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
-      noEffect: ["job_busy", "unsupported_media_type", "idempotency_in_flight", "idempotency_store_full", "held_limit", "cross_origin_refused", "rate_limited", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Job => {
@@ -359,7 +359,7 @@ export function jobsStart(args: JobsStartArgs, opts: KeyedOpts): globalThis.Prom
   return clientRequest<Job, JobsStartError, 202>(jobsStartEndpoint.request(args), jobsStartEndpoint.decode, opts);
 }
 
-const keysRotateCodes = ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const keysRotateCodes = ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type KeysRotateError = (typeof keysRotateCodes)[number];
 
@@ -381,7 +381,7 @@ export const keysRotateEndpoint = {
       operation: "keys.rotate",
       answers: { 200: { body: "json" } },
       codes: keysRotateCodes,
-      noEffect: ["cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): KeySecret => {
@@ -405,7 +405,7 @@ export interface NotesImportArgs {
   readonly body: NoteBody;
 }
 
-const notesImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_answer_too_large", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesImportError = (typeof notesImportCodes)[number];
 
@@ -429,7 +429,7 @@ export const notesImportEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 200: { body: "json" } },
       codes: notesImportCodes,
-      noEffect: ["unsupported_media_type", "idempotency_in_flight", "idempotency_store_full", "held_limit", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -455,7 +455,7 @@ export interface NotesListArgs {
   readonly limit?: number;
 }
 
-const notesListCodes = ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesListCodes = ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesListError = (typeof notesListCodes)[number];
 
@@ -477,7 +477,7 @@ export const notesListEndpoint = {
       operation: "notes.list",
       answers: { 200: { body: "json" } },
       codes: notesListCodes,
-      noEffect: ["upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): List_Note => {
@@ -501,7 +501,7 @@ export interface NotesReadArgs {
   readonly id: string;
 }
 
-const notesReadCodes = ["note_missing", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesReadCodes = ["note_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesReadError = (typeof notesReadCodes)[number];
 
@@ -526,7 +526,7 @@ export const notesReadEndpoint = {
       operation: "notes.read",
       answers: { 200: { body: "json" } },
       codes: notesReadCodes,
-      noEffect: ["upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -550,7 +550,7 @@ export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Pr
   return clientRequest<Note, NotesReadError, 200>(spec, notesReadEndpoint.decode, opts);
 }
 
-const notesRecentCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesRecentCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesRecentError = (typeof notesRecentCodes)[number];
 
@@ -562,17 +562,17 @@ export type NotesRecentError = (typeof notesRecentCodes)[number];
 export const notesRecentEndpoint = {
   name: "notes.recent",
   method: "GET",
-  path: "/api/notes/recent",
+  path: "/api/recent-notes",
   codes: notesRecentCodes,
   statuses: [200, 204],
   request(): EndpointSpec {
     return {
       method: "GET",
-      path: "/api/notes/recent",
+      path: "/api/recent-notes",
       operation: "notes.recent",
       answers: { 200: { body: "json" }, 204: { body: "none" } },
       codes: notesRecentCodes,
-      noEffect: ["upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Note[] | undefined => {
@@ -600,7 +600,7 @@ export interface NotesRemoveArgs {
   readonly id: string;
 }
 
-const notesRemoveCodes = ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesRemoveCodes = ["invalid_path", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesRemoveError = (typeof notesRemoveCodes)[number];
 
@@ -625,7 +625,7 @@ export const notesRemoveEndpoint = {
       operation: "notes.remove",
       answers: { 204: { body: "none" } },
       codes: notesRemoveCodes,
-      noEffect: ["cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -656,7 +656,7 @@ export interface NotesSaveArgs {
   readonly ifMatch: string;
 }
 
-const notesSaveCodes = ["note_missing", "unsupported_media_type", "bad_body", "body_too_large", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const notesSaveCodes = ["note_missing", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "invalid_path", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesSaveError = (typeof notesSaveCodes)[number];
 
@@ -694,7 +694,7 @@ export const notesSaveEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 200: { body: "json" } },
       codes: notesSaveCodes,
-      noEffect: ["unsupported_media_type", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "invalid_path", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -722,7 +722,7 @@ export interface UsersRegisterArgs {
   readonly body: Registration;
 }
 
-const usersRegisterCodes = ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "not_found", "method_not_allowed"] as const;
+const usersRegisterCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type UsersRegisterError = (typeof usersRegisterCodes)[number];
 
@@ -745,7 +745,7 @@ export const usersRegisterEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 201: { body: "json" }, 200: { body: "json" } },
       codes: usersRegisterCodes,
-      noEffect: ["unsupported_media_type", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance"],
+      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): User => {
@@ -798,18 +798,25 @@ export const ERROR_CODES = {
   "maintenance": { status: 503, remediation: "Wait for the Retry-After delay, then retry." },
   "host_not_allowed": { status: 403, remediation: "Use one of the server's configured host names." },
   "internal_error": { status: 500, remediation: "Retry the request; if it fails again, report its request id." },
+  "internal_not_run": { status: 500, remediation: "The server failed before running the request, and nothing ran. Retry it; if it fails again, report its request id." },
   "not_found": { status: 404, remediation: "Check the path; nothing is served at it." },
   "method_not_allowed": { status: 405, remediation: "Resend with a method the Allow header lists." },
+  "account_mismatch": { status: 409, remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again." },
+  "invalid_path": { status: 404, remediation: "Check the path's values; nothing is served at them." },
   "held_limit": { status: 429, remediation: "Wait for an open request or stream to end, then retry." },
   "unsupported_media_type": { status: 415, remediation: "Send the body as JSON, with Content-Type: application/json." },
   "bad_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it." },
   "body_too_large": { status: 413, remediation: "Send a smaller request body." },
+  "invalid_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it under a new key." },
   "idempotency_key_invalid": { status: 400, remediation: "Send the key as a quoted string: Idempotency-Key: \"<key>\"." },
   "idempotency_key_required": { status: 400, remediation: "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\"." },
-  "idempotency_key_reused": { status: 422, remediation: "Use a new Idempotency-Key for a different request." },
+  "idempotency_key_reused": { status: 422, remediation: "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action." },
   "idempotency_in_flight": { status: 409, remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer." },
   "idempotency_store_full": { status: 503, remediation: "Wait for earlier keyed requests to expire, then retry." },
-  "idempotency_answer_too_large": { status: 409, remediation: "The request completed; its result is no longer replayable." },
+  "idempotency_record_expired": { status: 422, remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action." },
+  "idempotency_record_stale": { status: 422, remediation: "The first request may have completed. Read the outcome first; never resend it under a new key." },
+  "idempotency_credential_changed": { status: 409, remediation: "This key belongs to another sign-in; read the outcome before acting again." },
+  "outcome_unknown": { status: 502, remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first." },
   "wire_mismatch": { status: 409, remediation: "Reload the client: the server's API changed since it loaded." },
   "cross_origin_refused": { status: 403, remediation: "Send the request from a page served by this server's own origin." },
   "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again." },
@@ -838,7 +845,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "3289b2f0bf87e536";
+export const WIRE_VERSION = "f42140c45fa40272";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

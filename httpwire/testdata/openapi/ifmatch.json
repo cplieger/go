@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "MergeBody": {
+        "additionalProperties": false,
         "properties": {
           "base": {
             "type": "string"
@@ -11,6 +12,7 @@
         "type": "object"
       },
       "Note": {
+        "additionalProperties": false,
         "properties": {
           "tag": {
             "type": "string"
@@ -23,6 +25,7 @@
         "type": "object"
       },
       "NoteBody": {
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string",

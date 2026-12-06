@@ -76,7 +76,8 @@ func headerTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	h := reflect.TypeFor[agentHeaders]()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "agents.get", Method: http.MethodGet, Path: "/agents", Summary: "Read the agent", Description: "Reads the calling agent.",
@@ -97,7 +98,7 @@ func headerTable(t *testing.T) *httpwire.Table {
 				Events: []httpwire.Event{{Name: "seen", Data: reflect.TypeFor[seenEvent]()}},
 			},
 			{
-				Name: "agents.act", Method: http.MethodPost, Path: "/agents/act", Summary: "Act as the agent",
+				Name: "agents.act", Method: http.MethodPost, Path: "/agent/act", Summary: "Act as the agent",
 				Description: "Runs one action as the calling agent.", Request: reflect.TypeFor[agentBody](), Response: reflect.TypeFor[agentAct](),
 				Headers: h, Access: session, Keyed: true,
 			},
@@ -139,8 +140,10 @@ func editHeaderDoc(t *testing.T, path, method, name string, f func(params []any,
 // headerAPI serves headerTable, recording what each handler was given.
 type headerAPI struct {
 	api      *httpwire.API
+	version  string         // the document's Wire-Version
 	headers  []agentHeaders // each JSON handler's Call.Headers
 	sessions []string       // each Raw or Stream handler's Grelot-Session
+	store    *memStore
 	acts     int
 	mu       sync.Mutex
 }
@@ -179,7 +182,7 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 			h.record(c.Headers)
 			return httpwire.None{}, nil
 		}),
-		"agents.file": httpwire.BindRaw("agents.file", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		"agents.file": bindHandler("agents.file", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h.recordRaw(r)
 			w.Header().Set("Content-Type", "text/plain")
 			_, _ = io.WriteString(w, "file")
@@ -189,19 +192,19 @@ func (h *headerAPI) bindings() map[string]httpwire.Binding {
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = io.WriteString(w, "event: seen\ndata: {\"at\":1}\n\n")
 		})),
-		"agents.act": httpwire.Bind("agents.act", func(_ context.Context, c httpwire.Call[noP, noQ, agentBody, agentHeaders]) (agentAct, error) {
+		"agents.act": httpwire.Bind("agents.act", func(ctx context.Context, c httpwire.Call[noP, noQ, agentBody, agentHeaders]) (agentAct, error) {
 			h.record(c.Headers)
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			h.acts++
-			return agentAct{ID: string(c.Headers.Session) + "-" + strconv.Itoa(h.acts)}, nil
+			return keepJSON(ctx, h.store, agentAct{ID: string(c.Headers.Session) + "-" + strconv.Itoa(h.acts)}, nil)
 		}),
 	}
 }
 
 // buildHeaderAPI builds tb over doc, swap replacing the bindings it names.
 func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Binding) (*headerAPI, error) {
-	h := &headerAPI{}
+	h := &headerAPI{version: httpwire.WireVersion(doc), store: newMemStore()}
 	binds := h.bindings()
 	maps.Copy(binds, swap)
 	var bs []httpwire.Binding
@@ -214,6 +217,7 @@ func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Bin
 		httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
 		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: h.store}),
 	)
 	h.api = api
 	return h, err
@@ -337,7 +341,9 @@ func TestHeadersCheckedBeforeARawOrStreamHandler(t *testing.T) {
 	}
 }
 
-// The headers decode after the path and the query and before the body.
+// The wire stage (the path's dot segments, the media type, a body that is
+// not JSON) refuses before the typed stage, which reads the path, the
+// query, the headers, then the body.
 func TestHeadersDecodeOrder(t *testing.T) {
 	post := func(h *headerAPI, target, body string, header ...string) *httptest.ResponseRecorder {
 		return answer(h.api, request(http.MethodPost, target, body, header...))
@@ -348,11 +354,12 @@ func TestHeadersDecodeOrder(t *testing.T) {
 		status       int
 		code         httpserver.ErrorCode
 	}{
-		"a path naming nothing first":       {"/api/agents/tape?limit=1", `{"name":"a"}`, nil, http.StatusNotFound, "not_found"},
-		"the query before the headers":      {"/api/agents/book?limit=0", `{"name":"a"}`, nil, http.StatusBadRequest, "bad_query"},
-		"the headers before the body":       {"/api/agents/book?limit=1", `{`, nil, http.StatusBadRequest, "bad_header"},
-		"the headers before the media type": {"/api/agents/book?limit=1", `{"name":"a"}`, []string{"Content-Type", "text/plain"}, http.StatusBadRequest, "bad_header"},
-		"the body after the headers":        {"/api/agents/book?limit=1", `{`, []string{"Grelot-Session", "abc"}, http.StatusBadRequest, "bad_body"},
+		"a path naming nothing first":             {"/api/agents/tape?limit=1", `{"name":"a"}`, nil, http.StatusNotFound, "invalid_path"},
+		"the query before the headers":            {"/api/agents/book?limit=0", `{"name":"a"}`, nil, http.StatusBadRequest, "bad_query"},
+		"the headers before the typed body":       {"/api/agents/book?limit=1", `{"name":1}`, nil, http.StatusBadRequest, "bad_header"},
+		"the typed body after the headers":        {"/api/agents/book?limit=1", `{"name":1}`, []string{"Grelot-Session", "abc"}, http.StatusBadRequest, "invalid_body"},
+		"a body that is not JSON before the path": {"/api/agents/tape?limit=1", `{`, nil, http.StatusBadRequest, "bad_body"},
+		"the media type before the headers":       {"/api/agents/book?limit=1", `{"name":"a"}`, []string{"Content-Type", "text/plain"}, http.StatusUnsupportedMediaType, "unsupported_media_type"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeaderAPI(t)
@@ -377,7 +384,7 @@ func TestHeadersDecodeOrder(t *testing.T) {
 func TestHeadersInTheFingerprint(t *testing.T) {
 	h := newHeaderAPI(t)
 	act := func(header ...string) *httptest.ResponseRecorder {
-		return answer(h.api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, `"k"`, header...))
+		return answer(h.api, keyedRequest(http.MethodPost, "/api/agent/act", `{"name":"a"}`, testKey("k"), append(header, "Wire-Version", h.version)...))
 	}
 	first := act("Grelot-Session", "abc", "Grelot-As", "bot")
 	if first.Code != http.StatusOK || h.acted() != 1 {
@@ -423,12 +430,13 @@ func actWith[H any](t *testing.T) (*httpwire.API, func() int) {
 	row(tb, "agents.act").Headers = reflect.TypeFor[H]()
 	var mu sync.Mutex
 	runs := 0
+	var h *headerAPI
 	h, err := buildHeaderAPI(tb, headerDoc(t), map[string]httpwire.Binding{
-		"agents.act": httpwire.Bind("agents.act", func(context.Context, httpwire.Call[noP, noQ, agentBody, H]) (agentAct, error) {
+		"agents.act": httpwire.Bind("agents.act", func(ctx context.Context, _ httpwire.Call[noP, noQ, agentBody, H]) (agentAct, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			runs++
-			return agentAct{ID: strconv.Itoa(runs)}, nil
+			return keepJSON(ctx, h.store, agentAct{ID: strconv.Itoa(runs)}, nil)
 		}),
 	})
 	if err != nil {
@@ -462,8 +470,9 @@ func TestFingerprintHoldsEachHeaderAsSent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			api, runs := build(t)
+			version := httpwire.WireVersion(headerDoc(t))
 			act := func(as string) *httptest.ResponseRecorder {
-				return answer(api, keyedRequest(http.MethodPost, "/api/agents/act", `{"name":"a"}`, `"k"`, "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod"))
+				return answer(api, keyedRequest(http.MethodPost, "/api/agent/act", `{"name":"a"}`, testKey("k"), "Grelot-Session", "abc", "Grelot-As", as, "X-Env", "prod", "Wire-Version", version))
 			}
 			first := act("bot")
 			if first.Code != http.StatusOK || runs() != 1 {
@@ -490,21 +499,6 @@ func TestUnionOfARowWithHeaders(t *testing.T) {
 		want := join([]httpserver.ErrorCode{"bad_query", "bad_header", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
 		if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 			t.Errorf("Errors = %v, want %v", e, want)
-		}
-	})
-	t.Run("a mount row, whose handler answers its own refusals", func(t *testing.T) {
-		before, err := httpwire.Derive(fixtureTable(t), guardCodes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tb := fixtureTable(t)
-		row(tb, "auth.keys").Headers = reflect.TypeFor[agentHeaders]()
-		got, err := httpwire.Derive(tb, guardCodes)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if e, want := row(got, "auth.keys").Errors, row(before, "auth.keys").Errors; !slices.Equal(e, want) {
-			t.Errorf("Errors = %v, want the row's union without Headers %v", e, want)
 		}
 	})
 }
@@ -559,10 +553,6 @@ func TestDeriveRefusesHeaders(t *testing.T) {
 		},
 		"Headers not a struct": {headers(reflect.TypeFor[string]()), []string{`row "jobs.list": Headers string is not a struct`}},
 		"Headers is None":      {headers(reflect.TypeFor[httpwire.None]()), []string{`row "jobs.list": Headers is httpwire.None`}},
-		"a mount row naming an owned header": {
-			edit("auth.keys", func(ep *httpwire.Endpoint) { ep.Headers = oneHeader(text, `header:"Authorization"`) }),
-			[]string{`row "auth.keys": Headers field "Authorization" names a header httpwire or the platform owns`},
-		},
 	}
 	// RFC 9110 sections 7.6.1 and 8, httputil's hop-by-hop list, and the
 	// headers the binder reads itself.
@@ -756,4 +746,59 @@ func TestCheckHeaders(t *testing.T) {
 			t.Error("CheckHeaders(nil) = nil, want an error")
 		}
 	})
+}
+
+// TestHeaderFields: one description per Headers field, its schema read
+// from the value type's own bound methods (testdata/openapi/headers.json
+// writes the same keywords), and CheckHeaders's refusals.
+func TestHeaderFields(t *testing.T) {
+	got, err := httpwire.HeaderFields(reflect.TypeFor[agentHeaders](), "Fixture-Version")
+	if err != nil {
+		t.Fatalf("HeaderFields: %v", err)
+	}
+	want := []struct {
+		name     string
+		required bool
+		schema   string
+	}{
+		{"Grelot-As", false, `{"type":"string","x-max-bytes":4}`},
+		{"Grelot-Session", true, `{"type":"string","x-max-bytes":8}`},
+		{"Grelot-Self", false, `{"type":"string","x-max-bytes":1}`},
+		{"X-Env", false, `{"type":"string","x-max-bytes":4}`},
+		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},
+		{"X-Count", false, `{"maximum":18446744073709551615,"minimum":0,"type":"integer"}`},
+		{"X-Fast", false, `{"type":"boolean"}`},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("HeaderFields = %+v, want %d fields", got, len(want))
+	}
+	for i, w := range want {
+		schema, err := json.Marshal(got[i].Schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[i].Name != w.name || got[i].Required != w.required || string(schema) != w.schema {
+			t.Errorf("field %d = %s required %v %s, want %s required %v %s", i, got[i].Name, got[i].Required, schema, w.name, w.required, w.schema)
+		}
+	}
+
+	type refused struct {
+		Key     sessionToken `header:"Idempotency-Key"`
+		Floor   sessionToken `header:"fixture-version"`
+		Session sessionToken `header:"Grelot-Session"`
+	}
+	typ := reflect.TypeFor[refused]()
+	fields, err := httpwire.HeaderFields(typ, "Fixture-Version")
+	check := httpwire.CheckHeaders(typ, "Fixture-Version")
+	switch {
+	case err == nil || check == nil || err.Error() != check.Error():
+		t.Fatalf("HeaderFields error = %v, want CheckHeaders's %v", err, check)
+	case fields != nil:
+		t.Errorf("HeaderFields answered %+v beside its error", fields)
+	case !strings.Contains(err.Error(), `"Idempotency-Key"`) || !strings.Contains(err.Error(), `"Fixture-Version"`):
+		t.Errorf("HeaderFields error %q does not name both refused headers", err)
+	}
+	if _, err := httpwire.HeaderFields(nil, ""); err == nil {
+		t.Error("HeaderFields of a nil type answered no error")
+	}
 }

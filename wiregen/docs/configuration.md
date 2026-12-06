@@ -40,7 +40,7 @@ The generated files import each other by their paths relative to one another, so
 | `Unions` | `[]Union` | Registered structs tagged by one field. See [Type mapping](type-mapping.md#unions). |
 | `Mappings` | `map[string]Mapping` | The consumer's own TypeScript type, decoder and schema for a Go type, keyed by full `importpath.Type`. See [Type mapping](type-mapping.md#mappings). |
 | `Events` | `[]Event` | The named frames of a registry with no `Table`. A non-empty list writes the events module. A `Table`'s stream rows give their own. |
-| `OpenAPI` | `OpenAPIInfo` | The document's title, version, description and security schemes. With a `Table`, the schemes include `session`, an `apiKey` in a cookie, and `key`, an `http` `bearer` scheme, which its access classes name. |
+| `OpenAPI` | `OpenAPIInfo` | The document's title, version, description and security schemes. With a `Table`, the schemes come from the table's `Schemes`, and `SecuritySchemes` stays empty. |
 | `Constants` | `[]Const` | Integer constants to write into the constants file. |
 | `TSNameOverride` | `map[string]string` | TypeScript name for a struct, keyed by Go name, or by an instantiation's derived name such as `List_Peer`. |
 | `EnumTSNameOverride` | `map[string]string` | TypeScript name for an enum, keyed by Go name. |

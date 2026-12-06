@@ -1,4 +1,12 @@
-import { code, decodeUpstream, type ErrorEnvelope, isObject, MAX_STRING } from "./envelope.js";
+import {
+  boundDetail,
+  code,
+  decodeUpstream,
+  type ErrorEnvelope,
+  isObject,
+  MAX_STRING,
+  wellFormed,
+} from "./envelope.js";
 
 /** The answers one source gives to an open check, a keyed re-read of one item. */
 export const CHECK_ANSWERS = ["same", "updated", "gone", "error"] as const;
@@ -16,9 +24,10 @@ export type NotStored = (typeof NOT_STORED)[number];
 
 /**
  * One source's answer. Which members are present follows `answer`: `same` carries none of `row`,
- * `not_stored`, `code` and `upstream` and is not stored; `updated` carries `row`, and `gone` none,
- * each either stored or carrying `not_stored`; `error` carries `code`, and `upstream` when the
- * source answered, and is not stored. `position` is present exactly when `stored`.
+ * `not_stored`, `code`, `upstream` and `detail` and is not stored; `updated` carries `row`, and
+ * `gone` none, each either stored or carrying `not_stored`; `error` carries `code`, `upstream`
+ * when the source answered and any `detail`, and is not stored. `position` is present exactly
+ * when `stored`.
  */
 export interface SourceCheck<T> {
   /** The app's name for the source, unique in its Checked. */
@@ -37,6 +46,8 @@ export interface SourceCheck<T> {
   readonly code?: string;
   /** What the source said when it answered with a failure. Untrusted, as the envelope's is. */
   readonly upstream?: NonNullable<ErrorEnvelope["upstream"]>;
+  /** The error's detail, one JSON object of the type the server declares for `code`. */
+  readonly detail?: Readonly<Record<string, unknown>>;
 }
 
 /** An open check's answer: one entry per source the item came from. */
@@ -94,12 +105,15 @@ function answerProblem(s: Members): string {
     if (has("upstream") && decodeUpstream(s["upstream"]) === undefined) {
       return "an error answer's upstream breaks the error envelope's rules";
     }
+    if (has("detail") && boundDetail(s["detail"]) === undefined) {
+      return "an error answer's detail breaks the error envelope's detail bounds";
+    }
     return has("row") || s["stored"] || has("not_stored")
       ? "an error answer carries a row, stored or not_stored"
       : "";
   }
-  if (has("code") || has("upstream")) {
-    return `a ${s["answer"] as string} answer carries a code or an upstream, which only error does`;
+  if (has("code") || has("upstream") || has("detail")) {
+    return `a ${s["answer"] as string} answer carries a code, an upstream or a detail, which only error does`;
   }
   if (s["answer"] === "same") {
     return has("row") || s["stored"] || has("not_stored")
@@ -117,13 +131,17 @@ function answerProblem(s: Members): string {
 /**
  * Answers `a` when it holds the rules the server checks before it writes an open check's answer:
  * `sources` a list, each entry following SourceCheck's rules, its `upstream` the error envelope's,
- * and each `source` named once (compared exactly). Otherwise it throws a TypeError, which a
- * generated decoder reports as a decode failure. Members the wire does not name are kept.
+ * its `detail` within the envelope's detail bounds (its type is the server's to hold), and each
+ * `source` named once (compared exactly). Otherwise it throws a TypeError, which a generated
+ * decoder reports as a decode failure. Members the wire does not name are kept.
  */
 export function checkChecked<A extends Checked<unknown>>(a: A): A {
   const o: unknown = a;
   if (!isObject(o) || !Array.isArray(o["sources"])) {
     throw new TypeError("open check answer: sources is not a list");
+  }
+  if (!wellFormed(o)) {
+    throw new TypeError("open check answer: a string or member name is not well-formed UTF-16");
   }
   const seen = new Set<string>();
   for (const [i, s] of (o["sources"] as readonly unknown[]).entries()) {

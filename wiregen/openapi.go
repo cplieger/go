@@ -49,6 +49,8 @@ const (
 	kwContent     = "content"
 	kwPattern     = "pattern"
 	inHeader      = "header"
+	inCookie      = "cookie"
+	typeAPIKey    = "apiKey"
 	schemaString  = "string"
 	schemaNull    = "null"
 	schemaObject  = "object"
@@ -122,8 +124,8 @@ func validateSecurityScheme(s *SecurityScheme) error {
 		if s.In != "" || s.Name != "" {
 			return errors.New("type http takes no In or Name")
 		}
-	case "apiKey":
-		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != "cookie") {
+	case typeAPIKey:
+		if s.Name == "" || (s.In != inHeader && s.In != "query" && s.In != inCookie) {
 			return errors.New("type apiKey needs a Name and In of header, query or cookie")
 		}
 		if s.Scheme != "" {
@@ -565,7 +567,9 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 			required = append(required, f.WireName)
 		}
 	}
-	s := map[string]any{kwType: schemaObject, "properties": props}
+	// httpwire.New refuses a request object schema that admits members its
+	// Go type lacks, and a closed one states every member the type writes.
+	s := map[string]any{kwType: schemaObject, "properties": props, "additionalProperties": false}
 	if len(required) > 0 {
 		s[kwRequired] = required
 	}

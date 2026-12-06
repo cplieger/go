@@ -80,17 +80,18 @@ type (
 		Type   string `json:"type"`
 	}
 	itemBody struct {
-		Slots  map[int64]label `json:"slots,omitempty"`
-		Shape  shape           `json:"shape"`
-		Name   label           `json:"name"`
-		Kind   itemKind        `json:"kind"`
-		Keys   keyList         `json:"keys,omitempty"`
-		Tags   tags            `json:"tags"`
-		N      itemNum         `json:"n"`
-		Copies int64           `json:"copies,string"`
-		Size   bigNum          `json:"size"`
-		Even   parity          `json:"even,omitempty"`
-		Small  int8            `json:"small,omitempty"`
+		Slots  map[int64]label  `json:"slots,omitempty"`
+		Notes  map[string]label `json:"notes,omitempty"`
+		Shape  shape            `json:"shape"`
+		Name   label            `json:"name"`
+		Kind   itemKind         `json:"kind"`
+		Keys   keyList          `json:"keys,omitempty"`
+		Tags   tags             `json:"tags"`
+		N      itemNum          `json:"n"`
+		Copies itemNum          `json:"copies,string"`
+		Size   bigNum           `json:"size"`
+		Even   parity           `json:"even,omitempty"`
+		Small  int8             `json:"small,omitempty"`
 	}
 )
 
@@ -159,7 +160,7 @@ func newDecodeAPI(t *testing.T, doc []byte, opts ...httpwire.Option) *decodeAPI 
 			d.params = &c.Params
 			return itemOut{Name: "x"}, nil
 		}),
-		httpwire.BindRaw("items.file", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		bindHandler("items.file", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			d.file = true
 			w.Header().Set("Content-Type", "text/plain")
 		})),
@@ -175,7 +176,7 @@ func newDecodeAPI(t *testing.T, doc []byte, opts ...httpwire.Option) *decodeAPI 
 			d.body = &c.Body
 			return httpwire.None{}, nil
 		}),
-		httpwire.BindRaw("items.import", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bindHandler("items.import", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d.raw, _ = io.ReadAll(r.Body)
 			w.Header().Set("Content-Type", "text/plain")
 		})),
@@ -224,8 +225,8 @@ func TestDecodePathFields(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
 			rec := serve(d.api, http.MethodGet, path, "")
-			if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.Code != "not_found" || len(env.Fields) != 0 {
-				t.Errorf("answer %d %s %v, want 404 not_found with no fields", rec.Code, env.Code, env.Fields)
+			if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.Code != "invalid_path" || len(env.Fields) != 0 {
+				t.Errorf("answer %d %s %v, want 404 invalid_path with no fields", rec.Code, env.Code, env.Fields)
 			}
 			if d.ran() {
 				t.Error("the handler ran")
@@ -371,7 +372,10 @@ func TestDecodeBody(t *testing.T) {
 		"a field of another union case":      {withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), []string{"shape.side=union"}, true},
 		"a union tag naming no case":         {withItem(t, "shape", `{"type":"oval","radius":1}`), []string{"shape.type=union"}, true},
 		"a ,string integer off its grammar":  {withItem(t, "copies", `"5x"`), []string{"copies=pattern"}, true},
+		"a ,string integer over Range":       {withItem(t, "copies", `"101"`), []string{"copies=range"}, false},
+		"a ,string integer past int64":       {withItem(t, "copies", `"99999999999999999999"`), []string{"copies=range"}, false},
 		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots.x=pattern"}, true},
+		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots.0=malformed"}, false},
 		"an integer a unit over Range":       {withItem(t, "size", "9007199254740993"), []string{"size=range"}, true},
 		"a fraction under integer":           {withItem(t, "n", "1.5"), []string{"n=malformed"}, true},
 		"an integer below Range":             {withItem(t, "n", "0"), []string{"n=range"}, true},
@@ -391,8 +395,14 @@ func TestDecodeBody(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
 			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
-			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), tc.want) {
-				t.Errorf("answer %d %s %v, want 400 bad_body %v", rec.Code, env.Code, fieldCodes(env), tc.want)
+			// The wire stage refuses what is not one JSON value; the typed
+			// stage refuses the rest.
+			code := "invalid_body"
+			if tc.want[0] == "=required" || tc.want[0] == "=malformed" && tc.body != "[]" {
+				code = "bad_body"
+			}
+			if rec.Code != http.StatusBadRequest || string(env.Code) != code || !slices.Equal(fieldCodes(env), tc.want) {
+				t.Errorf("answer %d %s %v, want 400 %s %v", rec.Code, env.Code, fieldCodes(env), code, tc.want)
 			}
 			if d.ran() {
 				t.Error("the handler ran")
@@ -411,32 +421,17 @@ func TestDecodeBody(t *testing.T) {
 	}
 }
 
-// encoding/json matches member names without case, so under a document whose
-// body admits other members the Go type's exact names alone keep a member in
-// another letter case from reaching a field.
-func TestDecodeBodyRefusesAMemberTheTypeLacksUnderAnOpenSchema(t *testing.T) {
-	var doc map[string]any
-	if err := json.Unmarshal(decodeDoc(t), &doc); err != nil {
-		t.Fatal(err)
-	}
-	doc["components"].(map[string]any)["schemas"].(map[string]any)["ItemBody"].(map[string]any)["additionalProperties"] = true
-	open, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := httpwire.ParseSchema(open)
-	if err != nil {
-		t.Fatal(err)
-	}
+// RFC 8259 section 4 leaves a repeated member name's meaning to the reader, and
+// jsontext compares names after unescaping, so "\u006e" repeats "n".
+func TestRepeatedMembers(t *testing.T) {
 	for name, tc := range map[string]struct{ body, want string }{
-		"a name in another letter case": {strings.TrimSuffix(validItem, "}") + `,"NAME":"b"}`, "NAME=unknown"},
-		"a member the type lacks":       {withItem(t, "zz", "1"), "zz=unknown"},
+		"a struct member twice":        {strings.Replace(validItem, `"shape":{"type":"circle","radius":2}`, `"shape":{"type":"circle","radius":2},"shape":{}`, 1), "shape=malformed"},
+		"a scalar member twice":        {strings.Replace(validItem, `"n":1`, `"n":1,"n":2`, 1), "n=malformed"},
+		"a name repeated as an escape": {strings.Replace(validItem, `"n":1`, `"n":1,"\u006e":2`, 1), "n=malformed"},
+		"a map key twice":              {withItem(t, "slots", `{"1":"a","\u0031":"b"}`), "slots.1=malformed"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := s.CheckBody("items.put", 0, []byte(tc.body)); len(got) != 0 {
-				t.Fatalf("the open document refuses the body itself: %v", got)
-			}
-			d := newDecodeAPI(t, open)
+			d := newDecodeAPI(t, decodeDoc(t))
 			rec := serve(d.api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
 			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
@@ -446,6 +441,57 @@ func TestDecodeBodyRefusesAMemberTheTypeLacksUnderAnOpenSchema(t *testing.T) {
 				t.Errorf("the handler ran with %+v", *d.body)
 			}
 		})
+	}
+	t.Run("map keys distinct only by letter case both arrive", func(t *testing.T) {
+		d := newDecodeAPI(t, decodeDoc(t))
+		rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, "notes", `{"K":"a","k":"b"}`))
+		if rec.Code != http.StatusNoContent || d.body == nil || d.body.Notes["K"] != "a" || d.body.Notes["k"] != "b" {
+			t.Errorf("answer %d %q, notes %v", rec.Code, rec.Body.String(), d.body)
+		}
+	})
+}
+
+// RFC 8259 section 8.1 requires UTF-8 and section 8.2 leaves an unpaired
+// surrogate escape's meaning to the reader: both are refused, not replaced.
+func TestBodyUTF8(t *testing.T) {
+	for name, body := range map[string]string{
+		"a byte that is not UTF-8":     withItem(t, "name", "\"a\xffb\""),
+		"a lone surrogate escape":      withItem(t, "name", `"\ud800"`),
+		"a surrogate in a member name": strings.Replace(validItem, "{", `{"\udc00":1,`, 1),
+		"a noncharacter, literal":      withItem(t, "name", "\"a\xEF\xB7\x90\""),
+		"a noncharacter, escaped":      withItem(t, "name", `"\uFDD0"`),
+		"a plane's last code point":    withItem(t, "name", `"\ud83f\udfff"`),
+		"a noncharacter member name":   strings.Replace(validItem, "{", `{"\uFFFE":1,`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDecodeAPI(t, decodeDoc(t))
+			rec := serve(d.api, http.MethodPost, "/api/items", body)
+			env := envelopeOf(t, rec)
+			if rec.Code != http.StatusBadRequest || env.Code != "bad_body" || len(env.Fields) != 1 || env.Fields[0].Code != "malformed" {
+				t.Errorf("answer %d %s %v, want 400 bad_body with one malformed field", rec.Code, env.Code, fieldCodes(env))
+			}
+			if d.ran() {
+				t.Errorf("the handler ran with %+v", *d.body)
+			}
+		})
+	}
+}
+
+// A document whose body schema admits members a closed request type
+// lacks disagrees with the binder, which refuses them (encoding/json would
+// match them without case), so New refuses it.
+func TestNewRefusesADocumentAdmittingMembersTheTypeLacks(t *testing.T) {
+	var doc map[string]any
+	if err := json.Unmarshal(decodeDoc(t), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["components"].(map[string]any)["schemas"].(map[string]any)["ItemBody"].(map[string]any)["additionalProperties"] = true
+	open, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := httpwire.New(decodeTable(), nil, httpwire.WithSchema(open)); err == nil || !strings.Contains(err.Error(), "additionalProperties false") {
+		t.Errorf("New = %v, want the open ItemBody refused", err)
 	}
 }
 
@@ -459,13 +505,12 @@ func TestDecodeHandsARawRowItsCheckedBody(t *testing.T) {
 	t.Run("a refused body runs no handler", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		rec := serve(d.api, http.MethodPost, "/api/items/import", withItem(t, "kind", `"tape"`))
-		if env := envelopeOf(t, rec); env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{"kind=enum"}) || d.ran() {
+		if env := envelopeOf(t, rec); env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{"kind=enum"}) || d.ran() {
 			t.Errorf("answer %d %s %v, handler ran %v", rec.Code, env.Code, fieldCodes(env), d.ran())
 		}
 	})
 }
 
-// openItemDoc is the decode document stating none of the types' bounds,
 // A body the binder decodes is JSON (RFC 8259 section 11), so a request
 // naming another media type, or none, answers 415 before the body is read;
 // a Raw row that reads its own body takes whatever type it is sent.
@@ -518,15 +563,20 @@ func TestBodyMediaTypeRefusals(t *testing.T) {
 			t.Errorf("answered %s %v, want bad_body =required", env.Code, fieldCodes(env))
 		}
 	})
-	t.Run("a Raw row with no declared body", func(t *testing.T) {
-		sf := newSpool(t)
-		if rec := sf.send("plain text", `"k"`, 0); rec.Code != http.StatusOK || sf.runs() != 1 {
-			t.Errorf("answer %d %q after %d runs, want the handler run", rec.Code, rec.Body, sf.runs())
+	t.Run("a bytes body on a Raw row", func(t *testing.T) {
+		api, runs := rawWriteAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write([]byte("zip"))
+		})
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, exportUpload("plain"))
+		if rec.Code != http.StatusOK || *runs != 1 {
+			t.Errorf("answer %d %q after %d runs, want the handler run", rec.Code, rec.Body, *runs)
 		}
 	})
 	t.Run("before the idempotency key", func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		r := keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
+		r := kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, "")
 		r.Header.Set("Content-Type", "text/plain")
 		rec := httptest.NewRecorder()
 		kf.api.ServeHTTP(rec, r)
@@ -547,7 +597,6 @@ func openItemDoc(t *testing.T) []byte {
 	plainInt := map[string]any{"type": "integer"}
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	body := schemas["ItemBody"].(map[string]any)
-	body["additionalProperties"] = map[string]any{}
 	props := body["properties"].(map[string]any)
 	props["name"] = map[string]any{"type": "string"}
 	props["size"], props["small"] = plainInt, plainInt
@@ -584,8 +633,8 @@ func TestDecodeHoldsBoundsTheSchemaLacks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, plain)
 			rec := serve(d.api, http.MethodPost, "/api/items", withItem(t, tc.member, tc.raw))
-			if env := envelopeOf(t, rec); env.Code != "bad_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
-				t.Errorf("answer %d %s %v, want bad_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
+			if env := envelopeOf(t, rec); env.Code != "invalid_body" || !slices.Equal(fieldCodes(env), []string{tc.want}) {
+				t.Errorf("answer %d %s %v, want invalid_body [%s]", rec.Code, env.Code, fieldCodes(env), tc.want)
 			}
 		})
 	}
@@ -628,8 +677,8 @@ func TestBodyRefusalsNameNoGoInternals(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			rec := serve(newDecodeAPI(t, tc.doc).api, http.MethodPost, "/api/items", tc.body)
 			env := envelopeOf(t, rec)
-			if env.Code != "bad_body" || len(env.Fields) == 0 {
-				t.Fatalf("answer %d %s %v, want bad_body with fields", rec.Code, env.Code, env.Fields)
+			if env.Code != "bad_body" && env.Code != "invalid_body" || len(env.Fields) == 0 {
+				t.Fatalf("answer %d %s %v, want bad_body or invalid_body with fields", rec.Code, env.Code, env.Fields)
 			}
 			text := env.Message
 			for _, f := range env.Fields {

@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -46,6 +48,9 @@ type checkCase struct {
 	// breaks a rule and the binder answers internal_error instead.
 	want string
 	plus bool // served by the row whose answer embeds Checked
+	// typed marks a refusal only the code's detail type decides, which the
+	// TS half cannot see, so it is left out of checkedFile.
+	typed bool
 }
 
 func sources(s ...httpwire.SourceCheck[checkedItem]) httpwire.Checked[checkedItem] {
@@ -66,7 +71,26 @@ var (
 	updatedRow  = httpwire.SourceCheck[checkedItem]{Source: "sonarr", Answer: httpwire.CheckUpdated, Row: episode, Stored: true, Position: storePos}
 	goneStored  = httpwire.SourceCheck[checkedItem]{Source: "sonarr", Answer: httpwire.CheckGone, Stored: true, Position: storePos}
 	errorSonarr = httpwire.SourceCheck[checkedItem]{Source: "sonarr", Answer: httpwire.CheckError, Code: "upstream_held", Upstream: held}
+	// errorQueued answers upstream_queued, whose detail type is queueDetail.
+	errorQueued = httpwire.SourceCheck[checkedItem]{Source: "sonarr", Answer: httpwire.CheckError, Code: "upstream_queued", Detail: json.RawMessage(`{"queue":"sonarr","position":3}`)}
+	// errorListed answers upstream_listed, whose detail type is queuesDetail.
+	errorListed = httpwire.SourceCheck[checkedItem]{Source: "sonarr", Answer: httpwire.CheckError, Code: "upstream_listed"}
 )
+
+// queuesDetail is a detail type that can outgrow the detail bounds.
+type queuesDetail struct {
+	Queues []string `json:"queues"`
+}
+
+// queuesOf is a queuesDetail of n queue names of size bytes each.
+func queuesOf(n, size int) string {
+	b, _ := json.Marshal(queuesDetail{Queues: slices.Repeat([]string{strings.Repeat("q", size)}, n)})
+	return string(b)
+}
+
+func detailed(raw string) func(*httpwire.SourceCheck[checkedItem]) {
+	return func(s *httpwire.SourceCheck[checkedItem]) { s.Detail = json.RawMessage(raw) }
+}
 
 func with(s httpwire.SourceCheck[checkedItem], edit func(*httpwire.SourceCheck[checkedItem])) httpwire.SourceCheck[checkedItem] {
 	edit(&s)
@@ -173,6 +197,27 @@ func checkCases() []checkCase {
 		{name: "stored-position-not-ascii", value: sources(with(goneStored, func(s *httpwire.SourceCheck[checkedItem]) { s.Position = "store=1;epoch=\"é\"" }))},
 		{name: "stored-position-past-bound", value: sources(with(goneStored, func(s *httpwire.SourceCheck[checkedItem]) { s.Position = strings.Repeat("a", 4097) }))},
 		{name: "error-not-stored", value: sources(with(errorSonarr, notStored(httpwire.NotStoredUnwritable)))},
+
+		{
+			name: "error-detail", value: sources(errorQueued),
+			want: `{"sources":[{"detail":{"queue":"sonarr","position":3},"source":"sonarr","answer":"error","code":"upstream_queued","stored":false}]}`,
+		},
+		{name: "same-detail", value: sources(with(sameSonarr, detailed(`{"queue":"sonarr","position":3}`)))},
+		{name: "updated-detail", value: sources(with(updatedRow, detailed(`{"queue":"sonarr","position":3}`)))},
+		{name: "gone-detail", value: sources(with(goneStored, detailed(`{"queue":"sonarr","position":3}`)))},
+		{name: "error-detail-not-object", value: sources(with(errorQueued, detailed(`[{"queue":"sonarr","position":3}]`)))},
+		{name: "error-detail-null", value: sources(with(errorQueued, detailed(`null`)))},
+		{name: "error-detail-code-without-type", typed: true, value: sources(with(errorSonarr, detailed(`{"queue":"sonarr","position":3}`)))},
+		{name: "error-detail-unknown-member", typed: true, value: sources(with(errorQueued, detailed(`{"queue":"sonarr","position":3,"eta":5}`)))},
+		{name: "error-detail-member-wrong-type", typed: true, value: sources(with(errorQueued, detailed(`{"queue":"sonarr","position":"3"}`)))},
+		{name: "error-detail-member-missing", typed: true, value: sources(with(errorQueued, detailed(`{"queue":"sonarr"}`)))},
+		{
+			name: "error-detail-cleaned", value: sources(with(errorQueued, detailed(`{"queue":"son\narr","position":3}`))),
+			want: `{"sources":[{"detail":{"queue":"son arr","position":3},"source":"sonarr","answer":"error","code":"upstream_queued","stored":false}]}`,
+		},
+		{name: "error-detail-over-cap", value: sources(with(errorListed, detailed(queuesOf(9, 500))))},
+		{name: "error-detail-items-over-cap", value: sources(with(errorListed, detailed(queuesOf(101, 1))))},
+		{name: "error-detail-trailing-data", typed: true, value: sources(with(errorQueued, detailed(`{"queue":"sonarr","position":3} {}`)))},
 	}
 }
 
@@ -200,7 +245,20 @@ func checkedAPI(t *testing.T, cases []checkCase, log *bytes.Buffer) *httpwire.AP
 			Access: public, Query: reflect.TypeFor[checkQuery](), Response: rt,
 		}
 	}
-	tb := &httpwire.Table{Catalog: httpwire.NewCatalog(), Prefix: "/api", Endpoints: []httpwire.Endpoint{
+	cat := httpwire.NewCatalog()
+	if err := cat.Add("upstream_queued", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Wait for the queued search to finish, then retry."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpwire.SetDetail[queueDetail](cat, "upstream_queued"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cat.Add("upstream_listed", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Retry."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpwire.SetDetail[queuesDetail](cat, "upstream_listed"); err != nil {
+		t.Fatal(err)
+	}
+	tb := &httpwire.Table{Catalog: cat, Prefix: "/api", Endpoints: []httpwire.Endpoint{
 		row("items.check", "/items/check", "Check an item", reflect.TypeFor[httpwire.Checked[checkedItem]]()),
 		row("items.checkplus", "/items/checkplus", "Check an item with its read time", reflect.TypeFor[checkedPlus]()),
 	}}
@@ -249,6 +307,9 @@ func TestCheckedAnswers(t *testing.T) {
 				t.Errorf("= %d %s, want 200 %s", rec.Code, rec.Body, c.want)
 			}
 		})
+		if c.typed {
+			continue
+		}
 		body := []byte(c.want)
 		if c.want == "" {
 			var err error

@@ -7,18 +7,18 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 `httpwiretest.Contract(t, api, cases)` serves each `Case` through the API and fails the test, naming the row, on any answer outside the row's shapes in the document the API was built with:
 
 - a success status the row does not declare;
-- a body that does not decode strictly into the status's `Response` type, or breaks its schema;
+- a body that does not decode into the status's `Response` type, or breaks its schema; a member the type lacks is the schema's to refuse, since an answer is open where the document says so;
 - a `Raw` answer of a media type outside the row's `ContentTypes`;
-- on a `Conditional` row, a 200 with no `ETag` or one that is no entity-tag, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
-- an error that is not an envelope of a code in the row's union, at the catalog's status;
+- on a `List` row, a page that breaks a rule of [the wire's pages](wire.md#pages), holds more items than the request's `limit` (50 when absent), or names a `next_cursor` with no items;
+- on a `Conditional` row, a 200 with no `ETag` or one that is no entity-tag, and a resend of the case naming that `ETag` in `If-None-Match` that does not answer 304, and a 304 whose request's `If-None-Match` does not match, by weak comparison, the `ETag` the request answers without it, and a 304 missing or changing the `ETag`, `Cache-Control`, `Vary` or `Expires` that 200 sends; on any row, a 304 with a body, a 304 to a request with no `If-None-Match`, and a 304 on a row that is not `Conditional`;
+- an error that is not an envelope of a code in the row's union, at the catalog's status, or that breaks the document's schema for its status (its code enum, its code's detail);
 - a refusal whose `request_id` is missing or not a valid request id;
-- an answer without this API's `Wire-Version`, or whose `X-Request-Id` is not this request's id: the id in the request's context, else its valid inbound `X-Request-Id`, else one Contract gives it.
 
 Contract never compares a refusal's `request_id` with its `X-Request-Id`, because a replayed answer keeps the first request's `request_id` ([wire.md](wire.md)). Which answers replay, and for whom, is the server's rule ([binder.md](binder.md)).
 
-Each case's request carries its own principal, built by the test. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names. Mount rows are routed and checked the same way.
+Each case's request carries its own principal, built by the test. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
 
-It also fails every write row, mount rows included, whose union holds `outcome_unknown` and that is not `Keyed`: that code says the write may have run, and only a kept answer stops a resend from running it twice.
+It also fails every write row whose union holds `outcome_unknown` and that is not `Keyed`: that code says the write may have run, and only a kept answer stops a resend from running it twice.
 
 `WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard gives them two shapes or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
 
@@ -37,7 +37,7 @@ It also fails every write row, mount rows included, whose union holds `outcome_u
 | `Session` or `SessionRecent` on a `Key` row | `auth_key_required` |
 | `Session` or `SessionRecent` without the `Scope` of a `Scoped` row or a `PersonOnly` `Session` row | `auth_forbidden` |
 | `Session` on a `RecentAuth` row | `auth_recent_auth_required` |
-| any other | the row runs, as the credential's principal: a session or a key holding exactly its scopes |
+| any other | the guard admits it as the credential's principal (a session or a key holding exactly its scopes), and the binder does not refuse that account; a refusal of the bodiless request itself passes |
 
 Each refusal must come at the catalog's status, and a 401 must carry `WWW-Authenticate`. A row's `Scope` is checked only where the row names one, a session's before its step-up, and `RecentAuth` steps up sessions only. A row the guard answers without running it fails as not served, and a table `New` refuses fails at once. The package's own test serves nine: no credential, a session and a recently authenticated session whose role grants every scope, a session whose role grants none, keys holding `read`, `read` and `operate`, and every scope, a key of a scope no row names, and a revoked key. A credential's `Scopes` list every scope it passes, those its scopes imply included.
 
