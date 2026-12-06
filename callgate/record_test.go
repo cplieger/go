@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/masked"
 )
 
@@ -551,6 +552,47 @@ func TestForgetRecord(t *testing.T) {
 			if len(st.fingerprints(bad.service+"/"+bad.key)) != 1 {
 				t.Error("a refused ForgetRecord deleted a record")
 			}
+		})
+	}
+}
+
+// TestLateRefusalAfterRotation: an attempt is bound to the credential its
+// call was admitted under, so a refusal that arrives after the app bound a
+// new credential lands on the old one and leaves the new one usable.
+func TestLateRefusalAfterRotation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code errcode.Code // the old credential's refusal after it
+	}{
+		{"attributed", attributedRefused(), "upstream_credential_disabled"},
+		{"unattributed", refused(), "upstream_credential_wait"},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			g := newGate(t, newStore())
+			old := g.Bind(secret("tok-a"))
+			runsNow(t, old, "tok-a before the rotation")
+			answer := make(chan struct{})
+			done := make(chan error, 1)
+			go func() {
+				done <- old.Call(t.Context(), callgate.Person, func(context.Context) error {
+					<-answer
+					return tc.err
+				})
+			}()
+			synctest.Wait()
+			rotated := g.Bind(secret("tok-b"))
+			runsNow(t, rotated, "tok-b after the rotation")
+			close(answer)
+			if err := <-done; err == nil {
+				t.Fatal("tok-a's late refusal returned nil")
+			}
+			runsNow(t, rotated, "tok-b after tok-a's late refusal")
+			if s := g.State(); s.Health != callgate.HealthOK {
+				t.Errorf("State after tok-a's late refusal = %+v, want ok, since it reports tok-b", s)
+			}
+			_, err := ran(t, old, callgate.Person)
+			refusal(t, err, tc.code)
 		})
 	}
 }

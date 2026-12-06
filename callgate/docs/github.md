@@ -15,7 +15,7 @@ callgate names no status code. Each row below keys on what the answer says, and 
 | A secondary limit: the secondary-limit message, or any `Retry-After` | `Limited` | empty, whatever pool the request drew on | `RetryAfter`, else `Reset` when the remaining figure is 0, else the curve from one minute |
 | A primary limit: not secondary, remaining figure 0 | `Limited` | the answer's pool (`x-ratelimit-resource`, such as `core`, `search` or `graphql`) | the answer's own `Reset` (`x-ratelimit-reset`) |
 | Any other 429 | `Limited` | empty | the curve from one minute |
-| The token refused: a 401 | `Refused`, `Attributed` | | disabled at once |
+| The bound token refused: a 401 | `Refused`, `Attributed` | | disabled at once |
 | This request alone refused: a 403 with none of the signals above, or a 404 | `OK` with the error | | nothing is held and nothing counts toward a disable |
 
 On REST, GitHub answers both limits with a 403 or a 429. On a GraphQL document, a primary limit comes at 200 with `x-ratelimit-remaining` at 0, and a secondary limit at 200 or 403 with the secondary-limit message in the envelope's `errors` ([GraphQL rate limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api), "Exceeding the rate limit"). A remaining figure of 0 alone does not tell the two limits apart, but the message and `Retry-After` do.
@@ -26,6 +26,7 @@ On REST, GitHub answers both limits with a 403 or a 429. On a GraphQL document, 
 - `Reset` is set only at remaining 0. A secondary 403 with budget left still carries an `x-ratelimit-reset` that can be most of an hour away. The classifier sets `Answer.Reset` only when the remaining figure is 0, and leaves it zero otherwise. A 403 with the secondary message, remaining 4000, a reset 50 minutes ahead and no `Retry-After` therefore holds the connection one minute, as GitHub asks: "Otherwise, wait for at least one minute before retrying".
 - With no stated end, a hold lasts one minute and doubles on each repeat to 15 minutes. A success sets it back to one minute.
 - A secondary limit never counts toward a disable, since it is `Limited`, never `Refused`.
+- A 401 is attributed only when the token sent is the bound credential itself, such as a personal access token. A token the client mints from the bound credential, such as a GitHub App's installation token, is not: its 401 retires that token and the client mints the next, so the classifier answers `Transient`. A failure to mint or refresh one is the credential source's own and disables nothing; the client reports the source's condition.
 - A bare 403 is a working credential that lacks the permission for one resource, such as code scanning on a repository the token cannot read or a merge without write access. It is `OK` with the error, so one repository's settings never hold or disable the connection, and an action answered so is `OutcomeRefused`.
 - A primary limit holds its pool alone. The other pools keep running, and an attempt `Config.PoolOf` cannot place is refused while any pool is held.
 
