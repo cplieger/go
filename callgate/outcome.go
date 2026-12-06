@@ -79,11 +79,11 @@ func unsent(c httpclient.Cause) bool {
 // Background for the app's own loop) and answers whether it ran; Call's
 // admission, slots and learning apply. A ctx cancelled before the send sends
 // nothing; fn then runs on ctx's values and deadline without its cancel.
-// Act sees only the attempts fn sends through this gate's Wrap, and tells a
-// write by Config.WriteOf, which must know every attempt whose method is not
-// safe. Like Call's, fn must not call its own gate. Held answers
-// OutcomeRefused with ErrActionClass. The outcome rules are in
-// docs/actions.md.
+// Act sees only the attempts fn sends through this gate's Wrap or Admit, and
+// tells a write by Config.WriteOf or the Attempt's fact, which must be known
+// for every attempt that may write. Like Call's, fn must not call its own
+// gate. Held answers OutcomeRefused with ErrActionClass. The outcome rules are
+// in docs/actions.md.
 func (b *Binding) Act(ctx context.Context, c Class, fn func(context.Context) error) Result {
 	if c == Held {
 		return Result{Outcome: OutcomeRefused, Err: ErrActionClass}

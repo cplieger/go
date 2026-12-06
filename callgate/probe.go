@@ -10,7 +10,7 @@ import (
 
 // Probe runs fn, the connection test of credential, as a Person call in the
 // slots, neither taking nor waiting for the trial. Only a whole-service or
-// group hold refuses it; Wrap still refuses fn's attempt on a held pool, or
+// group hold refuses it; the gate still refuses fn's attempt on a held pool, or
 // one naming no pool while a pool is held. Of its failures it learns only a
 // Limited answer. A pass ends the credential's wait and a cooldown, resets its
 // count and deletes the records naming it (cleared true). A failed fn, or a
@@ -53,7 +53,7 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 	a := cfg.answer(err)
 	if a.Kind == Limited {
 		g.mu.Lock()
-		g.hold(&cfg, a)
+		g.hold(a)
 		g.unlock()
 	}
 	result = kindResult(a.Kind)

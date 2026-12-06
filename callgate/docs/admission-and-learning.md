@@ -20,16 +20,16 @@ Two gates can share a credential. Each keeps its own state and its own disable r
 
 `Call` admits a call before its function runs, and again after the wait for a slot, because a hold may have started meanwhile. In order:
 
-1. A released binding answers `binding_released` wrapping `ErrReleased`, and a gate removed from its `Set` or of a closed `Set` answers `gate_removed` wrapping `ErrRemoved` or `ErrClosed`. `Wrap` refuses each attempt the same way, so `fn` sends nothing after `Release`, `Remove` or `Close`.
+1. A released binding answers `binding_released` wrapping `ErrReleased`, and a gate removed from its `Set` or of a closed `Set` answers `gate_removed` wrapping `ErrRemoved` or `ErrClosed`. `Wrap` and `Admit` refuse each attempt the same way, so `fn` sends nothing after `Release`, `Remove` or `Close`.
 2. The credential's first call reads the gate's stored disable records. A record that matches the credential disables it. Records naming other credentials are left alone, so a new credential never clears a refused sibling. Records that cannot be read or checked refuse the call with `upstream_credential_wait` for 5 seconds, so a disabled key is never sent on a guess.
 3. A disabled credential answers `upstream_credential_disabled`.
-4. A hold of the whole service answers `upstream_held` for every class. A pool hold refuses no call here, because a call names no pool before it sends. `Wrap` refuses each attempt on a held pool instead.
+4. A hold of the whole service answers `upstream_held` for every class. A pool hold refuses no call here, because a call names no pool before it sends. `Wrap` and `Admit` refuse each attempt on a held pool instead.
 5. A credential in its refusal wait answers `upstream_credential_wait`.
 6. A `Background` call meets the cooldown (`upstream_cooling`) and the time cap (`upstream_paced`).
 7. After a hold with no stated end, the first call runs alone as a trial and the rest wait for its answer (below).
 8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls in order, each waiting `Spacing` after the previous `Background` start. A `Background` call's start is the moment it holds its slot, so one that waited for a slot past its paced time spaces the next from when it really started, and one that never starts (its caller left, or the second admission refused it) gives its start back.
 
-Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. The refused call or attempt sent nothing; an attempt `Wrap` refuses may follow one the call already sent, so `Act`'s `Result.Outcome` tells whether a write ran.
+Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. The refused call or attempt sent nothing; an attempt `Wrap` or `Admit` refuses may follow one the call already sent, so `Act`'s `Result.Outcome` tells whether a write ran.
 
 ## Learning
 
@@ -57,13 +57,13 @@ Every store call runs under the gate's records lock, never its state lock, so a 
 
 ## Holds
 
-- A pool hold comes from an answer whose `Pool` is set and whose end is stated, `RetryAfter` or else a `Reset` later than now. The gate holds that pool until the end, and other pools continue. `State()` reads `held`. With `Config.PoolOf` nil the gate cannot tell which attempts draw on the pool, so the answer holds the whole service.
+- A pool hold comes from an answer whose `Pool` is set and whose end is stated, `RetryAfter` or else a `Reset` later than now. The gate holds that pool until the end, and other pools continue. `State()` reads `held`. With `Config.PoolOf` nil the answer still holds only its pool, and `Wrap` refuses every attempt while it runs, since none names a pool; a call that sends nothing still runs.
 - A whole-service hold comes from an answer whose `Pool` is empty, or set with no stated end. The gate holds every pool until `RetryAfter`, else `Reset`, else on the curve: one minute doubling per repeat to 15 minutes. `State()` reads `slowed`.
 - A stated end is honoured exactly. The answers of one burst that meet a running curve hold add nothing, so concurrent calls never step the curve twice.
 - No hold is cut short: a weekly or monthly quota whose reset is days away holds its pool until that reset. Holds live in memory only, so a restart clears one the upstream stated wrongly.
 - After a curve hold ends, one call runs first as a trial ([The trial after a hold](#the-trial-after-a-hold)).
 
-`Wrap(next)` is the per-attempt round tripper. An attempt whose `PoolOf` names a held pool, or names no pool while any pool is held, is refused `upstream_held` and sent nowhere. A write's redirect with a method change is refused `write_redirect`, and an attempt outside `Config.Destinations`, a first send or a redirect, `destination_refused`, as [the rules per attempt](write-cap.md#the-rules-per-attempt) give with the rest of `Wrap`'s rules. A refusal from `Wrap` teaches nothing, so a call that read one pool with a 200 and was then refused on a held one leaves the cooldown count as it was. The attempt sent before the refusal is still learned, because the classifier never saw it: no answer is a `Transient` answer, since it may have run; a 429 is a limit held for its own `Retry-After` on the attempt's own pool; a status httpclient retries is an unattributed `Transient` answer; any other status teaches nothing.
+`Wrap(next)` is the per-attempt round tripper. An attempt whose `PoolOf` names a held pool, or names no pool while any pool is held, is refused `upstream_held` and sent nowhere. A write's redirect with a method change is refused `write_redirect`, and an attempt outside `Config.Destinations`, a first send or a redirect, `destination_refused`, as [the rules per attempt](write-cap.md#the-rules-per-attempt) give with the rest of `Wrap`'s rules. `Admit(ctx, attempt)` runs the same rules except those two for an attempt a client library's hook reports, its pool named by `Attempt.Pool`, and `Admitted.Done` completes it ([A client library's attempt hook](actions.md#a-client-librarys-attempt-hook)). A refusal from `Wrap` or `Admit` teaches nothing, so a call that read one pool with a 200 and was then refused on a held one leaves the cooldown count as it was. The attempt sent before the refusal is still learned, because the classifier never saw it: no answer is a `Transient` answer, since it may have run; a 429 is a limit held for its own `Retry-After` on the attempt's own pool; a status httpclient retries is an unattributed `Transient` answer; any other status teaches nothing.
 
 ## The trial after a hold
 
@@ -77,7 +77,7 @@ Once a hold with no stated end has passed, the first call of any class runs alon
 
 ## The connection test
 
-`Probe(ctx, credential, fn)` runs `fn` as a `Person` call in the slots. A whole-service or group hold refuses it. A pool hold, a disable, a credential wait or a cooldown never refuses it at admission, though `Wrap` refuses its attempt on a held pool as it refuses any call's. Of its failures it learns only a `Limited` answer. A pass is a success: it resets the credential's count, ends its wait and a cooldown, and deletes the records naming the credential, answering `cleared` true. So the person's Test button is how a disabled key comes back.
+`Probe(ctx, credential, fn)` runs `fn` as a `Person` call in the slots. A whole-service or group hold refuses it. A pool hold, a disable, a credential wait or a cooldown never refuses it at admission, though `Wrap` and `Admit` refuse its attempt on a held pool as they refuse any call's. Of its failures it learns only a `Limited` answer. A pass is a success: it resets the credential's count, ends its wait and a cooldown, and deletes the records naming the credential, answering `cleared` true. So the person's Test button is how a disabled key comes back.
 
 ## State and the observer
 

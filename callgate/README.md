@@ -42,12 +42,26 @@ err = b.Call(ctx, callgate.Person, func(ctx context.Context) error {
 })
 ```
 
+A client library that sends on its own transport and reports each attempt to a hook, such as forgeapi's `WithAttemptHook`, is fed through `Admit` instead of `Wrap`: a few lines in your upstream package map its attempt to a `callgate.Attempt` and complete it with `Done`, and the client is built with its retries off (`forgeapi.WithRetries(0)`), since the gate's hold is the retry policy.
+
+```go
+Before: func(ctx context.Context, a forgeapi.Attempt) error {
+    ad, err := gate.Admit(ctx, callgate.Attempt{Pool: a.Pool, Write: a.Write, Known: true})
+    if err == nil {
+        admitted.Store(a.Seq, ad) // After calls ad.Done(dispatched, status)
+    }
+    return err
+},
+```
+
+[A client library's attempt hook](docs/actions.md#a-client-librarys-attempt-hook) has the whole hook.
+
 The package examples on pkg.go.dev show a held service, a write's outcome and its re-read, and the per-item cooldown, and `go test` keeps them true. callwire's examples show a refusal's wire answer.
 
 ## API
 
 - Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
-- Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read.
+- Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read, and `Admit` with its `Attempt` and `Admitted.Done` for each attempt a client library's own hook reports.
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, and `Cooldowns` with `Clear` and `ClearAll`.
 - Reads: `Cache` with its options, `Forget` and `ForgetAll`, `Checker` and `ReadSource` for an item's open check.
@@ -68,7 +82,8 @@ These parts are usable now, and their shape may still change in a later dev tag:
 
 - gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
 - the caps: `WriteCap` and `TimeCap`;
-- writes and open checks: `Act`, `Config.WriteOf`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`.
+- writes and open checks: `Act`, `Config.WriteOf`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`;
+- per-attempt admission from a client library's hook: `Admit`, `Attempt` and `Admitted.Done`.
 
 An app may adopt both from this tag; what it finds while adopting the second list shapes that later tag.
 

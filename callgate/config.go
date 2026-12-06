@@ -29,8 +29,9 @@ type Config struct {
 	// held, only for a deferral's Until and State's pool rows, never for a
 	// hold's end. Nil for an upstream that reports none.
 	Budget func() []Pool
-	// PoolOf names the pool an attempt draws on, for TimeCap and for
-	// refusing an attempt on a held pool. Nil is one pool.
+	// PoolOf names the pool a Wrap attempt draws on, for TimeCap and for
+	// refusing an attempt on a held pool; Admit reads Attempt.Pool. Nil is
+	// pool "" for every attempt, which any pool's hold refuses.
 	PoolOf func(*http.Request) string
 	// TimeCap paces Background starts by summed response time. Optional.
 	TimeCap *TimeCap
@@ -54,14 +55,13 @@ type Config struct {
 	// Required.
 	Service string
 	// Destinations are where the credential may go, each an absolute http
-	// or https URL with no userinfo, query, fragment or dot segment.
-	// An entry ending in "/" is a subtree ("https://ghe.example/api/v3/"
-	// admits /api/v3/repos/x, never /api/v3x), any other its exact path
-	// ("https://ghe.example/api/graphql"), a bare origin "/". Wrap refuses
-	// an attempt, first send or redirect, inside none, destination_refused,
-	// judged by the Config its call was admitted under. Empty is a gate fed
-	// only through a client library's attempt hook, whose destinations are
-	// that library's; Wrap over such a gate refuses every attempt.
+	// or https URL with no userinfo, query, fragment or dot segment. An
+	// entry ending in "/" is a subtree ("https://ghe.example/api/v3/" admits
+	// /api/v3/repos/x, never /api/v3x), any other its exact path, a bare
+	// origin "/". Wrap refuses an attempt, first send or redirect, inside
+	// none, destination_refused, judged by the Config its call was admitted
+	// under. Empty is a gate fed only through Admit, and Wrap over it
+	// refuses every attempt.
 	Destinations []string
 	dests        []destination
 	// Spacing is the gap between Background starts; 0 is none.
