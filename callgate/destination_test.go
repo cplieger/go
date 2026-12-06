@@ -16,12 +16,11 @@ import (
 )
 
 // TestNewRefusesBadDestination holds New, Set.Add and Reconfigure to
-// refusing no Destinations, and an entry, first or not, that is not an
-// absolute http or https URL, or that carries userinfo, a query, a fragment
-// or a dot segment, naming the field and never its value.
+// refusing an entry, first or not, that is not an absolute http or https
+// URL, or that carries userinfo, a query, a fragment or a dot segment,
+// naming the field and never its value.
 func TestNewRefusesBadDestination(t *testing.T) {
 	var sets [][]string
-	sets = append(sets, nil, []string{})
 	for _, dest := range []string{
 		"",
 		"/api/v3",
@@ -367,6 +366,53 @@ func TestDestinationsReconfigured(t *testing.T) {
 		refusal(t, to(t.Context(), client, http.MethodGet, "http://upstream.test/d", "read"), "destination_refused")
 		if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return to(ctx, client, http.MethodGet, "http://moved.test/e", "read") }); err != nil {
 			t.Errorf("a call inside the new Destinations: %v", err)
+		}
+	})
+}
+
+// TestNoDestinations holds a gate fed only through a client library's
+// attempt hook to building with no Destinations, through New, Set.Add and
+// Reconfigure, and to calling with no Wrap, while Wrap over such a gate
+// refuses every attempt destination_refused and sends nothing.
+func TestNoDestinations(t *testing.T) {
+	none := func(c *callgate.Config) { c.Destinations = nil }
+	t.Run("hook_fed_gate_builds", func(t *testing.T) {
+		g, err := callgate.New(config(newStore(), none))
+		if err != nil {
+			t.Fatalf("New with no Destinations: %v", err)
+		}
+		var s callgate.Set
+		if _, err := s.Add("user:1", config(newStore(), none)); err != nil {
+			t.Fatalf("Add with no Destinations: %v", err)
+		}
+		st := newStore()
+		if err := newGate(t, st).Reconfigure(config(st, none)); err != nil {
+			t.Fatalf("Reconfigure to no Destinations: %v", err)
+		}
+		if err := g.Bind(secret("key-a")).Call(context.Background(), callgate.Person, returns(nil)); err != nil {
+			t.Fatalf("Call on a hook-fed gate: %v", err)
+		}
+	})
+	t.Run("wrap_refuses_every_attempt", func(t *testing.T) {
+		g, err := callgate.New(config(newStore(), none))
+		if err != nil {
+			t.Fatalf("New with no Destinations: %v", err)
+		}
+		up := &upstream{}
+		for _, m := range []string{http.MethodGet, http.MethodPost} {
+			refusal(t, send(context.Background(), g.Wrap(up), m, "", nil), "destination_refused")
+		}
+		if len(up.sends()) != 0 {
+			t.Errorf("upstream saw %d attempts, want 0", len(up.sends()))
+		}
+	})
+	t.Run("wrap_with_destinations_sends", func(t *testing.T) {
+		up := &upstream{}
+		if err := send(context.Background(), newGate(t, newStore()).Wrap(up), http.MethodGet, "", nil); err != nil {
+			t.Fatalf("a GET inside Destinations: %v", err)
+		}
+		if len(up.sends()) != 1 {
+			t.Errorf("upstream saw %d attempts, want 1", len(up.sends()))
 		}
 	})
 }

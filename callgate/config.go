@@ -53,13 +53,15 @@ type Config struct {
 	// Service names the upstream in the code grammar ("sonarr", "github").
 	// Required.
 	Service string
-	// Destinations are where the credential may go, at least one absolute
-	// http or https URL with no userinfo, query, fragment or dot segment.
+	// Destinations are where the credential may go, each an absolute http
+	// or https URL with no userinfo, query, fragment or dot segment.
 	// An entry ending in "/" is a subtree ("https://ghe.example/api/v3/"
 	// admits /api/v3/repos/x, never /api/v3x), any other its exact path
 	// ("https://ghe.example/api/graphql"), a bare origin "/". Wrap refuses
 	// an attempt, first send or redirect, inside none, destination_refused,
-	// judged by the Config its call was admitted under. Required.
+	// judged by the Config its call was admitted under. Empty is a gate fed
+	// only through a client library's attempt hook, whose destinations are
+	// that library's; Wrap over such a gate refuses every attempt.
 	Destinations []string
 	dests        []destination
 	// Spacing is the gap between Background starts; 0 is none.
@@ -76,9 +78,6 @@ func (c *Config) validate() error {
 		return errors.New("callgate: Config.Disables is required")
 	case !isCode(c.Service):
 		return fmt.Errorf("callgate: Config.Service %q is not one or more lowercase letters, digits and underscores", c.Service)
-	}
-	if len(c.Destinations) == 0 {
-		return errors.New("callgate: Config.Destinations needs an entry")
 	}
 	for i, raw := range c.Destinations {
 		if _, ok := parseDestination(raw); !ok {

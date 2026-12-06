@@ -32,7 +32,7 @@ On REST, GitHub answers both limits with a 403 or a 429. On a GraphQL document, 
 
 ## Destinations
 
-A forge's REST and GraphQL endpoints share no version prefix, so a forge gate's `Config.Destinations` has two entries: the instance's REST subtree, ending in `/`, and the exact GraphQL endpoint, with no `/` after it.
+A gate fed only through forgeapi's attempt hook sets no `Config.Destinations`: forgeapi holds every exchange and redirect to its own root, and the gate never sees a URL. An adapter of your own that sends through `Wrap` sets them. A forge's REST and GraphQL endpoints share no version prefix, so such a gate's `Config.Destinations` has two entries: the instance's REST subtree, ending in `/`, and the exact GraphQL endpoint, with no `/` after it.
 
 | Instance | REST subtree | GraphQL endpoint |
 | --- | --- | --- |

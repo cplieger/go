@@ -16,7 +16,8 @@ import (
 // a held pool or past the time cap, and a write the WriteCap refuses; the
 // rules and their order are in docs/write-cap.md. Every attempt sent adds
 // its response time to the time cap's window. next and the client over it
-// must not retry: the gate's hold is the retry policy.
+// must not retry: the gate's hold is the retry policy. A gate with no
+// Destinations sends nothing through Wrap.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
