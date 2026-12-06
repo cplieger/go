@@ -1,7 +1,6 @@
 package callgate
 
 import (
-	"log/slog"
 	"maps"
 	"slices"
 	"strconv"
@@ -18,7 +17,6 @@ const (
 	// https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 	curveFirst = time.Minute
 	curveMax   = 15 * time.Minute
-	maxHold    = 24 * time.Hour
 	// coolThreshold Transient failures inside coolWindow start a cooldown.
 	coolThreshold = 5
 	coolWindow    = 10 * time.Minute
@@ -93,7 +91,7 @@ func (g *Gate) succeeded(key [32]byte) {
 func (g *Gate) hold(cfg *Config, a Answer) {
 	now := time.Now()
 	if a.Scope == ScopeGroup && g.group != nil {
-		g.moveGroup(g.group.hold(a, now, g.logger, g.name))
+		g.moveGroup(g.group.hold(a, now))
 		g.publish(now)
 		return
 	}
@@ -104,7 +102,7 @@ func (g *Gate) hold(cfg *Config, a Answer) {
 		g.holds[pool] = end
 	}
 	if secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil {
-		if h, held := g.group.corroborate(g, a, now, g.logger); held {
+		if h, held := g.group.corroborate(g, a, now); held {
 			g.moveGroup(h)
 		}
 	}
@@ -136,7 +134,6 @@ func (g *Gate) holdEnd(cfg *Config, a Answer, secondary bool, now time.Time) (st
 		g.holdStep++
 		g.trial.after = end
 	}
-	end = capHold(end, now, g.logger, g.name)
 	if stated && pool == "" && !end.Before(g.trial.after) {
 		g.trial.after = time.Time{}
 	}
@@ -153,16 +150,6 @@ func statedEnd(a Answer, now time.Time) (time.Time, bool) {
 		return a.Reset, true
 	}
 	return time.Time{}, false
-}
-
-// capHold cuts end to maxHold from now, logging the cut, since an end that
-// far out is more likely a misread answer than a real limit.
-func capHold(end, now time.Time, logger *slog.Logger, gate string) time.Time {
-	if limit := now.Add(maxHold); end.After(limit) {
-		logger.Warn("callgate: a hold past 24 hours was cut to 24 hours", "gate", gate, "until", end)
-		return limit
-	}
-	return end
 }
 
 // latestHold is the running hold that ends last, zero when none runs.

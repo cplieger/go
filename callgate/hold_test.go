@@ -253,7 +253,7 @@ func TestUnnamedAttemptRefusedWhilePoolHeld(t *testing.T) {
 	})
 }
 
-func TestHoldCurveAndCap(t *testing.T) {
+func TestHoldCurveAndStatedEnd(t *testing.T) {
 	inBubble(t, "curve", func(t *testing.T) {
 		_, b, _, _ := pooled(t)
 		var got []time.Duration
@@ -274,19 +274,23 @@ func TestHoldCurveAndCap(t *testing.T) {
 			t.Errorf("the hold after a success is %v, want the curve reset to 1m", d)
 		}
 	})
-	inBubble(t, "retry_after_capped", func(t *testing.T) {
+	inBubble(t, "retry_after_days", func(t *testing.T) {
 		_, b, _, _ := pooled(t)
-		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 10 * 24 * time.Hour})))
+		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 3 * 24 * time.Hour})))
 		_, err := ran(t, b, callgate.Person)
-		if d := waitOf(t, err, "upstream_held"); d != 24*time.Hour {
-			t.Errorf("a ten-day Retry-After holds %v, want 24h", d)
+		if d := waitOf(t, err, "upstream_held"); d != 3*24*time.Hour {
+			t.Errorf("a three-day Retry-After holds %v, want 72h", d)
 		}
 	})
-	inBubble(t, "reset_capped", func(t *testing.T) {
+	inBubble(t, "reset_days", func(t *testing.T) {
 		_, b, rt, u := pooled(t)
 		start := time.Now()
-		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: start.Add(10 * 24 * time.Hour)})))
-		heldOn(t, b, rt, u, "core", start.Add(24*time.Hour))
+		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: start.Add(3 * 24 * time.Hour)})))
+		heldOn(t, b, rt, u, "core", start.Add(3*24*time.Hour))
+		time.Sleep(3*24*time.Hour - time.Second)
+		heldOn(t, b, rt, u, "core", start.Add(3*24*time.Hour))
+		time.Sleep(time.Second)
+		runsOn(t, b, rt, u, "core")
 	})
 	inBubble(t, "later_hold_kept", func(t *testing.T) {
 		_, b, _, _ := pooled(t)

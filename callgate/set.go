@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"sync"
 	"time"
@@ -270,7 +269,7 @@ func (gr *group) leave(g *Gate) {
 
 // corroborate records g's secondary limit and holds the group when another
 // member drew one inside the minute, so one gate's burst never holds it.
-func (gr *group) corroborate(g *Gate, a Answer, now time.Time, logger *slog.Logger) (groupHold, bool) {
+func (gr *group) corroborate(g *Gate, a Answer, now time.Time) (groupHold, bool) {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
 	maps.DeleteFunc(gr.seen, func(_ *Gate, at time.Time) bool { return now.Sub(at) >= corroboration })
@@ -282,21 +281,21 @@ func (gr *group) corroborate(g *Gate, a Answer, now time.Time, logger *slog.Logg
 	if !other {
 		return groupHold{}, false
 	}
-	return gr.holdLocked(a, now, logger, g.name), true
+	return gr.holdLocked(a, now), true
 }
 
-// hold is a ScopeGroup answer on member gate.
-func (gr *group) hold(a Answer, now time.Time, logger *slog.Logger, gate string) groupHold {
+// hold is a ScopeGroup answer on a member gate.
+func (gr *group) hold(a Answer, now time.Time) groupHold {
 	gr.mu.Lock()
 	defer gr.mu.Unlock()
-	return gr.holdLocked(a, now, logger, gate)
+	return gr.holdLocked(a, now)
 }
 
 // holdLocked holds the group until the answer's stated end, else on its
 // backoff, which steps only on a fresh hold after the last one ended and
 // never on a success. One with no stated end meeting a running hold adds no
 // hold, and every member owes a trial at that hold's end; gr.mu is held.
-func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate string) groupHold {
+func (gr *group) holdLocked(a Answer, now time.Time) groupHold {
 	end, stated := statedEnd(a, now)
 	if !stated {
 		if gr.until.After(now) {
@@ -308,7 +307,6 @@ func (gr *group) holdLocked(a Answer, now time.Time, logger *slog.Logger, gate s
 		end = now.Add(min(groupFirst<<min(gr.step, 6), groupMax))
 		gr.step++
 	}
-	end = capHold(end, now, logger, gate)
 	if end.After(gr.until) {
 		gr.until = end
 	}

@@ -60,7 +60,7 @@ Every store call runs under the gate's records lock, never its state lock, so a 
 - A pool hold comes from an answer whose `Pool` is set and whose end is stated, `RetryAfter` or else a `Reset` later than now. The gate holds that pool until the end, and other pools continue. `State()` reads `held`. With `Config.PoolOf` nil the gate cannot tell which attempts draw on the pool, so the answer holds the whole service.
 - A whole-service hold comes from an answer whose `Pool` is empty, or set with no stated end. The gate holds every pool until `RetryAfter`, else `Reset`, else on the curve: one minute doubling per repeat to 15 minutes. `State()` reads `slowed`.
 - A stated end is honoured exactly. The answers of one burst that meet a running curve hold add nothing, so concurrent calls never step the curve twice.
-- Every hold is cut to 24 hours, and the cut is logged at WARN naming the gate.
+- No hold is cut short: a weekly or monthly quota whose reset is days away holds its pool until that reset. Holds live in memory only, so a restart clears one the upstream stated wrongly.
 - After a curve hold ends, one call runs first as a trial ([The trial after a hold](#the-trial-after-a-hold)).
 
 `Wrap(next)` is the per-attempt round tripper. An attempt whose `PoolOf` names a held pool, or names no pool while any pool is held, is refused `upstream_held` and sent nowhere. A write's redirect with a method change is refused `write_redirect`, and an attempt outside `Config.Destinations`, a first send or a redirect, `destination_refused`, as [the rules per attempt](write-cap.md#the-rules-per-attempt) give with the rest of `Wrap`'s rules. A refusal from `Wrap` teaches nothing, so a call that read one pool with a 200 and was then refused on a held one leaves the cooldown count as it was. The attempt sent before the refusal is still learned, because the classifier never saw it: no answer is a `Transient` answer, since it may have run; a 429 is a limit held for its own `Retry-After` on the attempt's own pool; a status httpclient retries is an unattributed `Transient` answer; any other status teaches nothing.
@@ -103,7 +103,6 @@ The app owns its metrics and log lines, so callgate imports no metrics library.
 - A detached record write of up to 10 seconds, never retried.
 - 64 stored records per gate, the oldest dropped first.
 - Two slots per service.
-- A hold of at most 24 hours.
 - The curve from 1 to 15 minutes.
 - Refusal waits of 5 and 30 minutes, then the disable.
 - A cooldown after 5 transient failures in 10 minutes.

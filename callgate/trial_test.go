@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -473,13 +472,13 @@ func TestHalfOpenRead(t *testing.T) {
 	})
 }
 
-func TestHoldCapLogged(t *testing.T) {
+func TestLongHoldLogsNothing(t *testing.T) {
 	inBubble(t, "gate", func(t *testing.T) {
 		logs, buf := logTo()
 		b := newGate(t, newStore(), logs).Bind(secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 10 * 24 * time.Hour})))
-		if out := buf.String(); !strings.Contains(out, "cut to 24 hours") || !strings.Contains(out, "gate="+service) {
-			t.Errorf("log %q, want the cut named with its gate", out)
+		if out := buf.String(); out != "" {
+			t.Errorf("log %q for a ten-day hold, want none", out)
 		}
 	})
 	inBubble(t, "group", func(t *testing.T) {
@@ -487,16 +486,8 @@ func TestHoldCapLogged(t *testing.T) {
 		var s callgate.Set
 		_, b := add(t, &s, newStore(), "installation:1", []func(*callgate.Config){logs}, callgate.InGroup("app:1"))
 		_ = b.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 10 * 24 * time.Hour})))
-		if out := buf.String(); !strings.Contains(out, "cut to 24 hours") || !strings.Contains(out, "gate=installation:1") {
-			t.Errorf("log %q, want the cut named with its gate", out)
-		}
-	})
-	inBubble(t, "within_a_day_silent", func(t *testing.T) {
-		logs, buf := logTo()
-		b := newGate(t, newStore(), logs).Bind(secret("key-a"))
-		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 24 * time.Hour})))
 		if out := buf.String(); out != "" {
-			t.Errorf("log %q for a hold of exactly a day, want none", out)
+			t.Errorf("log %q for a ten-day group hold, want none", out)
 		}
 	})
 }

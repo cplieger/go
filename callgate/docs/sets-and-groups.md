@@ -64,4 +64,3 @@ A group keeps no trial of its own: each member owes one. When a group hold with 
 - A key or group name of 1 to 128 bytes of lowercase ASCII letters, digits, `_`, `:` and `/`.
 - Corroboration inside one minute.
 - A group backoff from 1 minute to 1 hour, started over after an hour with no group hold.
-- Every hold, the group's included, cut to 24 hours, with a WARN log line naming the gate.

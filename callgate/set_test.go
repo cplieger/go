@@ -87,14 +87,14 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{Reset: reset})))
 		groupHeld(t, b, bb, "app:1", reset)
 	})
-	inBubble(t, "capped_at_a_day", func(t *testing.T) {
+	inBubble(t, "held_for_days", func(t *testing.T) {
 		var s callgate.Set
 		st := newStore()
 		_, ba := add(t, &s, st, "user:1", nil, callgate.InGroup("app:1"))
 		b, bb := add(t, &s, st, "user:2", nil, callgate.InGroup("app:1"))
 		start := time.Now()
-		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 10 * 24 * time.Hour})))
-		groupHeld(t, b, bb, "app:1", start.Add(24*time.Hour))
+		_ = ba.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{RetryAfter: 3 * 24 * time.Hour})))
+		groupHeld(t, b, bb, "app:1", start.Add(3*24*time.Hour))
 	})
 	inBubble(t, "probe_refused", func(t *testing.T) {
 		var s callgate.Set
