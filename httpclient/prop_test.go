@@ -363,23 +363,28 @@ func TestAsciiLower_distinct_non_ascii_bytes_never_collapse_property(t *testing.
 	})
 }
 
-func FuzzRedactURL(f *testing.F) {
+func FuzzRedactOrigin(f *testing.F) {
 	f.Add("apikey")
 	f.Add("weird key&=#%")
 	f.Add("")
 	f.Add("user:pw@evil")
-	f.Fuzz(func(t *testing.T, rawKey string) {
+	f.Fuzz(func(t *testing.T, raw string) {
 		// Panic-safety on arbitrary URL input.
-		_ = redactURL("https://h.example/p?" + rawKey)
-		// Security invariant (CWE-532): a distinctive sentinel placed as a query
-		// VALUE never survives redaction. rawKey is QueryEscaped into the KEY
-		// position so it can neither inject extra params nor turn the sentinel into
-		// a (kept) query key — the sound sentinel form FuzzRedactTransportError uses
-		// to avoid short-secret coincidences.
+		_ = redactOrigin("https://h.example/" + raw)
+		// Security invariant (CWE-532): a sentinel in the path, the query, the
+		// userinfo or the fragment never survives. raw is PathEscaped so it
+		// cannot move the sentinel into the host.
 		const sentinel = "AKIAIOSFODNN7EXAMPLE"
-		out := redactURL("https://h.example/p?" + url.QueryEscape(rawKey) + "=" + sentinel)
-		if strings.Contains(out, sentinel) {
-			t.Fatalf("sentinel query value survived redaction: %q", out)
+		esc := url.PathEscape(raw)
+		for _, in := range []string{
+			"https://h.example/" + esc + "/" + sentinel,
+			"https://h.example/" + esc + "?" + url.QueryEscape(raw) + "=" + sentinel,
+			"https://" + sentinel + "@h.example/" + esc,
+			"https://h.example/" + esc + "#" + sentinel,
+		} {
+			if out := redactOrigin(in); strings.Contains(out, sentinel) {
+				t.Fatalf("redactOrigin(%q) = %q, the sentinel survived", in, out)
+			}
 		}
 	})
 }
@@ -505,8 +510,8 @@ func TestSameOriginRedirect_property(t *testing.T) {
 				wantOrigin += ":" + g.port
 			}
 			refused, ok := errors.AsType[*RedirectRefusedError](err)
-			if !ok || refused.Reason != RedirectOtherOrigin || refused.Origin != wantOrigin {
-				t.Fatalf("refusal = %#v, want Reason RedirectOtherOrigin, Origin %q", err, wantOrigin)
+			if !ok || refused.Reason != RedirectOtherOrigin || refused.ResolvedOrigin() != wantOrigin {
+				t.Fatalf("refusal = %#v, want Reason RedirectOtherOrigin, ResolvedOrigin %q", err, wantOrigin)
 			}
 		}
 		withHost := RedirectPolicy(WithSameOrigin(true), WithSameHost(true))(target, via)
