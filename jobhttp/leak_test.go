@@ -64,7 +64,7 @@ func leakRig(t *testing.T, r *rig, keys httpwire.IdempotencyStore, scan jobhttp.
 	}
 	log := &lockedBuffer{}
 	opts := append(fixtureOptions(t, keys), httpwire.WithLogger(slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))))
-	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex), s, b), opts...)
+	api, err := httpwire.New(table, append(bindings(t, r.ex), s, b), opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

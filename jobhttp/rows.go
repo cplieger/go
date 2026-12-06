@@ -2,6 +2,7 @@ package jobhttp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"time"
@@ -59,9 +60,9 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 		{
 			Name: RowCancel, Method: http.MethodPost, Path: "/jobs/{id}/cancel", Access: write,
 			Summary:     "Cancel a job",
-			Description: "Ends a queued job without running it, or stops a running one at the phase it reached; stopping is true while the job has still to return.",
+			Description: "Ends a queued job without running it, or stops a running one at the phase it reached; stopping is true while the job has still to return. Only the job's starter or an admin may cancel it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
 			Params:      reflect.TypeFor[JobParams](), Response: reflect.TypeFor[Stopping](),
-			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotCancellable, codeCommitting},
+			Codes: []httpserver.ErrorCode{codeUnknownJob, codeNotOwned, codeNotCancellable, codeCommitting},
 		},
 		{
 			Name: RowWake, Method: http.MethodPost, Path: "/jobs/{id}/wake", Access: write,
@@ -83,7 +84,13 @@ func Endpoints(read, write httpwire.Access) []httpwire.Endpoint {
 
 // Bindings answers the handlers of the rows Endpoints declares, bound by
 // their names, over e and its Records, which e must be configured with.
-func Bindings[P any](e *scheduler.Executor[P]) []httpwire.Binding {
+// admin reports whether the request's caller may cancel any job; jobs.cancel
+// lets every other caller cancel only a job whose Owner is its credential.
+// It refuses a nil admin.
+func Bindings[P any](e *scheduler.Executor[P], admin func(ctx context.Context) bool) ([]httpwire.Binding, error) {
+	if e == nil || admin == nil {
+		return nil, errors.New("jobhttp: Bindings needs an executor and an admin predicate")
+	}
 	r := e.Records()
 	return []httpwire.Binding{
 		httpwire.Bind(RowList, func(ctx context.Context, c httpwire.Call[httpwire.None, ListQuery, httpwire.None, httpwire.None]) (JobList, error) {
@@ -116,12 +123,7 @@ func Bindings[P any](e *scheduler.Executor[P]) []httpwire.Binding {
 			return history(ctx, r, &c)
 		}),
 		httpwire.Bind(RowCancel, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Stopping, error) {
-			id := scheduler.ID(c.Params.ID)
-			stopping, err := e.Cancel(ctx, id)
-			if err != nil {
-				return Stopping{}, refusal(err)
-			}
-			return Stopping{Stopping: stopping}, nil
+			return cancel(ctx, e, r, admin, scheduler.ID(c.Params.ID))
 		}),
 		httpwire.Bind(RowWake, func(ctx context.Context, c httpwire.Call[JobParams, httpwire.None, httpwire.None, httpwire.None]) (Job, error) {
 			return wake(ctx, e, r, scheduler.ID(c.Params.ID))
@@ -132,7 +134,30 @@ func Bindings[P any](e *scheduler.Executor[P]) []httpwire.Binding {
 			}
 			return httpwire.None{}, nil
 		}),
+	}, nil
+}
+
+// cancel answers jobs.cancel: an admin cancels any job, every other caller
+// only one whose Owner is its credential, so a job with no person owner is
+// an admin's alone. A caller who is not an admin is answered job_unknown for
+// an id no record holds, as jobs.get answers it.
+func cancel[P any](ctx context.Context, e *scheduler.Executor[P], r scheduler.Records, admin func(context.Context) bool, id scheduler.ID) (Stopping, error) {
+	if !admin(ctx) {
+		rec, ok, err := r.Get(ctx, id)
+		switch {
+		case err != nil:
+			return Stopping{}, storeRefusal(err)
+		case !ok:
+			return Stopping{}, refusal(scheduler.ErrUnknownJob)
+		case rec.Owner == "" || rec.Owner != httpwire.CredentialOf(ctx):
+			return Stopping{}, &httpwire.Error{Code: codeNotOwned, Message: "the job was started by another caller"}
+		}
 	}
+	stopping, err := e.Cancel(ctx, id)
+	if err != nil {
+		return Stopping{}, refusal(err)
+	}
+	return Stopping{Stopping: stopping}, nil
 }
 
 // wake answers jobs.wake: the woken job from its record, job_not_yielded

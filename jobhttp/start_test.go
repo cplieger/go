@@ -275,7 +275,7 @@ func TestStartResendPastTheStoreAnswersItsJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(r.ex), r.starts(t)...), fixtureOptions(t, forgetful{})...); err != nil {
+	if r.api, err = httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, forgetful{})...); err != nil {
 		t.Fatal(err)
 	}
 	running := r.start(t, `{"target":"a","mode":"block"}`, "k1")
@@ -325,7 +325,7 @@ func TestStartAnswersTheAdmittedJobWithoutARead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(ex), scan, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
+	if r.api, err = httpwire.New(table, append(bindings(t, ex), scan, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"k1", "k1"} {
@@ -458,7 +458,7 @@ func TestStartJoiningAnEndedJobInsideFreshAnswersJobRecent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(ex), start, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
+	if r.api, err = httpwire.New(table, append(bindings(t, ex), start, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
 		t.Fatal(err)
 	}
 

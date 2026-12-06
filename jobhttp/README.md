@@ -37,7 +37,12 @@ scan, err := jobhttp.BindStart(ex, "scans.start", scanKind, scheduler.TriggerAPI
 if err != nil {
     return err
 }
-api, err := httpwire.New(table, append(jobhttp.Bindings(ex), scan),
+// isAdmin reports whether the request's caller may cancel any job.
+rows, err := jobhttp.Bindings(ex, isAdmin)
+if err != nil {
+    return err
+}
+api, err := httpwire.New(table, append(rows, scan),
     httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: jobhttp.Keys(ex, appKeys, "scans.start")}),
     // WithSchema, WithGuard, WithHold, WithFeed and the rest of your options
 )

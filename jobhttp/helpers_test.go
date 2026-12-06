@@ -203,7 +203,7 @@ func (r *rig) build(t *testing.T) *httpwire.API {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := httpwire.New(table, append(jobhttp.Bindings(r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...)
+	api, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -414,3 +414,18 @@ var errDisk = errors.New("disk on fire")
 type sliceError []string
 
 func (e sliceError) Error() string { return strings.Join(e, " ") }
+
+// admin is the fixture's admin credential: it may cancel any job.
+const admin = "s:root"
+
+func isAdmin(ctx context.Context) bool { return httpwire.CredentialOf(ctx) == admin }
+
+// bindings answers the job rows' bindings over ex with the fixture's admin.
+func bindings(t *testing.T, ex *scheduler.Executor[payload]) []httpwire.Binding {
+	t.Helper()
+	b, err := jobhttp.Bindings(ex, isAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

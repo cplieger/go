@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -64,7 +65,7 @@ func TestNewRefusesHalfTheRows(t *testing.T) {
 		t.Error("New(the job rows with no Bindings) answered no error")
 	}
 	table.Endpoints = table.Endpoints[len(jobhttp.Endpoints(wirefixture.Read, wirefixture.Write)):]
-	if _, err := httpwire.New(table, append(jobhttp.Bindings(r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...); err == nil {
+	if _, err := httpwire.New(table, append(bindings(t, r.ex), r.starts(t)...), fixtureOptions(t, fixtureKeys(r.ex))...); err == nil {
 		t.Error("New(Bindings with no job rows) answered no error")
 	}
 }
@@ -535,4 +536,47 @@ func TestLiveFieldsFollowTheRecordState(t *testing.T) {
 	y := r.start(t, `{"target":"y","mode":"yield"}`, "k2")
 	eventually(t, "the scan yields", func() bool { return !r.ex.Live()[scheduler.ID(y.ID)].Until.IsZero() })
 	check(t, y.ID, "a yielded")
+}
+
+func TestCancelIsTheOwnersOrAnAdmins(t *testing.T) {
+	r := newRig(t, memrecords.New())
+	cancel := func(id, cred string) *httptest.ResponseRecorder {
+		return r.do(http.MethodPost, "/api/jobs/"+id+"/cancel", "", cred, "")
+	}
+	refused := func(what string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusForbidden || code(t, rec) != "job_not_owned" {
+			t.Errorf("%s = %d %s, want 403 job_not_owned", what, rec.Code, rec.Body)
+		}
+	}
+
+	mine := r.start(t, `{"target":"a","mode":"block"}`, "k1")
+	eventually(t, "alice's scan runs", func() bool { return r.state(t, mine.ID) == scheduler.StateRunning })
+	refused("bob cancelling alice's job", cancel(mine.ID, "s:bob"))
+	if got := r.state(t, mine.ID); got != scheduler.StateRunning {
+		t.Errorf("alice's job after bob's cancel is %s, want running", got)
+	}
+	if rec := cancel(mine.ID, ""); rec.Code != http.StatusOK {
+		t.Errorf("alice cancelling her own job = %d %s, want 200", rec.Code, rec.Body)
+	}
+	eventually(t, "alice's scan ends", func() bool { return r.state(t, mine.ID) == scheduler.StateEnded })
+
+	other := r.start(t, `{"target":"b","mode":"block"}`, "k2")
+	if rec := cancel(other.ID, admin); rec.Code != http.StatusOK {
+		t.Errorf("the admin cancelling alice's job = %d %s, want 200", rec.Code, rec.Body)
+	}
+
+	timer, err := r.ex.Start(context.Background(), scheduler.Job[payload]{Kind: scanKind, Scope: "target:t", Trigger: scheduler.TriggerSchedule, Payload: payload{Mode: modeBlock}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := string(timer.Job)
+	refused("alice cancelling a timer job", cancel(id, ""))
+	if rec := cancel(id, admin); rec.Code != http.StatusOK {
+		t.Errorf("the admin cancelling a timer job = %d %s, want 200", rec.Code, rec.Body)
+	}
+
+	if _, err := jobhttp.Bindings(r.ex, nil); err == nil {
+		t.Error("Bindings with no admin predicate = nil error, want a refusal")
+	}
 }

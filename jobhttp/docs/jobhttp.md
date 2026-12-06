@@ -7,7 +7,7 @@ jobhttp declares a `scheduler.Executor`'s jobs as `httpwire` rows. This page cov
 The rows come in httpwire's two halves:
 
 - `Endpoints(read, write)` answers the rows for a table. It needs no executor, so wiregen reads the table at `go generate`.
-- `Bindings(e)` answers their handlers for `httpwire.New`, matched by name. They read the `scheduler.Records` the executor was configured with, through `e.Records()`.
+- `Bindings(e, admin)` answers their handlers for `httpwire.New`, matched by name. They read the `scheduler.Records` the executor was configured with, through `e.Records()`. `admin` reports whether the request's caller may cancel any job (see `jobs.cancel`); `Bindings` refuses a nil one.
 
 Append both on each table that serves them, the product table and the admin table alike.
 
@@ -38,6 +38,7 @@ A kind, a phase and a reason code are the app's own, so they stay strings.
 - `jobs.list` and `jobs.get` merge `Executor.Live()` over the records by id. `position` (queued jobs only), `done`, `total` and `until` (running jobs only) come from the live job of that id, so a job that is not live carries none of them. The record's state decides which are taken: a job the executor moved between the two reads answers its record's state with that state's fields only, so an ended job never carries progress and a queued one never carries `until`.
 - `jobs.history` pages forward and backward with `next_cursor` and `prev_cursor`, and answers `offset` and the exact `total` of jobs matching the query at that read. The store's cursor is sealed by httpwire, which binds it to the row, the query and the owner. A cursor the store cannot use answers `cursor_invalid`.
 - `jobs.cancel` ends a queued job without running it, or stops a running one at the phase it reached. `stopping` is `Executor.Cancel`'s answer, passed through as it is: true while the job has still to return.
+- Only the job's starter, the caller whose `httpwire.CredentialOf` is the job's `Owner`, or an admin may cancel it; any other caller is answered `403 job_not_owned` and the job runs on. A job with no person owner, such as a scheduled one, is cancellable by an admin only. The admin test is the predicate the app passes to `Bindings`, `func(ctx context.Context) bool`; it is required, so no default lets every caller cancel. A caller who is not an admin gets `job_unknown` for an id no record holds.
 - `jobs.wake` brings a yielded job's return to its slot forward to now with `Executor.Wake`, and answers the job. A job that is not yielded answers `job_not_yielded`. The row is `Keyed`, so the table needs `WithHold`, and a resend with the same `Idempotency-Key` answers the first wake.
 - Instants are RFC 3339 strings that keep the record's fraction of a second.
 
@@ -70,6 +71,7 @@ A start row is the app's own: it decides the path, the access and the request bo
 | `job_recent` | 429 | the window's end | the kind ran this scope too recently |
 | `job_running` | 409 | | a job of this scope is already queued or running |
 | `job_unknown` | 404 | | no job has this id |
+| `job_not_owned` | 403 | | the caller neither started the job nor is an admin |
 | `job_not_cancellable` | 409 | | the job has ended |
 | `job_committing` | 409 | 5 s | the job is writing its result |
 | `job_not_yielded` | 409 | | the job is queued, running or ended, not waiting to return |

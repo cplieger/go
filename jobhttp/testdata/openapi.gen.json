@@ -1488,7 +1488,7 @@
     },
     "/api/jobs/{id}/cancel": {
       "post": {
-        "description": "Ends a queued job without running it, or stops a running one at the phase it reached; stopping is true while the job has still to return.",
+        "description": "Ends a queued job without running it, or stops a running one at the phase it reached; stopping is true while the job has still to return. Only the job's starter or an admin may cancel it, and a scheduled job only an admin; any other caller is refused with job_not_owned.",
         "operationId": "jobs.cancel",
         "parameters": [
           {
@@ -1566,7 +1566,7 @@
                 }
               }
             },
-            "description": "Forbidden: cross_origin_refused, auth_forbidden, host_not_allowed",
+            "description": "Forbidden: job_not_owned, cross_origin_refused, auth_forbidden, host_not_allowed",
             "x-error-codes": {
               "auth_forbidden": {
                 "no_effect": false,
@@ -1581,6 +1581,11 @@
               "host_not_allowed": {
                 "no_effect": false,
                 "remediation": "Use one of the server's configured host names.",
+                "status": 403
+              },
+              "job_not_owned": {
+                "no_effect": true,
+                "remediation": "Ask the job's starter or an admin to cancel it.",
                 "status": 403
               }
             }

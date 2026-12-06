@@ -29,6 +29,7 @@ func TestCodeSpecs(t *testing.T) {
 		"job_running":         {http.StatusConflict, true},
 		"job_unknown":         {http.StatusNotFound, true},
 		"job_not_cancellable": {http.StatusConflict, true},
+		"job_not_owned":       {http.StatusForbidden, true},
 		"job_committing":      {http.StatusConflict, true},
 		"line_unknown":        {http.StatusNotFound, true},
 		"proposal_unknown":    {http.StatusNotFound, true},
@@ -129,6 +130,14 @@ func TestCodesMapErrors(t *testing.T) {
 			eventually(t, "the scan ends", func() bool { return r.state(t, j.ID) == scheduler.StateEnded })
 			return http.MethodPost, "/api/jobs/" + j.ID + "/cancel", ""
 		}, "job_not_cancellable", 409, 0},
+		{"job_not_owned", func(t *testing.T, r *rig) (string, string, string) {
+			rec := r.do(http.MethodPost, "/api/scans", `{"target":"o","mode":"block"}`, "s:bob", "o1")
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("bob's start = %d %s, want 202", rec.Code, rec.Body)
+			}
+			j := decode[jobhttp.Job](t, rec)
+			return http.MethodPost, "/api/jobs/" + j.ID + "/cancel", ""
+		}, "job_not_owned", 403, 0},
 		{"job_committing", func(t *testing.T, r *rig) (string, string, string) {
 			j := r.start(t, `{"target":"commit","mode":"commit"}`, "c1")
 			eventually(t, "the scan commits", func() bool { return r.record(t, j.ID).Phase == "committing" })

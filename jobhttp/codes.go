@@ -18,6 +18,7 @@ const (
 	codeRunning         httpserver.ErrorCode = "job_running"
 	codeUnknownJob      httpserver.ErrorCode = "job_unknown"
 	codeNotCancellable  httpserver.ErrorCode = "job_not_cancellable"
+	codeNotOwned        httpserver.ErrorCode = "job_not_owned"
 	codeCommitting      httpserver.ErrorCode = "job_committing"
 	codeUnknownLine     httpserver.ErrorCode = "line_unknown"
 	codeUnknownProposal httpserver.ErrorCode = "proposal_unknown"
@@ -35,6 +36,7 @@ func CodeSpecs() map[httpserver.ErrorCode]httpserver.CodeSpec {
 		codeRunning:         {Status: http.StatusConflict, Remediation: "List the jobs of this kind for the job already queued or running in this scope; start again once it has ended.", NoEffect: true},
 		codeUnknownJob:      {Status: http.StatusNotFound, Remediation: "List the jobs again; no job has this id.", NoEffect: true},
 		codeNotCancellable:  {Status: http.StatusConflict, Remediation: "Read the job again; it has ended.", NoEffect: true},
+		codeNotOwned:        {Status: http.StatusForbidden, Remediation: "Ask the job's starter or an admin to cancel it.", NoEffect: true},
 		codeCommitting:      {Status: http.StatusConflict, Remediation: "The job is writing its result and will end shortly; read it after the Retry-After delay.", NoEffect: true},
 		codeUnknownLine:     {Status: http.StatusNotFound, Remediation: "Read the job again; it has no line of this number.", NoEffect: true},
 		codeUnknownProposal: {Status: http.StatusNotFound, Remediation: "Run the job that proposes it again; the proposal expired or was never held.", NoEffect: true},
