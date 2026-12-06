@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"mime"
 	"net/http"
@@ -52,6 +53,7 @@ type transportAnswer struct {
 	Data         json.RawMessage    `json:"data"`
 	Detail       json.RawMessage    `json:"detail"`
 	Status       int                `json:"status"`
+	Base64       bool               `json:"base64"`
 }
 
 // keepsWire reports whether the answer carries the fixture's own Wire-Version,
@@ -273,6 +275,36 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 	}
 	if len(f.ErrorCodes) == 0 {
 		t.Fatalf("%s holds no errorCodes", transportFile)
+	}
+}
+
+// A JSON refusal the client must answer unexpected, under the fixture's own
+// Wire-Version, is one the Go DecodeEnvelope refuses too.
+func TestTransportFixtureUnexpectedEnvelopesAreRefused(t *testing.T) {
+	f, _ := readTransport(t)
+	checked := 0
+	for _, c := range f.Cases {
+		a := c.last()
+		if a == nil || a.Kind != "raw" || c.Want.Failure != "unexpected" || a.Status < 400 || a.Status > 599 {
+			continue
+		}
+		if ct, wv := a.Headers["Content-Type"], a.Headers["Wire-Version"]; ct == nil || *ct != "application/json" || wv == nil || *wv != f.WireVersion {
+			continue
+		}
+		body := []byte(a.Body)
+		if a.Base64 {
+			var err error
+			if body, err = base64.StdEncoding.DecodeString(a.Body); err != nil {
+				t.Fatalf("%s: %v", c.Name, err)
+			}
+		}
+		checked++
+		if env, err := httpwire.DecodeEnvelope(body); err == nil {
+			t.Errorf("%s: wants unexpected, DecodeEnvelope reads %+v", c.Name, env)
+		}
+	}
+	if checked < 3 {
+		t.Errorf("%d JSON refusals the client answers unexpected; want at least 3", checked)
 	}
 }
 

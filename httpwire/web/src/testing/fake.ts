@@ -641,7 +641,8 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         ...(r.upstream === undefined ? {} : { upstream: r.upstream }),
         ...(r.detail === undefined ? {} : { detail: r.detail }),
       };
-      if (decodeEnvelope({ ...base, ...extra, request_id: "fake-0" }) === undefined) {
+      const probe = JSON.stringify({ ...base, ...extra, request_id: "fake-0" });
+      if (decodeEnvelope(new TextEncoder().encode(probe)) === undefined) {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);
       }
       // RFC 9110 section 10.2.3: delay-seconds, rounded up as the Go writer rounds.

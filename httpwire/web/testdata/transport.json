@@ -4145,6 +4145,88 @@
       }
     },
     {
+      "name": "a member named twice in a JSON success is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\",\"text\":\"second\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "an envelope naming a member twice is unexpected",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 404,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"No such note.\",\"remediation\":\"Check the path; nothing is served at it.\",\"request_id\":\"req-1\",\"code\":\"not_found\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 404
+      }
+    },
+    {
       "name": "9007199254740993 in a JSON success is decode",
       "spec": {
         "method": "GET",

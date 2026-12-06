@@ -1,3 +1,5 @@
+import { parseJSON } from "./json.js";
+
 /** One refused field: its path in the request, its code and a sentence for the user. */
 export interface FieldError {
   /** The field's path: a body's dotted members and `[i]` items (empty for the whole body), or a query key or header name. */
@@ -62,8 +64,7 @@ export interface ErrorEnvelope {
 }
 
 // The bounds the Go writer and DecodeEnvelope hold too; string lengths are UTF-8 bytes.
-/** @internal The UTF-8 byte bound on every string member but reason and upstream.message, which have their own. */
-export const MAX_STRING = 4096;
+const MAX_STRING = 4096;
 const MAX_REASON = 64;
 const MAX_FIELDS = 100;
 const MAX_UPSTREAM_MESSAGE = 512;
@@ -75,9 +76,10 @@ const CODE = /^[a-z0-9_]+$/;
 const utf8 = new TextEncoder();
 
 type Members = Readonly<Record<string, unknown>>;
+// The members whose number token parseJSON found rounded, by the object holding them.
+type Rounded = WeakMap<object, Set<string>>;
 
-/** @internal Reports whether v is a JSON object, not null or an array. */
-export function isObject(v: unknown): v is Members {
+function isObject(v: unknown): v is Members {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
@@ -89,21 +91,33 @@ function str(o: Members, name: string, limit: number): string | undefined {
   return typeof v === "string" && utf8.encode(v).length <= limit ? v : undefined;
 }
 
-/** @internal Answers the value of o's member name when it is a code of at most limit bytes, else undefined. */
-export function code(o: Members, name: string, limit: number): string | undefined {
+function code(o: Members, name: string, limit: number): string | undefined {
   const v = str(o, name, limit);
   return v !== undefined && CODE.test(v) ? v : undefined;
 }
 
-function integer(v: unknown, lo: number, hi: number): number | undefined {
-  if (typeof v !== "number" || !Number.isInteger(v) || v < lo || v > hi) {
+function integer(
+  o: Members,
+  name: string,
+  lo: number,
+  hi: number,
+  rounded: Rounded,
+): number | undefined {
+  const v = o[name];
+  if (
+    typeof v !== "number" ||
+    !Number.isInteger(v) ||
+    v < lo ||
+    v > hi ||
+    rounded.get(o)?.has(name) === true
+  ) {
     return undefined;
   }
   // -0 answers 0, as Go's integer conversion does.
   return v === 0 ? 0 : v;
 }
 
-function decodeFields(v: unknown): FieldError[] | undefined {
+function decodeFields(v: unknown, rounded: Rounded): FieldError[] | undefined {
   if (!Array.isArray(v) || v.length > MAX_FIELDS) {
     return undefined;
   }
@@ -120,7 +134,7 @@ function decodeFields(v: unknown): FieldError[] | undefined {
     }
     const f: FieldError = { path, code: c, message };
     if (Object.hasOwn(item, "range")) {
-      const r = decodeRange(item["range"], c);
+      const r = decodeRange(item["range"], c, rounded);
       if (r === undefined) {
         return undefined;
       }
@@ -131,7 +145,7 @@ function decodeFields(v: unknown): FieldError[] | undefined {
   return out;
 }
 
-function decodeRange(v: unknown, fieldCode: string): FieldRange | undefined {
+function decodeRange(v: unknown, fieldCode: string, rounded: Rounded): FieldRange | undefined {
   if (fieldCode !== "range" || !isObject(v)) {
     return undefined;
   }
@@ -142,7 +156,7 @@ function decodeRange(v: unknown, fieldCode: string): FieldRange | undefined {
   const r: FieldRange = { of: of as FieldRange["of"] };
   for (const name of ["min", "max"] as const) {
     if (Object.hasOwn(v, name)) {
-      const n = integer(v[name], -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+      const n = integer(v, name, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, rounded);
       if (n === undefined) {
         return undefined;
       }
@@ -181,13 +195,13 @@ function detailString(s: string): boolean {
 }
 
 /**
- * @internal Answers v when it holds the detail bounds the Go writer cleans to: one object, every
+ * Answers v when it holds the detail bounds the Go writer cleans to: one object, every
  * string and member name well-formed UTF-16 and one line of at most 512 UTF-8 bytes, every number
  * finite, at most 100 members per object and
  * 100 items per array, nesting at most 8 deep, and JSON.stringify(v) at most MAX_DETAIL_BYTES
  * UTF-8 bytes; else undefined. It walks with its own stack, as wellFormed does.
  */
-export function boundDetail(v: unknown): Members | undefined {
+function boundDetail(v: unknown): Members | undefined {
   if (!isObject(v)) {
     return undefined;
   }
@@ -218,8 +232,7 @@ export function boundDetail(v: unknown): Members | undefined {
   return utf8.encode(JSON.stringify(v)).length <= MAX_DETAIL_BYTES ? v : undefined;
 }
 
-/** @internal Answers v as an envelope's upstream member, or undefined when it breaks the member's rules. */
-export function decodeUpstream(v: unknown): ErrorEnvelope["upstream"] {
+function decodeUpstream(v: unknown, rounded: Rounded): ErrorEnvelope["upstream"] {
   if (!isObject(v)) {
     return undefined;
   }
@@ -231,16 +244,16 @@ export function decodeUpstream(v: unknown): ErrorEnvelope["upstream"] {
   if (!Object.hasOwn(v, "status")) {
     return { service, message };
   }
-  const status = integer(v["status"], 100, 599);
+  const status = integer(v, "status", 100, 599, rounded);
   return status === undefined ? undefined : { service, status, message };
 }
 
 /**
- * @internal Reports whether every string and member name under v is well-formed UTF-16, as Go's
+ * Reports whether every string and member name under v is well-formed UTF-16, as Go's
  * decoders require of a body's bytes (RFC 8259 section 8.2). It walks with its own stack, since
  * JSON.parse admits nesting deep enough to overflow a recursive walk.
  */
-export function wellFormed(v: unknown): boolean {
+function wellFormed(v: unknown): boolean {
   const stack: unknown[] = [v];
   while (stack.length > 0) {
     const x = stack.pop();
@@ -265,14 +278,24 @@ export function wellFormed(v: unknown): boolean {
 }
 
 /**
- * Decodes an error body by the Go DecodeEnvelope's rules: strings well-formed UTF-16; code,
- * message, remediation and request_id present strings; code, reason and upstream.service in the
- * code grammar; reason at most 64 bytes, fields 100 entries, upstream.message 512 bytes, any other
- * string 4 KiB; retry_after_ms an integer from 0 to 2^53 - 1, upstream.status one from 100 to 599;
- * a range by FieldRange's rules; detail in boundDetail's bounds, answered as measured. A member
- * present with any other value (null, undefined) answers undefined; an unknown one is dropped.
+ * Decodes an error body's bytes by the Go DecodeEnvelope's rules: one JSON object of UTF-8 text,
+ * each member named once per object, strings well-formed UTF-16; code, message, remediation and
+ * request_id present strings; code, reason and upstream.service in the code grammar; reason at
+ * most 64 bytes, fields 100 entries, upstream.message 512 bytes, other strings 4 KiB;
+ * retry_after_ms an integer from 0 to 2^53 - 1 and upstream.status one from 100 to 599, each
+ * written as that integer; a range by FieldRange's rules; detail in boundDetail's bounds. A null
+ * member breaks its rule and an unknown one is dropped; anything else answers undefined.
  */
-export function decodeEnvelope(v: unknown): ErrorEnvelope | undefined {
+export function decodeEnvelope(body: BufferSource): ErrorEnvelope | undefined {
+  const rounded: Rounded = new WeakMap();
+  let v: unknown;
+  try {
+    v = parseJSON(body, (holder, key) => {
+      rounded.set(holder, (rounded.get(holder) ?? new Set()).add(key));
+    });
+  } catch {
+    return undefined;
+  }
   if (!isObject(v) || !wellFormed(v)) {
     return undefined;
   }
@@ -297,21 +320,21 @@ export function decodeEnvelope(v: unknown): ErrorEnvelope | undefined {
     env.reason = reason;
   }
   if (Object.hasOwn(v, "fields")) {
-    const fields = decodeFields(v["fields"]);
+    const fields = decodeFields(v["fields"], rounded);
     if (fields === undefined) {
       return undefined;
     }
     env.fields = fields;
   }
   if (Object.hasOwn(v, "retry_after_ms")) {
-    const ms = integer(v["retry_after_ms"], 0, Number.MAX_SAFE_INTEGER);
+    const ms = integer(v, "retry_after_ms", 0, Number.MAX_SAFE_INTEGER, rounded);
     if (ms === undefined) {
       return undefined;
     }
     env.retry_after_ms = ms;
   }
   if (Object.hasOwn(v, "upstream")) {
-    const upstream = decodeUpstream(v["upstream"]);
+    const upstream = decodeUpstream(v["upstream"], rounded);
     if (upstream === undefined) {
       return undefined;
     }

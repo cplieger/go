@@ -22,7 +22,7 @@ The wire version is the first 16 lowercase hex characters of the SHA-256 of the 
 
 ## The error envelope
 
-Every refusal is one JSON object, decoded by the same rules in Go (`DecodeEnvelope`) and TypeScript (`decodeEnvelope`).
+Every refusal is one JSON object, decoded from its bytes by the same rules in Go (`DecodeEnvelope`) and TypeScript (`decodeEnvelope`): UTF-8 text with no byte order mark, naming no member twice in any object ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493) section 2.3), and each integer member written as that integer, so `1.00000000000000001` is no `retry_after_ms`.
 
 | Member | Rule |
 | --- | --- |

@@ -251,6 +251,7 @@ func handCases() map[string]envelopeFixture {
 		"valid-detail-members-at-cap":   envelopeBody(member{"detail", detailMembers(100)}),
 		"valid-detail-items-at-cap":     envelopeBody(member{"detail", detailItems(100)}),
 		"valid-detail-depth-at-cap":     envelopeBody(member{"detail", detailDepth(8)}),
+		"valid-detail-number-rounded":   envelopeBody(member{"detail", `{"n":1.00000000000000001}`}),
 	}
 	refused := map[string]string{
 		"refused-not-json":                    `{"code":`,
@@ -268,6 +269,10 @@ func handCases() map[string]envelopeFixture {
 		"refused-message-null":                envelopeBody(member{"message", `null`}),
 		"refused-message-lone-surrogate":      envelopeBody(member{"message", `"a\ud800"`}),
 		"refused-unknown-member-surrogate":    envelopeBody(member{"extra", `{"\udc00":1}`}),
+		"refused-member-repeated":             `{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","code":"conflict"}`,
+		"refused-member-repeated-nested":      envelopeBody(member{"extra", `{"a":1,"\u0061":2}`}),
+		"refused-byte-order-mark":             "\ufeff" + envelopeBody(),
+		"refused-retry-after-rounded":         envelopeBody(member{"retry_after_ms", `1.00000000000000001`}),
 		"refused-string-over-cap":             envelopeBody(member{"message", quoted(at4KiB + "a")}),
 		"refused-request-id-over-cap":         envelopeBody(member{"request_id", quoted(strings.Repeat("r", 4097))}),
 		"refused-reason-null":                 envelopeBody(member{"reason", `null`}),

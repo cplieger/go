@@ -27,7 +27,7 @@ const res = await fetch(`/api/items/${item.id}`, {
   body: JSON.stringify({ name }),
 });
 if (!res.ok) {
-  const env = decodeEnvelope(await res.json().catch(() => undefined));
+  const env = decodeEnvelope(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
   showRefusal(env?.code ?? "unknown", env?.remediation, env?.request_id);
 }
 
@@ -36,7 +36,7 @@ addRow(item.name, parseInstant(item.created_at));
 
 ## The main entry
 
-- `decodeEnvelope(v)` reads an error body by the rules the Go `DecodeEnvelope` holds, and answers `undefined` for anything else, so a body from a proxy or an older server is never read as a refusal. `code`, `message`, `remediation` and `request_id` are always present; `reason`, `fields`, `retry_after_ms`, `upstream` and `detail` only when the server sent them. A `range` field carries `range`, the bound it broke (`min`, `max`, and `of`, one of `RANGE_UNITS`). `detail` is the code's typed detail, one object whose strings are single lines of at most 512 bytes and whose JSON is at most `MAX_DETAIL_BYTES`. `upstream.message` and `detail` are another service's words: show them only as quoted text under your own sentence. `WIRE_CODES` lists the codes the Go catalog holds at its start, with the `httpserver/v2` version this release requires, and `SCHEMA_FIELD_CODES` the codes its decoder writes into `fields[].code`.
+- `decodeEnvelope(body)` reads an error body's bytes (an `ArrayBuffer` or a view, as `res.arrayBuffer()` answers) by the rules the Go `DecodeEnvelope` holds, an object naming a member twice refused as Go refuses it, and answers `undefined` for anything else, so a body from a proxy or an older server is never read as a refusal. `code`, `message`, `remediation` and `request_id` are always present; `reason`, `fields`, `retry_after_ms`, `upstream` and `detail` only when the server sent them. A `range` field carries `range`, the bound it broke (`min`, `max`, and `of`, one of `RANGE_UNITS`). `detail` is the code's typed detail, one object whose strings are single lines of at most 512 bytes and whose JSON is at most `MAX_DETAIL_BYTES`. `upstream.message` and `detail` are another service's words: show them only as quoted text under your own sentence. `WIRE_CODES` lists the codes the Go catalog holds at its start, with the `httpserver/v2` version this release requires, and `SCHEMA_FIELD_CODES` the codes its decoder writes into `fields[].code`.
 - `ifMatchHeader(tag)` writes the `If-Match` value for a tag a read answered, `<16 lowercase hex>.<revision>`, and answers `undefined` for anything else, so a tag that was never a server's is never sent.
 - `parseInstant(text)` reads an RFC 3339 `date-time` as a Go server writes it (uppercase `T`, 0 to 9 fraction digits, `Z` or a `±hh:mm` offset) as Unix milliseconds, truncating past the third fraction digit; any other text throws a `SyntaxError` naming it. `Date.parse` is specified only for exactly three fraction digits, so compare instants through `parseInstant`, never as text, and give a `<time datetime>` `new Date(parseInstant(text)).toISOString()`.
 - `WIRE_VERSION_HEADER`, `IDEMPOTENCY_HEADER` and `REQUEST_ID_HEADER` are the header names both halves use.
@@ -74,7 +74,7 @@ for (const c of TRANSPORT_FIXTURE.cases) {
 
 The package ships TypeScript source and calls only web-platform APIs, so it runs wherever that source is compiled or read as TypeScript:
 
-- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older.
+- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older. `decodeEnvelope` refuses an integer member's rounded token only where a `JSON.parse` reviver receives the token's source (Chrome 114, Firefox 135, Safari 18.4, Node.js 21); an older browser skips that one check.
 - **Node.js**: both entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both entries in Node.js with no DOM. It needs Node.js 22, the first release with all of ES2024. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
 - **Deno**: install from JSR, which rewrites the source's `.js` import specifiers to its `.ts` files at publish.
 - **Bun**: reads the source from either registry as it is.

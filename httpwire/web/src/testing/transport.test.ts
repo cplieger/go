@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decodeEnvelope } from "../envelope.js";
+import { parseJSON } from "../json.js";
 import {
   createFakeServer,
   serveTransportCase,
@@ -69,48 +70,11 @@ function retryAfterHeader(h: Headers): number | undefined {
   return Math.max(0, at - Date.now());
 }
 
-// The exact value of a JSON number token when it is an integer, so a token rounding onto a safe
-// integer is told apart from the integer itself.
-function exactInteger(source: string): bigint | undefined {
-  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(source);
-  if (m === null) {
-    return undefined;
-  }
-  const frac = m[3] ?? "";
-  const digits = BigInt((m[2] ?? "") + frac);
-  const exp = Number(m[4] ?? "0") - frac.length;
-  if (Math.abs(exp) > 400) {
-    return digits === 0n ? 0n : undefined;
-  }
-  let n: bigint;
-  if (exp >= 0) {
-    n = digits * 10n ** BigInt(exp);
-  } else {
-    const p = 10n ** BigInt(-exp);
-    if (digits % p !== 0n) {
-      return undefined;
-    }
-    n = digits / p;
-  }
-  return m[1] === "-" ? -n : n;
-}
-
-function parseJSON(buf: ArrayBuffer): unknown {
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
-  return JSON.parse(text, (_key, value: unknown, context?: { readonly source?: string }) => {
-    const source = context?.source;
-    if (typeof value !== "number" || source === undefined) {
-      return value;
-    }
-    // An integer token past the safe range rounds onto a neighbour, as 9007199254740993 does.
-    if (/^-?\d+$/.test(source) && !Number.isSafeInteger(value)) {
-      throw new SyntaxError(`${source} is not a safe integer`);
-    }
-    if (Number.isSafeInteger(value) && exactInteger(source) !== BigInt(value)) {
-      throw new SyntaxError(`${source} is not the integer ${String(value)}`);
-    }
-    return value;
-  }) as unknown;
+// "Reading a body": a number token that rounds onto an integer is no answer.
+function parseBody(buf: ArrayBuffer): unknown {
+  return parseJSON(buf, () => {
+    throw new SyntaxError("a number token that rounds");
+  });
 }
 
 // Rule 1's checks that a case's spec and options can fail.
@@ -319,8 +283,8 @@ async function choose(
   if (status >= 400 && status <= 599) {
     let env;
     try {
-      env =
-        mediaType(res.headers) === "application/json" ? decodeEnvelope(parseJSON(buf)) : undefined;
+      parseBody(buf);
+      env = mediaType(res.headers) === "application/json" ? decodeEnvelope(buf) : undefined;
     } catch {
       env = undefined;
     }
@@ -367,7 +331,7 @@ function answered(
         if (mediaType(res.headers) !== "application/json" || ep === undefined) {
           return { ok: false, failure: "decode", status };
         }
-        return { ok: true, status, data: ep.decode(parseJSON(buf), status) };
+        return { ok: true, status, data: ep.decode(parseBody(buf), status) };
       case "bytes":
         if (!shape.types.includes(mediaType(res.headers))) {
           return { ok: false, failure: "decode", status };
@@ -514,6 +478,8 @@ describe("TRANSPORT_FIXTURE", () => {
       "a cancel during the body with a timeout pending is cancelled, sent",
       "invalid UTF-8 in a JSON success is decode",
       "invalid UTF-8 in an envelope is unexpected",
+      "a member named twice in a JSON success is decode",
+      "an envelope naming a member twice is unexpected",
       "9007199254740993 in a JSON success is decode",
       "1.00000000000000001 in a JSON success is decode",
       "9007199254740991 in a JSON success is ok",
@@ -583,7 +549,7 @@ describe("TRANSPORT_FIXTURE", () => {
     }
     let env;
     try {
-      env = decodeEnvelope(JSON.parse(rawText(a)));
+      env = decodeEnvelope(new TextEncoder().encode(rawText(a)));
     } catch {
       env = undefined;
     }
@@ -697,7 +663,7 @@ describe("serveTransportCase", () => {
       ...INIT,
       method: "PUT",
     });
-    const env = decodeEnvelope(await res.json());
+    const env = decodeEnvelope(await res.arrayBuffer());
     expect(res.status).toBe(catalogStatus("stale_version"));
     expect(env?.code).toBe("stale_version");
     expect(env?.remediation).toBe(TRANSPORT_FIXTURE.errorCodes["stale_version"]?.remediation);

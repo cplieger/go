@@ -238,7 +238,7 @@ describe("refuse", () => {
     expect(r.status).toBe(404);
     expect(r.headers.get("Content-Type")).toBe("application/json");
     expect(r.headers.get("Wire-Version")).toBe(WIRE);
-    const env = decodeEnvelope(await json(r));
+    const env = decodeEnvelope(await r.arrayBuffer());
     expect(env).toEqual({
       code: "job_missing",
       message: "job_missing",
@@ -265,7 +265,9 @@ describe("refuse", () => {
     f.refuse(jobsGet, "job_missing", ms === undefined ? {} : { retryAfterMs: ms });
     const r = await f.fetch("https://x.invalid/api/jobs/a");
     expect(r.headers.get("Retry-After")).toBe(header);
-    expect(decodeEnvelope(await json(r))?.retry_after_ms).toBe(header === null ? undefined : ms);
+    expect(decodeEnvelope(await r.arrayBuffer())?.retry_after_ms).toBe(
+      header === null ? undefined : ms,
+    );
   });
 
   it("refuses a code outside the row's union, naming the row", () => {
@@ -289,7 +291,7 @@ describe("refuse", () => {
     f.refuse(jobsSave, "stale_version", { status: 412 });
     const r = await f.fetch("https://x.invalid/api/jobs", { method: "POST" });
     expect(r.status).toBe(412);
-    expect(decodeEnvelope(await json(r))?.remediation).toBe("");
+    expect(decodeEnvelope(await r.arrayBuffer())?.remediation).toBe("");
   });
 
   // The envelope's bounds, decodeEnvelope's rules (envelope.ts).
@@ -529,7 +531,7 @@ describe("stream", () => {
     f.refuse(streamRow, "sse_unavailable");
     const r = await f.fetch("https://x.invalid/api/events");
     expect(r.status).toBe(503);
-    expect(decodeEnvelope(await json(r))?.code).toBe("sse_unavailable");
+    expect(decodeEnvelope(await r.arrayBuffer())?.code).toBe("sse_unavailable");
   });
 
   it("refuses a push with no connection open", () => {
@@ -767,7 +769,7 @@ describe("the expected account", () => {
     expect(r.headers.get("Wire-Version")).toBe(WIRE);
     expect(r.headers.get("Account-Hint")).toBe('"hintA"');
     expect(r.headers.get("Cache-Control")).toBe("no-store");
-    expect(decodeEnvelope(await json(r))).toMatchObject({
+    expect(decodeEnvelope(await r.arrayBuffer())).toMatchObject({
       code: "account_mismatch",
       request_id: r.headers.get("X-Request-Id"),
     });
@@ -793,7 +795,7 @@ describe("the expected account", () => {
     }
     const r = await f.fetch("https://x.invalid/api/jobs/a", { headers });
     expect(r.status).toBe(409);
-    expect(decodeEnvelope(await json(r))?.code).toBe("account_mismatch");
+    expect(decodeEnvelope(await r.arrayBuffer())?.code).toBe("account_mismatch");
   });
 
   it("passes an Account-Expect naming the resolved account, signed in or out", async () => {

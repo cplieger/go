@@ -6,13 +6,7 @@ import { ENVELOPE_FIXTURES, serveTransportCase, TRANSPORT_FIXTURE } from "./test
 describe("both entries in Node.js", () => {
   it("decodes every envelope fixture as marked", () => {
     for (const f of ENVELOPE_FIXTURES) {
-      let v: unknown;
-      try {
-        v = JSON.parse(f.body);
-      } catch {
-        v = undefined;
-      }
-      expect(decodeEnvelope(v) !== undefined, f.name).toBe(f.valid);
+      expect(decodeEnvelope(new TextEncoder().encode(f.body)) !== undefined, f.name).toBe(f.valid);
     }
   });
 
