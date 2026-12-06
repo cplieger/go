@@ -571,8 +571,7 @@ func collectRefs(v any) []string {
 }
 
 // TestRefPropertyName: the keys of a schema's properties are payload names
-// (JSON Schema 2020-12, 10.3.2.1), so a member named "$ref" is no reference,
-// while a $ref inside a property's schema is still checked.
+// (JSON Schema 2020-12, 10.3.2.1), so a member named "$ref" is no reference.
 func TestRefPropertyName(t *testing.T) {
 	t.Run("a member named $ref generates", func(t *testing.T) {
 		r := newTestRegistry()
@@ -589,71 +588,6 @@ func TestRefPropertyName(t *testing.T) {
 		doc := decodeDoc(t, mustGen(t, r.openapiFile))
 		if got := mustJSON(t, doc["servers"]); got != `[{"url":"http://{$ref}/","variables":{"$ref":{"default":"h"}}}]` {
 			t.Errorf("servers = %s", got)
-		}
-	})
-}
-
-// TestDocumentRefsByRole: references are read by OpenAPI object role (OAS
-// 3.1.0 section 4.8) and, inside a Schema Object, only under keywords whose
-// values are schemas (JSON Schema 2020-12 section 10), so a value elsewhere
-// spelled "$ref" is data.
-func TestDocumentRefsByRole(t *testing.T) {
-	str := map[string]any{"type": "string"}
-	dangling := map[string]any{"$ref": "#/components/schemas/Missing"}
-	doc := func(op, schemas map[string]any) map[string]any {
-		return map[string]any{
-			"openapi":    "3.1.0",
-			"paths":      map[string]any{"/a": map[string]any{"post": op}},
-			"components": map[string]any{"schemas": schemas},
-		}
-	}
-	media := func(schema any) map[string]any {
-		return map[string]any{"application/json": map[string]any{"schema": schema}}
-	}
-	for _, tc := range []struct {
-		name string
-		doc  map[string]any
-		want string
-	}{
-		{"a parameter's schema", doc(map[string]any{"parameters": []any{map[string]any{"name": "q", "in": "query", "schema": dangling}}}, nil), "/paths/~1a/post/parameters/0/schema"},
-		{"a request body's schema", doc(map[string]any{"requestBody": map[string]any{"content": media(dangling)}}, nil), "/paths/~1a/post/requestBody/content/application~1json/schema"},
-		{"a response header's schema", doc(map[string]any{"responses": map[string]any{"200": map[string]any{"headers": map[string]any{"Location": map[string]any{"schema": dangling}}}}}, nil), "/paths/~1a/post/responses/200/headers/Location/schema"},
-		{"an event's schema", doc(map[string]any{"responses": map[string]any{"200": map[string]any{"content": map[string]any{"text/event-stream": map[string]any{"x-events": map[string]any{"tick": dangling}}}}}}, nil), "/paths/~1a/post/responses/200/content/text~1event-stream/x-events/tick"},
-		{"an array item", doc(nil, map[string]any{"A": map[string]any{"type": "array", "items": dangling}}), "/components/schemas/A/items"},
-		{"a oneOf branch", doc(nil, map[string]any{"A": map[string]any{"oneOf": []any{str, dangling}}}), "/components/schemas/A/oneOf/1"},
-		{"a map's values", doc(nil, map[string]any{"A": map[string]any{"type": "object", "additionalProperties": dangling}}), "/components/schemas/A/additionalProperties"},
-		{"a property named properties", doc(nil, map[string]any{"A": map[string]any{"properties": map[string]any{"properties": dangling}}}), "/components/schemas/A/properties/properties"},
-	} {
-		t.Run("a dangling $ref in "+tc.name+" is refused", func(t *testing.T) {
-			err := wiregen.CheckDocumentRefs(tc.doc)
-			if err == nil || !strings.Contains(err.Error(), "at "+tc.want+" names nothing") {
-				t.Errorf("err = %v, want the dangling $ref at %s", err, tc.want)
-			}
-		})
-	}
-	for _, tc := range []struct {
-		name string
-		doc  map[string]any
-	}{
-		{"a component named properties", doc(nil, map[string]any{"properties": map[string]any{"type": "object", "properties": map[string]any{"$ref": str}}})},
-		{"a component named $defs", doc(nil, map[string]any{"$defs": map[string]any{"type": "object", "properties": map[string]any{"$ref": str}}})},
-		{"an enum and a const holding $ref", doc(nil, map[string]any{"A": map[string]any{"enum": []any{map[string]any{"$ref": 1}}, "const": map[string]any{"$ref": true}}})},
-		{"an example and a default holding $ref", doc(nil, map[string]any{"A": map[string]any{"default": map[string]any{"$ref": "nowhere"}, "examples": []any{map[string]any{"$ref": "#/x"}}}})},
-		{"an operation extension holding $ref", doc(map[string]any{"x-access": map[string]any{"$ref": 1}, "responses": map[string]any{}}, nil)},
-		{"an error-code entry holding $ref", doc(map[string]any{"responses": map[string]any{"409": map[string]any{"x-error-codes": map[string]any{"$ref": map[string]any{}}}}}, nil)},
-		{"a server variable named $ref", map[string]any{"servers": []any{map[string]any{"url": "http://{$ref}/", "variables": map[string]any{"$ref": map[string]any{"default": "h"}}}}}},
-		{"a resolving $ref", doc(map[string]any{"requestBody": map[string]any{"content": media(map[string]any{"$ref": "#/components/schemas/A"})}}, map[string]any{"A": str})},
-	} {
-		t.Run(tc.name+" passes", func(t *testing.T) {
-			if err := wiregen.CheckDocumentRefs(tc.doc); err != nil {
-				t.Errorf("err = %v, want none", err)
-			}
-		})
-	}
-	t.Run("a $ref that is no string is refused", func(t *testing.T) {
-		err := wiregen.CheckDocumentRefs(doc(nil, map[string]any{"A": map[string]any{"$ref": 1}}))
-		if err == nil || !strings.Contains(err.Error(), "the $ref at /components/schemas/A is not a string") {
-			t.Errorf("err = %v", err)
 		}
 	})
 }

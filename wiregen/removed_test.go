@@ -83,6 +83,7 @@ func TestRemoved(t *testing.T) {
 		"Registry.TSNameOverride", "Registry.EnumTSNameOverride", "Registry.PathNameOverride", "generator.validateOverrideKeys", "generator.tsName", "generator.tsEnumName", "sanitizeTypeIdent",
 		"Registry.Mappings", "Mapping", "generator.validateMappingsUsed", "kindMapped",
 		"generator.mappingKey", "aliasKey", "mappedElemDecode", "arbMappedExpr", "usedIdents.opaqueExpr", "usedIdents.opaqueRefs", "isIdentReferenced", "isIdentChar",
+		"checkDocumentRefs", "refCheck", "refWalk", "checkRef", "resolvesIn", "pointerTokens", "unescapeToken", "arrayIndex", "pointerToken", "schemaOne", "schemaList", "schemaMaps",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {

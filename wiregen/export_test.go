@@ -59,6 +59,3 @@ func RenderFile(ctx context.Context, r *Registry, role string, opts ...Option) (
 	}
 	return "", fmt.Errorf("no %s file rendered", role)
 }
-
-// CheckDocumentRefs is the written document's reference check.
-var CheckDocumentRefs = checkDocumentRefs

@@ -562,9 +562,8 @@ func (g *generator) registerName(seen map[string]string, role string, wt Type) e
 
 // Generate writes every generated file, bounded by ctx, which the package
 // load runs under. Before creating anything it refuses two outputs that are
-// one file, two generated identifiers of one name, a $ref that is no string
-// or names nothing in the OpenAPI document and, listing every field path, a
-// field with no checked wire shape (docs/type-mapping.md). Every file is
+// one file, two generated identifiers of one name and, listing every field
+// path, a field with no checked wire shape (docs/type-mapping.md). Every file is
 // staged before any replaces its target; each replacement is atomic, a
 // failure among them can leave a prefix replaced, and no temp outlives it.
 // A nil r or ctx returns an error.
