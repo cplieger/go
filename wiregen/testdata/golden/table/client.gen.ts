@@ -279,7 +279,6 @@ export const jobsImportEndpoint = {
   path: "/api/jobs/import",
   codes: jobsImportCodes,
   statuses: [202],
-  idempotencyWindowMs: 86400000,
   request(args: JobsImportArgs): EndpointSpec<202, "POST"> {
     return {
       method: "POST",
@@ -289,6 +288,7 @@ export const jobsImportEndpoint = {
       answers: { 202: { body: "json" } },
       codes: jobsImportCodes,
       noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      replay: { windowMs: 86400000 },
     };
   },
   decode: (v: unknown, status: number): Job => {
@@ -327,7 +327,6 @@ export const jobsStartEndpoint = {
   path: "/api/jobs",
   codes: jobsStartCodes,
   statuses: [202],
-  idempotencyWindowMs: 600000,
   request(args: JobsStartArgs): EndpointSpec<202, "POST"> {
     return {
       method: "POST",
@@ -337,6 +336,7 @@ export const jobsStartEndpoint = {
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
       noEffect: ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      replay: { windowMs: 600000 },
     };
   },
   decode: (v: unknown, status: number): Job => {
@@ -417,7 +417,6 @@ export const notesImportEndpoint = {
   path: "/api/notes/import",
   codes: notesImportCodes,
   statuses: [200],
-  idempotencyWindowMs: 600000,
   request(args: NotesImportArgs): EndpointSpec<200, "POST"> {
     return {
       method: "POST",
@@ -427,6 +426,7 @@ export const notesImportEndpoint = {
       answers: { 200: { body: "json" } },
       codes: notesImportCodes,
       noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      replay: { windowMs: 600000 },
     };
   },
   decode: (v: unknown, status: number): Note => {

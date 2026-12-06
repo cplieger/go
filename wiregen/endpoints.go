@@ -112,8 +112,9 @@ type endpoint struct {
 	// whether it takes an If-Match tag or an If-None-Match validator.
 	reasons     map[string]httpwire.ReasonSet
 	wireHeaders []wireHeader
-	// windowMs is a Keyed row's idempotency window, which its descriptor
-	// carries for a client resending with one key; zero on any other.
+	// windowMs is a Keyed row's idempotency window, which its spec carries
+	// as replay, the member the transport reads keyedness from; zero on any
+	// other.
 	windowMs    int64
 	Kind        endpointKind
 	keyed       bool
@@ -934,9 +935,6 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 	w.WriteString("  path: \"" + e.Path + "\",\n")
 	w.WriteString("  codes: " + codes + ",\n")
 	w.WriteString("  statuses: " + statusList(e.successes()) + ",\n")
-	if e.windowMs > 0 {
-		w.WriteString("  idempotencyWindowMs: " + strconv.FormatInt(e.windowMs, 10) + ",\n")
-	}
 	st.spec = true
 	statuses := answerStatuses(e)
 	spec := tsEndpointSpec + "<" + statuses + ", \"" + e.Method + "\">"
@@ -1196,6 +1194,9 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	}
 	w.WriteString("      codes: " + codes + ",\n")
 	w.WriteString("      noEffect: " + noEffectList(e) + ",\n")
+	if e.windowMs > 0 {
+		w.WriteString("      replay: { windowMs: " + strconv.FormatInt(e.windowMs, 10) + " },\n")
+	}
 	w.WriteString("    };\n")
 }
 

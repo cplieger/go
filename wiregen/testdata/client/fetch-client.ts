@@ -30,6 +30,7 @@ export interface EndpointSpec<S extends number = number, M extends HttpMethod = 
   readonly ifNoneMatch?: undefined;
   readonly codes: readonly string[];
   readonly noEffect: readonly string[];
+  readonly replay?: { readonly windowMs: number };
 }
 
 // A conditional GET's spec, which always carries its validator: only a

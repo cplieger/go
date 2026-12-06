@@ -376,13 +376,12 @@ console.log(JSON.stringify({
 `
 
 // TestEndpointSpecShape holds each fixture row's request() to the client
-// contract's EndpointSpec, member by member: method, path and operation (the
-// operationId), headers when any, a body only on a JSON-request row, answers
-// per declared 2xx status from its kind and media types (a redirect row has
-// none: rule 1 refuses an entry outside 2xx), ifNoneMatch only from the
-// validator argument, the union as codes and, as noEffect, its codes the
-// catalog flags NoEffect. It checks the members it owns and the removed ones,
-// so a member a later contract adds fails no case here.
+// contract's EndpointSpec, member by member: method, path, operation, headers,
+// a body only on a JSON-request row, answers per declared 2xx status (none on
+// a redirect row: rule 1 refuses one outside 2xx), ifNoneMatch only from the
+// validator argument, codes, noEffect as the catalog's NoEffect codes, and
+// replay as a Keyed row's PolicyOf window in milliseconds. Only owned and
+// removed members are checked, so a member a later contract adds fails none.
 func TestEndpointSpecShape(t *testing.T) {
 	d := derivedTable(t)
 	r := tableRegistry(t, d)
@@ -393,7 +392,11 @@ func TestEndpointSpecShape(t *testing.T) {
 	}
 	codes := map[string][]any{}
 	noEffect := map[string][]any{}
+	replay := map[string]any{}
 	for _, ep := range tableRows(d) {
+		if p, ok := httpwire.PolicyOf(&ep); ok {
+			replay[ep.Name] = map[string]any{"windowMs": float64(p.WindowS * 1000)}
+		}
 		codes[ep.Name], noEffect[ep.Name] = []any{}, []any{}
 		for _, c := range ep.Errors {
 			codes[ep.Name] = append(codes[ep.Name], string(c))
@@ -429,6 +432,9 @@ func TestEndpointSpecShape(t *testing.T) {
 			}
 			name, _, _ := strings.Cut(key, " ")
 			w["operation"], w["codes"], w["noEffect"] = name, codes[name], noEffect[name]
+			if r, ok := replay[name]; ok {
+				w["replay"] = r
+			}
 			checkSpecMembers(t, got[key], w)
 		})
 	}
@@ -464,7 +470,7 @@ func TestEndpointSpecShape(t *testing.T) {
 
 // specOwned are the EndpointSpec members a descriptor writes today: each
 // is compared with the case's want, and absent when the want has none.
-var specOwned = []string{"method", "path", "operation", "headers", "body", "answers", "ifNoneMatch", "codes", "noEffect"}
+var specOwned = []string{"method", "path", "operation", "headers", "body", "answers", "ifNoneMatch", "codes", "noEffect", "replay"}
 
 // specRemoved are members earlier clients wrote that the contract dropped;
 // none may come back.
