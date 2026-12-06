@@ -25,15 +25,15 @@ func githubWrites(ws *writeStore) func(*callgate.Config) {
 	}
 }
 
-// capped is a gate over ws with windows, the binding and the wrapped
-// transport.
-func capped(t *testing.T, ws *writeStore, windows ...callgate.WriteWindow) (*callgate.Gate, *callgate.Binding, http.RoundTripper, *upstream) {
+// capped is the binding and the wrapped transport of a gate over ws with
+// windows, and its upstream.
+func capped(t *testing.T, ws *writeStore, windows ...callgate.WriteWindow) (*callgate.Binding, http.RoundTripper, *upstream) {
 	t.Helper()
 	u := &upstream{}
 	g := newGate(t, newStore(), func(c *callgate.Config) {
 		c.WriteCap = &callgate.WriteCap{Store: ws, Windows: windows}
 	})
-	return g, g.Bind(secret("key-a")), g.Wrap(u), u
+	return g.Bind(secret("key-a")), g.Wrap(u), u
 }
 
 // write sends one POST through rt, which the cap counts by its method.
@@ -69,7 +69,7 @@ func TestWriteCapCommitsBeforeSend(t *testing.T) {
 func TestWriteCapFailingCommitSendsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ws := &writeStore{addErr: errBusy}
-		_, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
+		b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
 		err := write(t, b, rt)
 		refusal(t, err, "store_unavailable")
 		if !errors.Is(err, errBusy) {
@@ -91,7 +91,7 @@ func TestWriteCapFailingCommitSendsNothing(t *testing.T) {
 func TestWriteCapCountsEachWrite(t *testing.T) {
 	inBubble(t, "write_sent_and_counted", func(t *testing.T) {
 		ws := &writeStore{}
-		_, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 400, Window: time.Hour})
+		b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 400, Window: time.Hour})
 		if err := write(t, b, rt); err != nil {
 			t.Errorf("a write under the cap: %v; want it sent", err)
 		}
@@ -101,7 +101,7 @@ func TestWriteCapCountsEachWrite(t *testing.T) {
 	})
 	inBubble(t, "read_uncounted", func(t *testing.T) {
 		ws := &writeStore{}
-		_, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 400, Window: time.Hour})
+		b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 400, Window: time.Hour})
 		for _, m := range []string{http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace} {
 			if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return send(ctx, rt, m, "", nil) }); err != nil {
 				t.Errorf("a %s under the cap: %v; want it sent", m, err)
@@ -136,7 +136,7 @@ func TestWriteCapCountsEachWrite(t *testing.T) {
 func TestWriteCapRefusesAtTheWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ws := &writeStore{}
-		_, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
 		start := time.Now()
 		err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			for range 3 {
@@ -203,7 +203,7 @@ func TestWriteCapMinuteWindow(t *testing.T) {
 	})
 	inBubble(t, "fits_neither", func(t *testing.T) {
 		ws := &writeStore{}
-		_, b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 3, Window: time.Hour}, callgate.WriteWindow{Limit: 2, Window: time.Minute})
+		b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 3, Window: time.Hour}, callgate.WriteWindow{Limit: 2, Window: time.Minute})
 		start := time.Now()
 		for _, at := range []time.Duration{0, 59*time.Minute + 10*time.Second, 59*time.Minute + 20*time.Second} {
 			time.Sleep(time.Until(start.Add(at)))
@@ -221,14 +221,14 @@ func TestWriteCapMinuteWindow(t *testing.T) {
 func TestWriteCapSurvivesReopen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ws := &writeStore{}
-		_, b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
 		for range 2 {
 			if err := write(t, b, rt); err != nil {
 				t.Fatal(err)
 			}
 		}
 		time.Sleep(30 * time.Minute)
-		_, again, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		again, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
 		refusal(t, write(t, again, rt), "write_cap_reached")
 		if len(u.sends()) != 0 {
 			t.Error("a gate over the same store inside the hour forgot the count")
@@ -239,7 +239,7 @@ func TestWriteCapSurvivesReopen(t *testing.T) {
 func TestPruneKeepsLongestWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ws := &writeStore{}
-		_, b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 400, Window: time.Hour}, callgate.WriteWindow{Limit: 60, Window: time.Minute})
+		b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 400, Window: time.Hour}, callgate.WriteWindow{Limit: 60, Window: time.Minute})
 		start := time.Now()
 		for _, at := range []time.Duration{0, 30 * time.Minute, 90 * time.Minute} {
 			time.Sleep(time.Until(start.Add(at)))
@@ -262,7 +262,7 @@ func TestWriteCapUntilWhenSeveralMustLeave(t *testing.T) {
 	inBubble(t, "second_oldest", func(t *testing.T) {
 		start := time.Now()
 		ws := &writeStore{at: []time.Time{start, start.Add(10 * time.Minute), start.Add(20 * time.Minute)}}
-		_, b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
 		time.Sleep(30 * time.Minute)
 		// A store over the Limit, such as one the gate shares, fits one
 		// more write once the writes at 0 and 10m have left the hour.
@@ -271,7 +271,7 @@ func TestWriteCapUntilWhenSeveralMustLeave(t *testing.T) {
 	inBubble(t, "same_instant", func(t *testing.T) {
 		start := time.Now()
 		ws := &writeStore{at: []time.Time{start, start, start.Add(10 * time.Minute)}}
-		_, b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
+		b, rt, _ := capped(t, ws, callgate.WriteWindow{Limit: 2, Window: time.Hour})
 		time.Sleep(20 * time.Minute)
 		refusedUntil(t, write(t, b, rt), "write_cap_reached", start.Add(time.Hour))
 	})
@@ -280,7 +280,7 @@ func TestWriteCapUntilWhenSeveralMustLeave(t *testing.T) {
 func TestWriteCapStoreErrors(t *testing.T) {
 	inBubble(t, "store_unreadable", func(t *testing.T) {
 		ws := &writeStore{}
-		_, b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
+		b, rt, u := capped(t, ws, callgate.WriteWindow{Limit: 1, Window: time.Hour})
 		ws.fail(nil, errBusy, nil)
 		err := write(t, b, rt)
 		refusal(t, err, "store_unavailable")
