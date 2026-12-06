@@ -128,14 +128,14 @@ func TestKeyedRowSendsKey(t *testing.T) {
 	}
 	for _, transport := range transportFiles {
 		t.Run(transport, func(t *testing.T) {
-			_, out := transportClient(t, tableRegistry(t, derivedTable(t)), transport, keyPreludes[transport]+keyMain)
+			_, out := transportClient(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.save"))), transport, keyPreludes[transport]+keyMain)
 			if got := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); !slices.Equal(got, want) {
 				t.Errorf("node output:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		})
 	}
 	t.Run("the arguments", func(t *testing.T) {
-		client := mustGen(t, tableRegistry(t, derivedTable(t)).clientFile)
+		client := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.save"))).clientFile)
 		for _, s := range []string{
 			"import { ifMatchHeader } from \"@cplieger/httpwire\";\n",
 			"  readonly ifMatch: string;\n",
@@ -186,6 +186,6 @@ export const r = [jobsStart({ body: { kind: "x" } }, opts), notesSave({ id: "n1"
 // transport, for a type check against the installed packages.
 func apiClientRegistry(t *testing.T) *testRegistry {
 	t.Helper()
-	r := tableRegistry(t, derivedTable(t))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.save")))
 	return r
 }

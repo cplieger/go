@@ -487,9 +487,9 @@ func firstAlt(s map[string]any) map[string]any {
 }
 
 func TestPageAndListSchemas(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.list"))
 	doc := tableDoc(t, d)
-	op := operationOf(doc, &d.Endpoints[0])
+	op := operationOf(doc, rowNamed(t, d, "notes.list"))
 	cursor, limit := paramNamed(op, "cursor"), paramNamed(op, "limit")
 	if cursor == nil || cursor["required"] != false {
 		t.Fatalf("cursor = %v, want an optional parameter", cursor)
@@ -740,7 +740,7 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "both take the name List_Note"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t))
+			r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.list")))
 			r.Types = []wiregen.Type{c.typ}
 			_, err := r.openapiFile(t.Context())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -773,7 +773,7 @@ func TestTableDeadsetEdges(t *testing.T) {
 	}
 	_, edges := readEdges(t, string(b))
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/table"
-	for _, name := range []string{"Note", "NoteBody", "Job", "JobStart", "User", "Registration", "NoteChanged", "NoteParams", "FileParams"} {
+	for _, name := range []string{"Note", "Job", "JobStart", "User", "Registration", "NoteChanged", "NoteParams", "FileParams"} {
 		id := "wiregen/" + name
 		want := edgeSides{Provides: fmt.Sprintf("go://%s#%s", pkg, name), UsedBy: "ts://app/src/wire/types.gen.ts#" + name}
 		if got := edges[id]; got.Provides != want.Provides || got.UsedBy != want.UsedBy {

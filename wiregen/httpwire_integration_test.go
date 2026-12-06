@@ -39,7 +39,7 @@ func transportRegistry(t *testing.T) *testRegistry {
 }
 
 func TestClientTypeChecksAgainstHTTPWire(t *testing.T) {
-	r := tableRegistry(t, derivedTable(t))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.save")))
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
 	client, err := os.ReadFile(dir + "/client.gen.ts")
 	if err != nil {

@@ -34,7 +34,7 @@ console.log(JSON.stringify(out));
 // row: its published x-idempotency", the window only). No descriptor keeps
 // the window beside its request().
 func TestReplayInSpec(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.list", "jobs.import", "notes.import"))
 	_, out := recordedClient(t, tableRegistry(t, d), replayMain)
 	var got map[string]struct {
 		Descriptor bool `json:"descriptor"`

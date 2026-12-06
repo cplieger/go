@@ -1,12 +1,11 @@
 // Package table holds a fixture httpwire table, one row per kind and
-// feature, and the wire types its rows name.
+// access class, and the wire types its rows and the tests' own rows name.
 package table
 
 import (
 	"net/http"
 	"reflect"
 	"slices"
-	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
@@ -169,29 +168,8 @@ func Table() *httpwire.Table {
 		Kinds:   []httpwire.FeedKind{{Name: "notes", Source: "store"}},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.list", Method: http.MethodGet, Path: "/notes", Summary: "List notes", Description: "Lists the notes, a page at a time.",
-				Query: reflect.TypeFor[NotesQuery](), Response: reflect.TypeFor[httpwire.List[Note]](), List: true, Access: session, Changes: []string{"notes"},
-			},
-			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []httpserver.ErrorCode{"note_missing"},
-			},
-			{
-				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
-				Params: reflect.TypeFor[NoteParams](), Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](),
-				Access: session, Codes: []httpserver.ErrorCode{"note_missing"}, IfMatch: true,
-				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{
-					"note_missing": {Listed: []string{"deleted", "archived"}},
-					"bad_body":     {Listed: []string{"text"}, Open: true},
-				},
-			},
-			{
-				Name: "notes.remove", Method: http.MethodDelete, Path: "/notes/{id}", Summary: "Remove a note", Description: "Removes a note.",
-				Params: reflect.TypeFor[NoteParams](), Access: session,
-			},
-			{
-				Name: "notes.recent", Method: http.MethodGet, Path: "/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
-				Response: reflect.TypeFor[[]Note](), Access: session, Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Personal: true,
+				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []httpserver.ErrorCode{"note_missing"}, Changes: []string{"notes"},
 			},
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
@@ -199,22 +177,9 @@ func Table() *httpwire.Table {
 				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
 			},
 			{
-				Name: "jobs.import", Method: http.MethodPost, Path: "/jobs/import", Summary: "Import jobs", Description: "Starts an import, kept a day.",
-				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: session, Keyed: true, Window: 24 * time.Hour,
-			},
-			{
-				Name: "notes.import", Method: http.MethodPost, Path: "/notes/import", Summary: "Import notes", Description: "Imports notes, which the list then shows.",
-				Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](), Access: session, Keyed: true, Result: "notes.list",
-			},
-			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",
 				Request: reflect.TypeFor[Registration](), Response: reflect.TypeFor[User](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}}, Access: httpwire.Access{Class: httpwire.Public},
-			},
-			{
-				Name: "archive.export", Method: http.MethodGet, Path: "/archive", Summary: "Export", Description: "Exports an archive.",
-				Kind: httpwire.Raw, ContentTypes: []string{"application/zip", "application/gzip"}, Access: session,
 			},
 			{
 				Name: "covers.get", Method: http.MethodGet, Path: "/covers/{id}", Summary: "Read a cover", Description: "Reads a note's cover image, or answers that the held one is current.",
@@ -234,13 +199,8 @@ func Table() *httpwire.Table {
 				},
 			},
 			{
-				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
-				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
-				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{SchemeSession}, PersonOnly: true, RecentAuth: true},
-			},
-			{
 				Name: "files.get", Method: http.MethodGet, Path: "/files/{name}", Summary: "Read a file", Description: "Reads a stored file.",
-				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"application/octet-stream"}, Access: session,
+				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"application/octet-stream"}, Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{SchemeKey}},
 			},
 		},
 	}

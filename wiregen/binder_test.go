@@ -40,8 +40,9 @@ func (binderGuard) Shape(*http.Request) httpwire.Shape {
 
 func (binderGuard) AccountHint(*http.Request) (string, bool) { return "", false }
 
-// Scheme answers the scheme every non-Public row of servedTable names:
-// httpwire answers internal_not_run when it is not one the row accepts.
+// Scheme answers the session scheme servedTable's session rows name.
+// httpwire answers internal_not_run for a scheme a row does not accept, so
+// a files.get request, whose row takes the key scheme, would fail there.
 func (binderGuard) Scheme(*http.Request) string { return table.SchemeSession }
 
 func (binderGuard) Shapes() []httpwire.Shape {
@@ -63,19 +64,28 @@ func notFound(w http.ResponseWriter, r *http.Request) error {
 // productBindings binds every row of servedTable.
 func productBindings() []httpwire.Binding {
 	return []httpwire.Binding{
-		stub[none, table.NotesQuery, none, httpwire.List[table.Note]]("notes.list"),
 		stub[table.NoteParams, none, none, table.Note]("notes.read"),
-		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"),
-		stub[table.NoteParams, none, none, none]("notes.remove"),
-		stub[none, none, none, httpwire.Status[[]table.Note]]("notes.recent"),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
-		httpwire.BindProducer("archive.export", notFound),
 		httpwire.BindProducer("covers.get", notFound),
 		httpwire.BindProducer("auth.sso", notFound),
 		httpwire.BindProducer("files.get", notFound),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
-		stub[none, none, none, table.KeySecret]("keys.rotate"),
 	}
+}
+
+// queryTable is servedTable with a list whose query takes a page and a
+// label list, and a save that needs If-Match, for the binder's query and
+// header checks; queryBindings binds it.
+func queryTable() *httpwire.Table {
+	tbl := servedTable()
+	withRowsNamed("notes.list", "notes.save")(tbl)
+	return tbl
+}
+
+func queryBindings() []httpwire.Binding {
+	return append(productBindings(),
+		stub[none, table.NotesQuery, none, httpwire.List[table.Note]]("notes.list"),
+		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"))
 }
 
 // servedTable is the fixture table New starts at the pinned httpwire.
@@ -160,7 +170,7 @@ func paramOf(t *testing.T, op map[string]any, in, name string) map[string]any {
 }
 
 func TestDocumentStartsBinder(t *testing.T) {
-	doc := generatedDoc(t, servedTable(), table.GuardCodes)
+	doc := generatedDoc(t, queryTable(), table.GuardCodes)
 	t.Run("the generated document", func(t *testing.T) {
 		// The served union holds the guard's PreLookup codes (table.Catalog),
 		// so New reads entries carrying pre_lookup, each where the catalog
@@ -186,7 +196,7 @@ func TestDocumentStartsBinder(t *testing.T) {
 			t.Error("no served row's union carries the guard's PreLookup auth_required")
 		}
 		opts := append(productOptions(t), httpwire.WithSchema(doc))
-		if _, err := httpwire.New(servedTable(), productBindings(), opts...); err != nil {
+		if _, err := httpwire.New(queryTable(), queryBindings(), opts...); err != nil {
 			t.Fatalf("New refused the generated document:\n%v", err)
 		}
 	})
@@ -232,7 +242,7 @@ func TestDocumentStartsBinder(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			bad := editOperation(t, doc, c.method, c.path, c.edit)
 			opts := append(productOptions(t), httpwire.WithSchema(bad))
-			_, err := httpwire.New(servedTable(), productBindings(), opts...)
+			_, err := httpwire.New(queryTable(), queryBindings(), opts...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("New(edited document) = %v, want an error containing %q", err, c.want)
 			}

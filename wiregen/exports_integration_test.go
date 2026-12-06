@@ -167,8 +167,8 @@ func TestFeedVersionConstant(t *testing.T) {
 // CHANGES lists the client's read rows by operationId, whatever order the
 // table declares them in.
 func TestChangesSorted(t *testing.T) {
-	forward := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource)).clientFile)
-	reversed := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource, func(tbl *httpwire.Table) {
+	forward := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.list"), withSecondSource)).clientFile)
+	reversed := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.list"), withSecondSource, func(tbl *httpwire.Table) {
 		slices.Reverse(tbl.Endpoints)
 	})).clientFile)
 	if forward != reversed {

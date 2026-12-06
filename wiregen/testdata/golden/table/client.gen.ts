@@ -2,10 +2,8 @@
 
 import { clientRequest } from "@cplieger/reactive/fetch";
 import type { ClientResult, ConditionalSpec, EndpointSpec, NotModified } from "@cplieger/reactive/fetch";
-import { ifMatchHeader } from "@cplieger/httpwire";
-import { decodeArray } from "./validators.gen.js";
-import { decodeJob, decodeKeySecret, decodeList_Note, decodeNote, decodeUser } from "./decoders.gen.js";
-import type { Job, JobStart, KeySecret, List_Note, Note, NoteBody, Registration, User } from "./types.gen.js";
+import { decodeJob, decodeNote, decodeUser } from "./decoders.gen.js";
+import type { Job, JobStart, Note, Registration, User } from "./types.gen.js";
 
 /** Options of every generated client function, which it hands the transport unchanged: key is a Keyed row's Idempotency-Key, expect the Account-Expect value. */
 export interface ClientOpts {
@@ -13,20 +11,6 @@ export interface ClientOpts {
   readonly timeoutMs?: number;
   readonly key?: string;
   readonly expect?: string;
-}
-
-function qs(entries: readonly (readonly [string, string | number | boolean | readonly (string | number | boolean)[] | undefined])[]): string {
-  const p = new globalThis.URLSearchParams();
-  for (const [k, v] of entries) {
-    if (v === undefined) {
-      continue;
-    }
-    for (const one of typeof v === "object" ? v : [v]) {
-      p.append(k, globalThis.String(one));
-    }
-  }
-  const s = p.toString();
-  return s === "" ? "" : `?${s}`;
 }
 
 function unsafeSegment(v: string): boolean {
@@ -38,48 +22,6 @@ function decodeBlob(v: unknown): globalThis.Blob {
     throw new globalThis.TypeError("$: expected Blob");
   }
   return v;
-}
-
-const archiveExportCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type ArchiveExportError = (typeof archiveExportCodes)[number];
-
-/**
- * Export
- *
- * Exports an archive.
- */
-export const archiveExportEndpoint = {
-  name: "archive.export",
-  method: "GET",
-  path: "/api/archive",
-  codes: archiveExportCodes,
-  statuses: [200],
-  request(): EndpointSpec<200, "GET"> {
-    return {
-      method: "GET",
-      path: "/api/archive",
-      operation: "archive.export",
-      answers: { 200: { body: "bytes", types: ["application/zip", "application/gzip"] } },
-      codes: archiveExportCodes,
-      noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    };
-  },
-  decode: (v: unknown, status: number): globalThis.Blob => {
-    if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
-    }
-    return decodeBlob(v);
-  },
-} as const;
-
-/**
- * Export
- *
- * Exports an archive.
- */
-export function archiveExport(opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, ArchiveExportError, 200>> {
-  return clientRequest<globalThis.Blob, ArchiveExportError, 200>(archiveExportEndpoint.request(), archiveExportEndpoint.decode, opts);
 }
 
 const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
@@ -210,7 +152,7 @@ export interface FilesGetArgs {
   readonly name: string;
 }
 
-const filesGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const filesGetCodes = ["invalid_path", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type FilesGetError = (typeof filesGetCodes)[number];
 
@@ -236,7 +178,7 @@ export const filesGetEndpoint = {
       operation: "files.get",
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
-      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -254,54 +196,6 @@ export const filesGetEndpoint = {
  */
 export function filesGet(args: FilesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, FilesGetError, 200>> {
   return clientRequest<globalThis.Blob, FilesGetError, 200>(filesGetEndpoint.request(args), filesGetEndpoint.decode, opts);
-}
-
-export interface JobsImportArgs {
-  readonly body: JobStart;
-}
-
-const jobsImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type JobsImportError = (typeof jobsImportCodes)[number];
-
-/**
- * Import jobs
- *
- * Starts an import, kept a day.
- */
-export const jobsImportEndpoint = {
-  name: "jobs.import",
-  method: "POST",
-  path: "/api/jobs/import",
-  codes: jobsImportCodes,
-  statuses: [202],
-  request(args: JobsImportArgs): EndpointSpec<202, "POST"> {
-    return {
-      method: "POST",
-      path: "/api/jobs/import",
-      operation: "jobs.import",
-      body: { kind: "json", value: args.body },
-      answers: { 202: { body: "json" } },
-      codes: jobsImportCodes,
-      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      replay: { windowMs: 86400000 },
-    };
-  },
-  decode: (v: unknown, status: number): Job => {
-    if (status !== 202) {
-      throw new globalThis.TypeError(`$: expected status 202, got ${status}`);
-    }
-    return decodeJob(v);
-  },
-} as const;
-
-/**
- * Import jobs
- *
- * Starts an import, kept a day.
- */
-export function jobsImport(args: JobsImportArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Job, JobsImportError, 202>> {
-  return clientRequest<Job, JobsImportError, 202>(jobsImportEndpoint.request(args), jobsImportEndpoint.decode, opts);
 }
 
 export interface JobsStartArgs {
@@ -352,144 +246,6 @@ export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Pr
   return clientRequest<Job, JobsStartError, 202>(jobsStartEndpoint.request(args), jobsStartEndpoint.decode, opts);
 }
 
-const keysRotateCodes = ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type KeysRotateError = (typeof keysRotateCodes)[number];
-
-/**
- * Rotate the key
- *
- * Rotates the API key and answers it once.
- */
-export const keysRotateEndpoint = {
-  name: "keys.rotate",
-  method: "POST",
-  path: "/api/keys/rotate",
-  codes: keysRotateCodes,
-  statuses: [200],
-  request(): EndpointSpec<200, "POST"> {
-    return {
-      method: "POST",
-      path: "/api/keys/rotate",
-      operation: "keys.rotate",
-      answers: { 200: { body: "json" } },
-      codes: keysRotateCodes,
-      noEffect: ["idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    };
-  },
-  decode: (v: unknown, status: number): KeySecret => {
-    if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
-    }
-    return decodeKeySecret(v);
-  },
-} as const;
-
-/**
- * Rotate the key
- *
- * Rotates the API key and answers it once.
- */
-export function keysRotate(opts?: ClientOpts): globalThis.Promise<ClientResult<KeySecret, KeysRotateError, 200>> {
-  return clientRequest<KeySecret, KeysRotateError, 200>(keysRotateEndpoint.request(), keysRotateEndpoint.decode, opts);
-}
-
-export interface NotesImportArgs {
-  readonly body: NoteBody;
-}
-
-const notesImportCodes = ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type NotesImportError = (typeof notesImportCodes)[number];
-
-/**
- * Import notes
- *
- * Imports notes, which the list then shows.
- */
-export const notesImportEndpoint = {
-  name: "notes.import",
-  method: "POST",
-  path: "/api/notes/import",
-  codes: notesImportCodes,
-  statuses: [200],
-  request(args: NotesImportArgs): EndpointSpec<200, "POST"> {
-    return {
-      method: "POST",
-      path: "/api/notes/import",
-      operation: "notes.import",
-      body: { kind: "json", value: args.body },
-      answers: { 200: { body: "json" } },
-      codes: notesImportCodes,
-      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "upgrade_required", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-      replay: { windowMs: 600000 },
-    };
-  },
-  decode: (v: unknown, status: number): Note => {
-    if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
-    }
-    return decodeNote(v);
-  },
-} as const;
-
-/**
- * Import notes
- *
- * Imports notes, which the list then shows.
- */
-export function notesImport(args: NotesImportArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesImportError, 200>> {
-  return clientRequest<Note, NotesImportError, 200>(notesImportEndpoint.request(args), notesImportEndpoint.decode, opts);
-}
-
-export interface NotesListArgs {
-  readonly label?: readonly string[];
-  readonly cursor?: string;
-  readonly limit?: number;
-}
-
-const notesListCodes = ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type NotesListError = (typeof notesListCodes)[number];
-
-/**
- * List notes
- *
- * Lists the notes, a page at a time.
- */
-export const notesListEndpoint = {
-  name: "notes.list",
-  method: "GET",
-  path: "/api/notes",
-  codes: notesListCodes,
-  statuses: [200],
-  request(args: NotesListArgs): EndpointSpec<200, "GET"> {
-    return {
-      method: "GET",
-      path: "/api/notes" + qs([["label", globalThis.Object.hasOwn(args, "label") ? args.label : undefined], ["cursor", globalThis.Object.hasOwn(args, "cursor") ? args.cursor : undefined], ["limit", globalThis.Object.hasOwn(args, "limit") ? args.limit : undefined]]),
-      operation: "notes.list",
-      answers: { 200: { body: "json" } },
-      codes: notesListCodes,
-      noEffect: ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    };
-  },
-  decode: (v: unknown, status: number): List_Note => {
-    if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
-    }
-    return decodeList_Note(v);
-  },
-} as const;
-
-/**
- * List notes
- *
- * Lists the notes, a page at a time.
- */
-export function notesList(args: NotesListArgs = {}, opts?: ClientOpts): globalThis.Promise<ClientResult<List_Note, NotesListError, 200>> {
-  return clientRequest<List_Note, NotesListError, 200>(notesListEndpoint.request(args), notesListEndpoint.decode, opts);
-}
-
 export interface NotesReadArgs {
   readonly id: string;
 }
@@ -538,168 +294,6 @@ export const notesReadEndpoint = {
  */
 export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesReadError, 200>> {
   return clientRequest<Note, NotesReadError, 200>(notesReadEndpoint.request(args), notesReadEndpoint.decode, opts);
-}
-
-const notesRecentCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type NotesRecentError = (typeof notesRecentCodes)[number];
-
-/**
- * Recent notes
- *
- * Lists the latest notes, or none.
- */
-export const notesRecentEndpoint = {
-  name: "notes.recent",
-  method: "GET",
-  path: "/api/recent",
-  codes: notesRecentCodes,
-  statuses: [200, 204],
-  request(): EndpointSpec<200 | 204, "GET"> {
-    return {
-      method: "GET",
-      path: "/api/recent",
-      operation: "notes.recent",
-      answers: { 200: { body: "json" }, 204: { body: "none" } },
-      codes: notesRecentCodes,
-      noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    };
-  },
-  decode: (v: unknown, status: number): Note[] | undefined => {
-    switch (status) {
-      case 200:
-        return v === null ? [] : decodeArray(v, decodeNote, "$");
-      case 204:
-        return undefined;
-      default:
-        throw new globalThis.TypeError(`$: expected status 200 or 204, got ${status}`);
-    }
-  },
-} as const;
-
-/**
- * Recent notes
- *
- * Lists the latest notes, or none.
- */
-export function notesRecent(opts?: ClientOpts): globalThis.Promise<ClientResult<Note[] | undefined, NotesRecentError, 200 | 204>> {
-  return clientRequest<Note[] | undefined, NotesRecentError, 200 | 204>(notesRecentEndpoint.request(), notesRecentEndpoint.decode, opts);
-}
-
-export interface NotesRemoveArgs {
-  readonly id: string;
-}
-
-const notesRemoveCodes = ["invalid_path", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type NotesRemoveError = (typeof notesRemoveCodes)[number];
-
-/**
- * Remove a note
- *
- * Removes a note.
- */
-export const notesRemoveEndpoint = {
-  name: "notes.remove",
-  method: "DELETE",
-  path: "/api/notes/{id}",
-  codes: notesRemoveCodes,
-  statuses: [204],
-  request(args: NotesRemoveArgs): EndpointSpec<204, "DELETE"> | undefined {
-    const seg0 = args.id;
-    if (unsafeSegment(seg0)) {
-      return undefined;
-    }
-    return {
-      method: "DELETE",
-      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
-      operation: "notes.remove",
-      answers: { 204: { body: "none" } },
-      codes: notesRemoveCodes,
-      noEffect: ["invalid_path", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    };
-  },
-  decode: (_v: unknown, status: number): undefined => {
-    if (status !== 204) {
-      throw new globalThis.TypeError(`$: expected status 204, got ${status}`);
-    }
-    return undefined;
-  },
-} as const;
-
-/**
- * Remove a note
- *
- * Removes a note.
- */
-export function notesRemove(args: NotesRemoveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<undefined, NotesRemoveError, 204>> {
-  return clientRequest<undefined, NotesRemoveError, 204>(notesRemoveEndpoint.request(args), notesRemoveEndpoint.decode, opts);
-}
-
-export interface NotesSaveArgs {
-  readonly id: string;
-  readonly body: NoteBody;
-  /** The tag a read of the row answered, sent as If-Match. */
-  readonly ifMatch: string;
-}
-
-const notesSaveCodes = ["note_missing", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "invalid_path", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
-
-export type NotesSaveError = (typeof notesSaveCodes)[number];
-
-export interface NotesSaveReasons {
-  readonly note_missing: "deleted" | "archived";
-  readonly bad_body: "text" | (string & {});
-}
-
-/**
- * Save a note
- *
- * Saves a note read at its tag.
- */
-export const notesSaveEndpoint = {
-  name: "notes.save",
-  method: "PUT",
-  path: "/api/notes/{id}",
-  codes: notesSaveCodes,
-  statuses: [200],
-  request(args: NotesSaveArgs): EndpointSpec<200, "PUT"> | undefined {
-    const seg0 = args.id;
-    if (unsafeSegment(seg0)) {
-      return undefined;
-    }
-    const headers: globalThis.Record<string, string> = {};
-    const ifMatch = ifMatchHeader(args.ifMatch);
-    if (ifMatch === undefined) {
-      return undefined;
-    }
-    headers["If-Match"] = ifMatch;
-    return {
-      method: "PUT",
-      path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
-      operation: "notes.save",
-      headers,
-      body: { kind: "json", value: args.body },
-      answers: { 200: { body: "json" } },
-      codes: notesSaveCodes,
-      noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "invalid_path", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    };
-  },
-  decode: (v: unknown, status: number): Note => {
-    if (status !== 200) {
-      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);
-    }
-    return decodeNote(v);
-  },
-} as const;
-
-/**
- * Save a note
- *
- * Saves a note read at its tag.
- */
-export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError, 200>> {
-  return clientRequest<Note, NotesSaveError, 200>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
 }
 
 export interface UsersRegisterArgs {
@@ -755,20 +349,12 @@ export function usersRegister(args: UsersRegisterArgs, opts?: ClientOpts): globa
 
 /** Every endpoint's descriptor, keyed by its name. */
 export const ENDPOINTS = {
-  "archive.export": archiveExportEndpoint,
   "auth.sso": authSsoEndpoint,
   "covers.get": coversGetEndpoint,
   "events.stream": eventsStreamEndpoint,
   "files.get": filesGetEndpoint,
-  "jobs.import": jobsImportEndpoint,
   "jobs.start": jobsStartEndpoint,
-  "keys.rotate": keysRotateEndpoint,
-  "notes.import": notesImportEndpoint,
-  "notes.list": notesListEndpoint,
   "notes.read": notesReadEndpoint,
-  "notes.recent": notesRecentEndpoint,
-  "notes.remove": notesRemoveEndpoint,
-  "notes.save": notesSaveEndpoint,
   "users.register": usersRegisterEndpoint,
 } as const;
 
@@ -777,7 +363,6 @@ export const ERROR_CODES = {
   "idempotency_key_unsupported": { status: 400, remediation: "Resend without the Idempotency-Key header; this endpoint does not take one." },
   "upgrade_required": { status: 400, remediation: "Install the client release the message names." },
   "store_unavailable": { status: 503, remediation: "Wait for the server's data store to open, then retry." },
-  "auth_required": { status: 401, remediation: "Sign in, then retry." },
   "accounts_unavailable": { status: 503, remediation: "Wait for the server's account store to open, then retry." },
   "maintenance": { status: 503, remediation: "Wait for the Retry-After delay, then retry." },
   "host_not_allowed": { status: 403, remediation: "Use one of the server's configured host names." },
@@ -787,7 +372,11 @@ export const ERROR_CODES = {
   "method_not_allowed": { status: 405, remediation: "Resend with a method the Allow header lists." },
   "account_mismatch": { status: 409, remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again." },
   "invalid_path": { status: 404, remediation: "Check the path's values; nothing is served at them." },
+  "auth_required": { status: 401, remediation: "Sign in, then retry." },
   "held_limit": { status: 429, remediation: "Wait for an open request or stream to end, then retry." },
+  "rate_limited": { status: 429, remediation: "Wait for the Retry-After delay, then retry." },
+  "auth_forbidden": { status: 403, remediation: "Use a key with the scope this needs." },
+  "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again." },
   "unsupported_media_type": { status: 415, remediation: "Send the body as JSON, with Content-Type: application/json." },
   "bad_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it." },
   "body_too_large": { status: 413, remediation: "Send a smaller request body." },
@@ -803,16 +392,7 @@ export const ERROR_CODES = {
   "outcome_unknown": { status: 502, remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first." },
   "wire_mismatch": { status: 409, remediation: "Reload the client: the server's API changed since it loaded." },
   "cross_origin_refused": { status: 403, remediation: "Send the request from a page served by this server's own origin." },
-  "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again." },
-  "rate_limited": { status: 429, remediation: "Wait for the Retry-After delay, then retry." },
-  "auth_forbidden": { status: 403, remediation: "Use a key with the scope this needs." },
-  "person_required": { status: 403, remediation: "Do this from a signed-in session; an API key cannot." },
-  "bad_query": { status: 400, remediation: "Fix the query parameters as the fields describe, then resend the request." },
-  "cursor_invalid": { status: 400, remediation: "Read the list again from its first page, without a cursor." },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone." },
-  "if_match_required": { status: 428, remediation: "Read the row, then resend with If-Match set to the tag the read returned." },
-  "if_match_invalid": { status: 400, remediation: "Send If-Match as the quoted tag a read of the row returned." },
-  "stale_version": { status: 412, remediation: "Read the row again, reapply the change, and resend with the new tag." },
 } as const;
 
 /** Each change kind's feed source. */
@@ -825,11 +405,11 @@ export const LOGGED_SOURCES = ["store"] as const;
 
 /** The change kinds each read row serves, by row name. */
 export const CHANGES = {
-  "notes.list": ["notes"],
+  "notes.read": ["notes"],
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "0eb98b1504d2da56";
+export const WIRE_VERSION = "ede2af8da728be27";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

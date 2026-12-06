@@ -243,7 +243,7 @@ func TestAccessExtension(t *testing.T) {
 		"flags.passive":  `{"class":"session","passive":true}`,
 		"flags.person":   `{"class":"session","person_only":true}`,
 		"flags.scope":    `{"class":"key","scope":"read"}`,
-		"files.get":      `{"class":"session"}`,
+		"files.get":      `{"class":"key"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["x-access"]); got != want {
@@ -257,7 +257,7 @@ func TestAccessExtension(t *testing.T) {
 const personOnlyText = "Reachable only by a person's session, stepped up where the row asks for recent authentication or the action steps up, or by the owner over the app's admin socket; never by an API key."
 
 func TestPersonOnlyExtension(t *testing.T) {
-	d := derivedTable(t, func(tbl *httpwire.Table) {
+	d := derivedTable(t, withRowsNamed("keys.rotate"), func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			httpwire.Endpoint{
 				Name: "secrets.retarget", Method: http.MethodPost, Path: "/secrets/retarget", Summary: "S", Description: "D.",
@@ -286,7 +286,7 @@ func TestPersonOnlyExtension(t *testing.T) {
 }
 
 func TestShownOnce(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.recent", "keys.rotate"))
 	doc := tableDoc(t, d)
 	for _, c := range []struct {
 		row  string
@@ -311,7 +311,7 @@ func TestShownOnce(t *testing.T) {
 // TestNoReaderOnlyExtensions pins that a Personal row and a stream's event
 // Readers add no member to the document: no consumer reads them.
 func TestNoReaderOnlyExtensions(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.recent"))
 	doc := tableDoc(t, d)
 	for _, c := range []struct{ row, member string }{
 		{"notes.recent", "x-personal"},
@@ -326,7 +326,7 @@ func TestNoReaderOnlyExtensions(t *testing.T) {
 }
 
 func TestReasonsExtension(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.save"))
 	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	want := `{"bad_body":{"listed":["text"],"open":true},"note_missing":{"listed":["deleted","archived"]}}`

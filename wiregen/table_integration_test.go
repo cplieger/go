@@ -29,14 +29,12 @@ log("file.ok", (await filesGet({ name: "a.txt" })).ok);
 // transport, and its ENDPOINTS hold every row, sorted
 // by name, with the row's statuses, the primary first.
 func TestTableClientAgainstTransport(t *testing.T) {
-	r := tableRegistry(t, derivedTable(t))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.list", "notes.recent")))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": tableMain})
 	want := strings.Join([]string{
-		`rows [["archive.export","archive.export",[200]],["auth.sso","auth.sso",[303]],["covers.get","covers.get",[200]],` +
-			`["events.stream","events.stream",[200]],["files.get","files.get",[200]],["jobs.import","jobs.import",[202]],` +
-			`["jobs.start","jobs.start",[202]],["keys.rotate","keys.rotate",[200]],["notes.import","notes.import",[200]],` +
-			`["notes.list","notes.list",[200]],["notes.read","notes.read",[200]],["notes.recent","notes.recent",[200,204]],` +
-			`["notes.remove","notes.remove",[204]],["notes.save","notes.save",[200]],["users.register","users.register",[201,200]]]`,
+		`rows [["auth.sso","auth.sso",[303]],["covers.get","covers.get",[200]],["events.stream","events.stream",[200]],` +
+			`["files.get","files.get",[200]],["jobs.start","jobs.start",[202]],["notes.list","notes.list",[200]],` +
+			`["notes.read","notes.read",[200]],["notes.recent","notes.recent",[200,204]],["users.register","users.register",[201,200]]]`,
 		`register {"ok":true,"status":201,"data":{"id":"u1","name":"n"},"headers":{}}`,
 		`list {"ok":true,"status":200,"data":{"items":[{"id":"a","text":"t","tag":"0000000000000000.1"}],"offset":0,"total":1},"headers":{}}`,
 		`recent.204 {"ok":true,"status":204,"headers":{}}`,
@@ -205,8 +203,8 @@ func transportRegistries(t *testing.T) map[string]struct {
 		reg   *testRegistry
 		files map[string]string
 	}{
-		"recording": {tableRegistry(t, derivedTable(t)), map[string]string{"api-client.ts": transportTS(t), "serve.ts": recordingServe}},
-		"fetch":     {tableRegistry(t, derivedTable(t)), map[string]string{"fetch-client.ts": fetchTS(t), "serve.ts": fetchServe}},
+		"recording": {tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove"))), map[string]string{"api-client.ts": transportTS(t), "serve.ts": recordingServe}},
+		"fetch":     {tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove"))), map[string]string{"fetch-client.ts": fetchTS(t), "serve.ts": fetchServe}},
 	}
 }
 
@@ -378,7 +376,7 @@ func TestBinaryDownloadBytes(t *testing.T) {
 // listed reasons and takes no other string.
 func TestOpenReasonTSType(t *testing.T) {
 	newReg := func() *testRegistry {
-		r := tableRegistry(t, derivedTable(t))
+		r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.save")))
 		return r
 	}
 	main := `import type { NotesSaveReasons } from "./client.gen.js";

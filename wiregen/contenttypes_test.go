@@ -55,7 +55,7 @@ func TestRawContentTypesRefused(t *testing.T) {
 func TestContentTypeParametersRefused(t *testing.T) {
 	for _, ct := range []string{"text/plain; charset=utf-8", "text/plain;"} {
 		t.Run(ct, func(t *testing.T) {
-			d := derivedTable(t, func(tbl *httpwire.Table) {
+			d := derivedTable(t, withRowsNamed("archive.export"), func(tbl *httpwire.Table) {
 				for i := range tbl.Endpoints {
 					if tbl.Endpoints[i].Name == "archive.export" {
 						tbl.Endpoints[i].ContentTypes = []string{"application/zip", ct}

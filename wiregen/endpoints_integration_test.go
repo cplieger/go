@@ -383,7 +383,7 @@ console.log(JSON.stringify({
 // replay as a Keyed row's PolicyOf window in milliseconds. Only owned and
 // removed members are checked, so a member a later contract adds fails none.
 func TestEndpointSpecShape(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "archive.export", "keys.rotate"))
 	r := tableRegistry(t, d)
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": specShapeMain})
 	var got map[string]map[string]any
@@ -625,7 +625,7 @@ export async function run(maybe: string | undefined): Promise<void> {
 // direct clientRequest call infers from the descriptor without being told.
 func TestResultNarrowing(t *testing.T) {
 	newReg := func() *testRegistry {
-		r := tableRegistry(t, derivedTable(t))
+		r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove")))
 		return r
 	}
 	t.Run("narrows", func(t *testing.T) {
@@ -637,7 +637,7 @@ func TestResultNarrowing(t *testing.T) {
 	// The fetch transport declares the same overloads, so the client and
 	// the stored specs type-check against it too.
 	t.Run("narrows through the fetch transport", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t))
+		r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.remove")))
 		main := strings.ReplaceAll(resultNarrowingMain, "./api-client.js", "./fetch-client.js")
 		dir := httpwireProject(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": main})
 		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
@@ -860,12 +860,16 @@ func TestQueryStringsThroughBinder(t *testing.T) {
 		}
 		return httpwire.List[table.Note]{Items: []table.Note{note}, NextCursor: next, Total: 2}, nil
 	})
-	// productBindings binds notes.list first; New refuses the set if not.
-	bindings := append([]httpwire.Binding{list}, productBindings()[1:]...)
+	bindings := append(productBindings(), list)
 	var key [32]byte
 	key[0] = 1
-	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, servedTable(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
-	api, err := httpwire.New(servedTable(), bindings, opts...)
+	served := func() *httpwire.Table {
+		tbl := servedTable()
+		withRowsNamed("notes.list")(tbl)
+		return tbl
+	}
+	opts := append(productOptions(t), httpwire.WithSchema(generatedDoc(t, served(), table.GuardCodes)), httpwire.WithSealer(sealed.New(key)))
+	api, err := httpwire.New(served(), bindings, opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -881,7 +885,7 @@ func TestQueryStringsThroughBinder(t *testing.T) {
 		}
 		t.Setenv("CASES", string(casesJSON))
 		t.Setenv("CURSORS", string(c))
-		_, out := recordedClient(t, tableRegistry(t, derivedTable(t)), queryPathsMain)
+		_, out := recordedClient(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.list"))), queryPathsMain)
 		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 		if len(lines) != len(cases) {
 			t.Fatalf("node printed %d paths for %d cases:\n%s", len(lines), len(cases), out)

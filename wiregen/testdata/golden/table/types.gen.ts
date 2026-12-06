@@ -59,39 +59,11 @@ export interface JobStart {
   kind: string;
 }
 
-/** KeySecret is a rotated key, shown once. */
-export interface KeySecret {
-  key: string;
-}
-
-/**
- * List is a List row's Response, or embedded in it beside the app's own
- * fields. The binder writes a nil Items as [] and answers internal_error,
- * writing nothing, unless 0 <= Offset <= Total <= 999,999,999,999,999,
- * Offset+len(Items) <= Total, len(Items) <= the request's Limit, PrevCursor
- * is absent exactly when Offset is 0, NextCursor is absent exactly when the
- * page ends at Total, and a page naming a NextCursor holds an item.
- */
-export interface List_Note {
-  items: Note[];
-  next_cursor?: string;
-  prev_cursor?: string;
-  /** Offset is the count of items before this page's first, read with Total. */
-  offset: number;
-  /** Total is the count of items matching the query at this read. */
-  total: number;
-}
-
 /** Note is a note as a read answers it, with the tag a save names. */
 export interface Note {
   id: string;
   text: string;
   tag: string;
-}
-
-/** NoteBody is a note save's body. */
-export interface NoteBody {
-  text: string;
 }
 
 /** NoteChanged is the stream's event data. */
@@ -102,13 +74,6 @@ export interface NoteChanged {
 /** NoteParams names a note's path wildcard. */
 export interface NoteParams {
   id: string;
-}
-
-/** NotesQuery is the note list's query: a page and a label filter. */
-export interface NotesQuery {
-  label?: string[];
-  cursor?: string;
-  limit?: number;
 }
 
 /** Registration is a sign-up's body. */
