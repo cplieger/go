@@ -31,8 +31,6 @@ export interface TransportSpec {
   readonly setsAccount?: true;
   /** A `Public` conditional GET's validator, sent as If-None-Match. */
   readonly ifNoneMatch?: string;
-  /** The query parameter and header names the row declares. */
-  readonly declared: { readonly query: readonly string[]; readonly headers: readonly string[] };
   /** The row's error union. */
   readonly codes: readonly string[];
   /** The codes of `codes` the catalog flags `NoEffect`. */

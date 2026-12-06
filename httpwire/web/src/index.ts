@@ -8,9 +8,7 @@ export { formErrors } from "./form.js";
 export type { FormErrors, FormFieldError, FormWideError } from "./form.js";
 export {
   IDEMPOTENCY_HEADER,
-  idempotencyKeyHeader,
   ifMatchHeader,
-  newIdempotencyKey,
   REQUEST_ID_HEADER,
   WIRE_VERSION_HEADER,
 } from "./headers.js";

@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  decodeEnvelope,
-  idempotencyKeyHeader,
-  ifMatchHeader,
-  newIdempotencyKey,
-  pages,
-  parseInstant,
-} from "./index.js";
+import { decodeEnvelope, ifMatchHeader, pages, parseInstant } from "./index.js";
 import { ENVELOPE_FIXTURES, serveTransportCase, TRANSPORT_FIXTURE } from "./testing/index.js";
 
 // The README names Node.js as a supported runtime: both entries run here with no DOM.
@@ -23,13 +16,10 @@ describe("both entries in Node.js", () => {
     }
   });
 
-  it("reads instants and writes the request headers", () => {
+  it("reads instants and writes the If-Match header", () => {
     expect(parseInstant("2026-11-18T10:00:00.123456789+01:00")).toBe(
       Date.UTC(2026, 10, 18, 9, 0, 0, 123),
     );
-    const key = newIdempotencyKey();
-    expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(idempotencyKeyHeader(key)).toBe(`"${key}"`);
     expect(ifMatchHeader("0123456789abcdef.18446744073709551615")).toBe(
       '"0123456789abcdef.18446744073709551615"',
     );

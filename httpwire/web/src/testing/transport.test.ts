@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { decodeEnvelope } from "../envelope.js";
-import { idempotencyKeyHeader } from "../headers.js";
 import {
   createFakeServer,
   serveTransportCase,
@@ -20,6 +19,8 @@ const INIT = {
 // "The hint": 128 random bits as base64url, or "" signed out.
 const CANONICAL_HINT = /^(?:[A-Za-z0-9_-]{22})?$/;
 const WIRE = /^[0-9a-f]{16}$/;
+// Rule 1: the keys the server takes, 22 to 255 base64url characters (replay-record "The refusals").
+const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 // RFC 9110 section 5.6.7 IMF-fixdate, the HTTP-date form a sender generates.
 const IMF_DATE = /^[A-Z][a-z]{2}, (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -138,7 +139,8 @@ function invalid(c: TransportCase): boolean {
         Object.values(spec.answers).some((a) => a.body === "bytes"))) ||
     Object.keys(spec.answers).some((s) => Number(s) < 200 || Number(s) > 299) ||
     !routeMatches(spec.route, spec.method, url.pathname) ||
-    (opts?.key !== undefined) !== (spec.replay !== undefined)
+    (opts?.key !== undefined) !== (spec.replay !== undefined) ||
+    (opts?.key !== undefined && !KEY.test(opts.key))
   );
 }
 
@@ -219,11 +221,7 @@ async function send(
     headers.set("If-None-Match", spec.ifNoneMatch);
   }
   if (opts.key !== undefined) {
-    const h = idempotencyKeyHeader(opts.key);
-    if (h === undefined) {
-      return { ok: false, failure: "invalid", status: 0 };
-    }
-    headers.set("Idempotency-Key", h);
+    headers.set("Idempotency-Key", `"${opts.key}"`);
   }
   let body: string | undefined;
   if (spec.body?.kind === "json") {
@@ -493,6 +491,9 @@ describe("TRANSPORT_FIXTURE", () => {
       "a header value Headers refuses is invalid",
       "a key on a spec without replay is invalid",
       "a Keyed spec without a key is invalid",
+      ...["21 characters", "256 characters", "base64 padding", "a quote"].map(
+        (n) => `a Keyed key outside 22 to 255 base64url characters is invalid (${n})`,
+      ),
       "a download's JSON refusal is http",
       "a download cut after its headers is truncated",
       "a zero-byte download is ok",

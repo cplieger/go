@@ -127,10 +127,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -183,10 +179,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -266,10 +258,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -341,10 +329,6 @@
           "201": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -429,10 +413,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -516,10 +496,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -601,10 +577,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -682,10 +654,6 @@
             "body": "none"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "held_limit"],
         "noEffect": ["account_mismatch", "held_limit"],
         "preLookup": ["account_mismatch", "held_limit"]
@@ -729,10 +697,6 @@
             "body": "none"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "held_limit"],
         "noEffect": ["account_mismatch", "held_limit"],
         "preLookup": ["account_mismatch", "held_limit"]
@@ -769,10 +733,6 @@
           "204": {
             "body": "none"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "held_limit"],
         "noEffect": ["account_mismatch", "held_limit"],
@@ -814,10 +774,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -868,10 +824,6 @@
           "201": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -946,10 +898,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -991,10 +939,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -1030,10 +974,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -1067,10 +1007,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -1113,10 +1049,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -1166,10 +1098,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -1196,10 +1124,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -1253,10 +1177,6 @@
           "201": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -1337,10 +1257,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -1406,10 +1322,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -2204,10 +2116,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -2280,10 +2188,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -2347,10 +2251,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -2389,10 +2289,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -2434,10 +2330,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -2486,10 +2378,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -2555,10 +2443,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -2598,10 +2482,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -2645,10 +2525,6 @@
             "types": ["text/plain"]
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found"],
         "noEffect": ["account_mismatch"],
         "preLookup": ["account_mismatch"]
@@ -2689,10 +2565,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -2731,10 +2603,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -2778,10 +2646,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"],
@@ -2822,10 +2686,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -2849,10 +2709,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -2875,10 +2731,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -2919,10 +2771,6 @@
             "body": "bytes",
             "types": ["text/plain"]
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -2984,10 +2832,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -3040,10 +2884,6 @@
             "body": "none"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -3083,10 +2923,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -3109,10 +2945,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -3145,10 +2977,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -3305,10 +3133,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -3362,10 +3186,6 @@
           "201": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -3422,10 +3242,6 @@
             "body": "none"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -3456,10 +3272,6 @@
           "201": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -3521,10 +3333,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -3569,10 +3377,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -3607,10 +3411,6 @@
           "201": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -3649,6 +3449,97 @@
       }
     },
     {
+      "name": "a Keyed key outside 22 to 255 base64url characters is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      },
+      "params": [
+        {
+          "name": "21 characters",
+          "patch": {
+            "opts": {
+              "key": "AAAAAAAAAAAAAAAAAAAAA"
+            }
+          }
+        },
+        {
+          "name": "256 characters",
+          "patch": {
+            "opts": {
+              "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            }
+          }
+        },
+        {
+          "name": "base64 padding",
+          "patch": {
+            "opts": {
+              "key": "AAECAwQFBgcICQoLDA0ODw=="
+            }
+          }
+        },
+        {
+          "name": "a quote",
+          "patch": {
+            "opts": {
+              "key": "AAAAAAAAAAAAAAAAAAAAA\"A"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "a download's JSON refusal is http",
       "spec": {
         "method": "GET",
@@ -3660,10 +3551,6 @@
             "body": "bytes",
             "types": ["text/plain"]
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found"],
         "noEffect": ["account_mismatch"],
@@ -3703,10 +3590,6 @@
             "body": "bytes",
             "types": ["text/plain"]
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found"],
         "noEffect": ["account_mismatch"],
@@ -3750,10 +3633,6 @@
             "types": ["text/plain"]
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found"],
         "noEffect": ["account_mismatch"],
         "preLookup": ["account_mismatch"]
@@ -3795,10 +3674,6 @@
             "types": ["text/plain"]
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found"],
         "noEffect": ["account_mismatch"],
         "preLookup": ["account_mismatch"]
@@ -3839,10 +3714,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -3869,10 +3740,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -3910,10 +3777,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -3983,10 +3846,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": [
           "account_mismatch",
           "bad_body",
@@ -4047,10 +3906,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4098,10 +3953,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4147,10 +3998,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4192,10 +4039,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4239,10 +4082,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4284,10 +4123,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4328,10 +4163,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4378,10 +4209,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4422,10 +4249,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4470,10 +4293,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4523,10 +4342,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4571,10 +4386,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4625,10 +4436,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4684,10 +4491,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4729,10 +4532,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4776,10 +4575,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -4820,10 +4615,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4867,10 +4658,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4916,10 +4703,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -4975,10 +4758,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -5053,10 +4832,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -5142,10 +4917,6 @@
           }
         },
         "setsAccount": true,
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
         "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
         "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
@@ -5197,10 +4968,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -5251,10 +5018,6 @@
             "body": "none"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "held_limit"],
         "noEffect": ["account_mismatch", "held_limit"],
         "preLookup": ["account_mismatch", "held_limit"]
@@ -5303,10 +5066,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
@@ -5357,10 +5116,6 @@
           }
         },
         "setsAccount": true,
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
         "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
         "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
@@ -5420,10 +5175,6 @@
           }
         },
         "setsAccount": true,
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
         "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
         "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
@@ -5484,10 +5235,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": [
           "account_mismatch",
@@ -5560,10 +5307,6 @@
             "body": "json"
           }
         },
-        "declared": {
-          "query": [],
-          "headers": []
-        },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],
         "preLookup": ["account_mismatch", "rate_limited"]
@@ -5609,10 +5352,6 @@
           "200": {
             "body": "json"
           }
-        },
-        "declared": {
-          "query": [],
-          "headers": []
         },
         "codes": ["account_mismatch", "not_found", "rate_limited"],
         "noEffect": ["account_mismatch", "rate_limited"],

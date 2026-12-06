@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import headers from "./headers.ts?raw";
+import mainIndex from "./index.ts?raw";
 import testingIndex from "./testing/index.ts?raw";
 import transportFixture from "./testing/transport-fixture.ts?raw";
 import transportTest from "./testing/transport.test.ts?raw";
@@ -32,4 +34,23 @@ describe("the browser account state", () => {
       expect(transportTypes).not.toContain(name);
     },
   );
+});
+
+// client-contract: the caller supplies `opts.key`, and the key minter is reactive's.
+describe("the key minter", () => {
+  it.each(["newIdempotencyKey", "idempotencyKeyHeader"])("%s is gone", (name) => {
+    expect(mainIndex).not.toMatch(new RegExp(`\\b${name}\\b`));
+    expect(headers).not.toMatch(new RegExp(`\\b${name}\\b`));
+  });
+
+  it("leaves no key corpus behind", () => {
+    expect(Object.keys(import.meta.glob("../testdata/*.json"))).not.toContain(
+      "../testdata/idempotency-keys.json",
+    );
+  });
+
+  // Its one reader was the action layer's prepare step.
+  it("takes declared out of TransportSpec", () => {
+    expect(transportTypes).not.toMatch(/\breadonly declared\b/);
+  });
 });
