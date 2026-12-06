@@ -11,5 +11,3 @@ export {
   WIRE_VERSION_HEADER,
 } from "./headers.js";
 export { parseInstant } from "./instant.js";
-export { checkListAnswer, pages } from "./list.js";
-export type { ListAnswer } from "./list.js";

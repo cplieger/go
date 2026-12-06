@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeEnvelope, ifMatchHeader, pages, parseInstant } from "./index.js";
+import { decodeEnvelope, ifMatchHeader, parseInstant } from "./index.js";
 import { ENVELOPE_FIXTURES, serveTransportCase, TRANSPORT_FIXTURE } from "./testing/index.js";
 
 // The README names Node.js as a supported runtime: both entries run here with no DOM.
@@ -23,25 +23,6 @@ describe("both entries in Node.js", () => {
     expect(ifMatchHeader("0123456789abcdef.18446744073709551615")).toBe(
       '"0123456789abcdef.18446744073709551615"',
     );
-  });
-
-  it("reads every page of a list", async () => {
-    const seen: number[] = [];
-    const all = pages<number, { readonly ok: false }>(
-      (cursor) =>
-        Promise.resolve({
-          ok: true,
-          data:
-            cursor === undefined
-              ? { items: [1], offset: 0, total: 2, next_cursor: "n" }
-              : { items: [2], offset: 1, total: 2, prev_cursor: "p" },
-        }),
-      { signal: new AbortController().signal },
-    );
-    for await (const p of all) {
-      seen.push(...p.items);
-    }
-    expect(seen).toEqual([1, 2]);
   });
 
   it("serves every transport case whose answers a server writes", async () => {

@@ -1,8 +1,8 @@
 # @cplieger/httpwire
 
-> Typed error envelope, cursor pages and request headers for the cplieger web APIs. The TypeScript half of httpwire.
+> Typed error envelope and request headers for the cplieger web APIs. The TypeScript half of httpwire.
 
-The TypeScript half of [github.com/cplieger/go/httpwire](https://github.com/cplieger/go/tree/main/httpwire). It reads the wire a Go `httpwire` API answers: the error envelope every refusal carries, list pages and their cursors, and the instants in a body. It writes the `If-Match` value a conditional write sends; a Keyed write's `Idempotency-Key` is the caller's own key, quoted as an RFC 9651 String. The `./testing` entry holds the fixtures both halves are tested against and a fake server that answers only what a generated endpoint list can answer. It has no runtime dependencies.
+The TypeScript half of [github.com/cplieger/go/httpwire](https://github.com/cplieger/go/tree/main/httpwire). It reads the wire a Go `httpwire` API answers: the error envelope every refusal carries and the instants in a body. It writes the `If-Match` value a conditional write sends; a Keyed write's `Idempotency-Key` is the caller's own key, quoted as an RFC 9651 String. The `./testing` entry holds the fixtures both halves are tested against and a fake server that answers only what a generated endpoint list can answer. It has no runtime dependencies.
 
 ## Install
 
@@ -17,7 +17,7 @@ The package ships TypeScript source written to ES2024 (it calls `String.prototyp
 ## Usage
 
 ```ts
-import { decodeEnvelope, ifMatchHeader, pages, parseInstant } from "@cplieger/httpwire";
+import { decodeEnvelope, ifMatchHeader, parseInstant } from "@cplieger/httpwire";
 
 const ifMatch = ifMatchHeader(item.tag);
 if (ifMatch === undefined) throw new Error("not a tag a read answered");
@@ -31,17 +31,12 @@ if (!res.ok) {
   showRefusal(env?.code ?? "unknown", env?.remediation, env?.request_id);
 }
 
-for await (const page of pages(readItems, { signal })) {
-  for (const item of page.items) {
-    addRow(item.name, parseInstant(item.created_at));
-  }
-}
+addRow(item.name, parseInstant(item.created_at));
 ```
 
 ## The main entry
 
 - `decodeEnvelope(v)` reads an error body by the rules the Go `DecodeEnvelope` holds, and answers `undefined` for anything else, so a body from a proxy or an older server is never read as a refusal. `code`, `message`, `remediation` and `request_id` are always present; `reason`, `fields`, `retry_after_ms`, `upstream` and `detail` only when the server sent them. A `range` field carries `range`, the bound it broke (`min`, `max`, and `of`, one of `RANGE_UNITS`). `detail` is the code's typed detail, one object whose strings are single lines of at most 512 bytes and whose JSON is at most `MAX_DETAIL_BYTES`. `upstream.message` and `detail` are another service's words: show them only as quoted text under your own sentence. `WIRE_CODES` lists the codes the Go catalog holds at its start, with the `httpserver/v2` version this release requires, and `SCHEMA_FIELD_CODES` the codes its decoder writes into `fields[].code`.
-- `pages(page, { signal, maxPages })` reads a list from its first page through each `next_cursor`, yields each page, and returns the first failure your `page` function answers. `checkListAnswer(a)` holds one page to the rules the server checks before it writes it: `offset` and `total` integers from 0 to 999,999,999,999,999, the page inside `total`, `prev_cursor` present exactly when `offset` is above 0 and `next_cursor` exactly when rows follow. A page that breaks them throws a `TypeError`, and a list with pages left after `maxPages` (default 1,000) a `RangeError`.
 - `ifMatchHeader(tag)` writes the `If-Match` value for a tag a read answered, `<16 lowercase hex>.<revision>`, and answers `undefined` for anything else, so a tag that was never a server's is never sent.
 - `parseInstant(text)` reads an RFC 3339 `date-time` as a Go server writes it (uppercase `T`, 0 to 9 fraction digits, `Z` or a `±hh:mm` offset) as Unix milliseconds, truncating past the third fraction digit; any other text throws a `SyntaxError` naming it. `Date.parse` is specified only for exactly three fraction digits, so compare instants through `parseInstant`, never as text, and give a `<time datetime>` `new Date(parseInstant(text)).toISOString()`.
 - `WIRE_VERSION_HEADER`, `IDEMPOTENCY_HEADER` and `REQUEST_ID_HEADER` are the header names both halves use.

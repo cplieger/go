@@ -68,3 +68,14 @@ describe("the form error mapping", () => {
     expect(Object.keys(import.meta.glob("./*.ts"))).not.toContain("./form.ts");
   });
 });
+
+// The server refuses a page breaking the list rules before writing it, and a pager is the caller's.
+describe("the list pager", () => {
+  it.each(["checkListAnswer", "pages", "ListAnswer"])("%s is not exported", (name) => {
+    expect(mainIndex).not.toMatch(new RegExp(`\\b${name}\\b`));
+  });
+
+  it("leaves no list module behind", () => {
+    expect(Object.keys(import.meta.glob("./*.ts"))).not.toContain("./list.ts");
+  });
+});

@@ -58,7 +58,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `Checked`, `SourceCheck`, `CheckAnswer` and `NotStored` answer an open check, a keyed re-read of one item at each of its sources.
 - `ParseSchema`, `WireVersion` and the `Pattern*` constants read the document.
 - `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds, and `Sentinels`.
-- The TypeScript package decodes envelopes, pages and tags, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.
+- The TypeScript package decodes envelopes and instants and writes a tag's `If-Match` header, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpwire) and [JSR](https://jsr.io/@cplieger/httpwire/doc).
 

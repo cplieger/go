@@ -113,7 +113,7 @@ describe("secure-context release check", () => {
   it("the package sources pass", () => {
     const files = publishedSources(ROOT);
     expect(files).toEqual(
-      expect.arrayContaining(["src/headers.ts", "src/list.ts", "src/testing/index.ts"]),
+      expect.arrayContaining(["src/headers.ts", "src/instant.ts", "src/testing/index.ts"]),
     );
     expect(files.filter((f) => f.endsWith(".test.ts") || f.includes("test-helpers/"))).toEqual([]);
     const found = files.flatMap((f) => scanSecureContext(f, readSource(ROOT, f), ALLOWED));
