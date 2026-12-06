@@ -2,6 +2,7 @@ package callgate
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -57,8 +58,8 @@ func WithHitTTL(d time.Duration) CacheOption { return func(o *cacheOptions) { o.
 // WithEmptyTTL sets how long an empty answer is kept, 15 minutes by default.
 func WithEmptyTTL(d time.Duration) CacheOption { return func(o *cacheOptions) { o.emptyTTL = d } }
 
-// WithCacheLogger sets where a fetch's panic no caller saw is logged,
-// slog.Default() by default.
+// WithCacheLogger sets where a fetch's panic no caller saw is logged, its
+// value's type and stack and never the value, slog.Default() by default.
 func WithCacheLogger(l *slog.Logger) CacheOption { return func(o *cacheOptions) { o.logger = l } }
 
 // NewCache makes a cache; found tells a hit from an empty answer.
@@ -80,7 +81,7 @@ func NewCache[T any](found func(T) bool, opts ...CacheOption) *Cache[T] {
 		o.logger = slog.Default()
 	}
 	unseen := func(ctx context.Context, key string, p *coalesce.PanicError) {
-		o.logger.ErrorContext(ctx, "callgate: a cache fetch panicked after every caller left", "key", key, "panic", p.Value, "stack", string(p.Stack))
+		o.logger.ErrorContext(ctx, "callgate: a cache fetch panicked after every caller left", "key", key, "panic_type", fmt.Sprintf("%T", p.Value), "stack", string(p.Stack))
 	}
 	c := &Cache[T]{found: found, entries: map[string]*entry[T]{}, opts: o}
 	c.flights = coalesce.New[string, T](unseen, c.set)

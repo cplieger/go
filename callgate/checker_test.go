@@ -270,10 +270,13 @@ func TestCheckerUnseenPanicLogged(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	got := logs.String()
-	for _, want := range []string{"level=ERROR", "after every caller left", "key=entry-1", `panic="source parse failed"`, "TestCheckerUnseenPanicLogged"} {
+	for _, want := range []string{"level=ERROR", "after every caller left", "key=entry-1", "panic_type=string", "TestCheckerUnseenPanicLogged"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log %q lacks %q", got, want)
 		}
+	}
+	if strings.Contains(got, "source parse failed") {
+		t.Errorf("log %q holds the panic's value", got)
 	}
 }
 

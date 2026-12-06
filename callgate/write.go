@@ -33,7 +33,7 @@ func (g *Gate) commit(r *http.Request, wc *WriteCap, svc string) error {
 		longest = max(longest, win.Window)
 	}
 	if err := wc.Store.PruneBefore(ctx, now.Add(-longest)); err != nil {
-		logger.ErrorContext(ctx, "callgate: the write cap's old writes could not be pruned", "gate", name, "err", err)
+		logger.ErrorContext(ctx, "callgate: the write cap's old writes could not be pruned", "gate", name, "err_class", storeErrClass(err))
 	}
 	until, fits, err := room(ctx, wc, now)
 	switch {

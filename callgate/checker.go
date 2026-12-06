@@ -3,6 +3,7 @@ package callgate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -26,8 +27,8 @@ type checkerOptions struct {
 	logger *slog.Logger
 }
 
-// WithCheckerLogger sets where a check's panic no caller saw is logged,
-// slog.Default() by default.
+// WithCheckerLogger sets where a check's panic no caller saw is logged, its
+// value's type and stack and never the value, slog.Default() by default.
 func WithCheckerLogger(l *slog.Logger) CheckerOption {
 	return func(o *checkerOptions) { o.logger = l }
 }
@@ -42,7 +43,7 @@ func NewChecker[K comparable, R any](check func(ctx context.Context, key K) (R, 
 		o.logger = slog.Default()
 	}
 	unseen := func(ctx context.Context, key K, p *coalesce.PanicError) {
-		o.logger.ErrorContext(ctx, "callgate: a check panicked after every caller left", "key", key, "panic", p.Value, "stack", string(p.Stack))
+		o.logger.ErrorContext(ctx, "callgate: a check panicked after every caller left", "key", key, "panic_type", fmt.Sprintf("%T", p.Value), "stack", string(p.Stack))
 	}
 	return &Checker[K, R]{check: check, runs: coalesce.New[K, R](unseen, nil)}
 }

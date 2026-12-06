@@ -9,7 +9,7 @@ This page describes `Cache`, which keeps fetched values for a fixed time, shares
 - Callers of one key share one run, which runs on the first caller's context values without its cancellation or deadline.
 - A caller whose context ends first gets its context's error while the others keep waiting.
 - The run's context ends when every caller waiting on it has left, and a later call starts afresh.
-- A panic in the run reaches every caller still waiting, which re-panics with an error carrying the panic value and its stack. A panic no caller was left to see is logged at ERROR on the owner's logger.
+- A panic in the run reaches every caller still waiting, which re-panics with an error carrying the panic value and its stack. A panic no caller was left to see is logged at ERROR on the owner's logger with the panic value's type and its stack, never the value.
 - A run that exits through `runtime.Goexit` answers every waiter an error.
 
 ## The cache

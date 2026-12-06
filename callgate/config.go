@@ -41,7 +41,9 @@ type Config struct {
 	// names after a 307 or 308 is refused write_redirect.
 	WriteOf func(*http.Request) (write, known bool)
 	// Logger receives the gate's own failures, such as a disable record it
-	// could not write; nil is slog.Default().
+	// could not write, a store's named by its error's class (context
+	// canceled, deadline exceeded or store error) and never its text; nil is
+	// slog.Default().
 	Logger *slog.Logger
 	// Observer receives one call per call and one per state change.
 	Observer Observer

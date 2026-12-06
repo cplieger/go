@@ -297,8 +297,8 @@ func TestFlightLifecycle(t *testing.T) {
 				if got := strings.Contains(logged, "callgate: a cache fetch panicked after every caller left"); got != tc.allLeave {
 					t.Errorf("unseen-panic log line written = %v; want %v (log %q)", got, tc.allLeave, logged)
 				}
-				if tc.allLeave && (!strings.Contains(logged, "panic=\"fetch failed\"") || !strings.Contains(logged, "TestFlightLifecycle")) {
-					t.Errorf("unseen-panic log = %q; want the panic value and the fetch's stack", logged)
+				if tc.allLeave && (!strings.Contains(logged, "panic_type=string") || !strings.Contains(logged, "TestFlightLifecycle") || strings.Contains(logged, "fetch failed")) {
+					t.Errorf("unseen-panic log = %q; want the panic value's type and the fetch's stack, never the value", logged)
 				}
 				if !first.matches(tc.first) {
 					t.Errorf("first caller = %v; want %v", first, tc.first)

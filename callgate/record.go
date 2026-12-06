@@ -2,6 +2,7 @@ package callgate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -137,7 +138,7 @@ func (g *Gate) saved(ctx context.Context, s *disableSave, err error) {
 	if g.unstored[s.key] != s {
 		return
 	}
-	g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again", "gate", g.name, "err", err)
+	g.logger.ErrorContext(ctx, "callgate: the credential's disable record could not be written; it stays refused in memory, and a restart sends it again", "gate", g.name, "err_class", storeErrClass(err))
 	s.failed = true
 	g.publish(time.Now())
 }
@@ -167,12 +168,12 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	}
 	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
-		logger.ErrorContext(ctx, "callgate: the credential's disable records could not be read", "gate", g.name, "err", err)
+		logger.ErrorContext(ctx, "callgate: the credential's disable records could not be read", "gate", g.name, "err_class", storeErrClass(err))
 		return g.busy()
 	}
 	found, err := naming(ctx, st, recs, b.credential)
 	if err != nil {
-		logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable records", "gate", g.name, "err", err)
+		logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable records", "gate", g.name, "err_class", storeErrClass(err))
 		return g.busy()
 	}
 	g.mu.Lock()
@@ -199,6 +200,18 @@ func naming(ctx context.Context, h Hasher, recs []Record, credential masked.Secr
 		}
 	}
 	return found, nil
+}
+
+// storeErrClass names err's class for a log line, since an adapter's error
+// text can hold a path or a row.
+func storeErrClass(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "context canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline exceeded"
+	}
+	return "store error"
 }
 
 // busy refuses a call whose record cannot be read or checked for busyWait.

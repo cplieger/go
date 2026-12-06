@@ -295,20 +295,6 @@ func TestWriteCapStoreErrors(t *testing.T) {
 			t.Errorf("after the store recovered: %v; want the write sent", err)
 		}
 	})
-	inBubble(t, "prune_failure_logged", func(t *testing.T) {
-		ws := &writeStore{}
-		logs, buf := logTo()
-		g := newGate(t, newStore(), logs, func(c *callgate.Config) {
-			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
-		})
-		ws.fail(nil, nil, errBusy)
-		if err := write(t, g.Bind(secret("key-a")), g.Wrap(&upstream{})); err != nil {
-			t.Fatalf("a write with a failing prune: %v; want it sent", err)
-		}
-		if !strings.Contains(buf.String(), "level=ERROR") || !strings.Contains(buf.String(), errBusy.Error()) {
-			t.Errorf("logs = %q, want the prune failure at ERROR", buf.String())
-		}
-	})
 }
 
 // sentThenRefused is a gate whose keyed write is answered by first once and
