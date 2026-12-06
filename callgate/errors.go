@@ -25,8 +25,9 @@ const (
 	// app's code, never an answer for its client.
 	CodeWriteUnclassified errcode.Code = "write_unclassified"
 	// CodeWriteRedirect is a write, or an attempt Config.WriteOf does not
-	// know, that net/http would follow after a 307 or 308, which resends its
-	// body to the Location's address.
+	// know, that the server redirected with a method change, a 301, 302 or
+	// 303 net/http would follow as a GET: it is not followed, and the write
+	// may have run.
 	CodeWriteRedirect errcode.Code = "write_redirect"
 	// CodeCrossOriginRedirect is an attempt net/http would follow to an
 	// origin (scheme, host and port) other than the one of the request it
@@ -78,7 +79,7 @@ var (
 	// ErrActionClass answers Act with Held.
 	ErrActionClass = errors.New("callgate: Held is no action class")
 	// ErrWriteRedirect is what a write_redirect refusal wraps.
-	ErrWriteRedirect = errors.New("callgate: a write was redirected by a 307 or 308, which would send its body again")
+	ErrWriteRedirect = errors.New("callgate: a write the server redirected with a method change was not followed; it may have run")
 	// ErrCrossOriginRedirect is what a cross_origin_redirect refusal wraps.
 	ErrCrossOriginRedirect = errors.New("callgate: a redirect led to another origin, which would send the request's headers there")
 	// ErrWriteUnclassified is what a write_unclassified refusal wraps.

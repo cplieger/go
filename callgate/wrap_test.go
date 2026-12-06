@@ -1,6 +1,7 @@
 package callgate_test
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -121,11 +122,12 @@ func TestAdmissionRefusesLeftBinding(t *testing.T) {
 
 // redirector answers status with Location loc, "/moved" when empty, to the
 // first attempt, at path "/", and then, 200 when zero, to the rest,
-// recording each attempt's method, host and path. With bare its responses
-// name no Request, as a fake transport's may.
+// recording each attempt's method, host and path, and its path and body.
+// With bare its responses name no Request, as a fake transport's may.
 type redirector struct {
 	loc    string
 	sent   []string
+	bodies []string
 	status int
 	then   int
 	mu     sync.Mutex
@@ -133,12 +135,16 @@ type redirector struct {
 }
 
 func (u *redirector) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body []byte
 	if r.Body != nil {
-		_, _ = io.Copy(io.Discard, r.Body)
+		body, _ = io.ReadAll(r.Body)
 		_ = r.Body.Close()
 	}
 	u.mu.Lock()
 	u.sent = append(u.sent, r.Method+" "+r.URL.Host+r.URL.Path)
+	if len(body) > 0 {
+		u.bodies = append(u.bodies, r.URL.Path+" "+string(body))
+	}
 	u.mu.Unlock()
 	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("ok"))}
 	if !u.bare {
@@ -160,12 +166,102 @@ func (u *redirector) sends() []string {
 	return slices.Clone(u.sent)
 }
 
-// TestWrapRefusesRedirectedWrite holds Wrap to refusing a write net/http
-// follows after a 307 or 308, which would send its body again, and so a
-// non-safe attempt WriteOf does not know or any when WriteOf is nil: under
-// Call, under Act and outside any call, the redirect is sent nowhere and
-// commits no write-cap unit; a read is followed.
-func TestWrapRefusesRedirectedWrite(t *testing.T) {
+func (u *redirector) received() []string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.bodies)
+}
+
+// TestWrapFollowsSameOriginWriteRedirect holds Wrap to following a 307 or
+// 308 on the same origin whatever the attempt's write fact, under Call, under
+// Act and outside any call: the body net/http rewinds reaches the Location's
+// path once, and the write cap counts each write attempt sent. A body without
+// GetBody is not followed, and fn sees the 307 or 308.
+func TestWrapFollowsSameOriginWriteRedirect(t *testing.T) {
+	// Act refuses an unknown fact write_unclassified before the first send.
+	facts := []struct {
+		name  string
+		fact  string
+		mods  []func(*callgate.Config)
+		under []string
+		units int
+	}{
+		{"write", "write", []func(*callgate.Config){writesBy}, []string{"call", "act", "bare"}, 2},
+		{"unknown", "unknown", []func(*callgate.Config){writesBy}, []string{"call", "bare"}, 2},
+		{"no_writeof", "write", nil, []string{"call", "bare"}, 2},
+		{"read", "read", []func(*callgate.Config){writesBy}, []string{"call", "act", "bare"}, 0},
+	}
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		for _, f := range facts {
+			for _, under := range f.under {
+				inBubble(t, fmt.Sprintf("%d_%s_%s", status, f.name, under), func(t *testing.T) {
+					var s callgate.Set
+					ws := &writeStore{}
+					g, b := add(t, &s, newStore(), "user:1", append(slices.Clone(f.mods), func(c *callgate.Config) {
+						c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}}
+					}))
+					up := &redirector{status: status}
+					client := &http.Client{Transport: g.Wrap(up)}
+					fn := func(ctx context.Context) error { return post(ctx, client, f.fact) }
+					var err error
+					switch under {
+					case "call":
+						err = b.Call(t.Context(), callgate.Person, fn)
+					case "act":
+						res := b.Act(t.Context(), callgate.Person, fn)
+						if res.Outcome != callgate.OutcomeOK {
+							t.Errorf("Act outcome = %v, want OutcomeOK", res.Outcome)
+						}
+						err = res.Err
+					default:
+						err = fn(t.Context())
+					}
+					if err != nil {
+						t.Fatalf("a write redirected on its origin: %v", err)
+					}
+					if got, want := up.sends(), []string{"POST upstream.test/", "POST upstream.test/moved"}; !slices.Equal(got, want) {
+						t.Errorf("the upstream was sent %v, want %v", got, want)
+					}
+					if got, want := up.received(), []string{"/ body", "/moved body"}; !slices.Equal(got, want) {
+						t.Errorf("the upstream received the bodies %v, want %v", got, want)
+					}
+					if n := len(ws.writes()); n != f.units {
+						t.Errorf("the write cap holds %d writes, want %d", n, f.units)
+					}
+				})
+			}
+		}
+		inBubble(t, fmt.Sprintf("%d_stream_not_followed", status), func(t *testing.T) {
+			var s callgate.Set
+			g, _ := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy})
+			up := &redirector{status: status}
+			client := &http.Client{Transport: g.Wrap(up)}
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://upstream.test/", io.NopCloser(strings.NewReader("body")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Write", "write")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("a redirected stream: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != status {
+				t.Errorf("status = %d, want the %d itself", resp.StatusCode, status)
+			}
+			if got, want := up.sends(), []string{"POST upstream.test/"}; !slices.Equal(got, want) {
+				t.Errorf("the upstream was sent %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestWrapRefusesMethodChangedWrite holds Wrap to refusing the GET net/http
+// sends after a 301, 302 or 303 answers an attempt that may write, under
+// Call, under Act and outside any call: it is sent nowhere and refused
+// write_redirect, and the write may have run, so Act and OutcomeOf answer
+// OutcomeUnknown. A redirected read is followed.
+func TestWrapRefusesMethodChangedWrite(t *testing.T) {
 	// Act refuses an unknown fact write_unclassified before the first send.
 	facts := []struct {
 		name  string
@@ -177,7 +273,7 @@ func TestWrapRefusesRedirectedWrite(t *testing.T) {
 		{"unknown", "unknown", []func(*callgate.Config){writesBy}, []string{"call", "bare"}},
 		{"no_writeof", "write", nil, []string{"call", "bare"}},
 	}
-	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther} {
 		for _, f := range facts {
 			for _, under := range f.under {
 				inBubble(t, fmt.Sprintf("%d_%s_%s", status, f.name, under), func(t *testing.T) {
@@ -196,8 +292,8 @@ func TestWrapRefusesRedirectedWrite(t *testing.T) {
 						err = b.Call(t.Context(), callgate.Person, fn)
 					case "act":
 						res := b.Act(t.Context(), callgate.Person, fn)
-						if res.Outcome != callgate.OutcomeRefused {
-							t.Errorf("Act outcome = %v, want OutcomeRefused", res.Outcome)
+						if res.Outcome != callgate.OutcomeUnknown {
+							t.Errorf("Act outcome = %v, want OutcomeUnknown", res.Outcome)
 						}
 						err = res.Err
 					default:
@@ -206,6 +302,9 @@ func TestWrapRefusesRedirectedWrite(t *testing.T) {
 					refusal(t, err, "write_redirect")
 					if !errors.Is(err, callgate.ErrWriteRedirect) {
 						t.Errorf("err = %v, want it to match ErrWriteRedirect", err)
+					}
+					if o := callgate.OutcomeOf(err, callgate.Answer{}); o != callgate.OutcomeUnknown {
+						t.Errorf("OutcomeOf the refusal = %v, want OutcomeUnknown", o)
 					}
 					if got, want := up.sends(), []string{"POST upstream.test/"}; !slices.Equal(got, want) {
 						t.Errorf("the upstream was sent %v, want %v", got, want)
@@ -227,7 +326,7 @@ func TestWrapRefusesRedirectedWrite(t *testing.T) {
 			if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return post(ctx, client, "read") }); err != nil {
 				t.Fatalf("a redirected read: %v", err)
 			}
-			if got, want := up.sends(), []string{"POST upstream.test/", "POST upstream.test/moved"}; !slices.Equal(got, want) {
+			if got, want := up.sends(), []string{"POST upstream.test/", "GET upstream.test/moved"}; !slices.Equal(got, want) {
 				t.Errorf("the upstream was sent %v, want %v", got, want)
 			}
 		})
@@ -303,17 +402,19 @@ func TestWrapRefusesCrossOriginRedirect(t *testing.T) {
 	}
 }
 
-// TestActCrossOriginRedirectedWrite holds Act to a write's own redirect
-// once its follow-up to another origin is refused: after a 303 the write may
-// have run, so OutcomeUnknown, and after a 307 it did not, so
+// TestActCrossOriginRedirectedWrite holds Act to a write's own redirect to
+// another origin, its follow-up refused: after a 303 the write may have run,
+// so the refusal is write_redirect and OutcomeUnknown, by Act and OutcomeOf
+// alike, and after a 307 it did not, so cross_origin_redirect and
 // OutcomeRefused; neither commits a second write-cap unit.
 func TestActCrossOriginRedirectedWrite(t *testing.T) {
 	for _, c := range []struct {
+		code   errcode.Code
 		status int
 		want   callgate.Outcome
 	}{
-		{http.StatusSeeOther, callgate.OutcomeUnknown},
-		{http.StatusTemporaryRedirect, callgate.OutcomeRefused},
+		{"write_redirect", http.StatusSeeOther, callgate.OutcomeUnknown},
+		{"cross_origin_redirect", http.StatusTemporaryRedirect, callgate.OutcomeRefused},
 	} {
 		inBubble(t, strconv.Itoa(c.status), func(t *testing.T) {
 			var s callgate.Set
@@ -327,7 +428,10 @@ func TestActCrossOriginRedirectedWrite(t *testing.T) {
 			if res.Outcome != c.want {
 				t.Errorf("Act outcome = %v, want %v", res.Outcome, c.want)
 			}
-			refusal(t, res.Err, "cross_origin_redirect")
+			if o := callgate.OutcomeOf(res.Err, callgate.Answer{}); o != c.want {
+				t.Errorf("OutcomeOf the refusal = %v, want %v", o, c.want)
+			}
+			refusal(t, res.Err, c.code)
 			if got, want := up.sends(), []string{"POST upstream.test/"}; !slices.Equal(got, want) {
 				t.Errorf("the upstream was sent %v, want %v", got, want)
 			}
@@ -356,32 +460,25 @@ func keyedGet(ctx context.Context, client *http.Client) error {
 }
 
 // TestActRedirectedWriteUnknown holds Act to OutcomeUnknown for a write
-// answered 301, 302 or 303: net/http follows it as a GET whose failure shows
-// nothing of the write, and a 303 is the usual answer to a POST that ran. A
-// client that stops at the redirect hands the status to fn, and the app's
-// classifier marks it Unsure.
+// answered 301, 302 or 303 by a client that stops at the redirect: fn gets
+// the status, and the app's classifier marks it Unsure, since a 303 is the
+// usual answer to a write that ran.
 func TestActRedirectedWriteUnknown(t *testing.T) {
 	for _, status := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther} {
-		for _, follow := range []bool{true, false} {
-			inBubble(t, fmt.Sprintf("%d_followed_%t", status, follow), func(t *testing.T) {
-				var s callgate.Set
-				g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy, func(c *callgate.Config) { c.Classify = redirectUnsure }})
-				up := &redirector{status: status, then: http.StatusNotFound}
-				client := &http.Client{Transport: g.Wrap(up)}
-				want := []string{"POST upstream.test/", "GET upstream.test/moved"}
-				if !follow {
-					client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-					want = want[:1]
-				}
-				res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error { return post(ctx, client, "write") })
-				if res.Outcome != callgate.OutcomeUnknown {
-					t.Errorf("Act outcome = %v (err %v), want OutcomeUnknown", res.Outcome, res.Err)
-				}
-				if got := up.sends(); !slices.Equal(got, want) {
-					t.Errorf("the upstream was sent %v, want %v", got, want)
-				}
-			})
-		}
+		inBubble(t, strconv.Itoa(status), func(t *testing.T) {
+			var s callgate.Set
+			g, b := add(t, &s, newStore(), "user:1", []func(*callgate.Config){writesBy, func(c *callgate.Config) { c.Classify = redirectUnsure }})
+			up := &redirector{status: status, then: http.StatusNotFound}
+			client := &http.Client{Transport: g.Wrap(up)}
+			client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error { return post(ctx, client, "write") })
+			if res.Outcome != callgate.OutcomeUnknown {
+				t.Errorf("Act outcome = %v (err %v), want OutcomeUnknown", res.Outcome, res.Err)
+			}
+			if got, want := up.sends(), []string{"POST upstream.test/"}; !slices.Equal(got, want) {
+				t.Errorf("the upstream was sent %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -394,10 +491,11 @@ func redirectUnsure(err error) callgate.Answer {
 	return callgate.Answer{Kind: callgate.OK}
 }
 
-// post sends a POST whose write fact is fact through client, which follows
-// redirects, and answers the client's error or the final status's.
+// post sends a POST of a []byte body, which net/http can rewind, whose
+// write fact is fact through client, which follows redirects, and answers
+// the client's error or the final status's.
 func post(ctx context.Context, client *http.Client, fact string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/", strings.NewReader("body"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://upstream.test/", bytes.NewReader([]byte("body")))
 	if err != nil {
 		return err
 	}

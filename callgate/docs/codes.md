@@ -4,7 +4,7 @@ This page lists the codes a gate's refusals carry, for anyone serving an API who
 
 ## The codes
 
-Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it names and, where its cause ends, `Until`. The refused attempt sent nothing, so every code is `NoEffect`: a client may send that request again once the wait has passed. An earlier attempt of the same call may have been sent, so before repeating an action read `Act`'s `Result.Outcome`, and `Settle` an unknown one.
+Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it names and, where its cause ends, `Until`. The refused attempt sent nothing, so every code but `write_redirect` is `NoEffect`: a client may send that request again once the wait has passed. A `write_redirect` follows a write that may have run, so it is not `NoEffect`. An earlier attempt of the same call may have been sent, so before repeating an action read `Act`'s `Result.Outcome`, and `Settle` an unknown one.
 
 | Code | Status | When |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Every refusal is a `*callgate.RefusedError` with a `Code`, the `Service` it name
 | `write_cap_reached` | 429 | A write the write cap has no room for |
 | `cooldown_active` | 429 | An action on an item inside its cooldown |
 | `cross_origin_redirect` | 502 | The upstream redirected an attempt to another origin, by scheme, host or port, which `Wrap` does not follow, since it would send the request's headers, a key among them, there |
-| `write_redirect` | 502 | The upstream answered a write, or an attempt `Config.WriteOf` does not know, with a 307 or 308, which `Wrap` does not follow, since it would send the write again |
+| `write_redirect` | 502 | The upstream redirected a write, or an attempt `Config.WriteOf` does not know, with a method change, a 301, 302 or 303 net/http would follow as a `GET`, which `Wrap` does not follow; the write may have run |
 
 Each code but `upstream_credential_disabled` carries `retry_after_ms` and a `Retry-After` header when its `Until` is known. 503 with `Retry-After` is the status for a service the server cannot reach for now (RFC 9110 section 15.6.4), and 429 is for the app's own rate (RFC 6585 section 4).
 

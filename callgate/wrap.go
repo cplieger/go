@@ -12,11 +12,11 @@ import (
 // Wrap returns the per-attempt round tripper over next. It refuses an
 // attempt with a *RefusedError and sends it nowhere: one on a gate that left
 // its Set or, inside a call, on a released binding, one net/http follows
-// to another origin (scheme, host and port), one it follows after a 307 or
-// 308 that is a write or whose write fact is unknown, inside
-// Act one whose write fact is unknown, one on a held pool, a Background one
-// at its pool's time cap, and a write the WriteCap counts that finds a
-// window full or cannot be committed. Every attempt sent adds its response
+// with another method after an attempt that is a write or whose write fact
+// is unknown, one it follows to another origin (scheme, host and port),
+// inside Act one whose write fact is unknown, one on a held pool, a
+// Background one at its pool's time cap, and a write the WriteCap counts
+// that finds a window full or cannot be committed. Every attempt sent adds its response
 // time to the time cap's window. next and the client over it must not
 // retry: the gate's hold is the retry policy, so fn stops at its first
 // error. The rules and their order are in docs/write-cap.md.
@@ -74,15 +74,16 @@ func (g *Gate) refuseAttempt(r *http.Request, cfg *Config, seen *attempts, pool 
 		return err
 	}
 	switch {
+	case r.Response != nil && r.Response.Request != nil && r.Method != r.Response.Request.Method && cfg.mayWrite(r.Response.Request):
+		// net/http sets r.Response only on a redirect it follows, and sends a
+		// GET after a 301, 302 or 303 answers any method but GET or HEAD,
+		// which shows nothing of whether the write ran. Before the origin
+		// rule, so cross_origin_redirect always means nothing ran.
+		return &RefusedError{Code: CodeWriteRedirect, Service: cfg.Service, Err: ErrWriteRedirect}
 	case r.Response != nil && !sameOrigin(r):
 		// net/http drops only its own credential headers, and only off the
 		// first host's domain: a key in the client's own header goes along.
 		return &RefusedError{Code: CodeCrossOriginRedirect, Service: cfg.Service, Err: ErrCrossOriginRedirect}
-	case r.Response != nil && (write || !known):
-		// net/http sets r.Response only on a redirect it follows, and keeps a
-		// write's method and body only after a 307 or 308. A safe method is
-		// always known, so an unknown fact is a method that may write.
-		return &RefusedError{Code: CodeWriteRedirect, Service: cfg.Service, Err: ErrWriteRedirect}
 	case seen != nil && seen.act && !known:
 		return g.writeUnclassified(r)
 	}
@@ -171,6 +172,12 @@ func (c *Config) writeOf(r *http.Request) (write, known bool) {
 		return false, false
 	}
 	return c.WriteOf(r)
+}
+
+// mayWrite reports r a write or an attempt of unknown write fact.
+func (c *Config) mayWrite(r *http.Request) bool {
+	write, known := c.writeOf(r)
+	return write || !known
 }
 
 // config is the gate's Config now.

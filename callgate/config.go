@@ -38,7 +38,7 @@ type Config struct {
 	// a safe method, which is a read. Inside Act an attempt it does not
 	// know, or any such attempt when it is nil, is refused write_unclassified.
 	// Inside a call or not, net/http following such an attempt or a write it
-	// names after a 307 or 308 is refused write_redirect.
+	// names with another method is refused write_redirect.
 	WriteOf func(*http.Request) (write, known bool)
 	// Logger receives the gate's own failures, such as a disable record it
 	// could not write, a store's named by its error's class (context

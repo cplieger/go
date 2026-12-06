@@ -29,16 +29,20 @@ type Result struct {
 }
 
 // OutcomeOf decides whether a write that answered err, classified a, ran:
-// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused, then an
-// Unsure answer OutcomeUnknown, an answer that refused OutcomeRefused, and a
-// Transient answer by its attribution or cause. It needs no Binding, so a
+// nil is OutcomeOK, a gate refusal anywhere in err OutcomeRefused, except
+// write_redirect, which follows a write that may have run, OutcomeUnknown,
+// then an Unsure answer OutcomeUnknown, an answer that refused
+// OutcomeRefused, and a Transient answer by its attribution or cause. It needs no Binding, so a
 // write that crosses no gate builds its own Answer. An answer of no Kind is
 // OutcomeUnknown.
 func OutcomeOf(err error, a Answer) Outcome {
 	if err == nil {
 		return OutcomeOK
 	}
-	if _, ok := errors.AsType[*RefusedError](err); ok {
+	if re, ok := errors.AsType[*RefusedError](err); ok {
+		if re.Code == CodeWriteRedirect {
+			return OutcomeUnknown
+		}
 		return OutcomeRefused
 	}
 	if a.Unsure {

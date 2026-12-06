@@ -22,6 +22,7 @@ import (
 func TestOutcomeOfTable(t *testing.T) {
 	sendErr := errors.New("send failed")
 	gateRefusal := &callgate.RefusedError{Code: "upstream_held", Service: service}
+	writeRedirect := &callgate.RefusedError{Code: "write_redirect", Service: service, Err: callgate.ErrWriteRedirect}
 	type row struct {
 		name string
 		err  error
@@ -32,6 +33,8 @@ func TestOutcomeOfTable(t *testing.T) {
 		{"nil_error", nil, callgate.Answer{Kind: callgate.Transient, Unsure: true}, callgate.OutcomeOK},
 		{"gate_refusal", gateRefusal, callgate.Answer{Unsure: true}, callgate.OutcomeRefused},
 		{"gate_refusal_wrapped", fmt.Errorf("forge: %w", gateRefusal), callgate.Answer{Kind: callgate.Transient}, callgate.OutcomeRefused},
+		{"write_redirect", writeRedirect, callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
+		{"write_redirect_wrapped", fmt.Errorf("forge: %w", writeRedirect), callgate.Answer{Kind: callgate.OK}, callgate.OutcomeUnknown},
 		{"unsure_ok", sendErr, callgate.Answer{Kind: callgate.OK, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_refused", sendErr, callgate.Answer{Kind: callgate.Refused, Attributed: true, Unsure: true}, callgate.OutcomeUnknown},
 		{"unsure_dns", sendErr, callgate.Answer{Kind: callgate.Transient, Cause: httpclient.CauseDNS, Unsure: true}, callgate.OutcomeUnknown},
