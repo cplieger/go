@@ -200,13 +200,12 @@ function withHeaders(
   return new Response(res.body, { status: res.status, headers: h });
 }
 
-// What the contract has every request go with: credentials "omit" being the `none` realm's, and
-// "same-origin" a `session` realm's.
+// What the contract has every request go with.
 const INIT = {
   mode: "same-origin",
   cache: "no-store",
   redirect: "manual",
-  credentials: "omit",
+  credentials: "same-origin",
 } as const;
 
 function opaqueRedirect(): Response {
@@ -218,9 +217,9 @@ function opaqueRedirect(): Response {
 /**
  * A `fetch` that answers one case of `TRANSPORT_FIXTURE`, the case's exchanges in order, and
  * records what the transport sent. A request the next exchange does not name, one past the last,
- * or one not sent with the contract's `mode`, `cache`, `redirect` and the case's realm's
- * `credentials` rejects and is reported through `reportError`, as the fake server does. Each
- * exchange is answered by a fake signed in as its `account`.
+ * or one not sent with the contract's `mode`, `cache`, `redirect` and `credentials` rejects and
+ * is reported through `reportError`, as the fake server does. Each exchange is answered by a fake
+ * signed in as its `account`.
  */
 export function serveTransportCase(c: TransportCase): ServedCase {
   const fixture = TRANSPORT_FIXTURE;
@@ -229,10 +228,6 @@ export function serveTransportCase(c: TransportCase): ServedCase {
     throw new Error(`transport fixture: ${c.name} names no row ${c.spec.operation}`);
   }
   const sent: Request[] = [];
-  const sentWith = {
-    ...INIT,
-    ...(c.opts?.account?.mode === "session" ? { credentials: "same-origin" } : {}),
-  };
   const fakeFor = (account: string | undefined) =>
     createFakeServer({
       ...fixture,
@@ -300,7 +295,7 @@ export function serveTransportCase(c: TransportCase): ServedCase {
         `${c.name} answers ${x.request.method} ${x.request.path}, got ${req.method} ${path}`,
       );
     }
-    for (const [k, v] of Object.entries(sentWith)) {
+    for (const [k, v] of Object.entries(INIT)) {
       const got = req[k as keyof typeof INIT];
       if (got !== v) {
         return fail(`${c.name} wants a request sent with ${k} ${v}, got ${got}`);

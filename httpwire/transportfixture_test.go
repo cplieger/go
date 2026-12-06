@@ -74,10 +74,7 @@ type transportCase struct {
 	Opts *struct {
 		Key     *string `json:"key"`
 		Account *struct {
-			Credential *struct {
-				Authorization string `json:"authorization"`
-			} `json:"credential"`
-			Mode string `json:"mode"`
+			Expect *string `json:"expect"`
 		} `json:"account"`
 	} `json:"opts"`
 	Exchanges []struct {
@@ -89,6 +86,7 @@ type transportCase struct {
 			Path    string            `json:"path"`
 		} `json:"request"`
 	} `json:"exchanges"`
+	Hint *string `json:"hint"`
 	Want struct {
 		Sent      *bool  `json:"sent"`
 		Failure   string `json:"failure"`
@@ -107,19 +105,12 @@ func (c *transportCase) key() *string {
 	return c.Opts.Key
 }
 
-// session reports whether the case runs in a session realm, the only one
-// that sends Account-Expect.
-func (c *transportCase) session() bool {
-	return c.Opts != nil && c.Opts.Account != nil && c.Opts.Account.Mode == "session"
-}
-
-// authorization is the Authorization a none realm's credential() answers
-// at send, "" without one.
-func (c *transportCase) authorization() string {
-	if c.Opts == nil || c.Opts.Account == nil || c.Opts.Account.Mode != "none" || c.Opts.Account.Credential == nil {
-		return ""
+// expect is the call's opts.expect, nil when it names no account.
+func (c *transportCase) expect() *string {
+	if c.Opts == nil || c.Opts.Account == nil {
+		return nil
 	}
-	return c.Opts.Account.Credential.Authorization
+	return c.Opts.Account.Expect
 }
 
 // expectsOwn reports a request whose Account-Expect names the account the
@@ -205,14 +196,16 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 			if v, ok := h["Content-Type"]; ok != (c.Spec.Body != nil) || (isJSON && v != "application/json") {
 				t.Errorf("%s: Content-Type %q (sent %v); a JSON body goes as application/json, no body with none", c.Name, v, ok)
 			}
-			if v, ok := h["Authorization"]; ok != (c.authorization() != "") || v != c.authorization() {
-				t.Errorf("%s: Authorization %q (sent %v), the credential's is %q", c.Name, v, ok, c.authorization())
+			// client-contract "The expected account": opts.expect goes as one sf-string.
+			want := ""
+			if e := c.expect(); e != nil {
+				want = `"` + *e + `"`
 			}
-			if _, ok := h["Account-Expect"]; ok && !c.session() {
-				t.Errorf("%s: Account-Expect sent outside a session realm", c.Name)
+			if v, ok := h["Account-Expect"]; ok != (want != "") || v != want {
+				t.Errorf("%s: Account-Expect %q (sent %v), want opts.expect as the sf-string %q", c.Name, v, ok, want)
 			}
 			for name := range h {
-				if !slices.Contains([]string{"Content-Type", "Wire-Version", "If-Match", "If-None-Match", "Idempotency-Key", "Account-Expect", "Authorization"}, name) {
+				if !slices.Contains([]string{"Content-Type", "Wire-Version", "If-Match", "If-None-Match", "Idempotency-Key", "Account-Expect"}, name) {
 					t.Errorf("%s: header %q is not one the transport writes", c.Name, name)
 				}
 			}
@@ -263,11 +256,6 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 				// An answer under another or no Wire-Version is no evidence of its code.
 				if !ok || w.Status != spec.Status {
 					t.Errorf("%s: refusing %q wants status %d, the catalog answers %d", c.Name, a.Code, w.Status, spec.Status)
-				}
-			case w.Failure == "superseded":
-				// An account check drops the answer, never its status.
-				if !ok || w.Status != spec.Status {
-					t.Errorf("%s: refusing %q wants superseded at %d, the catalog answers %d", c.Name, a.Code, w.Status, spec.Status)
 				}
 			case !ok || w.Failure != "http" || w.Code != a.Code || w.Status != spec.Status || w.NoEffect != flags.NoEffect || w.PreLookup != pre:
 				t.Errorf("%s: refusing %q wants %+v, the catalog answers %d noEffect %v preLookup %v", c.Name, a.Code, w, spec.Status, flags.NoEffect, pre)
@@ -628,6 +616,9 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 			if _, overlaid := a.Headers["Account-Hint"]; !overlaid {
 				if got, want := rec.Header().Values("Account-Hint"), c.wantHint(); len(got) != 1 || got[0] != want {
 					t.Errorf("Account-Hint %q, want %s once", got, want)
+				}
+				if got := rec.Header().Get("Account-Hint"); c.Hint != nil && got != `"`+*c.Hint+`"` {
+					t.Errorf("Account-Hint %q, the case's hint is %q", got, *c.Hint)
 				}
 			}
 			if got := rec.Header().Get("Cache-Control"); got != "no-store" {

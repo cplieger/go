@@ -53,58 +53,16 @@ export interface TransportOptions {
   readonly key?: string;
   /** The app's `authLostCodes`. */
   readonly authLostCodes?: readonly string[];
-  /** `onWireChanged`, `onAuthLost` and `onAccountChanged` throw when called. */
+  /** `onWireChanged` and `onAuthLost` throw when called. */
   readonly throwingHooks?: true;
-  /** The realm's account mode; absent is a `none` realm without a credential. */
-  readonly account?: TransportSession | TransportNone;
+  /** The account the screen was built for. */
+  readonly account?: TransportAccount;
 }
 
-/**
- * What a `none` realm's `credential()` answers: a namespaced principal (`<issuer>:<id>`, the
- * issuer holding no `:`) and its `Authorization` value, `null`, or a throw.
- */
-export type TransportCredential =
-  { readonly principal: string; readonly authorization: string } | { readonly throws: true } | null;
-
-/**
- * A `none` realm with a `credential()`: its answer at send, the principal the call's expectation
- * captured at intent, and `then`, its answer once the request's answer or failure arrives.
- */
-export interface TransportNone {
-  /** The realm's mode. */
-  readonly mode: "none";
-  /** What `credential()` answers at send. */
-  readonly credential: TransportCredential;
-  /** The principal captured at intent; absent on a read, which captures the one at send. */
-  readonly expect?: string;
-  /** What `credential()` answers after send; absent when unchanged. */
-  readonly then?: TransportCredential;
-}
-
-/** An account and its generation: the document's `D` and `G`, or a request's expectation. */
+/** The caller's expected account: `opts.expect`, sent as `Account-Expect`. */
 export interface TransportAccount {
-  /** A hint, `""` signed out, or `"unknown"` before the first answer naming one. */
-  readonly account: string;
-  /** The generation. */
-  readonly generation: number;
-}
-
-/**
- * A `session` realm: `D` and `G` when the request is sent (`"unknown"` at 0 when absent), the
- * call's `opts.expect`, and `then`, `D` and `G` when the answer arrives, where another request's
- * answer or a restore moved them while this one was in flight.
- */
-export interface TransportSession {
-  /** The realm's mode. */
-  readonly mode: "session";
-  /** The document's account `D` when the request is sent. */
-  readonly account?: string;
-  /** The document's generation `G` when the request is sent. */
-  readonly generation?: number;
-  /** The call's `opts.expect`, captured at intent. */
-  readonly expect?: TransportAccount;
-  /** `D` and `G` when the answer arrives. */
-  readonly then?: TransportAccount;
+  /** The hint the page last received, `""` signed out; absent sends no `Account-Expect`. */
+  readonly expect?: string;
 }
 
 /** The request a transport sends: its method, path and the transport's own headers. */
@@ -114,8 +72,8 @@ export interface TransportRequest {
   /** The request's path. */
   readonly path: string;
   /**
-   * `Content-Type`, `Wire-Version`, `If-Match`, `If-None-Match`, `Idempotency-Key`,
-   * `Account-Expect` and `Authorization` as sent; a header not listed is not sent.
+   * `Content-Type`, `Wire-Version`, `If-Match`, `If-None-Match`, `Idempotency-Key` and
+   * `Account-Expect` as sent; a header not listed is not sent.
    */
   readonly headers: Readonly<Record<string, string>>;
 }
@@ -207,13 +165,6 @@ export type TransportWant =
       readonly status: 0;
       readonly sent: boolean;
     }
-  | {
-      readonly ok: false;
-      readonly failure: "superseded";
-      readonly status: number;
-      readonly sent: boolean;
-      readonly otherAccount: boolean;
-    }
   | { readonly ok: false; readonly failure: "invalid"; readonly status: 0 };
 
 /** One case: the spec and options the transport is called with, its exchanges in order, and its result. */
@@ -230,8 +181,11 @@ export interface TransportCase {
   readonly want: TransportWant;
   /** How often the transport calls each hook and `console.error`; an absent count is 0. */
   readonly calls?: TransportCalls;
-  /** In a `session` realm, `D` and `G` once the result is delivered; absent when the answer moved neither. */
-  readonly account?: TransportAccount;
+  /**
+   * The `Account-Hint` the answer names, `null` when it names none or a malformed one; absent
+   * when the case does not pin it.
+   */
+  readonly hint?: string | null;
 }
 
 /** The hook calls a case wants, and the throwing hooks reported with `console.error`. */
@@ -240,8 +194,6 @@ export interface TransportCalls {
   readonly onWireChanged?: number;
   /** `onAuthLost` calls. */
   readonly onAuthLost?: number;
-  /** `onAccountChanged` calls. */
-  readonly onAccountChanged?: number;
   /** `console.error` reports. */
   readonly reported?: number;
 }

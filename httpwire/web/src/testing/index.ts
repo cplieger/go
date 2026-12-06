@@ -22,13 +22,10 @@ export type {
   TransportBody,
   TransportCalls,
   TransportCase,
-  TransportCredential,
   TransportExchange,
   TransportFixture,
-  TransportNone,
   TransportOptions,
   TransportRequest,
-  TransportSession,
   TransportSpec,
   TransportWant,
 } from "./transport.js";
