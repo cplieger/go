@@ -237,6 +237,23 @@ async function send(
   }
 }
 
+// client-contract rule 4's exception: a write's 409 under another well-formed version whose
+// envelope decodes to `wire_mismatch` is `http`. The binder answers that code before any handler
+// under every version, so its flags hold whatever the row's document says.
+async function wireMismatch(res: Response, status: number): Promise<TransportWant | undefined> {
+  if (status !== 409 || mediaType(res.headers) !== "application/json") {
+    return undefined;
+  }
+  try {
+    const env = decodeEnvelope(await res.arrayBuffer());
+    return env?.code === "wire_mismatch"
+      ? { ok: false, failure: "http", status, code: env.code, noEffect: true, preLookup: true }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function choose(
   c: TransportCase,
   res: Response,
@@ -255,6 +272,12 @@ async function choose(
   const wire = res.headers.get("Wire-Version");
   if (wire !== null && WIRE.test(wire) && wire !== TRANSPORT_FIXTURE.wireVersion) {
     call(c, calls, "onWireChanged");
+  }
+  if (write && wire !== null && WIRE.test(wire) && wire !== TRANSPORT_FIXTURE.wireVersion) {
+    const refused = await wireMismatch(res, status);
+    if (refused !== undefined) {
+      return refused;
+    }
   }
   if (wire === null || !WIRE.test(wire) || (write && wire !== TRANSPORT_FIXTURE.wireVersion)) {
     await res.body?.cancel();
@@ -424,7 +447,9 @@ describe("TRANSPORT_FIXTURE", () => {
       "a lost reply resent with the same key replays 200",
       "a second request under a key in flight is idempotency_in_flight",
       "changed input under one key is idempotency_key_reused",
-      "a write's wire_mismatch under another version is unexpected",
+      "a write's wire_mismatch under another version is http with noEffect and preLookup",
+      "a write's bad_body under another version is unexpected",
+      "a write's non-envelope 409 under another version is unexpected",
       ...wire,
       "a listed preLookup code is http with noEffect and preLookup",
       "a code the catalog does not flag is http with neither",

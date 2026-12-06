@@ -1263,7 +1263,7 @@
       }
     },
     {
-      "name": "a write's wire_mismatch under another version is unexpected",
+      "name": "a write's wire_mismatch under another version is http with noEffect and preLookup",
       "spec": {
         "method": "PUT",
         "path": "/api/notes/n1",
@@ -1325,6 +1325,161 @@
             "headers": {
               "Wire-Version": "fedcba9876543210"
             }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 409,
+        "code": "wire_mismatch",
+        "noEffect": true,
+        "preLookup": true
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's bad_body under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "bad_body",
+            "headers": {
+              "Wire-Version": "fedcba9876543210"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 400
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's non-envelope 409 under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 409,
+            "headers": {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "conflict"
           }
         }
       ],
