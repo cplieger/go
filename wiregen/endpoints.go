@@ -108,8 +108,7 @@ type endpoint struct {
 	// endpointRedirect's are redirects.
 	Successes []success
 	// The reasons each code carries, the header parameters its fields give
-	// it, whether its function takes an action's attempt (keyed), and
-	// whether it takes an If-Match tag or an If-None-Match validator.
+	// it, and whether it takes an If-Match tag or an If-None-Match validator.
 	reasons     map[string]httpwire.ReasonSet
 	wireHeaders []wireHeader
 	// windowMs is a Keyed row's idempotency window, which its spec carries
@@ -117,7 +116,6 @@ type endpoint struct {
 	// other.
 	windowMs    int64
 	Kind        endpointKind
-	keyed       bool
 	ifMatch     bool
 	conditional bool
 }
@@ -231,21 +229,15 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "KeyedOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS",
-	tsExpect, tsKeyedResult, tsActionState, tsPrepared, tsConditionalSpec, tsNotModified,
+	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS",
+	tsConditionalSpec, tsNotModified,
 }
 
 // The transport module's types a client imports: the spec, a call's
-// result, the expected account, a keyed call's result and its
-// attempt's state and prepared request, and a conditional GET's spec and
-// its 304 result.
+// result, and a conditional GET's spec and its 304 result.
 const (
 	tsClientResult    = "ClientResult"
 	tsEndpointSpec    = "EndpointSpec"
-	tsExpect          = "Expect"
-	tsKeyedResult     = "KeyedResult"
-	tsActionState     = "ActionState"
-	tsPrepared        = "Prepared"
 	tsConditionalSpec = "ConditionalSpec"
 	tsNotModified     = "NotModified"
 )
@@ -826,7 +818,6 @@ type clientState struct {
 	used        *usedIdents
 	spec        bool
 	functions   bool
-	keyed       bool
 	conditional bool
 	qs          bool
 	blob        bool
@@ -849,12 +840,8 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	w.WriteString(headerComment)
 	g.emitClientImports(w, st)
 	if st.functions {
-		w.WriteString("/** Options accepted by every generated client function. */\n")
-		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly expect?: " + tsExpect + ";\n}\n\n")
-	}
-	if st.keyed {
-		w.WriteString("/** Options of a Keyed row's function: the attempt of the action it sends, which the transport keys and stamps its result with. */\n")
-		w.WriteString("export interface KeyedOpts extends ClientOpts {\n  readonly attempt: { readonly state: " + tsActionState + "; readonly request: " + tsPrepared + " };\n}\n\n")
+		w.WriteString("/** Options of every generated client function, which it hands the transport unchanged: key is a Keyed row's Idempotency-Key, expect the Account-Expect value. */\n")
+		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n}\n\n")
 	}
 	if st.qs {
 		w.WriteString("function qs(entries: readonly (readonly [string, string | number | boolean | readonly (string | number | boolean)[] | undefined])[]): string {\n")
@@ -957,7 +944,6 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		return
 	}
 	st.functions = true
-	st.keyed = st.keyed || e.keyed
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
@@ -982,13 +968,9 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 		sig = joinParams(slots.impl, argIfNoneMatch+"?: string")
 		call = joinParams(slots.call, argIfNoneMatch)
 	}
-	resultType, optsParam := tsClientResult, "opts?: ClientOpts"
-	if e.keyed {
-		resultType, optsParam = tsKeyedResult, "opts: KeyedOpts"
-	}
-	sig = joinParams(sig, optsParam)
+	sig = joinParams(sig, "opts?: ClientOpts")
 	typeArgs := result + ", " + errType + ", " + answerStatuses(e)
-	plain := resultType + "<" + typeArgs + ">"
+	plain := tsClientResult + "<" + typeArgs + ">"
 	returns := plain
 	if e.conditional {
 		returns += " | " + tsNotModified
@@ -996,8 +978,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	}
 	w.WriteString("export function " + fn + "(" + sig + "): globalThis.Promise<" + returns + "> {\n")
 	// A request() that refused an argument answers undefined, which the
-	// transport turns into invalid: only its result is registered as the
-	// attempt's, so a Keyed action can settle from it (client-contract rule 1).
+	// transport answers invalid without sending (client-contract rule 1).
 	w.WriteString("  return clientRequest<" + typeArgs + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
 }
@@ -1409,11 +1390,8 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 		types = append(types, tsEndpointSpec)
 	}
 	if st.functions {
-		types = append(types, tsClientResult, tsExpect)
+		types = append(types, tsClientResult)
 		w.WriteString("import { clientRequest } from \"" + transportModule + "\";\n")
-	}
-	if st.keyed {
-		types = append(types, tsActionState, tsKeyedResult, tsPrepared)
 	}
 	if st.conditional {
 		types = append(types, tsConditionalSpec, tsNotModified)

@@ -200,7 +200,6 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		Extensions:  rowExtensions(row),
 		reasons:     rowReasons(row),
 		wireHeaders: rowHeaders(t, row),
-		keyed:       row.Keyed,
 		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,

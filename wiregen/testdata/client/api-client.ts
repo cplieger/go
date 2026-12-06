@@ -1,8 +1,7 @@
 // A recording transport with the shape the generated client imports: it
-// records every request it sends (a keyed call's prepared one) and its
-// options, answers from the responder a test sets, and names a keyed call's
-// attempt in its registered result, judging answers as fetch-client.ts
-// does (client-contract rules 5 to 10). It reads an
+// records every request it sends, its headers and its options, answers from
+// the responder a test sets, and builds requests and judges answers as
+// fetch-client.ts does (client-contract rules 1 and 5 to 10). It reads an
 // answer only when it carries one well-formed Wire-Version, a write's equal
 // to the one it was sent under (client-contract rule 5); every other answer
 // is unexpected.
@@ -83,131 +82,59 @@ export type ClientResult<T, E extends string, S extends number = number> =
 
 export type Decoder<T> = (v: unknown, status: number) => T;
 
-// The expected account and the action-state types, as client-contract's
-// "The expected account" and "The action state" declare them.
-export type Expect = { readonly account: string; readonly generation: number };
-export type Binding = { wire: string; destination: string; operation: string; request: string };
-export interface Prepared {
-  readonly binding: Readonly<Binding>;
-}
-export type SentAt = { wallMs: number; monoMs?: number };
-export type ActionState = {
-  key: string;
-  account: string;
-  binding: Binding;
-  revision: number;
-  phase: "unsent" | "pending" | "waiting" | "unknown" | "done" | "notRun";
-  resends: number;
-  out?: "send" | "resend";
-  nonce?: string;
-  firstSent?: SentAt;
-  due?: SentAt;
-  unknownSeen: boolean;
-  retry: boolean;
-};
-export type Attempt = {
-  readonly key: string;
-  readonly account: string;
-  readonly binding: Readonly<Binding>;
-  readonly revision: number;
-  readonly nonce: string;
-};
-export type KeyedResult<T, E extends string, S extends number = number> = ClientResult<T, E, S> & {
-  readonly attempt: Attempt;
-};
-
 export interface RequestOpts {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
-  readonly expect?: Expect;
-  readonly attempt?: { readonly state: ActionState; readonly request: Prepared };
+  readonly key?: string;
+  readonly expect?: string;
 }
 
-type KeyedRequestOpts = RequestOpts & { readonly attempt: { readonly state: ActionState; readonly request: Prepared } };
+// A Keyed request's key, sent as an sf-string (client-contract rule 1, the
+// replay-record note's "The refusals").
+const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 
-// The request prepare built for an attempt, which a keyed call sends
-// instead of the live spec (client-contract: "sends a Keyed attempt's
-// Prepared request exactly as prepared").
-type Saved = {
-  readonly method: HttpMethod;
-  readonly path: string;
-  readonly headers: Readonly<Record<string, string>> | undefined;
-  readonly body: string | undefined;
-};
-
-const saved = new WeakMap<Prepared, Saved>();
-
-/** Snapshots spec for an action under the bundle version wire. */
-export function prepare(spec: StorableSpec, wire: string): Promise<Prepared> {
-  const req: Saved = {
-    method: spec.method,
-    path: spec.path,
-    headers: spec.headers === undefined ? undefined : { ...spec.headers },
-    body: spec.body === undefined ? undefined : JSON.stringify(spec.body.value),
-  };
-  const binding = Object.freeze({
-    wire,
-    destination: "http://fixture.test",
-    operation: spec.operation,
-    request: JSON.stringify([req.method, req.path, req.headers ?? null, req.body ?? null]),
-  });
-  const p: Prepared = Object.freeze({ binding });
-  saved.set(p, req);
-  return Promise.resolve(p);
+// The sf-string of v (RFC 9651 section 3.3.3), undefined when it holds a
+// character outside printable ASCII.
+function sfString(v: string): string | undefined {
+  return /^[\x20-\x7e]*$/.test(v) ? `"${v.replace(/[\\"]/g, "\\$&")}"` : undefined;
 }
 
-// Each returned result's settlement fields, registered once, so a copy of a
-// result names no attempt (client-contract "ClientResult").
-const results = new WeakMap<object, { readonly attempt: Attempt | undefined }>();
-
-function settle<R extends object>(r: R, attempt: Attempt | undefined): R {
-  const out = attempt === undefined ? { ...r } : { ...r, attempt };
-  results.set(out, Object.freeze({ attempt }));
-  return out;
-}
-
-/** The attempt the transport registered for the result it returned, or undefined for any other object. */
-export function outcomeOf(r: object): { readonly attempt: Attempt | undefined } | undefined {
-  return results.get(r);
-}
-
-function sameBinding(a: Readonly<Binding>, b: Readonly<Binding>): boolean {
-  return a.wire === b.wire && a.destination === b.destination && a.operation === b.operation && a.request === b.request;
-}
-
-// The attempt of a valid pending state, copied before the first await; any
-// other state's call is an unstamped invalid.
-function pendingAttempt(s: ActionState): Attempt | undefined {
-  if (s.phase !== "pending" || s.out === undefined || s.nonce === undefined) {
+// What a call sends from the live spec and its options, or undefined for
+// one rule 1 makes invalid: a body that does not serialize, a Keyed spec
+// without a well-formed key, a key on any other spec, an expect no
+// sf-string holds.
+function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined): Sent | undefined {
+  if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined)) {
     return undefined;
   }
-  return { key: s.key, account: s.account, binding: { ...s.binding }, revision: s.revision, nonce: s.nonce };
-}
-
-// What a call sends: the prepared request of a keyed call bound to its
-// state, this spec and the bundle, else the live spec; undefined is invalid.
-function requestOf(
-  spec: StorableSpec | undefined,
-  attempt: RequestOpts["attempt"],
-  wire: string,
-): Saved | undefined {
-  if (spec === undefined) {
-    return undefined;
-  }
-  if (attempt === undefined) {
-    try {
-      const body = spec.body === undefined ? undefined : JSON.stringify(spec.body.value);
-      return { method: spec.method, path: spec.path, headers: spec.headers, body };
-    } catch {
+  const headers: Record<string, string> = { ...spec.headers };
+  if (opts?.key !== undefined) {
+    if (!KEY.test(opts.key)) {
       return undefined;
     }
+    headers["Idempotency-Key"] = `"${opts.key}"`;
   }
-  const b = attempt.request.binding;
-  if (!sameBinding(b, attempt.state.binding) || b.operation !== spec.operation || b.wire !== wire) {
+  if (opts?.expect !== undefined) {
+    const expect = sfString(opts.expect);
+    if (expect === undefined) {
+      return undefined;
+    }
+    headers["Account-Expect"] = expect;
+  }
+  try {
+    const body = spec.body === undefined ? undefined : JSON.stringify(spec.body.value);
+    return { method: spec.method, path: spec.path, headers, body };
+  } catch {
     return undefined;
   }
-  return saved.get(attempt.request);
 }
+
+type Sent = {
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly headers: Record<string, string>;
+  readonly body: string | undefined;
+};
 
 // A conditional GET's result widens by this arm, so ClientResult leaves it
 // out and every other row's result stays narrow.
@@ -228,6 +155,8 @@ export interface Answer {
 
 export const recorded: StorableSpec[] = [];
 export const recordedOpts: (RequestOpts | undefined)[] = [];
+/** Each recorded request's headers as clientRequest built them: the spec's own, Idempotency-Key and Account-Expect. */
+export const sentHeaders: Headers[] = [];
 
 let responder: (spec: StorableSpec) => Answer = () => ({ status: 204 });
 let wireVersion = "0000000000000000";
@@ -265,11 +194,6 @@ const JSON_TYPE = "application/json";
 export function clientRequest<T, E extends string, S extends number = never, Sp extends EndpointSpec = EndpointSpec<S>>(
   spec: (Sp & Unerased<Sp>) | undefined,
   decode: Decoder<T>,
-  opts: KeyedRequestOpts,
-): Promise<KeyedResult<T, E, S | StatusOf<Sp>>>;
-export function clientRequest<T, E extends string, S extends number = never, Sp extends EndpointSpec = EndpointSpec<S>>(
-  spec: (Sp & Unerased<Sp>) | undefined,
-  decode: Decoder<T>,
   opts?: RequestOpts,
 ): Promise<ClientResult<T, E, S | StatusOf<Sp>>>;
 export function clientRequest<T, E extends string, S extends number = never, Sp extends StorableSpec = StorableSpec<S>>(
@@ -282,28 +206,21 @@ export function clientRequest<T, E extends string>(
   decode: Decoder<T>,
   opts?: RequestOpts,
 ): Promise<ClientResult<T, E> | NotModified> {
-  const state = opts?.attempt?.state;
-  const attempt = state === undefined ? undefined : pendingAttempt(state);
-  const invalid = { ok: false, failure: "invalid", status: 0 } as const;
-  if (state !== undefined && attempt === undefined) {
-    return Promise.resolve(settle(invalid, undefined));
+  const req = requestOf(spec, opts);
+  if (spec === undefined || req === undefined) {
+    return Promise.resolve({ ok: false, failure: "invalid", status: 0 });
   }
   // The version a request is sent under judges its answer, whatever the
   // bundle moves to while it is out (client-contract rule 5).
   const sentWire = wireVersion;
-  const req = requestOf(spec, opts?.attempt, sentWire);
-  if (spec === undefined || req === undefined) {
-    return Promise.resolve(settle(invalid, attempt));
-  }
-  const stamp = (r: ClientResult<T, E> | NotModified): ClientResult<T, E> | NotModified => settle(r, attempt);
   const sent: StorableSpec = {
     ...spec,
     path: req.path,
-    headers: req.headers,
     body: req.body === undefined ? undefined : { kind: "json", value: JSON.parse(req.body) as unknown },
   };
   recorded.push(sent);
   recordedOpts.push(opts);
+  sentHeaders.push(new Headers(req.headers));
   // The answer is judged by what went out; the responder or the caller may
   // edit either spec meanwhile (client-contract rules 5 and 6).
   const method = req.method;
@@ -316,21 +233,19 @@ export function clientRequest<T, E extends string>(
   }
   const wire = headers.get("Wire-Version");
   if (wire === null || !WIRE.test(wire)) {
-    return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
+    return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
   }
   if (wire !== sentWire) {
     wireChanges.push(wire);
     if (!isRead(method)) {
-      return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
+      return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
     }
   }
   if (answer.status === 304) {
     return Promise.resolve(
-      stamp(
-        validator !== undefined
-          ? { ok: true, status: 304, notModified: true, headers }
-          : { ok: false, failure: "decode", status: 304, headers },
-      ),
+      validator !== undefined
+        ? { ok: true, status: 304, notModified: true, headers }
+        : { ok: false, failure: "decode", status: 304, headers },
     );
   }
   const type = essence(headers.get("Content-Type"));
@@ -340,33 +255,31 @@ export function clientRequest<T, E extends string>(
     let body = answer.body;
     if (shape.body === "bytes") {
       if (!shape.types.some((t) => essence(t) === type)) {
-        return Promise.resolve(stamp(decodeFailure));
+        return Promise.resolve(decodeFailure);
       }
       body = new Blob(answer.body === undefined ? [] : [answer.body as BlobPart], { type: headers.get("Content-Type") ?? "" });
     } else if (shape.body === "none" ? answer.body !== undefined : type !== JSON_TYPE) {
-      return Promise.resolve(stamp(decodeFailure));
+      return Promise.resolve(decodeFailure);
     }
     try {
-      return Promise.resolve(stamp({ ok: true, status: answer.status, data: decode(body, answer.status), headers }));
+      return Promise.resolve({ ok: true, status: answer.status, data: decode(body, answer.status), headers });
     } catch {
-      return Promise.resolve(stamp(decodeFailure));
+      return Promise.resolve(decodeFailure);
     }
   }
   if (answer.status < 400 || answer.status > 599) {
-    return Promise.resolve(stamp(decodeFailure));
+    return Promise.resolve(decodeFailure);
   }
   if (type !== JSON_TYPE) {
-    return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
+    return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
   }
   const envelope = decodeEnvelope(answer.body);
   if (envelope === undefined) {
-    return Promise.resolve(stamp({ ok: false, failure: "unexpected", status: answer.status, headers }));
+    return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
   }
   return Promise.resolve(
-    stamp(
-      spec.codes.includes(envelope.code)
-        ? { ok: false, failure: "http", status: answer.status, code: envelope.code as E, envelope, headers }
-        : { ok: false, failure: "refused", status: answer.status, code: envelope.code, envelope, headers },
-    ),
+    spec.codes.includes(envelope.code)
+      ? { ok: false, failure: "http", status: answer.status, code: envelope.code as E, envelope, headers }
+      : { ok: false, failure: "refused", status: answer.status, code: envelope.code, envelope, headers },
   );
 }

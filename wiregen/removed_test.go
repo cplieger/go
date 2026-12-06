@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -89,6 +90,7 @@ func TestRemoved(t *testing.T) {
 		"WithValidatorsFile", "WithValidatorsImport", "WithArbitrariesFile", "WithArbitrariesImport", "WithTransportImport", "WithClientFile",
 		"WithTypesFile", "WithDecodersFile", "WithEventsFile", "WithConstantsFile", "WithTypesImport", "WithHeaderComment",
 		"options.resolve", "defaultHeaderComment", "moduleSpecifier",
+		"tsExpect", "tsKeyedResult", "tsActionState", "tsPrepared",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {
@@ -102,5 +104,23 @@ func TestRemoved(t *testing.T) {
 				t.Errorf("%s still exists", file)
 			}
 		})
+	}
+}
+
+// TestRemovedFromOutput holds the generated client and the testdata
+// transports to the action state's removal: none of these names comes back.
+func TestRemovedFromOutput(t *testing.T) {
+	for _, file := range []string{"testdata/golden/table/client.gen.ts", "testdata/client/api-client.ts", "testdata/client/fetch-client.ts"} {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"KeyedOpts", "attempt", "KeyedResult", "ActionState", "Prepared", "Attempt", "outcomeOf", "nonce", "generation"} {
+			t.Run(filepath.Base(file)+"/"+name, func(t *testing.T) {
+				if regexp.MustCompile(`\b` + name + `\b`).Match(b) {
+					t.Errorf("%s still holds %s", file, name)
+				}
+			})
+		}
 	}
 }

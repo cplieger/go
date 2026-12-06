@@ -54,17 +54,9 @@ func TestClientTypeChecksAgainstHTTPWire(t *testing.T) {
 }
 
 const fakeServerMain = `import { createFakeServer } from "@cplieger/httpwire/testing";
-import { prepare, useFetch, type EndpointSpec } from "./fetch-client.js";
-import { ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, notesRead, usersRegister, usersRegisterEndpoint } from "./client.gen.js";
+import { useFetch } from "./fetch-client.js";
+import { ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, notesRead, usersRegister } from "./client.gen.js";
 
-const attemptFor = async (key: string, spec: EndpointSpec) => {
-  const request = await prepare(spec, WIRE_VERSION);
-  const state = {
-    key, account: "acct", binding: request.binding, revision: 1,
-    phase: "pending" as const, resends: 0, out: "send" as const, nonce: "n-1", unknownSeen: false, retry: false,
-  };
-  return { state, request };
-};
 const fake = createFakeServer({ endpoints: ENDPOINTS, wireVersion: WIRE_VERSION, errorCodes: ERROR_CODES });
 useFetch(fake.fetch, WIRE_VERSION);
 fake.answer(ENDPOINTS["users.register"], { id: "u1", name: "ada" }, { status: 200 });
@@ -73,7 +65,7 @@ fake.refuse(ENDPOINTS["notes.read"], "not_found");
 const show = (r: { ok: boolean; status: number; data?: unknown; code?: string }): string =>
   JSON.stringify({ ok: r.ok, status: r.status, data: r.data, code: r.code });
 const ada = { body: { name: "ada" } };
-console.log(show(await usersRegister(ada, { attempt: await attemptFor("00000000-0000-4000-8000-000000000001", usersRegisterEndpoint.request(ada)) })));
+console.log(show(await usersRegister(ada, { key: "00000000-0000-4000-8000-000000000001" })));
 console.log(show(await eventsWait()));
 console.log(show(await notesRead({ id: "n1" })));
 const tryAnswer = (answer: () => void): void => {
@@ -105,26 +97,14 @@ func TestEndpointsFeedTheFakeServer(t *testing.T) {
 }
 
 const fixtureCasesMain = `import { serveTransportCase, TRANSPORT_FIXTURE, type TransportCase } from "@cplieger/httpwire/testing";
-import { prepare, useFetch, type EndpointSpec } from "./fetch-client.js";
-import { ENDPOINTS, eventsWait, notesRead, notesSave, usersRegister, usersRegisterEndpoint } from "./client.gen.js";
-
-const attemptFor = async (key: string, spec: EndpointSpec) => {
-  const request = await prepare(spec, TRANSPORT_FIXTURE.wireVersion);
-  const state = {
-    key, account: "acct", binding: request.binding, revision: 1,
-    phase: "pending" as const, resends: 0, out: "send" as const, nonce: "n-1", unknownSeen: false, retry: false,
-  };
-  return { state, request };
-};
+import { useFetch } from "./fetch-client.js";
+import { ENDPOINTS, eventsWait, notesRead, notesSave, usersRegister } from "./client.gen.js";
 
 type Result = { ok: boolean; status: number; data?: unknown; failure?: string; code?: string };
 const calls: Record<string, (c: TransportCase) => Promise<Result>> = {
   "notes.read": (c) => notesRead({ id: c.params["id"] ?? "" }),
   "notes.save": (c) => notesSave({ id: c.params["id"] ?? "", body: c.body as { text: string }, ifMatch: c.tag ?? "" }),
-  "users.register": async (c) => {
-    const args = { body: c.body as { name: string } };
-    return usersRegister(args, { attempt: await attemptFor(c.key ?? "", usersRegisterEndpoint.request(args)) });
-  },
+  "users.register": (c) => usersRegister({ body: c.body as { name: string } }, c.key === undefined ? undefined : { key: c.key }),
   "events.wait": () => eventsWait(),
 };
 const rows = Object.values(TRANSPORT_FIXTURE.endpoints).map((ep) => {
