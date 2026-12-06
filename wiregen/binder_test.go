@@ -55,6 +55,12 @@ type binderFeed struct{}
 
 func (binderFeed) Position(*http.Request, []string) string { return `store=1;epoch="a"` }
 
+// notFound is the producer the Raw rows bind: the binder tests never call it.
+func notFound(w http.ResponseWriter, r *http.Request) error {
+	http.NotFound(w, r)
+	return nil
+}
+
 // productBindings binds every row of servedTable.
 func productBindings() []httpwire.Binding {
 	return []httpwire.Binding{
@@ -64,9 +70,10 @@ func productBindings() []httpwire.Binding {
 		stub[table.NoteParams, none, none, none]("notes.remove"),
 		stub[none, none, none, httpwire.Status[[]table.Note]]("notes.recent"),
 		stub[none, none, table.Registration, httpwire.Status[table.User]]("users.register"),
-		httpwire.BindRaw("archive.export", http.NotFoundHandler()),
-		httpwire.BindRaw("covers.get", http.NotFoundHandler()),
-		httpwire.BindRaw("auth.sso", http.NotFoundHandler()),
+		httpwire.BindProducer("archive.export", notFound),
+		httpwire.BindProducer("covers.get", notFound),
+		httpwire.BindProducer("auth.sso", notFound),
+		httpwire.BindProducer("files.get", notFound),
 		httpwire.BindStream("events.stream", http.NotFoundHandler()),
 		stub[none, none, none, table.KeySecret]("keys.rotate"),
 	}

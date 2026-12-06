@@ -214,7 +214,7 @@ export interface FilesGetArgs {
   readonly name: string;
 }
 
-const filesGetCodes = ["idempotency_key_unsupported", "upgrade_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const filesGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type FilesGetError = (typeof filesGetCodes)[number];
 
@@ -240,7 +240,7 @@ export const filesGetEndpoint = {
       operation: "files.get",
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
-      noEffect: ["idempotency_key_unsupported", "upgrade_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -833,7 +833,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "1060cee35c030d44";
+export const WIRE_VERSION = "0eb98b1504d2da56";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

@@ -24,8 +24,7 @@ var tableKinds = map[httpwire.Kind]endpointKind{
 }
 
 // fromTable fills g's endpoints, events and error envelope from g.Table, one
-// endpoint per row, mount rows included, so wiregen's own row checks run on
-// every row.
+// endpoint per row, so wiregen's own row checks run on every row.
 func (g *generator) fromTable() error {
 	t := g.Table
 	if t == nil {
@@ -128,16 +127,11 @@ func schemeDocument(s httpwire.Scheme) (map[string]any, bool) {
 	return nil, false
 }
 
-// tableRows is every row of t, mount rows last.
+// tableRows is every row of t.
 func tableRows(t *httpwire.Table) []*httpwire.Endpoint {
 	rows := make([]*httpwire.Endpoint, 0, len(t.Endpoints))
 	for i := range t.Endpoints {
 		rows = append(rows, &t.Endpoints[i])
-	}
-	for m := range t.Mounts {
-		for i := range t.Mounts[m].Rows {
-			rows = append(rows, &t.Mounts[m].Rows[i])
-		}
 	}
 	return rows
 }

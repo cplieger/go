@@ -28,7 +28,7 @@ log("file.ok", (await filesGet({ name: "a.txt" })).ok);
 `
 
 // The table's client compiles under strict tsc against the recording
-// transport, and its ENDPOINTS hold every row, mount row included, sorted
+// transport, and its ENDPOINTS hold every row, sorted
 // by name, with the row's statuses, the primary first.
 func TestTableClientAgainstTransport(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t))

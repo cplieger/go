@@ -1178,6 +1178,24 @@
               }
             }
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope"
+                }
+              }
+            },
+            "description": "Unauthorized: auth_required",
+            "x-error-codes": {
+              "auth_required": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Sign in, then retry.",
+                "status": 401
+              }
+            }
+          },
           "403": {
             "content": {
               "application/json": {
@@ -1203,8 +1221,13 @@
                 }
               }
             },
-            "description": "Not Found: not_found",
+            "description": "Not Found: invalid_path, not_found",
             "x-error-codes": {
+              "invalid_path": {
+                "no_effect": true,
+                "remediation": "Check the path's values; nothing is served at them.",
+                "status": 404
+              },
               "not_found": {
                 "no_effect": false,
                 "remediation": "Check the path; nothing is served at it.",
@@ -1278,7 +1301,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: accounts_unavailable, maintenance",
+            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
@@ -1290,6 +1313,12 @@
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "store_unavailable": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Wait for the server's data store to open, then retry.",
                 "status": 503
               }
             }

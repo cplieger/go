@@ -170,15 +170,6 @@ func TestSchemesFromRows(t *testing.T) {
 			t.Errorf("securitySchemes declares spare = %v, which no row names", got)
 		}
 	})
-	t.Run("a scheme only a mount row names is present", func(t *testing.T) {
-		d := derivedTable(t)
-		d.Schemes = append(d.Schemes, httpwire.Scheme{Name: "mount_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Mount-Key"})
-		d.Mounts[0].Rows[0].Access.Schemes = []string{"mount_key"}
-		want := `{"in":"header","name":"Mount-Key","type":"apiKey"}`
-		if got := jsonOf(t, securitySchemesOf(t, d)["mount_key"]); got != want {
-			t.Errorf("securitySchemes mount_key = %s, want %s", got, want)
-		}
-	})
 	t.Run("two names for one mechanism are two components", func(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Schemes = append(tbl.Schemes,
@@ -224,7 +215,6 @@ func securitySchemesOf(t *testing.T, d *httpwire.Table) map[string]any {
 // accepts, which is why wiregen writes only the schemes rows name and never
 // refuses an unused one itself.
 func TestDeriveRefusesUnusedScheme(t *testing.T) {
-	t.Skip("httpwire's Derive refuses an unused scheme from its first train-1 tag; enabled when go.mod requires that tag")
 	tbl := hosttable.Table()
 	tbl.Schemes = append(tbl.Schemes, httpwire.Scheme{Name: "spare", Kind: httpwire.SchemeBearer})
 	_, err := httpwire.Derive(tbl, nil)

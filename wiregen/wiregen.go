@@ -65,7 +65,7 @@ type Const struct {
 // Types. A registry with no Table writes types only, and no client.
 type Registry struct {
 	// Table is an app's derived httpwire table (the result of
-	// httpwire.Derive): each row, mount rows included, generates one
+	// httpwire.Derive): each row generates one
 	// endpoint, its union in Derive's order with each code's catalog entry,
 	// and every error body is httpwire.Envelope. A Registry with a Table sets
 	// no Events, and Generate needs

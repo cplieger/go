@@ -54,13 +54,9 @@ func tableRegistry(t testing.TB, d *httpwire.Table) *testRegistry {
 	return r
 }
 
-// tableRows is every row of d, mount rows last, as Derive left them.
+// tableRows is every row of d, as Derive left them.
 func tableRows(d *httpwire.Table) []httpwire.Endpoint {
-	rows := slices.Clone(d.Endpoints)
-	for _, m := range d.Mounts {
-		rows = append(rows, m.Rows...)
-	}
-	return rows
+	return slices.Clone(d.Endpoints)
 }
 
 func decodeDoc(t *testing.T, doc string) map[string]any {
@@ -357,27 +353,6 @@ func TestTableErrorCodesEntries(t *testing.T) {
 	entry = obj(obj(obj(start["responses"])["401"])["x-error-codes"])["auth_required"]
 	if want := map[string]any{"status": float64(401), "no_effect": true, "pre_lookup": true, "remediation": "Sign in, then retry."}; !reflect.DeepEqual(entry, want) {
 		t.Errorf("jobs.start 401 auth_required = %v, want %v", entry, want)
-	}
-}
-
-func TestTableMountRows(t *testing.T) {
-	d := derivedTable(t)
-	r := tableRegistry(t, d)
-	doc := decodeDoc(t, mustGen(t, r.openapiFile))
-	row := &d.Mounts[0].Rows[0]
-	op := operationOf(doc, row)
-	if op == nil || op["operationId"] != "files.get" {
-		t.Fatalf("files.get operation = %v", op)
-	}
-	if got := paramsIn(op, "path"); !slices.Equal(got, []wantParam{{"name", true}}) {
-		t.Errorf("path parameters = %v, want name, required", got)
-	}
-	if _, ok := obj(obj(obj(op["responses"])["200"])["content"])["application/octet-stream"]; !ok {
-		t.Errorf("200 = %v, want application/octet-stream", obj(op["responses"])["200"])
-	}
-	client := mustGen(t, r.clientFile)
-	if !strings.Contains(client, "export function filesGet(") || !strings.Contains(client, `name: "files.get"`) {
-		t.Errorf("the client has no filesGet function or descriptor:\n%s", client)
 	}
 }
 

@@ -244,14 +244,11 @@ func Table() *httpwire.Table {
 				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
 				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{SchemeSession}, PersonOnly: true, RecentAuth: true},
 			},
-		},
-		Mounts: []httpwire.Mount{{
-			Handler: http.NotFoundHandler(),
-			Rows: []httpwire.Endpoint{{
+			{
 				Name: "files.get", Method: http.MethodGet, Path: "/files/{name}", Summary: "Read a file", Description: "Reads a stored file.",
 				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"application/octet-stream"}, Access: session,
-			}},
-		}},
+			},
+		},
 	}
 }
 
@@ -264,13 +261,6 @@ func Unkeyed(t *httpwire.Table) {
 	for _, ep := range t.Endpoints {
 		for _, s := range ep.Access.Schemes {
 			named[s] = true
-		}
-	}
-	for _, m := range t.Mounts {
-		for _, ep := range m.Rows {
-			for _, s := range ep.Access.Schemes {
-				named[s] = true
-			}
 		}
 	}
 	t.Schemes = slices.DeleteFunc(t.Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
