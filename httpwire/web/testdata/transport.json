@@ -3599,7 +3599,7 @@
           "name": "base64 padding",
           "patch": {
             "opts": {
-              "key": "AAECAwQFBgcICQoLDA0ODw=="
+              "key": "AAAAAAAAAAAAAAAAAAAAAA=="
             }
           }
         },

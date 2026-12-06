@@ -2,9 +2,24 @@
 
 ## Upgrading to the next dev tag
 
+This dev tag removes the client pieces the TypeScript package carried for one consumer each, gives the transport fixture one hand-written source and one account rule, and answers a list read under a sealer that holds no key with a retryable code:
+
+- `formErrors`, `checkListAnswer`, `pages`, `newIdempotencyKey`, `idempotencyKeyHeader` and the open check types (`Checked`, `SourceCheck` and their answers) are removed from both halves where they existed.
+- The TypeScript `decodeEnvelope` reads the body's bytes.
+- The transport fixture has no credential realm: a call names the account it expects, and the server's answer decides.
+
+Make the source edits first, then regenerate the document and the generated client with the wiregen release that pins this tag.
+
 ### Source
 
 1. `New` takes a `WithSealer` sealer that holds no key, a nil one included, where it refused one. An app whose key file is not yet created can pass its `Sealer` and start serving.
+2. Pass `decodeEnvelope` the refusal's bytes (`await res.arrayBuffer()`, or a view over them) in place of a parsed value. It now also refuses a body naming one member twice in any object, a body starting with a byte order mark, and an integer member whose token rounds (`retry_after_ms`, `upstream.status`, a range's `min` and `max`), as the Go `DecodeEnvelope` does. Regenerate a generated client.
+3. Replace `formErrors` and its types `FormErrors`, `FormFieldError` and `FormWideError` with your form's own reading of the envelope's `fields`: each entry names its `path`, `code`, `message` and, on code `range`, the bound it broke.
+4. Replace `checkListAnswer`, `pages` and `ListAnswer` by calling the row's read again with each `next_cursor` the server answers; the server already refuses a page that breaks the page rules before it writes it.
+5. Mint a Keyed write's key in your own client, in place of `newIdempotencyKey`, as 22 to 255 base64url characters, and send it quoted as an RFC 9651 String, in place of `idempotencyKeyHeader`. The corpus `web/testdata/idempotency-keys.json` is removed.
+6. Declare the open check's answer type in your own table and check it in your own code. Go's `Checked`, `SourceCheck`, `CheckAnswer` (`CheckSame`, `CheckUpdated`, `CheckGone`, `CheckError`) and `NotStored` (`NotStoredSuperseded`, `NotStoredUnwritable`) are removed, and so are TypeScript's `checkChecked`, `Checked`, `SourceCheck`, `CheckAnswer`, `NotStored`, `CHECK_ANSWERS` and `NOT_STORED`.
+7. Give each `createFakeServer` `errorCodes` entry its `noEffect` and `preLookup` flags, both required, as the document's `x-error-codes` publishes them. Regenerate a generated code table. `refuse` also takes `upstream` and `detail`, and writes a wait as `Retry-After` in whole seconds rounded up.
+8. Run your transport against the new `TRANSPORT_FIXTURE`. `TransportNone`, `TransportCredential`, `TransportSession`, the `superseded` result and the `onAccountChanged` hook are removed. A case's `opts.account` is `{ expect }`, sent as `Account-Expect`, and its `hint` is the `Account-Hint` the answer names; a write expecting an account the server does not hold reads an `http` result with code `account_mismatch`. Every request is sent with `credentials: "same-origin"`. `TransportSpec.declared` is removed. A parameterized case is named `<case> (<entry>)`, so the Wire-Version matrix and the protected-header cases have new names.
 
 ### Logs
 
@@ -14,6 +29,10 @@
 
 1. Regenerate the committed document with the wiregen release that pins this tag: every `List` row's union gains `sealing_key_unavailable`.
 2. Handle `sealing_key_unavailable` (503, `NoEffect` and `PreLookup`, with `Retry-After`) on list reads: the server's sealing key is not loaded, so wait and retry. A list read under such a sealer answered `internal_error` or `internal_not_run` (500) before.
+
+### Stored state
+
+None.
 
 ## Upgrading to v1.0.0-dev.16
 

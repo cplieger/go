@@ -5,3 +5,7 @@ httpwire/web/testdata/idempotency-keys.json:generic-api-key:11
 httpwire/web/testdata/idempotency-keys.json:generic-api-key:15
 httpwire/web/testdata/idempotency-keys.json:generic-api-key:47
 httpwire/web/testdata/idempotency-keys.json:generic-api-key:51
+# A padded base64 key the transport fixture refused as invalid, in its commit
+# before the vector was replaced by one of low entropy.
+9d4f5edd9e53c66c3879d8f21acb0c477a45c6a0:httpwire/web/testdata/transport.json:generic-api-key:3528
+9d4f5edd9e53c66c3879d8f21acb0c477a45c6a0:httpwire/web/src/testing/transport-cases.ts:generic-api-key:87
