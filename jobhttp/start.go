@@ -26,7 +26,7 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 	return httpwire.Endpoint{
 		Name: name, Method: http.MethodPost, Path: path, Access: access,
 		Summary:     "Start a job",
-		Description: "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended is refused with job_recent, its Retry-After the window's end.",
+		Description: "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended, or of a proposing kind's scope whose ended job still holds the owner's proposal, is refused with job_recent, its Retry-After the window's end.",
 		Request:     body, Response: reflect.TypeFor[Job](),
 		Status: http.StatusAccepted, Keyed: true, Window: StartWindow,
 		Codes: []httpserver.ErrorCode{codeQueueFull, codeCapacity, codeRecent, codeRunning},
@@ -90,16 +90,20 @@ func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.K
 	}), nil
 }
 
-// joinRefusal answers a start the scheduler joined to rec's job: job_recent
-// until fresh's window after an ended job closes, job_running otherwise. A
-// proposing kind's ended job is joined while it holds its owner's proposal.
+// joinRefusal answers a start the scheduler joined to rec's job: job_running
+// for a queued or running job, job_recent for an ended one, which a proposing
+// kind's job is joined as while it holds its owner's proposal. The scheduler
+// does not say when that join stops, so Retry-After is the end of fresh's
+// window while it is open, else the shortest one.
 func joinRefusal(rec *scheduler.Record, fresh func(scope string) time.Duration) error {
-	if rec.State == scheduler.StateEnded && fresh != nil {
-		if until := rec.EndedAt.Add(fresh(rec.Scope)); time.Now().Before(until) {
-			return refusal(&scheduler.RecentError{Until: until})
-		}
+	if rec.State != scheduler.StateEnded {
+		return running()
 	}
-	return running()
+	var until time.Time
+	if fresh != nil {
+		until = rec.EndedAt.Add(fresh(rec.Scope))
+	}
+	return refusal(&scheduler.RecentError{Until: until})
 }
 
 func sameSlot(a, b *scheduler.Key) bool {

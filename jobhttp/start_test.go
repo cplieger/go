@@ -422,14 +422,16 @@ func TestStartOutsideTheKindAnswersBadBody(t *testing.T) {
 	}
 }
 
-// A proposing kind's ended job holds its owner's proposal of the scope, so
-// the scheduler answers a new start of that scope Joined with the ended job.
-func TestStartJoiningAnEndedJobInsideFreshAnswersJobRecent(t *testing.T) {
+// newPlanRig serves a proposing kind "plan" on the start row, with fresh as
+// its Fresh (nil for none). A plan's ended job holds its owner's proposal of
+// the scope, so the scheduler answers a new start of that scope Joined with
+// the ended job.
+func newPlanRig(t *testing.T, fresh func(string) time.Duration) *rig {
+	t.Helper()
 	store := memrecords.New()
 	r := &rig{t: t, store: store, release: make(chan struct{})}
 	plan := scheduler.KindSpec[payload]{
-		Kind: "plan", Slot: "plan", Kept: jobhttp.StartWindow, Proposes: true,
-		Fresh: func(string) time.Duration { return time.Hour },
+		Kind: "plan", Slot: "plan", Kept: jobhttp.StartWindow, Proposes: true, Fresh: fresh,
 		Run: func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
 			if _, err := run.Propose("the plan"); err != nil {
 				return scheduler.End{Result: scheduler.ResultFailed}
@@ -461,7 +463,12 @@ func TestStartJoiningAnEndedJobInsideFreshAnswersJobRecent(t *testing.T) {
 	if r.api, err = httpwire.New(table, append(bindings(t, ex), start, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
 		t.Fatal(err)
 	}
+	return r
+}
 
+func TestStartJoiningAnEndedJobInsideFreshAnswersJobRecent(t *testing.T) {
+	r := newPlanRig(t, func(string) time.Duration { return time.Hour })
+	store := r.store
 	first := r.start(t, `{"target":"a"}`, "k1")
 	eventually(t, "the plan ends", func() bool { return r.state(t, first.ID) == scheduler.StateEnded })
 	// job_recent is NoEffect, so the resend is refused again, not replayed.
@@ -478,6 +485,24 @@ func TestStartJoiningAnEndedJobInsideFreshAnswersJobRecent(t *testing.T) {
 		t.Errorf("a replay of the first key answered job %s, want %s", again.ID, first.ID)
 	}
 	if n := len(store.All()); n != 1 {
+		t.Errorf("the store holds %d records, want 1", n)
+	}
+}
+
+// Held red until scheduler/v3's Joined answer says when the join of an
+// ended job stops (v3 ask 6): the plan's held proposal joins for 15 minutes.
+func TestStartJoiningAnEndedProposalWithoutFreshAnswersJobRecent(t *testing.T) {
+	r := newPlanRig(t, nil)
+	first := r.start(t, `{"target":"a"}`, "k1")
+	eventually(t, "the plan ends", func() bool { return r.state(t, first.ID) == scheduler.StateEnded })
+	rec := r.do(http.MethodPost, "/api/scans", `{"target":"a"}`, "", "k2")
+	if rec.Code != http.StatusTooManyRequests || code(t, rec) != "job_recent" {
+		t.Fatalf("a start joining the ended plan = %d %s, want 429 job_recent", rec.Code, rec.Body)
+	}
+	if after, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || after < 850 || after > 900 {
+		t.Errorf("a start joining the ended plan: Retry-After %q, want the held proposal's end about 900 s ahead", rec.Header().Get("Retry-After"))
+	}
+	if n := len(r.store.All()); n != 1 {
 		t.Errorf("the store holds %d records, want 1", n)
 	}
 }
