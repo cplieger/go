@@ -1,9 +1,12 @@
 package httpclient
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"testing"
@@ -58,13 +61,13 @@ func TestLogSafeError_KeepsMarksAndJoinBranchesDropsOtherWrappers(t *testing.T) 
 				t.Errorf("got %q, want the branches rejoined without the wrapper's text", got)
 			}
 		}},
-		{"retry step", &stageError{stage: "prepare retry", err: urlErr()}, func(t *testing.T, got error) {
-			if got.Error() != "prepare retry: unexpected EOF" || !errors.Is(got, io.ErrUnexpectedEOF) {
+		{"retry step", newStageError("prepare retry", urlErr()), func(t *testing.T, got error) {
+			if got.Error() != "httpclient: prepare retry" || !errors.Is(got, io.ErrUnexpectedEOF) {
 				t.Errorf("got %q, want the step kept over the cause", got)
 			}
 		}},
-		{"retry step over a cause that reduces to nothing", &stageError{stage: "rewind request body", err: emptyJoinURL{}}, func(t *testing.T, got error) {
-			if got.Error() != "rewind request body: request failed" {
+		{"retry step over a cause that reduces to nothing", newStageError("rewind request body", emptyJoinURL{}), func(t *testing.T, got error) {
+			if got.Error() != "httpclient: rewind request body" || !errors.Is(got, errRequestFailed) {
 				t.Errorf("got %q, want the step over the placeholder", got)
 			}
 		}},
@@ -119,13 +122,19 @@ func (formattedCause) Format(f fmt.State, verb rune) {
 	}
 }
 
-// A retry step renders its cause as fmt.Errorf's %w does, so a cause that
-// implements fmt.Formatter reads the same through the step.
-func TestStageError_renders_the_cause_as_w_does(t *testing.T) {
+// A retry step renders the step alone, whatever text or fmt.Formatter its
+// cause carries, and still unwraps to that cause.
+func TestStageError_renders_the_step_alone(t *testing.T) {
 	t.Parallel()
-	got := (&stageError{stage: "prepare retry", err: formattedCause{}}).Error()
-	if want := fmt.Errorf("prepare retry: %w", formattedCause{}).Error(); got != want || got != "prepare retry: formatted-v" {
-		t.Errorf("stageError.Error() = %q, want %q as fmt.Errorf renders it", got, want)
+	e := newStageError("prepare retry", formattedCause{})
+	if got := e.Error(); got != "httpclient: prepare retry" {
+		t.Errorf("stageError.Error() = %q, want the step alone", got)
+	}
+	if got := fmt.Sprintf("%v", e); got != "httpclient: prepare retry" {
+		t.Errorf("Sprintf(%%v, stageError) = %q, want the step alone", got)
+	}
+	if !errors.Is(e, formattedCause{}) {
+		t.Error("stageError does not unwrap to its cause")
 	}
 }
 
@@ -166,5 +175,95 @@ func TestLogSafeError_AnUnwrapLessURLErrorReducesToAPlaceholder(t *testing.T) {
 	got := LogSafeError(asURLError{})
 	if got == nil || strings.Contains(got.Error(), "s3cret") {
 		t.Fatalf("LogSafeError(asURLError) = %v, want a non-nil error without the URL", got)
+	}
+}
+
+// A join is reduced branch by branch: the branch whose operand a fixed stage
+// hides renders the stage, its sibling renders its own class, and which of
+// the two comes first changes neither verdict.
+func TestLogSafeError_each_join_branch_renders_its_own_class(t *testing.T) {
+	t.Parallel()
+	hidden := func() error { return newStageError("prepare retry", url.EscapeError("%"+operand)) }
+	visible := func() error { return textproto.ProtocolError("malformed MIME header line: \"" + operand + "\"") }
+	cases := []struct {
+		name string
+		in   error
+		want string
+	}{
+		{"the hidden branch first", errors.Join(hidden(), visible()), "httpclient: prepare retry\nmalformed response header"},
+		{"the visible branch first", errors.Join(visible(), hidden()), "malformed response header\nhttpclient: prepare retry"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := LogSafeError(tc.in)
+			if got.Error() != tc.want {
+				t.Errorf("LogSafeError = %q, want each branch reduced to %q", got, tc.want)
+			}
+			if strings.Contains(got.Error(), operand) {
+				t.Errorf("LogSafeError = %q, renders an operand a branch carried", got)
+			}
+			if !errors.Is(got, url.EscapeError("%"+operand)) {
+				t.Error("the stage-hidden branch no longer reaches its own cause")
+			}
+			if !errors.Is(got, textproto.ProtocolError("malformed MIME header line: \""+operand+"\"")) {
+				t.Error("the peer-text branch no longer reaches its own cause")
+			}
+		})
+	}
+}
+
+// An error whose text quotes the remote end renders as its fixed class through
+// the reduction, and the reduction still unwraps to the original, so
+// errors.Is, errors.As and CauseOf match what they matched before.
+func TestLogSafeError_peer_text_renders_its_class(t *testing.T) {
+	t.Parallel()
+	const canary = "tok3n-abc123"
+	protoErr := textproto.ProtocolError("malformed MIME header line: \"/hooks/" + canary + "\"")
+	hostErr := x509.HostnameError{Certificate: &x509.Certificate{DNSNames: []string{canary + ".example"}}, Host: "api.example"}
+	proxyErr := &net.OpError{Op: "proxyconnect", Net: "tcp", Err: errors.New("Forbidden " + canary)}
+	locErr := errors.New("failed to parse Location header \"/hooks/" + canary + "/%zz\": invalid URL escape")
+	statusErr := errors.New("malformed HTTP status code \"" + canary + "\"")
+	cases := []struct {
+		name  string
+		in    error
+		want  string
+		reach func(error) bool
+	}{
+		{
+			"malformed header under a wrapper", fmt.Errorf("read body: %w", protoErr), "malformed response header",
+			func(e error) bool { got, ok := errors.AsType[textproto.ProtocolError](e); return ok && got == protoErr },
+		},
+		{
+			"certificate names", &url.Error{Op: "Get", URL: "https://api.example/x", Err: hostErr}, "tls: certificate is not valid for the host",
+			func(e error) bool { _, ok := errors.AsType[x509.HostnameError](e); return ok && CauseOf(e) == CauseTLS },
+		},
+		{
+			"proxy reason phrase", &url.Error{Op: "Get", URL: "https://api.example/x", Err: proxyErr}, "proxyconnect: the proxy refused the tunnel",
+			func(e error) bool { got, ok := errors.AsType[*net.OpError](e); return ok && got == proxyErr },
+		},
+		{
+			"bad Location", &url.Error{Op: "Get", URL: "/hooks/" + canary, Err: locErr}, "bad redirect location",
+			func(e error) bool { return errors.Is(e, locErr) },
+		},
+		{
+			"malformed status line", statusErr, "malformed HTTP response",
+			func(e error) bool { return errors.Is(e, statusErr) },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := LogSafeError(tc.in)
+			if got.Error() != tc.want {
+				t.Errorf("LogSafeError = %q, want %q", got, tc.want)
+			}
+			if !tc.reach(got) {
+				t.Errorf("LogSafeError = %q no longer reaches the original error", got)
+			}
+			if _, ok := errors.AsType[*url.Error](got); ok {
+				t.Errorf("LogSafeError = %q still reaches a *url.Error", got)
+			}
+		})
 	}
 }

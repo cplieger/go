@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient/certtest"
+	"github.com/cplieger/go/httpclient/v2/certtest"
 )
 
 // TestCACertPool exercises the internal caCertPool primitive directly (this is

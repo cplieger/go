@@ -1048,7 +1048,7 @@ func TestRedactTransportErrorAllocations(t *testing.T) {
 	// pays for that rendering even when nothing is replaced. The direction is
 	// asserted so a change that makes this free names itself.
 	t.Run("rendering_error_is_not_free_when_the_secret_is_absent", func(t *testing.T) {
-		statusErr := &StatusError{Code: 429, redacted: redactURL("https://api.example/v1/items?cmd=list")}
+		statusErr := NewStatusErrorForURL("https://api.example/v1/items?cmd=list", 429)
 		got := testing.AllocsPerRun(200, func() {
 			errSink = RedactTransportError(statusErr, "", redactSecret)
 		})
@@ -1144,7 +1144,7 @@ func TestLogSafeErrorAllocations(t *testing.T) {
 		"plain_error":        errors.New("connection refused"),
 		"url_error":          &url.Error{Op: "Get", URL: "https://u:p@api.example/x?k=v", Err: cause},
 		"url_error_no_cause": &url.Error{Op: "Get", URL: "https://api.example/x"},
-		"status_error":       &StatusError{Code: 503, redacted: redactURL("https://api.example/x?apikey=secret")},
+		"status_error":       NewStatusErrorForURL("https://api.example/x?apikey=secret", 503),
 		"wrapped_url_error":  fmt.Errorf("fetch: %w", &url.Error{Op: "Get", URL: "https://api.example/x", Err: cause}),
 	}
 	for name, err := range cases {

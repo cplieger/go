@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 func redirectReq(host string) *http.Request {
@@ -455,14 +456,14 @@ func TestRedirectPolicy_preserveMethod_precedence(t *testing.T) {
 			policy:  httpclient.RedirectPolicy(httpclient.WithAllowedHosts("api.example"), httpclient.WithPreserveMethod(true)),
 			target:  "https://evil.example/x",
 			via:     []string{http.MethodPost},
-			wantMsg: "refusing redirect to https://evil.example",
+			wantMsg: "refusing redirect to a target not allowed",
 		},
 		{
 			name:    "scheme-downgrade refusal wins",
 			policy:  httpclient.RedirectPolicy(httpclient.WithSameHost(true), httpclient.WithPreserveMethod(true)),
 			target:  "http://api.example/x",
 			via:     []string{http.MethodPost},
-			wantMsg: "refusing scheme downgrade to http://api.example",
+			wantMsg: "refusing scheme downgrade",
 		},
 		{
 			name:    "hop cap wins",
@@ -698,8 +699,29 @@ func TestRedirectPolicy_false_equals_absent_and_last_wins(t *testing.T) {
 }
 
 // refusal asserts err is a *RedirectRefusedError with the given reason and
-// origin.
+// resolved origin. Origin must be empty: every policy here is called with a
+// request built in this file, which carries no response whose Location could
+// attribute the authority to the peer.
 func refusal(t *testing.T, err error, reason httpclient.RedirectReason, origin string) {
+	t.Helper()
+	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err)
+	if !ok {
+		t.Fatalf("err = %v (%T), want *httpclient.RedirectRefusedError", err, err)
+	}
+	if refused.Reason != reason {
+		t.Errorf("Reason = %v, want %v", refused.Reason, reason)
+	}
+	if got := refused.ResolvedOrigin(); got != origin {
+		t.Errorf("ResolvedOrigin() = %q, want %q", got, origin)
+	}
+	if refused.Origin != "" {
+		t.Errorf("Origin = %q, want empty: no peer Location supplied this authority", refused.Origin)
+	}
+}
+
+// refusalFromPeer asserts err is a *RedirectRefusedError whose peer named
+// the authority itself, so Origin and ResolvedOrigin both answer it.
+func refusalFromPeer(t *testing.T, err error, reason httpclient.RedirectReason, origin string) {
 	t.Helper()
 	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err)
 	if !ok {
@@ -710,6 +732,9 @@ func refusal(t *testing.T, err error, reason httpclient.RedirectReason, origin s
 	}
 	if refused.Origin != origin {
 		t.Errorf("Origin = %q, want %q", refused.Origin, origin)
+	}
+	if got := refused.ResolvedOrigin(); got != origin {
+		t.Errorf("ResolvedOrigin() = %q, want %q", got, origin)
 	}
 }
 
@@ -731,8 +756,8 @@ func TestSameOriginRefusesOtherPort(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := sameOrigin(reqTo(t, tt.target), viaWithOrigin(t, tt.orig))
 			refusal(t, err, httpclient.RedirectOtherOrigin, tt.origin)
-			if err != nil && err.Error() != "refusing redirect to "+tt.origin {
-				t.Errorf("Error() = %q, want %q", err.Error(), "refusing redirect to "+tt.origin)
+			if err != nil && err.Error() != "refusing redirect to a target not allowed" {
+				t.Errorf("Error() = %q, want the fixed refusal", err.Error())
 			}
 		})
 	}
@@ -786,14 +811,14 @@ func TestRedirectRefusalsTyped(t *testing.T) {
 			policy: httpclient.RedirectPolicy(httpclient.WithSameHost(true)),
 			target: target, via: viaWithOrigin(t, "https://api.example/a"),
 			reason: httpclient.RedirectOtherOrigin, origin: "https://evil.example:8443",
-			message: "refusing redirect to https://evil.example:8443",
+			message: "refusing redirect to a target not allowed",
 		},
 		{
 			name:   "downgrade",
 			policy: httpclient.RedirectPolicy(httpclient.WithAllowedHosts("cdn.example")),
 			target: "http://cdn.example/x?apikey=k", via: viaWithOrigin(t, "https://api.example/a"),
 			reason: httpclient.RedirectDowngrade, origin: "http://cdn.example",
-			message: "refusing scheme downgrade to http://cdn.example",
+			message: "refusing scheme downgrade",
 		},
 		{
 			name:   "hop cap names the hop's target",
@@ -807,21 +832,21 @@ func TestRedirectRefusalsTyped(t *testing.T) {
 			policy: httpclient.RedirectPolicy(httpclient.WithSameOrigin(true)),
 			target: "http://[fe80::1%25eth1]:8080/b", via: viaWithOrigin(t, "http://[fe80::1%25eth0]:8080/a"),
 			reason: httpclient.RedirectOtherOrigin, origin: "http://[fe80::1%25eth1]:8080",
-			message: "refusing redirect to http://[fe80::1%25eth1]:8080",
+			message: "refusing redirect to a target not allowed",
 		},
 		{
 			name:   "suffix allowlist other host",
 			policy: httpclient.RedirectPolicy(httpclient.WithAllowedSuffixes(".docker.com")),
 			target: target, via: viaWithOrigin(t, "https://hub.docker.com/a"),
 			reason: httpclient.RedirectOtherOrigin, origin: "https://evil.example:8443",
-			message: "refusing redirect to https://evil.example:8443",
+			message: "refusing redirect to a target not allowed",
 		},
 		{
 			name:   "suffix allowlist downgrade",
 			policy: httpclient.RedirectPolicy(httpclient.WithAllowedSuffixes(".docker.com")),
 			target: "http://hub.docker.com/b", via: viaWithOrigin(t, "https://hub.docker.com/a"),
 			reason: httpclient.RedirectDowngrade, origin: "http://hub.docker.com",
-			message: "refusing scheme downgrade to http://hub.docker.com",
+			message: "refusing scheme downgrade",
 		},
 	}
 	for _, tt := range tests {
@@ -1185,7 +1210,7 @@ func TestRedirectHostIdentityEndToEnd(t *testing.T) {
 		resp.Body.Close()
 		t.Fatal("a zone-changing 307 was followed, want it refused")
 	}
-	refusal(t, err, httpclient.RedirectOtherOrigin, "https://[fe80::1%25ETH0]")
+	refusalFromPeer(t, err, httpclient.RedirectOtherOrigin, "https://[fe80::1%25ETH0]")
 	if got := sent.Load(); got != 1 {
 		t.Errorf("requests sent = %d, want 1 (the hop to another zone is never sent)", got)
 	}
@@ -1283,5 +1308,155 @@ func TestRedirectReason_String(t *testing.T) {
 		if got := r.String(); got != want {
 			t.Errorf("RedirectReason(%d).String() = %q, want %q", int(r), got, want)
 		}
+	}
+}
+
+// chainTexts returns the rendering of every link of err's chain, both Unwrap
+// shapes followed.
+func chainTexts(err error) []string {
+	if err == nil {
+		return nil
+	}
+	texts := []string{err.Error()}
+	switch e := err.(type) {
+	case interface{ Unwrap() error }:
+		texts = append(texts, chainTexts(e.Unwrap())...)
+	case interface{ Unwrap() []error }:
+		for _, b := range e.Unwrap() {
+			texts = append(texts, chainTexts(b)...)
+		}
+	}
+	return texts
+}
+
+// A redirect whose Location does not parse is reported by net/http with the
+// header quoted, and a server that echoes the request path puts a path-borne
+// credential there. The log-safe reduction, and so GetBytes's returned error,
+// keeps the fixed class and no link of the chain renders the header.
+func TestBadRedirectLocationRendersNoPeerText(t *testing.T) {
+	const canary = "tok3n-abc123"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/hooks/"+canary+"/%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	client := httpclient.New(5 * time.Second)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/hooks/"+canary, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, rawErr := client.Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	if rawErr == nil || !strings.Contains(rawErr.Error(), canary) {
+		t.Fatalf("Client.Do err = %v, want net/http's quoted Location, or the fixture is vacuous", rawErr)
+	}
+	_, getErr := httpclient.GetBytes(t.Context(), client, srv.URL+"/hooks/"+canary,
+		httpclient.WithMaxAttempts(1), httpclient.WithLogger(slog.New(slog.DiscardHandler)))
+	for name, err := range map[string]error{"LogSafeError": httpclient.LogSafeError(rawErr), "GetBytes": getErr} {
+		if err == nil || err.Error() != "bad redirect location" {
+			t.Errorf("%s err = %v, want the fixed class", name, err)
+		}
+		for _, text := range chainTexts(err) {
+			if strings.Contains(text, canary) {
+				t.Errorf("%s err chain renders %q", name, text)
+			}
+		}
+	}
+}
+
+// redirectHop builds the request net/http hands a CheckRedirect for a hop the
+// response at from announced with location: the target is the resolved
+// reference (net/url, URL.ResolveReference) and Response is the redirect that
+// named it, which is where the authority's provenance is read.
+func redirectHop(t *testing.T, from, location string) *http.Request {
+	t.Helper()
+	base, err := url.Parse(from)
+	if err != nil {
+		t.Fatalf("url.Parse(%q): %v", from, err)
+	}
+	ref, err := url.Parse(location)
+	if err != nil {
+		t.Fatalf("url.Parse(%q): %v", location, err)
+	}
+	header := http.Header{}
+	if location != "" {
+		header.Set("Location", location)
+	}
+	return &http.Request{
+		URL:      base.ResolveReference(ref),
+		Response: &http.Response{StatusCode: http.StatusFound, Header: header},
+	}
+}
+
+// TestRedirectRefusalOriginIsPeerSupplied pins which authority reaches the
+// exported Origin: the one the peer's own Location carried. net/http resolves
+// a relative Location against the request it was given, so that authority is
+// the caller's own and only ResolvedOrigin answers it.
+func TestRedirectRefusalOriginIsPeerSupplied(t *testing.T) {
+	t.Parallel()
+	const caller = "https://tenant-marker.example"
+	cases := []struct {
+		name, location, wantOrigin, wantResolved string
+	}{
+		{"absolute location", "https://evil.example/next", "https://evil.example", "https://evil.example"},
+		{"scheme-relative location", "//evil.example/next", "https://evil.example", "https://evil.example"},
+		{"absolute location with a port", "https://evil.example:8443/next", "https://evil.example:8443", "https://evil.example:8443"},
+		{"rooted relative location", "/next", "", caller},
+		{"bare relative location", "next", "", caller},
+		{"no location at all", "", "", caller},
+	}
+	policy := httpclient.RedirectPolicy(httpclient.WithAllowedHosts("allowed.example"))
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := policy(redirectHop(t, caller+"/start", tc.location), viaWithOrigin(t, caller+"/start"))
+			refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err)
+			if !ok {
+				t.Fatalf("policy(Location: %q) = %v (%T), want a *RedirectRefusedError", tc.location, err, err)
+			}
+			if refused.Origin != tc.wantOrigin {
+				t.Errorf("Origin = %q, want %q", refused.Origin, tc.wantOrigin)
+			}
+			if got := refused.ResolvedOrigin(); got != tc.wantResolved {
+				t.Errorf("ResolvedOrigin() = %q, want %q", got, tc.wantResolved)
+			}
+			if strings.Contains(err.Error(), "example") {
+				t.Errorf("Error() = %q, want no authority in the rendering", err)
+			}
+		})
+	}
+}
+
+// A refusal through a real client proves where the provenance comes from:
+// net/http puts the redirect response on the request it hands CheckRedirect,
+// so a relative Location leaves Origin empty while ResolvedOrigin names the
+// host the caller itself asked for.
+func TestRedirectRefusal_relative_location_through_a_client(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/start" {
+			http.Redirect(w, r, "/next", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	client := &http.Client{CheckRedirect: httpclient.RedirectPolicy(httpclient.WithAllowedHosts("allowed.example"))}
+	resp, err := client.Get(srv.URL + "/start") //nolint:bodyclose // the body is drained below; the policy refusal is the subject
+	if resp != nil {
+		httpclient.DrainClose(resp.Body)
+	}
+	refused, ok := errors.AsType[*httpclient.RedirectRefusedError](err)
+	if !ok {
+		t.Fatalf("client.Get = %v (%T), want a *RedirectRefusedError in the chain", err, err)
+	}
+	if refused.Origin != "" {
+		t.Errorf("Origin = %q, want empty: the peer's Location carried no authority", refused.Origin)
+	}
+	if got := refused.ResolvedOrigin(); got != srv.URL {
+		t.Errorf("ResolvedOrigin() = %q, want the caller's own origin %q", got, srv.URL)
 	}
 }

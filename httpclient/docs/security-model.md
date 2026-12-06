@@ -39,7 +39,7 @@ With `WithSameOrigin(true)`, the origin alone decides a hop to the original host
 
 ### Refusals
 
-Every hard refusal from a shipped policy, by the hop cap, the target permission or the downgrade rule, is a `*RedirectRefusedError`, inside the `*url.Error` that `http.Client` returns. Its `Reason` names the rule: `RedirectNotAllowed`, `RedirectOtherOrigin`, `RedirectDowngrade` or `RedirectTooMany`. Use `errors.As` and `Reason` to tell them apart, not the error text. Its `Origin` field holds the target's scheme, host and port, never its userinfo, path or query, and the error text names only that origin. The origin is escaped as in a URL, so an IPv6 zone reads `%25` and `url.Parse` reads it back. This error is never transient, so `Do` does not retry it. `RefuseAllRedirects` and a `WithPreserveMethod(true)` refusal return `http.ErrUseLastResponse` instead, so you get the 3xx itself with a nil error.
+Every hard refusal from a shipped policy, by the hop cap, the target permission or the downgrade rule, is a `*RedirectRefusedError`, inside the `*url.Error` that `http.Client` returns. Its `Reason` names the rule: `RedirectNotAllowed`, `RedirectOtherOrigin`, `RedirectDowngrade` or `RedirectTooMany`. Use `errors.As` and `Reason` to tell them apart, not the error text. Its `Origin` field holds the target's scheme, host and port, never its userinfo, path or query, and only when the peer's own `Location` header carried that authority. net/http resolves a relative `Location` against the request it was given (`net/http/client.go`, `Client.do`), so for `Location: /next` the authority is the one the caller itself asked for: `Origin` is empty there, and `ResolvedOrigin()` answers the origin net/http resolved. A request with no response of its own, one you hand a policy directly, counts as inherited too, because it carries no provenance to read. The redirecting server chose what `Origin` holds, so it is peer-controlled text: the error text names the rule only, such as `refusing scheme downgrade`, and never the origin, and a line that records `Origin`, or that serializes the whole error, records text an upstream chose. The origin is escaped as in a URL, so an IPv6 zone reads `%25` and `url.Parse` reads it back. This error is never transient, so `Do` does not retry it. `RefuseAllRedirects` and a `WithPreserveMethod(true)` refusal return `http.ErrUseLastResponse` instead, so you get the 3xx itself with a nil error.
 
 ### Keeping the request method
 
@@ -71,23 +71,60 @@ client := httpclient.NewRetry(tr, httpclient.DefaultRedirectPolicy, httpclient.T
 
 ### Test certificates
 
-The `github.com/cplieger/go/httpclient/certtest` package makes throwaway self-signed CA material for tests of code that uses `CATransport`. Only `_test.go` files import it, so its certificate code never reaches a production binary.
+The `github.com/cplieger/go/httpclient/v2/certtest` package makes throwaway self-signed CA material for tests of code that uses `CATransport`. Only `_test.go` files import it, so its certificate code never reaches a production binary.
 
 - `certtest.SelfSignedCA(tb)` returns a new self-signed CA certificate, PEM-encoded. Each call makes a new key, so two certificates never trust each other, which is useful to show a pin is enforced.
 - `certtest.WriteSelfSignedCA(tb)` writes the same kind of certificate to `ca.pem` under `tb.TempDir()` and returns the path.
 
 ## URLs in logs and errors
 
-Credentials in logs are [CWE-532](https://cwe.mitre.org/data/definitions/532.html). `GetBytes` removes userinfo and query values from every URL in its log lines and error messages.
+Credentials in logs are [CWE-532](https://cwe.mitre.org/data/definitions/532.html). httpclient renders a request URL as its scheme and host alone, wherever it writes one, with no option to show more. The library cannot tell a path that carries a credential from one that does not, so it keeps none of them.
 
-- Every logged `url` attribute replaces the whole userinfo with `REDACTED`. That is stronger than `url.URL.Redacted`, which masks only the password and would leave a token passed as the username in the clear.
-- Every query value becomes `REDACTED`, because query values often carry API keys. Query keys, the scheme, the host and the path are kept for debugging, and the fragment is dropped. A URL that does not parse is logged as a fixed placeholder.
-- `StatusError.Error()` shows the same redacted URL. The error is built holding only that redacted form, so no `fmt` verb, `encoding/json` or copy of the value can print the original.
+- Every `url` attribute in a `GetBytes` log line is `<scheme>://<host>`. The userinfo, the path, the query and the fragment are dropped. A URL that does not parse is logged as a fixed placeholder.
+- `StatusError.Error()` shows `HTTP <code>` and no host at all. The origin of the URL the call was given is behind `StatusError.RequestOrigin()`, in that same `<scheme>://<host>` form, so no `fmt` verb, `encoding/json`, slog handler or copy of the value reaches it unless you read it.
 - A transport `*url.Error` embeds the full URL, so it is reduced to its cause before it is logged or returned. The reduction repeats until no `*url.Error` is left in the chain, so a `*url.Error` a RoundTripper or redirect policy returned under net/http's own is reduced too. A chain nested more than eight deep becomes the fixed text `request failed`.
+- `WithLabel` names a `Do` or `GetBytes` call on its log lines, so name the call there rather than reading it from the URL.
 
-A secret in the URL path is kept as written, and the URL is re-encoded on the way out. A space comes out as `%20`, a non-ASCII byte percent-encoded, and a `#` cuts the value at the fragment. So do not put a credential in a URL path you pass to `GetBytes`. If an API requires one, pass `WithLogger` a logger whose handler redacts both the raw and the percent-encoded form, and redact the returned error before you log it.
+### Values an error keeps in public
 
-`LogSafeError(err)` is the reduction httpclient applies to every transport error it logs. Use it when you wrap transport errors into your own messages: reduce first, then wrap. It replaces each `*url.Error` with its cause and keeps this package's marks (`Permanent`, `MarkTransient`, `AttemptTimeout`), the transport's "rewind request body" and "prepare retry" steps, and every branch of an `errors.Join` or a multi-`%w` `fmt.Errorf` (rejoined with `errors.Join`, which drops the wrapper's own text), so `errors.Is` and `errors.As` still find the cause and the marks. Any other wrapper above a `*url.Error` is dropped, because its text was rendered with the URL. It returns an error with no `*url.Error` unchanged and never turns a non-nil error into nil. It equals `RedactTransportError(err, "", "")`.
+Every operand an error of this package holds is behind an accessor, so no `fmt` verb, `encoding/json`, slog handler or copy of the value reaches it: `StatusError.RetryAfter()`, `StatusError.RequestOrigin()`, `ResponseTooLargeError.Limit()` and `RedirectRefusedError.ResolvedOrigin()`. Two exported fields are deliberate exceptions, recorded here rather than left for a reader to infer:
+
+- `StatusError.Code`. The status is peer-selected, and a caller branches on it, logs it and serializes it; an error record with no status identifies nothing. Its vocabulary is three digits of RFC 9110 section 15, so it can carry no tenant, path or credential.
+- `RedirectRefusedError.Origin`. It is the one fact about a refusal a caller cannot obtain any other way, and consumers read it for control flow and render it. It holds an authority the peer named and nothing else, which is why the inherited case leaves it empty.
+
+`LogSafeError(err)` is the reduction httpclient applies to every transport error it logs. Use it when you wrap transport errors into your own messages: reduce first, then wrap. It replaces each `*url.Error` with its cause and keeps this package's marks (`Permanent`, `MarkTransient`, `AttemptTimeout`), the transport's "rewind request body" and "prepare retry" steps and its `ErrMaxElapsed` stop, and every branch of an `errors.Join` or a multi-`%w` `fmt.Errorf` (rejoined with `errors.Join`, which drops the wrapper's own text), so `errors.Is` and `errors.As` still find the cause and the marks. Any other wrapper above a `*url.Error` is dropped, because its text was rendered with the URL. It returns an error with no `*url.Error` unchanged and never turns a non-nil error into nil. It equals `RedactTransportError(err, "", "")`.
+
+The reduction also covers the text inside the error a round trip returns, whoever wrote it. An error whose own rendering carries an operand comes back as a fixed class:
+
+| Class | What it renders over |
+| --- | --- |
+| `bad request url` | `net/url`'s escape, host and control-character refusals, each of which quotes the URL it refused |
+| `bad redirect location` | net/http's `Location` parse failure, which quotes the header the peer sent |
+| `unsupported protocol scheme` | the scheme a redirect asked for |
+| `bad outgoing header` | the header or trailer field name net/http refused, which you set |
+| `malformed HTTP response` | a malformed status line, header or `Content-Length` |
+| `malformed response header` | `net/textproto`'s refusal, which quotes the bytes the peer sent |
+| `tls: certificate is not valid for the host`, `tls: certificate signed by unknown authority`, `tls: certificate is not valid`, `tls: certificate is not parseable` | a certificate's names, and the names in one that does not parse |
+| `proxyconnect: the proxy refused the tunnel` | a proxy's typed refusal of `CONNECT` |
+| `http2: stream error`, `http2: malformed response header`, `http2: server sent GOAWAY and closed the connection` | a header field the peer sent, and a GOAWAY's debug data |
+| `file operation failed` | the path an `*fs.PathError` reports, from a body reader or a retried callback |
+| `transport failure` | any other text a round trip built: a proxy's reason phrase for a refused `CONNECT`, a TLS parser's quote of a malformed name in a certificate, a `CheckRedirect` refusal you wrote with the request's path in it, and the error of any type a `RoundTripper`, `CheckRedirect`, `GetBody` or `PrepareRetry` of yours returned |
+
+The last row is the rule the others are exceptions to: text this package did not write is text it cannot vouch for, so what it recognises is named and everything else is opaque. An error's type does not exempt it. A third party's own error type, such as `golang.org/x/oauth2`'s `*RetrieveError` that renders the token endpoint's response body, reads `transport failure` like any other unrecognised text. Read its fields with `errors.As`.
+
+Two sets are kept as they are. The first is this package's own errors, whose text is fixed where it is built: a `*RedirectRefusedError`'s reason, a `*StatusError`, a `*ResponseTooLargeError`, the call's steps and the `ErrMaxElapsed` stop. A mark (`Permanent`, `MarkTransient`, `AttemptTimeout`) is not one of them: it renders whatever it wraps, so the reduction descends it and classifies what is under it, then puts the mark back.
+
+The second is the renderings net/http returns with no operand in them, and only from a value that can render nothing else: `errors.New`'s and `fmt.Errorf`'s results, whose whole state is the text and the error they wrap, and `context.DeadlineExceeded`. A foreign type whose `Error` returns one of these words while its `Format`, `GoString`, `LogValue` or marshal method, or an exported field under `%#v`, says more keeps the words in an error of this package's own instead, so what it adds reaches nothing. `EOF`, `unexpected EOF`, `http: server gave HTTP response to HTTPS client`, `http: server closed idle connection`, `net/http: timeout awaiting response headers`, `net/http: request canceled`, `context deadline exceeded` and `context canceled` all still read as themselves. So do the last two under `Client.Timeout`'s two suffixes. That suffix over any other cause renders that cause too, so only the combinations over a context's own error are kept.
+
+A classified error keeps the identity of the cause it renders over, and keeps it out of the printable chain: `errors.Is`, `errors.As` and `CauseOf` answer exactly what they answered before, while no `fmt` verb, `encoding/json` or slog handler reaches the cause's text. Inspect the cause deliberately with `errors.As` when you need the operand, because nothing renders it for you.
+
+### What the reduction cannot cover
+
+`New` and `NewRetry` return a native `*http.Client`. The reduction runs inside `Do`, `GetBytes` and `RetryRoundTripper`, so a call you make yourself on that client, such as `client.Do(req)`, hands you net/http's own error with the request URL in its `*url.Error` envelope. Pass it through `LogSafeError` before you log it. net/http also writes one line of its own on `log.Default()`, for an unsolicited response on an idle connection, and no option of this package reaches it.
+
+The errors the transport builds itself render fixed text: `max elapsed time exceeded`, `httpclient: rewind request body`, `httpclient: prepare retry` and `httpclient: check retry`. None names the `MaxElapsedTime` you configured. None renders its cause, so a URL or a file path in the error your `GetBody` or `PrepareRetry` returned, or in the last attempt's error, never reaches the message. Each wraps that cause unchanged, so `errors.Is` and `errors.As` reach it, a `*url.Error` with its URL included. Reduce the error with `LogSafeError` before you log its chain.
+
+`Do` and `GetBytes` write their own fixed messages too. A `WithLabel` value goes to each line as its `operation` attribute, never into the message, so do not put a secret in a label.
 
 ### Why drain errors are not logged
 

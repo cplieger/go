@@ -29,7 +29,7 @@ Each has a different owner for the request, the body and the response. All three
 | `WithLogger(l)` | both | `slog.Default()` | Logger for the retry lines. A nil logger takes the default |
 | `WithExhaustedLevel(level)` | both | see [Logging](#logging) | Level of the final "retries exhausted" line |
 | `WithObserver(o)` | both | none | Reports each attempt and the call's outcome, see [Observing calls](#observing-calls) |
-| `WithLabel(s)` | `Do` | `operation` | Name used in `Do`'s log lines |
+| `WithLabel(s)` | both | none | Operation name written to each log line as its `operation` attribute |
 | `WithAttemptTimeout(d)` | `Do` | none | Bounds each attempt and makes its expiry retryable |
 | `WithRateLimitRetry(maxWait)` | `Do` | off | Retries a 429 `*StatusError` as well as transient errors |
 | `WithRateLimitOnly(maxWait)` | `Do` | off | Retries a 429 `*StatusError` and nothing else |
@@ -105,7 +105,7 @@ In `Do`, a transient error that implements `RetryAfterHint` with a positive dura
 `Do` does not retry a 429 `*StatusError` by default, so a generic operation never re-fires a rate-limited call on its own.
 
 - `WithRateLimitRetry(maxWait)` adds rate limits to the retryable set. Before a rate-limit retry, `Do` waits the error's `Retry-After` when it has one, but never longer than `maxWait`. Without a hint it waits `maxWait`.
-- `WithRateLimitOnly(maxWait)` retries rate limits with the same waits and returns every other error at once, transient ones included. Its final log line reads "rate limit retries exhausted". The error of the last attempt is returned even when the context was already canceled.
+- `WithRateLimitOnly(maxWait)` retries rate limits with the same waits and returns every other error at once, transient ones included. Its final log line reads "httpclient: rate limit retries exhausted". The error of the last attempt is returned even when the context was already canceled.
 
 A `maxWait` of zero or less becomes 60 seconds, so the wait between attempts is never zero.
 
@@ -120,9 +120,11 @@ A `maxWait` of zero or less becomes 60 seconds, so the wait between attempts is 
 
 `Do` returns the last error, or `ctx.Err()` when the context ended after a failed attempt.
 
-`GetBytes` returns a nil body and an error reading `retries exhausted after <elapsed>: <last error>`, which `errors.Is` and `errors.As` can unwrap. A body over the cap is a `*ResponseTooLargeError` and returns no body. When the last attempt carried a `Retry-After`, the error also implements `RetryAfterHint` with that capped wait. It adds no `Transient` verdict of its own, so `IsTransient` reads the wrapped failure: an exhausted 408 or retryable 5xx is transient to an enclosing `Do`, and a 401, 403 or 429 is not.
+`GetBytes` returns a nil body and an error reading `retries exhausted after <elapsed>: <last error>`, which `errors.Is` and `errors.As` can unwrap. A body over the cap is a `*ResponseTooLargeError`, which reads `response body exceeds its limit` and answers the cap from `Limit()`, and returns no body. When the last attempt carried a `Retry-After`, the error also implements `RetryAfterHint` with that capped wait. It adds no `Transient` verdict of its own, so `IsTransient` reads the wrapped failure: an exhausted 408 or retryable 5xx is transient to an enclosing `Do`, and a 401, 403 or 429 is not.
 
-The transport returns the last response with a nil error, even when that response is a retryable 503. A caller that checks only `err != nil` treats an exhausted 503 as success, so check `resp.StatusCode` and close the body. Only a `MaxElapsedTime` stop returns an error, which matches `ErrMaxElapsed` and wraps the last attempt's error when there was one.
+The transport returns the last response with a nil error, even when that response is a retryable 503. A caller that checks only `err != nil` treats an exhausted 503 as success, so check `resp.StatusCode` and close the body.
+
+Only a `MaxElapsedTime` stop returns an error. It reads `max elapsed time exceeded` and nothing else, so it renders neither the request URL nor the ceiling you set. It matches `ErrMaxElapsed`, and when an attempt failed before the stop it wraps that attempt's error unchanged, so `errors.Is` and `errors.As`, to a `*url.Error` included, still reach it. A body rewind, `PrepareRetry` or `CheckRetry` failure reads `httpclient: rewind request body`, `httpclient: prepare retry` or `httpclient: check retry` and wraps the error your function returned the same way.
 
 ## Running GetBytes inside your own retry loop
 
@@ -138,7 +140,7 @@ body, err := httpclient.Do(ctx, func(ctx context.Context) ([]byte, error) {
 
 ## Logging
 
-`Do` and `GetBytes` log through `log/slog`, to `WithLogger` or `slog.Default()`.
+`Do` and `GetBytes` log through `log/slog`, to `WithLogger` or `slog.Default()`. Each message is fixed text, such as `httpclient: request failed, retrying`. Both write a `WithLabel` value to each line as its `operation` attribute and never into the message, so the label is not a place for a secret.
 
 | Line | Level |
 | --- | --- |
@@ -150,7 +152,7 @@ body, err := httpclient.Do(ctx, func(ctx context.Context) ([]byte, error) {
 
 With a single attempt nothing was retried, so the loop around the call owns the warning. `WithExhaustedLevel(level)` sets the level of the final line for any attempt count, and it is the only way to raise it above Warn. Use it to demote the line when your own failure log carries more context, without losing the Debug lines a discard logger would also drop.
 
-The slow-response timer runs per attempt, so backoff sleeps never count as upstream latency. The transport logs nothing, so observe it through `Observer` or `OnRetry`; `OnRetry` hands you the request, so redacting its URL is up to you. Every URL these lines carry is redacted as [Redirects, TLS and redaction](security-model.md) describes.
+The slow-response timer runs per attempt, so backoff sleeps never count as upstream latency. The transport logs nothing, so observe it through `Observer` or `OnRetry`; `OnRetry` hands you the request, so redacting its URL is up to you. A `GetBytes` line's `url` attribute is the request's scheme and host alone, as [Redirects, TLS and redaction](security-model.md) describes.
 
 ## Observing calls
 
@@ -160,7 +162,7 @@ An `Observer` receives one `Attempt` per try and then one `Outcome` per call, fr
 | --- | --- |
 | `Number` | 1 for the first try |
 | `Start`, `Duration` | When the try began, and the time from then to its answer or error. `Do` starts at your function's call. `GetBytes` and the transport start at the send, so `GetBytes`'s `WithHeaders` and the transport's body rewind and `PrepareRetry` do not count, and a try that failed before its send starts when it began. `GetBytes` includes the body read; the transport stops at the response headers |
-| `Err` | The try's error as `LogSafeError` renders it, nil when the try succeeded: your function's error for `Do` (with the `AttemptTimeout` mark when `WithAttemptTimeout`'s bound expired), the request or read error for `GetBytes`, whose `*StatusError` names the request URL redacted, the base round trip's error for the transport. For the transport, a response of any status is a success |
+| `Err` | The try's error as `LogSafeError` renders it, nil when the try succeeded: your function's error for `Do` (with the `AttemptTimeout` mark when `WithAttemptTimeout`'s bound expired), the request or read error for `GetBytes`, whose `*StatusError` names the request's scheme and host only, the base round trip's error for the transport. For the transport, a response of any status is a success |
 | `Status` | The HTTP status, 0 when no response arrived. A redirect the client refused still arrived, so it keeps its 3xx. `Do` reads it from your function's error before the redaction, from a `*StatusError` |
 | `RetryAfter` | The response's `Retry-After`, capped at 60 seconds, 0 when none. `Do` reads it from your function's error before the redaction: a `RetryAfterHint`, else the `*StatusError`'s |
 | `Wait` | The sleep the door starts before the next try (the backoff, a `Retry-After` or a rate-limit wait), 0 when the call ends after this try. A context that ends during the sleep stops the call, so that try keeps its `Wait` with no try after it |
@@ -168,7 +170,7 @@ An `Observer` receives one `Attempt` per try and then one `Outcome` per call, fr
 
 `Outcome` holds the error the door returned, as `LogSafeError` renders it (nil for a transport call that returned a response of any status), the time from the call's start to its return with every try and wait included, and the number of attempts. A context that ends during a wait stops the call: that attempt keeps its `Wait`, no attempt follows, and the outcome carries the context's error. When a `CheckRetry` error or the end of the context stops the call, the attempt keeps its own result and the outcome carries the stop.
 
-Neither record holds a URL, a host or a failure class. Every error passes through `LogSafeError` on its way in, so a `*url.Error`'s URL, with its userinfo and query, never reaches the observer, while the door still returns its own error unchanged. The text can still name the address a dial or DNS lookup failed on, and `GetBytes`'s `*StatusError` names the request URL with its userinfo and query values redacted. Give each upstream its own observer, and derive a class from `Err` with `IsTransient`, `IsPermanent`, the `*StatusError` code and `Cause`. The redaction keeps this package's marks (`Permanent`, `MarkTransient`, `AttemptTimeout`), the transport's retry steps, and every branch of an `errors.Join` or a multi-`%w` `fmt.Errorf` (rejoined with `errors.Join`, which drops the wrapper's own text). It drops any other wrapper above a `*url.Error` with its type and text, because that text was rendered with the URL. A `Do` function that wraps a transport error in its own `Transient` type is therefore observed without it; reduce the error with `LogSafeError` before wrapping it, or mark it with `MarkTransient`, if the observer must see the class.
+Neither record holds a URL, a host or a failure class. Every error passes through `LogSafeError` on its way in, so a `*url.Error`'s URL, with its userinfo and query, never reaches the observer, while the door still returns its own error unchanged. The text can still name the address a dial or DNS lookup failed on, and `GetBytes`'s `*StatusError` names the request's scheme and host. Give each upstream its own observer, and derive a class from `Err` with `IsTransient`, `IsPermanent`, the `*StatusError` code and `Cause`. The redaction keeps this package's marks (`Permanent`, `MarkTransient`, `AttemptTimeout`), the transport's retry steps, and every branch of an `errors.Join` or a multi-`%w` `fmt.Errorf` (rejoined with `errors.Join`, which drops the wrapper's own text). It drops any other wrapper above a `*url.Error` with its type and text, because that text was rendered with the URL. A `Do` function that wraps a transport error in its own `Transient` type is therefore observed without it; reduce the error with `LogSafeError` before wrapping it, or mark it with `MarkTransient`, if the observer must see the class.
 
 The observer runs on the calling goroutine, outside any lock, so concurrent calls on one door, or on one shared `RetryRoundTripper`, call it concurrently. Its functions must return quickly and must not call back into the door. A nil function is skipped, so a caller that only counts calls sets `Outcome` alone, and an `Observer` with neither function is the same as none: the door records nothing.
 

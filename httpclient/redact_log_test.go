@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 func TestStatusError_ErrorRedactsURL(t *testing.T) {
@@ -134,95 +134,55 @@ func TestRedactSecretStringOrderingContract(t *testing.T) {
 	}
 }
 
-// TestStatusErrorRenderingIsANormalizingTransform pins the "this package
-// performs one of those transforms" clause of RedactSecretString's ordering
-// contract, in both directions.
-//
-// StatusError.Error() parses and re-serializes the URL, which is rule 2's
-// normalizing transform. For a secret in the PATH — the one credential-bearing
-// position the rendering keeps verbatim — a byte the URL encoder rewrites means
-// a caller redacting AFTER the rendering matches nothing, which is the failure
-// the contract exists to name. For a secret in the query or the userinfo the
-// rendering removes the value outright and no redaction is needed at all.
-//
-// Both halves must hold or the doc is wrong: the encoded cases prove the hazard
-// is real, and the pass-through case proves the fixture is not vacuous (it shows
-// a secret with no encoding-sensitive byte DOES survive to be matched, so the
-// misses above are the transform's doing and not an artifact of the harness).
-// Measured identical on go1.26.7 and go1.27.0, so this is a standing property of
-// net/url's serializer, not a toolchain-version behavior.
-func TestStatusErrorRenderingIsANormalizingTransform(t *testing.T) {
+// TestStatusErrorRendersTheOriginAlone pins that a *StatusError keeps nothing
+// of the request URL but its scheme and host, behind an accessor and out of
+// every representation, so a credential in the path, the query or the
+// userinfo needs no caller redaction.
+func TestStatusErrorRendersTheOriginAlone(t *testing.T) {
 	t.Parallel()
-
-	pathCases := []struct {
-		name    string
-		secret  string
-		want    string // the form the rendering leaves behind
-		matched bool   // does a byte-exact needle still find the secret?
+	cases := []struct {
+		name   string
+		raw    string
+		secret string
 	}{
-		{"unencoded secret passes through", "plainToken123", "plainToken123", true},
-		{"plus is not re-encoded in a path", "tok+en", "tok+en", true},
-		{"space becomes %20", "tok en", "tok%20en", false},
-		{"non-ASCII becomes percent-encoded UTF-8", "tokén", "tok%C3%A9n", false},
-		{"hash truncates at the fragment boundary", "tok#en", "tok", false},
+		{"unencoded path secret", "https://example.com/hooks/plainToken123/deliver", "plainToken123"},
+		{"path secret with a space", "https://example.com/hooks/tok en/deliver", "tok"},
+		{"non-ASCII path secret", "https://example.com/hooks/tokén/deliver", "tok"},
+		{"path secret cut by a fragment", "https://example.com/hooks/tok#en", "tok"},
+		{"query value and userinfo", "https://tokenABC:pw@example.com/p?apikey=tokenABC&sig=tokenABC", "tokenABC"},
 	}
-	for _, tc := range pathCases {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			raw := "https://example.com/hooks/" + tc.secret + "/deliver"
-			rendered := httpclient.NewStatusErrorForURL(raw, 500).Error()
-
-			if !strings.Contains(rendered, tc.want) {
-				t.Errorf("StatusError.Error() = %q, want it to contain %q", rendered, tc.want)
+			se := httpclient.NewStatusErrorForURL(tc.raw, 500)
+			if msg := se.Error(); msg != "HTTP 500" {
+				t.Errorf("StatusError.Error() = %q, want the status alone", msg)
 			}
-			if got := strings.Contains(rendered, tc.secret); got != tc.matched {
-				t.Errorf("rendering contains the raw secret %q = %v, want %v", tc.secret, got, tc.matched)
+			if origin := se.RequestOrigin(); origin != "https://example.com" {
+				t.Errorf("StatusError.RequestOrigin() = %q, want the scheme and host only", origin)
 			}
-			// The consequence the contract names: redacting only after the
-			// transform leaves the rewritten form in place.
-			afterOnly := httpclient.RedactSecretString(rendered, httpclient.Secret(tc.secret))
-			if strings.Contains(afterOnly, tc.want) == tc.matched {
-				t.Errorf("after-only redaction of %q = %q; want the rewritten form %q to survive exactly when the raw needle missed", tc.secret, afterOnly, tc.want)
-			}
-			// And the caller's remedy: redact before the URL reaches httpclient.
-			safe := httpclient.NewStatusErrorForURL(httpclient.RedactSecretString(raw, httpclient.Secret(tc.secret)), 500).Error()
-			if strings.Contains(safe, tc.secret) || strings.Contains(safe, tc.want) {
-				t.Errorf("redacting before the rendering still leaked: %q", safe)
+			for _, rendered := range []string{se.Error(), fmt.Sprintf("%+v", *se), fmt.Sprintf("%#v", *se)} {
+				if strings.Contains(rendered, tc.secret) {
+					t.Errorf("StatusError rendering %q holds %q", rendered, tc.secret)
+				}
+				if strings.Contains(rendered, "example.com") {
+					t.Errorf("StatusError rendering %q holds the request's host", rendered)
+				}
 			}
 		})
 	}
 
-	// A stray '%' makes the URL unparseable, and the rendering fails closed on a
+	// A stray '%' makes the URL unparseable, and the accessor fails closed on a
 	// contentless placeholder rather than echoing the raw string.
 	t.Run("unparseable url fails closed", func(t *testing.T) {
 		t.Parallel()
-		rendered := httpclient.NewStatusErrorForURL("https://example.com/hooks/tok%en/deliver", 500).Error()
-		if strings.Contains(rendered, "tok") {
-			t.Errorf("StatusError.Error() = %q, want no fragment of the path", rendered)
+		se := httpclient.NewStatusErrorForURL("https://example.com/hooks/tok%en/deliver", 500)
+		if origin := se.RequestOrigin(); origin != "[unparseable url]" {
+			t.Errorf("StatusError.RequestOrigin() = %q, want the fixed placeholder", origin)
 		}
-		if !strings.Contains(rendered, "[unparseable url]") {
-			t.Errorf("StatusError.Error() = %q, want the fixed placeholder", rendered)
-		}
-	})
-
-	// The other two credential-bearing positions need no caller redaction: the
-	// rendering removes the value without matching anything, so no encoding
-	// question arises. The token is spelled with URL-legal bytes only, because a
-	// space in the userinfo makes the whole URL unparseable (the fail-closed case
-	// above) and would prove nothing about removal.
-	t.Run("query values and userinfo are removed wholesale", func(t *testing.T) {
-		t.Parallel()
-		rendered := httpclient.NewStatusErrorForURL("https://tokenABC:pw@example.com/p?apikey=tokenABC&sig=tokenABC", 500).Error()
-		if strings.Contains(rendered, "tokenABC") || strings.Contains(rendered, "pw") {
-			t.Errorf("StatusError.Error() = %q, want no fragment of the credential from the query or userinfo", rendered)
-		}
-		if !strings.Contains(rendered, "REDACTED") {
-			t.Errorf("StatusError.Error() = %q, want the REDACTED marker", rendered)
-		}
-		// The query KEYS survive, which is the documented debugging affordance.
-		for _, k := range []string{"apikey", "sig"} {
-			if !strings.Contains(rendered, k) {
-				t.Errorf("StatusError.Error() = %q, want the query key %q kept for debugging", rendered, k)
+		for _, rendered := range []string{se.Error(), fmt.Sprintf("%+v", *se)} {
+			if strings.Contains(rendered, "tok") {
+				t.Errorf("StatusError rendering %q, want no fragment of the path", rendered)
 			}
 		}
 	})

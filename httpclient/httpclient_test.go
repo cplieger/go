@@ -183,7 +183,7 @@ func TestDoRateLimitOnly(t *testing.T) {
 		err := doRateLimited(t.Context(), 3, 5*time.Second, func(_ context.Context) error {
 			calls++
 			if calls < 3 {
-				return &StatusError{Code: http.StatusTooManyRequests, RetryAfter: time.Millisecond}
+				return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
 			}
 			return nil
 		})
@@ -200,7 +200,7 @@ func TestDoRateLimitOnly(t *testing.T) {
 		calls := 0
 		err := doRateLimited(t.Context(), 2, 5*time.Second, func(_ context.Context) error {
 			calls++
-			return &StatusError{Code: http.StatusTooManyRequests, RetryAfter: time.Millisecond}
+			return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
 		})
 		if err == nil {
 			t.Fatal("expected error after exhausting attempts")
@@ -222,7 +222,7 @@ func TestDoRateLimitOnly(t *testing.T) {
 			if calls == 1 {
 				cancel()
 			}
-			return &StatusError{Code: http.StatusTooManyRequests, RetryAfter: time.Millisecond}
+			return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
 		})
 		if err == nil {
 			t.Fatal("expected error from cancelled context")
@@ -342,7 +342,7 @@ func TestDo(t *testing.T) {
 		calls := 0
 		_, err := Do(t.Context(), func(_ context.Context) (string, error) {
 			calls++
-			return "", &StatusError{Code: http.StatusTooManyRequests, RetryAfter: time.Millisecond}
+			return "", NewStatusError(http.StatusTooManyRequests, time.Millisecond)
 		}, WithMaxAttempts(3), WithBaseDelay(time.Millisecond))
 		if !errors.Is(err, ErrRateLimited) {
 			t.Fatalf("expected a 429, got %v", err)
@@ -365,7 +365,7 @@ func TestDo_WithRateLimitRetry(t *testing.T) {
 			calls++
 			switch calls {
 			case 1:
-				return "", &StatusError{Code: http.StatusTooManyRequests, RetryAfter: time.Millisecond}
+				return "", NewStatusError(http.StatusTooManyRequests, time.Millisecond)
 			case 2:
 				return "", &StatusError{Code: 503} // transient, jittered backoff
 			}
@@ -407,7 +407,7 @@ func TestDo_WithRateLimitRetry(t *testing.T) {
 		_, err := Do(ctx, func(_ context.Context) (string, error) {
 			calls++
 			if calls == 1 {
-				return "", &StatusError{Code: http.StatusTooManyRequests, RetryAfter: 10 * time.Second}
+				return "", NewStatusError(http.StatusTooManyRequests, 10*time.Second)
 			}
 			return "ok", nil
 		}, WithMaxAttempts(2), WithRateLimitRetry(10*time.Millisecond))
@@ -499,10 +499,16 @@ func TestStatusError_preserves_wire_format(t *testing.T) {
 
 func TestResponseTooLargeError_Error_message(t *testing.T) {
 	t.Parallel()
-	got := (&ResponseTooLargeError{Limit: 1024}).Error()
-	want := "response body exceeds 1024 bytes"
-	if got != want {
-		t.Errorf("ResponseTooLargeError{Limit:1024}.Error() = %q, want %q", got, want)
+	const limit = 1234567
+	e := NewResponseTooLargeError(limit)
+	if got, want := e.Error(), "response body exceeds its limit"; got != want {
+		t.Errorf("ResponseTooLargeError.Error() = %q, want %q", got, want)
+	}
+	if got := e.Limit(); got != limit {
+		t.Errorf("ResponseTooLargeError.Limit() = %d, want %d", got, limit)
+	}
+	if rendered := fmt.Sprintf("%v|%+v|%#v|%v", e, e, e, *e); strings.Contains(rendered, "1234567") {
+		t.Errorf("renderings = %q, carry the configured limit", rendered)
 	}
 }
 
@@ -849,7 +855,7 @@ func TestDoRateLimitOnly_zero_retry_after_uses_max_wait(t *testing.T) {
 	// RetryAfter==0 must NOT override the (large) max wait, so SleepCtx waits an
 	// hour against the cancelled context and returns its error.
 	err := doRateLimited(ctx, 2, time.Hour, func(_ context.Context) error {
-		return &StatusError{Code: http.StatusTooManyRequests, RetryAfter: 0}
+		return NewStatusError(http.StatusTooManyRequests, 0)
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Do(rate-limit-only, RetryAfter=0) = %v, want context.Canceled (max wait honored)", err)
@@ -867,7 +873,7 @@ func TestDoRateLimitOnly_positive_retry_after_caps_below_max_wait(t *testing.T) 
 	// A positive RetryAfter must shrink the wait to 10ms so the retry completes
 	// well within the deadline and returns the rate-limit error.
 	err := doRateLimited(ctx, 2, 10*time.Second, func(_ context.Context) error {
-		return &StatusError{Code: http.StatusTooManyRequests, RetryAfter: 10 * time.Millisecond}
+		return NewStatusError(http.StatusTooManyRequests, 10*time.Millisecond)
 	})
 	if !errors.Is(err, ErrRateLimited) {
 		t.Errorf("Do(rate-limit-only, RetryAfter=10ms) = %v, want a 429 (RetryAfter honored)", err)
@@ -1088,7 +1094,7 @@ func TestDoRateLimitOnly_zero_max_wait_still_honors_hint(t *testing.T) {
 	err := doRateLimited(t.Context(), 2, 0, func(_ context.Context) error {
 		calls++
 		if calls == 1 {
-			return &StatusError{Code: http.StatusTooManyRequests, RetryAfter: 5 * time.Millisecond}
+			return NewStatusError(http.StatusTooManyRequests, 5*time.Millisecond)
 		}
 		return nil
 	})
@@ -1110,7 +1116,7 @@ func TestDoRateLimitOnly_exhaustion_warn_message(t *testing.T) {
 	swapDefaultLogger(t, bufLogger(&buf))
 
 	err := doRateLimited(t.Context(), 2, time.Millisecond, func(_ context.Context) error {
-		return &StatusError{Code: http.StatusTooManyRequests, RetryAfter: time.Millisecond}
+		return NewStatusError(http.StatusTooManyRequests, time.Millisecond)
 	})
 	if err == nil {
 		t.Fatal("expected exhaustion error")
@@ -1123,18 +1129,21 @@ func TestDoRateLimitOnly_exhaustion_warn_message(t *testing.T) {
 func TestLogSlowUpstream_warns_and_redacts_on_slow_response(t *testing.T) {
 	t.Parallel()
 	// A send 11s in the past forces the warning; this pins that its url is
-	// redacted, which the GetBytes tests cannot see with a query-less URL.
+	// the scheme and host alone.
 	var buf bytes.Buffer
-	logSlowUpstream(bufLogger(&buf), "https://h.example/api?apikey=supersecret", time.Now().Add(-11*time.Second))
+	cfg := loopConfig{logger: bufLogger(&buf)}
+	cfg.logSlowUpstream("https://h.example/api/tok3n?apikey=supersecret", time.Now().Add(-11*time.Second))
 	logged := buf.String()
 	if !strings.Contains(logged, "slow upstream response") {
 		t.Errorf("logSlowUpstream(11s ago) logged %q, want the slow-upstream Warn", logged)
 	}
-	if strings.Contains(logged, "supersecret") {
-		t.Errorf("slow-upstream log leaked the query secret:\n%s", logged)
+	for _, leak := range []string{"supersecret", "apikey", "tok3n", "/api"} {
+		if strings.Contains(logged, leak) {
+			t.Errorf("slow-upstream log leaked %q:\n%s", leak, logged)
+		}
 	}
-	if !strings.Contains(logged, "apikey=REDACTED") {
-		t.Errorf("slow-upstream log did not redact the query value:\n%s", logged)
+	if !strings.Contains(logged, "url=https://h.example ") {
+		t.Errorf("slow-upstream log = %q, want url=https://h.example", logged)
 	}
 }
 
@@ -1158,7 +1167,7 @@ func TestDo_WithExhaustedLevel_demotes_the_terminal_line(t *testing.T) {
 	if !strings.Contains(out, "failed, retrying") {
 		t.Errorf("per-attempt retry diagnostics lost:\n%s", out)
 	}
-	if !strings.Contains(out, "lbl retries exhausted") {
+	if !strings.Contains(out, `msg="httpclient: retries exhausted" operation=lbl`) {
 		t.Errorf("terminal line missing entirely; it should be demoted, not suppressed:\n%s", out)
 	}
 	if strings.Contains(out, "level=WARN") {

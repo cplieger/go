@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 func ExampleGetBytes() {
@@ -56,7 +56,10 @@ func ExampleWithObserver() {
 			fmt.Printf("attempt %d: status %d, waiting: %t\n", a.Number, a.Status, a.Wait > 0)
 		},
 		Outcome: func(o httpclient.Outcome) {
-			fmt.Printf("call: %d attempts, error: %v\n", o.Attempts, o.Err)
+			// The record's error is the door's reduced diagnostic, not the
+			// caller's own: read its class, and leave the text to whoever
+			// receives the returned error.
+			fmt.Printf("call: %d attempts, failed: %t\n", o.Attempts, o.Err != nil)
 		},
 	}
 	// context.Background() (not t.Context()): an Example has no *testing.T.
@@ -70,5 +73,5 @@ func ExampleWithObserver() {
 	// Output:
 	// attempt 1: status 503, waiting: true
 	// attempt 2: status 0, waiting: false
-	// call: 2 attempts, error: <nil>
+	// call: 2 attempts, failed: false
 }

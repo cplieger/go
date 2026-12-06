@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // record collects what an Observer receives, in order, safe for the
@@ -165,7 +165,7 @@ func TestWithObserver_Do_reports_each_attempt_then_the_outcome(t *testing.T) {
 
 func TestWithObserver_Do_reads_status_and_retry_after_from_the_error(t *testing.T) {
 	var rec record
-	limited := &httpclient.StatusError{Code: http.StatusTooManyRequests, RetryAfter: 2 * time.Second}
+	limited := httpclient.NewStatusError(http.StatusTooManyRequests, 2*time.Second)
 	_, err := httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
 		return struct{}{}, limited
 	}, httpclient.WithMaxAttempts(2), httpclient.WithRateLimitRetry(5*time.Millisecond),
@@ -188,7 +188,7 @@ func TestWithObserver_Do_reads_status_and_retry_after_from_the_error(t *testing.
 func TestWithObserver_Do_caps_retry_after(t *testing.T) {
 	var rec record
 	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
-		return struct{}{}, &httpclient.StatusError{Code: http.StatusServiceUnavailable, RetryAfter: time.Hour}
+		return struct{}{}, httpclient.NewStatusError(http.StatusServiceUnavailable, time.Hour)
 	}, httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()), httpclient.WithObserver(rec.observer()))
 	rec.check(t, 1)
 	if got := rec.attempts[0].RetryAfter; got != httpclient.RetryAfterCap {
@@ -459,7 +459,8 @@ func (u urlErrorRT) RoundTrip(req *http.Request) (*http.Response, error) {
 // own error.
 func TestObserver_errors_are_redacted_at_every_door(t *testing.T) {
 	const target = "http://user:s3cr3t@example.test/feed?token=s3cr3t"
-	cause := httpclient.MarkTransient(errors.New("boom"))
+	leaf := errors.New("boom")
+	cause := httpclient.MarkTransient(leaf)
 	for _, door := range []struct {
 		name string
 		call func(httpclient.Observer) error
@@ -487,7 +488,7 @@ func TestObserver_errors_are_redacted_at_every_door(t *testing.T) {
 			}
 			o := rec.mustOutcome(t)
 			for _, e := range append([]error{o.Err}, rec.errs()...) {
-				if _, isURL := errors.AsType[*url.Error](e); isURL || strings.Contains(e.Error(), "s3cr3t") || !errors.Is(e, cause) || !httpclient.IsTransient(e) {
+				if _, isURL := errors.AsType[*url.Error](e); isURL || strings.Contains(e.Error(), "s3cr3t") || !errors.Is(e, leaf) || !httpclient.IsTransient(e) {
 					t.Errorf("observed error %q, want the redacted cause with its mark", e)
 				}
 			}
@@ -618,8 +619,9 @@ func TestWithObserver_GetBytes_start_follows_headers(t *testing.T) {
 	}
 }
 
-// A PrepareRetry failure is observed as that step's, redacted, not as the
-// upstream's: the step survives LogSafeError and the URL does not.
+// A PrepareRetry failure is returned as that step's, rendering the step alone
+// and unwrapping to the hook's own error, and observed as that step's,
+// redacted: the step survives the reduction and the URL does not.
 func TestTransportObserver_prepare_retry_failure_keeps_its_step(t *testing.T) {
 	var rec record
 	srv := statusServer(t, nil, http.StatusServiceUnavailable)
@@ -630,12 +632,15 @@ func TestTransportObserver_prepare_retry_failure_keeps_its_step(t *testing.T) {
 	})
 	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
 	_, err := rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, refresh) || !strings.HasPrefix(err.Error(), "prepare retry: ") {
+	if !errors.Is(err, refresh) || err.Error() != "httpclient: prepare retry" {
 		t.Fatalf("RoundTrip err = %v, want the prepare retry step over the refresh error", err)
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); !ok || urlErr != refresh {
+		t.Errorf("errors.As(RoundTrip err, *url.Error) = %v, %v, want the hook's own error", urlErr, ok)
 	}
 	o := rec.check(t, 2)
 	for _, e := range []error{rec.attempts[1].Err, o.Err} {
-		if e.Error() != "prepare retry: connection refused" {
+		if _, ok := errors.AsType[*url.Error](e); ok || e.Error() != "httpclient: prepare retry" || !errors.Is(e, refresh.Err) {
 			t.Errorf("observed error %q, want the step over the redacted cause", e)
 		}
 	}
@@ -654,12 +659,15 @@ func TestTransportObserver_rewind_failure_keeps_its_step(t *testing.T) {
 	req.Header.Set("Idempotency-Key", "k")
 	req.GetBody = func() (io.ReadCloser, error) { return nil, refresh }
 	_, err := rt.RoundTrip(req) //nolint:bodyclose // error path, no body
-	if !errors.Is(err, refresh) || !strings.HasPrefix(err.Error(), "rewind request body: ") {
+	if !errors.Is(err, refresh) || err.Error() != "httpclient: rewind request body" {
 		t.Fatalf("RoundTrip err = %v, want the rewind step over the body error", err)
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); !ok || urlErr != refresh {
+		t.Errorf("errors.As(RoundTrip err, *url.Error) = %v, %v, want GetBody's own error", urlErr, ok)
 	}
 	o := rec.check(t, 2)
 	for _, e := range []error{rec.attempts[1].Err, o.Err} {
-		if e.Error() != "rewind request body: connection refused" {
+		if _, ok := errors.AsType[*url.Error](e); ok || e.Error() != "httpclient: rewind request body" || !errors.Is(e, refresh.Err) {
 			t.Errorf("observed error %q, want the step over the redacted cause", e)
 		}
 	}
@@ -687,7 +695,7 @@ func (e statusOverURL) As(target any) bool {
 func TestWithObserver_Do_status_read_before_the_redaction(t *testing.T) {
 	var rec record
 	wrapped := statusOverURL{
-		se:  &httpclient.StatusError{Code: http.StatusServiceUnavailable, RetryAfter: 4 * time.Second},
+		se:  httpclient.NewStatusError(http.StatusServiceUnavailable, 4*time.Second),
 		err: &url.Error{Op: "Get", URL: "http://example.test/?token=s3cr3t", Err: errors.New("boom")},
 	}
 	_, _ = httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
@@ -735,7 +743,8 @@ func (callerTransient) RetryAfterHint() time.Duration { return 3 * time.Second }
 // the record keeps the hint Do read before the redaction.
 func TestWithObserver_Do_caller_wrapper_is_dropped(t *testing.T) {
 	var rec record
-	wrapped := callerTransient{&url.Error{Op: "Get", URL: "http://example.test/feed?token=s3cr3t", Err: errors.New("boom")}}
+	cause := errors.New("boom")
+	wrapped := callerTransient{&url.Error{Op: "Get", URL: "http://example.test/feed?token=s3cr3t", Err: cause}}
 	_, err := httpclient.Do(t.Context(), func(context.Context) (struct{}, error) {
 		return struct{}{}, wrapped
 	}, httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()), httpclient.WithObserver(rec.observer()))
@@ -744,19 +753,23 @@ func TestWithObserver_Do_caller_wrapper_is_dropped(t *testing.T) {
 	}
 	rec.check(t, 1)
 	a := rec.attempts[0]
-	if _, kept := errors.AsType[callerTransient](a.Err); kept || httpclient.IsTransient(a.Err) || a.Err.Error() != "boom" {
-		t.Errorf("attempt Err = %v, want the bare cause with the wrapper dropped", a.Err)
+	if _, kept := errors.AsType[callerTransient](a.Err); kept || httpclient.IsTransient(a.Err) || a.Err.Error() != "transport failure" {
+		t.Errorf("attempt Err = %q, want the opaque class with the wrapper dropped", a.Err)
+	}
+	if !errors.Is(a.Err, cause) {
+		t.Errorf("attempt Err = %q no longer reaches the caller's cause", a.Err)
 	}
 	if a.RetryAfter != 3*time.Second {
 		t.Errorf("attempt RetryAfter = %v, want the hint read before the redaction", a.RetryAfter)
 	}
 }
 
-// A MaxElapsedTime stop over a *url.Error is observed with the ceiling and
-// the format the door returns, the URL reduced inside the wrap.
+// A MaxElapsedTime stop over a *url.Error is observed as the sentinel alone,
+// the URL reduced inside the wrap and the caller's ceiling unrendered.
 func TestTransportObserver_max_elapsed_over_a_url_error(t *testing.T) {
 	var rec record
-	cause := httpclient.MarkTransient(errors.New("boom"))
+	leaf := errors.New("boom")
+	cause := httpclient.MarkTransient(leaf)
 	rt := httpclient.NewRetryRoundTripper(urlErrorRT{cause: cause}, httpclient.TransportConfig{
 		BaseDelay: time.Hour, MaxElapsedTime: time.Second, Observer: rec.observer(),
 	})
@@ -765,9 +778,15 @@ func TestTransportObserver_max_elapsed_over_a_url_error(t *testing.T) {
 	if !errors.Is(err, httpclient.ErrMaxElapsed) {
 		t.Fatalf("RoundTrip err = %v, want ErrMaxElapsed", err)
 	}
+	if strings.Contains(err.Error(), "1s") {
+		t.Errorf("RoundTrip err = %q, want no configured ceiling in the rendering", err)
+	}
 	o := rec.check(t, 1)
-	if got := o.Err.Error(); got != "max elapsed time exceeded (1s): boom" || !errors.Is(o.Err, httpclient.ErrMaxElapsed) || !errors.Is(o.Err, cause) {
-		t.Errorf("Outcome.Err = %q, want the ceiling over the reduced cause", got)
+	if _, ok := errors.AsType[*url.Error](o.Err); ok {
+		t.Errorf("Outcome.Err = %q reaches a *url.Error", o.Err)
+	}
+	if got := o.Err.Error(); got != "max elapsed time exceeded" || !errors.Is(o.Err, httpclient.ErrMaxElapsed) || !errors.Is(o.Err, leaf) {
+		t.Errorf("Outcome.Err = %q, want the sentinel over the reduced cause", got)
 	}
 }
 
@@ -808,10 +827,10 @@ func TestWithObserver_Do_retry_after_sources(t *testing.T) {
 			return err
 		}, http.StatusServiceUnavailable, 4 * time.Second},
 		{"a hint over the status error's own", func(context.Context) error {
-			return hintedStatus{&httpclient.StatusError{Code: http.StatusServiceUnavailable, RetryAfter: 9 * time.Second}}
+			return hintedStatus{httpclient.NewStatusError(http.StatusServiceUnavailable, 9*time.Second)}
 		}, http.StatusServiceUnavailable, 2 * time.Second},
 		{"a negative value", func(context.Context) error {
-			return &httpclient.StatusError{Code: http.StatusServiceUnavailable, RetryAfter: -time.Second}
+			return httpclient.NewStatusError(http.StatusServiceUnavailable, -time.Second)
 		}, http.StatusServiceUnavailable, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
