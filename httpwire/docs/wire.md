@@ -62,25 +62,6 @@ A cursor is a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) value
 
 A tag is `<16 lowercase hex>.<decimal>`, the decimal with no sign or leading zero and at most 2^64 - 1: the value inside `If-Match`'s quotes and a read answer's `tag` field. Its hex half is the token of what the revision lives in: `OpenToken` of a store file's epoch, read inside the transaction that reads or checks the revision, or the first 8 bytes of a shared file's SHA-256. A revision that an older file puts back never matches a tag read before.
 
-## Open checks
-
-An open check reads one item again at each source it came from, and answers `Checked[T]`, generic over the item:
-
-```json
-{"sources": [{"source": "upstream_a", "answer": "updated", "row": {}, "stored": true, "position": "store=1234;epoch=\"9f2c4e1a7b3d5f60819a2b3c4d5e6f70\""}]}
-```
-
-Each entry names its `source` once, and its `answer` decides which other members it carries:
-
-| `answer` | Meaning | Members |
-| --- | --- | --- |
-| `same` | found, and the stored item already matches it | `stored: false`, and no `row`, `not_stored`, `code`, `upstream` or `detail` |
-| `updated` | found, and the item changed | `row` (as stored when `stored`, else as the source answered it), and exactly one of `stored: true` and `not_stored` |
-| `gone` | the source no longer has the item | exactly one of `stored: true` and `not_stored`, and no `row` |
-| `error` | the read failed | `code` in the envelope's code grammar, `upstream` when the source answered (held to the envelope's `upstream` rules), any `detail` (held to the envelope's `detail` rules), `stored: false`, and no `row` or `not_stored` |
-
-`not_stored` is `superseded` when the stored item moved while the check read, and `store_unwritable` when the store refused the write. Only `error` carries `code`, `upstream` or `detail`. A stored answer, and only a stored one, carries `position`: the change feed's `Feed-Position` value right after the write, in printable ASCII of at most 4,096 bytes, so a tab marks seen no further than the write it read, a `gone` answer included. The server never writes an answer that breaks these rules (it answers `internal_error` instead), and the TypeScript `checkChecked` refuses one.
-
 ## The document
 
 `ParseSchema` reads the OpenAPI 3.1 document wiregen writes, and refuses any schema keyword outside this set:

@@ -79,3 +79,28 @@ describe("the list pager", () => {
     expect(Object.keys(import.meta.glob("./*.ts"))).not.toContain("./list.ts");
   });
 });
+
+// An open check's answer is its app's own type, so the wire package holds none to rules.
+describe("the open check", () => {
+  it.each([
+    "CHECK_ANSWERS",
+    "checkChecked",
+    "NOT_STORED",
+    "CheckAnswer",
+    "Checked",
+    "NotStored",
+    "SourceCheck",
+  ])("%s is not exported", (name) => {
+    expect(mainIndex).not.toMatch(new RegExp(`\\b${name}\\b`));
+  });
+
+  it("leaves no check module behind", () => {
+    expect(Object.keys(import.meta.glob("./*.ts"))).not.toContain("./checked.ts");
+  });
+
+  it("leaves no check corpus behind", () => {
+    expect(Object.keys(import.meta.glob("../testdata/*.json"))).not.toContain(
+      "../testdata/checked.json",
+    );
+  });
+});

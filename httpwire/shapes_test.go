@@ -13,11 +13,11 @@ import (
 )
 
 type (
-	checkedWrapper struct {
-		*httpwire.Checked[checkedItem]
+	listWrapper struct {
+		*httpwire.List[job]
 	}
-	deepChecked struct {
-		checkedWrapper
+	deepList struct {
+		listWrapper
 	}
 	countN struct{ N int64 }
 	countM struct{ N int64 }
@@ -29,12 +29,12 @@ type (
 	}
 )
 
-// Derive refuses an answer reaching Checked or List through any number of
-// pointers or a pointer embedded at any depth.
+// Derive refuses an answer reaching List through any number of pointers
+// or a pointer embedded at any depth.
 func TestDeriveRefusesADeepPointerAnswer(t *testing.T) {
 	for name, typ := range map[string]reflect.Type{
-		"a pointer to a pointer": reflect.TypeFor[**httpwire.Checked[checkedItem]](),
-		"an embedded wrapper":    reflect.TypeFor[deepChecked](),
+		"a pointer to a pointer": reflect.TypeFor[**httpwire.List[job]](),
+		"an embedded wrapper":    reflect.TypeFor[deepList](),
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := fixtureTable(t)

@@ -254,8 +254,7 @@ func (c *Catalog) SetRemediation(code httpserver.ErrorCode, remediation string) 
 }
 
 // SetDetail declares the struct type F as code's detail: an Error answering
-// code may carry an F as its Detail, and an open check's error answer with
-// code a detail that decodes as one. It refuses an F that is not a struct, a
+// code may carry an F as its Detail. It refuses an F that is not a struct, a
 // code not in the catalog, internal_error, and a code that already has a
 // detail type.
 func SetDetail[F any](c *Catalog, code httpserver.ErrorCode) error {

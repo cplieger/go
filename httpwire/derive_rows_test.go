@@ -41,18 +41,17 @@ func TestDeriveRefusesOverlappingRoutes(t *testing.T) {
 	})
 }
 
-// checkedByPointer embeds a pointer to Checked, which the bound walk
-// would not reach.
-type checkedByPointer struct {
-	*httpwire.Checked[checkedItem]
+// listByPointer embeds a pointer to List, which the bound walk would not
+// reach.
+type listByPointer struct {
+	*httpwire.List[job]
 }
 
-// Derive refuses an answer reaching Checked or List through a pointer,
-// since the bounds those answers are held to read the value itself.
+// Derive refuses an answer reaching List through a pointer, since the
+// bounds a page is held to read the value itself.
 func TestDeriveRefusesAPointerAnswer(t *testing.T) {
 	for name, typ := range map[string]reflect.Type{
-		"a pointer to Checked":      reflect.TypeFor[*httpwire.Checked[checkedItem]](),
-		"an embedded pointer":       reflect.TypeFor[checkedByPointer](),
+		"an embedded pointer":       reflect.TypeFor[listByPointer](),
 		"a pointer to a List":       reflect.TypeFor[*httpwire.List[job]](),
 		"a pointer to a plain type": nil,
 	} {

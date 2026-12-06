@@ -479,7 +479,7 @@ func (c *tableChecker) kindAndStatus(ep *Endpoint, at string) {
 func (c *tableChecker) pointerAnswers(ep *Endpoint, at string) {
 	for _, t := range append([]reflect.Type{ep.Response}, successTypes(ep)...) {
 		if pointerAnswer(t) {
-			c.fail("%s: answer type %v reaches Checked or List through a pointer or embedded below another embedded struct, where their bounds do not read it; embed the value directly", at, t)
+			c.fail("%s: answer type %v reaches List through a pointer or embedded below another embedded struct, where its bounds do not read it; embed the value directly", at, t)
 		}
 	}
 }
@@ -492,9 +492,9 @@ func successTypes(ep *Endpoint) []reflect.Type {
 	return out
 }
 
-// pointerAnswer reports an answer reaching Checked or List where their
-// bounds do not read it: through a pointer, at any level, or embedded
-// deeper than one level.
+// pointerAnswer reports an answer reaching List where its bounds do not
+// read it: through a pointer, at any level, or embedded deeper than one
+// level.
 func pointerAnswer(t reflect.Type) bool {
 	return unboundAnswer(t, false, 0, map[reflect.Type]bool{})
 }
@@ -507,9 +507,7 @@ func unboundAnswer(t reflect.Type, viaPointer bool, depth int, seen map[reflect.
 		return false
 	}
 	seen[t] = true
-	_, checked := checkedIndex(t)
-	_, list := listIndex(t)
-	if (checked || list) && (viaPointer || depth > 1) {
+	if _, list := listIndex(t); list && (viaPointer || depth > 1) {
 		return true
 	}
 	for f := range t.Fields() {

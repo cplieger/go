@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"testing"
 
 	"github.com/cplieger/go/httpwire"
 )
@@ -24,6 +25,20 @@ func sameDetail(a, b json.RawMessage) bool {
 	}
 	var x, y any
 	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+// jsonSame reports whether a is the JSON value want spells; a want that is
+// no JSON fails the test.
+func jsonSame(t *testing.T, a, want []byte) bool {
+	t.Helper()
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(want, &y); err != nil {
+		t.Fatalf("a want that is no JSON: %s", want)
+	}
+	return reflect.DeepEqual(x, y)
 }
 
 // fieldEqual compares two field errors by value, their ranges included.

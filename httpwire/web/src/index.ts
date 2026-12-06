@@ -1,5 +1,3 @@
-export { CHECK_ANSWERS, checkChecked, NOT_STORED } from "./checked.js";
-export type { CheckAnswer, Checked, NotStored, SourceCheck } from "./checked.js";
 export { WIRE_CODES } from "./codes.js";
 export type { WireCode } from "./codes.js";
 export { decodeEnvelope, MAX_DETAIL_BYTES, RANGE_UNITS, SCHEMA_FIELD_CODES } from "./envelope.js";
