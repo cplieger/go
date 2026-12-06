@@ -6,7 +6,7 @@ require (
 	github.com/cplieger/go/errcode v1.0.0-dev.1
 	github.com/cplieger/go/filesafe v1.2.0
 	github.com/cplieger/go/httpserver/v2 v2.0.0
-	github.com/cplieger/go/httpwire v1.0.0-dev.17
+	github.com/cplieger/go/httpwire v1.0.0-dev.18
 	github.com/cplieger/go/sealed v1.0.0
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.27
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
