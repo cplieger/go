@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // === v3 contract: total-attempts semantics, hard body-overflow, bounded
@@ -126,8 +126,8 @@ func TestV3_GetBytes_ResponseTooLargeError(t *testing.T) {
 	if !errors.As(err, &tooLarge) {
 		t.Fatalf("over-cap error = %v, want *ResponseTooLargeError", err)
 	}
-	if tooLarge.Limit != maxBytes {
-		t.Errorf("ResponseTooLargeError.Limit = %d, want %d", tooLarge.Limit, int64(maxBytes))
+	if tooLarge.Limit() != maxBytes {
+		t.Errorf("ResponseTooLargeError.Limit = %d, want %d", tooLarge.Limit(), int64(maxBytes))
 	}
 
 	// A body exactly at the cap must NOT error (the +1 probe read finds no overflow).

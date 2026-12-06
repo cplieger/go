@@ -9,67 +9,32 @@ import (
 	"testing"
 )
 
-func TestRedactURL(t *testing.T) {
+func TestRedactOrigin(t *testing.T) {
 	tests := []struct {
-		name    string
-		in      string
-		absent  []string
-		present []string
+		name string
+		in   string
+		want string
 	}{
-		{
-			name:    "query value redacted, keys and path kept",
-			in:      "https://tautulli.example/api/v2?apikey=supersecret&cmd=get_history",
-			absent:  []string{"supersecret", "get_history"},
-			present: []string{"apikey=REDACTED", "cmd=REDACTED", "tautulli.example", "/api/v2"},
-		},
-		{
-			name:    "userinfo dropped entirely, not just the password",
-			in:      "https://user:hunter2@example.com/path",
-			absent:  []string{"hunter2", "user:"},
-			present: []string{"REDACTED@", "example.com", "/path"},
-		},
-		{
-			// url.Redacted() masks only the password, so a username-only token
-			// (a real credential shape for API endpoints) used to survive
-			// verbatim in every log line this helper is meant to make safe.
-			name:    "username-only token dropped",
-			in:      "https://sk_live_abc123@prowlarr.example/1/api",
-			absent:  []string{"sk_live_abc123"},
-			present: []string{"REDACTED@", "prowlarr.example", "/1/api"},
-		},
-		{
-			name:    "fragment dropped",
-			in:      "https://example.com/p?token=abc#secretfrag",
-			absent:  []string{"abc", "secretfrag"},
-			present: []string{"token=REDACTED"},
-		},
-		{
-			name:    "no query left unchanged",
-			in:      "https://example.com/healthz",
-			present: []string{"https://example.com/healthz"},
-		},
+		{"query dropped", "https://tautulli.example/api/v2?apikey=supersecret&cmd=get_history", "https://tautulli.example"},
+		{"userinfo dropped", "https://user:hunter2@example.com/path", "https://example.com"},
+		{"username-only token dropped", "https://sk_live_abc123@prowlarr.example/1/api", "https://prowlarr.example"},
+		{"path secret dropped", "https://hooks.example/api/webhooks/1/tok3n-abc123", "https://hooks.example"},
+		{"fragment dropped", "https://example.com/p#secretfrag", "https://example.com"},
+		{"port kept", "http://127.0.0.1:8080/healthz", "http://127.0.0.1:8080"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := redactURL(tc.in)
-			for _, s := range tc.absent {
-				if strings.Contains(got, s) {
-					t.Errorf("redactURL(%q) = %q, must not contain %q", tc.in, got, s)
-				}
-			}
-			for _, s := range tc.present {
-				if !strings.Contains(got, s) {
-					t.Errorf("redactURL(%q) = %q, want substring %q", tc.in, got, s)
-				}
+			if got := redactOrigin(tc.in); got != tc.want {
+				t.Errorf("redactOrigin(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestRedactURL_unparseableYieldsPlaceholder(t *testing.T) {
-	got := redactURL("://\x7f-not-a-url")
+func TestRedactOrigin_unparseableYieldsPlaceholder(t *testing.T) {
+	got := redactOrigin("://\x7f-not-a-url")
 	if got != "[unparseable url]" {
-		t.Errorf("redactURL(bad) = %q, want %q", got, "[unparseable url]")
+		t.Errorf("redactOrigin(bad) = %q, want %q", got, "[unparseable url]")
 	}
 }
 
@@ -88,8 +53,13 @@ func TestLogSafeError(t *testing.T) {
 	if strings.Contains(got.Error(), "supersecret") || strings.Contains(got.Error(), "example.com") {
 		t.Errorf("LogSafeError leaked URL: %q", got.Error())
 	}
-	if !strings.Contains(got.Error(), "connection refused") {
-		t.Errorf("LogSafeError dropped the cause: %q", got.Error())
+	// The cause is text net/http did not write, so it renders as the opaque
+	// class and stays reachable by identity.
+	if got.Error() != "transport failure" {
+		t.Errorf("LogSafeError = %q, want the opaque class %q", got, "transport failure")
+	}
+	if !errors.Is(got, ue.Err) {
+		t.Errorf("LogSafeError = %q no longer reaches its cause", got)
 	}
 
 	// A *StatusError passes through (its Error() already redacts) and the
@@ -120,8 +90,11 @@ func TestRedactTransportError_unwraps_url_error_and_drops_url(t *testing.T) {
 			t.Errorf("RedactTransportError leaked %q: %q", leak, msg)
 		}
 	}
-	if !strings.Contains(msg, "connection refused") {
-		t.Errorf("RedactTransportError = %q, want cause preserved", msg)
+	if msg != "fetch: transport failure" {
+		t.Errorf("RedactTransportError = %q, want the prefix over the opaque class", msg)
+	}
+	if !errors.Is(got, ue.Err) {
+		t.Errorf("RedactTransportError = %q no longer reaches its cause", msg)
 	}
 }
 

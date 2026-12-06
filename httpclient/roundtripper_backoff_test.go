@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // Backoff/wait behavior of the RetryRoundTripper: the default jittered
@@ -35,8 +35,11 @@ func TestRetryRoundTripper_MaxElapsedTime(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error from MaxElapsedTime")
 	}
-	if !errors.Is(err, httpclient.ErrMaxElapsed) || !strings.Contains(err.Error(), "(80ms)") {
-		t.Errorf("error = %v, want ErrMaxElapsed naming the 80ms ceiling", err)
+	if !errors.Is(err, httpclient.ErrMaxElapsed) {
+		t.Errorf("error = %v, want ErrMaxElapsed", err)
+	}
+	if strings.Contains(err.Error(), "80ms") {
+		t.Errorf("error = %v, want no configured ceiling in the rendering", err)
 	}
 	// The always-503 server leaves RoundTrip's elapsed stop with no error to
 	// wrap, which must read cleanly (no fmt.Errorf("...: %w", nil) artifact).

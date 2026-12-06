@@ -2,6 +2,7 @@ package httpclient_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // TestStatusError_entry_points pins the one error both status doors return:
@@ -75,7 +76,7 @@ func TestStatusError_entry_points(t *testing.T) {
 			defer resp.Body.Close()
 			return httpclient.CheckStatus(resp)
 		}},
-		{name: "GetBytes", wantURL: "http://example.com/items?key=REDACTED", call: func(code int, retryAfter string) error {
+		{name: "GetBytes", wantURL: "http://example.com", call: func(code int, retryAfter string) error {
 			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 				return newResp(code, retryAfter), nil
 			})}
@@ -96,11 +97,18 @@ func TestStatusError_entry_points(t *testing.T) {
 				if se.Code != tt.code {
 					t.Errorf("Code = %d, want %d", se.Code, tt.code)
 				}
-				if got := httpclient.StatusErrorURL(se); got != door.wantURL {
-					t.Errorf("URL = %q, want %q", got, door.wantURL)
+				wantMsg := fmt.Sprintf("HTTP %d", tt.code)
+				if got := se.Error(); got != wantMsg {
+					t.Errorf("Error() = %q, want %q", got, wantMsg)
 				}
-				if se.RetryAfter != tt.wantRetryAfter {
-					t.Errorf("RetryAfter = %v, want %v", se.RetryAfter, tt.wantRetryAfter)
+				if got := se.RequestOrigin(); got != door.wantURL {
+					t.Errorf("RequestOrigin() = %q, want %q", got, door.wantURL)
+				}
+				if door.wantURL != "" && strings.Contains(fmt.Sprintf("%v %+v %#v", se, se, se), door.wantURL) {
+					t.Errorf("a rendering of the error carries the request origin %q", door.wantURL)
+				}
+				if se.RetryAfter() != tt.wantRetryAfter {
+					t.Errorf("RetryAfter = %v, want %v", se.RetryAfter(), tt.wantRetryAfter)
 				}
 				for _, s := range sentinels {
 					if got, want := errors.Is(err, s.err), s.err == tt.want; got != want {
@@ -161,8 +169,8 @@ func TestCheckStatus_429_parses_http_date(t *testing.T) {
 	if !ok {
 		t.Fatal("CheckStatus(429) returned no *StatusError")
 	}
-	if se.RetryAfter < 30*time.Second || se.RetryAfter > 60*time.Second {
-		t.Errorf("RetryAfter = %v, want ~45s", se.RetryAfter)
+	if se.RetryAfter() < 30*time.Second || se.RetryAfter() > 60*time.Second {
+		t.Errorf("RetryAfter = %v, want ~45s", se.RetryAfter())
 	}
 }
 
@@ -270,21 +278,57 @@ func TestIsRetryableStatus_agrees_with_the_GetBytes_loop(t *testing.T) {
 	}
 }
 
+// A *StatusError keeps the peer's Retry-After and the request's origin out of
+// its own shape: a field would put both in a %#v, a value copy and a JSON
+// record of the error. The operands are checked in forms no pointer address
+// can spell.
+func TestStatusError_boxed_values_are_not_rendered(t *testing.T) {
+	t.Parallel()
+	se := httpclient.NewStatusError(http.StatusTooManyRequests, 37*time.Second)
+	if got := se.RetryAfter(); got != 37*time.Second {
+		t.Errorf("RetryAfter() = %v, want 37s", got)
+	}
+	rendered := fmt.Sprintf("%v|%+v|%#v|%v|%+v", se, se, se, *se, *se)
+	for _, operand := range []string{"37s", "37000000000"} {
+		if strings.Contains(rendered, operand) {
+			t.Errorf("renderings = %q, carry the peer's Retry-After as %q", rendered, operand)
+		}
+	}
+	encoded, err := json.Marshal(se)
+	if err != nil {
+		t.Fatalf("json.Marshal(*StatusError) error = %v", err)
+	}
+	if strings.Contains(string(encoded), "37") {
+		t.Errorf("JSON = %s, carries the peer's Retry-After", encoded)
+	}
+}
+
+// TestStatusError_Error pins that the rendering is the status alone, whatever
+// URL the door was given, and that the request's origin is reachable only
+// through the accessor.
 func TestStatusError_Error(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name string
-		url  string
-		want string
+		name       string
+		url        string
+		wantOrigin string
 	}{
-		{"with URL, query redacted", "http://example.com/x?key=k", "HTTP 503 from http://example.com/x?key=REDACTED"},
-		{"without URL", "", "HTTP 503"},
+		{"with URL, query dropped", "http://example.com/x?key=k", "http://example.com"},
+		{"with a secret in the path", "https://u:p@h/v1/tok3n-abc123?k=v", "https://h"},
+		{"without URL", "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := httpclient.NewStatusErrorForURL(tt.url, 503).Error(); got != tt.want {
-				t.Errorf("Error() = %q, want %q", got, tt.want)
+			se := httpclient.NewStatusErrorForURL(tt.url, 503)
+			if got := se.Error(); got != "HTTP 503" {
+				t.Errorf("Error() = %q, want %q", got, "HTTP 503")
+			}
+			if got := se.RequestOrigin(); got != tt.wantOrigin {
+				t.Errorf("RequestOrigin() = %q, want %q", got, tt.wantOrigin)
+			}
+			if tt.wantOrigin != "" && strings.Contains(fmt.Sprintf("%v %+v %#v", se, se, se), tt.wantOrigin) {
+				t.Errorf("a rendering of the error carries the origin %q", tt.wantOrigin)
 			}
 		})
 	}
@@ -297,5 +341,29 @@ func TestStatusError_Is_unrelated_target_returns_false(t *testing.T) {
 	}
 	if errors.Is(se, context.Canceled) {
 		t.Error("errors.Is(StatusError{429}, context.Canceled) = true, want false")
+	}
+}
+
+// A GetBytes status failure renders the scheme and host only, so a secret in
+// the request path never reaches the message.
+func TestGetBytes_status_error_renders_no_path(t *testing.T) {
+	const reqURL = "https://h/v1/tok3n-abc123?key=k"
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+	})}
+	_, err := httpclient.GetBytes(t.Context(), client, reqURL,
+		httpclient.WithMaxAttempts(1), httpclient.WithLogger(slog.New(slog.DiscardHandler)))
+	se, ok := errors.AsType[*httpclient.StatusError](err)
+	if !ok {
+		t.Fatalf("GetBytes err = %v, want a *StatusError in the chain", err)
+	}
+	if got := se.Error(); got != "HTTP 503" {
+		t.Errorf("StatusError.Error() = %q, want the status alone", got)
+	}
+	if got := se.RequestOrigin(); got != "https://h" {
+		t.Errorf("StatusError.RequestOrigin() = %q, want the scheme and host only", got)
+	}
+	if strings.Contains(err.Error(), "tok3n-abc123") || strings.Contains(err.Error(), "/v1") {
+		t.Errorf("GetBytes err = %q, renders the request path", err)
 	}
 }

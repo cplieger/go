@@ -186,7 +186,7 @@ func errStatus(err error) (status int, retryAfter time.Duration) {
 	if se, ok := errors.AsType[*StatusError](err); ok {
 		status = se.Code
 		if retryAfter <= 0 {
-			retryAfter = se.RetryAfter
+			retryAfter = se.RetryAfter()
 		}
 	}
 	return status, min(max(retryAfter, 0), RetryAfterCap)

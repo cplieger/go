@@ -1,6 +1,6 @@
 # httpclient
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpclient.svg)](https://pkg.go.dev/github.com/cplieger/go/httpclient) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpclient%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpclient/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpclient/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/httpclient/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpclient%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpclient/go.mod)
 
 httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in.
 
@@ -12,7 +12,7 @@ httpclient is built for Go code that must keep working when a remote API fails f
 
 - `Do` retries a typed operation, `GetBytes` fetches a capped body, and a retrying `http.RoundTripper` fits an existing `*http.Client`.
 - Each decides which network errors and status codes to retry. `GetBytes` and the transport honor `Retry-After` up to 60 seconds.
-- `GetBytes` removes a URL's username, password and query values from its logs and error messages.
+- `GetBytes` logs carry only the URL's scheme and host, never its username, password, path or query, and its errors carry none of it.
 - The default redirect policy keeps custom auth headers on the host you called. No shipped policy follows an `https` to `http` hop.
 - `GetBytes` fails on a body over its 10 MB default cap instead of cutting it.
 
@@ -23,7 +23,7 @@ Consider [cenkalti/backoff](https://github.com/cenkalti/backoff) if you want to 
 ## Install
 
 ```sh
-go get github.com/cplieger/go/httpclient@latest
+go get github.com/cplieger/go/httpclient/v2@latest
 ```
 
 ## Usage
@@ -64,7 +64,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 }
 ```
 
-`GetBytes` returns an error holding the same `*StatusError`, whose text names the URL you passed with its userinfo and query values redacted. Find it with `errors.As` or match it with `errors.Is`: after retries run out it sits inside the exhaustion error.
+`GetBytes` returns an error holding the same `*StatusError`, whose text names the scheme and host of the URL you passed. Find it with `errors.As` or match it with `errors.Is`: after retries run out it sits inside the exhaustion error.
 
 `ExampleGetBytes` and `ExampleDo` on pkg.go.dev are runnable, and `go test` keeps them true.
 
@@ -80,7 +80,9 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpclient).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpclient/v2).
+
+Coming from `v1`? [Upgrading](docs/migrating.md) lists every edit, the import path first.
 
 ## Retries and timeouts
 
@@ -98,7 +100,7 @@ A context deadline is the total budget and is never retried. A per-attempt timeo
 
 Go forwards custom headers such as `X-Api-Key` across a redirect. `DefaultRedirectPolicy` follows same-host hops only, and every shipped policy refuses an `https` to `http` downgrade. Same host is not same origin: another port on that host can be another service. For a client whose key must reach only the service you configured, use `RedirectPolicy(WithSameOrigin(true))`, which follows only the original scheme, host and port. Host names match without regard to ASCII case; an IP address matches by value, and its IPv6 zone must match exactly. A `RedirectPolicy` allowlist follows the other hosts you name, never with a downgrade. `RefuseAllRedirects` follows none and hands the 3xx back to you, which `CheckStatus` reports as an error.
 
-In its log lines and error messages, `GetBytes` replaces a URL's userinfo and each query value with `REDACTED`. It reduces transport errors to their cause, so their text carries no raw URL. URL paths are kept, so do not put a credential in a URL path you pass to `GetBytes`. `RedactSecretString` takes the secret as the `Secret` type, so swapping the two arguments does not compile.
+In its log lines and error messages, `GetBytes` renders a URL as its scheme and host alone, and `WithLabel` names the call. It reduces transport errors to their cause, so their text carries no raw URL. `RedactSecretString` takes the secret as the `Secret` type, so swapping the two arguments does not compile.
 
 [Redirects, TLS and redaction](docs/security-model.md) covers each policy option, the pinned-CA transport and the order to redact in.
 
@@ -113,6 +115,7 @@ httpclient has no circuit breaker, retry budget, alternative jitter strategies, 
 - [Status codes, errors and bodies](docs/responses.md) lists the status mapping, error types and body caps.
 - [Redirects, TLS and redaction](docs/security-model.md) covers redirect policies, the pinned-CA transport and keeping secrets out of logs.
 - [Unsupported by design](docs/non-goals.md) lists the features left out on purpose, with the reasons.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Contributing
 
