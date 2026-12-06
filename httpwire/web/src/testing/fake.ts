@@ -26,6 +26,10 @@ export interface ErrorCodeSpec {
   readonly status: number;
   /** The catalog's remediation for the code. */
   readonly remediation: string;
+  /** The code's `no_effect`: the refused request took no effect. */
+  readonly noEffect: boolean;
+  /** The code's `pre_lookup`: answered before any idempotency slot was read; only with `noEffect`. */
+  readonly preLookup: boolean;
 }
 
 /** The rows a fake server answers for, and the wire version every answer carries. */
@@ -79,8 +83,8 @@ export interface AnswerOptions {
 }
 
 /**
- * A refusal's status (the catalog's when absent), its envelope's `reason`, `fields` and
- * `retry_after_ms`, and the path parameters it is limited to.
+ * A refusal's status (the catalog's when absent), its envelope's optional members, and the path
+ * parameters it is limited to.
  */
 export interface RefuseOptions {
   /** The status to refuse with, from 400 to 599 and the catalog's when it names the code. */
@@ -89,8 +93,12 @@ export interface RefuseOptions {
   readonly reason?: string;
   /** The envelope's `fields`. */
   readonly fields?: readonly FieldError[];
-  /** The envelope's `retry_after_ms`. */
+  /** The envelope's `retry_after_ms`, also sent as `Retry-After` in whole seconds; 0 is none. */
   readonly retryAfterMs?: number;
+  /** The envelope's `upstream`. */
+  readonly upstream?: ErrorEnvelope["upstream"];
+  /** The envelope's `detail`. */
+  readonly detail?: ErrorEnvelope["detail"];
   /** Refuse only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
 }
@@ -624,19 +632,25 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         throw new Error(`fake server: the catalog answers ${code} as ${String(spec.status)}`);
       }
       const base = { code, message: code, remediation: spec?.remediation ?? "" };
+      // httpwire's Catalog.WriteError writes a zero wait as none.
+      const wait = r.retryAfterMs === 0 ? undefined : r.retryAfterMs;
       const extra = {
         ...(r.reason === undefined ? {} : { reason: r.reason }),
         ...(r.fields === undefined ? {} : { fields: r.fields }),
-        ...(r.retryAfterMs === undefined ? {} : { retry_after_ms: r.retryAfterMs }),
+        ...(wait === undefined ? {} : { retry_after_ms: wait }),
+        ...(r.upstream === undefined ? {} : { upstream: r.upstream }),
+        ...(r.detail === undefined ? {} : { detail: r.detail }),
       };
       if (decodeEnvelope({ ...base, ...extra, request_id: "fake-0" }) === undefined) {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);
       }
+      // RFC 9110 section 10.2.3: delay-seconds, rounded up as the Go writer rounds.
+      const retry = wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) };
       register(ep.name, {
         params: r.params,
         respond: (id, hint) => {
           const env: ErrorEnvelope = { ...base, request_id: id, ...extra };
-          const h = headers(id, hint, { "Content-Type": "application/json" });
+          const h = headers(id, hint, { "Content-Type": "application/json", ...retry });
           return new Response(JSON.stringify(env), { status, headers: h });
         },
       });

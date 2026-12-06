@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { decodeEnvelope } from "../envelope.js";
-import { createFakeServer, type GeneratedEndpoint } from "./index.js";
+import { createFakeServer, type GeneratedEndpoint, type RefuseOptions } from "./index.js";
 
 const WIRE = "0123456789abcdef";
 const EPOCH = "0123456789abcdef0123456789abcdef";
@@ -70,8 +70,18 @@ const endpoints = {
   "events.stream": streamRow,
 };
 const errorCodes = {
-  job_missing: { status: 404, remediation: "List the jobs and pick one that exists." },
-  sse_unavailable: { status: 503, remediation: "Reconnect later." },
+  job_missing: {
+    status: 404,
+    remediation: "List the jobs and pick one that exists.",
+    noEffect: false,
+    preLookup: false,
+  },
+  sse_unavailable: {
+    status: 503,
+    remediation: "Reconnect later.",
+    noEffect: true,
+    preLookup: true,
+  },
 };
 
 function fake() {
@@ -221,6 +231,8 @@ describe("refuse", () => {
       reason: "deleted",
       fields: [{ path: "id", code: "unknown", message: "No such job." }],
       retryAfterMs: 1500,
+      upstream: { service: "tracker", status: 404, message: "no such job" },
+      detail: { job: "a", attempts: [1, 2] },
     });
     const r = await f.fetch("https://x.invalid/api/jobs/a");
     expect(r.status).toBe(404);
@@ -235,7 +247,25 @@ describe("refuse", () => {
       reason: "deleted",
       fields: [{ path: "id", code: "unknown", message: "No such job." }],
       retry_after_ms: 1500,
+      upstream: { service: "tracker", status: 404, message: "no such job" },
+      detail: { job: "a", attempts: [1, 2] },
     });
+  });
+
+  // httpwire's Catalog.WriteError: Retry-After is retry_after_ms in whole seconds rounded up
+  // (RFC 9110 section 10.2.3), and a zero wait, like none, writes neither.
+  it.each([
+    { name: "a wait under a second is one second", ms: 1, header: "1" },
+    { name: "a whole number of seconds is kept", ms: 2000, header: "2" },
+    { name: "a part second rounds up", ms: 1500, header: "2" },
+    { name: "a zero wait writes neither", ms: 0, header: null },
+    { name: "no wait writes neither", ms: undefined, header: null },
+  ])("$name", async ({ ms, header }) => {
+    const f = fake();
+    f.refuse(jobsGet, "job_missing", ms === undefined ? {} : { retryAfterMs: ms });
+    const r = await f.fetch("https://x.invalid/api/jobs/a");
+    expect(r.headers.get("Retry-After")).toBe(header);
+    expect(decodeEnvelope(await json(r))?.retry_after_ms).toBe(header === null ? undefined : ms);
   });
 
   it("refuses a code outside the row's union, naming the row", () => {
@@ -262,17 +292,35 @@ describe("refuse", () => {
     expect(decodeEnvelope(await json(r))?.remediation).toBe("");
   });
 
-  it("refuses a reason or field list the envelope cannot carry", () => {
+  // The envelope's bounds, decodeEnvelope's rules (envelope.ts).
+  it.each<{ name: string; o: RefuseOptions }>([
+    { name: "a reason outside the code grammar", o: { reason: "Not A Code" } },
+    { name: "a negative wait", o: { retryAfterMs: -1 } },
+    {
+      name: "more than 100 fields",
+      o: { fields: Array.from({ length: 101 }, () => ({ path: "", code: "x", message: "" })) },
+    },
+    {
+      name: "an upstream service outside the code grammar",
+      o: { upstream: { service: "Up Stream", message: "" } },
+    },
+    {
+      name: "an upstream message over 512 bytes",
+      o: { upstream: { service: "tracker", message: "x".repeat(513) } },
+    },
+    {
+      name: "an upstream status outside 100 to 599",
+      o: { upstream: { service: "tracker", status: 99, message: "" } },
+    },
+    { name: "a detail string holding a line break", o: { detail: { note: "a\nb" } } },
+    {
+      name: "a detail that is no object",
+      o: { detail: [1] as unknown as Record<string, unknown> },
+    },
+  ])("refuses $name", ({ o }) => {
     const f = fake();
     expect(() => {
-      f.refuse(jobsGet, "job_missing", { reason: "Not A Code" });
-    }).toThrow(/not a valid envelope/);
-    expect(() => {
-      f.refuse(jobsGet, "job_missing", { retryAfterMs: -1 });
-    }).toThrow(/not a valid envelope/);
-    const fields = Array.from({ length: 101 }, () => ({ path: "", code: "x", message: "" }));
-    expect(() => {
-      f.refuse(jobsGet, "job_missing", { fields });
+      f.refuse(jobsGet, "job_missing", o);
     }).toThrow(/not a valid envelope/);
   });
 

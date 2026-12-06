@@ -1,3 +1,4 @@
+import type { ErrorEnvelope } from "../envelope.js";
 import type { ErrorCodeSpec, GeneratedEndpoint, GeneratedEndpoints } from "./fake.js";
 
 /** What a declared success status's body is: none, JSON, or bytes of one of `types`. */
@@ -96,6 +97,8 @@ export type TransportAnswer =
       readonly kind: "refuse";
       readonly code: string;
       readonly retryAfterMs?: number;
+      readonly upstream?: ErrorEnvelope["upstream"];
+      readonly detail?: ErrorEnvelope["detail"];
       readonly headers?: Readonly<Record<string, string | null>>;
     }
   | {
@@ -200,7 +203,7 @@ export interface TransportCalls {
 export interface TransportFixture {
   /** The `Wire-Version` writes send and answers carry. */
   readonly wireVersion: string;
-  /** Each code's catalog status and remediation. */
+  /** Each code's catalog status, remediation and flags. */
   readonly errorCodes: Readonly<Record<string, ErrorCodeSpec>>;
   /** The rows, as a generated client's `ENDPOINTS`. */
   readonly endpoints: GeneratedEndpoints;
@@ -212,7 +215,7 @@ export interface TransportFixture {
 export interface TransportSource {
   /** The `Wire-Version` writes send and answers carry. */
   readonly wireVersion: string;
-  /** Each code's catalog status and remediation. */
+  /** Each code's catalog status, remediation and flags. */
   readonly errorCodes: Readonly<Record<string, ErrorCodeSpec>>;
   /** The rows without their decoders, which `TRANSPORT_FIXTURE.endpoints` adds. */
   readonly rows: readonly Omit<GeneratedEndpoint<unknown>, "decode">[];

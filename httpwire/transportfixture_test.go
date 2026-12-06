@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,8 +27,10 @@ const transportFile = "web/testdata/transport.json"
 type transportFixture struct {
 	WireVersion string `json:"wireVersion"`
 	ErrorCodes  map[string]struct {
-		Status      int    `json:"status"`
 		Remediation string `json:"remediation"`
+		Status      int    `json:"status"`
+		NoEffect    bool   `json:"noEffect"`
+		PreLookup   bool   `json:"preLookup"`
 	} `json:"errorCodes"`
 	Rows []struct {
 		Name   string   `json:"name"`
@@ -41,11 +44,13 @@ type transportAnswer struct {
 	Answer       *transportAnswer   `json:"answer"`
 	Headers      map[string]*string `json:"headers"`
 	RetryAfterMS *int64             `json:"retryAfterMs"`
+	Upstream     *httpwire.Upstream `json:"upstream"`
 	AccountHint  *string            `json:"accountHint"`
 	Kind         string             `json:"kind"`
 	Code         string             `json:"code"`
 	Body         string             `json:"body"`
 	Data         json.RawMessage    `json:"data"`
+	Detail       json.RawMessage    `json:"detail"`
 	Status       int                `json:"status"`
 }
 
@@ -221,6 +226,10 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 		if !ok || got.Status != spec.Status || got.Remediation != spec.Remediation {
 			t.Errorf("errorCodes[%q] = %d %q, the catalog's is %d %q (%v)", code, spec.Status, spec.Remediation, got.Status, got.Remediation, ok)
 		}
+		pre := got.NoEffect && cat.PreLookup(httpserver.ErrorCode(code))
+		if spec.NoEffect != got.NoEffect || spec.PreLookup != pre {
+			t.Errorf("errorCodes[%q] flags noEffect %v preLookup %v, the catalog's are %v %v", code, spec.NoEffect, spec.PreLookup, got.NoEffect, pre)
+		}
 	}
 	for _, r := range f.Rows {
 		for _, code := range r.Codes {
@@ -339,6 +348,10 @@ type (
 		ID transportIDValue `json:"id"`
 	}
 	transportIDValue string
+	// transportMissing is not_found's detail in the fixture's catalog.
+	transportMissing struct {
+		ID string `json:"id"`
+	}
 )
 
 func (transportIDValue) MaxBytes() int { return 64 }
@@ -433,9 +446,16 @@ func (s *transportServer) refusal() *httpwire.Error {
 	if s.a.Kind != "refuse" {
 		return nil
 	}
-	e := &httpwire.Error{Code: httpserver.ErrorCode(s.a.Code)}
+	e := &httpwire.Error{Code: httpserver.ErrorCode(s.a.Code), Upstream: s.a.Upstream}
 	if s.a.RetryAfterMS != nil {
 		e.RetryAfter = time.Duration(*s.a.RetryAfterMS) * time.Millisecond
+	}
+	if len(s.a.Detail) > 0 {
+		var d transportMissing
+		if err := json.Unmarshal(s.a.Detail, &d); err != nil {
+			return &httpwire.Error{Code: "internal_error"}
+		}
+		e.Detail = d
 	}
 	return e
 }
@@ -513,6 +533,9 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	s.store = newMemStore()
 	table := transportTable(t)
 	s.cat = table.Catalog
+	if err := httpwire.SetDetail[transportMissing](s.cat, "not_found"); err != nil {
+		t.Fatal(err)
+	}
 	api, err := httpwire.New(table, s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
 		httpwire.WithCredential(func(*http.Request) string { return "s:transport" }),
@@ -637,6 +660,23 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 				}
 				if (env.RetryAfterMS > 0) != (a.RetryAfterMS != nil) {
 					t.Errorf("retry_after_ms %d, the fixture's answer names %v", env.RetryAfterMS, a.RetryAfterMS)
+				}
+				// The fake's Retry-After is retry_after_ms in seconds, rounded up.
+				wantRetry := ""
+				if env.RetryAfterMS > 0 {
+					wantRetry = strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)
+				}
+				if _, overlaid := a.Headers["Retry-After"]; !overlaid && rec.Header().Get("Retry-After") != wantRetry {
+					t.Errorf("Retry-After %q, the fake writes %q", rec.Header().Get("Retry-After"), wantRetry)
+				}
+				if !reflect.DeepEqual(env.Upstream, a.Upstream) {
+					t.Errorf("upstream %+v, the fixture's answer names %+v", env.Upstream, a.Upstream)
+				}
+				var gotDetail, wantDetail any
+				_ = json.Unmarshal(env.Detail, &gotDetail)
+				_ = json.Unmarshal(a.Detail, &wantDetail)
+				if !reflect.DeepEqual(gotDetail, wantDetail) {
+					t.Errorf("detail %s, the fixture's answer names %s", env.Detail, a.Detail)
 				}
 				spec, _ := cat.Lookup(env.Code)
 				pre := spec.NoEffect && cat.PreLookup(env.Code)

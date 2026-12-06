@@ -401,7 +401,7 @@ describe("TRANSPORT_FIXTURE", () => {
     }
   });
 
-  it("gives each case a spec its row declares, an invalid one aside", () => {
+  it("gives each case a spec its row and the catalog declare, an invalid one aside", () => {
     for (const c of TRANSPORT_FIXTURE.cases) {
       const ep = TRANSPORT_FIXTURE.endpoints[c.spec.operation];
       expect(ep, c.name).toBeDefined();
@@ -414,14 +414,16 @@ describe("TRANSPORT_FIXTURE", () => {
       expect(Object.keys(c.spec.answers).map(Number).sort(), c.name).toEqual(
         [...(ep?.statuses ?? [])].sort(),
       );
-      expect(
-        c.spec.preLookup.every((code) => c.spec.noEffect.includes(code)),
-        c.name,
-      ).toBe(true);
-      expect(
-        c.spec.noEffect.every((code) => c.spec.codes.includes(code)),
-        c.name,
-      ).toBe(true);
+      const flags = (code: string) =>
+        Object.hasOwn(TRANSPORT_FIXTURE.errorCodes, code)
+          ? TRANSPORT_FIXTURE.errorCodes[code]
+          : undefined;
+      expect(c.spec.noEffect, c.name).toEqual(
+        c.spec.codes.filter((code) => flags(code)?.noEffect === true),
+      );
+      expect(c.spec.preLookup, c.name).toEqual(
+        c.spec.codes.filter((code) => flags(code)?.preLookup === true),
+      );
     }
   });
 
@@ -462,6 +464,7 @@ describe("TRANSPORT_FIXTURE", () => {
       ...wire,
       "a listed preLookup code is http with noEffect and preLookup",
       "a code the catalog does not flag is http with neither",
+      "a refusal carrying upstream, detail and a wait is http",
       "a proxy's HTML 502 is unexpected",
       "HTML on a JSON row's 200 is decode",
       "a 304 to a read sent without If-None-Match is decode",

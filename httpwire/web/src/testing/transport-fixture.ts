@@ -246,11 +246,11 @@ export function serveTransportCase(c: TransportCase): ServedCase {
       }
       case "refuse": {
         const fake = fakeFor(account);
-        fake.refuse(
-          ep,
-          a.code,
-          a.retryAfterMs === undefined ? {} : { retryAfterMs: a.retryAfterMs },
-        );
+        fake.refuse(ep, a.code, {
+          ...(a.retryAfterMs === undefined ? {} : { retryAfterMs: a.retryAfterMs }),
+          ...(a.upstream === undefined ? {} : { upstream: a.upstream }),
+          ...(a.detail === undefined ? {} : { detail: a.detail }),
+        });
         return fake.fetch(req).then((res) => guarded(withHeaders(res, a.headers), req.signal));
       }
       case "raw":

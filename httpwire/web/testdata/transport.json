@@ -3,55 +3,81 @@
   "errorCodes": {
     "account_mismatch": {
       "status": 409,
-      "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again."
+      "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+      "noEffect": true,
+      "preLookup": true
     },
     "bad_body": {
       "status": 400,
-      "remediation": "Fix the request body as the fields describe, then resend it."
+      "remediation": "Fix the request body as the fields describe, then resend it.",
+      "noEffect": true,
+      "preLookup": true
     },
     "held_limit": {
       "status": 429,
-      "remediation": "Wait for an open request or stream to end, then retry."
+      "remediation": "Wait for an open request or stream to end, then retry.",
+      "noEffect": true,
+      "preLookup": true
     },
     "idempotency_in_flight": {
       "status": 409,
-      "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer."
+      "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer.",
+      "noEffect": true,
+      "preLookup": false
     },
     "idempotency_key_invalid": {
       "status": 400,
-      "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\"."
+      "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
+      "noEffect": true,
+      "preLookup": true
     },
     "idempotency_key_required": {
       "status": 400,
-      "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\"."
+      "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+      "noEffect": true,
+      "preLookup": true
     },
     "idempotency_key_reused": {
       "status": 422,
-      "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action."
+      "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
+      "noEffect": true,
+      "preLookup": false
     },
     "if_match_invalid": {
       "status": 400,
-      "remediation": "Send If-Match as the quoted tag a read of the row returned."
+      "remediation": "Send If-Match as the quoted tag a read of the row returned.",
+      "noEffect": true,
+      "preLookup": true
     },
     "if_match_required": {
       "status": 428,
-      "remediation": "Read the row, then resend with If-Match set to the tag the read returned."
+      "remediation": "Read the row, then resend with If-Match set to the tag the read returned.",
+      "noEffect": true,
+      "preLookup": true
     },
     "not_found": {
       "status": 404,
-      "remediation": "Check the path; nothing is served at it."
+      "remediation": "Check the path; nothing is served at it.",
+      "noEffect": false,
+      "preLookup": false
     },
     "rate_limited": {
       "status": 429,
-      "remediation": "Wait for the Retry-After delay, then retry."
+      "remediation": "Wait for the Retry-After delay, then retry.",
+      "noEffect": true,
+      "preLookup": true
     },
     "stale_version": {
       "status": 412,
-      "remediation": "Read the row again, reapply the change, and resend with the new tag."
+      "remediation": "Read the row again, reapply the change, and resend with the new tag.",
+      "noEffect": true,
+      "preLookup": false
     },
     "wire_mismatch": {
       "status": 409,
-      "remediation": "Reload the client: the server's API changed since it loaded."
+      "remediation": "Reload the client: the server's API changed since it loaded.",
+      "noEffect": true,
+      "preLookup": true
     }
   },
   "rows": [
@@ -2237,6 +2263,54 @@
         "code": "not_found",
         "noEffect": false,
         "preLookup": false
+      }
+    },
+    {
+      "name": "a refusal carrying upstream, detail and a wait is http",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {}
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "not_found",
+            "retryAfterMs": 2500,
+            "upstream": {
+              "service": "notes_store",
+              "status": 404,
+              "message": "no note n1"
+            },
+            "detail": {
+              "id": "n1"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 404,
+        "code": "not_found",
+        "noEffect": false,
+        "preLookup": false,
+        "retryAfterMs": 2500
       }
     },
     {
