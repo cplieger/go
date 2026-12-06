@@ -35,7 +35,8 @@ var errNoAnswer = errors.New("callgate: the attempt met no answer")
 // inside Act one of unknown write fact, one on a held pool or, for a
 // Background call, past its pool's time cap, and a write the WriteCap
 // refuses, by Attempt's fact, never WriteCap.Mutates. A counted write is
-// committed before Admit answers. A call's class and WithPriority ride ctx.
+// committed before Admit answers. A call's class rides ctx. The client must
+// not retry: the gate's hold is the retry policy.
 func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
 	cfg := g.config()
 	seen := g.attemptsOf(ctx)

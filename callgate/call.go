@@ -26,7 +26,7 @@ const (
 	sentKey
 )
 
-// attempts is what g's Wrap saw of one call's attempts; act is set under
+// attempts is what g saw of one call's attempts; act is set under
 // Act, where every attempt that may write needs a known write fact.
 type attempts struct {
 	b     *Binding
@@ -37,7 +37,7 @@ type attempts struct {
 }
 
 // trail is the attempts of a call: the last one sent, the last write sent,
-// whether another attempt came to Wrap after that write, and the least sure
+// whether another attempt came to g after that write, and the least sure
 // outcome of the writes another attempt followed.
 type trail struct {
 	last, write sent
@@ -45,7 +45,7 @@ type trail struct {
 	afterWrite  bool
 }
 
-// sent is one attempt Wrap sent: as a write, whether it ran; answered tells
+// sent is one attempt the gate sent: as a write, whether it ran; answered tells
 // a response, and what its status teaches, from no answer, whose cause is
 // kept.
 type sent struct {
@@ -132,7 +132,7 @@ func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) er
 }
 
 // callEnd is how one call ended: its Observer result, fn's time, the answer
-// learned from fn's error, whether fn ran and what Wrap saw of it.
+// learned from fn's error, whether fn ran and what the gate saw of it.
 type callEnd struct {
 	result string
 	answer Answer
@@ -143,7 +143,7 @@ type callEnd struct {
 
 // run admits, waits and runs fn on ctx. With act, for Act, fn and its
 // learning run on ctx's values and deadline without its cancel, a ctx
-// cancelled before the send runs nothing, and Wrap refuses an attempt whose
+// cancelled before the send runs nothing, and the gate refuses an attempt whose
 // write fact is unknown.
 func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Context) error) (callEnd, error) {
 	if c < Person || c > Held {
@@ -268,8 +268,8 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 
 // learn turns fn's error into the call's result, its answer and at most one
 // transition. A fn cut by ctx's end teaches nothing, and its answer is a
-// Transient one, since what it sent may have run. last is the attempt Wrap
-// sent last in the call.
+// Transient one, since what it sent may have run. last is the attempt the
+// gate sent last in the call.
 func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last sent) (string, Answer, error) {
 	switch {
 	case err == nil:
@@ -314,7 +314,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 }
 
 // lesson is the answer a call learns from fn's error, false for nothing. A
-// refusal from Wrap teaches nothing itself, and the attempt sent before it,
+// refusal from the gate teaches nothing itself, and the attempt sent before it,
 // which fn never saw, is learned from what it met; no answer may have run.
 func (c *Config) lesson(err error, last sent) (Answer, bool) {
 	if _, ok := errors.AsType[*RefusedError](err); !ok {

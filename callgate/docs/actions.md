@@ -45,7 +45,7 @@ When another attempt reaches `Wrap` after a write, refused or sent, the write's 
 
 ### A client library's attempt hook
 
-A client library that sends on its own transport, such as forgeapi, never hands the gate an `*http.Request`, so `Wrap` cannot carry it. It reports each attempt to a hook instead, and a few lines in the app's upstream package map that attempt to a `callgate.Attempt`: `Admit` before the send, `Done` once it ended.
+A client library that sends on its own transport, such as forgeapi, never hands the gate an `*http.Request`, so `Wrap` cannot carry it. It reports each attempt to a hook instead, and a few lines in the app's upstream package map that attempt to a `callgate.Attempt`: `Admit` before the send, `Done` once it ended. The client is built with its retries off, as [Act sends a write once](#act-sends-a-write-once) requires, since each retry it sent would reach `Admit` as another attempt.
 
 ```go
 var admitted sync.Map // forgeapi's Attempt.Seq to its *callgate.Admitted
@@ -64,6 +64,7 @@ hook := forgeapi.AttemptHook{
         }
     },
 }
+client, err := forgeapi.Open(ctx, cfg, forgeapi.WithAttemptHook(hook), forgeapi.WithRetries(0))
 ```
 
 `fn` runs the client's operation under `Binding.Call` or `Act` with the context it was given, which carries the call to `Admit`. `Admit` runs the rules per attempt that need no request ([The write cap and the time cap](write-cap.md#the-rules-per-attempt)) and answers the same `*RefusedError` codes as `Wrap`; a gate fed this way sets no `Config.Destinations`, since the library keeps every attempt on its own root. `Attempt.Pool` names the pool for holds, `TimeCap.PoolCap` and `State()`, and `Attempt.Write` with `Known` is the write fact `Act` and the write cap read. A counted write is committed before `Admit` answers.

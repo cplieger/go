@@ -42,7 +42,7 @@ err = b.Call(ctx, callgate.Person, func(ctx context.Context) error {
 })
 ```
 
-A client library that sends on its own transport and reports each attempt to a hook, such as forgeapi's `WithAttemptHook`, is fed through `Admit` instead of `Wrap`: a few lines in your upstream package map its attempt to a `callgate.Attempt` and complete it with `Done`.
+A client library that sends on its own transport and reports each attempt to a hook, such as forgeapi's `WithAttemptHook`, is fed through `Admit` instead of `Wrap`: a few lines in your upstream package map its attempt to a `callgate.Attempt` and complete it with `Done`, and the client is built with its retries off (`forgeapi.WithRetries(0)`), since the gate's hold is the retry policy.
 
 ```go
 Before: func(ctx context.Context, a forgeapi.Attempt) error {

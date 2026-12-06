@@ -277,6 +277,21 @@ func TestAdmittedDoneRecordsForAct(t *testing.T) {
 	})
 }
 
+// TestAdmittedDoneNoAnswer: a write dispatched with no answer may have run.
+func TestAdmittedDoneNoAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		b := g.Bind(secret("key-a"))
+		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+			admitted(t, ctx, g, knownWrite).Done(true, 0)
+			return errors.New("connection reset")
+		})
+		if res.Outcome != callgate.OutcomeUnknown {
+			t.Errorf("Act = %+v, want OutcomeUnknown: the write was dispatched and met no answer", res)
+		}
+	})
+}
+
 // TestAdmittedDoneStatusTeaches: Done never learns itself, but when fn
 // ends on a refusal it never saw the answer before, the call learns that
 // answer by the status Done was told.
