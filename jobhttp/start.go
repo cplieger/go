@@ -26,7 +26,7 @@ func Start(name, path string, access httpwire.Access, body reflect.Type) httpwir
 	return httpwire.Endpoint{
 		Name: name, Method: http.MethodPost, Path: path, Access: access,
 		Summary:     "Start a job",
-		Description: "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job.",
+		Description: "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended is refused with job_recent, its Retry-After the window's end.",
 		Request:     body, Response: reflect.TypeFor[Job](),
 		Status: http.StatusAccepted, Keyed: true, Window: StartWindow,
 		Codes: []httpserver.ErrorCode{codeQueueFull, codeCapacity, codeRecent, codeRunning},
@@ -71,11 +71,8 @@ func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.K
 			j.Key = &scheduler.Key{Credential: k.Credential, Row: k.Row, Key: k.Key, Fingerprint: fp, Window: StartWindow}
 		}
 		s, err := e.Start(ctx, j)
-		switch {
-		case err != nil:
+		if err != nil {
 			return Job{}, startRefusal(err)
-		case s.Joined && j.Key == nil:
-			return Job{}, running()
 		}
 		// Joined is the scheduler's join of another job, which a start
 		// refuses, or its replay of the record this request's own key wrote,
@@ -85,7 +82,7 @@ func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.K
 		case err != nil:
 			return Job{}, storeRefusal(err)
 		case s.Joined && (!ok || !sameSlot(rec.Key, j.Key)):
-			return Job{}, running()
+			return Job{}, joinRefusal(&rec, spec.Fresh)
 		case !ok:
 			return Job{}, unavailable()
 		}
@@ -93,6 +90,18 @@ func BindStart[P, B any](e *scheduler.Executor[P], name string, kind scheduler.K
 	}), nil
 }
 
+// joinRefusal answers a start the scheduler joined to rec's job: job_recent
+// until fresh's window after an ended job closes, job_running otherwise. A
+// proposing kind's ended job is joined while it holds its owner's proposal.
+func joinRefusal(rec *scheduler.Record, fresh func(scope string) time.Duration) error {
+	if rec.State == scheduler.StateEnded && fresh != nil {
+		if until := rec.EndedAt.Add(fresh(rec.Scope)); time.Now().Before(until) {
+			return refusal(&scheduler.RecentError{Until: until})
+		}
+	}
+	return running()
+}
+
 func sameSlot(a, b *scheduler.Key) bool {
-	return a != nil && a.Credential == b.Credential && a.Row == b.Row && a.Key == b.Key
+	return a != nil && b != nil && a.Credential == b.Credential && a.Row == b.Row && a.Key == b.Key
 }

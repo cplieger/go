@@ -597,7 +597,7 @@
   "paths": {
     "/api/batches": {
       "post": {
-        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job.",
+        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended is refused with job_recent, its Retry-After the window's end.",
         "operationId": "batches.start",
         "parameters": [
           {
@@ -2272,7 +2272,7 @@
     },
     "/api/scans": {
       "post": {
-        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job.",
+        "description": "Queues the job the request asks for and answers it; a resend with the same Idempotency-Key answers the job the first one started. A start whose scope already has a queued or running job is refused with job_running; jobs.list?kind= answers that job. A start inside the kind's window after its scope's job ended is refused with job_recent, its Retry-After the window's end.",
         "operationId": "scans.start",
         "parameters": [
           {

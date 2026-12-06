@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -418,5 +419,65 @@ func TestStartOutsideTheKindAnswersBadBody(t *testing.T) {
 	}
 	if n := len(r.store.All()); n != 0 {
 		t.Errorf("the store holds %d records, want none", n)
+	}
+}
+
+// A proposing kind's ended job holds its owner's proposal of the scope, so
+// the scheduler answers a new start of that scope Joined with the ended job.
+func TestStartJoiningAnEndedJobInsideFreshAnswersJobRecent(t *testing.T) {
+	store := memrecords.New()
+	r := &rig{t: t, store: store, release: make(chan struct{})}
+	plan := scheduler.KindSpec[payload]{
+		Kind: "plan", Slot: "plan", Kept: jobhttp.StartWindow, Proposes: true,
+		Fresh: func(string) time.Duration { return time.Hour },
+		Run: func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
+			if _, err := run.Propose("the plan"); err != nil {
+				return scheduler.End{Result: scheduler.ResultFailed}
+			}
+			return scheduler.End{Result: scheduler.ResultOK}
+		},
+	}
+	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Records: store, Kinds: []scheduler.KindSpec[payload]{plan, batchSpec(r)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.ex = ex
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = ex.Run(ctx) }()
+	t.Cleanup(func() { r.unblock(); cancel(); <-done })
+	start, err := jobhttp.BindStart(ex, wirefixture.StartRow, "plan", scheduler.TriggerAPI, startScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := jobhttp.BindStart(ex, wirefixture.BatchRow, batchKind, scheduler.TriggerAPI, startScan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := wirefixture.Table()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.api, err = httpwire.New(table, append(jobhttp.Bindings(ex), start, batch), fixtureOptions(t, fixtureKeys(ex))...); err != nil {
+		t.Fatal(err)
+	}
+
+	first := r.start(t, `{"target":"a"}`, "k1")
+	eventually(t, "the plan ends", func() bool { return r.state(t, first.ID) == scheduler.StateEnded })
+	// job_recent is NoEffect, so the resend is refused again, not replayed.
+	for _, send := range []string{"start", "resend"} {
+		rec := r.do(http.MethodPost, "/api/scans", `{"target":"a"}`, "", "k2")
+		if rec.Code != http.StatusTooManyRequests || code(t, rec) != "job_recent" {
+			t.Fatalf("a %s joining the ended plan = %d %s, want 429 job_recent", send, rec.Code, rec.Body)
+		}
+		if after, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || after < 3500 || after > 3600 {
+			t.Errorf("a %s joining the ended plan: Retry-After %q, want the window's end about an hour ahead", send, rec.Header().Get("Retry-After"))
+		}
+	}
+	if again := r.start(t, `{"target":"a"}`, "k1"); again.ID != first.ID {
+		t.Errorf("a replay of the first key answered job %s, want %s", again.ID, first.ID)
+	}
+	if n := len(store.All()); n != 1 {
+		t.Errorf("the store holds %d records, want 1", n)
 	}
 }
