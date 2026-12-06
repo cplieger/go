@@ -97,11 +97,6 @@ type Registry struct {
 	Types     []Type
 	Unions    []Union
 	Constants []Const
-	// DocumentOnly names rows written into the OpenAPI document and left out
-	// of every TS file: no descriptor, function, ENDPOINTS, ERROR_CODES or
-	// CHANGES entry, type or event that only they reach, and no TS name
-	// claimed. A name that is no row is refused.
-	DocumentOnly []string
 	// Events are the frames a types-only registry writes into the events
 	// module, by name; a Table gives its stream rows' own.
 	Events []Event
@@ -363,7 +358,6 @@ type generator struct {
 	// streamEvents holds each table stream row's own events; nil without a
 	// Table, when every stream lists every event.
 	streamEvents map[string][]Event
-	documentOnly map[string]bool
 	// endpoints are the table's rows as the generator reads them, and
 	// errorEnvelope its every error body.
 	endpoints     []endpoint
@@ -420,9 +414,6 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	// source changes no output and so no WIRE_VERSION.
 	slices.SortStableFunc(g.endpoints, func(a, b endpoint) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
-	if err := g.checkDocumentOnly(); err != nil {
-		return nil, err
-	}
 	if err := g.validate(); err != nil {
 		return nil, err
 	}

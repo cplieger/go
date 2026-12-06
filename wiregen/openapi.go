@@ -419,7 +419,7 @@ func omitEmpty(m map[string]any) map[string]any {
 // fields, or through a type they reference.
 func (b *docBuilder) differingTypes() map[string]bool {
 	differs := map[string]bool{}
-	for _, ti := range b.engine.docTypes {
+	for _, ti := range b.engine.types {
 		if !reflect.DeepEqual(b.typeSchemas(ti, dirResponse), b.typeSchemas(ti, dirRequest)) {
 			differs[ti.Name] = true
 		}
@@ -433,7 +433,7 @@ func (b *docBuilder) differingTypes() map[string]bool {
 func (b *docBuilder) spreadDiffers(differs map[string]bool) {
 	for changed := true; changed; {
 		changed = false
-		for _, ti := range b.engine.docTypes {
+		for _, ti := range b.engine.types {
 			if !differs[ti.Name] && ti.refsAny(differs) {
 				differs[ti.Name], changed = true, true
 			}
@@ -476,7 +476,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 			return nil, err
 		}
 	}
-	for _, ti := range b.engine.docTypes {
+	for _, ti := range b.engine.types {
 		for _, d := range b.componentDirections(ti.Name) {
 			for name, s := range b.typeSchemas(ti, d) {
 				if err := c.add(name, b.g.typeLabel(ti.Name), s); err != nil {

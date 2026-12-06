@@ -964,7 +964,7 @@ func (g *generator) emitArbitraryTable(w *strings.Builder, engine *astEngine) {
 // decodeEventFrame, which decodes one frame and throws on an unknown name.
 func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString(g.o.headerComment)
-	events := g.clientEvents()
+	events := g.Events
 	decoders := map[string]bool{}
 	types := map[string]bool{}
 	for _, ev := range events {

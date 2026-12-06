@@ -1,7 +1,6 @@
 package wiregen_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -832,204 +831,18 @@ func TestGolden_Table(t *testing.T) {
 	}
 }
 
-// A DocumentOnly row keeps its operation in the document New checks and
-// leaves every TS file: its descriptor, function, ENDPOINTS entry, the
-// ERROR_CODES entries no client row answers, the types only it reaches and
-// a stream's events no client stream carries. Its TS name claims nothing.
-func TestDocumentOnlyRows(t *testing.T) {
-	d := derivedTable(t, withHiddenRows)
-	only := []string{"client.request", "events.mirror", "files.get", "foo.bar.baz", "jobs.start"}
-	// The baseline hides only the rows whose TS names a visible row or the
-	// client module already binds.
-	full := tableRegistry(t, d)
-	full.DocumentOnly = []string{"client.request", "foo.bar.baz"}
-	r := tableRegistry(t, d)
-	r.DocumentOnly = only
-	fullDoc, doc := mustGen(t, full.openapiFile), mustGen(t, r.openapiFile)
-	if doc != fullDoc {
-		t.Errorf("the document changed with DocumentOnly %v", only)
-	}
-	for _, name := range []string{"files.get", "events.mirror", "foo.bar.baz", "client.request"} {
-		if !strings.Contains(doc, `"operationId": "`+name+`"`) {
-			t.Errorf("the document lacks %s", name)
-		}
-	}
-	if !strings.Contains(doc, `"mirror_tick"`) {
-		t.Error("the document lacks events.mirror's own event mirror_tick")
-	}
-	client := mustGen(t, r.clientFile)
-	for _, s := range []string{`"files.get"`, "filesGet", "FilesGet", `"jobs.start"`, "jobsStart", "JobsStart", `"foo.bar.baz"`, `"client.request"`, `"events.mirror"`} {
-		if strings.Contains(client, s) {
-			t.Errorf("the client carries %s", s)
-		}
-	}
-	if !strings.Contains(client, "export function fooBarBaz(") {
-		t.Error("the client lacks the visible foo.barBaz's function")
-	}
-	for _, f := range []struct {
-		name string
-		gen  func(context.Context) (string, error)
-	}{{"types", r.typesFile}, {"decoders", r.decodersFile}, {"events", r.eventsFile}} {
-		out := mustGen(t, f.gen)
-		if strings.Contains(out, "FileParams") {
-			t.Errorf("the %s module carries FileParams, which only the hidden files.get reaches", f.name)
-		}
-		if strings.Contains(out, "mirror_tick") {
-			t.Errorf("the %s module carries mirror_tick, which only the hidden events.mirror streams", f.name)
-		}
-	}
-	for _, s := range []string{"export interface Job ", "export interface JobStart "} {
-		if !strings.Contains(mustGen(t, r.typesFile), s) {
-			t.Errorf("the types module lacks %q, which visible jobs.import shares with hidden jobs.start", s)
-		}
-	}
-	if !strings.Contains(mustGen(t, r.eventsFile), `"note_changed"`) {
-		t.Error("the events module lacks note_changed, which the visible events.stream shares with the hidden events.mirror")
-	}
-	var want []string
-	for _, ep := range tableRows(d) {
-		if !slices.Contains(only, ep.Name) {
-			want = append(want, codeStrings(ep.Errors)...)
-		}
-	}
-	slices.Sort(want)
-	want = slices.Compact(want)
-	block := client[strings.Index(client, "export const ERROR_CODES = {"):]
-	block = block[:strings.Index(block, "} as const;")]
-	var got []string
-	for _, m := range regexp.MustCompile(`(?m)^  "([a-z0-9_]+)": \{`).FindAllStringSubmatch(block, -1) {
-		got = append(got, m[1])
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, want) {
-		t.Errorf("ERROR_CODES keys = %v, want the client rows' codes %v", got, want)
-	}
-	t.Run("a hidden feed row writes no FEED_VERSION", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t, withHiddenRows))
-		r.DocumentOnly = []string{"client.request", "events.stream", "foo.bar.baz"}
-		if client := mustGen(t, r.clientFile); strings.Contains(client, "FEED_VERSION") {
-			t.Error("the client exports FEED_VERSION with the feed row hidden")
-		}
-	})
-	t.Run("New starts from the document", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t, table.Unkeyed))
-		r.DocumentOnly = []string{"files.get", "users.register"}
-		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, r.openapiFile))))
-		if _, err := httpwire.New(servedTable(), productBindings(), opts...); err != nil {
-			t.Fatalf("New refused the document: %v", err)
-		}
-	})
-	t.Run("a type only a hidden row reaches claims no TS name", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t))
-		r.DocumentOnly = []string{"files.get"}
-		r.TSNameOverride = map[string]string{"FileParams": "ClientOpts"}
-		client := mustGen(t, r.clientFile)
-		if n := strings.Count(client, "export interface ClientOpts "); n != 1 {
-			t.Errorf("the client declares ClientOpts %d times, want the client module's own once", n)
-		}
-		if !strings.Contains(mustGen(t, r.openapiFile), `"operationId": "files.get"`) {
-			t.Error("the document lacks the hidden files.get")
-		}
-	})
-	t.Run("a hidden row's arguments are not flattened", func(t *testing.T) {
-		// The document keeps a query parameter named body apart from the
-		// request body; only a client function would merge them.
-		r := tableRegistry(t, derivedTable(t, withBodyQuery))
-		r.DocumentOnly = []string{"notes.annotate"}
-		doc := decodeDoc(t, mustGen(t, r.openapiFile))
-		op := doc["paths"].(map[string]any)["/api/notes/annotate"].(map[string]any)["post"].(map[string]any)
-		var query []string
-		for _, p := range op["parameters"].([]any) {
-			if p := p.(map[string]any); p["in"] == "query" {
-				query = append(query, p["name"].(string))
-			}
-		}
-		if !slices.Equal(query, []string{"body"}) || op["requestBody"] == nil {
-			t.Errorf("notes.annotate has query %v and requestBody %v, want query [body] beside a request body", query, op["requestBody"])
-		}
-		if client := mustGen(t, r.clientFile); strings.Contains(client, "notesAnnotate") {
-			t.Error("the client carries the hidden notes.annotate")
-		}
-		visible := tableRegistry(t, derivedTable(t, withBodyQuery))
-		requireGenerateError(t, visible, "endpoint notes.annotate has argument body from both Query and Request")
-	})
-	t.Run("a hidden row's query names need not be TS identifiers", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t, withSpelledQuery))
-		r.DocumentOnly = []string{"notes.sorted"}
-		doc := decodeDoc(t, mustGen(t, r.openapiFile))
-		op := doc["paths"].(map[string]any)["/api/sorted"].(map[string]any)["get"].(map[string]any)
-		var query []string
-		for _, p := range op["parameters"].([]any) {
-			if p := p.(map[string]any); p["in"] == "query" {
-				query = append(query, p["name"].(string))
-			}
-		}
-		if want := []string{"sort-by", "include-old"}; !slices.Equal(query, want) {
-			t.Errorf("notes.sorted has query %v, want %v", query, want)
-		}
-		client := mustGen(t, r.clientFile)
-		if strings.Contains(client, "notesSorted") {
-			t.Error("the client carries the hidden notes.sorted")
-		}
-		if !strings.Contains(client, "export function notesList(") {
-			t.Error("the client lacks the visible notes.list beside the hidden row")
-		}
-		visible := tableRegistry(t, derivedTable(t, withSpelledQuery))
-		requireGenerateError(t, visible, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by", which is not a valid TS identifier`)
-	})
-	for _, c := range []struct {
-		name string
-		only []string
-		want string
-	}{
-		{"a name that is no row", []string{"notes.list", "nope", "files.gte"}, `DocumentOnly names no row "files.gte", "nope"`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t))
-			r.DocumentOnly = c.only
-			_, err := r.openapiFile(t.Context())
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("Generate = %v, want an error containing %q", err, c.want)
-			}
-		})
-	}
+// Every row's Query wire names must spell TS identifiers, since each row's
+// client function takes them as its arguments object's members.
+func TestQueryWireNamesSpellTSIdentifiers(t *testing.T) {
+	r := tableRegistry(t, derivedTable(t, withSpelledQuery))
+	requireGenerateError(t, r, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by", which is not a valid TS identifier`)
 }
 
-// withBodyQuery adds a write whose query field and request body would both
-// be the client argument body.
-func withBodyQuery(tbl *httpwire.Table) {
-	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
-		Name: "notes.annotate", Method: http.MethodPost, Path: "/notes/annotate", Summary: "Annotate", Description: "Annotates a note.",
-		Query: reflect.TypeFor[table.BodyQuery](), Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](),
-		Access: tbl.Endpoints[0].Access,
-	})
-}
-
-// withSpelledQuery adds a read whose query names a document carries but no
-// TS identifier spells.
+// withSpelledQuery adds a read whose query names no TS identifier spells.
 func withSpelledQuery(tbl *httpwire.Table) {
 	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 		Name: "notes.sorted", Method: http.MethodGet, Path: "/sorted", Summary: "Sorted", Description: "Lists the notes sorted.",
 		Query: reflect.TypeFor[table.SpelledQuery](), Response: reflect.TypeFor[[]table.Note](),
 		Access: tbl.Endpoints[0].Access,
 	})
-}
-
-// withHiddenRows adds rows a client cannot carry beside the fixture's own: a
-// TS name a visible row takes, one the client module binds itself, and a
-// second stream sharing an event with events.stream beside one of its own.
-func withHiddenRows(tbl *httpwire.Table) {
-	access := tbl.Endpoints[0].Access
-	note := reflect.TypeFor[table.Note]()
-	changed := reflect.TypeFor[table.NoteChanged]()
-	tbl.Endpoints = append(tbl.Endpoints,
-		httpwire.Endpoint{Name: "foo.bar.baz", Method: http.MethodGet, Path: "/foo/a", Summary: "A", Description: "A.", Response: note, Access: access},
-		httpwire.Endpoint{Name: "foo.barBaz", Method: http.MethodGet, Path: "/foo/b", Summary: "B", Description: "B.", Response: note, Access: access},
-		httpwire.Endpoint{Name: "client.request", Method: http.MethodGet, Path: "/client", Summary: "C", Description: "C.", Response: note, Access: access},
-		httpwire.Endpoint{
-			Name: "events.mirror", Method: http.MethodGet, Path: "/events/mirror", Summary: "Mirror", Description: "Mirrors the events.",
-			Kind: httpwire.Stream, Access: access,
-			Events: []httpwire.Event{{Name: "note_changed", Data: changed}, {Name: "mirror_tick", Data: changed}},
-		},
-	)
 }

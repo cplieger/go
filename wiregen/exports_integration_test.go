@@ -164,8 +164,8 @@ func TestFeedVersionConstant(t *testing.T) {
 }
 
 // CHANGES lists the client's read rows by operationId, whatever order the
-// table declares them in, and leaves out a DocumentOnly row.
-func TestChangesSortedAndVisible(t *testing.T) {
+// table declares them in.
+func TestChangesSorted(t *testing.T) {
 	forward := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource)).clientFile)
 	reversed := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource, func(tbl *httpwire.Table) {
 		slices.Reverse(tbl.Endpoints)
@@ -175,11 +175,6 @@ func TestChangesSortedAndVisible(t *testing.T) {
 	}
 	if got, want := changesBlock(forward), "  \"notes.list\": [\"notes\"],\n  \"notes.read\": [\"notes\", \"jobs\"],\n"; got != want {
 		t.Errorf("CHANGES =\n%s\nwant\n%s", got, want)
-	}
-	r := tableRegistry(t, derivedTable(t, withSecondSource))
-	r.DocumentOnly = []string{"notes.list"}
-	if got, want := changesBlock(mustGen(t, r.clientFile)), "  \"notes.read\": [\"notes\", \"jobs\"],\n"; got != want {
-		t.Errorf("CHANGES with notes.list hidden =\n%s\nwant\n%s", got, want)
 	}
 }
 

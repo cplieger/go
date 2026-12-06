@@ -706,13 +706,9 @@ export const other = s !== undefined && s.method === "GET";
 // transport types it references.
 func TestConditionalOnlyTable(t *testing.T) {
 	d := derivedTable(t)
+	d.Endpoints = slices.DeleteFunc(d.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name != "covers.get" })
 	r := tableRegistry(t, d)
 	r.opts = append(r.opts, wiregen.WithTransportImport("./api-client.js"))
-	for _, ep := range tableRows(d) {
-		if ep.Name != "covers.get" {
-			r.DocumentOnly = append(r.DocumentOnly, ep.Name)
-		}
-	}
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": `import { coversGet } from "./client.gen.js";
 export const r = coversGet({ id: "a" }, "\"v1\"");
 `})

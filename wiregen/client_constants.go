@@ -45,7 +45,8 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 	t := g.Table
 	var codes, entries []string
 	seen := map[string]bool{}
-	for _, e := range g.clientEndpoints() {
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		for _, er := range e.Errors {
 			if seen[er.Code] {
 				continue
@@ -86,7 +87,8 @@ func (g *generator) emitChanges(w *strings.Builder) {
 		served[row.Name] = row.Changes
 	}
 	var rows, changes []string
-	for _, e := range g.clientEndpoints() {
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		kinds := served[e.Name]
 		if len(kinds) == 0 {
 			continue

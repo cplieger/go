@@ -271,47 +271,9 @@ const (
 	tsNotModified     = "NotModified"
 )
 
-// checkDocumentOnly records DocumentOnly as a set, refusing every name that
-// is no endpoint.
-func (g *generator) checkDocumentOnly() error {
-	g.documentOnly = map[string]bool{}
-	for _, n := range g.DocumentOnly {
-		g.documentOnly[n] = true
-	}
-	rows := make(map[string]bool, len(g.endpoints))
-	for i := range g.endpoints {
-		rows[g.endpoints[i].Name] = true
-	}
-	var unknown []string
-	for n := range g.documentOnly {
-		if !rows[n] {
-			unknown = append(unknown, strconv.Quote(n))
-		}
-	}
-	slices.Sort(unknown)
-	if len(unknown) > 0 {
-		return fmt.Errorf("wiregen: DocumentOnly names no row %s", strings.Join(unknown, ", "))
-	}
-	return nil
-}
-
-// clientEndpoints is every endpoint the TS files carry, by name: all but the
-// DocumentOnly rows.
-func (g *generator) clientEndpoints() []*endpoint {
-	var out []*endpoint
-	for i := range g.endpoints {
-		if !g.documentOnly[g.endpoints[i].Name] {
-			out = append(out, &g.endpoints[i])
-		}
-	}
-	return out
-}
-
 // validateEndpoints rejects a structurally invalid endpoint table before any
-// package is loaded, claiming each client endpoint's identifiers in taken.
-// Names, routes and paths are the document's, so every row is checked; TS
-// names only the client module's rows bind. Field-level checks that need the
-// loaded types are validateEndpointTypes'.
+// package is loaded, claiming each endpoint's identifiers in taken.
+// Field-level checks that need the loaded types are validateEndpointTypes'.
 func (g *generator) validateEndpoints(taken map[string]string) error {
 	names, routes, paths, tsNames := map[string]bool{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for i := range g.endpoints {
@@ -323,10 +285,8 @@ func (g *generator) validateEndpoints(taken map[string]string) error {
 			return fmt.Errorf("wiregen: endpoint name %s is registered twice", e.Name)
 		}
 		names[e.Name] = true
-		if !g.documentOnly[e.Name] {
-			if err := claimTSName(e, tsNames, taken); err != nil {
-				return err
-			}
+		if err := claimTSName(e, tsNames, taken); err != nil {
+			return err
 		}
 		if err := claimRoute(e, paths, routes); err != nil {
 			return err
@@ -965,8 +925,8 @@ func (a *endpointArgs) optional() bool {
 
 // validateEndpointTypes checks what needs the loaded types: that Params
 // fields match the placeholders and are required scalars, that Query fields
-// are scalars, and that no two arguments of a client row share a name, which
-// only its flattened TS arguments would merge. It records each endpoint's
+// are scalars, and that no two arguments of a row share a name, which its
+// flattened TS arguments would merge. It records each endpoint's
 // arguments for the emitter.
 func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpointArgs, error) {
 	out := make(map[string]*endpointArgs, len(g.endpoints))
@@ -976,10 +936,8 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 		if err != nil {
 			return nil, err
 		}
-		if !g.documentOnly[e.Name] {
-			if err := args.checkNames(e); err != nil {
-				return nil, err
-			}
+		if err := args.checkNames(e); err != nil {
+			return nil, err
 		}
 		out[e.Name] = args
 	}
@@ -996,7 +954,7 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 		}
 	}
 	if e.Query != (Type{}) {
-		if args.query, err = scalarFields(e, roleQuery, e.Query, engine, !g.documentOnly[e.Name]); err != nil {
+		if args.query, err = scalarFields(e, roleQuery, e.Query, engine); err != nil {
 			return nil, err
 		}
 	}
@@ -1043,7 +1001,7 @@ func (a *endpointArgs) members() []argMember {
 // paramsFields returns e's Params fields, which must be required and name
 // exactly the path's placeholders.
 func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
-	fields, err := scalarFields(e, roleParams, e.Params, engine, true)
+	fields, err := scalarFields(e, roleParams, e.Params, engine)
 	if err != nil {
 		return nil, err
 	}
@@ -1062,10 +1020,9 @@ func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
 }
 
 // scalarFields returns wt's fields as arguments, refusing any that is not a
-// URL scalar or, in a Query, a list of one. With spell, it also refuses a
-// wire name that is no TS identifier: only a client function's arguments
-// object spells one, and a DocumentOnly row's document carries any name.
-func scalarFields(e *endpoint, role string, wt Type, engine *astEngine, spell bool) ([]argField, error) {
+// URL scalar or, in a Query, a list of one, and any whose wire name is no TS
+// identifier, which the client function's arguments object spells.
+func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
 	label := wt.Name
 	if sp, ok := engine.gen.instances[wt.Name]; ok {
@@ -1084,7 +1041,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine, spell bo
 		} else if !urlScalar(f) {
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
 		}
-		if spell && !isValidTSIdent(f.WireName) {
+		if !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
 		}
 		fields = append(fields, arg)
@@ -1146,7 +1103,8 @@ type clientState struct {
 func (g *generator) generateClient(w *strings.Builder, args map[string]*endpointArgs) {
 	st := &clientState{used: newUsedIdents()}
 	var body strings.Builder
-	for _, e := range g.clientEndpoints() {
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		g.emitEndpoint(&body, e, args[e.Name], st)
 	}
 
@@ -1195,7 +1153,8 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 func (g *generator) emitEndpointsMap(w *strings.Builder) {
 	w.WriteString("/** Every endpoint's descriptor, keyed by its name. */\n")
 	w.WriteString("export const ENDPOINTS = {\n")
-	for _, e := range g.clientEndpoints() {
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		w.WriteString("  " + tsQuotedKey(e.Name) + ": " + descriptorName(e.tsName()) + ",\n")
 	}
 	w.WriteString("} as const;\n")
@@ -1554,12 +1513,13 @@ func bytesAnswer(types []string) string {
 
 // formatterImports are the httpwire header formatters the client of
 // endpoints imports: one per header some endpoint formats.
-func formatterImports(endpoints []*endpoint) []string {
-	var out []string
-	if slices.ContainsFunc(endpoints, func(e *endpoint) bool { return e.ifMatch }) {
-		out = append(out, formatTag)
+func formatterImports(endpoints []endpoint) []string {
+	for i := range endpoints {
+		if endpoints[i].ifMatch {
+			return []string{formatTag}
+		}
 	}
-	return out
+	return nil
 }
 
 // formatTag is the @cplieger/httpwire formatter of the If-Match value.
@@ -1725,7 +1685,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	if len(types) > 0 {
 		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transport + "\";\n")
 	}
-	if formatters := formatterImports(g.clientEndpoints()); len(formatters) > 0 {
+	if formatters := formatterImports(g.endpoints); len(formatters) > 0 {
 		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}
 	if st.used.helpers[helperDecodeArray] {

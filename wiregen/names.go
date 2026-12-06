@@ -337,14 +337,14 @@ func (g *generator) claimIdents() (map[string]string, error) {
 	c := identClaims{taken: map[string]string{}}
 	c.claim("the validators module", validatorsExports...)
 	c.claim("the types module", enumValuesIdent)
-	if len(g.clientEvents()) > 0 {
+	if len(g.Events) > 0 {
 		c.claim("the events module", eventsIdents...)
 	}
-	if len(g.clientEndpoints()) > 0 {
+	if len(g.endpoints) > 0 {
 		c.claim("the client module", clientReserved...)
 		c.claim("the client module", g.clientConstants()...)
 	}
-	c.claim("the client module", formatterImports(g.clientEndpoints())...)
+	c.claim("the client module", formatterImports(g.endpoints)...)
 	if g.o.arbitrariesFilename != "" {
 		c.claim("the arbitraries module", arbitrariesIdents...)
 	}
@@ -352,9 +352,7 @@ func (g *generator) claimIdents() (map[string]string, error) {
 }
 
 // claimTypeIdents joins taken with the identifiers of the types the TS
-// files carry and of every enum. It runs on the loaded engine because only
-// it knows which types the client reaches: one only a DocumentOnly row
-// reaches is in the document alone and binds no TS name.
+// files carry and of every enum.
 func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) error {
 	c := identClaims{taken: taken}
 	arbs := g.o.arbitrariesFilename != ""

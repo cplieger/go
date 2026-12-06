@@ -254,7 +254,7 @@ const feedRow = "events.stream"
 // so the client exports FEED_VERSION.
 func (g *generator) hasFeed() bool {
 	return g.Table != nil && len(g.Table.Sources) > 0 &&
-		slices.ContainsFunc(g.clientEndpoints(), func(e *endpoint) bool { return e.Name == feedRow })
+		slices.ContainsFunc(g.endpoints, func(e endpoint) bool { return e.Name == feedRow })
 }
 
 // tableSuccess is one success of a row: a slice body is an array of its
@@ -264,21 +264,6 @@ func tableSuccess(status int, body reflect.Type) success {
 		return success{Status: status, Response: TypeOf(body.Elem()), Array: true, NullElem: body.Elem().Kind() == reflect.Pointer}
 	}
 	return success{Status: status, Response: TypeOf(body)}
-}
-
-// clientEvents is the events the events module writes: those of a table's
-// client stream rows, by name, else every registered event.
-func (g *generator) clientEvents() []Event {
-	if g.streamEvents == nil {
-		return g.Events
-	}
-	carried := map[string]bool{}
-	for _, e := range g.clientEndpoints() {
-		for _, ev := range g.streamEvents[e.Name] {
-			carried[ev.Name] = true
-		}
-	}
-	return slices.DeleteFunc(slices.Clone(g.Events), func(ev Event) bool { return !carried[ev.Name] })
 }
 
 // eventsOf is the events a stream endpoint's document lists: a table row's

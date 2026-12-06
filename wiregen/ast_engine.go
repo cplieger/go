@@ -134,10 +134,9 @@ type astEngine struct {
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
-	// types are the TS files' types, by TS name; docTypes, a superset, the
-	// document's, which also holds those only a DocumentOnly row reaches.
-	types, docTypes []*typeInfo
-	refusals        []string
+	// types are every registered and reached type, by TS name.
+	types    []*typeInfo
+	refusals []string
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
@@ -203,62 +202,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 	slices.SortStableFunc(e.types, func(a, b *typeInfo) int {
 		return cmp.Compare(g.tsName(a.Name), g.tsName(b.Name))
 	})
-	e.docTypes = e.types
-	e.types = e.clientTypes()
 	return e, nil
-}
-
-// clientTypes is the types the client rows, the client's events, the
-// unions, the error envelope and Types reach, in docTypes' order.
-func (e *astEngine) clientTypes() []*typeInfo {
-	reached := map[string]bool{}
-	for _, name := range e.gen.clientRoots() {
-		e.reachTS(reached, name)
-	}
-	return slices.DeleteFunc(slices.Clone(e.docTypes), func(ti *typeInfo) bool { return !reached[ti.Name] })
-}
-
-// reachTS adds name and every type its fields name to reached.
-func (e *astEngine) reachTS(reached map[string]bool, name string) {
-	ti := e.byName[name]
-	if ti == nil || reached[name] {
-		return
-	}
-	reached[name] = true
-	for _, top := range ti.graphFields() {
-		for f := top; f != nil; f = f.Elem {
-			if f.Kind == kindStruct || f.mapRef() {
-				e.reachTS(reached, f.GoTypeName)
-			}
-		}
-	}
-}
-
-// clientRoots names the types the TS files start from: the client rows'
-// bodies and arguments, the client's events, the unions, the error
-// envelope and the leading Types the registry lists itself.
-func (g *generator) clientRoots() []string {
-	var names []string
-	for _, ep := range g.clientEndpoints() {
-		names = append(names, ep.Params.Name, ep.Query.Name, ep.Request.Name)
-		for _, s := range ep.successes() {
-			names = append(names, s.Response.Name)
-		}
-	}
-	for _, ev := range g.clientEvents() {
-		names = append(names, ev.Data.Name)
-	}
-	for _, u := range g.Unions {
-		names = append(names, u.Type.Name)
-		for _, p := range u.PayloadTypes {
-			names = append(names, p.Name)
-		}
-	}
-	names = append(names, g.errorEnvelope.Name)
-	for _, wt := range g.Types[:g.registered] {
-		names = append(names, wt.Name)
-	}
-	return names
 }
 
 // refuseUndecodable refuses each field encoding/json cannot decode in a type

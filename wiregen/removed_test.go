@@ -79,6 +79,7 @@ func TestRemoved(t *testing.T) {
 	for _, name := range []string{
 		"Registry.Check", "Drift", "DriftKind", "DriftStale", "DriftMissing", "DriftExtra", "sameEdges", "readRegular", "storedName",
 		"WireVersion",
+		"Registry.DocumentOnly", "generator.checkDocumentOnly", "generator.clientEndpoints", "generator.clientEvents", "astEngine.clientTypes", "generator.clientRoots", "astEngine.reachTS",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {
@@ -86,7 +87,7 @@ func TestRemoved(t *testing.T) {
 			}
 		})
 	}
-	for _, file := range []string{"check.go", "check_test.go", "check_internal_test.go", "wireversion.go"} {
+	for _, file := range []string{"check.go", "check_test.go", "check_internal_test.go", "wireversion.go", "documentonly_internal_test.go"} {
 		t.Run(file, func(t *testing.T) {
 			if _, err := os.Lstat(file); err == nil {
 				t.Errorf("%s still exists", file)

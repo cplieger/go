@@ -4,15 +4,15 @@ This page is for a developer whose front end calls a Go JSON API. It shows how t
 
 ## Generating from an httpwire table
 
-`Registry.Table` takes the table `httpwire.Derive` answers, the one the server's `httpwire.New` binds, so the generator and the binder read one derivation. `Generate` leaves it unchanged and turns each row into one operation and, for a `JSON` or `Raw` row that `DocumentOnly` does not name, one client function:
+`Registry.Table` takes the table `httpwire.Derive` answers, the one the server's `httpwire.New` binds, so the generator and the binder read one derivation. `Generate` leaves it unchanged and turns each row into one operation and, for a `JSON` or `Raw` row, one client function:
 
 - its name, method, `Summary` and `Description` as the row states them, and its path as the table's `Prefix` then the row's `Path`, the full path `httpwire.New` serves; `Params`, `Query` and `Request` as the types of the row's `reflect.Type`s.
 - its successes: the row's primary, `Status` and `Response`, then each of the row's `Successes` in order. A slice response of a named element type is a JSON array of that element; a slice of pointers (`[]*T`) types, decodes and documents each element as `T` or `null`, as `encoding/json` writes a nil element.
 - its kind: `httpwire.JSON` answers JSON, `Raw` a body of one of the row's `ContentTypes`, `Stream` `text/event-stream` and `Redirect` a redirect.
 - its errors: the row's derived `Errors`, in their order, each at its catalog status, its entry `{"status", "no_effect", "remediation"}` from `Catalog.Lookup`, with `"pre_lookup": true` added where `Catalog.PreLookup` flags the code, in that status's response, at `responses["<status>"]["x-error-codes"]["<code>"]`. A code the catalog lacks is refused naming the row and the code.
-- a stream row's `Events`, each its own: `responses["200"].content["text/event-stream"]["x-events"]` lists that row's events, and the events module every client row's (all but `DocumentOnly` rows). One event name on two rows must carry one data type.
+- a stream row's `Events`, each its own: `responses["200"].content["text/event-stream"]["x-events"]` lists that row's events, and the events module every row's. One event name on two rows must carry one data type.
 
-Every error body is `httpwire.Envelope`, and every type a row names joins the document as if listed in `Types`; the TypeScript files hold only the types a client row reaches, beside the registered `Types`. A registry with a `Table` sets no `Events`, and needs `WithOpenAPIFiles`, since the binder validates every request against the document and its hash is the client's `WIRE_VERSION`. The security schemes are the table's `Schemes` its rows name. [A table's access and headers](#a-tables-access-and-headers) and [A table's client constants](#a-tables-client-constants) list what else a row adds.
+Every error body is `httpwire.Envelope`, and every type a row names joins the document and the TypeScript files as if listed in `Types`. A registry with a `Table` sets no `Events`, and needs `WithOpenAPIFiles`, since the binder validates every request against the document and its hash is the client's `WIRE_VERSION`. The security schemes are the table's `Schemes` its rows name. [A table's access and headers](#a-tables-access-and-headers) and [A table's client constants](#a-tables-client-constants) list what else a row adds.
 
 An app serving two tables, such as its product API and a host's own, runs `Generate` once per table, each with its own TS directory and document, and passes each server its own document: a document lists only its table's rows, and `httpwire.New` refuses one whose operations and rows differ. `WithServers` writes the document's root `servers`, the addresses that table's listener answers on, such as an ops listener on its own port; no operation carries servers of its own. The TypeScript client still calls same-origin paths.
 
@@ -25,7 +25,7 @@ An app serving two tables, such as its product API and a host's own, runs `Gener
   - `Raw`: a first success answering a `ContentTypes` body at a 2xx other than 204 and 205, then only a 204 with no body, because the transport reads every 2xx of a raw row as a `Blob`.
   - `Stream`: a first success of 200, the only status an `EventSource` reads a stream from, then only a 204 with no body, which it reads as "stop reconnecting" ([HTML](https://html.spec.whatwg.org/multipage/server-sent-events.html)).
   - `Redirect`: 301, 302, 303, 307 or 308, with no body.
-- The row's name is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its dot-separated parts, each part after the first starting with a capital: `notes.read` is `notesRead`. That name must be a valid TypeScript identifier and no reserved word, and no two client rows may share it; a `DocumentOnly` row claims no TypeScript name, so only its `operationId` must be unique, and its `Query` wire names need not be TypeScript identifiers.
+- The row's name is the operation's `operationId` and its `ENDPOINTS` key. Its TypeScript name joins its dot-separated parts, each part after the first starting with a capital: `notes.read` is `notesRead`. That name must be a valid TypeScript identifier and no reserved word, and no two rows may share it. Its `Query` wire names must be TypeScript identifiers too, since the client function takes them as its arguments object's members.
 
 ## The generated client
 
@@ -114,7 +114,7 @@ A `Conditional` row (a `Raw` GET whose 200 carries an `ETag`) also answers a bod
 
 After `ENDPOINTS`, a table's client exports, each `as const`:
 
-- `ERROR_CODES`: each code of every client row's union once, with its catalog `status` and `remediation`, `unsupported_media_type` at 415 among them on any row taking a body. A test's fake server answers its envelopes from it.
+- `ERROR_CODES`: each code of every row's union once, with its catalog `status` and `remediation`, `unsupported_media_type` at 415 among them on any row taking a body. A test's fake server answers its envelopes from it.
 - `KINDS`: each of `Table.Kinds` to its source; `LOGGED_SOURCES`: each of `Table.Sources` with `Log`; `CHANGES`: each row with `Changes`, by row name, so a view knows which kinds to watch after a read.
 - `FEED_VERSION`: on a table with `Sources` and a row named `events.stream`, `feedwire.Version` from the `sse/v2` module the build resolves. That row's operation carries the same value as `x-feed: {"version": N}`, so a change of frame format changes the wire version too. An app passes `FEED_VERSION` to `createFeed`, which refuses a parser of another format.
 
@@ -124,12 +124,12 @@ Every client exports `WIRE_VERSION`, the document's `httpwire.WireVersion` (the 
 
 The table is validated before any file is written, and each failure is a named error from `Generate`. It rejects:
 
-- an empty name or one with an empty dot-separated part, a name whose TypeScript name is not a valid, unreserved identifier, two client rows with one TypeScript name, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
+- an empty name or one with an empty dot-separated part, a name whose TypeScript name is not a valid, unreserved identifier, two rows with one TypeScript name, or an emitted identifier that collides with another generated name (see [Identifiers](type-mapping.md#identifiers)).
 - an unknown method, a kind httpwire does not define, or two rows with one method and path, placeholder names aside.
 - two paths that differ only in placeholder names, such as `/a/{id}` and `/a/{name}`, which [OpenAPI forbids](https://spec.openapis.org/oas/v3.1.0#paths-object).
 - a path that does not start with `/`, holds a character outside RFC 3986's path characters or a `%` not followed by two hex digits, or has a malformed, nested or repeated placeholder.
 - `Params` set without placeholders or the reverse, a `Params` field that is optional or names no placeholder, or a URL argument that is not a scalar; a list in `Params`, a query list behind a pointer, of pointers or of a non-scalar, or one whose type has no `MaxItems`.
-- a client row's `Query` field whose wire name is not a valid TypeScript identifier, such as `sort-by` (a `Params` field names a placeholder, which must be one on every row).
+- a `Query` or `Params` field whose wire name is not a valid TypeScript identifier, such as `sort-by`.
 - two arguments of one name, such as a query field named `body` beside a body.
 - a `HEAD` row, which httpwire's `Derive` does not take either: a GET row answers HEAD with no body, so the GET row is the one to declare.
 - a `Request` on a GET, `ContentTypes` anywhere but a `Raw` row or none on one, a content type that is no media type, carries parameters or is listed twice, or a `Stream` or `Redirect` row that is not a GET.
