@@ -437,7 +437,8 @@ var transportStore = &httpwire.Owner{
 
 // transportTable is the Go table of the fixture's rows, as wiregen's
 // testdata/transport declares them, with files.read and session.change
-// beside them; its catalog adds the guard's codes to NewCatalog's.
+// beside them and the notes rows reaching store_unavailable through their
+// store's owner; its catalog adds the guard's codes to NewCatalog's.
 func transportTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
@@ -446,11 +447,12 @@ func transportTable(t *testing.T) *httpwire.Table {
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
 				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}},
+				Owners: []*httpwire.Owner{storeOwner()},
 			},
 			{
 				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[transportID](), Request: reflect.TypeFor[transportNoteBody](), Response: reflect.TypeFor[transportNote](),
-				Access: public, IfMatch: true, Owners: []*httpwire.Owner{transportStore},
+				Access: public, IfMatch: true, Owners: []*httpwire.Owner{transportStore, storeOwner()},
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",

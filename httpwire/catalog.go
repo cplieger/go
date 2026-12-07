@@ -103,9 +103,16 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 // The typed stage, the key-state codes and the codes answering for a run
 // are not, since each reports what a slot or a run established.
 var preLookupCodes = []httpserver.ErrorCode{
-	codeUpgrade, codeAccountMismatch, codeWire, codeMaintenance, codeAccounts, codeStoreDown, codeHeld, codePerson,
+	codeUpgrade, codeAccountMismatch, codeWire, codeMaintenance, codeAccounts, codeHeld, codePerson,
 	codeMediaType, codeCursor, codeIfMatchReq, codeIfMatchBad, codeKeyInvalid, codeKeyRequired, codeKeyUnsupported,
 	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull, codeKeyless,
+}
+
+// libraryDelays are the fixed waits of httpwire's retryable 503s: a store
+// or the sealing key reopening takes seconds, and a keyed request's slot
+// frees as an earlier one ends, within a run's budget.
+var libraryDelays = map[httpserver.ErrorCode]time.Duration{
+	codeStoreDown: 5 * time.Second, codeAccounts: 5 * time.Second, codeKeyless: 5 * time.Second, codeStoreFull: time.Minute,
 }
 
 // serverPreLookup classifies every code of httpserver.CodeSpecs: true for
@@ -124,10 +131,13 @@ var serverPreLookup = map[httpserver.ErrorCode]bool{
 // Spec is one code's catalog entry. PreLookup marks a code answered before
 // the binder reads a Keyed row's idempotency slot, as every code a Guard
 // declares must be; it implies NoEffect. Detail, when set, is the struct type
-// an Error answering the code may carry as its Detail.
+// an Error answering the code may carry as its Detail. RetryAfter, when set,
+// makes a NoEffect 503 retryable: every answer of the code carries it as
+// Retry-After and retry_after_ms, in place of the Error's own.
 type Spec struct {
 	Detail      reflect.Type
 	Remediation string
+	RetryAfter  time.Duration
 	Status      int
 	NoEffect    bool
 	PreLookup   bool
@@ -146,8 +156,9 @@ type Catalog struct {
 // refuses a code outside the grammar, a status outside 400 to 599, a
 // remediation that is empty, over 4 KiB or more than one line of valid
 // UTF-8, PreLookup without NoEffect, a Detail that is not a struct or sits on
-// internal_error, and a built-in code given another status, NoEffect or
-// PreLookup. Every refusal is named in the one error.
+// internal_error, a RetryAfter under a second or on a code that is not a
+// NoEffect 503, and a built-in code given another status, NoEffect,
+// PreLookup or RetryAfter. Every refusal is named in the one error.
 func NewCatalog(specs map[httpserver.ErrorCode]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs()}
 	var errs []error
@@ -157,9 +168,13 @@ func NewCatalog(specs map[httpserver.ErrorCode]Spec) (*Catalog, error) {
 			errs = append(errs, err)
 			continue
 		}
-		if have, ok := c.specs[code]; ok && (have.Status != s.Status || have.NoEffect != s.NoEffect || have.PreLookup != s.PreLookup) {
-			errs = append(errs, fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v", code, have.Status, have.NoEffect, have.PreLookup))
+		have, ok := c.specs[code]
+		if ok && (have.Status != s.Status || have.NoEffect != s.NoEffect || have.PreLookup != s.PreLookup || s.RetryAfter != 0 && s.RetryAfter != have.RetryAfter) {
+			errs = append(errs, fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v, RetryAfter %v", code, have.Status, have.NoEffect, have.PreLookup, have.RetryAfter))
 			continue
+		}
+		if ok {
+			s.RetryAfter = have.RetryAfter
 		}
 		c.specs[code] = s
 	}
@@ -173,7 +188,10 @@ func builtinSpecs() map[httpserver.ErrorCode]Spec {
 	out := map[httpserver.ErrorCode]Spec{}
 	for _, set := range []map[httpserver.ErrorCode]httpserver.CodeSpec{libraryCodes, httpserver.CodeSpecs()} {
 		for code, s := range set {
-			out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: serverPreLookup[code] || slices.Contains(preLookupCodes, code)}
+			out[code] = Spec{
+				Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, RetryAfter: libraryDelays[code],
+				PreLookup: serverPreLookup[code] || slices.Contains(preLookupCodes, code),
+			}
 		}
 	}
 	return out
@@ -217,6 +235,18 @@ func checkSpec(code httpserver.ErrorCode, s Spec) error {
 	if err := checkLine(s.Remediation); err != nil {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
 	}
+	return checkDelay(code, s)
+}
+
+func checkDelay(code httpserver.ErrorCode, s Spec) error {
+	switch {
+	case s.RetryAfter == 0:
+		return nil
+	case s.Status != http.StatusServiceUnavailable || !s.NoEffect:
+		return fmt.Errorf("httpwire: code %q: a RetryAfter makes only a NoEffect 503 retryable", code)
+	case s.RetryAfter < time.Second:
+		return fmt.Errorf("httpwire: code %q: RetryAfter %v is under a second, Retry-After's unit", code, s.RetryAfter)
+	}
 	return nil
 }
 
@@ -236,8 +266,8 @@ func checkLine(s string) error {
 
 // WriteError answers e as the error envelope at its code's catalog status,
 // keeping the caller's headers but Content-Type, X-Request-Id, Cache-Control
-// (no-store) and, with a wait, Retry-After; the body always decodes with
-// DecodeEnvelope. What breaks the wire rules is answered internal_error or
+// (no-store) and, with a wait, Retry-After: the code's Spec.RetryAfter when
+// it has one, else e's own. The body always decodes with DecodeEnvelope. What breaks the wire rules is answered internal_error or
 // left out, logged at ERROR; r may be nil, w's row then judging the stage.
 // Inside an API, a code saying nothing ran after a write's handler ran
 // answers internal_error, and a refusal on a started answer aborts it.
@@ -334,8 +364,8 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 	env.Message = boundText(e.Message)
 	env.Reason = reasonOf(r, e)
 	env.Fields = boundFields(r, e.Fields)
-	if e.RetryAfter > 0 {
-		env.RetryAfterMS = ceilDiv(e.RetryAfter, time.Millisecond)
+	if wait := cmp.Or(c.specs[e.Code].RetryAfter, e.RetryAfter); wait > 0 {
+		env.RetryAfterMS = ceilDiv(wait, time.Millisecond)
 	}
 	env.Upstream = upstreamOf(r, e)
 	env.Detail = detail

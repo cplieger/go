@@ -513,6 +513,8 @@ func (a *API) fromLookup(w http.ResponseWriter, r *http.Request, ep *Endpoint, k
 	case ev.broke:
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: notRunMessage})
 	case ev.failed:
+		// store_unavailable is not PreLookup: it answers in the slot stage.
+		markSlot(r)
 		a.table.Catalog.WriteError(w, r, &Error{
 			Code: codeStoreDown, Message: "the server could not read its data store, and nothing ran",
 			remediation: "Resend with the same Idempotency-Key.",
@@ -546,7 +548,7 @@ func (a *API) otherSlot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) storeFull(w http.ResponseWriter, r *http.Request) {
-	a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now", RetryAfter: time.Minute})
+	a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now"})
 }
 
 // join waits, through the hold, for the run in flight on c and answers

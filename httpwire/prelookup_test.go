@@ -70,16 +70,17 @@ func TestEveryServerCodeIsClassified(t *testing.T) {
 // httpwire's own codes split as replay-record "No effect" lists them: the
 // chain's checks, the wire stage's readers and the binder's answers that
 // report nothing a read found are flagged; the typed stage, the key-state
-// codes, idempotency_in_flight and the codes answering for a run are not.
+// codes, idempotency_in_flight, store_unavailable (a handler's store could
+// not begin) and the codes answering for a run are not.
 func TestLibraryCodesPreLookup(t *testing.T) {
 	want := map[httpserver.ErrorCode]bool{
 		"upgrade_required": true, "account_mismatch": true, "wire_mismatch": true, "maintenance": true,
-		"accounts_unavailable": true, "store_unavailable": true, "held_limit": true, "person_required": true,
+		"accounts_unavailable": true, "held_limit": true, "person_required": true,
 		"unsupported_media_type": true, "cursor_invalid": true, "if_match_required": true, "if_match_invalid": true,
 		"idempotency_key_invalid": true, "idempotency_key_required": true, "idempotency_key_unsupported": true,
 		"bad_body": true, "body_too_large": true, "internal_not_run": true, "idempotency_store_full": true,
 		"sealing_key_unavailable": true,
-		"invalid_body":            false, "invalid_path": false, "bad_query": false, "bad_header": false,
+		"invalid_body":            false, "invalid_path": false, "store_unavailable": false, "bad_query": false, "bad_header": false,
 		"idempotency_key_reused": false, "idempotency_credential_changed": false, "idempotency_record_stale": false,
 		"idempotency_record_expired": false, "idempotency_in_flight": false, "outcome_unknown": false,
 		"stale_version": false, "upload_over_cap": false,
@@ -168,6 +169,7 @@ type outcome uint8
 const (
 	readNoSlot     outcome = iota + 1 // no slot read, nothing ran: NoEffect and PreLookup
 	slotNoRun                         // reports the slot's or the typed stage's state, nothing ran: NoEffect only
+	notBegun                          // the handler's store could not begin, nothing committed: NoEffect only
 	rowsOwn                           // the row's handler decided it: never PreLookup
 	mayHaveRun                        // the request may have run: neither flag
 	chainUnflagged                    // a chain code httpserver does not flag NoEffect: neither flag until it does
@@ -177,7 +179,7 @@ const (
 // by replay-record "No effect".
 var statedOutcome = map[httpserver.ErrorCode]outcome{
 	"method_not_allowed": chainUnflagged, "not_found": chainUnflagged, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
-	"maintenance": readNoSlot, "accounts_unavailable": readNoSlot, "store_unavailable": readNoSlot,
+	"maintenance": readNoSlot, "accounts_unavailable": readNoSlot, "store_unavailable": notBegun,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
 	"cross_origin_refused": readNoSlot, "auth_required": readNoSlot, "auth_forbidden": readNoSlot,
 	"person_required": readNoSlot, "auth_recent_auth_required": readNoSlot,

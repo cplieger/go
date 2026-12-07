@@ -79,6 +79,12 @@
       "noEffect": true,
       "preLookup": false
     },
+    "store_unavailable": {
+      "status": 503,
+      "remediation": "Wait for the server's data store to open, then retry.",
+      "noEffect": true,
+      "preLookup": false
+    },
     "wire_mismatch": {
       "status": 409,
       "remediation": "Reload the client: the server's API changed since it loaded.",
@@ -91,7 +97,7 @@
       "name": "notes.read",
       "method": "GET",
       "path": "/api/notes/{id}",
-      "codes": ["account_mismatch", "not_found", "rate_limited"],
+      "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
       "statuses": [200]
     },
     {
@@ -106,6 +112,7 @@
         "not_found",
         "outcome_unknown",
         "stale_version",
+        "store_unavailable",
         "wire_mismatch"
       ],
       "statuses": [200]
@@ -160,8 +167,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -223,6 +230,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -231,6 +239,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -303,6 +312,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -311,6 +321,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -349,6 +360,126 @@
       }
     },
     {
+      "name": "a read answering store_unavailable carries its fixed Retry-After",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "store_unavailable",
+            "retryAfterMs": 5000
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 503,
+        "code": "store_unavailable",
+        "noEffect": true,
+        "preLookup": false,
+        "retryAfterMs": 5000
+      }
+    },
+    {
+      "name": "a write answering store_unavailable ran nothing, noEffect without preLookup",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "third"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "outcome_unknown",
+          "stale_version",
+          "store_unavailable",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "store_unavailable",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "store_unavailable",
+            "retryAfterMs": 5000
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 503,
+        "code": "store_unavailable",
+        "noEffect": true,
+        "preLookup": false,
+        "retryAfterMs": 5000
+      }
+    },
+    {
       "name": "an unkeyed write answering outcome_unknown is reported as may have run and never resent",
       "spec": {
         "method": "PUT",
@@ -377,6 +508,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -385,6 +517,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -983,8 +1116,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1109,8 +1242,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1152,8 +1285,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1189,8 +1322,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1225,8 +1358,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -1269,8 +1402,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -1319,8 +1452,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -1346,8 +1479,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -1489,6 +1622,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -1497,6 +1631,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -1569,6 +1704,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -1577,6 +1713,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -1646,6 +1783,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -1654,6 +1792,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -1725,6 +1864,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -1733,6 +1873,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -1804,6 +1945,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -1812,6 +1954,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -1884,6 +2027,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -1892,6 +2036,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -1965,6 +2110,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -1973,6 +2119,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -2027,8 +2174,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -2114,6 +2261,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2122,6 +2270,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2184,6 +2333,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2192,6 +2342,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2306,6 +2457,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2314,6 +2466,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2376,6 +2529,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2384,6 +2538,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2498,6 +2653,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2506,6 +2662,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2568,6 +2725,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2576,6 +2734,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2709,6 +2868,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2717,6 +2877,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2782,6 +2943,7 @@
                 "not_found",
                 "outcome_unknown",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "noEffect": [
@@ -2790,6 +2952,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "stale_version",
+                "store_unavailable",
                 "wire_mismatch"
               ],
               "preLookup": [
@@ -2860,6 +3023,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -2868,6 +3032,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -2934,6 +3099,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -2942,6 +3108,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -2991,8 +3158,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3049,8 +3216,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3090,8 +3257,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3133,8 +3300,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3191,6 +3358,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -3199,6 +3367,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -3249,8 +3418,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3291,8 +3460,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3377,8 +3546,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3462,8 +3631,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"],
         "ifNoneMatch": "\"0123456789abcdef.7\""
       },
@@ -3503,8 +3672,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3526,8 +3695,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3549,8 +3718,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"],
         "replay": {
           "windowMs": 90000
@@ -3701,8 +3870,8 @@
             "body": "none"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -3742,8 +3911,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3765,8 +3934,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -3805,6 +3974,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -3813,6 +3983,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -3961,6 +4132,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -3969,6 +4141,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -4063,8 +4236,8 @@
             "body": "none"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [],
@@ -4162,6 +4335,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -4170,6 +4344,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -4199,8 +4374,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4544,8 +4719,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4571,8 +4746,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4616,6 +4791,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -4624,6 +4800,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -4686,6 +4863,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -4694,6 +4872,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -4740,8 +4919,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4789,8 +4968,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -4836,8 +5015,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -4880,8 +5059,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -4924,8 +5103,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -4967,8 +5146,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5010,8 +5189,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5053,8 +5232,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5096,8 +5275,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5143,8 +5322,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5186,8 +5365,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5232,8 +5411,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5282,8 +5461,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5329,8 +5508,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5381,8 +5560,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -5437,8 +5616,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5481,8 +5660,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5525,8 +5704,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5568,8 +5747,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5613,8 +5792,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5660,8 +5839,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -5725,6 +5904,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -5733,6 +5913,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -5801,6 +5982,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -5809,6 +5991,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -5931,8 +6114,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -6032,8 +6215,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "exchanges": [
@@ -6213,6 +6396,7 @@
           "not_found",
           "outcome_unknown",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "noEffect": [
@@ -6221,6 +6405,7 @@
           "if_match_invalid",
           "if_match_required",
           "stale_version",
+          "store_unavailable",
           "wire_mismatch"
         ],
         "preLookup": [
@@ -6278,8 +6463,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {
@@ -6325,8 +6510,8 @@
             "body": "json"
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
+        "codes": ["account_mismatch", "not_found", "rate_limited", "store_unavailable"],
+        "noEffect": ["account_mismatch", "rate_limited", "store_unavailable"],
         "preLookup": ["account_mismatch", "rate_limited"]
       },
       "opts": {

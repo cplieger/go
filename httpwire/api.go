@@ -436,6 +436,8 @@ func (a *API) outage(next http.Handler) http.Handler {
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeAccounts, Message: "the account store cannot open"})
 			return
 		case "store":
+			// store_unavailable is not PreLookup: it answers in the slot stage.
+			markSlot(r)
 			a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreDown, Message: "the data store cannot open"})
 			return
 		default:

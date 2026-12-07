@@ -45,7 +45,9 @@ type Error struct {
 	// it for one row.
 	remediation string
 	// Fields names the refused parts of the request; at most 100 are written.
-	Fields     []FieldError
+	Fields []FieldError
+	// RetryAfter is the wait before a retry, written as Retry-After; a code
+	// whose Spec has a RetryAfter is written with that one instead.
 	RetryAfter time.Duration
 }
 

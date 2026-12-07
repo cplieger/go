@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call, and holds a row's declared headers to what a browser can send.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, and holds a row's declared headers to what a browser can send.
 
 ### Source
 
@@ -11,12 +11,15 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 3. Build the catalog in one call: `NewCatalog(specs map[httpserver.ErrorCode]httpwire.Spec) (*Catalog, error)`. `Add`, `AddOwned`, `SetRemediation`, `SetPreLookup` and `SetDetail` are removed, and a catalog never changes after `NewCatalog`. Put each code you added in `specs` as an `httpwire.Spec` with its `Status`, `Remediation` and `NoEffect`. Set `PreLookup: true` where you called `SetPreLookup`, and `Detail: reflect.TypeFor[YourDetail]()` where you called `SetDetail[YourDetail]`. For a code httpwire or httpserver defines, where you called `SetRemediation` or `SetDetail`, give an entry with the built-in status, `NoEffect` and `PreLookup` and your words or detail type; `NewCatalog` refuses any other status or flag. A library's code set, such as callwire's `CodeSpecs()` or toolbelt's route codes you passed to `AddOwned`, becomes entries you copy into the same map; a code given twice is your map's own duplicate key. `NewCatalog` answers every refusal in one error, where each setter answered its own; a catalog built from program data can panic on it at start, as the setters' callers did.
 
 4. Rename a row `Headers` field naming a header a browser's Fetch forbids a script to set: the Fetch standard's forbidden request-header names (`Accept-Charset`, `Accept-Encoding`, `Access-Control-Request-Headers`, `Access-Control-Request-Method`, `Cookie2`, `Date`, `DNT`, `Expect`, `Origin`, `Referer`, `Set-Cookie`, `Via`) and any `Proxy-` or `Sec-` name. `Derive` and `CheckHeaders` now refuse each.
-5. A `createFakeServer` `answer` for a bytes row takes the `Blob` your generated decoder returns, and the fake answers its bytes and media type, where it answered the Blob as `{}`.
+5. Give your own retryable 503 its delay in its `Spec`: `RetryAfter: 60 * time.Second` on a `NoEffect` 503 makes every answer of the code carry it, from a handler, a guard or `Catalog.WriteError`, in place of the `Error`'s own `RetryAfter`. `NewCatalog` refuses a `RetryAfter` under a second, on a code that is not a `NoEffect` 503, and on httpwire's or httpserver's own codes, whose delays are fixed. A 503 without one keeps the delay its writer gives the `Error`, if any.
+6. A row whose owner maps an error to `store_unavailable` now passes `Derive`: the code is `NoEffect` without `PreLookup`. Map to it only your store's could-not-begin error (bolttable's `ErrClosed`), which the handler meets before anything commits.
+7. A `createFakeServer` `answer` for a bytes row takes the `Blob` your generated decoder returns, and the fake answers its bytes and media type, where it answered the Blob as `{}`.
 
 ### Wire
 
 1. A declared header value holding a byte outside visible ASCII and spaces (`%x20-7E`: a tab, a control byte, any UTF-8 beyond ASCII, invalid UTF-8) answers `bad_header` with field code `pattern`. Invalid UTF-8 in a header answered field code `malformed` before. Each text header parameter in the document carries `"pattern": PatternHeader`; regenerate the document and the generated client.
-2. `outcome_unknown`'s remediation is "The request may have run. Read its result before you send it again." in place of the advice to resend with the same `Idempotency-Key`. A client that shows the remediation shows the new words; one that pins the text in a test updates it.
+2. `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable` always carry `Retry-After: 5` and `retry_after_ms` 5000, and `idempotency_store_full` 60 and 60000, whoever writes them; a guard's or handler's own delay on them is replaced. `store_unavailable` publishes `pre_lookup` false (it stays `no_effect` true), so a client still resends it under the same key. Regenerate the document and the generated client.
+3. `outcome_unknown`'s remediation is "The request may have run. Read its result before you send it again." in place of the advice to resend with the same `Idempotency-Key`. A client that shows the remediation shows the new words; one that pins the text in a test updates it.
 
 ### Stored state
 

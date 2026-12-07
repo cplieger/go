@@ -436,7 +436,7 @@ func (a *API) openPage(r *http.Request, ep *Endpoint, d *decoded) *Error {
 // keyless answers a row that needs the sealer's key while it holds none,
 // such as a key file not yet created or already closed.
 func keyless() *Error {
-	return &Error{Code: codeKeyless, Message: "the server's sealing key is not loaded", RetryAfter: 5 * time.Second}
+	return &Error{Code: codeKeyless, Message: "the server's sealing key is not loaded"}
 }
 
 // listProblems names how ep misuses Page or List; every list read is a
