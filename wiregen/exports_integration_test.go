@@ -30,9 +30,13 @@ type clientExports struct {
 	FeedVersion   int                       `json:"FEED_VERSION"`
 }
 
+// errorCodeEntry is an ERROR_CODES entry, the shape @cplieger/httpwire's
+// ErrorCodeSpec requires.
 type errorCodeEntry struct {
 	Remediation string `json:"remediation"`
 	Status      int    `json:"status"`
+	NoEffect    bool   `json:"noEffect"`
+	PreLookup   bool   `json:"preLookup"`
 }
 
 const exportsMain = `import * as c from "./client.gen.ts";
@@ -122,7 +126,7 @@ func TestErrorCodesExport(t *testing.T) {
 			if !ok {
 				t.Fatalf("the catalog has no %s", code)
 			}
-			want[string(code)] = errorCodeEntry{Status: spec.Status, Remediation: spec.Remediation}
+			want[string(code)] = errorCodeEntry{Status: spec.Status, Remediation: spec.Remediation, NoEffect: spec.NoEffect, PreLookup: d.Catalog.PreLookup(code)}
 		}
 	}
 	if !maps.Equal(got.ErrorCodes, want) {

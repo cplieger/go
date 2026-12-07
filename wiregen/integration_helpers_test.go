@@ -20,6 +20,7 @@ const tsconfig = `{
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noEmitOnError": true,
@@ -109,8 +110,31 @@ var installed = sync.OnceValues(func() (string, error) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("npm ci: %w\n%s", err, out)
 	}
-	return filepath.Join(dir, "node_modules"), nil
+	modules := filepath.Join(dir, "node_modules")
+	if err := compileHTTPWire(modules); err != nil {
+		return "", err
+	}
+	return modules, nil
 })
+
+// compileHTTPWire emits JavaScript beside each source of the installed
+// @cplieger/httpwire, which ships TS to be compiled by its consumer: node's
+// type stripping refuses syntax it cannot erase, such as a parameter
+// property (https://nodejs.org/api/typescript.html#typescript-features), so
+// node loads the emitted module a ".js" import names.
+func compileHTTPWire(modules string) error {
+	pkg := filepath.Join(modules, "@cplieger", "httpwire")
+	config := `{"compilerOptions": {"target": "es2024", "lib": ["es2024", "dom"], "module": "nodenext", "moduleResolution": "nodenext", "noCheck": true, "skipLibCheck": true}, "include": ["src/**/*.ts"]}`
+	if err := os.WriteFile(filepath.Join(pkg, "tsconfig.emit.json"), []byte(config), 0o644); err != nil {
+		return err
+	}
+	cmd := exec.Command(filepath.Join(modules, ".bin", "tsc"), "-p", "tsconfig.emit.json")
+	cmd.Dir = pkg
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("compiling @cplieger/httpwire: %w\n%s", err, out)
+	}
+	return nil
+}
 
 func TestMain(m *testing.M) {
 	code := m.Run()

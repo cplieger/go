@@ -1,10 +1,9 @@
 // A recording transport with the shape the generated client imports: it
 // records every request it sends, its headers and its options, answers from
 // the responder a test sets, and builds requests and judges answers as
-// fetch-client.ts does (client-contract rules 1 and 5 to 10). It reads an
-// answer only when it carries one well-formed Wire-Version, a write's equal
-// to the one it was sent under (client-contract rule 5); every other answer
-// is unexpected.
+// fetch-client.ts does (client-contract rules 1 and 4 to 9). It sends
+// nothing, so it has no abort, timeout, body read or hook; an answer's body
+// is the value the responder gives, an envelope's encoded as JSON.
 
 import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
 
@@ -58,8 +57,6 @@ type StatusOf<Sp> = Sp extends { readonly answers: infer A } ? Extract<keyof A, 
 // still carry one, so it falls to the overload whose result keeps NotModified.
 type Unerased<Sp> = "ifNoneMatch" extends keyof Sp ? unknown : { readonly ifNoneMatch: never };
 
-export type TransportFailure = "network" | "timeout" | "cancelled" | "invalid" | "decode" | "unexpected";
-
 export type ClientResult<T, E extends string, S extends number = number> =
   | { readonly ok: true; readonly status: S; readonly data: T; readonly headers: Headers }
   | {
@@ -67,8 +64,11 @@ export type ClientResult<T, E extends string, S extends number = number> =
       readonly failure: "http";
       readonly status: number;
       readonly code: E;
+      readonly noEffect: boolean;
+      readonly preLookup: boolean;
       readonly envelope: ErrorEnvelope;
       readonly headers: Headers;
+      readonly retryAfterMs?: number;
     }
   | {
       readonly ok: false;
@@ -77,14 +77,18 @@ export type ClientResult<T, E extends string, S extends number = number> =
       readonly code: string;
       readonly envelope: ErrorEnvelope;
       readonly headers: Headers;
+      readonly retryAfterMs?: number;
     }
   | {
       readonly ok: false;
-      readonly failure: TransportFailure;
+      readonly failure: "unexpected" | "truncated";
       readonly status: number;
-      readonly envelope?: ErrorEnvelope;
-      readonly headers?: Headers;
-    };
+      readonly headers: Headers;
+      readonly retryAfterMs?: number;
+    }
+  | { readonly ok: false; readonly failure: "decode"; readonly status: number; readonly headers?: Headers }
+  | { readonly ok: false; readonly failure: "network" | "timeout" | "cancelled"; readonly status: 0; readonly sent: boolean }
+  | { readonly ok: false; readonly failure: "invalid"; readonly status: 0 };
 
 export type Decoder<T> = (v: unknown, status: number) => T;
 
@@ -95,8 +99,8 @@ export interface RequestOpts {
   readonly expect?: string;
 }
 
-// A Keyed request's key, sent as an sf-string (client-contract rule 1, the
-// replay-record note's "The refusals").
+// A Keyed request's key, sent as an sf-string (the replay-record note's
+// "The refusals").
 const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 
 // The sf-string of v (RFC 9651 section 3.3.3), undefined when it holds a
@@ -110,10 +114,23 @@ const ORIGIN = "http://fixture.test";
 
 const ROUTE = /^([A-Z]+) (\/\S*)$/;
 
+// Rule 1's names the transport sets, which a spec's headers never carry.
+const TRANSPORT_SET = [
+  "accept",
+  "content-type",
+  "if-none-match",
+  "idempotency-key",
+  "wire-version",
+  "account-expect",
+  "authorization",
+  "proxy-authorization",
+  "cookie",
+];
+
 // Whether spec's method and path, as URL parsing resolves it (dot segments
 // included, WHATWG URL's path state), match its route: a HEAD its GET row's,
 // each {name} one non-empty segment, a path on the page's origin without
-// userinfo (client-contract rule 1).
+// userinfo.
 function onRoute(spec: StorableSpec): boolean {
   const route = typeof spec.route === "string" ? ROUTE.exec(spec.route) : null;
   if (route === null || (spec.method !== route[1] && !(spec.method === "HEAD" && route[1] === "GET"))) {
@@ -133,39 +150,69 @@ function onRoute(spec: StorableSpec): boolean {
   return got.length === want.length && want.every((w, i) => (/^\{[^/{}]+\}$/.test(w) ? got[i] !== "" : got[i] === w));
 }
 
+// Whether rule 1 refuses the spec's shape: an answer outside 2xx, a
+// validator off GET, replay on a read, beside setsAccount, a validator or a
+// bytes body or answer, or a header named twice or one the transport sets.
+function malformed(spec: StorableSpec): boolean {
+  const shapes = Object.entries(spec.answers) as [string, AnswerShape][];
+  const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
+  return (
+    shapes.some(([s]) => !/^2\d\d$/.test(s)) ||
+    (spec.ifNoneMatch !== undefined && spec.method !== "GET") ||
+    (spec.replay !== undefined &&
+      (isRead(spec.method) ||
+        spec.setsAccount !== undefined ||
+        spec.ifNoneMatch !== undefined ||
+        spec.body?.kind === "bytes" ||
+        shapes.some(([, a]) => a.body === "bytes"))) ||
+    new Set(names).size !== names.length ||
+    names.some((n) => TRANSPORT_SET.includes(n))
+  );
+}
+
+// Rule 1's Accept: the successes' media types, each once, then
+// application/json, which every refusal is.
+function acceptOf(answers: Readonly<Record<number, AnswerShape>>): string {
+  const types = Object.values(answers).flatMap((a) => (a.body === "json" ? [JSON_TYPE] : a.body === "bytes" ? a.types : []));
+  return [...new Set([...types, JSON_TYPE])].join(", ");
+}
+
 // What a call sends from the live spec and its options, or undefined for
-// one rule 1 makes invalid: a method and path off the spec's route, a body
-// that does not serialize, a Keyed spec without a well-formed key, a key on
-// any other spec, replay beside setsAccount or a bytes body, an expect no
-// sf-string holds.
+// one rule 1 makes invalid: a method and path off the spec's route, a
+// malformed spec, a header value Headers refuses, a body that does not
+// serialize, a Keyed spec without a well-formed key, a key on any other
+// spec, an expect no sf-string holds.
 function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined): Sent | undefined {
-  if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined) || !onRoute(spec)) {
+  if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined) || !onRoute(spec) || malformed(spec)) {
     return undefined;
   }
-  if (spec.replay !== undefined && (spec.setsAccount !== undefined || spec.body?.kind === "bytes")) {
+  let headers: Headers;
+  try {
+    headers = new Headers(spec.headers);
+  } catch {
     return undefined;
   }
-  const headers: Record<string, string> = { ...spec.headers };
+  headers.set("Accept", acceptOf(spec.answers));
   if (opts?.key !== undefined) {
     if (!KEY.test(opts.key)) {
       return undefined;
     }
-    headers["Idempotency-Key"] = `"${opts.key}"`;
+    headers.set("Idempotency-Key", `"${opts.key}"`);
   }
   if (opts?.expect !== undefined) {
     const expect = sfString(opts.expect);
     if (expect === undefined) {
       return undefined;
     }
-    headers["Account-Expect"] = expect;
+    headers.set("Account-Expect", expect);
   }
   if (spec.body?.kind === "bytes") {
-    return { method: spec.method, path: spec.path, headers, body: { data: spec.body.value, type: spec.body.type } };
+    return { method: spec.method, path: spec.path, headers, body: { data: spec.body.value, type: spec.body.type }, ifNoneMatch: spec.ifNoneMatch };
   }
   try {
     // JSON.stringify answers undefined for a value JSON cannot hold, such as undefined itself.
     const data = spec.body === undefined ? undefined : (JSON.stringify(spec.body.value) as string | undefined);
-    return { method: spec.method, path: spec.path, headers, body: data === undefined ? undefined : { data, type: JSON_TYPE } };
+    return { method: spec.method, path: spec.path, headers, body: data === undefined ? undefined : { data, type: JSON_TYPE }, ifNoneMatch: spec.ifNoneMatch };
   } catch {
     return undefined;
   }
@@ -174,8 +221,9 @@ function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined
 type Sent = {
   readonly method: HttpMethod;
   readonly path: string;
-  readonly headers: Record<string, string>;
+  readonly headers: Headers;
   readonly body: { readonly data: string | Blob; readonly type: string } | undefined;
+  readonly ifNoneMatch: string | undefined;
 };
 
 // A conditional GET's result widens by this arm, so ClientResult leaves it
@@ -197,7 +245,7 @@ export interface Answer {
 
 export const recorded: StorableSpec[] = [];
 export const recordedOpts: (RequestOpts | undefined)[] = [];
-/** Each recorded request's headers as clientRequest built them: the spec's own, Idempotency-Key and Account-Expect. */
+/** Each recorded request's headers as clientRequest built them: the spec's own, Accept, Idempotency-Key and Account-Expect. */
 export const sentHeaders: Headers[] = [];
 
 let responder: (spec: StorableSpec) => Answer = () => ({ status: 204 });
@@ -232,6 +280,8 @@ function essence(type: string | null): string {
 
 const WIRE = /^[0-9a-f]{16}$/;
 const JSON_TYPE = "application/json";
+// RFC 9110 section 5.6.7's IMF-fixdate, the HTTP-date form a sender generates.
+const IMF_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
 
 export function clientRequest<T, E extends string, S extends number = never, Sp extends EndpointSpec = EndpointSpec<S>>(
   spec: (Sp & Unerased<Sp>) | undefined,
@@ -253,44 +303,48 @@ export function clientRequest<T, E extends string>(
     return Promise.resolve({ ok: false, failure: "invalid", status: 0 });
   }
   // The version a request is sent under judges its answer, whatever the
-  // bundle moves to while it is out (client-contract rule 5).
+  // bundle moves to while it is out.
   const sentWire = wireVersion;
   const sent: StorableSpec = {
     ...spec,
     path: req.path,
-    body: typeof req.body?.data === "string" ? { kind: "json", value: JSON.parse(req.body.data) as unknown } : spec.body,
+    ...(typeof req.body?.data === "string" ? { body: { kind: "json", value: JSON.parse(req.body.data) as unknown } } : {}),
   };
   recorded.push(sent);
   recordedOpts.push(opts);
   sentHeaders.push(new Headers(req.headers));
   // The answer is judged by what went out; the responder or the caller may
-  // edit either spec meanwhile (client-contract rules 5 and 6).
+  // edit either spec meanwhile.
   const method = req.method;
-  const validator = spec.ifNoneMatch;
+  const validator = req.ifNoneMatch;
   const answers = spec.answers;
   const answer = responder(sent);
   const headers = new Headers();
   for (const [name, value] of answer.headers ?? []) {
     headers.append(name, value);
   }
+  const header = retryAfter(headers);
+  const after = header === undefined ? {} : { retryAfterMs: header };
+  const unexpected = { ok: false, failure: "unexpected", status: answer.status, headers, ...after } as const;
+  const type = essence(headers.get("Content-Type"));
   const wire = headers.get("Wire-Version");
-  if (wire === null || !WIRE.test(wire)) {
-    return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
-  }
-  if (wire !== sentWire) {
+  const known = wire !== null && WIRE.test(wire);
+  if (known && wire !== sentWire) {
     wireChanges.push(wire);
-    if (!isRead(method)) {
-      return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
-    }
+  }
+  if (!known || (!isRead(method) && wire !== sentWire)) {
+    // Rule 4's exception: the binder answers wire_mismatch before any
+    // handler under every version, so that 409 is the API's own.
+    const env = known && answer.status === 409 && type === JSON_TYPE ? envelopeOf(answer.body) : undefined;
+    return Promise.resolve(env?.code === "wire_mismatch" ? refusal<E>(spec, answer.status, headers, env, header) : unexpected);
   }
   if (answer.status === 304) {
     return Promise.resolve(
-      validator !== undefined
+      method === "GET" && validator !== undefined
         ? { ok: true, status: 304, notModified: true, headers }
         : { ok: false, failure: "decode", status: 304, headers },
     );
   }
-  const type = essence(headers.get("Content-Type"));
   const decodeFailure = { ok: false, failure: "decode", status: answer.status, headers } as const;
   const shape = answer.status >= 200 && answer.status < 300 ? answers[answer.status] : undefined;
   if (shape !== undefined) {
@@ -312,16 +366,50 @@ export function clientRequest<T, E extends string>(
   if (answer.status < 400 || answer.status > 599) {
     return Promise.resolve(decodeFailure);
   }
-  if (type !== JSON_TYPE) {
-    return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
+  const envelope = type === JSON_TYPE ? envelopeOf(answer.body) : undefined;
+  return Promise.resolve(envelope === undefined ? unexpected : refusal<E>(spec, answer.status, headers, envelope, header));
+}
+
+// The envelope decodeEnvelope reads from body: a string as the body's
+// text, any other value as its JSON encoding.
+function envelopeOf(body: unknown): ErrorEnvelope | undefined {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  return text === undefined ? undefined : decodeEnvelope(new TextEncoder().encode(text));
+}
+
+// The Retry-After header in milliseconds: delay-seconds, or an HTTP-date, a
+// past one being 0; undefined for neither form.
+function retryAfter(h: Headers): number | undefined {
+  const v = h.get("Retry-After");
+  if (v !== null && /^\d+$/.test(v)) {
+    return Number(v) * 1000;
   }
-  const envelope = decodeEnvelope(answer.body);
-  if (envelope === undefined) {
-    return Promise.resolve({ ok: false, failure: "unexpected", status: answer.status, headers });
-  }
-  return Promise.resolve(
-    spec.codes.includes(envelope.code)
-      ? { ok: false, failure: "http", status: answer.status, code: envelope.code as E, envelope, headers }
-      : { ok: false, failure: "refused", status: answer.status, code: envelope.code, envelope, headers },
-  );
+  return v !== null && IMF_DATE.test(v) ? Math.max(0, Date.parse(v) - Date.now()) : undefined;
+}
+
+// Rule 7: http when the row's union lists the code, with the spec's flags,
+// refused otherwise; the envelope's retry_after_ms wins over the header.
+function refusal<E extends string>(
+  spec: StorableSpec,
+  status: number,
+  headers: Headers,
+  envelope: ErrorEnvelope,
+  header: number | undefined,
+): ClientResult<never, E> {
+  const code = envelope.code;
+  const ms = envelope.retry_after_ms ?? header;
+  const after = ms === undefined ? {} : { retryAfterMs: ms };
+  return spec.codes.includes(code)
+    ? {
+        ok: false,
+        failure: "http",
+        status,
+        code: code as E,
+        noEffect: spec.noEffect.includes(code),
+        preLookup: spec.preLookup.includes(code),
+        envelope,
+        headers,
+        ...after,
+      }
+    : { ok: false, failure: "refused", status, code, envelope, headers, ...after };
 }

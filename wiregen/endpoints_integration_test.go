@@ -199,7 +199,7 @@ func TestClientAgainstTransport(t *testing.T) {
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
 		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"startJob","route":"POST /api/jobs","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"],"noEffect":["job_capacity"],"preLookup":[]}`,
 		`startJob.codes ["job_capacity","internal_error"]`,
-		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
+		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","noEffect":true,"preLookup":false,"envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
 		`startJob.409 {"ok":false,"failure":"refused","status":409,"code":"not_listed","envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
 		`startJob.429.malformed {"ok":false,"failure":"unexpected","status":429,"headers":{}}`,

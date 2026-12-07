@@ -230,7 +230,7 @@ const write = () => notesRemove({ id: "n1" });
 const held = { ...notesRemoveEndpoint.request({ id: "n1" })! };
 const heldRead = { ...notesReadEndpoint.request({ id: "n1" })! };
 const edited = held as { method: string };
-const editedRead = heldRead as { ifNoneMatch?: string };
+const editedRead = heldRead as unknown as { ifNoneMatch?: string };
 const writeHeld = () => dispatch<undefined, string>(held, notesRemoveEndpoint.decode);
 const readHeld = () => dispatch<unknown, string>(heldRead, notesReadEndpoint.decode);
 const envelopeShaped = { code: "note_missing", message: "No such note.", remediation: "Pick another note.", request_id: "req-4" };
@@ -296,7 +296,7 @@ func TestWireVersionAuthority(t *testing.T) {
 		`write.bundle {"ok":true,"status":204,"changed":[]}`,
 		`write.absent {"ok":false,"status":204,"failure":"unexpected","changed":[]}`,
 		`write.other {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
-		`write.mismatch {"ok":false,"status":409,"failure":"unexpected","changed":["fedcba9876543210"]}`,
+		`write.mismatch {"ok":false,"status":409,"failure":"http","code":"wire_mismatch","changed":["fedcba9876543210"]}`,
 		`write.overlap.sent {"ok":true,"status":204,"changed":[]}`,
 		`write.overlap.new {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
 		`write.edited.method {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,

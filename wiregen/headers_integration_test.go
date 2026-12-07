@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const rowHeadersMain = `import { notesAuditEndpoint } from "./client.gen.js";
+const rowHeadersMain = `import { notesAuditEndpoint, type NotesAuditArgs } from "./client.gen.js";
 
 let reads = 0;
 const counted = { id: "n1", fixtureAs: "ann", get fixtureTrace() { reads++; return true; } };
@@ -15,7 +15,8 @@ const inherited = Object.assign(Object.create({ fixtureTrace: true }) as { fixtu
 for (const spec of [
   notesAuditEndpoint.request({ id: "n1", fixtureAs: "ann" }),
   notesAuditEndpoint.request({ id: "n1", fixtureAs: "ann", fixtureTrace: false }),
-  notesAuditEndpoint.request({ id: "n1", fixtureAs: "ann", fixtureTrace: undefined }),
+  // A JavaScript caller can pass undefined, which exactOptionalPropertyTypes keeps out of the type.
+  notesAuditEndpoint.request({ id: "n1", fixtureAs: "ann", fixtureTrace: undefined } as unknown as NotesAuditArgs),
   notesAuditEndpoint.request(inherited),
   notesAuditEndpoint.request(counted),
 ]) {

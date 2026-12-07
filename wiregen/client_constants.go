@@ -54,11 +54,15 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 			seen[er.Code] = true
 			// tableEndpoint refused a code the catalog lacks.
 			spec, _ := t.Catalog.Lookup(httpserver.ErrorCode(er.Code))
+			// The flags are the code's x-error-codes entry, as the spec's lists are.
+			noEffect, _ := er.entry["no_effect"].(bool)
+			preLookup, _ := er.entry["pre_lookup"].(bool)
 			codes = append(codes, er.Code)
-			entries = append(entries, "{ status: "+strconv.Itoa(spec.Status)+", remediation: "+tsQuote(spec.Remediation)+" }")
+			entries = append(entries, "{ status: "+strconv.Itoa(spec.Status)+", remediation: "+tsQuote(spec.Remediation)+
+				", noEffect: "+strconv.FormatBool(noEffect)+", preLookup: "+strconv.FormatBool(preLookup)+" }")
 		}
 	}
-	writeRecord(w, "Each error code a row answers, with its status and remediation.", "ERROR_CODES", codes, entries)
+	writeRecord(w, "Each error code a row answers: its status, remediation, noEffect and preLookup.", "ERROR_CODES", codes, entries)
 
 	kinds := make([]string, 0, len(t.Kinds))
 	sources := make([]string, 0, len(t.Kinds))
