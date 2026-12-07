@@ -76,7 +76,7 @@ func TestEnumsByType(t *testing.T) {
 	t.Run("a same-named type from another package is not the registered one", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome]()}, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]())
 		err := generateErr(t, r)
-		want := enumsPkg + "/b.Report.Thing: struct " + enumsPkg + "/b.Thing is not registered"
+		want := enumsPkg + "/b.Report.Thing: " + enumsPkg + "/b.Thing and " + enumsPkg + "/a.Thing both take the generated name Thing"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}

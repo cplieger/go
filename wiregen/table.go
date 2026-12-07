@@ -51,11 +51,6 @@ func (g *generator) fromTable() error {
 		}
 	}
 	g.errorEnvelope = TypeRef[httpwire.Envelope]()
-	for _, wt := range []Type{TypeRef[httpwire.FieldError](), TypeRef[httpwire.FieldRange](), TypeRef[httpwire.Upstream]()} {
-		if !slices.Contains(g.Types, wt) {
-			g.Types = append(g.Types, wt)
-		}
-	}
 	if unit := StringEnum[httpwire.RangeUnit](); !slices.ContainsFunc(g.Enums, func(e EnumRef) bool { return e.Type == unit.Type }) {
 		g.Enums = append(g.Enums, unit)
 	}

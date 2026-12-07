@@ -351,11 +351,13 @@ func TestOptionalEnumField(t *testing.T) {
 	}
 }
 
-func TestMapOfUnregisteredStruct(t *testing.T) {
-	r := edgesReg(wiregen.TypeRef[edges.MapOfUnregistered]())
-	_, err := r.typesFile(t.Context())
-	if want := edgesPkg + ".MapOfUnregistered.Data: map value: struct " + edgesPkg + ".EmbedPtrBase is not registered"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("err = %v, want it to contain %q", err, want)
+// A struct a map value names is generated as if listed.
+func TestMapOfUnlistedStruct(t *testing.T) {
+	out := mustGen(t, edgesReg(wiregen.TypeRef[edges.MapOfUnregistered]()).typesFile)
+	for _, want := range []string{"data: { [key: string]: EmbedPtrBase };", "export interface EmbedPtrBase {"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("types file lacks %q:\n%s", want, out)
+		}
 	}
 }
 

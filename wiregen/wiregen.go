@@ -59,9 +59,10 @@ type Const struct {
 }
 
 // Registry is the wire contract: the table, types, enums, unions and events
-// to generate from. Generate reads it and never modifies it. Every type a
-// row, an event or a union names is generated as if listed in
-// Types. A registry with no Table writes types only, and no client.
+// to generate from. Generate reads it and never modifies it. Every struct or
+// named map a row, an event, a union or a listed type reaches through its
+// fields, at any depth, is generated as if listed in Types. A registry with
+// no Table writes types only, and no client.
 type Registry struct {
 	// Table is an app's derived httpwire table (the result of
 	// httpwire.Derive): each row generates one
@@ -208,10 +209,10 @@ type generator struct {
 	// client holds; buildGenFiles sets it before rendering any file.
 	wireVersion string
 	Registry
-	o options
-	// registered counts the leading Types the registry, or a Table's
-	// envelope, lists; registerTypes appends the referenced ones after them.
-	registered int
+	// bareNames maps every registered type's and enum's bare name to its
+	// package; the engine claims a reached type's name in it.
+	bareNames map[string]string
+	o         options
 }
 
 // enumDef is one registered enum's package and wire members, in declaration
@@ -294,10 +295,10 @@ func (g *generator) registerNames() error {
 	if err := g.nameInstances(); err != nil {
 		return err
 	}
-	seen, err := g.registerTypes()
-	if err != nil {
+	if err := g.registerTypes(); err != nil {
 		return err
 	}
+	seen := g.bareNames
 	g.enums = make(map[string]enumDef, len(g.Enums))
 	for _, ref := range g.Enums {
 		if role, ok := g.typeRoles[ref.Type.Name]; ok && g.typeNames[ref.Type.Name] == ref.Type.PkgPath {
@@ -308,21 +309,21 @@ func (g *generator) registerNames() error {
 		}
 		g.enums[ref.Type.Name] = enumDef{pkgPath: ref.Type.PkgPath}
 	}
-	return g.checkTypeArguments()
+	return nil
 }
 
 // registerTypes fills typeNames from Types, then appends each type the
 // endpoints, events, unions and the error envelope name that Types lacks, and
-// records each referenced type's first role. It returns the bare names taken,
-// for the enums to share.
-func (g *generator) registerTypes() (map[string]string, error) {
-	g.registered = len(g.Types)
+// records each referenced type's first role, filling bareNames for the enums
+// to share.
+func (g *generator) registerTypes() error {
 	g.typeNames = make(map[string]string, len(g.Types))
 	g.typeRoles = map[string]string{}
 	seen := make(map[string]string, len(g.Types)+len(g.Enums))
+	g.bareNames = seen
 	for _, wt := range g.Types {
 		if err := g.registerName(seen, "type", wt); err != nil {
-			return nil, err
+			return err
 		}
 		g.typeNames[wt.Name] = wt.PkgPath
 	}
@@ -338,13 +339,13 @@ func (g *generator) registerTypes() (map[string]string, error) {
 			continue
 		}
 		if err := g.registerName(seen, ref.role, ref.wt); err != nil {
-			return nil, err
+			return err
 		}
 		g.typeNames[ref.wt.Name] = ref.wt.PkgPath
 		g.typeRoles[ref.wt.Name] = ref.role
 		g.Types = append(g.Types, ref.wt)
 	}
-	return seen, nil
+	return nil
 }
 
 // typeReference is a type the registry names outside Types, with the role

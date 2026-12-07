@@ -4,7 +4,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 
 ## Field rules
 
-- A registered type is a struct or a named map (see [Named maps](#named-maps)), or an instantiation of a generic one (see [Generic types](#generic-types)). Register an enum with `StringEnum` or `TextEnum`.
+- A registered type is a struct or a named map (see [Named maps](#named-maps)), or an instantiation of a generic one (see [Generic types](#generic-types)). Every struct or named map a registered type, row, event or union reaches through its fields, at any depth, is generated as if registered, so `Types` lists only the roots nothing else reaches. Register an enum with `StringEnum` or `TextEnum`.
 - Doc comments on registered structs and their fields become `/** ... */` JSDoc on the generated interfaces and union cases. The text is go/ast's (`CommentGroup.Text`), so tool directive lines are left out by Go's own rule (`//go:generate`, `//nolint:...`, `//deadset:ignore ...`, `//line`, `//export`), and so are the space forms `// nolint` and `// #nosec` that linters also read. A `//` paragraph break becomes a blank JSDoc line, and a field's JSDoc is indented with the field.
 - Unexported fields are skipped, as `encoding/json` skips them. An embedded struct, exported or not, is flattened with the promotion rules of `encoding/json`: the shallowest field wins, a tagged field beats an untagged one at the same depth, and a field reached through two sibling embeds at the same depth is dropped as ambiguous.
 - A field with no `json` tag takes the name `encoding/json` gives it, its Go name. With `WithRequireJSONTags(true)` such a field is a generation error naming its path. A tag name may hold letters, digits, spaces and the punctuation `!#$%&()*+-./:;<=>?@[]^_{|}~`.
@@ -26,11 +26,10 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 
 - a `time.Duration`, which `encoding/json` writes as integer nanoseconds. Send an `int64` of milliseconds instead, named with an `_ms` suffix.
 - an interface or `any`, named or not. Use `json.RawMessage`.
-- an inline anonymous struct. Declare and register a named struct.
-- a named struct that is not registered.
+- an inline anonymous struct. Declare a named struct.
 - a type implementing `json.Marshaler`, whose output can take any shape. Send a plain wire type of your own instead, converted at the handler; `time.Time` and `json.RawMessage`, which wiregen reads itself, are not refused.
 - a type with a pointer-receiver `MarshalText`, which `encoding/json` calls only for addressable values, so one field encodes two ways.
-- a registered struct implementing `json.Marshaler` or `encoding.TextMarshaler`, through its own methods or promoted ones such as an embedded `time.Time`'s, since `encoding/json` writes the marshaler's output and not its fields. Map it instead.
+- a registered struct implementing `json.Marshaler` or `encoding.TextMarshaler`, through its own methods or promoted ones such as an embedded `time.Time`'s, since `encoding/json` writes the marshaler's output and not its fields. Drop the method, or send a plain wire type of your own.
 - the `,string` option on a field it does not apply to, which `encoding/json` ignores, or on a bounded type, whose bounds do not describe the text.
 - a tag name with a character outside the set above, such as a backslash, a quote or `€`, which the Go releases' `encoding/json` implementations read differently.
 - a fixed-size array, a channel, a function, a complex number or an `unsafe.Pointer`.
@@ -192,7 +191,7 @@ A registered named map type, `type Settings map[string]json.RawMessage`, is a bo
 - The types file carries `export type Settings = { [key: string]: unknown };`, with the type's doc comment.
 - The decoder refuses a body that is not an object and decodes each value with the value's decoder. `null` reads as `{}`, as for a map field, because encoding/json writes a nil map as `null`.
 - The OpenAPI component is `{"type": "object", "additionalProperties": <the value's schema>}`, with a separate request form when the value's schema differs by direction. A body, field or element of the map admits `null` where encoding/json writes or reads a nil map as `null`. An `omitempty` field of the map admits it only in a request form, since encoding/json never writes it as `null`; an `omitempty` pointer to the map admits it in a response too, because a non-nil pointer to a nil map is written as `null`.
-- A field whose type is a registered named map references it by name, as a field of a registered struct does: its TypeScript alias, its decoder, its `$ref` and its arbitrary, with a map field's null rule. That is also how a named map reaches itself, `type Tree map[string]Tree`. An unregistered named map or slice that reaches itself is refused, since it would be planned inline without end: register the map, or route a slice's cycle through a registered struct or named map. Two nested instances of one unregistered generic map or slice type, such as `G[G[int]]`, are two types and plan inline.
+- A field whose type is a named map references it by name, as a field of a struct does: its TypeScript alias, its decoder, its `$ref` and its arbitrary, with a map field's null rule. A named map a field reaches is generated as if listed in `Types`. That is also how a named map reaches itself, `type Tree map[string]Tree`. A named slice that reaches itself is refused, since it would be planned inline without end: route its cycle through a struct or named map. Two nested instances of one generic map type, such as `G[G[int]]`, are two types, `G_G_int` and `G_int`; two of a generic slice, `GL[GL[string]]`, plan inline as `string[][]`.
 
 A union or an endpoint's `Params` or `Query` cannot be a named map, because both need a struct's fields.
 
@@ -213,9 +212,9 @@ A registered type argument contributes its bare Go name, a builtin its predeclar
 
 The name joins Go names with `_`, so it is a valid TypeScript identifier and edge identifier. An OpenAPI component name must also hold only ASCII letters, digits, `.`, `-` and `_`, so a non-ASCII Go name in it, as in `List[Maß]`, is refused when OpenAPI files are written ([Identifiers](#identifiers)). The name depends only on Go names, so every run derives the same one. The `_` separator keeps it apart from an ordinary Go name such as `ListPeer`, and since Go names rarely hold `_`, two types rarely derive one name. When they do, `Generate` refuses both, naming each Go type: two instantiations such as `Pair[A_B, C]` and `Pair[A, B_C]`, or an instantiation and a registered type or enum whose name it takes, such as a struct named `List_Peer` in any package.
 
-- Each type argument is a builtin (`string`, `bool`, an integer or a float type) or a registered type: a struct, a named map, an enum or a registered instantiation. Any other argument, such as `*Peer`, `[]Peer`, `any`, `time.Time`, an unregistered struct or an unregistered instantiation, is refused with an error naming it; declare and register a named type in its place.
+- Each type argument is a builtin (`string`, `bool`, an integer or a float type) or a named type: a struct, a named map, an enum or an instantiation, generated as if listed. Any other argument, such as `*Peer`, `[]Peer`, `any` or `time.Time`, is refused with an error naming it; declare a named type in its place. An argument of an enum type that is not registered is a plain `string`, as such a field is.
 - An instantiation's fields follow the [field rules](#field-rules) with each type parameter read as its argument: in `Slot[Peer]`, a `Val *T` field with no omit option is `val: Peer | null`, and a `wiregen:"const=slot"` field is `kind: "slot"`.
-- A field whose type is a registered instantiation references it by name, as a field of a registered struct does. A field whose type is an unregistered instantiation of a generic struct is refused, and one of a generic named map or slice is planned inline, as [Named maps](#named-maps) describes.
+- A field whose type is an instantiation of a generic struct or named map references it by name, as a field of a struct does, and the instantiation is generated as if listed; one of a generic slice is planned inline, as [Named maps](#named-maps) describes.
 - An instantiation that reaches itself, such as `Tree[int]` with a `Kids []Tree[T]` field, references its own type, `kids: Tree_int[]`, as a registered struct that reaches itself does.
 - The type's and fields' doc comments come from the generic declaration, and its deadset edges pair each instantiation with that declaration: `wiregen/List_Peer` provides `List` and `wiregen/List_Peer/Items` provides `List.Items`, as deadset records a generic type's fields on its declaration.
 

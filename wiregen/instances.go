@@ -244,24 +244,6 @@ func (g *generator) nameInstance(wt *Type, declared map[string]Type) error {
 	return nil
 }
 
-// checkTypeArguments refuses an instantiation whose type argument is
-// neither a builtin nor a registered type or enum, which would leave the
-// argument's own TS type ungenerated.
-func (g *generator) checkTypeArguments() error {
-	for _, name := range slices.Sorted(maps.Keys(g.instances)) {
-		sp := g.instances[name]
-		for i := range sp.args {
-			arg := &sp.args[i]
-			def, enum := g.enums[arg.name]
-			if arg.pkg == "" || g.isRegisteredType(arg) || enum && def.pkgPath == arg.pkg {
-				continue
-			}
-			return fmt.Errorf("wiregen: type argument %s of %s is neither a builtin nor a registered type or enum; register it", arg.text(), sp.text())
-		}
-	}
-	return nil
-}
-
 // isRegisteredType reports whether s is the registered type its wire name
 // keys: a declared type is never an instantiation sharing its name.
 func (g *generator) isRegisteredType(s *typeSpelling) bool {

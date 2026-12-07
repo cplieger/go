@@ -15,17 +15,11 @@ type HasDuration struct {
 	Timeout time.Duration `json:"timeout"`
 }
 
-// Unregistered is never registered.
-type Unregistered struct {
-	X int `json:"x"`
-}
-
 // Unknowns holds one field of each shape with no checked TS type.
 type Unknowns struct {
-	Any        any             `json:"any"`
-	Iface      fmt.Stringer    `json:"iface"`
-	Inline     struct{ X int } `json:"inline"`
-	Unresolved Unregistered    `json:"unresolved"`
+	Any    any             `json:"any"`
+	Iface  fmt.Stringer    `json:"iface"`
+	Inline struct{ X int } `json:"inline"`
 }
 
 // Level encodes through a value-receiver MarshalText.

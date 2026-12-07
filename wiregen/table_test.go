@@ -735,8 +735,8 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 		want string
 	}{
 		{name: "an app Envelope", typ: wiregen.TypeRef[namesakes.Envelope](), want: `name "Envelope" is registered from two packages`},
-		{name: "an app FieldError", typ: wiregen.TypeRef[namesakes.FieldError](), want: `name "FieldError" is registered from two packages`},
-		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: `name "Upstream" is registered from two packages`},
+		{name: "an app FieldError", typ: wiregen.TypeRef[namesakes.FieldError](), want: "github.com/cplieger/go/httpwire.FieldError and github.com/cplieger/go/wiregen/v3/testdata/namesakes.FieldError both take the generated name FieldError"},
+		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: "github.com/cplieger/go/httpwire.Upstream and github.com/cplieger/go/wiregen/v3/testdata/namesakes.Upstream both take the generated name Upstream"},
 		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "both take the name List_Note"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

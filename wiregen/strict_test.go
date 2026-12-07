@@ -53,9 +53,9 @@ func TestStrictRefusesDuration(t *testing.T) {
 func TestStrictRefusesUnknown(t *testing.T) {
 	t.Run("one call reports every unknown shape", func(t *testing.T) {
 		err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Unknowns]()))
-		wantRefusals(t, err, "Unknowns.Any", "Unknowns.Iface", "Unknowns.Inline", "Unknowns.Unresolved")
-		if err != nil && !strings.Contains(err.Error(), "4 field(s)") {
-			t.Errorf("want a count of 4:\n%v", err)
+		wantRefusals(t, err, "Unknowns.Any", "Unknowns.Iface", "Unknowns.Inline")
+		if err != nil && !strings.Contains(err.Error(), "3 field(s)") {
+			t.Errorf("want a count of 3:\n%v", err)
 		}
 	})
 	t.Run("every other unencodable shape is refused", func(t *testing.T) {
@@ -124,9 +124,9 @@ func TestStrictMarshalers(t *testing.T) {
 	})
 	t.Run("a wrong-signature MarshalText is no marshaler", func(t *testing.T) {
 		err := generateErr(t, strictReg(nil, wiregen.TypeRef[strict.Codecs]()))
-		wantRefusals(t, err, "Codecs.Item", "Codecs.Raw", "Codecs.ByKey")
-		if err != nil && (strings.Contains(err.Error(), "Codecs.ID") || strings.Contains(err.Error(), "Codecs.Name")) {
-			t.Errorf("a text-marshaled array or a plain string is refused:\n%v", err)
+		wantRefusals(t, err, "Codecs.Raw", "Codecs.ByKey")
+		if err != nil && (strings.Contains(err.Error(), "Codecs.ID") || strings.Contains(err.Error(), "Codecs.Name") || strings.Contains(err.Error(), "Codecs.Item")) {
+			t.Errorf("a text-marshaled array, a plain string or a struct with no marshaler is refused:\n%v", err)
 		}
 	})
 	t.Run("a text-marshaled array and a plain string pass", func(t *testing.T) {

@@ -153,12 +153,17 @@ func TestMapType_Recursion(t *testing.T) {
 	}
 }
 
-// An unregistered named map that reaches itself cannot be planned inline, so
-// the field is refused with the fix.
-func TestMapType_UnregisteredSelfMapIsRefused(t *testing.T) {
+// An unlisted named map that reaches itself is generated as if listed, so
+// the field references it by name.
+func TestMapType_UnlistedSelfMap(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.HasLoop]()}
-	requireGenerateError(t, r, "github.com/cplieger/go/wiregen/v3/testdata/maps.Loop reaches itself; register it, so it is referenced by name")
+	out := mustGen(t, r.typesFile)
+	for _, want := range []string{"loop: Loop;", "export type Loop = { [key: string]: Loop };"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("types file lacks %q:\n%s", want, out)
+		}
+	}
 }
 
 // A map body's element path names the body itself, with no trailing dot.
@@ -298,29 +303,27 @@ func TestMapType_RoleShape(t *testing.T) {
 	}
 }
 
-// Nested instances of one generic map or slice are two types, not a cycle;
-// an instance that reaches itself, or a slice that does, is refused with the
-// fix its shape takes.
+// Nested instances of one generic map are two generated types and of one
+// slice two inline levels, not a cycle; a map instance that reaches itself is
+// referenced by name, and a slice that does is refused with the fix.
 func TestMapType_GenericsAndSelfSlices(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
 	ok := newTestRegistry()
 	ok.Types = []wiregen.Type{wiregen.TypeRef[maps.Nested]()}
 	types := mustGen(t, ok.typesFile)
-	for _, want := range []string{"maps: { [key: string]: { [key: string]: number } };", "slices: string[][];"} {
+	for _, want := range []string{"maps: G_G_int;", "export type G_G_int = { [key: string]: G_int };", "export type G_int = { [key: string]: number };", "slices: string[][];"} {
 		if !strings.Contains(types, want) {
 			t.Errorf("types file missing %q:\n%s", want, types)
 		}
 	}
 	loop := newTestRegistry()
 	loop.Types = []wiregen.Type{wiregen.TypeRef[maps.HasGLoop]()}
-	requireGenerateError(t, loop, pkg+".GLoop[int] reaches itself; register it, so it is referenced by name")
-	loop.Types = append(loop.Types, wiregen.TypeRef[maps.GLoop[int]]())
 	if got := ifaceBody(mustGen(t, loop.typesFile), "HasGLoop"); !strings.Contains(got, "loop: GLoop_int;") {
 		t.Errorf("HasGLoop.loop should reference the registered GLoop[int], got:\n%s", got)
 	}
 	sl := newTestRegistry()
 	sl.Types = []wiregen.Type{wiregen.TypeRef[maps.HasSL]()}
-	requireGenerateError(t, sl, pkg+".SL reaches itself, which no inline shape can hold; route the cycle through a registered struct or named map")
+	requireGenerateError(t, sl, pkg+".SL reaches itself, which no inline shape can hold; route the cycle through a struct or named map")
 }
 
 // A bounded map value is checked at the body's path, with no trailing dot.

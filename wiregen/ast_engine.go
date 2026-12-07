@@ -123,7 +123,7 @@ func (fi *fieldInfo) refuse(reason string) {
 type astEngine struct {
 	byName map[string]*typeInfo
 	pkgs   map[string]*packages.Package
-	// expanding holds the unregistered named types being planned inline, so
+	// expanding holds the named slices and scalars being planned inline, so
 	// one that reaches itself is refused rather than expanded without end.
 	expanding map[string]bool
 	gen       *generator
@@ -169,15 +169,13 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		return nil, err
 	}
 
-	for _, wt := range g.Types {
-		ti, err := e.resolveType(wt, allPkgs)
-		if err != nil {
-			return nil, err
-		}
-		e.byName[wt.Name] = ti
-		e.types = append(e.types, ti)
+	if err := e.resolvePending(); err != nil {
+		return nil, err
 	}
 	if err := e.resolveUnions(); err != nil {
+		return nil, err
+	}
+	if err := e.resolvePending(); err != nil {
 		return nil, err
 	}
 	if err := e.rankEnds(); err != nil {
@@ -199,6 +197,21 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	return e, nil
+}
+
+// resolvePending resolves every type in Types not yet resolved, in order:
+// resolving one appends each type its fields reach to Types.
+func (e *astEngine) resolvePending() error {
+	for len(e.types) < len(e.gen.Types) {
+		wt := e.gen.Types[len(e.types)]
+		ti, err := e.resolveType(wt, e.pkgs)
+		if err != nil {
+			return err
+		}
+		e.byName[wt.Name] = ti
+		e.types = append(e.types, ti)
+	}
+	return nil
 }
 
 // refuseUndecodable refuses each field encoding/json cannot decode in a type
@@ -1097,6 +1110,13 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		return
 	}
 	codec := marshalCodec(ut)
+	if !registered && codec == codecPlain && structOrMap(ut) {
+		if why := e.registerReached(ut); why != "" {
+			fi.refuse(why)
+			return
+		}
+		key, fullName, registered = e.gen.namedRef(ut)
+	}
 	if registered {
 		e.referenceRegistered(ut, key, fullName, codec, fi)
 		return
@@ -1106,10 +1126,6 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		fi.Kind, fi.TSType = kindString, tsString
 		fi.needDecoder(ut)
 	case codecPlain:
-		if _, ok := ut.Underlying().(*types.Struct); ok {
-			fi.refuse("struct " + fullName + " is not registered")
-			return
-		}
 		if !e.resolveInline(ut, fullName, fi) {
 			return
 		}
@@ -1121,19 +1137,52 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 	e.applyBounds(ut, fullName, fi)
 }
 
-// resolveInline plans an unregistered named type's underlying type into fi,
-// refusing one that reaches itself, which would expand without end: a
-// registered one is a reference. The key is the instance, so G[G[int]] is two
-// types, not a cycle; the checker refuses an instantiation cycle, so a
-// recursive generic repeats one instance. It reports whether fi was planned.
+// structOrMap reports whether named type t is a struct or a map, which a
+// field reaching it registers.
+func structOrMap(t *types.Named) bool {
+	switch t.Underlying().(type) {
+	case *types.Struct, *types.Map:
+		return true
+	}
+	return false
+}
+
+// registerReached registers the struct or named map ut a field reaches as if
+// Types listed it, so resolvePending resolves it; it returns why it cannot:
+// its generated name is another type's, or TypeScript reserves it.
+func (e *astEngine) registerReached(ut *types.Named) string {
+	g := e.gen
+	sp, ok := spellingOf(ut)
+	if !ok {
+		return types.TypeString(ut, nil) + " has a type argument no generated name can spell; declare a named type for it"
+	}
+	name := sp.wireName()
+	if prev, taken := g.bareNames[name]; taken {
+		other := prev + "." + name
+		if inst, generic := g.instances[name]; generic {
+			other = inst.text()
+		}
+		return sp.text() + " and " + other + " both take the generated name " + name + "; rename one of the Go types"
+	}
+	if g.o.tsDir != "" && tsReservedWords[name] {
+		return sp.text() + " takes the TS name " + name + ", which TypeScript reserves; rename the Go type"
+	}
+	if len(sp.args) > 0 {
+		g.instances[name] = sp
+	}
+	g.bareNames[name], g.typeNames[name] = sp.pkg, sp.pkg
+	g.Types = append(g.Types, Type{PkgPath: sp.pkg, Name: name})
+	return ""
+}
+
+// resolveInline plans an unregistered named slice or scalar's underlying
+// type into fi, refusing a slice that reaches itself, which would expand
+// without end. The key is the instance, so GL[GL[int]] is two types, not a
+// cycle. It reports whether fi was planned.
 func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInfo) bool {
 	key := types.TypeString(ut, nil)
 	if e.expanding[key] {
-		if _, isMap := ut.Underlying().(*types.Map); isMap {
-			fi.refuse(fullName + " reaches itself; register it, so it is referenced by name")
-		} else {
-			fi.refuse(fullName + " reaches itself, which no inline shape can hold; route the cycle through a registered struct or named map")
-		}
+		fi.refuse(fullName + " reaches itself, which no inline shape can hold; route the cycle through a struct or named map")
 		return false
 	}
 	e.expanding[key] = true

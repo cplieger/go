@@ -326,24 +326,9 @@ func TestGenerics_Refusals(t *testing.T) {
 			[]string{genericsPkg + "/other.List_Peer", inst("List[" + genericsPkg + ".Peer]")},
 		},
 		{
-			"an unregistered struct argument",
-			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Unregistered]]()},
-			[]string{"type argument " + inst("Unregistered"), inst("List[" + genericsPkg + ".Unregistered]")},
-		},
-		{
 			"a pointer argument",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[*generics.Peer]]()},
 			[]string{"type argument *" + inst("Peer")},
-		},
-		{
-			"an unregistered instantiation argument",
-			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.List[generics.Peer]]]()},
-			[]string{"type argument " + inst("List["+genericsPkg+".Peer]")},
-		},
-		{
-			"an unregistered enum argument",
-			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
-			[]string{"type argument " + inst("Status"), inst("List[" + genericsPkg + ".Status]")},
 		},
 		{
 			"a complex argument",
@@ -351,19 +336,14 @@ func TestGenerics_Refusals(t *testing.T) {
 			[]string{"type argument complex128"},
 		},
 		{
-			"an unregistered instantiation as a field",
-			[]wiregen.Type{wiregen.TypeRef[generics.HasUnregistered]()},
-			[]string{inst("List[string]") + " is not registered"},
-		},
-		{
 			"a field instance whose argument is another package's namesake",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]](), wiregen.TypeRef[generics.HasOtherPeers]()},
-			[]string{inst("List["+genericsPkg+"/other.Peer]") + " is not registered"},
+			[]string{inst("List["+genericsPkg+"/other.Peer]") + " and " + inst("List["+genericsPkg+".Peer]") + " both take the generated name List_Peer"},
 		},
 		{
 			"a field instance whose derived name a declared type holds",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List_Peer](), wiregen.TypeRef[generics.HasPeerList]()},
-			[]string{inst("List["+genericsPkg+".Peer]") + " is not registered"},
+			[]string{inst("List["+genericsPkg+".Peer]") + " and " + inst("List_Peer") + " both take the generated name List_Peer"},
 		},
 		{
 			"the generic declaration itself",
@@ -398,18 +378,67 @@ func TestGenerics_Refusals(t *testing.T) {
 			requireGenerateError(t, r, tc.wants...)
 		})
 	}
-	t.Run("an enum argument whose namesake of another package is registered", func(t *testing.T) {
-		r := newTestRegistry()
-		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[other.Status]()}
-		r.Types = []wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()}
-		requireGenerateError(t, r, "type argument "+inst("Status"), inst("List["+genericsPkg+".Status]"))
-	})
 	t.Run("a derived name taken by an enum", func(t *testing.T) {
 		r := newTestRegistry()
 		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[generics.Pair_int_int]()}
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Pair[int, int]]()}
 		requireGenerateError(t, r, inst("Pair_int_int")+" and "+inst("Pair[int,int]")+" both take the name Pair_int_int")
 	})
+}
+
+// An instantiation a listed type reaches, and a type argument its fields
+// reach, are generated as if listed; an unregistered enum argument is the
+// string it is, as an unregistered enum field is, even when another
+// package's namesake is a registered enum.
+func TestGenerics_ReachedInstances(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		enums []wiregen.EnumRef
+		types []wiregen.Type
+		wants []string
+	}{
+		{
+			"a struct argument",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Unregistered]]()},
+			[]string{"export interface List_Unregistered {", "items: Unregistered[];", "export interface Unregistered {"},
+		},
+		{
+			"an instantiation argument",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.List[generics.Peer]]]()},
+			[]string{"export interface List_List_Peer {", "items: List_Peer[];", "export interface List_Peer {", "items: Peer[];", "export interface Peer {"},
+		},
+		{
+			"an instantiation as a field",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.HasUnregistered]()},
+			[]string{"names: List_string;", "export interface List_string {", "items: string[];"},
+		},
+		{
+			"an unregistered enum argument",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
+			[]string{"export interface List_Status {", "items: string[];"},
+		},
+		{
+			"an enum argument whose namesake of another package is registered",
+			[]wiregen.EnumRef{wiregen.StringEnum[other.Status]()},
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
+			[]string{"export interface List_Status {", "items: string[];"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRegistry()
+			r.Enums, r.Types = tc.enums, tc.types
+			out := mustGen(t, r.typesFile)
+			for _, want := range tc.wants {
+				if !strings.Contains(out, want) {
+					t.Errorf("types file lacks %q:\n%s", want, out)
+				}
+			}
+		})
+	}
 }
 
 // A collision with an instantiation's derived name names the instantiation by
