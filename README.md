@@ -30,6 +30,7 @@ Nothing here imports a cplieger repository outside this one.
 | --- | --- |
 | [`httpclient`](httpclient) | Makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in. |
 | [`callgate`](callgate) | Sends every call your Go app makes to an upstream service through one gate that refuses calls while a rate limit holds, stops sending a refused credential, caps your writes and tells you whether a failed write may have run. |
+| [`callwire`](callwire) | Answers your API's clients when a callgate gate refused a call, as an httpwire error with its `Retry-After`, and declares the refusal codes for your catalog. |
 | [`httpcache`](httpcache) | Makes your Go client's repeated GET requests cost less: when the server answers `304 Not Modified`, the answer comes from memory. |
 | [`httpserver`](httpserver) | Hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, and serves a single-page app under a strict Content-Security-Policy. |
 | [`httpwire`](httpwire) | Declares your Go app's JSON API once, as a table of rows that binds typed handlers, answers one error envelope and replays idempotent writes, with a matching TypeScript decoder for the browser. |
