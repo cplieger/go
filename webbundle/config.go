@@ -36,9 +36,9 @@ var defaultPackages = []string{"@cplieger/*"}
 // each entry's path in the slash form esbuild's metafile names it by.
 type build struct {
 	define     map[string]string
-	icon       *iconArt     // nil is no icon
-	maskable   *iconArt     // nil is no maskable icon
-	manifest   *appManifest // nil writes none
+	pngs       map[IconPurpose]map[int]string // IconPNGs' slash paths under Src, by purpose and size
+	manifest   *appManifest                   // nil writes none
+	icon       string                         // Icon's slash path under Src; "" is no icon
 	src        string
 	out        string
 	apiPrefix  string

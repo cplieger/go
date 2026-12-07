@@ -16,20 +16,19 @@ import (
 // and what it holds.
 //
 // Manifest's members pass through to the built manifest, which gains
-// "icons" from Icon and MaskableIcon; each "src" member names a file by its
+// "icons" from IconPNGs; each "src" member names a file by its
 // path from the manifest's folder, written as a hashed asset and named by
 // its served URL. Its id, start_url, scope, shortcut urls and
 // share_target.action are root-relative, and all but id lie inside scope.
 type Config struct {
 	Define         map[string]string  // esbuild defines, each value JSON
-	IconPNGs       map[IconPNG]string // committed PNGs under Src, copied instead of rendered; nil renders
+	IconPNGs       map[IconPNG]string // Icon's committed PNGs under Src, each at its key's purpose and size
 	Src            string             // the static-src root, holding package.json and node_modules
 	Out            string             // the output tree the UI package embeds, replaced whole
 	PagesFile      string             // the TypeScript page table under Src; "" is "pages.gen.ts"
 	APIPrefix      string             // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
 	PageCorpusFile string             // the page corpus under Src; "" is "pages.corpus.gen.json"
-	Icon           string             // the app's icon, an SVG under Src; "" is none
-	MaskableIcon   string             // an SVG under Src drawn for a mask, listed only in the manifest; "" is none
+	Icon           string             // the app's icon, an SVG under Src linked as the tab icon, with IconPNGs; "" is none
 	Manifest       string             // the web app manifest, a JSON file under Src; "" writes none
 	Shells         []string           // the shells under Src; nil is ["index.html"]
 	Entries        []Entry
@@ -37,20 +36,24 @@ type Config struct {
 	Packages       []string          // npm packages a bundle may include; nil is ["@cplieger/*"]
 }
 
-// IconPNG names one PNG Build writes for the icons: Icon's at 32, 180, 192
-// and 512 px, MaskableIcon's at 192 and 512 px.
+// IconPNG keys one committed PNG of Config.IconPNGs. PurposeAny needs one
+// at each of 32, 180, 192 and 512 px; PurposeMaskable and PurposeMonochrome
+// are each optional, need the manifest, and then need one at each of 192
+// and 512 px.
 type IconPNG struct {
 	Purpose IconPurpose
 	Size    int // in px, the PNG being square
 }
 
-// IconPurpose is the purpose a manifest lists an icon with.
+// IconPurpose is the purpose a manifest lists an icon with
+// (https://www.w3.org/TR/appmanifest/#purpose-member).
 type IconPurpose string
 
 // The icon purposes.
 const (
-	PurposeAny      IconPurpose = ""         // Icon's PNGs, listed with no purpose, which is "any"
-	PurposeMaskable IconPurpose = "maskable" // MaskableIcon's PNGs, listed as "maskable"
+	PurposeAny        IconPurpose = ""           // the tab and touch icons, and listed with no purpose, which is "any"
+	PurposeMaskable   IconPurpose = "maskable"   // drawn inside a mask's safe zone, listed only in the manifest
+	PurposeMonochrome IconPurpose = "monochrome" // one colour on transparency the platform tints, listed only in the manifest
 )
 
 // EntryKind is how an entry is built.

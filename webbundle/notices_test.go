@@ -379,11 +379,15 @@ func TestNoticesOfFilesUnderSrc(t *testing.T) {
 	})
 	t.Run("IconFolder", func(t *testing.T) {
 		t.Parallel()
-		c := newFixture(t, files{"brand/icon.svg": fixtureMark, "brand/LICENSE": "brand licence\n"})
-		c.Icon = "brand/icon.svg"
+		tree := files{"brand/icon.svg": fixtureMark, "brand/LICENSE": "brand licence\n", "icons/NOTICE": "icons notice\n"}
+		names := committedPNGs(t, tree, anyPNGs)
+		c := newFixture(t, tree)
+		c.Icon, c.IconPNGs = "brand/icon.svg", names
 		mustBuild(t, c)
-		if got := string(readFile(t, c.Out, "licenses/brand/LICENSE")); got != "brand licence\n" {
-			t.Errorf("licenses/brand/LICENSE = %q, want the icon folder's notice", got)
+		for name, want := range map[string]string{"licenses/brand/LICENSE": "brand licence\n", "licenses/icons/NOTICE": "icons notice\n"} {
+			if got := string(readFile(t, c.Out, name)); got != want {
+				t.Errorf("%s = %q, want the notice beside the icon's files", name, got)
+			}
 		}
 	})
 	t.Run("FolderNamedLikeAPackageVersion", func(t *testing.T) {

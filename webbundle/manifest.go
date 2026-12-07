@@ -85,7 +85,7 @@ func checkManifest(doc map[string]any) error {
 		}
 	}
 	if _, ok := doc["icons"]; ok {
-		return errors.New(`it holds "icons"; Build writes them from Config.Icon and Config.MaskableIcon`)
+		return errors.New(`it holds "icons"; Build writes them from Config.IconPNGs`)
 	}
 	return checkManifestURLs(doc)
 }
