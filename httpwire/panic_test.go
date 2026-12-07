@@ -65,8 +65,8 @@ func TestPanicAnswersInternalError(t *testing.T) {
 			if rec.Header().Get("Wire-Version") == "" || rec.Header().Get("X-Request-Id") == "" {
 				t.Errorf("headers = %v, want Wire-Version and X-Request-Id", rec.Header())
 			}
-			if !sink.has("ERROR", "panic", "row="+tc.row, "the handler failed") {
-				t.Errorf("log = %q, want the panic logged at ERROR with its row", sink.all())
+			if !sink.has("ERROR", "panicked", "row="+tc.row, "code=internal_error", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the handler failed") {
+				t.Errorf("log = %q, want the panic logged at ERROR with its row, code and type, never its value", sink.all())
 			}
 		})
 	}
@@ -94,8 +94,8 @@ func TestPanicAfterTheAnswerStartedAbortsIt(t *testing.T) {
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "internal_error") {
 		t.Errorf("answer = %d %q, want the stream as written and nothing after it", rec.Code, rec.Body)
 	}
-	if !sink.has("ERROR", "panic", "row=live.stream", "the stream failed") {
-		t.Errorf("log = %q, want the panic logged at ERROR with its row", sink.all())
+	if !sink.has("ERROR", "panicked", "row=live.stream", "aborted=true", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the stream failed") {
+		t.Errorf("log = %q, want the panic logged at ERROR with its row and type, never its value", sink.all())
 	}
 }
 
@@ -120,5 +120,59 @@ func TestPanicErrAbortHandlerPassesThrough(t *testing.T) {
 	}
 	if sink.has("ERROR", "panic") {
 		t.Errorf("log = %q, want an abort logged as no panic", sink.all())
+	}
+}
+
+// A producer's own refusal saying nothing ran, written once a write's
+// producer ran, answers internal_error, whatever request it hands the
+// catalog; once a row's answer started, the refusal aborts it, so nothing
+// is appended to the stream (response-ownership.md, "Codes only the binder
+// answers").
+func TestARefusalAfterEntryCannotSayNothingRan(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row, method, target string
+		started, nilRequest bool
+	}{
+		"a Raw write":                  {row: "archive.export", method: http.MethodPost, target: "/api/archive"},
+		"a Raw write, a nil request":   {row: "archive.export", method: http.MethodPost, target: "/api/archive", nilRequest: true},
+		"a stream after an event":      {row: "live.stream", method: http.MethodGet, target: "/api/stream", started: true},
+		"a stream after an event, nil": {row: "live.stream", method: http.MethodGet, target: "/api/stream", started: true, nilRequest: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			cat := c.tb.Catalog
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.started {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte("event: changed\ndata: {}\n\n"))
+					_ = http.NewResponseController(w).Flush()
+				}
+				if tc.nilRequest {
+					r = nil
+				}
+				cat.WriteError(w, r, &httpwire.Error{Code: "accounts_unavailable"})
+			})
+			if tc.started {
+				c.binds[tc.row] = httpwire.BindStream(tc.row, h)
+			} else {
+				c.binds[tc.row] = bindHandler(tc.row, h)
+			}
+			api := c.mustBuild(t)
+			rec := httptest.NewRecorder()
+			var got any
+			func() {
+				defer func() { got = recover() }()
+				api.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, nil))
+			}()
+			if tc.started {
+				if got != http.ErrAbortHandler || rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "accounts_unavailable") || strings.Contains(rec.Body.String(), "internal_error") {
+					t.Errorf("caller saw %v, answer %d %q; want the stream aborted as written", got, rec.Code, rec.Body)
+				}
+				return
+			}
+			if got != nil || rec.Code != http.StatusInternalServerError || envelopeOf(t, rec).Code != "internal_error" {
+				t.Errorf("caller saw %v, answer %d %q; want 500 internal_error", got, rec.Code, rec.Body)
+			}
+		})
 	}
 }

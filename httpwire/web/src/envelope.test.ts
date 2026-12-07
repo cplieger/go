@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import fieldCodesFile from "../testdata/field-codes.json?raw";
-import { decodeEnvelope, MAX_DETAIL_BYTES, RANGE_UNITS, SCHEMA_FIELD_CODES } from "./envelope.js";
+import {
+  decodeEnvelope,
+  MAX_DETAIL_BYTES,
+  MAX_ENVELOPE_BYTES,
+  RANGE_UNITS,
+  SCHEMA_FIELD_CODES,
+} from "./envelope.js";
+import { exactSafeInteger } from "./json.js";
 import { ENVELOPE_FIXTURES } from "./testing/index.js";
 
 const utf8 = new TextEncoder();
@@ -90,6 +97,24 @@ describe("decodeEnvelope's byte entry", () => {
     ["a retry_after_ms that overflows to Infinity", body(`,"retry_after_ms":1e400`), false],
   ])("%s answers valid %s", (_name, text, valid) => {
     expect(decodeEnvelope(utf8.encode(text)) !== undefined).toBe(valid);
+  });
+
+  // Go's MaxEnvelopeBytes and jsontext's nesting limit, so both decoders give each body one answer.
+  it.each([
+    ["at the budget", body("").padEnd(MAX_ENVELOPE_BYTES), true],
+    ["a byte over the budget", body("").padEnd(MAX_ENVELOPE_BYTES + 1), false],
+    ["nested 10,000 deep", body(`,"x":${"[".repeat(9999)}${"]".repeat(9999)}`), true],
+    ["nested 10,001 deep", body(`,"x":${"[".repeat(10000)}${"]".repeat(10000)}`), false],
+  ])("%s answers valid %s", (_name, text, valid) => {
+    expect(decodeEnvelope(utf8.encode(text)) !== undefined).toBe(valid);
+  });
+
+  it("reads a long mantissa in an ignored member without work past its length", () => {
+    const text = body(`,"extra":1${"0".repeat(60000)}e-60000`);
+    expect(text.length).toBeLessThanOrEqual(MAX_ENVELOPE_BYTES);
+    const started = performance.now();
+    expect(decodeEnvelope(utf8.encode(text))?.code).toBe("not_found");
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it("refuses bytes that are not UTF-8", () => {
@@ -327,5 +352,33 @@ describe("SCHEMA_FIELD_CODES", () => {
 
   it("cannot be changed at run time", () => {
     expect(Object.isFrozen(SCHEMA_FIELD_CODES)).toBe(true);
+  });
+});
+
+// Go's exactDecimal, whose verdicts envelope_test.go's decodeInteger cases hold too.
+describe("exactSafeInteger", () => {
+  it.each([
+    ["0", 0],
+    ["-0", 0],
+    ["1500", 1500],
+    ["1.5e3", 1500],
+    ["15e2", 1500],
+    ["1.000", 1],
+    [`1.${"0".repeat(401)}`, 1],
+    ["0e400", 0],
+    ["9007199254740991", 9007199254740991],
+    ["-9007199254740991", -9007199254740991],
+    ["9007199254740993", undefined],
+    ["9007199254740993e0", undefined],
+    ["1.00000000000000001", undefined],
+    ["1.5", undefined],
+    ["1e-1", undefined],
+    ["1e17", undefined],
+    ["1e10001", undefined],
+    ["0e99999999999999999999", undefined],
+    ["0e-9223372036854775808", 0],
+    ["0e9223372036854775808", undefined],
+  ])("reads %s as %s", (token, want) => {
+    expect(exactSafeInteger(token)).toBe(want);
   });
 });

@@ -162,7 +162,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -237,6 +239,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -315,6 +318,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -394,6 +398,7 @@
             "method": "POST",
             "path": "/api/users",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
               "Wire-Version": "0123456789abcdef"
@@ -419,7 +424,7 @@
       }
     },
     {
-      "name": "a lost reply resent with the same key replays 200",
+      "name": "a lost reply resent with the same key replays 201",
       "spec": {
         "method": "POST",
         "path": "/api/users",
@@ -477,6 +482,92 @@
             "method": "POST",
             "path": "/api/users",
             "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 201,
+            "data": {
+              "id": "u1",
+              "name": "ada"
+            },
+            "replay": true
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 201,
+        "data": {
+          "id": "u1",
+          "name": "ada"
+        }
+      }
+    },
+    {
+      "name": "register first run answers 200",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
               "Wire-Version": "0123456789abcdef"
@@ -560,6 +651,7 @@
             "method": "POST",
             "path": "/api/users",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
               "Wire-Version": "0123456789abcdef"
@@ -641,6 +733,7 @@
             "method": "POST",
             "path": "/api/users",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
               "Wire-Version": "0123456789abcdef"
@@ -689,7 +782,9 @@
           "request": {
             "method": "GET",
             "path": "/api/events/wait",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -732,7 +827,9 @@
           "request": {
             "method": "GET",
             "path": "/api/events/wait",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -769,7 +866,9 @@
           "request": {
             "method": "GET",
             "path": "/api/events/wait",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -810,7 +909,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -889,6 +990,7 @@
             "method": "POST",
             "path": "/api/users",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
               "Wire-Version": "0123456789abcdef"
@@ -933,7 +1035,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -974,7 +1078,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "network"
@@ -1009,7 +1115,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "opaqueRedirect"
@@ -1043,7 +1151,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "cutAfter",
@@ -1088,7 +1198,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "delay",
@@ -1163,7 +1275,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -1242,6 +1356,7 @@
             "method": "POST",
             "path": "/api/users",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
               "Wire-Version": "0123456789abcdef"
@@ -1314,6 +1429,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -1392,6 +1508,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -1413,6 +1530,321 @@
       },
       "calls": {
         "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's JSON 409 naming another code under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "{\"code\":\"conflict\",\"message\":\"x\",\"remediation\":\"x\",\"request_id\":\"r\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 409
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's malformed JSON 409 under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "{\"code\":"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 409
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's JSON 409 cut under another version is truncated",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "cutAfter",
+            "bytes": 9,
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "{\"code\":\"wire_mismatch\",\"message\":\"x\",\"remediation\":\"x\",\"request_id\":\"r\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "truncated",
+        "status": 409
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's JSON 409 under another version cancelled during its body is cancelled, sent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "wire_mismatch",
+            "headers": {
+              "Wire-Version": "fedcba9876543210"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": true
+      },
+      "calls": {
+        "onWireChanged": 1
+      },
+      "opts": {
+        "abort": "duringBody"
       }
     },
     {
@@ -1467,6 +1899,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -1513,7 +1946,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -1547,7 +1982,9 @@
                 "request": {
                   "method": "GET",
                   "path": "/api/notes/n1",
-                  "headers": {}
+                  "headers": {
+                    "Accept": "application/json"
+                  }
                 },
                 "answer": {
                   "kind": "refuse",
@@ -1610,6 +2047,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -1678,6 +2116,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -1705,7 +2144,9 @@
                 "request": {
                   "method": "GET",
                   "path": "/api/notes/n1",
-                  "headers": {}
+                  "headers": {
+                    "Accept": "application/json"
+                  }
                 },
                 "answer": {
                   "kind": "answer",
@@ -1731,7 +2172,9 @@
                 "request": {
                   "method": "GET",
                   "path": "/api/notes/n1",
-                  "headers": {}
+                  "headers": {
+                    "Accept": "application/json"
+                  }
                 },
                 "answer": {
                   "kind": "refuse",
@@ -1794,6 +2237,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -1862,6 +2306,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -1889,7 +2334,9 @@
                 "request": {
                   "method": "GET",
                   "path": "/api/notes/n1",
-                  "headers": {}
+                  "headers": {
+                    "Accept": "application/json"
+                  }
                 },
                 "answer": {
                   "kind": "answer",
@@ -1915,7 +2362,9 @@
                 "request": {
                   "method": "GET",
                   "path": "/api/notes/n1",
-                  "headers": {}
+                  "headers": {
+                    "Accept": "application/json"
+                  }
                 },
                 "answer": {
                   "kind": "refuse",
@@ -1978,6 +2427,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -2046,6 +2496,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -2073,7 +2524,9 @@
                 "request": {
                   "method": "GET",
                   "path": "/api/notes/n1",
-                  "headers": {}
+                  "headers": {
+                    "Accept": "application/json"
+                  }
                 },
                 "answer": {
                   "kind": "answer",
@@ -2111,7 +2564,9 @@
                 "request": {
                   "method": "GET",
                   "path": "/api/notes/n1",
-                  "headers": {}
+                  "headers": {
+                    "Accept": "application/json"
+                  }
                 },
                 "answer": {
                   "kind": "refuse",
@@ -2181,6 +2636,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -2252,6 +2708,7 @@
                   "method": "PUT",
                   "path": "/api/notes/n1",
                   "headers": {
+                    "Accept": "application/json",
                     "Content-Type": "application/json",
                     "If-Match": "\"0123456789abcdef.7\"",
                     "Wire-Version": "0123456789abcdef"
@@ -2328,6 +2785,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -2400,6 +2858,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -2441,7 +2900,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -2465,7 +2926,15 @@
         "code": "not_found",
         "noEffect": false,
         "preLookup": false,
-        "retryAfterMs": 2500
+        "retryAfterMs": 2500,
+        "upstream": {
+          "service": "notes_store",
+          "status": 404,
+          "message": "no note n1"
+        },
+        "detail": {
+          "id": "n1"
+        }
       }
     },
     {
@@ -2489,7 +2958,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -2528,7 +2999,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -2569,7 +3042,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -2639,6 +3114,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -2681,7 +3157,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -2721,7 +3199,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -2763,7 +3243,9 @@
           "request": {
             "method": "GET",
             "path": "/api/files/f1",
-            "headers": {}
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -2803,7 +3285,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -2825,26 +3309,28 @@
       "name": "a Public conditional read's 304 is notModified",
       "spec": {
         "method": "GET",
-        "path": "/api/notes/n1",
-        "operation": "notes.read",
-        "route": "GET /api/notes/{id}",
+        "path": "/api/files/f1",
+        "operation": "files.read",
+        "route": "GET /api/files/{id}",
         "answers": {
           "200": {
-            "body": "json"
+            "body": "bytes",
+            "types": ["text/plain"]
           }
         },
-        "codes": ["account_mismatch", "not_found", "rate_limited"],
-        "noEffect": ["account_mismatch", "rate_limited"],
-        "preLookup": ["account_mismatch", "rate_limited"],
-        "ifNoneMatch": "\"0123456789abcdef.7\""
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"],
+        "ifNoneMatch": "\"v1\""
       },
       "exchanges": [
         {
           "request": {
             "method": "GET",
-            "path": "/api/notes/n1",
+            "path": "/api/files/f1",
             "headers": {
-              "If-None-Match": "\"0123456789abcdef.7\""
+              "Accept": "text/plain, application/json",
+              "If-None-Match": "\"v1\""
             }
           },
           "answer": {
@@ -2886,6 +3372,7 @@
             "method": "GET",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "If-None-Match": "\"0123456789abcdef.7\""
             }
           },
@@ -3122,7 +3609,9 @@
           "request": {
             "method": "HEAD",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -3790,7 +4279,9 @@
           "request": {
             "method": "GET",
             "path": "/api/files/f1",
-            "headers": {}
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -3829,7 +4320,9 @@
           "request": {
             "method": "GET",
             "path": "/api/files/f1",
-            "headers": {}
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
           },
           "answer": {
             "kind": "cutAfter",
@@ -3871,7 +4364,9 @@
           "request": {
             "method": "GET",
             "path": "/api/files/f1",
-            "headers": {}
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -3912,7 +4407,9 @@
           "request": {
             "method": "GET",
             "path": "/api/files/f1",
-            "headers": {}
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4038,6 +4535,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -4106,6 +4604,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -4147,7 +4646,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "cutAfter",
@@ -4195,7 +4696,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -4236,7 +4739,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4278,7 +4783,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4320,7 +4827,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4361,7 +4870,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4402,7 +4913,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4443,7 +4956,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4484,7 +4999,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -4529,7 +5046,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4573,7 +5092,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -4617,7 +5138,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4665,7 +5188,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4711,7 +5236,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "raw",
@@ -4760,7 +5287,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -4811,7 +5340,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -4853,7 +5384,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -4895,7 +5428,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -4936,7 +5471,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -4979,7 +5516,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "answer",
@@ -5024,7 +5563,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "account": "AAAAAAAAAAAAAAAAAAAAAA",
           "answer": {
@@ -5101,6 +5642,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef"
@@ -5175,6 +5717,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef",
@@ -5243,6 +5786,7 @@
             "method": "POST",
             "path": "/api/session",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Wire-Version": "0123456789abcdef",
               "Account-Expect": "\"\""
@@ -5294,6 +5838,7 @@
             "method": "GET",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             }
           },
@@ -5344,6 +5889,7 @@
             "method": "GET",
             "path": "/api/events/wait",
             "headers": {
+              "Accept": "application/json",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             }
           },
@@ -5387,7 +5933,9 @@
           "request": {
             "method": "GET",
             "path": "/api/notes/n1",
-            "headers": {}
+            "headers": {
+              "Accept": "application/json"
+            }
           },
           "answer": {
             "kind": "refuse",
@@ -5442,6 +5990,7 @@
             "method": "POST",
             "path": "/api/session",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Wire-Version": "0123456789abcdef",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
@@ -5501,6 +6050,7 @@
             "method": "POST",
             "path": "/api/session",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "Wire-Version": "0123456789abcdef",
               "Account-Expect": "\"\""
@@ -5583,6 +6133,7 @@
             "method": "PUT",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Content-Type": "application/json",
               "If-Match": "\"0123456789abcdef.7\"",
               "Wire-Version": "0123456789abcdef",
@@ -5633,6 +6184,7 @@
             "method": "GET",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             }
           },
@@ -5679,6 +6231,7 @@
             "method": "GET",
             "path": "/api/notes/n1",
             "headers": {
+              "Accept": "application/json",
               "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
             }
           },

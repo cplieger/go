@@ -92,6 +92,8 @@ export type TransportAnswer =
       readonly headers?: Readonly<Record<string, string | null>>;
       /** On a `setsAccount` row, the account the answer leaves signed in, `""` signed out. */
       readonly accountHint?: string;
+      /** The kept answer of an earlier run under the case's key, which a server replays. */
+      readonly replay?: true;
     }
   | {
       readonly kind: "refuse";
@@ -145,6 +147,8 @@ export type TransportWant =
       readonly noEffect: boolean;
       readonly preLookup: boolean;
       readonly retryAfterMs?: number;
+      readonly upstream?: ErrorEnvelope["upstream"];
+      readonly detail?: ErrorEnvelope["detail"];
     }
   | {
       readonly ok: false;

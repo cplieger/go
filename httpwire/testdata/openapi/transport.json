@@ -139,6 +139,14 @@
               "type": "string",
               "x-max-bytes": 64
             }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -149,6 +157,9 @@
               }
             },
             "description": "OK"
+          },
+          "304": {
+            "description": "Not Modified"
           }
         },
         "summary": "Read a file"

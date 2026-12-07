@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
-	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -449,7 +448,7 @@ func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Ide
 func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (out lookupResult) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", "row", ep.Name, "panic", v, "stack", string(debug.Stack()))
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
 			out = lookupResult{broke: true}
 		}
 	}()
@@ -596,7 +595,7 @@ func (a *API) held(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Idemp
 func (a *API) heldRecord(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (rec KeptAnswer, ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", "row", ep.Name, "panic", v, "stack", string(debug.Stack()))
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
 			rec, ok = KeptAnswer{}, false
 		}
 	}()
@@ -682,7 +681,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	defer func() {
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", "row", buf.run.ep.Name, "panic", v, "stack", string(debug.Stack()))
+				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", "row", buf.run.ep.Name, "panic_type", errType(v), "stack", panicStack())
 			}
 			buf.failed = true
 		}
@@ -740,7 +739,7 @@ func (a *API) insertRule(ep *Endpoint, ans *KeptAnswer, captured, typed bool) (i
 func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *KeptAnswer, insert bool, at time.Time) (got KeptAnswer, found bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = fmt.Errorf("the store's Confirm panicked: %v\n%s", v, debug.Stack())
+			err = fmt.Errorf("httpwire: the store's Confirm panicked (%T)", v)
 		}
 	}()
 	return st.Confirm(ctx, k, *ans, insert, at)

@@ -459,7 +459,7 @@ func TestWriteErrorUsesLogger(t *testing.T) {
 	if rec := serve(api, http.MethodGet, "/api/jobs/abc", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("answered %d %s, want 404", rec.Code, rec.Body)
 	}
-	if !sink.has("ERROR", "Not A Code") {
+	if !sink.has("ERROR", "reason_bytes=10") {
 		t.Errorf("WithLogger's handler heard %v, want the reason's wiring-bug line", sink.all())
 	}
 	if lines := def.all(); len(lines) != 0 {
@@ -483,7 +483,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 		log   string
 		check func(t *testing.T, env httpwire.Envelope)
 	}{
-		{"unlisted_code", &httpwire.Error{Code: "no_such_code", Message: "x"}, "internal_error", "no_such_code", func(t *testing.T, env httpwire.Envelope) {
+		{"unlisted_code", &httpwire.Error{Code: "no_such_code", Message: "x"}, "internal_error", "code_bytes=12", func(t *testing.T, env httpwire.Envelope) {
 			if env.Message != "internal error" {
 				t.Errorf("message = %q", env.Message)
 			}
@@ -493,7 +493,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 				t.Errorf("message = %q", env.Message)
 			}
 		}},
-		{"bad_reason", &httpwire.Error{Code: "stale_version", Message: "x", Reason: "Not A Code"}, "stale_version", "Not A Code", func(t *testing.T, env httpwire.Envelope) {
+		{"bad_reason", &httpwire.Error{Code: "stale_version", Message: "x", Reason: "Not A Code"}, "stale_version", "reason_bytes=10", func(t *testing.T, env httpwire.Envelope) {
 			if env.Reason != "" {
 				t.Errorf("reason = %q; want it dropped", env.Reason)
 			}
@@ -503,7 +503,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 				t.Errorf("reason = %q; want it dropped", env.Reason)
 			}
 		}},
-		{"bad_upstream_service", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: "Sonarr", Status: 401, Message: "no"}}, "stale_version", "Sonarr", func(t *testing.T, env httpwire.Envelope) {
+		{"bad_upstream_service", &httpwire.Error{Code: "stale_version", Message: "x", Upstream: &httpwire.Upstream{Service: "Sonarr", Status: 401, Message: "no"}}, "stale_version", "service_bytes=6", func(t *testing.T, env httpwire.Envelope) {
 			if env.Upstream != nil {
 				t.Errorf("upstream = %+v; want it dropped", env.Upstream)
 			}

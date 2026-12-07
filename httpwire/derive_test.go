@@ -259,8 +259,8 @@ func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slice
 
 func TestUnionOfEachRow(t *testing.T) {
 	want := map[string][]httpserver.ErrorCode{
-		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
+		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
+		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
 		"jobs.start": join([]httpserver.ErrorCode{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
 			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
 		"settings.save": join([]httpserver.ErrorCode{
@@ -271,8 +271,8 @@ func TestUnionOfEachRow(t *testing.T) {
 			"idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
 			"auth_required", "auth_recent_auth_required", "upgrade_required", "store_unavailable",
 		}, everyRow),
-		"events.wait": join([]httpserver.ErrorCode{"sealing_key_unavailable", "idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"live.stream": join([]httpserver.ErrorCode{"sealing_key_unavailable", "idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
+		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
+		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
 		"auth.sso":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow),
 	}
 	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
@@ -299,7 +299,7 @@ func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"bad_query", "sealing_key_unavailable", "idempotency_key_unsupported", "store_unavailable"}, everyRow)
+	want := join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "store_unavailable"}, everyRow)
 	if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
@@ -312,6 +312,33 @@ func TestUnionListRowCarriesItsCursorCodes(t *testing.T) {
 	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
 	if !slices.Equal(u, want) {
 		t.Errorf("Union = %v, want %v", u, want)
+	}
+}
+
+// Only the List check before entry answers sealing_key_unavailable, so
+// every List row's union holds it, a Public one included, and no other row's.
+func TestUnionHoldsSealingKeyUnavailableOnListRowsOnly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row  string
+		edit func(*httpwire.Endpoint)
+		want bool
+	}{
+		"a List row":        {"jobs.list", func(ep *httpwire.Endpoint) { ep.List = true }, true},
+		"a Public List row": {"jobs.list", func(ep *httpwire.Endpoint) { ep.List, ep.Access = true, public }, true},
+		"a Held GET":        {"events.wait", nil, false},
+		"a JSON GET":        {"jobs.get", nil, false},
+		"a Stream row":      {"live.stream", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			ep := row(tb, tc.row)
+			if tc.edit != nil {
+				tc.edit(ep)
+			}
+			if got := slices.Contains(httpwire.Union(tb, ep, guardCodes), "sealing_key_unavailable"); got != tc.want {
+				t.Errorf("the union holds sealing_key_unavailable: %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -841,7 +868,7 @@ func TestUnionOfARawRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
+	want := join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 	if e := row(got, "files.get").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}

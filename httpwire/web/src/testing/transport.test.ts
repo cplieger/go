@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeEnvelope } from "../envelope.js";
+import { decodeEnvelope, MAX_ENVELOPE_BYTES } from "../envelope.js";
 import { parseJSON } from "../json.js";
 import {
   createFakeServer,
@@ -17,8 +17,8 @@ const INIT = {
   redirect: "manual",
   credentials: "same-origin",
 } as const;
-// "The hint": 128 random bits as base64url, or "" signed out.
-const CANONICAL_HINT = /^(?:[A-Za-z0-9_-]{22})?$/;
+// "The hint": 128 random bits as unpadded base64url, whose last character holds 2 bits, or "".
+const CANONICAL_HINT = /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/;
 const WIRE = /^[0-9a-f]{16}$/;
 // Rule 1: the keys the server takes, 22 to 255 base64url characters (replay-record "The refusals").
 const KEY = /^[A-Za-z0-9_-]{22,255}$/;
@@ -39,6 +39,7 @@ const TRANSPORT_HEADERS_NAMED = [
 ];
 const TRANSPORT_HEADERS = TRANSPORT_HEADERS_NAMED.map((n) => n.toLowerCase());
 const SENT_HEADERS = [
+  "Accept",
   "Content-Type",
   "Wire-Version",
   "If-Match",
@@ -72,9 +73,58 @@ function retryAfterHeader(h: Headers): number | undefined {
 
 // "Reading a body": a number token that rounds onto an integer is no answer.
 function parseBody(buf: ArrayBuffer): unknown {
-  return parseJSON(buf, () => {
-    throw new SyntaxError("a number token that rounds");
+  return parseJSON(buf, (holder, key) => {
+    if (Number.isInteger((holder as Record<string, unknown>)[key])) {
+      throw new SyntaxError("a number token that rounds");
+    }
   });
+}
+
+// An error body's bytes, read to MAX_ENVELOPE_BYTES at most: past it the read stops and fails.
+async function readEnvelope(res: Response): Promise<ArrayBuffer> {
+  const reader = res.body?.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const r = await reader?.read();
+    if (r === undefined || r.done) {
+      break;
+    }
+    n += r.value.byteLength;
+    if (n > MAX_ENVELOPE_BYTES) {
+      await reader?.cancel();
+      throw new RangeError("an error body over MAX_ENVELOPE_BYTES");
+    }
+    parts.push(r.value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out.buffer;
+}
+
+// "Reading a body": a read that rejects answers its captured abort source, else truncated.
+function readFailed(
+  status: number,
+  after: { retryAfterMs?: number },
+  aborted: () => "timeout" | "cancelled" | undefined,
+): TransportWant {
+  const src = aborted();
+  return src === undefined
+    ? { ok: false, failure: "truncated", status, ...after }
+    : { ok: false, failure: src, status: 0, sent: true };
+}
+
+// Rule 1's Accept: the media types the row's successes answer, each once, then application/json,
+// which every refusal is.
+function acceptOf(answers: TransportCase["spec"]["answers"]): string {
+  const types = Object.values(answers).flatMap((a) =>
+    a.body === "json" ? ["application/json"] : a.body === "bytes" ? a.types : [],
+  );
+  return [...new Set([...types, "application/json"])].join(", ");
 }
 
 // Rule 1's checks that a case's spec and options can fail.
@@ -177,6 +227,7 @@ async function send(
     return { ok: false, failure: "invalid", status: 0 };
   }
   const headers = new Headers(spec.headers);
+  headers.set("Accept", acceptOf(spec.answers));
   const write = spec.method !== "GET" && spec.method !== "HEAD";
   if (write) {
     headers.set("Wire-Version", TRANSPORT_FIXTURE.wireVersion);
@@ -239,19 +290,27 @@ async function send(
 
 // client-contract rule 4's exception: a write's 409 under another well-formed version whose
 // envelope decodes to `wire_mismatch` is `http`. The binder answers that code before any handler
-// under every version, so its flags hold whatever the row's document says.
-async function wireMismatch(res: Response, status: number): Promise<TransportWant | undefined> {
+// under every version, so its flags hold whatever the row's document says. The body is read
+// once, its read failure answered as rule 2 says.
+async function underAnotherVersion(
+  res: Response,
+  status: number,
+  after: { retryAfterMs?: number },
+  aborted: () => "timeout" | "cancelled" | undefined,
+): Promise<TransportWant> {
   if (status !== 409 || mediaType(res.headers) !== "application/json") {
-    return undefined;
+    await res.body?.cancel();
+    return { ok: false, failure: "unexpected", status, ...after };
   }
+  let buf: ArrayBuffer;
   try {
-    const env = decodeEnvelope(await res.arrayBuffer());
-    return env?.code === "wire_mismatch"
-      ? { ok: false, failure: "http", status, code: env.code, noEffect: true, preLookup: true }
-      : undefined;
+    buf = await readEnvelope(res);
   } catch {
-    return undefined;
+    return readFailed(status, after, aborted);
   }
+  return decodeEnvelope(buf)?.code === "wire_mismatch"
+    ? { ok: false, failure: "http", status, code: "wire_mismatch", noEffect: true, preLookup: true }
+    : { ok: false, failure: "unexpected", status, ...after };
 }
 
 async function choose(
@@ -274,10 +333,7 @@ async function choose(
     call(c, calls, "onWireChanged");
   }
   if (write && wire !== null && WIRE.test(wire) && wire !== TRANSPORT_FIXTURE.wireVersion) {
-    const refused = await wireMismatch(res, status);
-    if (refused !== undefined) {
-      return refused;
-    }
+    return underAnotherVersion(res, status, after, aborted);
   }
   if (wire === null || !WIRE.test(wire) || (write && wire !== TRANSPORT_FIXTURE.wireVersion)) {
     await res.body?.cancel();
@@ -290,16 +346,13 @@ async function choose(
       ? { ok: true, status: 304, notModified: true }
       : { ok: false, failure: "decode", status };
   }
+  const shape = spec.answers[status];
   let buf: ArrayBuffer;
   try {
-    buf = await res.arrayBuffer();
+    buf = shape === undefined && status >= 400 ? await readEnvelope(res) : await res.arrayBuffer();
   } catch {
-    const src = aborted();
-    return src === undefined
-      ? { ok: false, failure: "truncated", status, ...after }
-      : { ok: false, failure: src, status: 0, sent: true };
+    return readFailed(status, after, aborted);
   }
-  const shape = spec.answers[status];
   if (shape !== undefined) {
     return answered(c, res, buf, shape);
   }
@@ -330,6 +383,8 @@ async function choose(
       noEffect: spec.noEffect.includes(env.code),
       preLookup: spec.preLookup.includes(env.code),
       ...envAfter,
+      ...(env.upstream === undefined ? {} : { upstream: env.upstream }),
+      ...(env.detail === undefined ? {} : { detail: env.detail }),
     };
   }
   return { ok: false, failure: "decode", status };
@@ -444,12 +499,17 @@ describe("TRANSPORT_FIXTURE", () => {
       (n) => `a row header named twice or set by the transport is invalid (${n})`,
     );
     const want = [
-      "a lost reply resent with the same key replays 200",
+      "a lost reply resent with the same key replays 201",
+      "register first run answers 200",
       "a second request under a key in flight is idempotency_in_flight",
       "changed input under one key is idempotency_key_reused",
       "a write's wire_mismatch under another version is http with noEffect and preLookup",
       "a write's bad_body under another version is unexpected",
       "a write's non-envelope 409 under another version is unexpected",
+      "a write's JSON 409 naming another code under another version is unexpected",
+      "a write's malformed JSON 409 under another version is unexpected",
+      "a write's JSON 409 cut under another version is truncated",
+      "a write's JSON 409 under another version cancelled during its body is cancelled, sent",
       ...wire,
       "a listed preLookup code is http with noEffect and preLookup",
       "a code the catalog does not flag is http with neither",

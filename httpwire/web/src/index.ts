@@ -1,6 +1,12 @@
 export { WIRE_CODES } from "./codes.js";
 export type { WireCode } from "./codes.js";
-export { decodeEnvelope, MAX_DETAIL_BYTES, RANGE_UNITS, SCHEMA_FIELD_CODES } from "./envelope.js";
+export {
+  decodeEnvelope,
+  MAX_DETAIL_BYTES,
+  MAX_ENVELOPE_BYTES,
+  RANGE_UNITS,
+  SCHEMA_FIELD_CODES,
+} from "./envelope.js";
 export type { ErrorEnvelope, FieldError, FieldRange } from "./envelope.js";
 export {
   IDEMPOTENCY_HEADER,

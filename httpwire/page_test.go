@@ -1057,9 +1057,11 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 
 // TestAKeylessSealerAnswersSealingKeyUnavailable serves a list and a
 // handle row under a sealer holding no key, as an app whose key file is not
-// yet created runs: every list read needs the key, and so does a read whose
-// handler seals or opens a handle. The answer says to wait, never that the
-// server failed or that the cursor is bad. Open on a Public row answers
+// yet created runs. Every list read, Public ones included, needs the key, so
+// it answers to wait before its handler runs, never that the server failed
+// or that the cursor is bad. Only that check may say nothing ran: a
+// handler whose Seal or Open meets no key answers internal_error (the
+// binder-only codes, response-ownership.md). Open on a Public row answers
 // ErrSealed, since no handle is sealed to one.
 func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	keyed := newPageStore(t, 10)
@@ -1077,8 +1079,14 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newPageStore(t, 10, httpwire.WithSealer(sl))
-			for _, path := range []string{"/api/items?limit=3", withCursor("/api/items", c, "limit", "3")} {
-				t.Run(path, func(t *testing.T) { wantKeyless(t, s.get(path, sessionA)) })
+			for _, path := range []string{"/api/items?limit=3", withCursor("/api/items", c, "limit", "3"), "/api/public/items?limit=3"} {
+				t.Run(path, func(t *testing.T) {
+					n := s.ran()
+					wantKeyless(t, s.get(path, sessionA))
+					if s.ran() != n {
+						t.Error("the handler ran")
+					}
+				})
 			}
 			for call, f := range map[string]func(context.Context) error{
 				"a handler's Seal": func(ctx context.Context) error {
@@ -1094,7 +1102,10 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 					s.handle = func(ctx context.Context, _ handleCall) (sealedHandle, error) {
 						return sealedHandle{}, f(ctx)
 					}
-					wantKeyless(t, s.get("/api/handles", sessionA))
+					rec := s.get("/api/handles", sessionA)
+					if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+						t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+					}
 				})
 			}
 			t.Run("Open on a Public row", func(t *testing.T) {
@@ -1109,7 +1120,7 @@ func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	}
 }
 
-// wantKeyless holds a read under a keyless sealer to its answer: 503
+// wantKeyless holds a list read under a keyless sealer to its answer: 503
 // sealing_key_unavailable with its wait in Retry-After and retry_after_ms.
 func wantKeyless(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()

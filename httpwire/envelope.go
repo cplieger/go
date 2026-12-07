@@ -19,6 +19,11 @@ const (
 	maxSafeInteger     = 1<<53 - 1 // the largest integer a JS number holds exactly
 )
 
+// MaxEnvelopeBytes is the most bytes an error body takes, the TypeScript
+// MAX_ENVELOPE_BYTES: WriteError cuts an envelope's fields to fit it, and
+// DecodeEnvelope refuses a longer body before parsing it.
+const MaxEnvelopeBytes = 64 << 10
+
 // Envelope is the decoded error body every listener of an app answers.
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
@@ -37,14 +42,14 @@ type Envelope struct {
 }
 
 // DecodeEnvelope decodes an error body by the TypeScript decodeEnvelope's
-// rules: a JSON object of UTF-8 text; code, message, remediation and
-// request_id present strings; code, reason and upstream.service in the code
-// grammar; reason at most 64 bytes, fields 100 entries, upstream.message 512
-// bytes, other strings 4 KiB; retry_after_ms an integer from 0 to 2^53 - 1,
-// upstream.status one from 100 to 599; a range by FieldRange's rules; detail
-// an object within Error.Detail's bounds, its strings one line, undecoded. A
+// rules: at most MaxEnvelopeBytes of one JSON object of UTF-8 text, its
+// four strings present, each member within the bounds above and written as
+// its type (docs/wire.md, "The error envelope"), detail kept undecoded. A
 // null member breaks its rule, an unknown one is ignored, a repeat refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
+	if len(body) > MaxEnvelopeBytes {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)
+	}
 	if f := strictJSON(body); f != nil {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %s at %q", f.Message, f.Path)
 	}

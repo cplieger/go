@@ -35,7 +35,7 @@ func boundDetail(raw []byte, strict bool) (out []byte, problem string) {
 		case errors.Is(err, io.EOF) && done:
 			return detailSize(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
 		case err != nil:
-			return nil, "the detail is not JSON: " + err.Error()
+			return nil, fmt.Sprintf("the detail is not JSON (%T)", err)
 		case done || !started && tok.Kind() != '{':
 			return nil, "the detail is not one JSON object"
 		}
@@ -43,7 +43,7 @@ func boundDetail(raw []byte, strict bool) (out []byte, problem string) {
 			return nil, problem
 		}
 		if err := enc.WriteToken(tok); err != nil {
-			return nil, "the cleaned detail does not encode: " + err.Error()
+			return nil, fmt.Sprintf("the cleaned detail does not encode, as when two member names clean to one (%T)", err)
 		}
 		done = dec.StackDepth() == 0
 	}
@@ -79,7 +79,7 @@ func detailToken(dec *jsontext.Decoder, tok jsontext.Token, strict bool) (out js
 func detailSize(out []byte) (detail []byte, problem string) {
 	v := jsontext.Value(bytes.Clone(out))
 	if err := v.Canonicalize(); err != nil {
-		return nil, "the detail does not canonicalize: " + err.Error()
+		return nil, fmt.Sprintf("the detail does not canonicalize (%T)", err)
 	}
 	if len(v) > maxDetail {
 		return nil, fmt.Sprintf("the detail is %d bytes encoded, over %d", len(v), maxDetail)

@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
+	"math"
 	"mime"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +56,36 @@ type transportAnswer struct {
 	Detail       json.RawMessage    `json:"detail"`
 	Status       int                `json:"status"`
 	Base64       bool               `json:"base64"`
+	Replay       bool               `json:"replay"`
+}
+
+// transportShape is a spec answer's body shape and, for bytes, its types.
+type transportShape struct {
+	Body  string   `json:"body"`
+	Types []string `json:"types"`
+}
+
+// acceptOf is the Accept client-contract rule 1 has the transport set:
+// each success's media type once, in status order, then application/json,
+// which every refusal is (RFC 9110 section 12.5.1).
+func acceptOf(answers map[string]transportShape) string {
+	var types []string
+	for _, status := range slices.Sorted(maps.Keys(answers)) {
+		switch a := answers[status]; a.Body {
+		case "json":
+			types = append(types, "application/json")
+		case "bytes":
+			types = append(types, a.Types...)
+		}
+	}
+	types = append(types, "application/json")
+	var out []string
+	for _, t := range types {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // keepsWire reports whether the answer carries the fixture's own Wire-Version,
@@ -71,12 +103,13 @@ type transportCase struct {
 			Kind  string          `json:"kind"`
 			Value json.RawMessage `json:"value"`
 		} `json:"body"`
-		Replay    *struct{} `json:"replay"`
-		Method    string    `json:"method"`
-		Operation string    `json:"operation"`
-		Codes     []string  `json:"codes"`
-		NoEffect  []string  `json:"noEffect"`
-		PreLookup []string  `json:"preLookup"`
+		Replay    *struct{}                 `json:"replay"`
+		Answers   map[string]transportShape `json:"answers"`
+		Method    string                    `json:"method"`
+		Operation string                    `json:"operation"`
+		Codes     []string                  `json:"codes"`
+		NoEffect  []string                  `json:"noEffect"`
+		PreLookup []string                  `json:"preLookup"`
 	} `json:"spec"`
 	Opts *struct {
 		Key     *string `json:"key"`
@@ -211,8 +244,11 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 			if v, ok := h["Account-Expect"]; ok != (want != "") || v != want {
 				t.Errorf("%s: Account-Expect %q (sent %v), want opts.expect as the sf-string %q", c.Name, v, ok, want)
 			}
+			if got, want := h["Accept"], acceptOf(c.Spec.Answers); got != want {
+				t.Errorf("%s: Accept %q, want %q: the successes' media types, then application/json", c.Name, got, want)
+			}
 			for name := range h {
-				if !slices.Contains([]string{"Content-Type", "Wire-Version", "If-Match", "If-None-Match", "Idempotency-Key", "Account-Expect"}, name) {
+				if !slices.Contains([]string{"Accept", "Content-Type", "Wire-Version", "If-Match", "If-None-Match", "Idempotency-Key", "Account-Expect"}, name) {
 					t.Errorf("%s: header %q is not one the transport writes", c.Name, name)
 				}
 			}
@@ -263,6 +299,8 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 			flags, _ := cat.Lookup(httpserver.ErrorCode(a.Code))
 			pre := flags.NoEffect && cat.PreLookup(httpserver.ErrorCode(a.Code))
 			switch {
+			case w.Failure == "cancelled" || w.Failure == "timeout":
+				// The read stopped in the body, so the code is never read.
 			case w.Failure == "unexpected" && !a.keepsWire():
 				// An answer under another or no Wire-Version is no evidence of its code.
 				if !ok || w.Status != spec.Status {
@@ -421,7 +459,7 @@ func transportTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
-				Params: reflect.TypeFor[transportID](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public,
+				Params: reflect.TypeFor[transportID](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public, Conditional: true,
 			},
 		},
 	}
@@ -460,6 +498,9 @@ func (g transportGuard) AccountHint(*http.Request) (string, bool) {
 	return *g.account, true
 }
 
+// transportFileTag is the ETag the Conditional files.read row answers.
+const transportFileTag = `"v1"`
+
 // binderCodes are the refusals the binder writes from the request alone;
 // the server below causes each, and its handlers return every other code.
 var binderCodes = []string{"wire_mismatch", "bad_body", "idempotency_key_reused", "idempotency_in_flight"}
@@ -472,6 +513,7 @@ type transportServer struct {
 	cat     *httpwire.Catalog
 	held    chan struct{} // set: users.register waits on it
 	running chan struct{}
+	runs    int // users.register's handler runs
 }
 
 func (s *transportServer) refusal() *httpwire.Error {
@@ -519,6 +561,7 @@ func (s *transportServer) bindings() []httpwire.Binding {
 			return transportData[transportNote](s)
 		}),
 		httpwire.Bind("users.register", func(ctx context.Context, _ httpwire.Call[noP, noQ, transportRegistration, noH]) (httpwire.Status[transportUser], error) {
+			s.runs++
 			if s.held != nil {
 				close(s.running)
 				<-s.held
@@ -547,6 +590,11 @@ func (s *transportServer) bindings() []httpwire.Binding {
 		httpwire.BindProducer("files.read", func(w http.ResponseWriter, r *http.Request) error {
 			if e := s.refusal(); e != nil {
 				s.cat.WriteError(w, r, e)
+				return nil
+			}
+			w.Header().Set("ETag", transportFileTag)
+			if r.Header.Get("If-None-Match") == transportFileTag {
+				w.WriteHeader(http.StatusNotModified)
 				return nil
 			}
 			w.Header().Set("Content-Type", "text/plain")
@@ -615,6 +663,18 @@ func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder,
 		s.a = &transportAnswer{Kind: "answer", Status: http.StatusCreated, Data: json.RawMessage(`{"id":"u0","name":"first"}`)}
 	}
 	api, version := transportAPI(t, s)
+	if a.Replay {
+		// The first run's answer is lost: the resend below is the one the client reads.
+		if rec := sendCase(api, c, version, nil, 0); rec.Code != a.Status {
+			t.Fatalf("the first run under the key = %d %s", rec.Code, rec.Body)
+		}
+		s.a = &transportAnswer{Kind: "refuse", Code: "internal_error"}
+		defer func() {
+			if s.runs != 1 {
+				t.Errorf("the handler ran %d times, want once: a resend replays", s.runs)
+			}
+		}()
+	}
 	switch a.Code {
 	case "bad_body":
 		return sendCase(api, c, version, []byte(`{`), 0), version
@@ -690,13 +750,21 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 				if err != nil || string(env.Code) != a.Code {
 					t.Fatalf("the envelope %s decodes to %v %v, want code %q", rec.Body, env.Code, err, a.Code)
 				}
-				if (env.RetryAfterMS > 0) != (a.RetryAfterMS != nil) {
-					t.Errorf("retry_after_ms %d, the fixture's answer names %v", env.RetryAfterMS, a.RetryAfterMS)
+				var wantMS int64
+				if a.RetryAfterMS != nil {
+					wantMS = *a.RetryAfterMS
 				}
-				// The fake's Retry-After is retry_after_ms in seconds, rounded up.
+				// A binder code's wait is the binder's own, such as an in-flight key's time left.
+				if slices.Contains(binderCodes, a.Code) && (env.RetryAfterMS > 0) == (wantMS > 0) {
+					wantMS = env.RetryAfterMS
+				}
+				if env.RetryAfterMS != wantMS {
+					t.Errorf("retry_after_ms %d, the fixture's answer names %d", env.RetryAfterMS, wantMS)
+				}
+				// RFC 9110 section 10.2.3 delay-seconds: the wait in whole seconds, rounded up.
 				wantRetry := ""
-				if env.RetryAfterMS > 0 {
-					wantRetry = strconv.FormatInt((env.RetryAfterMS+999)/1000, 10)
+				if wantMS > 0 {
+					wantRetry = strconv.FormatInt(int64(math.Ceil(float64(wantMS)/1000)), 10)
 				}
 				if _, overlaid := a.Headers["Retry-After"]; !overlaid && rec.Header().Get("Retry-After") != wantRetry {
 					t.Errorf("Retry-After %q, the fake writes %q", rec.Header().Get("Retry-After"), wantRetry)
@@ -737,5 +805,25 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	}
 	if served == 0 {
 		t.Fatalf("%s holds no answer a server writes", transportFile)
+	}
+}
+
+// The fixture's Public conditional read is a Raw GET the binder serves as
+// Conditional: its 200 carries the validator, and a request naming it
+// answers 304 with no body (RFC 9110 section 13.1.2).
+func TestTransportConditionalReadIsTheBinders(t *testing.T) {
+	s := &transportServer{a: &transportAnswer{Kind: "answer", Status: http.StatusOK, Data: json.RawMessage(`"hello"`)}}
+	api, version := transportAPI(t, s)
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/files/f1", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("ETag") != transportFileTag {
+		t.Fatalf("GET = %d with ETag %q, want 200 with %s", rec.Code, rec.Header().Get("ETag"), transportFileTag)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/files/f1", nil)
+	r.Header.Set("If-None-Match", transportFileTag)
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 || rec.Header().Get("Wire-Version") != version {
+		t.Errorf("GET with If-None-Match = %d %q Wire-Version %q, want 304, no body, %s", rec.Code, rec.Body, rec.Header().Get("Wire-Version"), version)
 	}
 }

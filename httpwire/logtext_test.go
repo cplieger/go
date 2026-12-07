@@ -3,6 +3,7 @@ package httpwire_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -46,7 +47,50 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			api, sink := errorAPI(t, secret)
 			serve(api, http.MethodGet, "/api/jobs/abc", "")
 			return sink.all()
-		}, []string{"ERROR", "row=jobs.get", "error_type=*errors.errorString"}},
+		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "error_type=*errors.errorString"}},
+		"a handler code outside the catalog": {func(t *testing.T) []string {
+			api, sink := errorAPI(t, &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
+			rec := serve(api, http.MethodGet, "/api/jobs/abc", "")
+			return append(sink.all(), "response "+rec.Body.String())
+		}, []string{"ERROR", "row=jobs.get", "outside its row's union", "code_bytes=34"}},
+		"a JSON handler's panic with an error": {func(t *testing.T) []string {
+			return panicLines(t, "jobs.get", http.MethodGet, "/api/jobs/abc", fmt.Errorf("query: %w", secret))
+		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "panic_type=*fmt.wrapError"}},
+		"a Stream handler's string panic": {func(t *testing.T) []string {
+			return panicLines(t, "live.stream", http.MethodGet, "/api/stream", "dial "+secretText)
+		}, []string{"ERROR", "row=live.stream", "code=internal_error", "panic_type=string"}},
+		"a Keyed handler's panic": {func(t *testing.T) []string {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) { panic(secret) }
+			rec := kf.quickJob(testKey("p"))
+			return append(kf.log.all(), "response "+rec.Body.String())
+		}, []string{"ERROR", "row=jobs.quick", "panic_type=*errors.errorString"}},
+		"a store's panicking lookup": {func(t *testing.T) []string {
+			s := newMemStore()
+			s.setHooks(func(context.Context, string) { panic(secret) }, nil)
+			kf := newKeyed(t, httpwire.IdempotencyOptions{Store: s}, nil)
+			rec := kf.quickJob(testKey("s"))
+			return append(kf.log.all(), "response "+rec.Body.String())
+		}, []string{"ERROR", "row=jobs.quick", "during a lookup", "panic_type=*errors.errorString"}},
+		"detail names that collide once cleaned": {func(t *testing.T) []string {
+			return catalogLines(t, detailCatalog(t), &httpwire.Error{Code: "arr_raw", Message: "x", Detail: rawDetail{raw: `{"hunter2\n":1,"hunter2\r":2}`}})
+		}, []string{"ERROR", "code=arr_raw", "problem="}},
+		"a code with no catalog row": {func(t *testing.T) []string {
+			return catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
+		}, []string{"ERROR", "no catalog row", "code_bytes=34"}},
+		"a reason outside the code grammar": {func(t *testing.T) []string {
+			return catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: "bad_query", Reason: secretText})
+		}, []string{"ERROR", "code=bad_query", "reason_bytes=34"}},
+		"an upstream service outside the code grammar": {func(t *testing.T) []string {
+			return catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: "bad_query", Upstream: &httpwire.Upstream{Service: secretText}})
+		}, []string{"ERROR", "code=bad_query", "service_bytes=34"}},
+		"a field range breaking the wire rules": {func(t *testing.T) []string {
+			lines := catalogLines(t, httpwire.NewCatalog(), &httpwire.Error{Code: "bad_query", Fields: []httpwire.FieldError{
+				{Path: secretText, Code: secretText, Message: "x", Range: &httpwire.FieldRange{Of: httpwire.RangeValue}},
+				{Path: secretText, Code: httpwire.FieldCodeRange, Message: "x", Range: &httpwire.FieldRange{Of: secretText}},
+			}})
+			return lines[:len(lines)-1] // the response publishes the handler's own path and code
+		}, []string{"ERROR", "field=1", "problem="}},
 		"an answer the encoder refuses": {func(t *testing.T) []string {
 			c := newCase(t)
 			sink := &logSink{}
@@ -57,7 +101,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			})
 			serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
 			return sink.all()
-		}, []string{"ERROR", "row=jobs.get", "error_type=*json.MarshalerError"}},
+		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "error_type=*json.MarshalerError"}},
 		"a producer's error": {func(t *testing.T) []string {
 			c := newCase(t)
 			sink := &logSink{}
@@ -134,6 +178,31 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			}
 		})
 	}
+}
+
+// panicLines serves target on a row whose handler panics with v, and
+// answers the log lines and, last, the response body.
+func panicLines(t *testing.T, row, method, target string, v any) []string {
+	t.Helper()
+	c := newCase(t)
+	sink := &logSink{}
+	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+	c.binds[row] = panicking(row, v)
+	rec := serve(c.mustBuild(t), method, target, "")
+	return append(sink.all(), "response "+rec.Body.String())
+}
+
+// catalogLines writes e through c, logging to a fresh sink, and answers
+// the log lines and, last, the response body.
+func catalogLines(t *testing.T, c *httpwire.Catalog, e *httpwire.Error) []string {
+	t.Helper()
+	sink := &logSink{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(sink))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	rec := httptest.NewRecorder()
+	c.WriteError(rec, httptest.NewRequest(http.MethodGet, "/", nil), e)
+	return append(sink.all(), "response "+rec.Body.String())
 }
 
 func containsAll(s string, parts []string) bool {

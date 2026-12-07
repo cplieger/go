@@ -68,6 +68,11 @@ const MAX_STRING = 4096;
 const MAX_REASON = 64;
 const MAX_FIELDS = 100;
 const MAX_UPSTREAM_MESSAGE = 512;
+/**
+ * The most bytes an error body may take, Go's MaxEnvelopeBytes: a reader stops at it and answers
+ * the body unreadable, and decodeEnvelope refuses a longer one before parsing it.
+ */
+export const MAX_ENVELOPE_BYTES = 65536;
 /** The most UTF-8 bytes `JSON.stringify` of an envelope's detail may take. */
 export const MAX_DETAIL_BYTES = 4096;
 const MAX_DETAIL_DEPTH = 8;
@@ -76,7 +81,7 @@ const CODE = /^[a-z0-9_]+$/;
 const utf8 = new TextEncoder();
 
 type Members = Readonly<Record<string, unknown>>;
-// The members whose number token parseJSON found rounded, by the object holding them.
+// The members whose number token parseJSON found inexact, by the object holding them.
 type Rounded = WeakMap<object, Set<string>>;
 
 function isObject(v: unknown): v is Members {
@@ -182,6 +187,30 @@ function unsafeRune(c: number): boolean {
   );
 }
 
+/**
+ * @internal s as the Go writer cleans an upstream message: each unsafeRune a space, and past cap
+ * UTF-8 bytes cut on a code point boundary to end in "…" within the cap.
+ */
+export function singleLine(s: string, cap: number): string {
+  let clean = "";
+  for (const ch of s) {
+    clean += unsafeRune(ch.codePointAt(0) ?? 0) ? " " : ch;
+  }
+  if (utf8.encode(clean).length <= cap) {
+    return clean;
+  }
+  let out = "";
+  let n = utf8.encode("…").length;
+  for (const ch of clean) {
+    n += utf8.encode(ch).length;
+    if (n > cap) {
+      break;
+    }
+    out += ch;
+  }
+  return out + "…";
+}
+
 function detailString(s: string): boolean {
   if (!s.isWellFormed()) {
     return false;
@@ -278,12 +307,15 @@ function wellFormed(v: unknown): boolean {
 }
 
 /**
- * Decodes an error body's bytes by the Go DecodeEnvelope's rules: one JSON object of UTF-8 text,
- * each member named once per object, every member within the bounds above and written as its
- * type. A null member breaks its rule and an unknown one is dropped; anything else answers
- * undefined.
+ * Decodes an error body's bytes by the Go DecodeEnvelope's rules: at most MAX_ENVELOPE_BYTES of
+ * one JSON object of UTF-8 text, each member named once per object, every member within the
+ * bounds above and written as its type. A null member breaks its rule and an unknown one is
+ * dropped; anything else answers undefined.
  */
 export function decodeEnvelope(body: BufferSource): ErrorEnvelope | undefined {
+  if (body.byteLength > MAX_ENVELOPE_BYTES) {
+    return undefined;
+  }
   const rounded: Rounded = new WeakMap();
   let v: unknown;
   try {

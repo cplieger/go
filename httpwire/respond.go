@@ -20,6 +20,21 @@ const (
 // logs a success status a Raw, Stream or Redirect handler writes that its
 // row does not declare, and answers upload_over_cap in place of a handler's
 // answer once the handler read past the row's body cap.
+// rowWriter answers the row's answerWriter w is or unwraps to, else nil.
+func rowWriter(w http.ResponseWriter) *answerWriter {
+	for w != nil {
+		if aw, ok := w.(*answerWriter); ok {
+			return aw
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil
+		}
+		w = u.Unwrap()
+	}
+	return nil
+}
+
 type answerWriter struct {
 	http.ResponseWriter
 	a        *API

@@ -1,4 +1,4 @@
-import { decodeEnvelope, type ErrorEnvelope, type FieldError } from "../envelope.js";
+import { decodeEnvelope, singleLine, type ErrorEnvelope, type FieldError } from "../envelope.js";
 import { REQUEST_ID_HEADER, WIRE_VERSION_HEADER } from "../headers.js";
 
 /** One row of a generated client's `ENDPOINTS`. */
@@ -194,10 +194,13 @@ function compile(path: string): { match: Matcher; literals: number } {
   return { match, literals };
 }
 
-// RFC 9651 section 3.3.3: printable ASCII is all an sf-string holds.
+// The hint Go's binder writes: "" signed out, else 128 bits as unpadded base64url, whose last
+// character carries 2 bits and so is one of A, Q, g or w.
+const HINT = /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/;
+
 function hintText(s: string): string {
-  if (!/^[\x20-\x7e]*$/.test(s)) {
-    throw new Error(`fake server: account hint ${JSON.stringify(s)} is not printable ASCII`);
+  if (!HINT.test(s)) {
+    throw new Error(`fake server: account hint ${JSON.stringify(s)} is not 128 bits of base64url`);
   }
   return s;
 }
@@ -527,7 +530,15 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
     return Promise.reject(err);
   };
 
+  // net/http drops every HEAD answer's body (RFC 9110 section 9.3.2), a refusal's included.
   const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const res = await serve(input, init);
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    return method.toUpperCase() === "HEAD"
+      ? new Response(null, { status: res.status, headers: res.headers })
+      : res;
+  };
+  const serve = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const req = new Request(input, init);
     const url = new URL(req.url);
     let route: Route | undefined;
@@ -559,10 +570,7 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
     const got = params;
     const hit = registered.get(name)?.find((r) => holds(r.params, got));
     if (hit !== undefined) {
-      const res = hit.respond(requestId, session);
-      return req.method === "HEAD"
-        ? new Response(null, { status: res.status, headers: res.headers })
-        : res;
+      return hit.respond(requestId, session);
     }
     if (name === STREAM_ROW && stream !== undefined) {
       return stream.serve(req, headers(requestId, session));
@@ -584,6 +592,11 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       const named = a.accountHint === undefined ? undefined : hintText(a.accountHint);
       if (named !== undefined && !credentialRows.has(ep.name)) {
         throw new Error(`fake server: ${ep.name} sets no credential, so names no account hint`);
+      }
+      if (named === undefined && credentialRows.has(ep.name)) {
+        throw new Error(
+          `fake server: ${ep.name} sets a credential, so its answer names accountHint`,
+        );
       }
       const status = a.status ?? ep.statuses[0];
       if (status === undefined || !ep.statuses.includes(status)) {
@@ -631,16 +644,34 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (spec !== undefined && spec.status !== status) {
         throw new Error(`fake server: the catalog answers ${code} as ${String(spec.status)}`);
       }
-      const base = { code, message: code, remediation: spec?.remediation ?? "" };
+      // Catalog.WriteError writes internal_error with its fixed message and nothing else.
+      const internal = code === "internal_error";
+      const base = {
+        code,
+        message: internal ? "internal error" : code,
+        remediation: spec?.remediation ?? "",
+      };
       // httpwire's Catalog.WriteError writes a zero wait as none.
       const wait = r.retryAfterMs === 0 ? undefined : r.retryAfterMs;
-      const extra = {
+      const upstream =
+        r.upstream === undefined
+          ? undefined
+          : {
+              service: r.upstream.service,
+              ...(r.upstream.status === undefined ? {} : { status: r.upstream.status }),
+              message: singleLine(r.upstream.message, 512),
+            };
+      // A snapshot, so the caller's later edits never reach an answer.
+      const extra = structuredClone({
         ...(r.reason === undefined ? {} : { reason: r.reason }),
         ...(r.fields === undefined ? {} : { fields: r.fields }),
         ...(wait === undefined ? {} : { retry_after_ms: wait }),
-        ...(r.upstream === undefined ? {} : { upstream: r.upstream }),
+        ...(upstream === undefined ? {} : { upstream }),
         ...(r.detail === undefined ? {} : { detail: r.detail }),
-      };
+      });
+      if (internal && Object.keys(extra).length > 0) {
+        throw new Error("fake server: the catalog writes internal_error with no other member");
+      }
       const probe = JSON.stringify({ ...base, ...extra, request_id: "fake-0" });
       if (decodeEnvelope(new TextEncoder().encode(probe)) === undefined) {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);

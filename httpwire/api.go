@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"reflect"
-	"runtime/debug"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -319,10 +319,10 @@ func (a *API) recoverRow(aw *answerWriter) {
 		panic(v)
 	default:
 		if _, held := aw.ResponseWriter.(*heldWriter); held && answerOverCap(aw) {
-			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", "row", aw.ep.Name, "panic", v)
+			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", "row", aw.ep.Name, "code", codeUploadOverCap, "panic_type", errType(v), "stack", panicStack())
 			return
 		}
-		a.failRow(aw, "httpwire: a row's handler panicked", "panic", v, "stack", string(debug.Stack()))
+		a.failRow(aw, "httpwire: a row's handler panicked", "panic_type", errType(v), "stack", panicStack())
 	}
 }
 
@@ -330,11 +330,12 @@ func (a *API) recoverRow(aw *answerWriter) {
 // of the answer went out, else an abort, so a client never reads a cut
 // answer as whole.
 func (a *API) failRow(aw *answerWriter, msg string, args ...any) {
-	a.log().ErrorContext(aw.r.Context(), msg, append([]any{"row", aw.ep.Name}, args...)...)
 	hw, held := aw.ResponseWriter.(*heldWriter)
 	if held && !hw.discard() || !held && aw.wrote {
+		a.log().ErrorContext(aw.r.Context(), msg, append([]any{attrRow, aw.ep.Name, "aborted", true}, args...)...)
 		panic(http.ErrAbortHandler)
 	}
+	a.log().ErrorContext(aw.r.Context(), msg, append([]any{attrRow, aw.ep.Name, attrCode, codeInternal}, args...)...)
 	aw.restoreHeader()
 	aw.wrote, aw.dropped = true, true
 	a.table.Catalog.WriteError(aw.ResponseWriter, aw.r, &Error{Code: codeInternal})
@@ -707,11 +708,33 @@ func (a *API) log() *slog.Logger {
 	return slog.Default()
 }
 
-// errType names err in a log line by its Go type: a driver's or encoder's
-// error text can carry a connection string or the value it refused (access
-// app-security-standard rule 10.2).
-func errType(err error) string {
-	return fmt.Sprintf("%T", err)
+// The log attribute names failRow and codeAttr build into their lines.
+const (
+	attrRow  = "row"
+	attrCode = "code"
+)
+
+// errType names an error or a panic's value in a log line by its Go type:
+// a driver's or encoder's error text can carry a connection string or the
+// value it refused (access app-security-standard rule 10.2).
+func errType(v any) string {
+	return fmt.Sprintf("%T", v)
+}
+
+// panicStack answers the panicking goroutine's frames as function and
+// file:line, without the argument words debug.Stack prints, which can hold
+// a secret's bytes.
+func panicStack() string {
+	pcs := make([]uintptr, 64)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
+	var b strings.Builder
+	for {
+		f, more := frames.Next()
+		fmt.Fprintf(&b, "%s\n\t%s:%d\n", f.Function, f.File, f.Line)
+		if !more {
+			return b.String()
+		}
+	}
 }
 
 type newChecker struct {

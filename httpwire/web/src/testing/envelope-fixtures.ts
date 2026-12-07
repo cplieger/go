@@ -341,6 +341,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: false,
   },
   {
+    name: "refused-retry-after-exponent-past-int64",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":0e99999999999999999999}',
+    valid: false,
+  },
+  {
     name: "refused-retry-after-fraction",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":1.5}',
     valid: false,
@@ -368,6 +373,11 @@ export const ENVELOPE_FIXTURES: readonly {
   {
     name: "refused-retry-after-unsafe",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":9007199254740993}',
+    valid: false,
+  },
+  {
+    name: "refused-retry-after-unsafe-exponent",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":9007199254740993e0}',
     valid: false,
   },
   {
@@ -551,8 +561,23 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
+    name: "valid-retry-after-minus-zero",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":-0}',
+    valid: true,
+  },
+  {
+    name: "valid-retry-after-padded",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":1.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}',
+    valid: true,
+  },
+  {
     name: "valid-retry-after-zero",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":0}',
+    valid: true,
+  },
+  {
+    name: "valid-retry-after-zero-e400",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":0e400}',
     valid: true,
   },
   {

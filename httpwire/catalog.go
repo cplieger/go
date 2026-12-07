@@ -334,14 +334,22 @@ func checkLine(s string) error {
 // WriteError answers e as the error envelope at its code's catalog status,
 // keeping the caller's headers but Content-Type, X-Request-Id, Cache-Control
 // (no-store) and, with a wait, Retry-After; the body always decodes with
-// DecodeEnvelope. A code missing from the catalog or a detail not of its
-// SetDetail type answers internal_error, and a bad reason or upstream
-// service is left out, each logged at ERROR; r may be nil. Inside an API,
-// handlerMark.notRun decides which codes answer internal_not_run.
+// DecodeEnvelope. What breaks the wire rules is answered internal_error or
+// left out, logged at ERROR; r may be nil, w's row then judging the stage.
+// Inside an API, a code saying nothing ran after a write's handler ran
+// answers internal_error, and a refusal on a started answer aborts it.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
+	aw := rowWriter(w)
+	if aw != nil && aw.wrote && !aw.dropped {
+		aw.a.failRow(aw, "httpwire: a handler wrote a refusal after its answer started")
+		return
+	}
 	h := w.Header()
 	env, status := c.envelope(r, e)
 	m := markOf(r)
+	if m == nil && aw != nil {
+		m = markOf(aw.r)
+	}
 	m.latch()
 	switch {
 	case (env.Code == codeNotRun || c.PreLookup(env.Code)) && m.mayHaveRun(env.Code):
@@ -350,8 +358,9 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	case m.notRun(r, c, env.Code):
 		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
 	}
-	noteCode(w, env.Code)
 	env.RequestID = requestID(r, h)
+	status = c.fit(r, &env, status)
+	noteCode(w, env.Code)
 	if h.Get(httpserver.HeaderRequestID) != env.RequestID {
 		h.Set(httpserver.HeaderRequestID, env.RequestID)
 	}
@@ -362,6 +371,38 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	httpserver.WriteJSONStatus(w, status, env)
 }
 
+// codeAttr names code in a log line when the catalog holds it, else only
+// its length: a code no catalog row names came from a value, which can
+// hold a secret.
+func (c *Catalog) codeAttr(code httpserver.ErrorCode) []any {
+	if _, ok := c.Lookup(code); ok {
+		return []any{attrCode, code}
+	}
+	return []any{"code_bytes", len(code)}
+}
+
+// fit cuts env to MaxEnvelopeBytes encoded, as WriteJSONStatus encodes it
+// with its newline: its fields halved until it fits, else internal_error,
+// whose status it answers.
+func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
+	for {
+		b, err := json.Marshal(env)
+		switch {
+		case err == nil && len(b) < MaxEnvelopeBytes:
+			return status
+		case len(env.Fields) > 0:
+			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes, its fields cut", "code", env.Code, "fields", len(env.Fields))
+			env.Fields = env.Fields[:len(env.Fields)/2]
+		default:
+			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code)
+			id := env.RequestID
+			*env, status = c.envelope(r, &Error{Code: codeInternal})
+			env.RequestID = id
+			return status
+		}
+	}
+}
+
 func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int) {
 	if e == nil {
 		logError(r, "httpwire: a nil *Error was answered")
@@ -369,7 +410,7 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 	}
 	spec, ok := c.Lookup(e.Code)
 	if !ok {
-		logError(r, "httpwire: error code with no catalog row", "code", textsafe.SanitizeSingleLineBounded(string(e.Code), maxReason))
+		logError(r, "httpwire: error code with no catalog row", c.codeAttr(e.Code)...)
 		spec, _ = c.Lookup(codeInternal)
 		e = &Error{Code: codeInternal}
 	}
@@ -420,7 +461,7 @@ func reasonOf(r *http.Request, e *Error) string {
 	if e.Reason == "" || isCode(e.Reason) && len(e.Reason) <= maxReason {
 		return e.Reason
 	}
-	logError(r, "httpwire: error reason outside the code grammar or over 64 bytes, left out", "code", e.Code, "reason", textsafe.SanitizeSingleLineBounded(e.Reason, maxReason))
+	logError(r, "httpwire: error reason outside the code grammar or over 64 bytes, left out", "code", e.Code, "reason_bytes", len(e.Reason))
 	return ""
 }
 
@@ -436,7 +477,7 @@ func boundFields(r *http.Request, fields []FieldError) []FieldError {
 			continue
 		}
 		if problem := rangeProblem(f.Code, f.Range); problem != "" {
-			logError(r, "httpwire: a field range breaks the wire rules, left out", "path", out[i].Path, "problem", textsafe.SanitizeSingleLineBounded(problem, maxReason))
+			logError(r, "httpwire: a field range breaks the wire rules, left out", "field", i, "problem", problem)
 			continue
 		}
 		rng := *f.Range
@@ -448,7 +489,7 @@ func boundFields(r *http.Request, fields []FieldError) []FieldError {
 func upstreamOf(r *http.Request, e *Error) *Upstream {
 	out, ok := boundUpstream(e.Upstream)
 	if !ok {
-		logError(r, "httpwire: upstream service outside the code grammar, left out", "code", e.Code, "service", textsafe.SanitizeSingleLineBounded(e.Upstream.Service, maxReason))
+		logError(r, "httpwire: upstream service outside the code grammar, left out", "code", e.Code, "service_bytes", len(e.Upstream.Service))
 	}
 	return out
 }
