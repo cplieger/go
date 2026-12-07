@@ -18,12 +18,13 @@ type Attempt struct {
 
 // Admitted is an attempt Admit let through, which Done completes.
 type Admitted struct {
-	start time.Time
-	g     *Gate
-	seen  *attempts
-	pool  string
-	once  sync.Once
-	write bool
+	start    time.Time
+	g        *Gate
+	seen     *attempts
+	classify func(error) Answer
+	pool     string
+	once     sync.Once
+	write    bool
 }
 
 // errNoAnswer is a dispatched attempt Done was told no status for.
@@ -48,9 +49,10 @@ func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
 
 // Done completes the attempt once: a dispatched one adds its time since
 // Admit to the time cap's window, and an attempt never dispatched adds
-// nothing. status is its answer's, 0 for none: Act tells from it whether a
-// write may have run, and a call that ends on a refusal learns from it.
-// Done learns nothing itself, and a second Done does nothing.
+// nothing. status is its answer's, 0 for none: a limit holds at once, as
+// Config.Classify documents, Act tells from it whether a write may have
+// run, and a call that ends on a refusal learns from it. A second Done does
+// nothing.
 func (a *Admitted) Done(dispatched bool, status int) {
 	a.once.Do(func() {
 		if !dispatched {
@@ -70,10 +72,21 @@ func (a *Admitted) count() {
 	a.g.count(a.pool, a.start)
 }
 
-// answered records what the attempt met for the call it runs under.
+// answered records what the attempt met for the call it runs under, and
+// holds on a limit it met before anything else is sent, whether or not its
+// call ever learns.
 func (a *Admitted) answered(resp *http.Response, err error) {
+	s, se := met(a.pool, resp, err)
 	if a.seen != nil {
-		a.seen.answered(a.write, a.pool, resp, err)
+		a.seen.add(a.write, s)
+	}
+	if se == nil {
+		return
+	}
+	if l := a.classify(se); l.Kind == Limited {
+		a.g.holdNow(l)
+	} else if s.lesson.Kind == Limited {
+		a.g.holdNow(s.lesson)
 	}
 }
 
@@ -104,7 +117,7 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 			return nil, err
 		}
 	}
-	return &Admitted{g: g, seen: seen, pool: a.Pool, write: a.Write, start: time.Now()}, nil
+	return &Admitted{g: g, seen: seen, classify: cfg.Classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
 }
 
 // admitState is the rules per attempt that read the service's state.

@@ -33,7 +33,7 @@ Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, 
 
 ## Learning
 
-The app's `Classify` reads every error a call returns and answers an `Answer`. A nil error is a success and never reaches `Classify`. Each `Kind` is a meaning: which status means which kind is the app's table for its upstream, and the gate names no status.
+The app's `Classify` reads every error a call returns and answers an `Answer`. A nil error is a success and never reaches `Classify`. `Classify` also reads each attempt's non-2xx status as an `*httpclient.StatusError` once its headers arrive, and a `Limited` answer there holds at once, before the body is read or `fn` returns; a 429 it answers otherwise is held for its own `Retry-After` on the attempt's pool. Any other answer there is dropped, and a limit only the body shows is learned from `fn`'s error. Each `Kind` is a meaning: which status means which kind is the app's table for its upstream, and the gate names no status.
 
 - A success resets the credential's refusal count, ends a cooldown and sets both curves back to one minute.
 - `OK` with an error is a refusal of this request alone, such as a missing permission or a permanent 4xx. It changes no state: it neither resets the count nor ends a cooldown.
@@ -43,7 +43,7 @@ The app's `Classify` reads every error a call returns and answers an `Answer`. A
 - Five `Transient` answers within ten minutes start a cooldown for `Background` calls, one minute doubling per repeat to 15 minutes. A success between them does not clear the count of the ten minutes: the count is a rate of failures, and a success does not make the upstream less flaky. It ends a running cooldown. A `Person` call still goes. The state names the last cause, such as "does not resolve", "timed out" or "answered 503".
 - `Deferred` is the app's own client holding the call at its reserve and sending nothing. It changes no state, and `Call` answers it as `upstream_reserve` with `Until` the reset `Config.Budget` reports for the answer's pool.
 
-A call whose context ended learns nothing and answers the context's error. A call that ran past its own deadline under a live context is `Transient`.
+A call whose context ended answers the context's error and learns only a limit, from `fn`'s error or an attempt's headers. A call that ran past its own deadline under a live context is `Transient`.
 
 A disable writes a `Record` with the credential's fingerprint from the store's `Hasher`, never the credential, and a reason built from the answer's status alone. The credential is refused at once, before its record is stored. The write runs for up to 10 seconds even when the caller has left. A write that fails is logged at ERROR on `Config.Logger`, with its error's class and never its text, and `State()` adds "(not stored)" to its reason. Nothing writes it again: the credential stays refused in memory for the process. The refusal is kept apart from the four credentials the gate remembers, so evicting the credential never sends it again. A restart loses an unstored refusal, and the log line says so. A stored or unstored refusal holds until a passing `Probe` of that credential, or until the app calls `Forget` for it.
 

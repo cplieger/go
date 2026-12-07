@@ -292,8 +292,8 @@ func TestAdmittedDoneNoAnswer(t *testing.T) {
 	})
 }
 
-// TestAdmittedDoneStatusTeaches: Done never learns itself, but when fn
-// ends on a refusal it never saw the answer before, the call learns that
+// TestAdmittedDoneStatusTeaches: Done itself learns only a limit, but when
+// fn ends on a refusal it never saw the answer before, the call learns that
 // answer by the status Done was told.
 func TestAdmittedDoneStatusTeaches(t *testing.T) {
 	// call runs a Person call that dispatches a read answered status, then
@@ -329,10 +329,9 @@ func TestAdmittedDoneStatusTeaches(t *testing.T) {
 		_, err := ran(t, b, callgate.Background)
 		refusal(t, err, callgate.CodeCooling)
 	})
-	inBubble(t, "done_alone_learns_nothing", func(t *testing.T) {
+	inBubble(t, "done_alone_learns_no_transient", func(t *testing.T) {
 		g := newGate(t, newStore(), hookFed)
 		for range 5 {
-			admitted(t, t.Context(), g, read).Done(true, http.StatusTooManyRequests)
 			admitted(t, t.Context(), g, read).Done(true, http.StatusServiceUnavailable)
 		}
 		admitted(t, t.Context(), g, read).Done(true, http.StatusOK)

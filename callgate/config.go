@@ -19,7 +19,10 @@ import (
 // Config is one service's gate.
 type Config struct {
 	// Classify reads every error a call function returns; a nil error is
-	// never passed. Required.
+	// never passed. It also reads each attempt's non-2xx status as an
+	// *httpclient.StatusError once its headers arrive, and only a Limited
+	// answer there is acted on, at once; a 429 it answers otherwise is
+	// held for its Retry-After on the attempt's pool. Required.
 	Classify func(err error) Answer
 	// Disables holds the refused-credential record across restarts.
 	// Required. Reconfigure tells it from another store with ==, so it is a

@@ -249,7 +249,8 @@ func (c *ctxBody) Read([]byte) (int, error) { <-c.ctx.Done(); return 0, c.ctx.Er
 func (*ctxBody) Close() error               { return nil }
 
 // TestLimitSurvivesCancel: 429 headers arrive, then the caller leaves or a
-// deadline passes while the body drains; the next call is still held.
+// deadline passes while the body drains, or fn returns a limit after its
+// caller left; the next call is still held.
 func TestLimitSurvivesCancel(t *testing.T) {
 	cancelAt := func(t *testing.T, headers <-chan struct{}) context.Context {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -274,6 +275,21 @@ func TestLimitSurvivesCancel(t *testing.T) {
 		},
 		"probe_caller_cancels": func(t *testing.T, g *callgate.Gate, _ *callgate.Binding, client *http.Client, headers <-chan struct{}) error {
 			_, err := g.Probe(cancelAt(t, headers), secret("key-a"), func(ctx context.Context) error { return fetch(ctx, client, "/limited") })
+			return err
+		},
+		"fn_limit_after_cancel": func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, _ *http.Client, _ <-chan struct{}) error {
+			ctx, cancel := context.WithCancel(t.Context())
+			return b.Call(ctx, callgate.Person, func(context.Context) error {
+				cancel()
+				return limited(callgate.Answer{RetryAfter: time.Minute})
+			})
+		},
+		"probe_fn_limit_after_cancel": func(t *testing.T, g *callgate.Gate, _ *callgate.Binding, _ *http.Client, _ <-chan struct{}) error {
+			ctx, cancel := context.WithCancel(t.Context())
+			_, err := g.Probe(ctx, secret("key-a"), func(context.Context) error {
+				cancel()
+				return limited(callgate.Answer{RetryAfter: time.Minute})
+			})
 			return err
 		},
 	}

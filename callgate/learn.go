@@ -109,6 +109,13 @@ func (g *Gate) hold(a Answer) {
 	g.publish(now)
 }
 
+// holdNow is hold for a caller not holding g.mu.
+func (g *Gate) holdNow(a Answer) {
+	g.mu.Lock()
+	g.hold(a)
+	g.unlock()
+}
+
 // holdEnd is the pool a holds and the hold's end. One with no stated end
 // holds the whole service on the curve and owes a trial, or, meeting a
 // running whole-service hold, owes the trial at that hold's end; a

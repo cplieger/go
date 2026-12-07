@@ -501,7 +501,7 @@ func TestGateRefusalNeverClassified(t *testing.T) {
 	})
 }
 
-func TestCancelledCallsTeachNothing(t *testing.T) {
+func TestCancelledCallsTeachNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(secret("key-a"))
