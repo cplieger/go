@@ -45,6 +45,8 @@ func (sessionGuard) Shape(*http.Request) httpwire.Shape {
 func (sessionGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeSession}}
 }
+func (sessionGuard) AccountHint(*http.Request) (string, bool)    { return "a", true }
+func (sessionGuard) Scheme(*http.Request) string                 { return "session" }
 func (sessionGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 func (sessionGuard) Person(context.Context) error                { return nil }
 
