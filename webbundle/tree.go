@@ -43,8 +43,8 @@ func newTree(out string) (*tree, error) {
 		if e.Name() == gitignore {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(out, e.Name())); err != nil {
-			return nil, fmt.Errorf("webbundle: clear Config.Out: %w", err)
+		if rerr := os.RemoveAll(filepath.Join(out, e.Name())); rerr != nil {
+			return nil, fmt.Errorf("webbundle: clear Config.Out: %w", rerr)
 		}
 	}
 	root, err := os.OpenRoot(out)
@@ -73,13 +73,13 @@ func checkClearable(out string) error {
 }
 
 // write writes one file at name, a slash path, under the tree.
-func (t *tree) write(name string, body []byte, perm fs.FileMode) error {
+func (t *tree) write(name string, body []byte) error {
 	if dir := path.Dir(name); dir != "." {
 		if err := t.root.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("webbundle: %w", err)
 		}
 	}
-	if err := t.root.WriteFile(name, body, perm); err != nil {
+	if err := t.root.WriteFile(name, body, 0o644); err != nil {
 		return fmt.Errorf("webbundle: %w", err)
 	}
 	return nil
@@ -99,7 +99,7 @@ func (t *tree) writeHashed(stem, ext string, body []byte) (string, error) {
 		}
 		return "", fmt.Errorf("webbundle: two files are %s", name)
 	}
-	return name, t.write(name, body, 0o644)
+	return name, t.write(name, body)
 }
 
 // manifest writes bundle.json, listing every file in the tree but itself and
@@ -139,7 +139,7 @@ func (t *tree) manifest(entries []httpserver.BundleEntry) ([]string, error) {
 	if err := enc.Encode(httpserver.Bundle{Files: files, Entries: entries}); err != nil {
 		return nil, fmt.Errorf("webbundle: %s: %w", httpserver.BundlePath, err)
 	}
-	if err := t.write(httpserver.BundlePath, b.Bytes(), 0o644); err != nil {
+	if err := t.write(httpserver.BundlePath, b.Bytes()); err != nil {
 		return nil, err
 	}
 	if _, _, err := httpserver.ReadBundle(t.root.FS()); err != nil {

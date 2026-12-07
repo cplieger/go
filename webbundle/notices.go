@@ -87,14 +87,14 @@ func writeNotices(t *tree, src string, pkgs packageRoots, own map[string]bool) e
 		if _, ok := written[p]; ok {
 			return fmt.Errorf("webbundle: notice %s under Src and a bundled package's notice are both %s", n.name, p)
 		}
-		if err := t.write(p, n.body, 0o644); err != nil {
+		if err := t.write(p, n.body); err != nil {
 			return err
 		}
 		index = append(index, "./"+n.name)
 	}
 	slices.Sort(index)
 	index = slices.Compact(index)
-	return t.write(licensesDir+"index.txt", []byte(strings.Join(index, "\n")+"\n"), 0o644)
+	return t.write(licensesDir+"index.txt", []byte(strings.Join(index, "\n")+"\n"))
 }
 
 // writePackageNotices writes every package version's notices and returns
@@ -185,7 +185,7 @@ func writeVersionNotices(t *tree, dir string, notices []notice, written map[stri
 			continue
 		}
 		written[p] = n.body
-		if err := t.write(p, n.body, 0o644); err != nil {
+		if err := t.write(p, n.body); err != nil {
 			return err
 		}
 	}

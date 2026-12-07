@@ -138,8 +138,8 @@ func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once
 			err = errors.Join(err, rerr)
 		}
 	}
-	if err = errors.Join(err, t.root.Close()); err != nil {
-		return Result{}, err
+	if werr := errors.Join(err, t.root.Close()); werr != nil {
+		return Result{}, werr
 	}
 	return r, nil
 }
@@ -219,7 +219,7 @@ func writeShells(t *tree, shells []shell, paths []string, head [][]html.Attribut
 		if err != nil {
 			return err
 		}
-		if err := t.write(sh.name, body, 0o644); err != nil {
+		if err := t.write(sh.name, body); err != nil {
 			return err
 		}
 	}

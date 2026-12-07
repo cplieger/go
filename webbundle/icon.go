@@ -64,8 +64,8 @@ func (b *build) checkIcons(c *Config) error {
 		}
 	}
 	if c.Icon != "" {
-		if err := b.checkIcon(c.Icon, committed); err != nil {
-			return err
+		if ierr := b.checkIcon(c.Icon, committed); ierr != nil {
+			return ierr
 		}
 	}
 	if c.Manifest != "" {
