@@ -312,9 +312,9 @@ func TestPaceFromRealStart(t *testing.T) {
 			t.Errorf("Background starts = %v, want %v (slots free at 12s, Spacing 10s)", starts, want)
 		}
 	})
-	raised := func(t *testing.T, waiter bool) time.Duration {
+	respaced := func(t *testing.T, from, to time.Duration, waiter bool) time.Duration {
 		st := newStore()
-		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = 10 * time.Second })
+		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = from })
 		b := g.Bind(secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Background, returns(nil))
@@ -328,7 +328,7 @@ func TestPaceFromRealStart(t *testing.T) {
 			wg.Go(next)
 		}
 		time.Sleep(4 * time.Second)
-		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Spacing = time.Minute })); err != nil {
+		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Spacing = to })); err != nil {
 			t.Fatal(err)
 		}
 		if !waiter {
@@ -337,10 +337,18 @@ func TestPaceFromRealStart(t *testing.T) {
 		wg.Wait()
 		return at
 	}
-	for name, waiter := range map[string]bool{"raised_with_no_waiter": false, "raised_with_a_waiter": true} {
-		inBubble(t, name, func(t *testing.T) {
-			if at := raised(t, waiter); at != time.Minute {
-				t.Errorf("after Spacing went from 10s to 1m at 5s, the next Background start is at %v, want 1m", at)
+	for _, tc := range []struct {
+		name     string
+		from, to time.Duration
+		waiter   bool
+	}{
+		{"raised_with_no_waiter", 10 * time.Second, time.Minute, false},
+		{"raised_with_a_waiter", 10 * time.Second, time.Minute, true},
+		{"lowered_with_a_waiter", time.Minute, 10 * time.Second, true},
+	} {
+		inBubble(t, tc.name, func(t *testing.T) {
+			if at := respaced(t, tc.from, tc.to, tc.waiter); at != tc.to {
+				t.Errorf("after Spacing went from %v to %v at 5s, the next Background start is at %v, want %v", tc.from, tc.to, at, tc.to)
 			}
 		})
 	}

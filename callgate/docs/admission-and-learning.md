@@ -27,7 +27,7 @@ Two gates can share a credential. Each keeps its own state and its own disable r
 5. A credential in its refusal wait answers `upstream_credential_wait`.
 6. A `Background` call meets the cooldown (`upstream_cooling`) and the time cap (`upstream_paced`).
 7. After a hold with no stated end, the first call runs alone as a trial and the rest wait for its answer (below).
-8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls in order, each waiting `Spacing` after the previous `Background` start. A `Background` call's start is the moment it holds its slot, so one that waited for a slot past its paced time spaces the next from when it really started, and one that never starts (its caller left, or the second admission refused it) gives its start back.
+8. Two slots per service hold the calls in flight. The oldest `Person` waiter goes first, then `Background` calls in order. The next `Background` start is `Spacing` after the last real start, under the `Spacing` current at that start. A `Background` call reserves nothing while it waits: its start is the moment it holds its slot with `Spacing` passed, so two calls queued behind busy slots start `Spacing` apart, and one that waited for a slot past its paced time spaces the next from when it really started. A call whose `fn` never runs (the second admission refused it, or its caller left before the send) gives its start back.
 
 Every refusal is a `*RefusedError` naming its `Code` and, where the cause ends, its `Until`. The refused call or attempt sent nothing; an attempt `Wrap` or `Admit` refuses may follow one the call already sent, so `Act`'s `Result.Outcome` tells whether a write ran.
 
@@ -94,7 +94,7 @@ The app owns its metrics and log lines, so callgate imports no metrics library.
 
 ## Changing the settings
 
-`Reconfigure(cfg)` replaces the gate's `Config`, validated as `New` validates it, or refuses it and keeps the old one. A call already admitted keeps the `Config` it was admitted under, and the next start reads the new one, so a `Spacing` change paces the next `Background` start at the new gap. `Service`, `Disables` and the `WriteCap.Store` the gate first ran with cannot change on a live gate, through a `Config` with no `WriteCap` too, and a `Config` changing one is refused naming the field.
+`Reconfigure(cfg)` replaces the gate's `Config`, validated as `New` validates it, or refuses it and keeps the old one. A call already admitted keeps the `Config` it was admitted under, and the next start reads the new one, so a `Spacing` change paces the next `Background` start at the new gap, a call already waiting for its start included. `Service`, `Disables` and the `WriteCap.Store` the gate first ran with cannot change on a live gate, through a `Config` with no `WriteCap` too, and a `Config` changing one is refused naming the field.
 
 `Reconfigure` compares `Disables` and `WriteCap.Store` with `==`, so a store is a pointer: two stores holding one pointer are one store, and a store whose type `==` cannot compare, such as a map or a func, panics at `Reconfigure`.
 

@@ -20,7 +20,10 @@ type Gate struct {
 	moved groupHold
 	// lastStart is the latest Background start, which Spacing counts from.
 	lastStart time.Time
-	stopErr   error
+	// respaced closes at each Reconfigure, so a paced wait reads the new
+	// Spacing; Reconfigure replaces it.
+	respaced chan struct{}
+	stopErr  error
 	// writeStore is the first WriteCap.Store the gate ran with, kept
 	// through a Config with no WriteCap, so its count is never swapped.
 	writeStore WriteStore
@@ -163,7 +166,7 @@ func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once 
 // storeName, in grp when not nil.
 func build(cfg *Config, name, storeName string, grp *group) *Gate {
 	stop := make(chan struct{})
-	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, storeName: storeName, group: grp, stop: stop, records: make(chan struct{}, 1), unstored: map[[32]byte]*disableSave{}}
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, storeName: storeName, group: grp, stop: stop, records: make(chan struct{}, 1), respaced: make(chan struct{}), unstored: map[[32]byte]*disableSave{}}
 	g.set(cfg)
 	if cfg.WriteCap != nil {
 		g.writeStore = cfg.WriteCap.Store
@@ -204,6 +207,8 @@ func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: N
 		g.writeStore = cfg.WriteCap.Store
 	}
 	g.set(&cfg)
+	close(g.respaced)
+	g.respaced = make(chan struct{})
 	g.publish(time.Now())
 	return nil
 }

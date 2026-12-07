@@ -78,50 +78,78 @@ func (s *slots) release() {
 // took, prev the one before it, and the zero start is no place.
 type start struct{ at, prev time.Time }
 
-// pace waits for the next Background start, Spacing after the last one, and
-// returns the start it took. A caller that leaves gives its start back.
-func (g *Gate) pace(ctx context.Context) (start, error) {
-	g.mu.Lock()
-	now := time.Now()
-	s := start{at: now, prev: g.lastStart}
-	if next := s.prev.Add(g.cfg.Spacing); !s.prev.IsZero() && next.After(now) {
-		s.at = next
+// takeSlot waits for one of the service's slots and, for a Background call,
+// for its start, which it returns.
+func (g *Gate) takeSlot(ctx context.Context, c Class, first bool) (start, error) {
+	for {
+		if c == Background {
+			if err := g.pace(ctx); err != nil {
+				return start{}, err
+			}
+		}
+		if err := g.slots.acquire(ctx, first); err != nil {
+			return start{}, err
+		}
+		if c != Background {
+			return start{}, nil
+		}
+		if s, ok := g.begin(); ok {
+			return s, nil
+		}
+		// Another Background call started, or Spacing rose, during the slot wait.
+		g.slots.release()
 	}
-	g.lastStart = s.at
-	g.mu.Unlock()
-	d := s.at.Sub(now)
-	if d <= 0 {
-		return s, nil
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	var err error
-	select {
-	case <-t.C:
-		return s, nil
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-g.stop:
-		err = errLeft
-	}
-	g.giveBack(s)
-	return start{}, err
 }
 
-// begin moves s to now once its call holds a slot, so the next start is
-// Spacing after the call's real start, when no later start was taken.
-func (g *Gate) begin(s *start) {
-	if s.at.IsZero() {
-		return
+// pace waits until Spacing has passed since the last Background start,
+// reading both again when its timer fires or Reconfigure runs.
+func (g *Gate) pace(ctx context.Context) error {
+	for {
+		g.mu.Lock()
+		d, respaced := g.untilStart(), g.respaced
+		g.mu.Unlock()
+		if d <= 0 {
+			return nil
+		}
+		t := time.NewTimer(d)
+		var err error
+		select {
+		case <-t.C:
+		case <-respaced:
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-g.stop:
+			err = errLeft
+		}
+		t.Stop()
+		if err != nil {
+			return err
+		}
 	}
+}
+
+// untilStart is how long the next Background start waits; g.mu is held.
+func (g *Gate) untilStart() time.Duration {
+	if g.lastStart.IsZero() {
+		return 0
+	}
+	return time.Until(g.lastStart.Add(g.cfg.Spacing))
+}
+
+// begin takes a Background call's start now, once it holds its slot, or is
+// false when the Spacing current now has not passed since the last start.
+func (g *Gate) begin() (start, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if now := time.Now(); g.lastStart.Equal(s.at) && now.After(s.at) {
-		g.lastStart, s.at = now, now
+	if g.untilStart() > 0 {
+		return start{}, false
 	}
+	s := start{at: time.Now(), prev: g.lastStart}
+	g.lastStart = s.at
+	return s, true
 }
 
-// giveBack returns s, taken by a call that never started, when no later
+// giveBack returns s, taken by a call whose fn never ran, when no later
 // start was taken.
 func (g *Gate) giveBack(s start) {
 	if s.at.IsZero() {
