@@ -30,9 +30,8 @@ console.log(JSON.stringify(out));
 
 // TestReplayInSpec: each Keyed row's EndpointSpec carries replay with
 // exactly windowMs, httpwire.PolicyOf's window_s times 1000, and no other
-// row's carries one (client-contract EndpointSpec: "Present only on a Keyed
-// row: its published x-idempotency", the window only). No descriptor keeps
-// the window beside its request().
+// row's carries one (the published x-idempotency's window only). No
+// descriptor keeps the window beside its request().
 func TestReplayInSpec(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "jobs.import", "notes.import"))
 	_, out := recordedClient(t, tableRegistry(t, d), replayMain)

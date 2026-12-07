@@ -440,7 +440,7 @@ func TestTableEnvelopeSchema(t *testing.T) {
 			t.Errorf("Upstream has no %s", p)
 		}
 	}
-	// fields[].range is httpwire.FieldRange (ruling 2): of always, one of
+	// fields[].range is httpwire.FieldRange: of always, one of
 	// the RangeUnit values, min and max optional within Bounds.
 	fe := obj(schemas["FieldError"])
 	if r := obj(obj(fe["properties"])["range"]); refName(r) != "FieldRange" && refName(firstAlt(r)) != "FieldRange" {
@@ -619,10 +619,9 @@ func TestTableRefusals(t *testing.T) {
 // one header parameter per field, by its canonical name (the fixture's
 // lower-case fixture-trace tag is written Fixture-Trace), required unless
 // the field is a pointer, omitempty or omitzero, with the schema of the
-// value the binder parses. A name the transport sets (client-contract rule
-// 1), in a row's Headers or as the ClientHeader, a field naming no header,
-// and a name that spells no TS argument or one another argument takes are
-// refused.
+// value the binder parses. A name the transport sets, in a row's Headers or
+// as the ClientHeader, a field naming no header, and a name that spells no
+// TS argument or one another argument takes are refused.
 func TestRowHeaders(t *testing.T) {
 	audit := withRowsNamed("notes.audit")
 	t.Run("parameters", func(t *testing.T) {

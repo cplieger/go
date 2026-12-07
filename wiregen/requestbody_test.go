@@ -11,8 +11,7 @@ import (
 // httpwire's New requires (api.go requestBody): none on a row with neither
 // Request nor RequestTypes; a required application/json body referencing
 // the Request's component; a required body with one content entry per
-// RequestTypes media type and the empty schema, since any bytes pass
-// (client-contract "What wiregen writes", FW-20).
+// RequestTypes media type and the empty schema, since any bytes pass.
 func TestRequestBodyKinds(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.remove", "notes.save", "notes.attach", "covers.put"))
 	doc := tableDoc(t, d)

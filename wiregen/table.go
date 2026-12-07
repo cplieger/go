@@ -103,8 +103,8 @@ func checkClientHeader(name string) error {
 }
 
 // transportHeaders are the request headers the transport sets itself and
-// refuses in a spec's headers (client-contract rule 1), so no row header and
-// no ClientHeader may name one.
+// refuses in a spec's headers (docs/http-client.md "Transport module"), so
+// no row header and no ClientHeader may name one.
 var transportHeaders = []string{
 	"Accept", "Content-Type", headerIfNoneMatch, headerIdempotencyKey, headerWireVersion,
 	"Account-Expect", "Authorization", "Proxy-Authorization", "Cookie",

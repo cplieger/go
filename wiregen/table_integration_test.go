@@ -48,9 +48,9 @@ func TestTableClientAgainstTransport(t *testing.T) {
 
 // A conditional row's function takes the validator as its own optional
 // argument after the arguments object, which its spec carries only when
-// given, and its result type holds the 304 arm the transport answers for it
-// (client-contract rule 6); a row that is not conditional takes no
-// validator and its result has no such arm.
+// given, and its result type holds the 304 arm the transport answers for
+// it; a row that is not conditional takes no validator and its result has
+// no such arm.
 func TestConditionalClient(t *testing.T) {
 	newReg := func() *testRegistry {
 		r := tableRegistry(t, derivedTable(t))
@@ -274,10 +274,10 @@ for (const [name, call, answer] of cases) {
 // Each testdata transport reads an answer only under one well-formed
 // Wire-Version, a write's the one it was sent under whatever the bundle
 // moved to; any other is unexpected and a well-formed other version is a
-// wire change (client-contract rule 5), judged by the method and validator
-// dispatched. A success needs its media type (rule 7); only a JSON 4xx or
-// 5xx is an envelope, http or refused by the union (rule 8); other 4xx and
-// 5xx are unexpected (rule 9), a 300 or undeclared 2xx decode (rule 10).
+// wire change, judged by the method and validator dispatched. A success
+// needs its media type; only a JSON 4xx or 5xx is an envelope, http or
+// refused by the union; other 4xx and 5xx are unexpected, a 300 or
+// undeclared 2xx decode.
 func TestWireVersionAuthority(t *testing.T) {
 	want := strings.Join([]string{
 		`read.bundle {"ok":true,"status":200,"changed":[]}`,
@@ -349,11 +349,10 @@ await show("mixed.empty", await dispatch<Blob, string, 200>(mixed, coversGetEndp
 `
 
 // A bytes answer reaches decode as the bytes sent under the media type the
-// answer names (client-contract rule 7 and "Reading a body"): a JPEG's 0xff
-// 0xd8 survives, a PNG on a row listing JPEG first stays image/png, an absent
-// body is a zero-byte download, an answer naming no listed type is decode,
-// and a type declared in another case matches by its lowercase essence (RFC
-// 9110 section 8.3.1).
+// answer names: a JPEG's 0xff 0xd8 survives, a PNG on a row listing JPEG
+// first stays image/png, an absent body is a zero-byte download, an answer
+// naming no listed type is decode, and a type declared in another case
+// matches by its lowercase essence (RFC 9110 section 8.3.1).
 func TestBinaryDownloadBytes(t *testing.T) {
 	want := strings.Join([]string{
 		`image/jpeg ["image/jpeg",[255,216,255,224,0,16,74,70,73,70,0,1]]`,

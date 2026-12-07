@@ -78,8 +78,8 @@ const sends = (): number => sent;
 // the path pattern the document lists the operation under; a transport
 // sends a spec only when its method and the path as URL parsing resolves it,
 // dot segments included, match that route (a HEAD its GET row's), and
-// answers invalid with nothing sent otherwise (client-contract EndpointSpec
-// and rule 1; WHATWG URL's path parser for the dot segments).
+// answers invalid with nothing sent otherwise (WHATWG URL's path parser
+// for the dot segments).
 func TestSpecRoute(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "jobs.import", "notes.import",
 		"archive.export", "keys.rotate", "session.signIn", "session.callback", "session.ticket"))

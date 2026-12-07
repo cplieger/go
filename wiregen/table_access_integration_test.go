@@ -108,8 +108,7 @@ const lastHeaders = (): Headers | undefined => sent.at(-1);
 // sf-string Idempotency-Key and opts.expect as Account-Expect; a Keyed call
 // without a well-formed key (22 to 255 base64url characters), an unkeyed
 // call with one, an expect no sf-string holds and a spec with both
-// setsAccount and replay are invalid with nothing sent (client-contract
-// rule 1, "The expected account"; RFC 9651 3.3.3).
+// setsAccount and replay are invalid with nothing sent (RFC 9651 3.3.3).
 func TestKeyedRowSendsKey(t *testing.T) {
 	invalid := ` {"ok":false,"status":0,"failure":"invalid"}`
 	want := []string{

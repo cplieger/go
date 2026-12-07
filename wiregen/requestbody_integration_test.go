@@ -63,8 +63,7 @@ const lastBody = async (): Promise<string> => {
 // body; a Request row sends its argument as {kind: "json"}; a RequestTypes
 // row's function takes a Blob and sends it as {kind: "bytes"} under the
 // row's one media type, or under the bodyType argument when the row lists
-// several, whatever type the Blob itself carries (client-contract
-// EndpointSpec.body and "What wiregen writes", FW-20). tsc refuses a body
+// several, whatever type the Blob itself carries. tsc refuses a body
 // that is no Blob, a bodyType outside the row's list, a missing bodyType
 // on a row of several and one on a row of one.
 func TestRequestBodySent(t *testing.T) {

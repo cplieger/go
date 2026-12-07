@@ -10,8 +10,8 @@ import (
 
 // httpwire takes no HEAD row: its Derive lists the row methods without HEAD
 // (derive.go isRowMethod), and a GET row answers HEAD with no body, so a
-// HEAD descriptor keeps its GET route (client-contract "Safe rows"). wiregen
-// refuses the row the same way and names the GET.
+// HEAD descriptor keeps its GET route. wiregen refuses the row the same way
+// and names the GET.
 func TestHeadRowRefused(t *testing.T) {
 	head := httpwire.Endpoint{Name: "covers.probe", Method: http.MethodHead, Path: "/covers/{id}/probe", Kind: httpwire.Raw, ContentTypes: []string{"image/png"}}
 	t.Run("Derive refuses it", func(t *testing.T) {

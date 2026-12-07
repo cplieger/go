@@ -150,8 +150,7 @@ func TestGenerate_RefusesIdentifierCollisions(t *testing.T) {
 // TestFixedOutputs: each TS output has one fixed name in the TS directory,
 // opens with the fixed header and imports the others by their relative .js
 // specifier, which TypeScript's nodenext and bundler resolution map to the
-// .ts file; the client calls the one transport, @cplieger/reactive/fetch
-// (client-contract "What wiregen writes").
+// .ts file; the client calls the one transport, @cplieger/reactive/fetch.
 func TestFixedOutputs(t *testing.T) {
 	r := fullReg(t)
 	r.Constants = []wiregen.Const{{TSName: "LIMIT", Value: 1}}

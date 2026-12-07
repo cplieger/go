@@ -1,10 +1,10 @@
 // A transport over fetch with the contract the generated client imports
-// (client-contract rules 1 to 9, "Reading a body", "Media types and
-// Retry-After"): a write carries Wire-Version, a Keyed call sends opts.key
-// as its Idempotency-Key and opts.expect goes as Account-Expect. An answer
-// counts only under one well-formed Wire-Version, a write's the one it was
-// sent under; then a declared 2xx of its media type is decoded, and a JSON
-// 4xx or 5xx envelope is http or refused by the row's union.
+// (docs/http-client.md "Transport module"): a write carries Wire-Version, a
+// Keyed call sends opts.key as its Idempotency-Key and opts.expect goes as
+// Account-Expect. An answer counts only under one well-formed Wire-Version,
+// a write's the one it was sent under; then a declared 2xx of its media type
+// is decoded, and a JSON 4xx or 5xx envelope is http or refused by the row's
+// union.
 
 import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
 
@@ -108,8 +108,7 @@ export interface Hooks {
   readonly authLostCodes?: readonly string[];
 }
 
-// A Keyed request's key, sent as an sf-string (the replay-record note's
-// "The refusals").
+// A Keyed request's key, sent as an sf-string.
 const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 
 // The sf-string of v (RFC 9651 section 3.3.3), undefined when it holds a
@@ -162,7 +161,7 @@ function onRoute(spec: StorableSpec): boolean {
   return got.length === want.length && want.every((w, i) => (/^\{[^/{}]+\}$/.test(w) ? got[i] !== "" : got[i] === w));
 }
 
-// Whether rule 1 refuses the spec's shape: an answer outside 2xx, a
+// Whether the spec's shape is refused: an answer outside 2xx, a
 // validator off GET, replay on a read, beside setsAccount, a validator or a
 // bytes body or answer, or a header named twice or one the transport sets.
 function malformed(spec: StorableSpec): boolean {
@@ -190,7 +189,7 @@ function acceptOf(answers: Readonly<Record<number, AnswerShape>>): string {
 }
 
 // What a call sends from the live spec and its options, or undefined for
-// one rule 1 makes invalid: a method and path off the spec's route, a
+// one that is invalid: a method and path off the spec's route, a
 // malformed spec, a header value Headers refuses, a body that does not
 // serialize, a Keyed spec without a well-formed key, a key on any other
 // spec, an expect no sf-string holds.
@@ -357,7 +356,7 @@ function repeatsMember(text: string): boolean {
   return false;
 }
 
-// "Reading a body": UTF-8 decoded fatally, a byte order mark kept so the
+// A body read as JSON: UTF-8 decoded fatally, a byte order mark kept so the
 // parse refuses it, no member named twice, and no number token that rounds
 // onto an integer it does not spell (1.00000000000000001, 9007199254740993).
 function parseBody(bytes: ArrayBuffer): unknown {
@@ -380,7 +379,7 @@ async function exchange<T, E extends string>(
   decode: Decoder<T>,
   opts: RequestOpts | undefined,
 ): Promise<ClientResult<T, E> | NotModified> {
-  // A signal already aborted wins over a timeout already fired (rule 2).
+  // A signal already aborted wins over a timeout already fired.
   if (opts?.signal?.aborted === true) {
     return { ok: false, failure: "cancelled", status: 0, sent: false };
   }

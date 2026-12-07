@@ -375,14 +375,14 @@ console.log(JSON.stringify({
 }));
 `
 
-// TestEndpointSpecShape holds each fixture row's request() to the client
-// contract's EndpointSpec, member by member: answers per 2xx status (none on
-// a redirect row, rule 1), route as the row's method and prefixed path
-// pattern, ifNoneMatch only from the validator argument,
-// noEffect and preLookup as the catalog's flags in union order, replay as a
-// Keyed row's PolicyOf window in milliseconds, and no setsAccount, since no
-// row here is SetsCredential. Only owned and removed members are checked,
-// so a member a later contract adds fails none.
+// TestEndpointSpecShape holds each fixture row's request() to the transport
+// module's EndpointSpec, member by member: answers per 2xx status (none on
+// a redirect row), route as the row's method and prefixed path pattern,
+// ifNoneMatch only from the validator argument, noEffect and preLookup as
+// the catalog's flags in union order, replay as a Keyed row's PolicyOf
+// window in milliseconds, and no setsAccount, since no row here is
+// SetsCredential. Only owned and removed members are checked, so a member a
+// later contract adds fails none.
 func TestEndpointSpecShape(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "archive.export", "keys.rotate"))
 	r := tableRegistry(t, d)
@@ -541,7 +541,7 @@ func (r *recordingT) Errorf(format string, args ...any) {
 // status 304 to the transport's NotModified, through the wrapper and
 // directly through the descriptor; one called without it, and every other
 // row, answers its declared 2xx literals with data, which a direct call
-// infers from the descriptor's answers (client-contract "ClientResult").
+// infers from the descriptor's answers.
 const resultNarrowingMain = `import { clientRequest, type NotModified, type StorableSpec } from "./api-client.js";
 import { coversGet, coversGetEndpoint, notesRemoveEndpoint, usersRegister, usersRegisterEndpoint } from "./client.gen.js";
 
@@ -626,7 +626,7 @@ export async function run(maybe: string | undefined): Promise<void> {
 `
 
 // TestResultNarrowing: the generated functions' result types follow the
-// client contract's ClientResult<T, E, S> and NotModified, so a caller
+// transport module's ClientResult<T, E, S> and NotModified, so a caller
 // discriminates by status: only a conditional GET sent with its validator
 // has a 304 arm, and a success's status is the row's 2xx literals, which a
 // direct clientRequest call infers from the descriptor without being told.
@@ -741,8 +741,8 @@ func conditionalShapes(t *testing.T) *testRegistry {
 // whatever its arguments' shape, so the validator is always the second
 // argument of its function and its request(); the tagged signature takes
 // an all-optional or empty slot as undefined, the untagged one lets it be
-// omitted. Wants: client-contract rule 6 (a 304 to a spec carrying
-// ifNoneMatch is NotModified, to any other decode).
+// omitted. Wants: a 304 to a spec carrying ifNoneMatch is NotModified, to
+// any other decode.
 func TestConditionalArgShapes(t *testing.T) {
 	main := `import { recorded, respondWith, useWire } from "./api-client.js";
 import type { ConditionalSpec, EndpointSpec } from "./api-client.js";

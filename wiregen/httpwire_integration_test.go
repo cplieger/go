@@ -176,7 +176,7 @@ async function project(r: Result): Promise<Record<string, unknown>> {
   return o;
 }
 
-// "The expected account": the hint an answer from this API names, null for none or a malformed one.
+// The Account-Hint an answer from this API names, null for none or a malformed one.
 function hintOf(r: Result): string | null {
   const h = "headers" in r && r.headers !== undefined && !(r.ok === false && r.failure === "unexpected") ? r.headers.get("Account-Hint") : null;
   const m = h === null ? null : /^"([\x20\x21\x23-\x5b\x5d-\x7e]*)"$/.exec(h);
@@ -288,13 +288,13 @@ func lowerKeys(h map[string]string) map[string]string {
 var handWritten = map[string]bool{"session.change": true}
 
 // handWrittenSpecs holds the cases whose spec no generated descriptor of
-// their row writes: a validator on notes.read, which is not Public (owner
-// ruling R5 gives only a Public conditional GET one).
+// their row writes: a validator on notes.read, which is not Public (only a
+// Public conditional GET takes one).
 var handWrittenSpecs = map[string]bool{"a 304 without Wire-Version is unexpected": true}
 
 // TestTransportFixtureCases runs every case of the published fixture: a
 // case whose spec a generated descriptor builds goes through that generated
-// function, any other (rule 1's malformed specs, a hand-written row's)
+// function, any other (a malformed spec, a hand-written row's)
 // through the testdata fetch transport, each held to its want, its
 // requests, its hook calls and the hint it names.
 func TestTransportFixtureCases(t *testing.T) {

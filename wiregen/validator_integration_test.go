@@ -13,8 +13,7 @@ import (
 
 // validatorRows is a Public conditional GET beside a session one: only the
 // Public row's answer may be stored and revalidated, since httpwire answers
-// every authenticated request no-store (client-contract "What wiregen
-// writes", owner ruling R5).
+// every authenticated request no-store.
 func validatorRows(t *testing.T) *testRegistry {
 	t.Helper()
 	row := func(name, path string, access httpwire.Access) httpwire.Endpoint {
@@ -33,7 +32,6 @@ func validatorRows(t *testing.T) *testRegistry {
 // ifNoneMatch argument and has a NotModified arm, with and without a
 // validator as its overloads say; an authenticated conditional row's
 // function and request() take neither, so opts is its second argument.
-// Source: client-contract "What wiregen writes" and "wiregen's suite".
 func TestPublicOnlyValidator(t *testing.T) {
 	t.Run("accepted", func(t *testing.T) {
 		main := `import type { ConditionalSpec, EndpointSpec } from "./api-client.js";

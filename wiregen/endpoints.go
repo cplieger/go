@@ -1029,7 +1029,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	}
 	w.WriteString("export function " + fn + "(" + sig + "): globalThis.Promise<" + returns + "> {\n")
 	// A request() that refused an argument answers undefined, which the
-	// transport answers invalid without sending (client-contract rule 1).
+	// transport answers invalid without sending.
 	w.WriteString("  return clientRequest<" + typeArgs + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
 }
@@ -1271,7 +1271,7 @@ func flaggedList(e *endpoint, flag string) string {
 // answersLiteral renders the spec's answers: each 2xx success status and
 // the body the document declares at it, the shape the transport reads it by.
 // A redirect row's statuses stay out: the transport refuses a spec answering
-// outside 2xx (client-contract rule 1), and only a navigation follows one.
+// outside 2xx, and only a navigation follows one.
 func answersLiteral(e *endpoint) string {
 	successes := e.successes()
 	parts := make([]string, 0, len(successes))

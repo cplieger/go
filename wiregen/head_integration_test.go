@@ -42,10 +42,10 @@ console.log(JSON.stringify({ ok: r.ok, status: r.status, method, wire, changed: 
 `
 
 // A HEAD spec, the GET descriptor's spec sent as HEAD with a bodiless
-// answer (client-contract "Safe rows": it keeps the GET route), is a read for both testdata
-// transports: it carries no Wire-Version, and a bodiless answer under a
-// well-formed other version is ok with the change reported (rule 5;
-// httpwire's isWrite in derive.go treats only GET and HEAD as reads).
+// answer that keeps the GET route, is a read for both testdata transports:
+// it carries no Wire-Version, and a bodiless answer under a well-formed
+// other version is ok with the change reported (httpwire's isWrite in
+// derive.go treats only GET and HEAD as reads).
 func TestHeadSpecIsRead(t *testing.T) {
 	for name, c := range map[string]struct {
 		src              func(*testing.T) string

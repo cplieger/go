@@ -38,7 +38,7 @@ console.log(JSON.stringify({
 // TestSetsAccount: a SetsCredential row's spec carries setsAccount: true and
 // no other row's has the member; a SetsCredential GET, reached only by a
 // navigation, gets no client function while a SetsCredential write keeps
-// its own (client-contract "What wiregen writes" and EndpointSpec).
+// its own.
 func TestSetsAccount(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("session.signIn", "session.callback", "session.ticket"))
 	out := runHTTPWireTS(t, tableRegistry(t, d), map[string]string{"api-client.ts": transportTS(t), "main.ts": setsAccountMain})

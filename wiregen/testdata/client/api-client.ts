@@ -1,15 +1,15 @@
 // A recording transport with the shape the generated client imports: it
 // records every request it sends, its headers and its options, answers from
 // the responder a test sets, and builds requests and judges answers as
-// fetch-client.ts does (client-contract rules 1 and 4 to 9). It sends
-// nothing, so it has no abort, timeout, body read or hook; an answer's body
-// is the value the responder gives, an envelope's encoded as JSON.
+// fetch-client.ts does. It sends nothing, so it has no abort, timeout, body
+// read or hook; an answer's body is the value the responder gives, an
+// envelope's encoded as JSON.
 
 import { decodeEnvelope, type ErrorEnvelope } from "@cplieger/httpwire";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-// GET and HEAD are reads; every other method writes (client-contract rule 5).
+// GET and HEAD are reads; every other method writes.
 const isRead = (m: HttpMethod): boolean => m === "GET" || m === "HEAD";
 
 export type AnswerShape =
@@ -99,8 +99,7 @@ export interface RequestOpts {
   readonly expect?: string;
 }
 
-// A Keyed request's key, sent as an sf-string (the replay-record note's
-// "The refusals").
+// A Keyed request's key, sent as an sf-string.
 const KEY = /^[A-Za-z0-9_-]{22,255}$/;
 
 // The sf-string of v (RFC 9651 section 3.3.3), undefined when it holds a
@@ -150,7 +149,7 @@ function onRoute(spec: StorableSpec): boolean {
   return got.length === want.length && want.every((w, i) => (/^\{[^/{}]+\}$/.test(w) ? got[i] !== "" : got[i] === w));
 }
 
-// Whether rule 1 refuses the spec's shape: an answer outside 2xx, a
+// Whether the spec's shape is refused: an answer outside 2xx, a
 // validator off GET, replay on a read, beside setsAccount, a validator or a
 // bytes body or answer, or a header named twice or one the transport sets.
 function malformed(spec: StorableSpec): boolean {
@@ -178,7 +177,7 @@ function acceptOf(answers: Readonly<Record<number, AnswerShape>>): string {
 }
 
 // What a call sends from the live spec and its options, or undefined for
-// one rule 1 makes invalid: a method and path off the spec's route, a
+// one that is invalid: a method and path off the spec's route, a
 // malformed spec, a header value Headers refuses, a body that does not
 // serialize, a Keyed spec without a well-formed key, a key on any other
 // spec, an expect no sf-string holds.
