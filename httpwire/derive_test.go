@@ -606,7 +606,6 @@ func TestDeriveRefusesAccess(t *testing.T) {
 		"scoped with no scope":     {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}}), []string{`row "jobs.start"`, "Scope"}},
 		"scope outside grammar":    {with("jobs.start", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "Read All"}), []string{`row "jobs.start"`, "Scope"}},
 		"passive on public":        {with("auth.sso", httpwire.Access{Class: httpwire.Public, Passive: true}), []string{`row "auth.sso"`, "Passive"}},
-		"HTTPS on public":          {with("auth.sso", httpwire.Access{Class: httpwire.Public, HTTPS: true}), []string{`row "auth.sso"`, "HTTPS"}},
 		"recent auth on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, RecentAuth: true}), []string{`row "auth.sso"`, "RecentAuth"}},
 		"person only on key":       {with("jobs.start", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, PersonOnly: true}), []string{`row "jobs.start"`, "PersonOnly"}},
 		"person only on public":    {with("auth.sso", httpwire.Access{Class: httpwire.Public, PersonOnly: true}), []string{`row "auth.sso"`, "PersonOnly"}},
@@ -621,7 +620,7 @@ func TestDeriveAcceptsAccessForms(t *testing.T) {
 	addRow(httpwire.Endpoint{Name: "key.any", Method: http.MethodGet, Path: "/k1", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}})(tb)
 	addRow(httpwire.Endpoint{Name: "key.scope", Method: http.MethodGet, Path: "/k2", Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}, Scope: "read"}})(tb)
 	addRow(httpwire.Endpoint{Name: "person.scope", Method: http.MethodGet, Path: "/p", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, Scope: "admin"}})(tb)
-	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true, HTTPS: true}})(tb)
+	addRow(httpwire.Endpoint{Name: "scoped.step", Method: http.MethodPost, Path: "/s", Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true}})(tb)
 	addRow(httpwire.Endpoint{Name: "session.passive", Method: http.MethodGet, Path: "/r", Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, Passive: true}})(tb)
 	row(tb, "live.stream").Events[0].Readers = httpwire.Access{Class: httpwire.Scoped, Scope: "read"}
 	if _, err := httpwire.Derive(tb, guardCodes); err != nil {

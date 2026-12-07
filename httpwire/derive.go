@@ -656,7 +656,7 @@ func accessProblems(a Access) []string {
 		p = append(p, s)
 	}
 	if a.Class == Public {
-		for flag, set := range map[string]bool{"Passive": a.Passive, "HTTPS": a.HTTPS, "RecentAuth": a.RecentAuth} {
+		for flag, set := range map[string]bool{"Passive": a.Passive, "RecentAuth": a.RecentAuth} {
 			if set {
 				p = append(p, flag+" is refused on a Public row")
 			}

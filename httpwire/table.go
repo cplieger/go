@@ -138,7 +138,6 @@ type Access struct {
 	// PersonOnly refuses every API key whatever its scopes; valid only on a
 	// Session row.
 	PersonOnly bool
-	HTTPS      bool // admit only a secure request
 	Passive    bool // not session activity
 }
 

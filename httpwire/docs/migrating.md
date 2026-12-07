@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, and holds a row's declared headers to what a browser can send, and removes the outage gate.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, and removes the outage gate and the per-row `HTTPS` flag.
 
 ### Source
 
@@ -15,6 +15,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 6. A row whose owner maps an error to `store_unavailable` now passes `Derive`: the code is `NoEffect` without `PreLookup`. Map to it only your store's could-not-begin error (bolttable's `ErrClosed`), which the handler meets before anything commits.
 7. Replace `WithOutage` with a store owner in each row that reads the store: list in the row's `Owners` an `Owner` whose `Codes` map the store's could-not-begin error (bolttable's `ErrClosed`) to `store_unavailable`, and let the handler return that error. Drop `DuringOutage` from every row. `WithOutage` and `DuringOutage` are removed, and no row answers a store code before its guard any more. `store_unavailable` is now in a row's union only through such an owner or, on a `Keyed` row, its replay store, and `accounts_unavailable` only through the guard's `Codes`; list it there if your guard answers it. On an earlier tag, keep `WithOutage`: `store_unavailable` reaches a handler's answer only from this tag on.
 8. A `createFakeServer` `answer` for a bytes row takes the `Blob` your generated decoder returns, and the fake answers its bytes and media type, where it answered the Blob as `{}`.
+9. Drop `HTTPS: true` from every row's `Access`: the field is removed. access v1.0.0-dev.24 refuses a credential sent over plain HTTP on every row itself; httpwire enforced nothing on the flag. Regenerate the document and the generated client, whose access member loses `https`.
 
 ### Wire
 

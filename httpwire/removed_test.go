@@ -205,3 +205,9 @@ func TestOutageGateIsGone(t *testing.T) {
 		t.Error("Endpoint still has DuringOutage")
 	}
 }
+
+func TestHTTPSFlagIsGone(t *testing.T) {
+	if _, ok := reflect.TypeFor[httpwire.Access]().FieldByName("HTTPS"); ok {
+		t.Error("Access still has HTTPS")
+	}
+}

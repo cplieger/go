@@ -78,7 +78,6 @@ var matrixWant = func() map[string][]httpserver.ErrorCode {
 		"items.get":     scopedRead,
 		"items.drop":    {ar, "", "", sc, sc, "", sc, ki, fb},
 		"keys.permit":   {ar, ra, "", sc, sc, "", sc, ki, fb},
-		"secure.read":   session,
 		"live.stream":   session,
 	}
 }()
@@ -130,7 +129,6 @@ func matrixTable(t testing.TB) *httpwire.Table {
 		get,
 		row("items.drop", http.MethodDelete, "/items", "Drop the items", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin"}),
 		row("keys.permit", http.MethodPost, "/keys/permit", "Permit a key", httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "admin", RecentAuth: true}),
-		row("secure.read", http.MethodGet, "/secure", "Read over HTTPS", httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, HTTPS: true}),
 		live,
 	}}
 }
