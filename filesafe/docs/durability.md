@@ -43,11 +43,27 @@ A nil error means the data reached its final path. The write either fully succee
 
 On Windows `Durable` is true only on a local NTFS volume, when both the temp sync and the flush after the rename succeeded. A failed flush is logged at `Warn`. On ReFS, FAT, exFAT and network shares every write reports `Durable == false`, because nothing documents that a flush persists a rename there. A share or mapped drive reports the server's filesystem name, often NTFS, so the package asks whether the volume is remote rather than trusting the name. The package logs that once per volume, at `Info`, rather than warning on every write.
 
-A caller that needs strict durability treats `Durable == false` as a failure to act on, by retrying or alerting. A caller that only needs atomicity can ignore it. A non-nil error always means the data did not reach its final path.
+A caller that needs strict durability treats `Durable == false` as a failure to act on, by retrying or alerting. A caller that only needs atomicity can ignore it. An error from any step before the rename means the data did not reach its final path. An error from the rename itself leaves the outcome unknown, as [Errors](#errors) explains.
 
 `WithMkdirMode` and `WithMkdirAll` are covered by the same guarantee. Each directory the write creates has its own parent synced as it is made, except on Windows, which has no directory sync: there the write's flush of the published file stands for it on local NTFS, and `Result.Durable` is false on the volumes listed above. A directory entry that was never synced into its parent can vanish in a crash and take the whole subtree with it, including a file that was itself synced and renamed. On Linux and macOS a write that creates three directory levels therefore syncs four directories, and `Result.Durable` is false if any of those syncs failed. A level another writer created between the write's check and its own `mkdir` is synced too on the absolute-path writes; the `*InRoot` writes sync only the levels they create.
 
 `EnsurePrivateDir` syncs the parent of its directory on every call, whether it created the directory or found it, so a file a write reports as durable inside that directory does not vanish with it. A failed sync returns `ErrParentNotSynced`, which is safe to retry. A parent the process can traverse but not read fails the sync on every call, so it returns an error matching `fs.ErrPermission` instead, which a retry does not cure.
+
+## Flushing a directory you populated yourself
+
+`SyncDir` and `SyncDirInRoot` flush one directory's entries, for a name this package did not publish: a link, or a file another library created in a directory you own. The atomic writes already flush the directories they publish into, so a caller that only writes through this package never needs either.
+
+They flush the directory named and no ancestor. A directory never flushed into its parent can vanish in a crash and take everything below it, so a caller that created a chain flushes each level, which `WithMkdirAll` does for a write.
+
+The directory flushed is the one you named. `SyncDir` opens it without following a symlink at the final component, then confirms that the directory it opened is the one its own check inspected, so a real directory moved into the name while it was opening is `ErrRaced` rather than a flush reported against the name you gave. `SyncDirInRoot` makes the same confirmation. On Linux it opens the final component on its parent's descriptor, so the kernel refuses a link there. On the other platforms it opens that component through the root and reads the entry again, so a link left in the component's own former place is refused rather than followed. Both refuse a symlink with `ErrSymlinkTarget` and anything that is not a directory with `ErrNotDirectory`. An occupant planted at the name after that check carries its own class and `ErrRaced` both, in either form, since a retry can cure it, and a name that becomes unstatable in that window is `ErrRaced` alone.
+
+That confirmation compares the device and inode number. It cannot tell the directory you named from another directory that reused the number the original released, the residual [Leases](leases.md) states for a lock file.
+
+`SyncDirResult.Durable` says that this directory's own entries were synchronized, as far as the backing filesystem's persistence reaches. A tmpfs holds them in RAM, so a `true` there is a successful `fsync` and no more. It covers neither file contents nor any ancestor.
+
+A failed flush is an error, not `Durable == false`, and it leaves the durability of those entries unknown. A write reports the same failure the other way, with a nil error and `Durable == false`, because its data did reach its final path and only the crash guarantee is missing. A flush is the whole of `SyncDir`, and a nil error would hide an `EIO` behind a boolean the caller may not read. With a nil error, `Durable == false` means one thing only, that this platform has no directory sync.
+
+On Windows that is the whole story. Windows has no directory sync, so a call that validates the name flushes nothing, returns a nil error with `Durable == false`, and logs the reason at `Info`. The directory is left exactly as found. A missing directory, a regular file, a reparse point at the name or a name that escapes the root is still an error there, as it is on unix. A caller that needs crash durability for a name on Windows gets it the way a write does, by flushing the published file on a local NTFS volume.
 
 ## Concurrent writers
 
@@ -74,12 +90,27 @@ Every error matches with `errors.Is` or `errors.As`.
 | `ErrModeNotStored` | `EnforceMode`, a write or probe under `WithMode` or `WithMkdirMode`, or a lease creating its lock file at 0600, found the filesystem stored a different mode than asked. A directory level refused this way is removed again while it is still an empty directory, so a retry fails the same way; one another writer has already filled stays, and the error also carries the removal failure. A lock file refused this way is removed before it reaches its path |
 | `ErrAborted` | `PendingFile.Commit` was called after `Cleanup` or `Close` aborted the write |
 | `ErrFileBusy` | Windows only. Another handle refused the replace on every retry, or the context ended while waiting to retry. It arrives inside a `*WriteError` with `PhaseRename`, wrapping the last `syscall.Errno`: a sharing or lock violation means a handle held the file, and access denied is either such a handle or an ACL refusal |
-| `ErrModeUnsupported` | Windows only. `EnforceMode`, `EnsurePrivateDir`, a `CheckPrivateDir` call, a lease (with `errors.ErrUnsupported` too), or a write or probe given a nonzero `WithMode` or `WithMkdirMode`; a zero mode is `ErrInvalidArgument`. Returned before anything is created |
+| `ErrModeUnsupported` | `EnforceMode`, `EnsurePrivateDir`, a `CheckPrivateDir` call, or a write or probe given a nonzero `WithMode` or `WithMkdirMode`, on Windows only. A zero mode is `ErrInvalidArgument` on every platform. A lease returns it with `errors.ErrUnsupported` too, on Windows for every form, and on macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos for the four `*InRoot` forms (see [Leases](leases.md#platforms)). Returned before anything is created |
 
 Each refusal that found something worth naming arrives as a typed error carrying what the check read, so a caller can report it with `errors.As` instead of parsing the message or looking at the path again, by which time it may have changed. Each unwraps to its sentinel, so `errors.Is` still matches.
 
+No message holds the path, the root-relative name or the path component it refused, and none holds the wrapped operating-system error's own text, which names the path too. A message carries this package's words plus, when the cause is a `syscall.Errno`, that errno's text, such as `no space left on device`. The refused name sits on the error's `Name` field, and `FailedName(err)` reads it from any of them in one call.
+
+An operating-system failure a public call hands back arrives inside a `*NameError` for the same reason, carrying the operation this package was performing and that errno's text. The cause stays in the chain, so `errors.Is(err, fs.ErrPermission)`, `errors.As(err, &errno)` and `errors.As(err, &pathError)` reach it, the last with the path you named. A configured path is operator-chosen text that can carry a deployment's own secret name, and the caller already holds the path it passed.
+
+```go
+if _, err := filesafe.WriteFile(ctx, path, data); err != nil {
+	var we *filesafe.WriteError
+	if errors.As(err, &we) {
+		slog.Error("write failed", "phase", we.Phase, "path", we.Name, "reason", err)
+	}
+	return err
+}
+```
+
 | Sentinel | Typed error | Fields |
 | --- | --- | --- |
+| any of the sentinels above | `*NameError` | `Name`, the path, root-relative name or path component refused, `Class`, the sentinel or typed error that refused it, `Detail`, this package's own fixed reason, and `Err`, the cause |
 | `ErrNotRegular` | `*NotRegularError` | `Name`, and `Mode`, whose `Type()` names what was there |
 | `ErrNotDirectory` | `*NotDirectoryError` | `Name`, and `Mode`, the full mode of what was there. `Type()` names a special file and is 0 for a regular file, which has no type bits. For `OpenParentInRoot`, `Name` is the ancestor component. |
 | `ErrNotOwned` | `*NotOwnedError` | `Name`, `Owner`, the uid that owns it or -1 when that could not be read, and `EUID`, the effective uid it was compared with |
@@ -87,6 +118,16 @@ Each refusal that found something worth naming arrives as a typed error carrying
 | `ErrModeNotStored` | `*ModeNotStoredError` | `Name`, `Requested` and `Stored`, in the same bits |
 | `ErrFileTooLarge` | `*FileTooLargeError` | `Limit`, the cap, and `Size`, how large the content was found or would have grown. For a file read or committed, `Size` is a lower bound on its full size. For a rejected write or truncate, it is the size the content would have reached. |
 
-A failure inside the write itself is a `*WriteError{Err, Phase}`. `Phase` is one of `PhaseTempCreate`, `PhaseTempWrite`, `PhaseTempChmod`, `PhaseTempSync`, `PhaseTempClose` or `PhaseRename`. `PhaseTempCreate` covers opening the target's directory, so a missing parent without `WithMkdirMode` or `WithMkdirAll(true)` surfaces there, as well as creating the temp file. `PhaseTempChmod` occurs only under `WithMode`. On Windows the temp stays open until after the rename, so `PhaseTempClose` does not occur there, and `PhaseRename` includes the retry of a busy target. A failed directory sync after the rename has no phase, because `Result.Durable` reports it, and neither has the flush that replaces it on Windows.
+A failure inside the write itself is a `*WriteError{Err, Name, Phase}`, where `Name` is the destination the write targeted, the value `Result.Path` would have carried. `Phase` is one of `PhaseTempCreate`, `PhaseTempWrite`, `PhaseTempChmod`, `PhaseTempSync`, `PhaseTempClose` or `PhaseRename`. `PhaseTempCreate` covers opening the target's directory, so a missing parent without `WithMkdirMode` or `WithMkdirAll(true)` surfaces there, as well as creating the temp file. `PhaseTempChmod` occurs only under `WithMode`. On Windows the temp stays open until after the rename, so `PhaseTempClose` does not occur there, and `PhaseRename` includes the retry of a busy target. A failed directory sync after the rename has no phase, because `Result.Durable` reports it, and neither has the flush that replaces it on Windows.
 
-Failures before the write starts keep their own types. Path and symlink failures use the values in the table. On Windows a target with the read-only attribute is refused before the temp file is created, with an error matching `fs.ErrPermission`. Context failures wrap `context.Canceled` or `context.DeadlineExceeded`. A `WithMkdirMode` or `WithMkdirAll` directory creation failure wraps the underlying `os` error behind the `filesafe:` prefix. A `*WriteError` always means the data did not reach its final path.
+Failures before the write starts keep their own types. Path and symlink failures use the values in the table. On Windows a target with the read-only attribute is refused before the temp file is created, with a `*NameError` matching `fs.ErrPermission`. Context failures wrap `context.Canceled` or `context.DeadlineExceeded`. A `WithMkdirMode` or `WithMkdirAll` directory creation failure is a `*NameError` carrying the directory on `Name` and wrapping the underlying `os` error.
+
+Two failures after the data is staged keep their own types as well, so a caller that only checks for a `*WriteError` misses them. The barrier that runs on the staged temp file before the rename checks the context again, and a `PendingFile.Commit` whose context is already done fails there wrapping `context.Canceled` or `context.DeadlineExceeded`. The same barrier checks a `WithMaxBytes` cap against the staged file's own size, so content written straight to the `*os.File` a `PendingFile` embeds fails with `ErrFileTooLarge` and a `*FileTooLargeError`. Neither publishes, and both leave the temp file to be removed.
+
+A `*WriteError` in any phase before `PhaseRename` means this write did not publish. The data did not reach its final path, and this write changed nothing there. That is not a claim that the path still holds the file it held before, because another writer can publish over it while this write is failing.
+
+A `PhaseRename` error leaves publication unknown. The rename can fail after it took effect. The destination may then hold the new file, the old one, nothing, or a version another writer published in between. A caller whose next step depends on the contents reads the destination back under its own concurrency protocol. Reading the intended bytes establishes the current contents only, not that this write placed them. To decide whether a write needs this reconciliation, use `errors.As` for a `*WriteError` and check whether its `Phase` is `PhaseRename`. Every earlier phase, and every plain error the write returns, means this write did not publish.
+
+Read back through the same directory handle as the write. After a write of `base` through a parent you pinned with `OpenParentInRoot`, read `base` back through that same parent, with `ReadBoundedInRoot`, or with `OpenRegularInRootNoFollow` and `ReadBoundedFile` when a final symlink must be refused. If an ancestor was repointed since the write, a read that resolves the whole name again can reach another directory. [Leases](leases.md) has the full sequence. `Identify` with `FileIdentity.Matches` compares file identity and modification time, not content. It tells a caller the file changed, never that the caller's bytes are the ones present.
+
+The destination survives a failed rename less often than its error list suggests. POSIX excepts `EIO` from the clause that promises an unaffected destination for the errors [rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html) lists, so an `EIO` can arrive once the new name is in place. On NFS a rename whose reply is lost is retransmitted by the client. The second call can return `ENOENT` after the temp file is already gone, while the new content sits at the path, and a server that replays its cached success can answer a nil error instead.

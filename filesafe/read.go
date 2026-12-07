@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 )
 
 // saturateAdd returns a + b clamped to math.MaxInt64 on overflow.
@@ -42,11 +43,11 @@ func ReadBounded(ctx context.Context, path string, maxBytes int64) ([]byte, erro
 	}
 	f, err := openRead(cleanPath)
 	if err != nil {
-		return nil, err
+		return nil, nameOSErr(cleanPath, "open the file", err)
 	}
 	defer f.Close()
 	if _, statErr := statRegular(f, cleanPath); statErr != nil {
-		return nil, statErr
+		return nil, nameOSErr(cleanPath, "stat the open file", statErr)
 	}
 	return ReadBoundedFile(ctx, f, maxBytes)
 }
@@ -77,7 +78,7 @@ func ReadBoundedFile(ctx context.Context, f *os.File, maxBytes int64) ([]byte, e
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, nameOSErr(filepath.Clean(f.Name()), "stat the open file", err)
 	}
 	if fi.Size() > maxBytes {
 		return nil, &FileTooLargeError{Size: fi.Size(), Limit: maxBytes}
@@ -87,7 +88,7 @@ func ReadBoundedFile(ctx context.Context, f *os.File, maxBytes int64) ([]byte, e
 	}
 	data, err := io.ReadAll(io.LimitReader(f, saturateAdd(maxBytes, 1)))
 	if err != nil {
-		return nil, err
+		return nil, nameOSErr(filepath.Clean(f.Name()), "read the open file", err)
 	}
 	if int64(len(data)) > maxBytes {
 		return nil, fmt.Errorf("%w; the file grew during the read", &FileTooLargeError{Size: int64(len(data)), Limit: maxBytes})

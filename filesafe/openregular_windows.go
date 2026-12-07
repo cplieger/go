@@ -1,7 +1,6 @@
 package filesafe
 
 import (
-	"fmt"
 	"os"
 	"syscall"
 )
@@ -22,7 +21,7 @@ func openNoFollow(clean string) (*os.File, error) {
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		_ = f.Close()
-		return nil, fmt.Errorf("%w: %s", ErrSymlinkTarget, clean)
+		return nil, &NameError{Name: clean, Class: ErrSymlinkTarget}
 	}
 	return f, nil
 }

@@ -4,13 +4,30 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+// refusalNamesNoPath fails unless err's message is one of want, the fixed
+// refusals the validator may produce, and unless a *NameError carries the
+// input verbatim: a message outside that set is a name, or a cause's own
+// text, back in the message.
+func refusalNamesNoPath(t *testing.T, input string, err error, want ...string) {
+	t.Helper()
+	if !slices.Contains(want, err.Error()) {
+		t.Fatalf("refusal of %q = %q, want one of %q", input, err, want)
+	}
+	if ne, ok := errors.AsType[*NameError](err); ok && ne.Name != input {
+		t.Fatalf("refusal of %q carries Name %q, want the input", input, ne.Name)
+	}
+}
 
 func FuzzWriteFile(f *testing.F) {
 	f.Add([]byte("hello"), "data.txt", false)
@@ -109,6 +126,8 @@ func FuzzValidateAbsClean(f *testing.F) {
 	f.Add("/has\x00null")
 	f.Add("")
 	f.Add("/..")
+	f.Add("/run/secrets/tok3n-abc123/state.json")
+	f.Add("run/secrets/tok3n-abc123/state.json")
 
 	f.Fuzz(func(t *testing.T, path string) {
 		// Oracle for current behavior: reject empty/null-bearing input, anything
@@ -147,6 +166,10 @@ func FuzzValidateAbsClean(f *testing.F) {
 			if err == nil {
 				t.Fatalf("validateAbsClean(%q) = %q, nil error; want rejection", path, clean)
 			}
+			refusalNamesNoPath(t, path, err,
+				ErrEmptyPath.Error(),
+				ErrUnsafePath.Error()+": contains null byte",
+				ErrUnsafePath.Error()+": not absolute")
 			return
 		}
 		if err != nil {
@@ -207,6 +230,8 @@ func FuzzValidateRootName(f *testing.F) {
 	f.Add("")
 	f.Add(".")
 	f.Add("nested/deep/file")
+	f.Add("/run/secrets/tok3n-abc123/state.json")
+	f.Add("secrets/tok3n-abc123/state.json")
 
 	f.Fuzz(func(t *testing.T, name string) {
 		// Oracle for current validateRootName behavior: reject empty,
@@ -224,6 +249,10 @@ func FuzzValidateRootName(f *testing.F) {
 			if err == nil {
 				t.Fatalf("validateRootName(%q) = %q, nil error; want rejection", name, clean)
 			}
+			refusalNamesNoPath(t, name, err,
+				ErrEmptyPath.Error(),
+				ErrUnsafePath.Error()+": contains null byte",
+				ErrUnsafePath.Error()+": not relative")
 			return
 		}
 		if err != nil {
@@ -542,6 +571,158 @@ func FuzzProbeWritable(f *testing.F) {
 			}
 		}
 	})
+}
+
+// FuzzSyncDir drives the absolute flush surface at arbitrary names. A name the
+// validator accepts is never handed to SyncDir as the fuzzer produced it,
+// because the call would flush whatever host directory that name reaches; the
+// accepted arm runs on a path built under the test's own temp dir instead.
+func FuzzSyncDir(f *testing.F) {
+	f.Add("/srv/state", true)
+	f.Add("/srv/state", false)
+	f.Add("", true)
+	f.Add("relative/dir", true)
+	f.Add("/has\x00null", false)
+	f.Add("/..", true)
+	f.Add("/srv/../etc", false)
+	f.Add("/", true)
+	f.Add("/run/secrets/tok3n-abc123", true)
+
+	f.Fuzz(func(t *testing.T, name string, directory bool) {
+		if _, gate := validateAbsClean(name); gate != nil {
+			_, err := SyncDir(name)
+			if err == nil {
+				t.Fatalf("SyncDir(%q) = nil error, want the validator's %v", name, gate)
+			}
+			if err.Error() != gate.Error() {
+				t.Fatalf("SyncDir(%q) = %q, want the validator's own %q", name, err, gate)
+			}
+			return
+		}
+
+		base := filepath.Base(name)
+		if base == "." || base == ".." || base == string(filepath.Separator) {
+			return
+		}
+		dir := t.TempDir()
+		target := filepath.Join(dir, base)
+		if directory {
+			if err := os.Mkdir(target, 0o755); err != nil {
+				return // the name is one this filesystem will not hold
+			}
+		} else if err := os.WriteFile(target, nil, 0o600); err != nil {
+			return
+		}
+
+		before := fuzzTreeSnapshot(t, dir)
+		res, err := SyncDir(target)
+		switch {
+		case !directory:
+			if !errors.Is(err, ErrNotDirectory) {
+				t.Fatalf("SyncDir of the regular file %q = %v, want ErrNotDirectory", target, err)
+			}
+		case err != nil:
+			t.Fatalf("SyncDir(%q) = %v, want nil for a real directory", target, err)
+		case res.Path != target:
+			t.Fatalf("Result.Path = %q, want %q", res.Path, target)
+		case res.Durable == isWindows():
+			t.Fatalf("Durable = %v on %s", res.Durable, runtime.GOOS)
+		}
+		if after := fuzzTreeSnapshot(t, dir); !slices.Equal(before, after) {
+			t.Fatalf("SyncDir(%q) changed the tree: %q, was %q", target, after, before)
+		}
+	})
+}
+
+// FuzzSyncDirInRoot drives the root-relative flush surface at arbitrary names
+// and asserts the three properties a durability caller depends on: a refused
+// name is the validator's own verdict and names nothing of the host layout, a
+// successful flush reports the root-qualified cleaned name, and the flush
+// neither creates, changes nor removes an entry.
+func FuzzSyncDirInRoot(f *testing.F) {
+	f.Add("state", true)
+	f.Add("state", false)
+	f.Add(".", true)
+	f.Add("", true)
+	f.Add("nested/deep", true)
+	f.Add("a/../b", true)
+	f.Add("../escape", true)
+	f.Add("/etc", true)
+	f.Add("has\x00null", false)
+	f.Add("tok3n-abc123/state.json", false)
+
+	f.Fuzz(func(t *testing.T, name string, directory bool) {
+		dir := t.TempDir()
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatalf("OpenRoot(%q) = %v", dir, err)
+		}
+		defer root.Close()
+
+		clean, gate := validateRootName(name)
+		if gate != nil {
+			_, err := SyncDirInRoot(root, name)
+			if err == nil {
+				t.Fatalf("SyncDirInRoot(%q) = nil error, want the validator's %v", name, gate)
+			}
+			if err.Error() != gate.Error() {
+				t.Fatalf("SyncDirInRoot(%q) = %q, want the validator's own %q", name, err, gate)
+			}
+			if strings.Contains(err.Error(), dir) {
+				t.Fatalf("refusal of %q names the root's own path: %q", name, err)
+			}
+			return
+		}
+
+		// Planted through root, never through a joined path: validateRootName
+		// admits an internal "..", which a join would follow out of dir.
+		if directory {
+			_ = root.MkdirAll(clean, 0o755)
+		} else if fh, err := root.OpenFile(clean, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_ = fh.Close()
+		}
+
+		before := fuzzTreeSnapshot(t, dir)
+		res, err := SyncDirInRoot(root, name)
+		if err != nil {
+			return // a refusal's own class is pinned by the unit suite
+		}
+		switch {
+		case res.Path != filepath.Join(root.Name(), clean):
+			t.Fatalf("Result.Path = %q, want %q", res.Path, filepath.Join(root.Name(), clean))
+		case res.Durable == isWindows():
+			t.Fatalf("Durable = %v on %s", res.Durable, runtime.GOOS)
+		}
+		if after := fuzzTreeSnapshot(t, dir); !slices.Equal(before, after) {
+			t.Fatalf("SyncDirInRoot(%q) changed the tree: %q, was %q", name, after, before)
+		}
+	})
+}
+
+// fuzzTreeSnapshot lists dir's tree as root-relative paths with their mode
+// bits, so a flush that creates, removes or re-modes an entry is visible.
+func fuzzTreeSnapshot(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, relErr := filepath.Rel(dir, path)
+		if relErr != nil {
+			return relErr
+		}
+		fi, fiErr := d.Info()
+		if fiErr != nil {
+			return fiErr
+		}
+		out = append(out, fmt.Sprintf("%s %s", rel, fi.Mode()))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WalkDir(%q) = %v", dir, err)
+	}
+	return out
 }
 
 func fuzzModeOpts(withMode bool) []WriteOption {

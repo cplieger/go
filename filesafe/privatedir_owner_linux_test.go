@@ -645,7 +645,7 @@ func TestModeNotStoredError_CarriesBothModesEnforceModeCompared(t *testing.T) {
 	if mn.Name != path || mn.Requested != os.ModeSetgid|0o600 || mn.Stored != 0o600 || stored != 0o600 {
 		t.Errorf("ModeNotStoredError = %+v, stored %v; want {Name: %s, Requested: setgid 0600, Stored: 0600}", *mn, stored, path)
 	}
-	want := "filesafe: filesystem did not store the requested mode: " + path + ": asked for 02600, filesystem stored 0600"
+	want := "filesafe: filesystem did not store the requested mode: asked for 02600, filesystem stored 0600"
 	if err.Error() != want {
 		t.Errorf("message = %q, want %q", err.Error(), want)
 	}

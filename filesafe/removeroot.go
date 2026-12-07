@@ -36,9 +36,9 @@ import (
 // fs.ErrPermission. A component that is a symlink matches ErrSymlinkTarget,
 // one that is any other non-directory matches ErrNotDirectory, and one that
 // changed while it was being opened matches ErrRaced, the one refusal a
-// retry can cure; each names the component. An empty name is ErrEmptyPath;
-// an absolute or NUL-holding name, ".", ".." and a nil root are
-// ErrUnsafePath.
+// retry can cure; FailedName gives the component. An empty name is
+// ErrEmptyPath; an absolute or NUL-holding name, ".", ".." and a nil root
+// are ErrUnsafePath.
 func OpenParentInRoot(root *os.Root, name string) (*os.Root, string, error) {
 	if root == nil {
 		return nil, "", fmt.Errorf("%w: nil root", ErrUnsafePath)
@@ -81,17 +81,54 @@ func RemoveFileInRoot(root *os.Root, name string) error {
 	// Lstat, not Stat: a symlink must be reported as itself, never resolved.
 	fi, err := parent.Lstat(base)
 	if err != nil {
-		return err
+		return nameOSErr(name, "stat the file", err)
 	}
 	if !fi.Mode().IsRegular() {
 		return notRegular(name, fi.Mode())
 	}
-	return parent.Remove(base)
+	return nameOSErr(name, "remove the file", parent.Remove(base))
 }
+
+// componentChanged is the reason every pin refusal gives for a component that
+// is no longer the directory the caller's name reached.
+const componentChanged = "a path component of the name changed while it was being opened"
+
+// confirmComponent is the detail of every pin refusal earned while confirming
+// a component the Lstat had already proved.
+const confirmComponent = "confirm a path component of the name"
 
 // pinOpenHook, when set by a test, runs between an Lstat and the open it
 // guards, the window a racing writer swaps the name in.
 var pinOpenHook func(name string)
+
+// pinConfirmedHook, when set by a test, runs after a component's no-follow
+// confirm and before the OpenRoot that resolves the name a second time, the
+// window confirmChildEntry closes.
+var pinConfirmedHook func(name string)
+
+// nameChangedUnderOpen reads a failed open of a name an Lstat had just proved,
+// for the errnos that say the name itself changed while it was resolving: a
+// directory opened through name/. answers ENOTDIR, a link loop ELOOP, and a
+// device with no listener ENXIO. Both classifiers of that event read this one
+// predicate, so neither can grow or lose a case the other keeps.
+func nameChangedUnderOpen(err error) bool {
+	errno, ok := errors.AsType[syscall.Errno](err)
+	return ok && (errno == syscall.ENOTDIR || errno == syscall.ELOOP || errno == syscall.ENXIO)
+}
+
+// nameStoppedResolving reads a failed lstat of a name an earlier stat had
+// already proved: only these three say the name itself is gone, where any
+// other failure says it cannot be read right now and nothing about what holds
+// it. Every re-read of such a name reads this one predicate, the pin's
+// confirmChildEntry and the sync target's syncDirRefusal alike, so neither can
+// hand a caller retrying on ErrRaced a refusal no retry cures.
+func nameStoppedResolving(err error) bool {
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	errno, ok := errors.AsType[syscall.Errno](err)
+	return ok && (errno == syscall.ENOTDIR || errno == syscall.ELOOP)
+}
 
 // racedOpen classifies an open of name that failed after an Lstat of it
 // proved a directory or a regular file and no symlink. ENOTDIR (a directory
@@ -102,10 +139,8 @@ var pinOpenHook func(name string)
 // also give for an unchanged file. A race is ErrRaced, which a retry can cure;
 // a closed root, a name now gone and every other failure come back as they are.
 func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error {
-	var errno syscall.Errno
-	isErrno := errors.As(err, &errno)
-	changed := isErrno && (errno == syscall.ENOTDIR || errno == syscall.ELOOP || errno == syscall.ENXIO) ||
-		!isErrno && !errors.Is(err, os.ErrClosed)
+	_, isErrno := errors.AsType[syscall.Errno](err)
+	changed := nameChangedUnderOpen(err) || !isErrno && !errors.Is(err, os.ErrClosed)
 	if !changed {
 		now, lErr := root.Lstat(name)
 		switch {
@@ -118,7 +153,7 @@ func racedOpen(root *os.Root, name string, before os.FileInfo, err error) error 
 		}
 	}
 	if changed {
-		return fmt.Errorf("%w: %w", ErrRaced, err)
+		return &NameError{Name: name, Class: ErrRaced, Err: err}
 	}
 	return err
 }
@@ -132,7 +167,7 @@ func pinDirInRoot(root *os.Root, dir string) (*os.Root, error) {
 	// cannot be redirected — the open handle IS the pin.
 	current, err := root.OpenRoot(".")
 	if err != nil {
-		return nil, fmt.Errorf("filesafe: open root: %w", err)
+		return nil, &NameError{Name: ".", Detail: "open the caller's root", Err: err}
 	}
 	if dir == "." {
 		return current, nil
@@ -150,36 +185,151 @@ func pinDirInRoot(root *os.Root, dir string) (*os.Root, error) {
 }
 
 // pinChildInRoot opens one directory component of parent as its own root,
-// refusing anything that is not a real directory and anything whose
-// identity changed between the Lstat and the open.
+// refusing anything that is not a real directory, anything whose identity
+// changed between the Lstat and the open, and any component that no longer
+// denotes that directory itself once the pin is open.
 func pinChildInRoot(parent *os.Root, name string) (*os.Root, error) {
 	fi, err := parent.Lstat(name)
 	if err != nil {
-		return nil, fmt.Errorf("filesafe: inspect path component %q: %w", name, err)
+		return nil, &NameError{Name: name, Detail: "inspect a path component of the name", Err: err}
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		// os.Root would otherwise follow it.
-		return nil, fmt.Errorf("%w: path component %q is a symlink (mode %s)",
-			ErrSymlinkTarget, name, fi.Mode().String())
+		return nil, &NameError{
+			Name:   name,
+			Class:  ErrSymlinkTarget,
+			Detail: "a path component of the name (mode " + fi.Mode().String() + ")",
+		}
 	}
 	if !fi.IsDir() {
-		return nil, fmt.Errorf("filesafe: path component %q: %w", name, notDirectory(name, fi.Mode()))
+		return nil, &NameError{
+			Name:   name,
+			Class:  notDirectory(name, fi.Mode()),
+			Detail: "a path component of the name",
+		}
 	}
 	if pinOpenHook != nil {
 		pinOpenHook(name)
 	}
+	if refused := confirmChildNoFollow(parent, name, fi); refused != nil {
+		return nil, refused
+	}
+	if pinConfirmedHook != nil {
+		pinConfirmedHook(name)
+	}
 	next, err := parent.OpenRoot(childDirOpenName(name))
 	if err != nil {
-		return nil, fmt.Errorf("filesafe: open path component %q: %w", name, racedOpen(parent, name, fi, dirOpenErr(err, name)))
+		return nil, &NameError{
+			Name:   name,
+			Detail: "open a path component of the name",
+			Err:    racedOpen(parent, name, fi, callerPath(name, err)),
+		}
 	}
 	opened, err := next.Stat(".")
 	if err != nil {
 		_ = next.Close()
-		return nil, fmt.Errorf("filesafe: confirm path component %q: %w", name, err)
+		return nil, &NameError{Name: name, Detail: confirmComponent, Err: err}
 	}
 	if !os.SameFile(fi, opened) {
 		_ = next.Close()
-		return nil, fmt.Errorf("%w: path component %q changed while it was being opened", ErrRaced, name)
+		return nil, &NameError{
+			Name:   name,
+			Class:  ErrRaced,
+			Detail: componentChanged,
+		}
+	}
+	if refused := confirmChildEntry(parent, name, fi); refused != nil {
+		_ = next.Close()
+		return nil, refused
 	}
 	return next, nil
+}
+
+// confirmChildEntry re-reads the component's own entry once the pin is open.
+// OpenRoot resolves name a second time and follows a link planted after
+// confirmChildNoFollow; a link to the component's own former place reaches
+// the inode that was inspected, so the identity check passes and the pin is
+// then held through someone else's entry. A pin is returned only while name
+// itself still denotes that directory with no link at it.
+func confirmChildEntry(parent *os.Root, name string, fi os.FileInfo) error {
+	now, err := parent.Lstat(name)
+	switch {
+	case err != nil:
+		if !nameStoppedResolving(err) {
+			return &NameError{Name: name, Detail: confirmComponent, Err: err}
+		}
+		return &NameError{
+			Name:   name,
+			Class:  ErrRaced,
+			Detail: componentChanged,
+			Err:    err,
+		}
+	case now.Mode()&os.ModeSymlink != 0:
+		return &NameError{
+			Name:   name,
+			Class:  ErrSymlinkTarget,
+			Detail: "a path component of the name became a symlink while it was being opened",
+			// ErrRaced too: a planted link is a refusal a retry can cure.
+			Err: ErrRaced,
+		}
+	case !os.SameFile(fi, now):
+		return &NameError{
+			Name:   name,
+			Class:  ErrRaced,
+			Detail: componentChanged,
+		}
+	}
+	return nil
+}
+
+// confirmChildNoFollow opens name on parent's own descriptor without
+// following a link at it, so a link planted after pinChildInRoot's Lstat is
+// refused by the kernel instead of resolved by the OpenRoot that follows. A
+// link to the component's own former place would otherwise pass the identity
+// check, since a renamed directory keeps its inode. Where syscall has no
+// openat(2) nothing is opened and confirmChildEntry's re-read of the entry
+// stands alone.
+func confirmChildNoFollow(parent *os.Root, name string, fi os.FileInfo) error {
+	d, err := openChildDirNoFollow(parent, name)
+	switch {
+	case err == nil && d == nil:
+		return nil
+	case err != nil:
+		return childNoFollowRefusal(parent, name, fi, err)
+	}
+	defer func() { _ = d.Close() }()
+	opened, err := d.Stat()
+	if err != nil {
+		return &NameError{Name: name, Detail: confirmComponent, Err: err}
+	}
+	if !os.SameFile(fi, opened) {
+		return &NameError{
+			Name:   name,
+			Class:  ErrRaced,
+			Detail: componentChanged,
+		}
+	}
+	return nil
+}
+
+// childNoFollowRefusal names a refused no-follow open of one component by what
+// lstat finds there now, because the errno alone cannot tell a link from
+// anything else: Linux answers ENOTDIR, not ELOOP, for a symlink refused under
+// O_DIRECTORY.
+func childNoFollowRefusal(parent *os.Root, name string, fi os.FileInfo, err error) error {
+	if now, lerr := parent.Lstat(name); lerr == nil && now.Mode()&os.ModeSymlink != 0 {
+		return &NameError{
+			Name:   name,
+			Class:  ErrSymlinkTarget,
+			Detail: "a path component of the name became a symlink while it was being opened",
+			// ErrRaced too: a waiting caller retries a planted link, unlike
+			// one the caller's own name points at.
+			Err: fmt.Errorf("%w: %w", ErrRaced, err),
+		}
+	}
+	return &NameError{
+		Name:   name,
+		Detail: "open a path component of the name",
+		Err:    racedOpen(parent, name, fi, err),
+	}
 }

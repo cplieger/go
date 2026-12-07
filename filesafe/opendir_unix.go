@@ -38,15 +38,11 @@ func notDirectoryErr(err error) error {
 // dirOpenName is an ambient path with a trailing separator, which the kernel
 // resolves only to a directory, in the same path walk as the open: a FIFO,
 // socket or file there answers ENOTDIR at once instead of an open that waits
-// on a FIFO with no writer. os.OpenRoot and os.Open open their final component
-// with neither O_DIRECTORY nor O_NONBLOCK. A root opened this way names its
-// children cleanly ("dir/" joined with "x" is "dir/x"), so only an open's own
-// error carries the separator, which dirOpenErr takes back out.
-//
-// It is for os.Open and os.OpenRoot only. Inside an os.Root, a trailing
-// separator is resolved in user space, by an lstat and then an openat without
-// O_DIRECTORY, so a FIFO swapped in between the two would hang the open; an
-// in-root open uses childDirOpenName.
+// on a FIFO with no writer, which os.Open and os.OpenRoot would, opening
+// their final component with neither O_DIRECTORY nor O_NONBLOCK. It is for
+// those two only: inside an os.Root a trailing separator is resolved in user
+// space, by an lstat and then an openat without O_DIRECTORY, so a FIFO
+// swapped in between the two would hang the open; use childDirOpenName.
 func dirOpenName(name string) string {
 	if strings.HasSuffix(name, string(filepath.Separator)) {
 		return name
@@ -60,8 +56,6 @@ func dirOpenName(name string) string {
 // ENOTDIR instead of blocking. The child root keeps the "/." in its Name()
 // ("<root>/d/.", or "<root>/./d/." after pinDirInRoot opens "."), and so does
 // the Name of a plain *os.File opened through it, and so do errors from that
-// file's own handle. The package's own reports clean it: Result.Path and
-// ProbeResult.Dir use filepath.Join; PendingFile.Name, EnforceMode's
-// ErrModeNotStored and the root log attributes use filepath.Clean; and a pin
-// error is rewritten by dirOpenErr.
+// file's own handle, so the package's own reports clean it with filepath.Join
+// or filepath.Clean before a caller sees a path.
 func childDirOpenName(name string) string { return name + string(filepath.Separator) + "." }

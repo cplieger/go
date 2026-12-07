@@ -20,15 +20,12 @@ const walkReadDirBatch = 256
 
 // WalkDirInRoot hands every entry of root's tree to fn as fs.WalkDir does:
 // root-relative, slash-separated on every OS, the root first as ".", then
-// pre-order; a directory that cannot be opened or read is reported in a
-// second call for its own path with its DirEntry and the error, and only a
-// failed stat of the root itself passes a nil DirEntry; fs.SkipDir and
-// fs.SkipAll as usual. It never descends a symlinked directory, refuses a
-// non-directory swapped in for one, and keeps one directory handle open.
-// Unlike fs.WalkDir, a directory's entries all arrive before its subdirectories
-// are walked, sorted only within a batch of 256, and the walk stops between
-// batches once ctx is done. The caller owns root (docs/confinement.md). A
-// nil root returns ErrUnsafePath and a nil fn ErrInvalidArgument.
+// pre-order, with fs.SkipDir and fs.SkipAll as usual. A directory it cannot
+// open or read is reported in a second call for that path, with a *NameError
+// over the cause; only a failed stat of the root itself passes a nil
+// DirEntry. It descends no symlinked directory and refuses a non-directory
+// swapped in for one. Entries arrive before subdirectories, sorted only
+// within a batch, and the walk stops between batches once ctx is done.
 func WalkDirInRoot(ctx context.Context, root *os.Root, fn fs.WalkDirFunc) error {
 	if root == nil {
 		return fmt.Errorf("%w: nil root", ErrUnsafePath)
@@ -94,7 +91,7 @@ func (w *rootWalk) run() error {
 	}
 	fi, err := w.root.Stat(".")
 	if err != nil {
-		return w.fn(".", nil, err)
+		return w.fn(".", nil, nameOSErr(".", "stat the root", err))
 	}
 	rootEntry := fs.FileInfoToDirEntry(fi)
 	act, cbErr := classifyWalkAnswer(w.fn(".", rootEntry, nil))
@@ -129,7 +126,7 @@ func (w *rootWalk) run() error {
 func (w *rootWalk) streamDir(dir walkDir) ([]walkDir, error) {
 	handle, err := openDirInRoot(w.root, dir.rel)
 	if err != nil {
-		return nil, w.reportDirFailure(dir, err)
+		return nil, w.reportDirFailure(dir, "open the directory", err)
 	}
 	defer func() { _ = handle.Close() }()
 
@@ -152,7 +149,7 @@ func (w *rootWalk) streamDir(dir walkDir) ([]walkDir, error) {
 			if errors.Is(readErr, io.EOF) {
 				return subdirs, nil
 			}
-			return subdirs, w.reportDirFailure(dir, readErr)
+			return subdirs, w.reportDirFailure(dir, "read the directory", readErr)
 		}
 	}
 }
@@ -187,10 +184,11 @@ func (w *rootWalk) visitBatch(dir string, entries []fs.DirEntry) (subdirs []walk
 }
 
 // reportDirFailure hands a directory-level failure to the callback for the
-// path it belongs to and translates the answer: nil (or fs.SkipDir) leaves
-// the walk running, fs.SkipAll ends it, anything else aborts it.
-func (w *rootWalk) reportDirFailure(dir walkDir, err error) error {
-	act, cbErr := classifyWalkAnswer(w.fn(dir.rel, dir.d, err))
+// path it belongs to, named so its message renders no path, and translates
+// the answer: nil (or fs.SkipDir) leaves the walk running, fs.SkipAll ends
+// it, anything else aborts it.
+func (w *rootWalk) reportDirFailure(dir walkDir, detail string, err error) error {
+	act, cbErr := classifyWalkAnswer(w.fn(dir.rel, dir.d, nameOSErr(dir.rel, detail, err)))
 	if cbErr != nil {
 		return cbErr
 	}

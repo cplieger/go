@@ -310,46 +310,58 @@ func listenUnixForTest(t *testing.T, path string) {
 // TestOpenParentInRoot_FIFOSwappedForAComponentIsRefused pins that a FIFO
 // swapped in for a directory component between its Lstat and its open is
 // refused at once (ErrRaced) instead of blocking the open on a FIFO with no
-// writer.
+// writer, whether the swap lands before the no-follow confirm or between it
+// and the OpenRoot, and that the refusal names the component both ways.
 func TestOpenParentInRoot_FIFOSwappedForAComponentIsRefused(t *testing.T) {
-	root, dir := openTestRoot(t)
-	if err := os.Mkdir(filepath.Join(dir, "d"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	withPinOpenHook(t, func(component string) {
-		if component != "d" {
-			return
-		}
-		mustRename(t, filepath.Join(dir, "d"), filepath.Join(dir, "d.old"))
-		if err := MkfifoForTest(filepath.Join(dir, "d")); err != nil {
-			t.Skipf("mkfifo unsupported: %v", err)
-		}
-	})
-	done := make(chan error, 1)
-	go func() {
-		parent, _, err := OpenParentInRoot(root, "d/x")
-		if err == nil {
-			_ = parent.Close()
-		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if !errors.Is(err, ErrRaced) {
-			t.Errorf("OpenParentInRoot after a FIFO swap = %v, want ErrRaced", err)
-		}
-		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != "d" {
-			t.Errorf("OpenParentInRoot after a FIFO swap = %v, want a *fs.PathError naming d", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("OpenParentInRoot blocked on a FIFO swapped in for a directory")
+	for name, install := range map[string]*func(string){
+		"before_the_confirm": &pinOpenHook,
+		"after_the_confirm":  &pinConfirmedHook,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, dir := openTestRoot(t)
+			if err := os.Mkdir(filepath.Join(dir, "d"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			*install = func(component string) {
+				if component != "d" {
+					return
+				}
+				mustRename(t, filepath.Join(dir, "d"), filepath.Join(dir, "d.old"))
+				if err := MkfifoForTest(filepath.Join(dir, "d")); err != nil {
+					t.Skipf("mkfifo unsupported: %v", err)
+				}
+			}
+			t.Cleanup(func() { *install = nil })
+			done := make(chan error, 1)
+			go func() {
+				parent, _, err := OpenParentInRoot(root, "d/x")
+				if err == nil {
+					_ = parent.Close()
+				}
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrRaced) {
+					t.Errorf("OpenParentInRoot after a FIFO swap = %v, want ErrRaced", err)
+				}
+				if name, ok := FailedName(err); !ok || name != "d" {
+					t.Errorf("FailedName(%v) = (%q, %v), want (\"d\", true)", err, name, ok)
+				}
+				if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != "d" {
+					t.Errorf("OpenParentInRoot after a FIFO swap = %v, want a *fs.PathError naming \"d\"", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("OpenParentInRoot blocked on a FIFO swapped in for a directory")
+			}
+		})
 	}
 }
 
 // TestDirectoryEntryPoints_RefuseAFIFOWithoutBlocking pins that a FIFO where a
 // directory belongs is refused at once by the ambient entry points that open
-// a directory by path, with ENOTDIR naming the caller's path: a plain refusal,
-// not a lost race. ProbeWritable reports it in its result.
+// a directory by path, with ENOTDIR: a plain refusal, not a lost race.
+// ProbeWritable reports it in its result.
 func TestDirectoryEntryPoints_RefuseAFIFOWithoutBlocking(t *testing.T) {
 	t.Parallel()
 	fifo := filepath.Join(t.TempDir(), "pipe")
