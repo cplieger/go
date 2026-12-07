@@ -14,12 +14,21 @@ import (
 // under Out; checkClearable only reads.
 func TestCheckClearableRefusesAMountPoint(t *testing.T) {
 	t.Parallel()
+	mount := devMount(t)
+	if err := checkClearable("/dev"); err == nil || !strings.Contains(err.Error(), "mount point") {
+		t.Fatalf("checkClearable(/dev) = %v, though /dev holds the mount point %s", err, mount)
+	}
+}
+
+// devMount returns a mount point of another device directly under /dev,
+// skipping the test when /dev holds none.
+func devMount(t *testing.T) string {
+	t.Helper()
 	f, err := os.Open("/proc/self/mountinfo")
 	if err != nil {
 		t.Skip(err)
 	}
 	defer f.Close()
-	var passed []string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
@@ -27,22 +36,15 @@ func TestCheckClearableRefusesAMountPoint(t *testing.T) {
 			continue
 		}
 		mount := fields[4]
-		parent := filepath.Dir(mount)
-		if strings.Contains(mount, `\`) || parent != "/dev" || !otherDevice(parent, mount) {
-			continue
-		}
-		err := checkClearable(parent)
-		if err != nil && strings.Contains(err.Error(), "mount point") {
-			return
-		}
-		if err == nil {
-			passed = append(passed, mount)
+		if !strings.Contains(mount, `\`) && filepath.Dir(mount) == "/dev" && otherDevice("/dev", mount) {
+			return mount
 		}
 	}
-	if len(passed) == 0 {
-		t.Skip("no mount point of another device under /dev")
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
 	}
-	t.Errorf("checkClearable(/dev) passed, though /dev holds the mount points %q", passed)
+	t.Skip("no mount point of another device under /dev")
+	return ""
 }
 
 func otherDevice(a, b string) bool {

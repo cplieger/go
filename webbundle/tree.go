@@ -28,8 +28,8 @@ type tree struct {
 }
 
 // newTree clears Out but its .gitignore, making Out when it is missing, and
-// opens it. An Out holding a .go file, a Git checkout or a mount point is
-// refused before anything is removed: it is not a tree of its own.
+// opens it. checkClearable runs before anything is removed: an Out it
+// refuses is not a tree of its own.
 // bundle.json goes first, so a clear that fails part way leaves none
 // listing removed files.
 func newTree(out string) (*tree, error) {

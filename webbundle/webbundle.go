@@ -21,21 +21,20 @@ import (
 // path from the manifest's folder, written as a hashed asset and named by
 // its served URL. Its id, start_url, scope, shortcut urls and
 // share_target.action are root-relative, and all but id lie inside scope.
-//
-// Build clears Out and writes it in place, so one build writes an Out at a
-// time, Out holds no mount point, and Out and its parent are writable only
-// by the user running the build, as with any build output.
 type Config struct {
-	Define         map[string]string  // esbuild defines, each value JSON
-	IconPNGs       map[IconPNG]string // Icon's committed PNGs under Src, each at its key's purpose and size
-	Src            string             // the static-src root, holding package.json and node_modules
-	Out            string             // the output tree the UI package embeds, cleared but its .gitignore
-	PagesFile      string             // the TypeScript page table under Src; "" is "pages.gen.ts"
-	APIPrefix      string             // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
-	PageCorpusFile string             // the page corpus under Src; "" is "pages.corpus.gen.json"
-	Icon           string             // the app's icon, an SVG under Src linked as the tab icon, with IconPNGs; "" is none
-	Manifest       string             // the web app manifest, a JSON file under Src; "" writes none
-	Shells         []string           // the shells under Src; nil is ["index.html"]
+	Define   map[string]string  // esbuild defines, each value JSON
+	IconPNGs map[IconPNG]string // Icon's committed PNGs under Src, each at its key's purpose and size
+	Src      string             // the static-src root, holding package.json and node_modules
+	// Build clears Out and writes it in place, so one build writes an Out at
+	// a time, Out holds no mount point, and Out and its parent are writable
+	// only by the user running the build, as with any build output.
+	Out            string   // the output tree the UI package embeds, cleared but its .gitignore
+	PagesFile      string   // the TypeScript page table under Src; "" is "pages.gen.ts"
+	APIPrefix      string   // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
+	PageCorpusFile string   // the page corpus under Src; "" is "pages.corpus.gen.json"
+	Icon           string   // the app's icon, an SVG under Src linked as the tab icon, with IconPNGs; "" is none
+	Manifest       string   // the web app manifest, a JSON file under Src; "" writes none
+	Shells         []string // the shells under Src; nil is ["index.html"]
 	Entries        []Entry
 	Pages          []httpserver.Page // the UI package's pages
 	Packages       []string          // npm packages a bundle may include; nil is ["@cplieger/*"]

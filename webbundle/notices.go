@@ -25,10 +25,10 @@ const licensesDir = "licenses/"
 // would also make the next build refuse Out.
 var (
 	noticeFamilies = []string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "THIRD_PARTY_NOTICES"}
-	bundledExts    = bundledExtensions()
+	codeExts       = codeExtensions()
 )
 
-func bundledExtensions() map[string]bool {
+func codeExtensions() map[string]bool {
 	exts := map[string]bool{}
 	for _, e := range []string{".go", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".css", ".json", ".map"} {
 		exts[strings.ToUpper(e)] = true
@@ -42,7 +42,7 @@ func bundledExtensions() map[string]bool {
 func isNotice(name string) bool {
 	upper := strings.ToUpper(name)
 	hasPrefix := func(p string) bool { return strings.HasPrefix(upper, p) }
-	return slices.ContainsFunc(noticeFamilies, hasPrefix) && !bundledExts[path.Ext(upper)]
+	return slices.ContainsFunc(noticeFamilies, hasPrefix) && !codeExts[path.Ext(upper)]
 }
 
 // notice is one notice file of a package.

@@ -6,7 +6,7 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 
 `Build` checks these before it bundles anything:
 
-- an empty `Src` or `Out`, a `Src` that is not a folder, an `Out` that exists and is not a folder, an `Out` that is the root of a volume, an `Out` and a `Src` that overlap, by path or as one folder under two names, an `Out` holding at any depth a `.go` file, a `.git` folder or gitfile, or a mount point, or an `Out/.gitignore` that is not a regular file
+- an empty `Src` or `Out`, a `Src` that is not a folder, an `Out` that exists and is not a folder, an `Out` that is the root of a volume, an `Out` and a `Src` that overlap, by path or as one folder under two names, an `Out` holding at any depth a `.go` file, a `.git` folder or gitfile, or, on Linux and macOS, a folder on another device (a mount point), or an `Out/.gitignore` that is not a regular file
 - more than 32 entries, or two entries with one logical path, such as two module entries named `app`
 - an entry with no name, or a name that is not a lower-case letter followed by lower-case letters, digits and `_`, the identifier form `BUNDLE_URLS.<name>` reads
 - an entry whose file is not a regular file under `Src`, or is a symbolic link to a file outside `Src`, a style entry that is not a `.css` file, a module or classic entry that is, or an unknown kind

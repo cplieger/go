@@ -100,7 +100,7 @@ Run both steps from `go generate` and commit the two page files. `Build` refuses
 //go:generate go run ./cmd/bundle
 ```
 
-Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:embed` compiles in a clean clone. `Build` clears `Out` but leaves that file untouched, and refuses an `Out` that holds a `.go` file, a `.git` folder or a mount point, so point `Out` at a folder of its own, not at your UI package. Run one build per `Out` at a time, and keep `Out` and its parent writable only by you, as with any build output.
+Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:embed` compiles in a clean clone. `Build` clears `Out` but leaves that file untouched, and refuses an `Out` that holds a `.go` file, a `.git` folder or, on Linux and macOS, a folder on another device, so point `Out` at a folder of its own, not at your UI package, and mount nothing under it. Run one build per `Out` at a time, and keep `Out` and its parent writable only by you, as with any build output.
 
 ## API
 
