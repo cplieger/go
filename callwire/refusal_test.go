@@ -252,7 +252,7 @@ func TestRefusalInternal(t *testing.T) {
 		}
 		return res.Err
 	})
-	rec := post(api, "k1")
+	rec := post(api)
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if err != nil {
 		t.Fatalf("DecodeEnvelope(%q): %v", rec.Body, err)

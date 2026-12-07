@@ -17,23 +17,29 @@ import (
 	"github.com/cplieger/go/masked"
 )
 
-// itemsDoc is the OpenAPI document of itemsTable's one Keyed write.
+// itemsDoc is the OpenAPI document of itemsAPI's one write row, a session
+// row with no idempotency key.
 const itemsDoc = `{
   "openapi": "3.1.0",
   "info": {"title": "items", "version": "1"},
+  "components": {"securitySchemes": {"session": {"type": "apiKey", "in": "cookie", "name": "session"}}},
   "paths": {
     "/api/items": {
       "post": {
         "operationId": "items.write",
         "summary": "Write an item",
-        "responses": {"204": {"description": "No Content"}},
-        "x-idempotency": {"window_s": 600, "scope": "credential,operation", "concurrent": "join", "kept": "success_and_effectful_refusals"}
+        "security": [{"session": []}],
+        "responses": {"204": {"description": "No Content"}}
       }
     }
   }
 }`
 
-// sessionGuard admits every request as one session.
+// account is the account hint of sessionGuard's one session, 128 zero bits
+// in base64url.
+const account = "AAAAAAAAAAAAAAAAAAAAAA"
+
+// sessionGuard admits every request as account's session.
 type sessionGuard struct{}
 
 func (sessionGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
@@ -45,13 +51,16 @@ func (sessionGuard) Shape(*http.Request) httpwire.Shape {
 func (sessionGuard) Shapes() []httpwire.Shape {
 	return []httpwire.Shape{{Principal: httpwire.ShapeSession}}
 }
-func (sessionGuard) AccountHint(*http.Request) (string, bool)    { return "a", true }
+func (sessionGuard) AccountHint(*http.Request) (string, bool)    { return account, true }
 func (sessionGuard) Scheme(*http.Request) string                 { return "session" }
 func (sessionGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 func (sessionGuard) Person(context.Context) error                { return nil }
 
 // itemsAPI serves POST /api/items from a catalog holding CodeSpecs and own,
-// a Keyed row declaring codes, whose handler runs act and answers its error.
+// a session write row declaring codes, whose handler runs act and answers
+// its error. httpwiretest.Contract is not run on it: until httpwire's tag
+// that lets an unkeyed write answer outcome_unknown, Contract fails a write
+// row that is not Keyed and whose union holds outcome_unknown.
 func itemsAPI(t *testing.T, own map[httpserver.ErrorCode]httpserver.CodeSpec, codes []httpserver.ErrorCode, act func(context.Context) error) *httpwire.API {
 	t.Helper()
 	catalog := httpwire.NewCatalog()
@@ -63,10 +72,11 @@ func itemsAPI(t *testing.T, own map[httpserver.ErrorCode]httpserver.CodeSpec, co
 	}
 	table := &httpwire.Table{
 		Prefix: "/api", Catalog: catalog,
+		Schemes: []httpwire.Scheme{{Name: "session", Param: "session", Kind: httpwire.SchemeAPIKeyCookie}},
 		Endpoints: []httpwire.Endpoint{{
 			Name: "items.write", Method: http.MethodPost, Path: "/items",
 			Summary: "Write an item", Description: "Writes an item.",
-			Access: httpwire.Access{Class: httpwire.Session}, Keyed: true, Codes: codes,
+			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Codes: codes,
 		}},
 	}
 	write := func(ctx context.Context, _ httpwire.Call[httpwire.None, httpwire.None, httpwire.None, httpwire.None]) (httpwire.None, error) {
@@ -83,19 +93,22 @@ func itemsAPI(t *testing.T, own map[httpserver.ErrorCode]httpserver.CodeSpec, co
 	return api
 }
 
-// post sends POST /api/items to api under key.
-func post(api http.Handler, key string) *httptest.ResponseRecorder {
+// post sends POST /api/items to api, built for account as a session's
+// write must be.
+func post(api http.Handler) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/items", http.NoBody)
-	req.Header.Set("Idempotency-Key", `"`+key+`"`)
+	req.Header.Set("Account-Expect", `"`+account+`"`)
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)
 	return rec
 }
 
-// TestKeyedWriteThenRefusedRead: the upstream accepts the POST, the gate
-// refuses its read-back on a held pool, and a resend under the same key
-// sends the POST no second time.
-func TestKeyedWriteThenRefusedRead(t *testing.T) {
+// TestWriteThenRefusedRead: the upstream accepts the POST and the gate
+// refuses its read-back on a held pool. The upstream gets one write, and the
+// answer is 502 outcome_unknown with no wait and not NoEffect, so a client
+// reads the result before it sends the write again and never resends it on
+// its own.
+func TestWriteThenRefusedRead(t *testing.T) {
 	g := gate(t, &callgate.Config{
 		PoolOf:  func(r *http.Request) string { return r.Header.Get("X-Pool") },
 		WriteOf: func(*http.Request) (write, known bool) { return true, true },
@@ -133,18 +146,22 @@ func TestKeyedWriteThenRefusedRead(t *testing.T) {
 		}
 		return res.Err
 	})
-	first, again := post(api, "k1"), post(api, "k1")
+	rec := post(api)
 	if n := writes.Load(); n != 1 {
-		t.Errorf("the upstream got %d writes across a resend under one key, want 1", n)
+		t.Errorf("the upstream got %d writes, want 1", n)
 	}
-	for _, rec := range []*httptest.ResponseRecorder{first, again} {
-		env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
-		if err != nil {
-			t.Fatalf("DecodeEnvelope(%q): %v", rec.Body, err)
-		}
-		if rec.Code != http.StatusBadGateway || env.Code != "outcome_unknown" || rec.Header().Get("Retry-After") != "" {
-			t.Errorf("answer = %d %q Retry-After %q, want 502 outcome_unknown with no Retry-After", rec.Code, env.Code, rec.Header().Get("Retry-After"))
-		}
+	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+	if err != nil {
+		t.Fatalf("DecodeEnvelope(%q): %v", rec.Body, err)
+	}
+	if rec.Code != http.StatusBadGateway || env.Code != "outcome_unknown" {
+		t.Errorf("answer = %d %q, want 502 outcome_unknown", rec.Code, env.Code)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "" || env.RetryAfterMS != 0 {
+		t.Errorf("answer carries Retry-After %q, retry_after_ms %d, want no wait", got, env.RetryAfterMS)
+	}
+	if spec, ok := api.Table().Catalog.Lookup(env.Code); !ok || spec.NoEffect {
+		t.Errorf("catalog spec of %s = %+v, %v, want one that is not NoEffect", env.Code, spec, ok)
 	}
 }
 
@@ -161,7 +178,7 @@ func TestBoundRefusal(t *testing.T) {
 		}
 		return res.Err
 	})
-	rec := post(api, "k1")
+	rec := post(api)
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if err != nil {
 		t.Fatalf("DecodeEnvelope(%q): %v", rec.Body, err)

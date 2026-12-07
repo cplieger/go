@@ -30,7 +30,7 @@ if err := catalog.AddOwned(callwire.CodeSpecs()); err != nil {
 codes := append(slices.Sorted(maps.Keys(callwire.CodeSpecs())), "outcome_unknown")
 table.Endpoints = append(table.Endpoints, httpwire.Endpoint{
     Name: "items.merge", Method: http.MethodPost, Path: "/items/merge",
-    Keyed: true, Codes: codes, // Summary, Access and the rest as usual
+    Codes: codes, // Summary, Access and the rest as usual
 })
 ```
 
@@ -53,12 +53,12 @@ The package examples on pkg.go.dev show a refusal's wire answer and the declared
 
 ## API
 
-- `Refusal(r, now)` builds the `*httpwire.Error` for an action's `callgate.Result`, and answers false when the result is `OutcomeOK`, its error holds no gate refusal, or the refusal is a fault in the app's code (below). A write that may have run, `OutcomeUnknown`, answers httpwire's `outcome_unknown` first, even when its error is a gate refusal of the read that followed the write: a `Keyed` row keeps that answer, so a resend under the same `Idempotency-Key` never sends the write again. Run `callgate.Settle` first when the action has a re-read, so a write that landed answers its success. `write_redirect` keeps its own code. `binding_released`, `gate_removed` and `write_unclassified` are faults in the app's code: `Refusal` answers false, the handler returns the error, and httpwire logs it at ERROR and answers `internal_error`, even where the app's catalog owns one of those names. Any other refusal answers its code. Its `RetryAfter` is `Until` minus `now`, never below zero and at most the maximum `Duration` (about 292 years), and httpwire's writer rounds it up on the wire. Its `Upstream` names the `Service`, and is nil when the service is empty. `now` is the caller's clock, so `Refusal` reads no time itself.
+- `Refusal(r, now)` builds the `*httpwire.Error` for an action's `callgate.Result`, and answers false when the result is `OutcomeOK`, its error holds no gate refusal, or the refusal is a fault in the app's code (below). A write that may have run, `OutcomeUnknown`, answers httpwire's `outcome_unknown` first (502, not `NoEffect`), even when its error is a gate refusal of the read that followed the write, so a client reads the result before it sends the write again. On a `Keyed` row, replay under the same `Idempotency-Key` follows httpwire's tag that serves `Keyed` rows. Run `callgate.Settle` first when the action has a re-read, so a write that landed answers its success. `write_redirect` keeps its own code. `binding_released`, `gate_removed` and `write_unclassified` are faults in the app's code: `Refusal` answers false, the handler returns the error, and httpwire logs it at ERROR and answers `internal_error`, even where the app's catalog owns one of those names. Any other refusal answers its code. Its `RetryAfter` is `Until` minus `now`, never below zero and at most the maximum `Duration` (about 292 years), and httpwire's writer rounds it up on the wire. Its `Upstream` names the `Service`, and is nil when the service is empty. `now` is the caller's clock, so `Refusal` reads no time itself.
 - `CodeSpecs()` returns the ten codes a refusal answers with their statuses and default remediations, for `Catalog.AddOwned`. The map is the caller's own copy, and the app may replace each remediation's words with its own. `store_unavailable`, `write_unclassified`, `binding_released` and `gate_removed` are left out: the first is the server's own code, and httpwire answers the others as `internal_error`.
 
 `Refusal` has a stable shape. `CodeSpecs` is usable now: it keys its map on httpserver's `ErrorCode`, which a later dev tag may change.
 
-callwire pins httpwire v1.0.0-dev.9 and httpserver/v2 v2.0.0-dev.13. Both predate httpwire's errcode port, which moves httpwire and httpserver onto the errcode module's codes, so callwire converts each `errcode.Code` to httpserver's `ErrorCode` itself. A later callwire dev tag moves `Refusal` and `CodeSpecs` onto the tags that carry that port.
+callwire pins httpwire v1.0.0-dev.19 and httpserver/v2 v2.0.0-dev.16. Both predate httpwire's errcode port, which moves httpwire and httpserver onto the errcode module's codes, so callwire converts each `errcode.Code` to httpserver's `ErrorCode` itself. A later callwire dev tag moves `Refusal` and `CodeSpecs` onto the tags that carry that port.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/callwire). callgate's [refusal codes](https://github.com/cplieger/go/blob/main/callgate/docs/codes.md) page lists when each code is written.
 
