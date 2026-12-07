@@ -265,7 +265,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -528,7 +528,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance", "store_unavailable"],
+                      "enum": ["accounts_unavailable", "store_unavailable"],
                       "type": "string"
                     },
                     "message": {

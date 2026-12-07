@@ -7,24 +7,63 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
-// A write whose handler ran never answers a code that says nothing ran:
-// internal_not_run or a PreLookup code it returns is answered
-// internal_error, since its effect may have committed.
-func TestARunWriteNeverSaysNothingRan(t *testing.T) {
-	for _, code := range []httpserver.ErrorCode{"internal_not_run", "maintenance", "account_mismatch"} {
-		t.Run(string(code), func(t *testing.T) {
+// A handler that ran never answers a code saying nothing ran, on any row:
+// internal_not_run or a PreLookup code it returns or writes is answered
+// internal_error, since only the binder answers before a handler.
+func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
+	returning := func(row string, code httpserver.ErrorCode, ran *atomic.Int64) httpwire.Binding {
+		e := &httpwire.Error{Code: code, Message: "downstream"}
+		if row == "jobs.get" {
+			return httpwire.Bind(row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
+				ran.Add(1)
+				return job{}, e
+			})
+		}
+		return httpwire.Bind(row, func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
+			ran.Add(1)
+			return httpwire.None{}, e
+		})
+	}
+	writing := func(c *apiCase, row string, code httpserver.ErrorCode, ran *atomic.Int64) httpwire.Binding {
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ran.Add(1)
+			c.tb.Catalog.WriteError(w, r, &httpwire.Error{Code: code, Message: "downstream", RetryAfter: 5 * time.Second})
+		})
+		if row == "live.stream" {
+			return httpwire.BindStream(row, h)
+		}
+		return bindHandler(row, h)
+	}
+	for name, tc := range map[string]struct {
+		row, method, path, body string
+		header                  []string
+		code                    httpserver.ErrorCode
+		write                   bool // the handler writes the refusal through the catalog
+	}{
+		"a write returning internal_not_run":    {"settings.save", http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "internal_not_run", false},
+		"a write returning account_mismatch":    {"settings.save", http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "account_mismatch", false},
+		"a read returning account_mismatch":     {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, "account_mismatch", false},
+		"a read returning internal_not_run":     {"jobs.get", http.MethodGet, "/api/jobs/a", "", nil, "internal_not_run", false},
+		"a Raw read writing bad_body":           {"auth.sso", http.MethodGet, "/api/sso", "", nil, "bad_body", true},
+		"a Stream row writing bad_body":         {"live.stream", http.MethodGet, "/api/stream", "", nil, "bad_body", true},
+		"a Stream row writing held_limit":       {"live.stream", http.MethodGet, "/api/stream", "", nil, "held_limit", true},
+		"a Stream row writing internal_not_run": {"live.stream", http.MethodGet, "/api/stream", "", nil, "internal_not_run", true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			var ran atomic.Int64
-			c.binds["settings.save"] = httpwire.Bind("settings.save", func(context.Context, httpwire.Call[noP, noQ, otherBody, noH]) (httpwire.None, error) {
-				ran.Add(1)
-				return httpwire.None{}, &httpwire.Error{Code: code, Message: "downstream"}
-			})
-			rec := answer(c.mustBuild(t), request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "If-Match", fixtureIfMatch))
+			if tc.write {
+				c.binds[tc.row] = writing(c, tc.row, tc.code, &ran)
+			} else {
+				c.binds[tc.row] = returning(tc.row, tc.code, &ran)
+			}
+			rec := answer(c.mustBuild(t), request(tc.method, tc.path, tc.body, tc.header...))
 			if ran.Load() != 1 || codeOf(t, rec) != "internal_error" {
 				t.Errorf("answered %d %s after %d runs, want internal_error after one", rec.Code, rec.Body, ran.Load())
 			}

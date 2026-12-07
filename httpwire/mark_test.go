@@ -54,7 +54,7 @@ func TestAFaultAfterTheHandlerAnswersInternalError(t *testing.T) {
 // (replay-record "No effect", owner ruling 4 on pass 5).
 func TestAGuardAnswersOnlyItsDeclaredCodes(t *testing.T) {
 	for code, want := range map[string]string{
-		"maintenance":   "internal_not_run",
+		"wire_mismatch": "internal_not_run",
 		"invalid_body":  "internal_not_run",
 		"auth_required": "auth_required",
 	} {

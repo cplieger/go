@@ -246,7 +246,7 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 }
 
-var everyRow = []httpserver.ErrorCode{"maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
+var everyRow = []httpserver.ErrorCode{"host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
 
 var keyedCodes = []httpserver.ErrorCode{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
@@ -271,7 +271,7 @@ func TestUnionOfEachRow(t *testing.T) {
 			"auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
 		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
-		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
+		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
 		"auth.sso":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow),
 	}
 	got, err := httpwire.Derive(fixtureTable(t), guardCodes)

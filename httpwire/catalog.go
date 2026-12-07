@@ -27,7 +27,6 @@ const (
 	codeMediaType       = "unsupported_media_type"
 	codeWire            = "wire_mismatch"
 	codeAccounts        = "accounts_unavailable"
-	codeMaintenance     = "maintenance"
 	codeIfMatchReq      = "if_match_required"
 	codeIfMatchBad      = "if_match_invalid"
 	codeCursor          = "cursor_invalid"
@@ -81,11 +80,10 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeInFlight:        {Status: http.StatusConflict, Remediation: "Wait, then resend with the same Idempotency-Key to get the first request's answer.", NoEffect: true},
 	codeStoreFull:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for earlier keyed requests to expire, then retry.", NoEffect: true},
 	"upgrade_required":  {Status: http.StatusBadRequest, Remediation: "Install the client release the message names.", NoEffect: true},
-	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request or stream to end, then retry.", NoEffect: true},
+	codeHeld:            {Status: http.StatusTooManyRequests, Remediation: "Wait for an open request to end, then retry.", NoEffect: true},
 	codePerson:          {Status: http.StatusForbidden, Remediation: "Do this from a signed-in session; an API key cannot.", NoEffect: true},
 	codeStoreDown:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
-	codeMaintenance:     {Status: http.StatusServiceUnavailable, Remediation: "Wait for the Retry-After delay, then retry.", NoEffect: true},
 	codeKeyless:         {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
 	codeOutcome:         {Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."},
 	codeRecordStale:     {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
@@ -103,7 +101,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 // The typed stage, the key-state codes and the codes answering for a run
 // are not, since each reports what a slot or a run established.
 var preLookupCodes = []httpserver.ErrorCode{
-	codeUpgrade, codeAccountMismatch, codeWire, codeMaintenance, codeAccounts, codeHeld, codePerson,
+	codeUpgrade, codeAccountMismatch, codeWire, codeAccounts, codeHeld, codePerson,
 	codeMediaType, codeCursor, codeIfMatchReq, codeIfMatchBad, codeKeyInvalid, codeKeyRequired, codeKeyUnsupported,
 	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull, codeKeyless,
 }
@@ -269,8 +267,8 @@ func checkLine(s string) error {
 // (no-store) and, with a wait, Retry-After: the code's Spec.RetryAfter when
 // it has one, else e's own. The body always decodes with DecodeEnvelope. What breaks the wire rules is answered internal_error or
 // left out, logged at ERROR; r may be nil, w's row then judging the stage.
-// Inside an API, a code saying nothing ran after a write's handler ran
-// answers internal_error, and a refusal on a started answer aborts it.
+// Inside an API, a code saying nothing ran after an unkeyed row's handler
+// ran answers internal_error, and a refusal on a started answer aborts it.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
 	if aw != nil && aw.wrote && !aw.dropped {
@@ -286,7 +284,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	m.latch()
 	switch {
 	case (env.Code == codeNotRun || c.PreLookup(env.Code)) && m.mayHaveRun(env.Code):
-		logError(r, "httpwire: a write whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
+		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
 		env, status = c.envelope(r, &Error{Code: codeInternal})
 	case m.notRun(r, c, env.Code):
 		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})

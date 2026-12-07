@@ -35,7 +35,7 @@ type handlerMark struct {
 	answered bool // the guard answered
 	refused  bool // the guard's answer is a catalog refusal
 	entered  bool // the guard called next
-	write    bool // the routed row is a write the binder does not key
+	unkeyed  bool // the routed row is one the binder does not key
 }
 
 type markKey struct{}
@@ -276,16 +276,16 @@ func (w *guardWriter) EnableFullDuplex() error {
 	return http.NewResponseController(w.ResponseWriter).EnableFullDuplex()
 }
 
-// mayHaveRun reports whether code, answered for an unkeyed write whose
-// handler ran, could say nothing ran when its effect may have committed:
-// any code but the one RequirePerson refused with.
+// mayHaveRun reports whether code, answered for an unkeyed row whose
+// handler ran, could say nothing ran when the handler may have acted: any
+// code but the one RequirePerson refused with.
 func (m *handlerMark) mayHaveRun(code httpserver.ErrorCode) bool {
 	if m == nil {
 		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.write && m.stage == stageRan && code != m.person
+	return m.unkeyed && m.stage == stageRan && code != m.person
 }
 
 // personRefused records the code RequirePerson refused ctx's request with.

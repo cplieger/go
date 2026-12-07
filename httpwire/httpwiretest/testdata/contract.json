@@ -343,7 +343,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance", "store_unavailable"],
+                      "enum": ["accounts_unavailable", "store_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -536,7 +536,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance", "store_unavailable"],
+                      "enum": ["accounts_unavailable", "store_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -885,7 +885,6 @@
                       "enum": [
                         "accounts_unavailable",
                         "idempotency_store_full",
-                        "maintenance",
                         "store_unavailable"
                       ],
                       "type": "string"
@@ -1113,7 +1112,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance", "store_unavailable"],
+                      "enum": ["accounts_unavailable", "store_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -1305,7 +1304,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance", "store_unavailable"],
+                      "enum": ["accounts_unavailable", "store_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -1497,7 +1496,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance", "store_unavailable"],
+                      "enum": ["accounts_unavailable", "store_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -1658,7 +1657,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -1795,7 +1794,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -1966,7 +1965,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -2098,7 +2097,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -2235,7 +2234,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -2395,7 +2394,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -2544,7 +2543,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance"],
+                      "enum": ["accounts_unavailable"],
                       "type": "string"
                     },
                     "message": {
@@ -2760,7 +2759,7 @@
                   "additionalProperties": true,
                   "properties": {
                     "code": {
-                      "enum": ["accounts_unavailable", "maintenance", "store_unavailable"],
+                      "enum": ["accounts_unavailable", "store_unavailable"],
                       "type": "string"
                     },
                     "message": {

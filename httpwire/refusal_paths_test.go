@@ -392,7 +392,7 @@ func drawAll(t *testing.T) map[httpserver.ErrorCode]bool {
 }
 
 // driveEveryRow draws the codes every row may answer, from the router, the
-// floor, maintenance, the guard and the binder's write checks;
+// floor, the guard and the binder's write checks;
 // a fault before the handler answers internal_not_run, one after it
 // internal_error.
 func driveEveryRow(d *drove, ep httpwire.Endpoint) {
@@ -401,7 +401,6 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	d.send(ep.Name, "method_not_allowed", func(tg *rowTarget) { tg.method = http.MethodDelete })
 	d.send(ep.Name, "not_found", func(tg *rowTarget) { tg.path += "/x/y" })
 	d.send(ep.Name, "upgrade_required", header("Fixture-Version", "0"))
-	driveQuiet(d, ep.Name, write, tg.method == http.MethodGet && ep.Kind == httpwire.Stream)
 	if write {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
 	}
@@ -411,7 +410,7 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	for _, code := range guardCodes(ep.Access) {
 		d.send(ep.Name, code, header(hGuard, string(code)))
 	}
-	d.send(ep.Name, "internal_not_run", header(hGuard, "maintenance"))
+	d.send(ep.Name, "internal_not_run", header(hGuard, "wire_mismatch"))
 	d.send(ep.Name, "account_mismatch", header("Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`))
 	if !ep.Keyed {
 		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
@@ -419,21 +418,6 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	if ep.Access.Class != httpwire.Public {
 		d.send(ep.Name, "internal_not_run", header(hCred, "-"))
 	}
-}
-
-// driveQuiet draws maintenance: a write under QuietWrites, the stream under
-// QuietWrites, and a read held past 5 s under QuietAll.
-func driveQuiet(d *drove, row string, write, stream bool) {
-	q := httpwire.QuietAll
-	if write || stream {
-		q = httpwire.QuietWrites
-	}
-	resume, err := d.f.api.Quiesce(d.t.Context(), q)
-	if err != nil {
-		d.t.Fatal(err)
-	}
-	defer resume()
-	d.send(row, "maintenance", nil)
 }
 
 // driveRowFeatures draws the codes each row's own features bring.
@@ -463,7 +447,6 @@ func driveRowFeatures(d *drove) {
 	d.send("archive.export", "auth_recent_auth_required", header(hPerson, "auth_recent_auth_required"))
 
 	d.send("events.wait", "held_limit", header(hHold, "held_limit"))
-	d.send("live.stream", "held_limit", header(hHandler, "held_limit"))
 
 	driveKeyed(d)
 }

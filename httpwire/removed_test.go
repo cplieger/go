@@ -211,3 +211,27 @@ func TestHTTPSFlagIsGone(t *testing.T) {
 		t.Error("Access still has HTTPS")
 	}
 }
+
+// Restore is an offline step with the app stopped, so nothing quiets a
+// running API and no writer answers maintenance.
+func TestQuiesceIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"API.Quiesce", "Quiet", "QuietWrites", "QuietAll", "Quiescer", "errQuiesced",
+		"quietState", "API.quieted", "maintenance", "codeMaintenance",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.API]().FieldByName("quiet"); ok {
+		t.Error("API still has quiet")
+	}
+	cat, err := httpwire.NewCatalog(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cat.Lookup("maintenance"); ok {
+		t.Error("the catalog still holds maintenance")
+	}
+}

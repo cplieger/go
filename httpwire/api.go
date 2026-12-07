@@ -37,7 +37,6 @@ type API struct {
 	// binder writes.
 	scripts map[string]http.Handler
 	version string
-	quiet   quietState
 	o       options
 }
 
@@ -115,7 +114,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		cw.hint.setsCredential = rt.ep.SetsCredential
 		m := markOf(r)
 		m.set(stageWire, nil)
-		m.write = isWrite(rt.ep.Method) && !rt.ep.Keyed
+		m.unkeyed = !rt.ep.Keyed
 		if s := a.scripts[rt.ep.Name]; s != nil {
 			markRan(r)
 			s.ServeHTTP(w, r)
@@ -170,7 +169,7 @@ func (a *API) allowed(r *http.Request) string {
 }
 
 // rowHandler is ep's handler under the binder's order: the cross-origin
-// check on a write, maintenance, the guard, the principal's credential, the key rate, the held-request cap, then the
+// check on a write, the guard, the principal's credential, the key rate, the held-request cap, then the
 // wire version on a write, decoding and the handler. So a refused
 // principal is never decoded and a key over its rate costs no decode.
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
@@ -194,7 +193,6 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 			h = guarded(a.o.guard, ep, a.table.Catalog, a.table.Schemes, h)
 		}
 	}
-	h = a.quieted(ep, h)
 	if isWrite(ep.Method) {
 		h = httpserver.CrossOrigin(h, a.table.Catalog.Responder())
 	}

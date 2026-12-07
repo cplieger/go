@@ -74,7 +74,7 @@ func TestEveryServerCodeIsClassified(t *testing.T) {
 // not begin) and the codes answering for a run are not.
 func TestLibraryCodesPreLookup(t *testing.T) {
 	want := map[httpserver.ErrorCode]bool{
-		"upgrade_required": true, "account_mismatch": true, "wire_mismatch": true, "maintenance": true,
+		"upgrade_required": true, "account_mismatch": true, "wire_mismatch": true,
 		"accounts_unavailable": true, "held_limit": true, "person_required": true,
 		"unsupported_media_type": true, "cursor_invalid": true, "if_match_required": true, "if_match_invalid": true,
 		"idempotency_key_invalid": true, "idempotency_key_required": true, "idempotency_key_unsupported": true,
@@ -179,7 +179,7 @@ const (
 // by replay-record "No effect".
 var statedOutcome = map[httpserver.ErrorCode]outcome{
 	"method_not_allowed": chainUnflagged, "not_found": chainUnflagged, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
-	"maintenance": readNoSlot, "accounts_unavailable": readNoSlot, "store_unavailable": notBegun,
+	"accounts_unavailable": readNoSlot, "store_unavailable": notBegun,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
 	"cross_origin_refused": readNoSlot, "auth_required": readNoSlot, "auth_forbidden": readNoSlot,
 	"person_required": readNoSlot, "auth_recent_auth_required": readNoSlot,

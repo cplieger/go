@@ -35,7 +35,7 @@ var (
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
-	everyRowUnion = []httpserver.ErrorCode{codeMaintenance, "host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod, codeAccountMismatch}
+	everyRowUnion = []httpserver.ErrorCode{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod, codeAccountMismatch}
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
@@ -141,7 +141,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 		}
 	}
 	u.addIf(admitsKey(ep.Access.Class), "rate_limited")
-	u.addIf(ep.Kind == Stream || ep.Held, codeHeld)
+	u.addIf(ep.Held, codeHeld)
 	u.addIf(t.ClientHeader != "", codeUpgrade)
 	if guardCodes != nil {
 		u.add(guardCodes(cloneAccess(ep.Access))...)

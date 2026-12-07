@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, and removes the outage gate and the per-row `HTTPS` flag.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, and answers `internal_error` for any handler that ran and answered a code saying nothing ran.
 
 ### Source
 
@@ -16,6 +16,8 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 7. Replace `WithOutage` with a store owner in each row that reads the store: list in the row's `Owners` an `Owner` whose `Codes` map the store's could-not-begin error (bolttable's `ErrClosed`) to `store_unavailable`, and let the handler return that error. Drop `DuringOutage` from every row. `WithOutage` and `DuringOutage` are removed, and no row answers a store code before its guard any more. `store_unavailable` is now in a row's union only through such an owner or, on a `Keyed` row, its replay store, and `accounts_unavailable` only through the guard's `Codes`; list it there if your guard answers it. On an earlier tag, keep `WithOutage`: `store_unavailable` reaches a handler's answer only from this tag on.
 8. A `createFakeServer` `answer` for a bytes row takes the `Blob` your generated decoder returns, and the fake answers its bytes and media type, where it answered the Blob as `{}`.
 9. Drop `HTTPS: true` from every row's `Access`: the field is removed. access v1.0.0-dev.24 refuses a credential sent over plain HTTP on every row itself; httpwire enforced nothing on the flag. Regenerate the document and the generated client, whose access member loses `https`.
+10. Remove every `API.Quiesce` call and every `Quiescer` implementation: `Quiesce`, `Quiet`, `QuietWrites`, `QuietAll` and `Quiescer` are removed. Restore a database file with the app stopped, as an offline command, so no file is replaced under a running server. A job runner's `QuietAll` step goes with it; `jobstore.OnOpen` still ends every record left queued or running when the store opens.
+11. A handler must not return or write a code only the binder answers before a handler: `internal_not_run` or any `PreLookup` code (`bad_body`, `held_limit`, `rate_limited`, `account_mismatch`, a guard's codes and the like). On every row the binder does not key, a read's and a `Stream` row's included, such an answer now becomes `internal_error`, logged, as it already did on a write. Answer the row's own code instead, or let the binder's check answer it.
 
 ### Wire
 
@@ -23,6 +25,8 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 2. `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable` always carry `Retry-After: 5` and `retry_after_ms` 5000, and `idempotency_store_full` 60 and 60000, whoever writes them; a guard's or handler's own delay on them is replaced. `store_unavailable` publishes `pre_lookup` false (it stays `no_effect` true), so a client still resends it under the same key. Regenerate the document and the generated client.
 3. `outcome_unknown`'s remediation is "The request may have run. Read its result before you send it again." in place of the advice to resend with the same `Idempotency-Key`. A client that shows the remediation shows the new words; one that pins the text in a test updates it.
 4. A row with no store owner no longer publishes `store_unavailable`, and a row whose guard's `Codes` omit `accounts_unavailable` no longer publishes that; a generated client's union for such a row loses them. Regenerate the document and the generated client.
+5. No row publishes `maintenance` any more, and the code is gone from the catalog and from `WIRE_CODES`; a generated client's unions lose it. Regenerate the document and the generated client.
+6. A `Stream` row no longer publishes `held_limit`; only a `Held` row does. `held_limit`'s remediation is "Wait for an open request to end, then retry.". Regenerate the document and the generated client.
 
 ### Stored state
 

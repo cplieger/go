@@ -45,7 +45,6 @@ var libraryCodes = map[httpserver.ErrorCode]struct {
 	"person_required":                {403, true},
 	"store_unavailable":              {503, true},
 	"accounts_unavailable":           {503, true},
-	"maintenance":                    {503, true},
 	"sealing_key_unavailable":        {503, true},
 	"outcome_unknown":                {502, false},
 	"idempotency_record_stale":       {422, true},

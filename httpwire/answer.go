@@ -68,8 +68,7 @@ func (a *API) writeError(w http.ResponseWriter, r *http.Request, ep *Endpoint, e
 
 // mapError answers a handler's error: its *Error when the row's union holds
 // the code, else the first owner sentinel it wraps, with the sentinel's own
-// text, since the wrapped text may name paths. Any other error of a
-// request QuietAll cancelled is maintenance; anything else is a bug,
+// text, since the wrapped text may name paths. Anything else is a bug,
 // answered internal_error.
 func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
 	ctx := r.Context()
@@ -79,9 +78,6 @@ func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
 	}
 	if owned := a.ownerError(ctx, ep, err); owned != nil {
 		return owned
-	}
-	if errors.Is(context.Cause(ctx), errQuiesced) {
-		return maintenance()
 	}
 	level := slog.LevelError
 	if ctx.Err() != nil {

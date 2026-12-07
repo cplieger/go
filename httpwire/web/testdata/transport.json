@@ -15,7 +15,7 @@
     },
     "held_limit": {
       "status": 429,
-      "remediation": "Wait for an open request or stream to end, then retry.",
+      "remediation": "Wait for an open request to end, then retry.",
       "noEffect": true,
       "preLookup": true
     },

@@ -708,6 +708,18 @@ func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder,
 
 var wireVersionGrammar = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
+// notServed are the fixture's refusals no Go server writes, each with why
+// the client still meets it: a handler that ran never answers a PreLookup
+// code, so only the binder's own check could, and it never writes these.
+var notServed = map[string]string{
+	"Retry-After in seconds":                                           "the binder's rate_limited always carries retry_after_ms",
+	"Retry-After as a past HTTP-date is 0":                             "the binder's rate_limited always carries retry_after_ms",
+	"an unreadable Retry-After is absent":                              "the binder's rate_limited always carries retry_after_ms",
+	"retry_after_ms wins over Retry-After":                             "the binder's rate_limited waits whole seconds",
+	"account_mismatch naming the request's own account is http":        "the binder answers an Account-Expect naming the request's own account",
+	"a refusal written before the principal is resolved names no hint": "the binder's rate_limited always carries retry_after_ms",
+}
+
 // Every answer a server writes in the fixture is one the Go binder writes
 // for the same request: its status, one Wire-Version, its media type, its
 // body or envelope, and its code's flags. A case's header overrides are the
@@ -718,11 +730,18 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 		t.Fatalf("the fixture's wireVersion %q is not a Wire-Version", f.WireVersion)
 	}
 	cat := newCatalog(t, nil)
-	served := 0
+	served, skipped := 0, map[string]bool{}
 	for i := range f.Cases {
 		c := &f.Cases[i]
 		a := c.last()
 		if a == nil || (a.Kind != "answer" && a.Kind != "refuse") {
+			continue
+		}
+		if _, ok := notServed[c.Name]; ok {
+			if a.Kind != "refuse" {
+				t.Errorf("%s is listed as not served, but its answer is no refusal", c.Name)
+			}
+			skipped[c.Name] = true
 			continue
 		}
 		served++
@@ -815,6 +834,11 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	}
 	if served == 0 {
 		t.Fatalf("%s holds no answer a server writes", transportFile)
+	}
+	for name := range notServed {
+		if !skipped[name] {
+			t.Errorf("notServed names %q, which is no case of %s", name, transportFile)
+		}
 	}
 }
 
