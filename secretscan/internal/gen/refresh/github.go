@@ -18,12 +18,13 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type github struct {
-	base, web, token string
+	base, web string
 }
 
 const upstream = "gitleaks/gitleaks"
@@ -192,7 +193,7 @@ func (g github) getJSON(ctx context.Context, path string, v any) error {
 var client = &http.Client{Timeout: 5 * time.Minute}
 
 // get reads url's body, failing past limit bytes. accept marks a GitHub API
-// call, which carries the token.
+// call.
 func (g github) get(ctx context.Context, url, accept string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
@@ -201,9 +202,6 @@ func (g github) get(ctx context.Context, url, accept string, limit int64) ([]byt
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 		req.Header.Set("X-Github-Api-Version", "2022-11-28")
-		if g.token != "" {
-			req.Header.Set("Authorization", "Bearer "+g.token)
-		}
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -211,7 +209,7 @@ func (g github) get(ctx context.Context, url, accept string, limit int64) ([]byt
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
+		return nil, fmt.Errorf("GET %s: %s%s", url, resp.Status, rateLimit(resp))
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -221,6 +219,22 @@ func (g github) get(ctx context.Context, url, accept string, limit int64) ([]byt
 		return nil, fmt.Errorf("GET %s: the body is over %d bytes", url, limit)
 	}
 	return b, nil
+}
+
+// rateLimit explains an answer that spent the unauthenticated GitHub API
+// rate limit, which is per IP and resets hourly, or returns "". GitHub marks
+// one with a 403 or 429 and x-ratelimit-remaining 0:
+// https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+func rateLimit(resp *http.Response) string {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests ||
+		resp.Header.Get("X-Ratelimit-Remaining") != "0" {
+		return ""
+	}
+	when := "it resets"
+	if reset, err := strconv.ParseInt(resp.Header.Get("X-Ratelimit-Reset"), 10, 64); err == nil {
+		when = time.Unix(reset, 0).UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf(" (the unauthenticated GitHub API rate limit is spent; rerun after %s)", when)
 }
 
 // lag returns the line comparing secretscan's pin with the newest release

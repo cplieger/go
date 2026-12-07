@@ -4,20 +4,21 @@
 //
 //	go run ./refresh [-release <tag>] [-out <dir>]
 //
-// Run it from secretscan/internal/gen. It prints one line comparing
-// secretscan's pin with the newest gitleaks release and cplieger/ci's pin,
-// then "no change" or every path it would change. With -out it writes the
-// proposal cplieger/ci's community data refresh opens a pull request from:
-// proposal.json, files/, and, when something changed, title and body.md.
+// It prints one line comparing secretscan's pin with the newest gitleaks
+// release and cplieger/ci's pin, then "no change" or every path it would
+// change. With -out it writes the proposal cplieger/ci's community data
+// refresh opens a pull request from.
 // It proposes nothing, and fails, when the new config holds a key or rule
 // class this package does not know, a regex Go's regexp refuses, or when the
-// gitleaks CLI of the new release disagrees with a re-recorded answer.
-// GITHUB_TOKEN, when set, authenticates the GitHub API reads.
+// gitleaks CLI of the new release disagrees with a re-recorded answer or
+// changes a staged generated file while it runs.
+// It sends no credential; docs/refresh.md says why.
 package main
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -39,7 +40,7 @@ func main() {
 	release := flag.String("release", "", "move to this gitleaks release tag (default: the latest release)")
 	out := flag.String("out", "", "write the proposal to this directory")
 	flag.Parse()
-	api := github{base: "https://api.github.com", web: "https://github.com", token: os.Getenv("GITHUB_TOKEN")}
+	api := github{base: "https://api.github.com", web: "https://github.com"}
 	req := request{module: "../..", release: *release, out: *out, now: time.Now()}
 	if err := run(context.Background(), os.Stdout, req, api, goCommand); err != nil {
 		fmt.Fprintln(os.Stderr, "refresh:", err)
@@ -176,23 +177,56 @@ func move(ctx context.Context, module string, old map[string][]byte, to gen.Pin,
 	if err != nil {
 		return proposal{}, err
 	}
-	content := map[string][]byte{rulesFile: src, pinnedFile: gz, goldenFile: golden}
-	answers, err := changedAnswers(old[goldenFile], golden)
+	m := pinMove{before: &before, after: &after, from: from, to: to, pins: pins}
+	return m.propose(old, map[string][]byte{rulesFile: src, pinnedFile: gz, goldenFile: golden})
+}
+
+// pinMove is one move of the pin, with the rules at each end.
+type pinMove struct {
+	before, after *gen.Table
+	from, to      gen.Pin
+	pins          string
+}
+
+// propose returns the proposal that changes old to content, refusing it when
+// exposure does.
+func (m *pinMove) propose(old, content map[string][]byte) (proposal, error) {
+	if err := exposure(m.after, content); err != nil {
+		return proposal{}, err
+	}
+	answers, err := changedAnswers(old[goldenFile], content[goldenFile])
 	if err != nil {
 		return proposal{}, err
 	}
-	added, removed := diffIDs(before.IDs(), after.IDs())
-	p := proposal{
+	added, removed := diffIDs(m.before.IDs(), m.after.IDs())
+	return proposal{
 		content: content,
-		title:   title(from.Tag, to.Tag, added),
-		body:    body(from, to, pins, added, removed, answers),
-	}
+		changed: changed(old, content),
+		title:   title(m.from.Tag, m.to.Tag, added),
+		body:    body(m.from, m.to, m.pins, added, removed, answers),
+	}, nil
+}
+
+// changed returns each generated file whose content differs from old.
+func changed(old, content map[string][]byte) []string {
+	var out []string
 	for _, path := range generated {
 		if !bytes.Equal(old[path], content[path]) {
-			p.changed = append(p.changed, path)
+			out = append(out, path)
 		}
 	}
-	return p, nil
+	return out
+}
+
+// exposure refuses content when a generated file holds a string a provider
+// rule of tab matches.
+func exposure(tab *gen.Table, content map[string][]byte) error {
+	for _, path := range generated {
+		if id := tab.Exposes(content[path]); id != "" {
+			return fmt.Errorf("%s holds a string rule %s matches, which secret scanning on the public repository flags", path, id)
+		}
+	}
+	return nil
 }
 
 // regolden writes files into a copy of module, re-records golden.json there
@@ -204,22 +238,68 @@ func regolden(ctx context.Context, module string, files map[string][]byte, bin s
 		return nil, err
 	}
 	defer os.RemoveAll(stage)
-	if err := os.CopyFS(stage, os.DirFS(module)); err != nil {
+	err = os.CopyFS(stage, os.DirFS(module))
+	if err != nil {
 		return nil, err
 	}
 	for path, b := range files {
-		if err := os.WriteFile(filepath.Join(stage, filepath.FromSlash(path)), b, 0o600); err != nil {
+		err = os.WriteFile(filepath.Join(stage, filepath.FromSlash(path)), b, 0o600)
+		if err != nil {
 			return nil, err
 		}
 	}
 	env := []string{"GOWORK=off", "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
-	if err := goRun(ctx, stage, env, "generate", "-run", "TestGolden", "."); err != nil {
+	err = goRun(ctx, stage, append(slices.Clone(env), "UPDATE_GOLDEN=1"), "test", "-count=1", "-run", "^TestGolden$", ".")
+	if err != nil {
 		return nil, fmt.Errorf("re-record %s: %w", goldenFile, err)
 	}
-	if err := goRun(ctx, stage, env, "test", "-count=1", "-run", "^TestParity$", "."); err != nil {
-		return nil, fmt.Errorf("the gitleaks CLI disagrees with a re-recorded answer: %w", err)
+	// Read before parity runs the unreviewed CLI, so the proposal carries
+	// the bytes parity's digests guard.
+	golden, err := os.ReadFile(filepath.Join(stage, filepath.FromSlash(goldenFile)))
+	if err != nil {
+		return nil, err
 	}
-	return os.ReadFile(filepath.Join(stage, filepath.FromSlash(goldenFile)))
+	err = parity(ctx, stage, env, goRun)
+	if err != nil {
+		return nil, err
+	}
+	return golden, nil
+}
+
+// parity runs the parity test in stage. The gitleaks binary it runs is the
+// unreviewed release, so parity fails when a generated file in stage
+// changes during the run.
+func parity(ctx context.Context, stage string, env []string, goRun goFunc) error {
+	before, err := digests(stage)
+	if err != nil {
+		return err
+	}
+	if err = goRun(ctx, stage, env, "test", "-count=1", "-run", "^TestParity$", "."); err != nil {
+		return fmt.Errorf("the gitleaks CLI disagrees with a re-recorded answer: %w", err)
+	}
+	after, err := digests(stage)
+	if err != nil {
+		return err
+	}
+	for _, path := range generated {
+		if before[path] != after[path] {
+			return fmt.Errorf("%s changed while the gitleaks CLI ran", path)
+		}
+	}
+	return nil
+}
+
+// digests returns the SHA-256 of each generated file under dir.
+func digests(dir string) (map[string][sha256.Size]byte, error) {
+	out := make(map[string][sha256.Size]byte, len(generated))
+	for _, path := range generated {
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(path)))
+		if err != nil {
+			return nil, err
+		}
+		out[path] = sha256.Sum256(b)
+	}
+	return out, nil
 }
 
 // snapshot returns the content of each generated file under module, nil for
@@ -367,22 +447,33 @@ func (p proposal) write(dir string) error {
 	return os.WriteFile(filepath.Join(dir, "proposal.json"), append(manifest, '\n'), 0o600)
 }
 
-// goCommand runs go in dir. It drops CI from the environment, since the
-// golden test refuses to re-record under CI and this run re-records on
-// purpose, in a staged copy.
+// goCommand runs go in dir with goEnv(os.Environ(), env).
 func goCommand(ctx context.Context, dir string, env []string, args ...string) error {
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "CI=") {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
-	cmd.Env = append(cmd.Env, env...)
+	cmd.Env = goEnv(os.Environ(), env)
 	cmd.Stdout = os.Stderr
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("go %s: %w", strings.Join(args, " "), err)
 	}
 	return nil
+}
+
+// dropped names the variables goEnv keeps from go: CI, because the golden
+// test refuses to re-record under CI and this run re-records on purpose, in
+// a staged copy; GITHUB_TOKEN and GH_TOKEN, because the parity run's go
+// process is an ancestor of the unreviewed gitleaks CLI, which can read its
+// environment.
+var dropped = []string{"CI", "GITHUB_TOKEN", "GH_TOKEN"}
+
+// goEnv returns environ without the dropped variables, then env.
+func goEnv(environ, env []string) []string {
+	var out []string
+	for _, kv := range environ {
+		if k, _, _ := strings.Cut(kv, "="); !slices.Contains(dropped, k) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, env...)
 }

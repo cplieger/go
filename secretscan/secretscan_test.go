@@ -3,14 +3,18 @@ package secretscan
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -208,7 +212,7 @@ func TestParity(t *testing.T) {
 	if err != nil {
 		t.Skip("gitleaks is not on PATH")
 	}
-	config := pinnedConfig(t)
+	box := newSandbox(t)
 	want := readGolden(t)
 	pos := make(map[string]int, len(rules))
 	for i, r := range rules {
@@ -223,9 +227,7 @@ func TestParity(t *testing.T) {
 	for name, s := range cases(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.CommandContext(t.Context(), bin, "stdin", "--config", config,
-				"--ignore-gitleaks-allow", "--max-decode-depth=0", "--no-banner", "--log-level=error",
-				"--exit-code=0", "--report-format=json", "--report-path=-")
+			cmd := box.command(t.Context(), bin)
 			cmd.Stdin = strings.NewReader(s)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -252,9 +254,15 @@ func TestParity(t *testing.T) {
 	}
 }
 
-// pinnedConfig writes the pinned gzipped config/gitleaks.toml out for the
-// gitleaks CLI and returns its path.
-func pinnedConfig(t *testing.T) string {
+// sandbox is where TestParity runs gitleaks. The refresh puts an unreviewed
+// release first on PATH, so the binary inherits no environment variable,
+// gets only a PATH naming its own directory and an empty HOME, and runs in
+// dir, which holds only the pinned config.
+type sandbox struct {
+	dir, home string
+}
+
+func newSandbox(t *testing.T) sandbox {
 	t.Helper()
 	f, err := os.Open("internal/gen/pinned/gitleaks.toml.gz")
 	if err != nil {
@@ -269,9 +277,116 @@ func pinnedConfig(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "gitleaks.toml")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	box := sandbox{dir: t.TempDir(), home: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(box.dir, "gitleaks.toml"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
+	return box
+}
+
+func (b sandbox) command(ctx context.Context, bin string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, bin, "stdin", "--config", "gitleaks.toml",
+		"--ignore-gitleaks-allow", "--max-decode-depth=0", "--no-banner", "--log-level=error",
+		"--exit-code=0", "--report-format=json", "--report-path=-")
+	cmd.Dir = b.dir
+	cmd.Env = []string{"PATH=" + filepath.Dir(bin), "HOME=" + b.home}
+	return cmd
+}
+
+// TestMain runs the test binary as TestSandbox's gitleaks stand-in when it
+// is started under that name.
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "gitleaks" {
+		os.Exit(standIn())
+	}
+	m.Run()
+}
+
+// standIn prints each environment variable, then the working directory and
+// each of its entries, one per line.
+func standIn() int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	var b strings.Builder
+	for _, kv := range os.Environ() {
+		fmt.Fprintf(&b, "env=%s\n", kv)
+	}
+	fmt.Fprintf(&b, "cwd=%s\n", cwd)
+	for _, e := range entries {
+		fmt.Fprintf(&b, "entry=%s\n", e.Name())
+	}
+	if _, err := os.Stdout.WriteString(b.String()); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// TestSandbox runs the test binary as gitleaks through sandbox.command and
+// checks the environment, working directory and entries it reports.
+func TestSandbox(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os/exec adds SYSTEMROOT to every child's environment on Windows")
+	}
+	t.Setenv("GITHUB_TOKEN", "sandbox-test-token")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "gitleaks")
+	copyExecutable(t, exe, bin)
+	box := newSandbox(t)
+	out, err := box.command(t.Context(), bin).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env, entries []string
+	var cwd string
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimSuffix(line, "\n")
+		if v, ok := strings.CutPrefix(line, "env="); ok {
+			env = append(env, v)
+		} else if v, ok := strings.CutPrefix(line, "cwd="); ok {
+			cwd = v
+		} else if v, ok := strings.CutPrefix(line, "entry="); ok {
+			entries = append(entries, v)
+		}
+	}
+	slices.Sort(env)
+	if want := []string{"HOME=" + box.home, "PATH=" + filepath.Dir(bin)}; !slices.Equal(env, want) {
+		t.Errorf("the binary's environment is %q, want %q", env, want)
+	}
+	want, err := filepath.EvalSymlinks(box.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cwd != want {
+		t.Errorf("working directory %q, want %q", cwd, want)
+	}
+	if !slices.Equal(entries, []string{"gitleaks.toml"}) {
+		t.Errorf("working directory holds %q, want only gitleaks.toml", entries)
+	}
+}
+
+// copyExecutable copies src to an executable dst. It writes under
+// syscall.ForkLock, because a child forked while dst is open for writing
+// keeps it busy and its exec fails with ETXTBSY: https://go.dev/issue/22315
+func copyExecutable(t *testing.T, src, dst string) {
+	t.Helper()
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	if err := os.WriteFile(dst, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
 }

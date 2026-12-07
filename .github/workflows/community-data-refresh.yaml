@@ -45,10 +45,11 @@ jobs:
           # cache is a write path into it (zizmor: cache-poisoning).
           cache: false
 
+      # No GITHUB_TOKEN: the refresh runs an unreviewed gitleaks release,
+      # which can read this step's environment, and its API reads are public.
       - name: Run the refresh
         env:
           RELEASE: ${{ inputs.release }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: go run ./refresh -release "$RELEASE" -out "$RUNNER_TEMP/proposal"
 
       - name: Upload the proposal

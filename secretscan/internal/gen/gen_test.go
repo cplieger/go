@@ -12,8 +12,14 @@ import (
 	"github.com/cplieger/go/secretscan/internal/gen"
 )
 
+const rulesFile = "../../rules_gen.go"
+
+// TestRulesGenIsGenerated renders rules_gen.go from the pinned file and
+// compares it with the committed one. With UPDATE_RULES=1 it writes the
+// rendering instead, never under CI, so a stale file fails there rather than
+// being rewritten.
 func TestRulesGenIsGenerated(t *testing.T) {
-	have, err := os.ReadFile("../../rules_gen.go")
+	have, err := os.ReadFile(rulesFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,21 +43,25 @@ func TestRulesGenIsGenerated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(have, want) {
-		t.Error("rules_gen.go differs from what the pinned file generates; regenerate it with go run ./refresh -release " + pin.Tag)
-	}
-	// Secret scanning on the public repository reads committed bytes and
-	// honours no gitleaks:allow, so neither generated file may hold a string
-	// a provider rule matches.
-	for _, r := range tab.Rules {
-		if strings.Contains(r.ID, "generic") {
-			continue
+	switch {
+	case os.Getenv("UPDATE_RULES") == "1":
+		if os.Getenv("CI") != "" {
+			t.Fatal("UPDATE_RULES is refused under CI")
 		}
-		re := regexp.MustCompile(r.Regex)
-		for name, b := range map[string][]byte{"rules_gen.go": have, "pinned/gitleaks.toml.gz": gz} {
-			if re.Match(b) {
-				t.Errorf("%s holds a string rule %s matches", name, r.ID)
-			}
+		if err := os.WriteFile(rulesFile, want, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		have = want
+	case !bytes.Equal(have, want):
+		t.Error("rules_gen.go differs from what the pinned file generates; re-render it with UPDATE_RULES=1 go test -count=1 -run ^TestRulesGenIsGenerated$ . in secretscan/internal/gen")
+	}
+	golden, err := os.ReadFile("../../testdata/golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"rules_gen.go": have, "pinned/gitleaks.toml.gz": gz, "testdata/golden.json": golden} {
+		if id := tab.Exposes(b); id != "" {
+			t.Errorf("%s holds a string rule %s matches", name, id)
 		}
 	}
 }
@@ -99,6 +109,77 @@ regex = '''x=(\w+)'''
 	}
 	if !strings.Contains(string(src), "` + `") {
 		t.Errorf("rendered source has no concatenation:\n%s", src)
+	}
+}
+
+// TestRenderSplitsAnchoredSample covers a provider rule that wants a
+// delimiter after its token: in an allowlist regex the sample is followed by
+// regex syntax, which the rule does not take for one. A token may itself
+// hold a dot, which is regex syntax too.
+func TestRenderSplitsAnchoredSample(t *testing.T) {
+	const plain, dotted = `\b(tok_[A-Z]{12})(?:[\s;]|$)`, `\b(tok\.[A-Z]{12})(?:[\s;]|$)`
+	under, dot := "tok_"+strings.Repeat("Q", 12), "tok."+strings.Repeat("Q", 12)
+	for _, tc := range []struct{ shape, sample, entry string }{
+		{plain, under, "^" + under + "$"},
+		{plain, under, `\b` + under + `\b`},
+		{plain, under, "(?i)" + under + `\.`},
+		{plain, under, `\x60` + under + `\x60`},
+		{dotted, dot, "^" + dot + "$"},
+		{dotted, dot, dot + `\b`},
+	} {
+		shape, sample, entry := tc.shape, tc.sample, tc.entry
+		t.Run(entry, func(t *testing.T) {
+			if regexp.MustCompile(shape).MatchString(entry) {
+				t.Fatalf("the rule matches %q itself, so this case tests nothing", entry)
+			}
+			file := "[[rules]]\nid = \"tok\"\nregex = '''" + shape + "'''\n[[rules.allowlists]]\nregexes = ['''" + entry + "''']\n"
+			tab, err := gen.Parse(pin, []byte(file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id := tab.Exposes([]byte(entry)); id != "tok" {
+				t.Errorf("Exposes(%q) = %q, want tok", entry, id)
+			}
+			src, err := gen.Render(&tab)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(src), sample) || tab.Exposes(src) != "" {
+				t.Errorf("rendered source exposes %q:\n%s", sample, src)
+			}
+		})
+	}
+}
+
+func TestExposesSkipsGeneric(t *testing.T) {
+	tab, err := gen.Parse(pin, []byte("[[rules]]\nid = \"generic-x\"\nregex = '''x=(\\w+)'''\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := tab.Exposes([]byte("x=abc")); id != "" {
+		t.Errorf("Exposes = %q, want a generic rule ignored", id)
+	}
+}
+
+// TestRenderHeaderOneLine renders a Table Parse would refuse: each
+// externally supplied header field stays on its own comment line.
+func TestRenderHeaderOneLine(t *testing.T) {
+	const inject = "x\n//go:generate echo injected\n"
+	tab := gen.Table{
+		Tag:        inject,
+		Commit:     inject,
+		MinVersion: inject,
+		SHA256:     inject,
+		Dropped:    []string{inject, "b"},
+	}
+	src, err := gen.Render(&tab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(string(src), "\n") {
+		if strings.HasPrefix(line, "//go:") {
+			t.Errorf("rendered header holds the directive line %q", line)
+		}
 	}
 }
 
@@ -203,6 +284,10 @@ func TestParseRefuses(t *testing.T) {
 		{"secret group", "[[rules]]\nid = \"a\"\nregex = '(a)'\nsecretGroup = 2\n", "secretGroup 2"},
 		{"no regex", "[[rules]]\nid = \"a\"\n", "no regex and no path"},
 		{"duplicate", "[[rules]]\nid = \"a\"\nregex = 'a'\n[[rules]]\nid = \"a\"\nregex = 'b'\n", "appears twice"},
+		{"multiline minVersion", "minVersion = \"\"\"v8.25.0\n//go:generate echo x\"\"\"\n", "minVersion"},
+		{"multiline id", "[[rules]]\nid = \"\"\"a\n//go:generate echo x\"\"\"\nregex = 'a'\n", "rule id"},
+		{"multiline path rule id", "[[rules]]\nid = \"\"\"a\n//go:generate echo x\"\"\"\npath = 'x'\n", "rule id"},
+		{"no id", "[[rules]]\nregex = 'a'\n", "rule id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := gen.Parse(pin, []byte(tc.file))

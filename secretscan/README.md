@@ -4,7 +4,7 @@
 
 secretscan tells your Go code whether a string someone is about to post, save or send looks like a credential, and names the gitleaks rule that matched, so you can warn before the secret is shared.
 
-It judges one string in memory with the content rules of [gitleaks](https://github.com/gitleaks/gitleaks) v8.30.1, generated into Go. It uses only the standard library and is licensed under Apache-2.0.
+It judges one string in memory with the content rules of [gitleaks](https://github.com/gitleaks/gitleaks) at the release pinned in [the header of `rules_gen.go`](rules_gen.go#L3), generated into Go. It uses only the standard library and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -12,7 +12,7 @@ secretscan is built for a Go service that accepts free text, such as a message, 
 
 - It names the rule, such as `github-pat` or `aws-access-token`, so the warning can say what to rotate.
 - When several rules match, the answer is the specific one: every rule whose id does not contain `generic`, in gitleaks' order, comes before `generic-api-key`.
-- The answer is a rule id and nothing else, so no part of the secret reaches your logs through it.
+- The answer is a rule id: it returns no input bytes, measured length or offset. An id names a shape, and some shapes fix the match's length, so show the id to the text's author only and log a generic warning ([what the answer reveals](docs/matching.md#what-the-answer-reveals)).
 - A text cannot switch off its own warning: gitleaks' inline `gitleaks:allow` marker is ignored.
 - A test runs every recorded case through the gitleaks CLI of the pinned release, so the answers agree with gitleaks on the same rules.
 
@@ -32,7 +32,7 @@ if rule, ok := secretscan.Match(post.Body); ok {
 }
 ```
 
-`Match` reads at most the first `MaxInput` bytes (64 KiB) of its argument. A secret that starts past the cut is not found, and one that crosses it is judged on its part before the cut. To check longer text, call `Match` once per piece.
+`Match` reads at most the first `MaxInput` bytes (64 KiB) of its argument. A secret that starts past the cut is not found, and one that crosses it is judged on its part before the cut. So check `len(s) > MaxInput` and treat the answer on an oversized input as partial. When the whole text must be covered, use a streaming scanner such as `gitleaks stdin`.
 
 ## API
 
@@ -43,14 +43,14 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 ## Cost and limits
 
-- **Time grows with the input's length.** `Match` lowercases the input once and runs only the rules whose keyword appears in it. A few KiB of prose takes a few milliseconds. The worst case is text built from every rule's keywords, which runs all 217 rules: about 190 ms per KiB on one modern desktop core, so about 12 s for a full 64 KiB. Bound the input you pass for an unauthenticated writer.
+- **Time grows with the input's length.** `Match` lowercases the input once and runs only the rules whose keyword appears in it. A few KiB of prose takes a few milliseconds. The worst case is text built from every rule's keywords, which runs all 217 rules. A stress measurement that forced every rule over such text took about 190 ms per KiB on one modern desktop core, about 12.4 s for a full 64 KiB; it ran each rule's regex directly, not through `Match`. `go test -run '^$' -bench BenchmarkMatch` times `Match` itself on 4 KiB that matches nothing. Bound the input you pass for an unauthenticated writer.
 - **Memory is held for the life of the process.** The first call compiles the rules, about 2.6 MiB, and they stay in memory after it.
 - **False positives come from `generic-api-key`.** Of 3,000 Markdown notes written by coding agents, each under 64 KiB, 3 matched, all false and all `generic-api-key`: a 40-character git commit id after a key-like word, and file and branch names. Treat an answer as a warning to show, never a reason to refuse the text.
 - **One rule per call.** A warning names the first rule that matched, never every secret in the text.
 
 ## How the rules move
 
-The rules come from gitleaks' `config/gitleaks.toml` at v8.30.1, pinned in this repository. A monthly job proposes a move to a newer gitleaks release as a pull request, with every new rule and every changed answer named in its body, and a person reviews and merges it: the job never changes the rules on its own. A pull request that adds rules is released as a minor version, and one that only changes answers as a patch. [How the pinned rules move](docs/refresh.md) gives the details.
+The rules come from gitleaks' `config/gitleaks.toml` at the release the header of [`rules_gen.go`](rules_gen.go#L3) names, pinned in this repository. A monthly job proposes a move to a newer gitleaks release as a pull request, with every new rule and every changed answer named in its body, and a person reviews and merges it: the job never changes the rules on its own. A pull request that adds rules is released as a minor version, and one that only changes answers as a patch. [How the pinned rules move](docs/refresh.md) gives the details.
 
 ## Documentation
 

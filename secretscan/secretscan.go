@@ -9,14 +9,15 @@ import (
 
 // MaxInput is the most bytes of s that [Match] reads. A secret that starts
 // past it is not found, and one that crosses it is judged on its part before
-// the cut; split longer text and call Match once per piece.
+// the cut, so the answer is partial when len(s) > MaxInput; a caller that needs
+// the whole text covered uses a streaming scanner.
 const MaxInput = 64 << 10
 
 // Match reports whether s looks like a credential and, when it does, the id
 // of the gitleaks rule that matched, such as "github-pat". It reads at most
-// the first [MaxInput] bytes of s, its cost grows with their length, and the
-// answer holds no part of s. Of several matching rules it names the first of
-// those whose id lacks "generic", in gitleaks' file order, before the rest.
+// the first [MaxInput] bytes of s and returns no input bytes, measured
+// length or offset. Of several matching rules it names the first of those
+// whose id lacks "generic", in gitleaks' file order, before the rest.
 //
 // Match is safe for concurrent use. The first call compiles the rules, which
 // then stay in memory for the life of the process.

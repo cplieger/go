@@ -1,6 +1,6 @@
 # Third-party notices
 
-One file here is third-party content: `pinned/gitleaks.toml.gz`, gitleaks' `config/gitleaks.toml` kept byte for byte, gzipped, at the release `../rules_gen.go` names. That project's license is reproduced below.
+One file here is third-party content: `pinned/gitleaks.toml.gz`, gitleaks' `config/gitleaks.toml` kept byte for byte, gzipped, at the release `../../rules_gen.go` names. That project's license is reproduced below.
 
 ## gitleaks
 

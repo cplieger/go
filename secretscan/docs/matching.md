@@ -17,6 +17,14 @@ A rule matches when:
 
 A match that fails step 3 or 4 moves on to the rule's next match, then to the next rule.
 
+## A match on the last line
+
+gitleaks' location code ([`detect/location.go`](https://github.com/gitleaks/gitleaks/blob/v8.30.1/detect/location.go)) takes a match on an unterminated final line, one with no newline after it, to start its line at the beginning of the input, and `Match` keeps that to answer as gitleaks does. So a line allowlist, which at v8.30.1 only `generic-api-key` has, is judged on everything before the match as well as its own line: an import statement earlier in the text can silence a key on the final line. A caller that needs the final line judged on its own calls `Match` again on the text after the last newline.
+
+## What the answer reveals
+
+`Match` returns a rule id and a boolean: no input bytes, measured length or offset. The id still says something about the match, because it names a shape: `github-pat` matches exactly 40 bytes, and a rule for a fixed public prefix names the prefix it saw. Show the id to the text's author, who can act on it, and log or broadcast only a generic warning.
+
 ## Left out of gitleaks
 
 - **Rules with a `path`**, 5 at v8.30.1: `freemius-secret-key`, `hashicorp-tf-password`, `kubernetes-secret-yaml`, `nuget-config-password` and `pkcs12-file`. A string has no path to match. `rules_gen.go`'s header lists them for the pinned release.
@@ -26,4 +34,6 @@ A match that fails step 3 or 4 moves on to the rule's next match, then to the ne
 
 ## Input bound
 
-`Match` reads the first `MaxInput` bytes, 64 KiB. Matching line by line instead would change answers, since many rules span a newline, so a longer text is split by the caller into pieces it calls `Match` on.
+`Match` reads the first `MaxInput` bytes, 64 KiB. Matching line by line instead would change answers, since many rules span a newline. A secret that starts past the cut is not found, and one that crosses it is judged on its part before the cut, which can miss it or, where a rule wants a word boundary, find a match the whole text does not hold. So check `len(s) > MaxInput` and treat the answer on an oversized input as partial.
+
+Calling `Match` on consecutive pieces does not close the gap: a secret split between two pieces is whole in neither, and no fixed overlap covers a private key, whose rule allows a body of any length. When the whole text must be covered, use a streaming scanner such as `gitleaks stdin`.
