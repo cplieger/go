@@ -61,6 +61,12 @@
       "noEffect": false,
       "preLookup": false
     },
+    "outcome_unknown": {
+      "status": 502,
+      "remediation": "The request may have run. Read its result before you send it again.",
+      "noEffect": false,
+      "preLookup": false
+    },
     "rate_limited": {
       "status": 429,
       "remediation": "Wait for the Retry-After delay, then retry.",
@@ -98,6 +104,7 @@
         "if_match_invalid",
         "if_match_required",
         "not_found",
+        "outcome_unknown",
         "stale_version",
         "wire_mismatch"
       ],
@@ -214,6 +221,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -293,6 +301,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -336,6 +345,80 @@
         "status": 412,
         "code": "stale_version",
         "noEffect": true,
+        "preLookup": false
+      }
+    },
+    {
+      "name": "an unkeyed write answering outcome_unknown is reported as may have run and never resent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "third"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "outcome_unknown",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "outcome_unknown"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 502,
+        "code": "outcome_unknown",
+        "noEffect": false,
         "preLookup": false
       }
     },
@@ -1404,6 +1487,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -1483,6 +1567,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -1559,6 +1644,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -1637,6 +1723,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -1715,6 +1802,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -1794,6 +1882,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -1874,6 +1963,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -2022,6 +2112,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2091,6 +2182,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2212,6 +2304,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2281,6 +2374,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2402,6 +2496,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2471,6 +2566,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2611,6 +2707,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2683,6 +2780,7 @@
                 "if_match_invalid",
                 "if_match_required",
                 "not_found",
+                "outcome_unknown",
                 "stale_version",
                 "wire_mismatch"
               ],
@@ -2760,6 +2858,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -2833,6 +2932,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -3089,6 +3189,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -3702,6 +3803,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -3857,6 +3959,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -4057,6 +4160,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -4510,6 +4614,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -4579,6 +4684,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -5617,6 +5723,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -5692,6 +5799,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],
@@ -6103,6 +6211,7 @@
           "if_match_invalid",
           "if_match_required",
           "not_found",
+          "outcome_unknown",
           "stale_version",
           "wire_mismatch"
         ],

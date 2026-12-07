@@ -21,8 +21,6 @@ import (
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
 
-const codeOutcomeUnknown = "outcome_unknown"
-
 // Case is one request Contract serves. A case naming no row, a Stream row,
 // or a request the API routes to another row fails.
 type Case struct {
@@ -59,9 +57,7 @@ func WithSameShape(s SameShape) Option {
 // answer outside the row's shapes in the document api was built with (a
 // status, body, media type or envelope; a refusal's request_id may name an
 // earlier request, as a replay's does, and a HEAD answer's body is not
-// read), and fails every
-// write row whose union holds outcome_unknown and that
-// is not Keyed. docs/testing.md lists each check.
+// read). docs/testing.md lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	t.Helper()
 	if api == nil {
@@ -75,7 +71,6 @@ func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 		}
 	}
 	c := newChecker(t, api)
-	c.unkeyedOutcomes()
 	covered := map[string]bool{}
 	for _, cs := range cases {
 		ep, body, ok := c.admit(cs)
@@ -128,16 +123,6 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 		add(&tb.Endpoints[i])
 	}
 	return c
-}
-
-// unkeyedOutcomes fails every write row that can answer outcome_unknown
-// and is not Keyed.
-func (c *checker) unkeyedOutcomes() {
-	for _, ep := range c.order {
-		if ep.Method != http.MethodGet && ep.Method != http.MethodHead && !ep.Keyed && slices.Contains(ep.Errors, codeOutcomeUnknown) {
-			c.t.Errorf("httpwiretest: row %q is a write whose union holds %s, so a resend may run it twice; make the row Keyed", ep.Name, codeOutcomeUnknown)
-		}
-	}
 }
 
 // uncovered fails every row WithSameShape covers that no case served.

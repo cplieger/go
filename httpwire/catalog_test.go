@@ -69,11 +69,11 @@ func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 }
 
 // TestOutcomeUnknownIsTheLibrarysCode holds outcome_unknown to its spec: 502,
-// kept by a Keyed row's replay since it is not NoEffect, with the default
-// words an app replaces, and never added a second time by an app.
+// not NoEffect, with method-neutral default words an app replaces, since an
+// unkeyed write answers it too, and never added a second time by an app.
 func TestOutcomeUnknownIsTheLibrarysCode(t *testing.T) {
 	c := httpwire.NewCatalog()
-	want := httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "The request may have run. Resend it with the same Idempotency-Key, or read its result first."}
+	want := httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."}
 	if got, ok := c.Lookup("outcome_unknown"); !ok || got != want {
 		t.Errorf("Lookup = %+v, %v; want %+v", got, ok, want)
 	}

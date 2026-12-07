@@ -2,15 +2,16 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions: httpwire's six action constants are removed.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, and lets any write answer `outcome_unknown`.
 
 ### Source
 
 1. Write each person-only action's name as a string where you wrote one of httpwire's constants, which are removed: `PersonSignInMethods` is `"sign_in_methods"`, `PersonTrustedProxies` `"trusted_proxies"`, `PersonKeyRotate` `"key_rotate"`, `PersonAdminAccount` `"admin_account"`, `PersonSecretRetarget` `"secret_retarget"` and `PersonAccountsArchive` `"accounts_archive"`. `Derive` now accepts any name in the code grammar of at most 64 bytes, listed once per row. On a `PersonOnly` row every listed name is the whole row's; on any other row each is decided inside the row through `RequirePerson`, which answers `internal_error` for a name its row does not list. A row without `PersonOnly` that lists any name now publishes its guard's recent-auth codes, whichever names it lists.
+2. Let an unkeyed write answer `outcome_unknown` where its store cannot tell whether a commit landed: list the store's owner with that mapping in the row's `Owners`, and drop any `outcome_unknown` you listed in `Codes` only to pass `httpwiretest.Contract`, which no longer fails an unkeyed write whose union holds it. A row's union holds the code only when the row is `Keyed` or one of its owners maps an error to it. Regenerate the document and the generated client.
 
 ### Wire
 
-None.
+1. `outcome_unknown`'s remediation is "The request may have run. Read its result before you send it again." in place of the advice to resend with the same `Idempotency-Key`. A client that shows the remediation shows the new words; one that pins the text in a test updates it.
 
 ### Stored state
 

@@ -40,7 +40,13 @@ func TestKeyedRawAndOversizeAreGone(t *testing.T) {
 // declare, with the file declaring it.
 func packageDecls(t *testing.T) map[string]string {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
+	return dirDecls(t, ".")
+}
+
+// dirDecls is packageDecls for the package in dir.
+func dirDecls(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +74,8 @@ func declaredNames(d ast.Decl) []string {
 	case *ast.FuncDecl:
 		if d.Recv == nil {
 			names = append(names, d.Name.Name)
+		} else {
+			names = append(names, recvName(d.Recv.List[0].Type)+"."+d.Name.Name)
 		}
 	case *ast.GenDecl:
 		for _, s := range d.Specs {
@@ -82,6 +90,22 @@ func declaredNames(d ast.Decl) []string {
 		}
 	}
 	return names
+}
+
+// recvName is a method receiver's type name, without its pointer or type
+// parameters.
+func recvName(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.StarExpr:
+		return recvName(e.X)
+	case *ast.IndexExpr:
+		return recvName(e.X)
+	case *ast.IndexListExpr:
+		return recvName(e.X)
+	case *ast.Ident:
+		return e.Name
+	}
+	return ""
 }
 
 // A Raw or Redirect row binds only through BindProducer, whose error
@@ -134,6 +158,17 @@ func TestPersonActionConstantsAreGone(t *testing.T) {
 		"PersonAdminAccount", "PersonSecretRetarget", "PersonAccountsArchive",
 		"wholeRowActions", "inRowActions", "isInRowAction",
 	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}
+
+// Any write may answer outcome_unknown, so httpwiretest no longer fails an
+// unkeyed one that can.
+func TestUnkeyedOutcomesCheckIsGone(t *testing.T) {
+	declared := dirDecls(t, "httpwiretest")
+	for _, name := range []string{"checker.unkeyedOutcomes", "codeOutcomeUnknown"} {
 		if path, ok := declared[name]; ok {
 			t.Errorf("%s: %s is still declared", path, name)
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"maps"
 	"math"
 	"mime"
@@ -425,6 +426,15 @@ type (
 
 func (transportIDValue) MaxBytes() int { return 64 }
 
+// errCommitUnknown is a store's error when a commit's outcome is unknown,
+// which an unkeyed write answers as outcome_unknown.
+var errCommitUnknown = errors.New("commit outcome unknown")
+
+var transportStore = &httpwire.Owner{
+	Name: "notes", Sentinels: map[string]error{"ErrCommitUnknown": errCommitUnknown},
+	Codes: []httpwire.OwnerCode{{Err: errCommitUnknown, Code: "outcome_unknown"}},
+}
+
 // transportTable is the Go table of the fixture's rows, as wiregen's
 // testdata/transport declares them, with files.read and session.change
 // beside them; its catalog adds the guard's codes to NewCatalog's.
@@ -440,7 +450,7 @@ func transportTable(t *testing.T) *httpwire.Table {
 			{
 				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[transportID](), Request: reflect.TypeFor[transportNoteBody](), Response: reflect.TypeFor[transportNote](),
-				Access: public, IfMatch: true,
+				Access: public, IfMatch: true, Owners: []*httpwire.Owner{transportStore},
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",

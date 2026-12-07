@@ -233,10 +233,28 @@ func TestAnArrivalWhoseContextEndedRunsNothing(t *testing.T) {
 	}
 }
 
-func TestOutcomeUnknownJoinsTheKeyedUnion(t *testing.T) {
-	ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs", Keyed: true, Access: session}
-	if u := httpwire.Union(&httpwire.Table{Catalog: httpwire.NewCatalog()}, &ep, nil); !slices.Contains(u, "outcome_unknown") {
-		t.Errorf("the union %q lacks outcome_unknown", u)
+// outcome_unknown is in a row's union exactly when the row can answer it:
+// the binder on a Keyed row, or an owner the row lists mapping an error to
+// it.
+func TestOutcomeUnknownUnion(t *testing.T) {
+	errLost := errors.New("the queue did not answer")
+	lost := &httpwire.Owner{Name: "queue", Sentinels: map[string]error{"ErrLost": errLost}, Codes: []httpwire.OwnerCode{{Err: errLost, Code: "outcome_unknown"}}}
+	for _, tc := range []struct {
+		name   string
+		keyed  bool
+		owners []*httpwire.Owner
+		want   bool
+	}{
+		{"a Keyed row", true, nil, true},
+		{"an unkeyed write whose owner maps an error to it", false, []*httpwire.Owner{lost}, true},
+		{"an unkeyed write with no such owner", false, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs", Keyed: tc.keyed, Owners: tc.owners, Access: session}
+			if u := httpwire.Union(&httpwire.Table{Catalog: httpwire.NewCatalog()}, &ep, nil); slices.Contains(u, "outcome_unknown") != tc.want {
+				t.Errorf("outcome_unknown in the union %q is %v, want %v", u, !tc.want, tc.want)
+			}
+		})
 	}
 }
 
