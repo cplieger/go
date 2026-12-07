@@ -1,0 +1,631 @@
+import type { FetchConfig } from "./types.js";
+import { API_TIMEOUT_MS, requestSignal, type AbortSource } from "./timeout.js";
+import type {
+  AnyRequestOptions,
+  ApiErr,
+  ApiResult,
+  Decoder,
+  FailedRequest,
+  HttpMethod,
+  RedirectMode,
+} from "./types.js";
+
+/** The single implementation behind every `RequestRawFn` overload. */
+export type RequestRawCore = <T>(
+  method: HttpMethod,
+  path: string,
+  opts?: AnyRequestOptions<T>,
+) => Promise<ApiResult<T>>;
+
+/** The single implementation behind every `RequestFn` overload. */
+export type RequestCore = <T>(
+  method: HttpMethod,
+  path: string,
+  opts?: AnyRequestOptions<T>,
+) => Promise<T | null>;
+
+const JSON_CT = "application/json";
+
+/** The Fetch standard's redirect statuses. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/** A well-formed `Wire-Version`: 16 lowercase hex digits. Two fields reach
+ *  script joined as `a, b`, which it refuses. @internal */
+export const WIRE_VERSION = /^[0-9a-f]{16}$/;
+
+/** @internal `s` as an RFC 9651 String, or `undefined` when it holds a character outside printable ASCII. */
+export function sfString(s: string): string | undefined {
+  return /^[\x20-\x7e]*$/.test(s) ? `"${s.replace(/[\\"]/g, "\\$&")}"` : undefined;
+}
+
+/**
+ * The account an answer's `Account-Hint` names, unquoted, the form `expect` takes; `""` signed
+ * out, `undefined` when the header is absent or is not one RFC 9651 String.
+ */
+export function accountHintOf(headers: Headers): string | undefined {
+  const quoted = /^"((?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\[\\"])*)"$/.exec(
+    headers.get("Account-Hint") ?? "",
+  );
+  return quoted?.[1]?.replace(/\\([\\"])/g, "$1");
+}
+
+/**
+ * @internal Whether an answer is this API's: one well-formed `Wire-Version`, on a write
+ * `wireVersion` itself. Each other well-formed version goes to `onWireChanged` once.
+ */
+export function fromApi(
+  headers: Headers,
+  write: boolean,
+  wireVersion: string,
+  announced: Set<string>,
+  onWireChanged: ((wireVersion: string) => void) | undefined,
+): boolean {
+  const version = headers.get("Wire-Version");
+  const wellFormed = version !== null && WIRE_VERSION.test(version);
+  if (wellFormed && version !== wireVersion && !announced.has(version)) {
+    announced.add(version);
+    callHook("onWireChanged", onWireChanged, version);
+  }
+  return wellFormed && (!write || version === wireVersion);
+}
+
+/** @internal Call an app's hook, reporting a throw with `console.error` so it cannot change the result. */
+export function callHook<A>(name: string, hook: ((arg: A) => void) | undefined, arg: A): void {
+  try {
+    hook?.(arg);
+  } catch (e) {
+    console.error(`@cplieger/reactive: ${name} threw`, e);
+  }
+}
+
+/** `o[k]` when `o` holds `k` itself, else `undefined`: a polluted
+ *  `Object.prototype` supplies nothing. Used for the settings that pick a
+ *  request's origin, headers and redirect mode.
+ *  @internal */
+export function ownField<O extends object, K extends keyof O & string>(
+  o: O | null | undefined,
+  k: K,
+): O[K] | undefined {
+  return o != null && Object.hasOwn(o, k) ? o[k] : undefined;
+}
+
+/** Extract a human-readable message from an unknown thrown value without
+ *  risking a `[object Object]` stringification. */
+function errMsg(e: unknown): string {
+  if (e instanceof Error || e instanceof DOMException) {
+    return e.message;
+  }
+  if (typeof e === "string") {
+    return e;
+  }
+  return "unknown error";
+}
+
+/** Narrow an unknown parsed body to an indexable object. */
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+
+/** Build an ApiErr, omitting optional fields when absent
+ *  (exactOptionalPropertyTypes). `headers`/`body` are passed only where a real
+ *  HTTP response exists, per the ApiErr contract. */
+function makeErr(
+  status: number,
+  error: string,
+  code?: string,
+  requestId?: string,
+  headers?: Headers,
+  body?: unknown,
+): ApiErr {
+  const err: {
+    ok: false;
+    status: number;
+    error: string;
+    code?: string;
+    requestId?: string;
+    headers?: Headers;
+    body?: unknown;
+  } = {
+    ok: false,
+    status,
+    error,
+  };
+  if (code !== undefined) {
+    err.code = code;
+  }
+  if (requestId !== undefined) {
+    err.requestId = requestId;
+  }
+  if (headers !== undefined) {
+    err.headers = headers;
+  }
+  if (body !== undefined) {
+    err.body = body;
+  }
+  return err;
+}
+
+/** Coerce a possibly-non-numeric status (a custom fetchFn may return a
+ *  malformed object) to a number, defaulting to 0. */
+function statusOf(res: Response): number {
+  return typeof res.status === "number" ? res.status : 0;
+}
+
+/** Neutralize a relative path's navigation syntax before it joins a base URL,
+ *  so URL normalization cannot pop the base path prefix. Backslashes, and in
+ *  the path part ASCII TAB/LF/CR (which the WHATWG parser strips, fusing two
+ *  dots into a live `..`), are percent-encoded. Every dot-segment, encoded or
+ *  not, is double-encoded to `%252E`: the parser still pops `%2E`. */
+function safeSuffix(path: string): string {
+  // Query (`?`) / fragment (`#`) are isolated before segment processing: the
+  // URL parser does not path-normalize them and they must reach the server
+  // verbatim.
+  const marks = [path.indexOf("?"), path.indexOf("#")].filter((i) => i !== -1);
+  const sep = marks.length > 0 ? Math.min(...marks) : -1;
+  const pathPart = sep === -1 ? path : path.slice(0, sep);
+  const rest = sep === -1 ? "" : path.slice(sep);
+  const raw = pathPart.startsWith("/") ? pathPart : `/${pathPart}`;
+  const encoded = raw
+    .replace(/\\/g, "%5C")
+    .replace(/\t/g, "%09")
+    .replace(/\n/g, "%0A")
+    .replace(/\r/g, "%0D")
+    .split("/")
+    .map((segment) => {
+      const dotLike = segment.replace(/%2e/gi, ".");
+      if (dotLike === "." || dotLike === "..") {
+        // Each dot, plain or already encoded as %2E, becomes %252E in one
+        // step: the parser pops a %2E segment, never a %252E one.
+        return dotLike.replace(/\./g, "%252E");
+      }
+      return segment;
+    })
+    .join("/");
+  return encoded + rest;
+}
+
+/**
+ * Join a base URL with a relative path: strip a trailing slash from the base,
+ * then append the path via {@link safeSuffix}. With no base, the path is
+ * returned verbatim.
+ */
+function joinUrl(baseUrl: string | undefined, path: string): string {
+  if (baseUrl === undefined) {
+    return path;
+  }
+  const base = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
+  return `${base}${safeSuffix(path)}`;
+}
+
+/** Merge caller-supplied headers (object or Headers) into the target. */
+function mergeHeaders(target: Headers, source: Record<string, string> | Headers | undefined): void {
+  if (source === undefined) {
+    return;
+  }
+  if (source instanceof Headers) {
+    source.forEach((value, key) => {
+      target.set(key, value);
+    });
+    return;
+  }
+  for (const [key, value] of Object.entries(source)) {
+    target.set(key, value);
+  }
+}
+
+/** A JSON body as sent under the final headers. fetch gives a string body
+ *  with no Content-Type `text/plain;charset=UTF-8`; bytes get none. */
+export function jsonPayload(encoded: string, headers: Headers): BodyInit {
+  return headers.has("Content-Type") ? encoded : new TextEncoder().encode(encoded);
+}
+
+/** A failure with no answer: `sent` is whether `fetch` was called. */
+function noAnswer(code: "network" | "timeout" | "cancelled", error: string, sent: boolean): ApiErr {
+  return { ok: false, status: 0, error, code, sent };
+}
+
+function cancelledErr(sent: boolean): ApiErr {
+  return noAnswer("cancelled", "request cancelled", sent);
+}
+
+/**
+ * Classify a throw from the BUILD phase (header construction, JSON body
+ * encoding, `prepareHeaders`, timeout composition, url join). A caller that
+ * already aborted classifies as "cancelled"; every other build failure is a
+ * client-side "invalid" request — it never reached the network.
+ */
+function classifyBuildError(e: unknown, callerSignal: AbortSignal | undefined): ApiErr {
+  if (callerSignal?.aborted === true) {
+    return cancelledErr(false);
+  }
+  return makeErr(0, errMsg(e), "invalid");
+}
+
+/**
+ * Classify a thrown error after `fetch` was called. Priority: the caller's
+ * abort won the request signal → "cancelled"; the timeout won it → "timeout";
+ * a `fetchFn` rejecting with a DOMException TimeoutError / AbortError, such as
+ * a wrapper's own timeout → "timeout"; everything else → "network". A body
+ * read goes by the winner only: Firefox fails a dropped body as an AbortError.
+ */
+function classifyThrown(e: unknown, winner: AbortSource | undefined, reading = false): ApiErr {
+  if (winner === "caller") {
+    return cancelledErr(true);
+  }
+  if (
+    winner === "timeout" ||
+    (!reading &&
+      e instanceof DOMException &&
+      (e.name === "TimeoutError" || e.name === "AbortError"))
+  ) {
+    return noAnswer("timeout", errMsg(e), true);
+  }
+  return noAnswer("network", errMsg(e), true);
+}
+
+/** Whether a response fetched under `"manual"` is the redirect it stopped at:
+ *  a browser's opaque-redirect response, or the 3xx itself from a runtime,
+ *  such as Node's, that does not filter it. @internal */
+export function isStoppedRedirect(res: Response): boolean {
+  return res.type === "opaqueredirect" || REDIRECT_STATUSES.has(statusOf(res));
+}
+
+/** Start releasing a body the decided result no longer reads, without
+ *  waiting: a cancel that throws, rejects or never settles cannot replace or
+ *  hold that result. @internal */
+export function releaseQuietly(cancel: () => Promise<void> | undefined): void {
+  try {
+    void cancel()?.catch(() => undefined);
+  } catch {
+    // A custom fetchFn's stream may throw where a platform one rejects.
+  }
+}
+
+/** Read a response body's bytes, refusing more than `max`: a `content-length`
+ *  over the cap is rejected up front and the streamed body is aborted the
+ *  moment it exceeds the cap, so an untrusted upstream cannot force unbounded
+ *  buffering. A null body reads as empty whatever its declared length, since
+ *  a HEAD response advertises the GET's length with no body (RFC 9110 §9.3.2).
+ *  Over the cap it throws a `RangeError`. @internal */
+export async function readChunks(res: Response, max: number): Promise<Uint8Array<ArrayBuffer>[]> {
+  const body = res.body;
+  if (body === null) {
+    return [];
+  }
+  const contentLength = res.headers.get("content-length");
+  if (contentLength !== null && Number(contentLength) > max) {
+    releaseQuietly(() => body.cancel());
+    throw new RangeError(`response exceeds ${max} bytes`);
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let total = 0;
+  for (;;) {
+    const result = await reader.read();
+    if (result.done) {
+      return chunks;
+    }
+    total += result.value.byteLength;
+    if (total > max) {
+      releaseQuietly(() => reader.cancel());
+      throw new RangeError(`response exceeds ${max} bytes`);
+    }
+    chunks.push(result.value);
+  }
+}
+
+/** Read a response body as text, bounded to `max` bytes when set. */
+async function readBoundedText(res: Response, max: number | undefined): Promise<string> {
+  if (max === undefined) {
+    return res.text();
+  }
+  return new Blob(await readChunks(res, max)).text();
+}
+
+/** Read a response body as a `Blob` typed by its `Content-Type`, bounded to
+ *  `max` bytes when set. */
+async function readBoundedBlob(res: Response, max: number | undefined): Promise<Blob> {
+  const type = res.headers.get("content-type") ?? "";
+  return new Blob(await readChunks(res, max ?? Number.POSITIVE_INFINITY), { type });
+}
+
+/** Parse a non-2xx response body, lifting error / code / request_id fields.
+ *  A body that cannot be read rejects, as a 2xx one does. */
+async function parseErrorResponse(res: Response, max: number | undefined): Promise<ApiErr> {
+  const status = statusOf(res);
+  let error = `HTTP ${status}`;
+  let code: string | undefined;
+  let requestId: string | undefined;
+  let parsed: unknown;
+  const text = await readBoundedText(res, max);
+  try {
+    parsed = JSON.parse(text);
+    if (isRecord(parsed)) {
+      const errField = parsed["error"];
+      if (typeof errField === "string") {
+        error = errField;
+      }
+      const codeField = parsed["code"];
+      if (typeof codeField === "string") {
+        code = codeField;
+      }
+      const ridField = parsed["request_id"] ?? parsed["requestId"];
+      if (typeof ridField === "string") {
+        requestId = ridField;
+      }
+    }
+  } catch {
+    // Non-JSON / empty error body: keep the `HTTP <status>` fallback.
+  }
+  return makeErr(status, error, code, requestId, res.headers, parsed);
+}
+
+function logObserverError(e: unknown): void {
+  try {
+    console.error("@cplieger/reactive: onError threw", e);
+  } catch {
+    // A throwing console cannot reach the caller either.
+  }
+}
+
+/** Hand a failure to the instance's observer, which must never change or
+ *  delay the result its caller receives. */
+function notify(
+  onError: NonNullable<FetchConfig["onError"]>,
+  err: ApiErr,
+  req: FailedRequest,
+): void {
+  try {
+    Promise.resolve(onError(err, req)).catch(logObserverError);
+  } catch (e) {
+    logObserverError(e);
+  }
+}
+
+/**
+ * Build the non-throwing request core bound to an immutable config, captured
+ * once at instance construction ({@link createFetch}).
+ */
+export function makeRequestRaw(cfg: FetchConfig): RequestRawCore {
+  const baseUrl = ownField(cfg, "baseUrl");
+  const cfgRedirect = ownField(cfg, "redirect");
+  const { wireVersion, onWireChanged, onAuthLost } = cfg;
+  const authLostCodes = new Set(cfg.authLostCodes);
+  /** Every other version `onWireChanged` was called with. */
+  const announced = new Set<string>();
+  const perform = async function perform<T>(
+    method: HttpMethod,
+    path: string,
+    opts?: AnyRequestOptions<T>,
+  ): Promise<ApiResult<T>> {
+    const write = method !== "GET" && method !== "HEAD";
+    let callerSignal: AbortSignal | undefined;
+    let timeoutMs: number | undefined;
+    let winner: () => AbortSource | undefined;
+    let redirect: RedirectMode | undefined;
+    let as: unknown;
+    let decoder: Decoder<T> | undefined;
+    let ignoreBody: unknown;
+
+    // --- Build phase ------------------------------------------------------
+    // A throw here is a client-side "invalid" request (or "cancelled" if the
+    // caller already aborted) — never hit the network.
+    // fetch reads a RequestInit field the init lacks from its prototype.
+    const init = Object.create(null) as RequestInit;
+    init.method = method;
+    let url: string;
+    try {
+      // Every option is read once, before the hook can let a caller change it.
+      callerSignal = opts?.signal;
+      const body = opts?.body;
+      const rawBody = opts?.rawBody;
+      const optHeaders = ownField(opts, "headers");
+      timeoutMs = opts?.timeoutMs;
+      const expected = ownField(opts, "expect");
+      redirect = ownField(opts, "redirect") ?? cfgRedirect;
+      // The option types refuse a Blob read with a decoder; a JavaScript caller can still pass it.
+      const loose: { as?: unknown; decoder?: unknown; ignoreBody?: unknown } | undefined = opts;
+      as = loose?.as;
+      decoder = opts?.decoder;
+      ignoreBody = loose?.ignoreBody;
+      if (rawBody !== undefined && body != null) {
+        throw new TypeError("body and rawBody are mutually exclusive");
+      }
+      if (as === "blob" && (decoder !== undefined || ignoreBody === true)) {
+        throw new TypeError('as: "blob" excludes decoder and ignoreBody');
+      }
+      const accountExpect = typeof expected === "string" ? sfString(expected) : undefined;
+      if (expected !== undefined && accountExpect === undefined) {
+        throw new TypeError("expect must be a string of printable ASCII");
+      }
+      const headers = new Headers();
+      let encoded: string | undefined;
+      if (write && rawBody !== undefined) {
+        init.body = rawBody;
+      } else if (write && body != null) {
+        const json = JSON.stringify(body) as string | undefined;
+        if (json === undefined) {
+          throw new TypeError("request body is not JSON-encodable");
+        }
+        encoded = json;
+        headers.set("Content-Type", JSON_CT);
+      }
+      mergeHeaders(headers, optHeaders);
+      if (cfg.credentials !== undefined) {
+        init.credentials = cfg.credentials;
+      }
+      if (redirect !== undefined) {
+        init.redirect = redirect === "error" ? "manual" : redirect;
+      }
+
+      let effectiveHeaders = headers;
+      if (cfg.prepareHeaders !== undefined) {
+        const prepared = await cfg.prepareHeaders(headers);
+        if (prepared !== undefined) {
+          effectiveHeaders = prepared;
+        }
+      }
+      // Set after the hook: the transport owns both.
+      if (write && wireVersion !== undefined) {
+        effectiveHeaders.set("Wire-Version", wireVersion);
+      }
+      if (accountExpect !== undefined) {
+        effectiveHeaders.set("Account-Expect", accountExpect);
+      }
+      init.headers = effectiveHeaders;
+      if (encoded !== undefined) {
+        init.body = jsonPayload(encoded, effectiveHeaders);
+      }
+
+      const composed = requestSignal(callerSignal, timeoutMs ?? API_TIMEOUT_MS);
+      init.signal = composed.signal;
+      winner = composed.winner;
+      url = joinUrl(baseUrl, path);
+    } catch (e) {
+      return classifyBuildError(e, callerSignal);
+    }
+    if (callerSignal?.aborted === true) {
+      return cancelledErr(false);
+    }
+    // AbortSignal.timeout(0) fires on a later task, after fetch was called.
+    if (timeoutMs === 0) {
+      return noAnswer("timeout", "request timed out", false);
+    }
+
+    // --- Fetch phase --------------------------------------------------------
+    // A throw here is a genuine network / timeout / cancellation failure.
+    let res: Response;
+    try {
+      const fetchImpl = cfg.fetchFn ?? fetch;
+      res = await fetchImpl(url, init);
+    } catch (e) {
+      return classifyThrown(e, winner());
+    }
+
+    // --- Response phase -----------------------------------------------------
+    // The outer try preserves the never-throw guarantee for a malformed
+    // result from a custom fetchFn and for a mid-body read failure. A
+    // JSON.parse / decoder throw is a "decode" error, handled by its own
+    // inner try before it can reach here.
+    try {
+      if (redirect === "error" && isStoppedRedirect(res)) {
+        releaseQuietly(() => res.body?.cancel());
+        return makeErr(0, "redirect refused", "redirect");
+      }
+      if (
+        wireVersion !== undefined &&
+        !fromApi(res.headers, write, wireVersion, announced, onWireChanged)
+      ) {
+        // A write's wire_mismatch under another version is httpwire's refusal before anything ran.
+        if (
+          write &&
+          statusOf(res) === 409 &&
+          WIRE_VERSION.test(res.headers.get("Wire-Version") ?? "")
+        ) {
+          // Read once; the body is consumed either way, so it is never cancelled after.
+          let err: ApiErr;
+          try {
+            err = await parseErrorResponse(res, cfg.maxResponseBytes);
+          } catch (e) {
+            return classifyThrown(e, winner(), true);
+          }
+          return err.code === "wire_mismatch"
+            ? err
+            : makeErr(
+                statusOf(res),
+                "answer not from this API",
+                "unexpected",
+                undefined,
+                res.headers,
+              );
+        }
+        releaseQuietly(() => res.body?.cancel());
+        return makeErr(
+          statusOf(res),
+          "answer not from this API",
+          "unexpected",
+          undefined,
+          res.headers,
+        );
+      }
+      if (!res.ok) {
+        const err = await parseErrorResponse(res, cfg.maxResponseBytes);
+        if (err.code !== undefined && authLostCodes.has(err.code)) {
+          callHook("onAuthLost", onAuthLost, err.code);
+        }
+        return err;
+      }
+      const status = statusOf(res);
+      if (as === "blob") {
+        const blob = await readBoundedBlob(res, cfg.maxResponseBytes);
+        return { ok: true, status, data: blob as T, headers: res.headers };
+      }
+      if (status === 204) {
+        return { ok: true, status, data: undefined as T, headers: res.headers };
+      }
+
+      if (ignoreBody === true) {
+        releaseQuietly(() => res.body?.cancel());
+        return { ok: true, status, data: undefined as T, headers: res.headers };
+      }
+
+      const text = await readBoundedText(res, cfg.maxResponseBytes);
+      if (text === "") {
+        return { ok: true, status, data: undefined as T, headers: res.headers };
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch (e) {
+        return makeErr(status, `response not JSON: ${errMsg(e)}`, "decode", undefined, res.headers);
+      }
+
+      if (decoder !== undefined) {
+        try {
+          return { ok: true, status, data: decoder(parsed), headers: res.headers };
+        } catch (e) {
+          return makeErr(
+            status,
+            `response shape mismatch: ${errMsg(e)}`,
+            "decode",
+            undefined,
+            res.headers,
+            parsed,
+          );
+        }
+      }
+
+      return { ok: true, status, data: parsed as T, headers: res.headers };
+    } catch (e) {
+      return classifyThrown(e, winner(), true);
+    }
+  };
+
+  return async function requestRaw<T>(
+    method: HttpMethod,
+    path: string,
+    opts?: AnyRequestOptions<T>,
+  ): Promise<ApiResult<T>> {
+    const result = await perform(method, path, opts);
+    if (!result.ok && cfg.onError !== undefined) {
+      notify(cfg.onError, result, { method, path });
+    }
+    return result;
+  };
+}
+
+/**
+ * Build a null-collapsing `request` over a `requestRaw`: the decoded data on a
+ * successful result, or `null` on any error.
+ */
+export function makeRequest(raw: RequestRawCore): RequestCore {
+  return async function request<T>(
+    method: HttpMethod,
+    path: string,
+    opts?: AnyRequestOptions<T>,
+  ): Promise<T | null> {
+    const result = await raw<T>(method, path, opts);
+    return result.ok && result.data !== undefined ? result.data : null;
+  };
+}

@@ -8,8 +8,10 @@ import (
 	"testing"
 )
 
-const tableMain = `import { json, marked, respondWith } from "./api-client.js";
-import { ENDPOINTS, filesGet, notesList, notesRecent, usersRegister } from "./client.gen.js";
+const tableMain = `import { json, marked, respondWith, useWire } from "./api-client.js";
+import { ENDPOINTS, WIRE_VERSION, filesGet, notesList, notesRecent, usersRegister } from "./client.gen.js";
+
+useWire(WIRE_VERSION);
 
 const log = (label: string, v: unknown): void => console.log(label + " " + JSON.stringify(v));
 
@@ -154,15 +156,11 @@ type Served = {
   readonly status: number;
   readonly body?: unknown;
   readonly headers: [string, string][];
-  readonly during?: string;
   readonly onSend?: () => void;
 };
 const serve = (a: Served): void => {
   useWire(WIRE_VERSION);
   respondWith(() => {
-    if (a.during !== undefined) {
-      useWire(a.during);
-    }
     a.onSend?.();
     return { status: a.status, body: a.body, headers: a.headers };
   });
@@ -177,19 +175,14 @@ type Served = {
   readonly status: number;
   readonly body?: unknown;
   readonly headers: [string, string][];
-  readonly during?: string;
   readonly onSend?: () => void;
 };
 const serve = (a: Served): void => {
   const body = a.body === undefined ? null : a.body instanceof Uint8Array ? (a.body as Uint8Array<ArrayBuffer>) : JSON.stringify(a.body);
-  const f = (): Promise<Response> => {
-    if (a.during !== undefined) {
-      useFetch(f, a.during);
-    }
+  useFetch(() => {
     a.onSend?.();
     return Promise.resolve(new Response(body, { status: a.status, headers: a.headers }));
-  };
-  useFetch(f, WIRE_VERSION);
+  });
 };
 export const changes = wireChanges;
 export const dispatch = clientRequest;
@@ -228,6 +221,14 @@ const write = () => notesRemove({ id: "n1" });
 // A spec its caller edits while the request is out: the answer is judged by
 // what was dispatched.
 const held = { ...notesRemoveEndpoint.request({ id: "n1" })! };
+let inFlight = { wire: "" };
+const writeEdited = () => {
+  const spec = { ...notesRemoveEndpoint.request({ id: "n1" })! };
+  inFlight = spec;
+  return dispatch<undefined, string>(spec, notesRemoveEndpoint.decode);
+};
+// Another generated client's spec, which goes and is judged under its own wire.
+const writeAs = (wire: string) => () => dispatch<undefined, string>({ ...notesRemoveEndpoint.request({ id: "n1" })!, wire }, notesRemoveEndpoint.decode);
 const heldRead = { ...notesReadEndpoint.request({ id: "n1" })! };
 const edited = held as { method: string };
 const editedRead = heldRead as unknown as { ifNoneMatch?: string };
@@ -252,8 +253,10 @@ const cases: [string, () => Promise<{ ok: boolean; status: number; failure?: str
   ["write.absent", write, { status: 204, headers: [] }],
   ["write.other", write, { status: 204, headers: [["Wire-Version", other]] }],
   ["write.mismatch", write, { status: 409, body: mismatch, headers: [json, ["Wire-Version", other]] }],
-  ["write.overlap.sent", write, { status: 204, headers: [["Wire-Version", WIRE_VERSION]], during: other }],
-  ["write.overlap.new", write, { status: 204, headers: [["Wire-Version", other]], during: other }],
+  ["write.edited.wire.sent", writeEdited, { status: 204, headers: [["Wire-Version", WIRE_VERSION]], onSend: () => { inFlight.wire = other; } }],
+  ["write.edited.wire.new", writeEdited, { status: 204, headers: [["Wire-Version", other]], onSend: () => { inFlight.wire = other; } }],
+  ["write.spec.wire", writeAs(other), { status: 204, headers: [["Wire-Version", other]] }],
+  ["write.spec.wire.malformed", writeAs("FEDCBA9876543210"), { status: 204, headers: [["Wire-Version", other]] }],
   ["write.edited.method", writeHeld, { status: 204, headers: [["Wire-Version", other]], onSend: () => { edited.method = "GET"; } }],
   ["read.edited.validator", readHeld, { status: 304, headers: [["Wire-Version", WIRE_VERSION]], onSend: () => { editedRead.ifNoneMatch = "\"v1\""; } }],
   ["read.envelope.text", read, { status: 404, body: envelopeShaped, headers: [["Content-Type", "text/plain"], ["Wire-Version", WIRE_VERSION]] }],
@@ -272,9 +275,11 @@ for (const [name, call, answer] of cases) {
 `
 
 // Each testdata transport reads an answer only under one well-formed
-// Wire-Version, a write's the one it was sent under whatever the bundle
-// moved to; any other is unexpected and a well-formed other version is a
-// wire change, judged by the method and validator dispatched. A success
+// Wire-Version, a write's the wire its spec was sent with whatever the
+// caller edits it to after, so another generated client's spec goes and is
+// judged under its own wire and a wire that is not 16 lowercase hex digits
+// is invalid; any other answer is unexpected and a well-formed other
+// version is a wire change, judged by the method and validator dispatched. A success
 // needs its media type; only a JSON 4xx or 5xx is an envelope, http or
 // refused by the union; other 4xx and 5xx are unexpected, a 300 or
 // undeclared 2xx decode.
@@ -297,8 +302,10 @@ func TestWireVersionAuthority(t *testing.T) {
 		`write.absent {"ok":false,"status":204,"failure":"unexpected","changed":[]}`,
 		`write.other {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
 		`write.mismatch {"ok":false,"status":409,"failure":"http","code":"wire_mismatch","changed":["fedcba9876543210"]}`,
-		`write.overlap.sent {"ok":true,"status":204,"changed":[]}`,
-		`write.overlap.new {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
+		`write.edited.wire.sent {"ok":true,"status":204,"changed":[]}`,
+		`write.edited.wire.new {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
+		`write.spec.wire {"ok":true,"status":204,"changed":[]}`,
+		`write.spec.wire.malformed {"ok":false,"status":0,"failure":"invalid","changed":[]}`,
 		`write.edited.method {"ok":false,"status":204,"failure":"unexpected","changed":["fedcba9876543210"]}`,
 		`read.edited.validator {"ok":false,"status":304,"failure":"decode","changed":[]}`,
 		`read.envelope.text {"ok":false,"status":404,"failure":"unexpected","changed":[]}`,

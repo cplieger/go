@@ -8,7 +8,7 @@ v3.0.0-dev.2 to v3.0.0-dev.16 carry v3.0.0-dev.1's API with newer dependencies, 
 
 ### Source
 
-- Drop `Registry.Check` and the `Drift` types (`Drift`, `DriftKind`, `DriftStale`, `DriftMissing`, `DriftExtra`): run your generator in CI and fail when the committed `*.gen.*` files differ from its output, as cplieger/ci's wiregen drift step does for any `package main` that imports wiregen.
+- Drop `Registry.Check` and the `Drift` types (`Drift`, `DriftKind`, `DriftStale`, `DriftMissing`, `DriftExtra`): run your generator in CI and fail when the committed `*.gen.*` files differ from its output, as cplieger/ci's wiregen drift step does for any `package main` that imports wiregen directly.
 - Call `httpwire.WireVersion(doc)` in place of `wiregen.WireVersion`.
 - Drop `Registry.DocumentOnly`: every row now gets its client function, so give a row the browser must not call an access rule that refuses it.
 - Drop `Registry.TSNameOverride`, `Registry.EnumTSNameOverride` and `Registry.PathNameOverride`: rename the Go type to change its TypeScript name, component name and decoder error path. A type or enum named as a TypeScript reserved word is refused; rename it.
@@ -22,6 +22,16 @@ v3.0.0-dev.2 to v3.0.0-dev.16 carry v3.0.0-dev.1's API with newer dependencies, 
 - Mark the change feed row with httpwire's `Feed`: the row name `events.stream` no longer yields `x-feed` and `FEED_VERSION`. A `ClientHeader` naming a header httpwire or the transport sets is refused.
 - Set `WithTSDir` to write TypeScript: a run without it now writes only the document, and a run that sets neither `WithTSDir` nor `WithOpenAPIFiles` is refused. `WithArbitraries(true)`, `WithDeadsetEdges`, `Registry.Constants` and a registry with no `Table` are refused without `WithTSDir`.
 - Drop from `Types` every struct or named map a row, event or union reaches: it is generated as if listed. Two reached types with one generated name are refused naming both import paths; rename one.
+- Pin npm `@cplieger/httpwire` to `1.0.0-dev.20` and the `@cplieger/reactive` release whose `/fetch` exports `EndpointSpec<S, M>` and `ConditionalSpec<S>` with type parameters, takes an `undefined` spec in `clientRequest` (answering `invalid` with nothing sent) and sends each spec's `wire`. That reactive release lands after this tag and pins it. On httpwire dev.20, leave `erasableSyntaxOnly` off, and turn `exactOptionalPropertyTypes` on in a project importing `@cplieger/httpwire/testing`, until httpwire's next tag.
+- Configure the transport once at startup with its hooks alone, `configureClient({ onWireChanged, onAuthLost, authLostCodes })`, imported from `@cplieger/reactive/fetch`, before the first generated call: a call made with no configuration answers `invalid` and sends nothing. Pass it no version: every spec carries its own client's `WIRE_VERSION` as `wire`, so a page importing two generated clients, a product table's and a host's, sends each table's writes under that table's version.
+- In a hand-written transport, send a write's `Wire-Version` from `spec.wire` and judge its answer by that value, answer `invalid` for an `undefined` spec or a `wire` that is not 16 lowercase hex digits, keep the one exception (a write's JSON 409 `wire_mismatch` under another well-formed version is `http`), handle the `refused` and `truncated` results, `sent` on `network`, `timeout` and `cancelled`, and the `noEffect` and `preLookup` flags, and decode envelopes with dev.20's `decodeEnvelope(bytes)`, in mocks too.
+- Navigate to a `SetsCredential` GET row (a `Raw` sign-in link or a `Redirect` callback) and open a `Stream` row's feed in place of calling a function: those rows get a descriptor and no function. Every other row's descriptor and function are as before.
+- On a `Public` conditional call, pass options without a validator as `coversGet(args, undefined, opts)`, and on such a row taking no arguments pass `coverList(undefined, etag, opts)` and `coverListEndpoint.request(undefined, etag)`. Remove an `<Name>Args` import whose only member was `ifNoneMatch`. A `Public` conditional row also claims `<name>Request`; rename an app type of that name.
+- Pass a `Keyed` row's key as the raw 22 to 255 base64url characters in `opts.key`: the transport quotes it once. Reuse the same key when a person resends the same request, and pass `expect: ""` for a signed-out screen, which differs from leaving `expect` out.
+- `FieldRange.of` narrows from `string` to `RangeUnit`: update fixtures that build one, and rename an app type colliding with the new generated name. Make an optional query value an own property of the arguments object: one a prototype getter supplies is not sent.
+- Declare an integer row header whose range passes 2^53 - 1 as a decimal string type, and drop a row header a browser's Fetch forbids a script to set (`Accept-Encoding`, `Origin`, any `Sec-` or `Proxy-` name): both are refused. A text header argument outside visible ASCII and spaces now answers `invalid` with nothing sent.
+- Delete the outputs the removed file options wrote under other names. Resolve `fast-check` in a project using `arbitraries.gen.ts`, whose sibling imports are fixed `.js` specifiers. Give the OpenAPI document a `.gen.` name (`api/openapi.gen.json`) so CI's drift step diffs it, and update its `go:embed`. Deploy the regenerated document and client together: the wire version can change.
+- In chartdata, import `contract/types.gen.ts` in place of `contract/frame.ts` and update vendor scripts that copy it. Regenerate it with `go run ./cmd/gen` from `chartdata/internal/gen`, then sync the vendored copy. The JSON fixtures update separately.
 
 ### Wire
 
@@ -30,6 +40,8 @@ v3.0.0-dev.2 to v3.0.0-dev.16 carry v3.0.0-dev.1's API with newer dependencies, 
 - `components.securitySchemes` holds only the schemes some row names, and each operation's `security` lists its row's schemes.
 - `x-error-codes` entries carry `pre_lookup: true` where the catalog flags the code.
 - A conditional read's 200 declares a required `ETag` header, and a `RequestTypes` row a required `requestBody` with one entry per media type.
+- Every write declares an `Account-Expect` header parameter, required on a `SetsCredential` row.
+- Every spec a descriptor builds carries `wire`, its document's `WIRE_VERSION`, which the transport sends as a write's `Wire-Version`.
 
 ### Stored state
 

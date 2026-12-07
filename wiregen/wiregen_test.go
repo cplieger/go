@@ -628,7 +628,7 @@ func TestGenerate_UnknownTypeErrors(t *testing.T) {
 	for _, tc := range []struct{ name, typeName, want string }{
 		{"missing", "NonExistentType", "wiregen: type NonExistentType not found in package " + pkg},
 		{"a constant", "StatusActive", "wiregen: StatusActive in " + pkg + " is not a type"},
-		{"a string type", "Priority", "wiregen: registered type " + pkg + ".Priority is not a struct or a map; register an enum with StringEnum or TextEnum, or map the type"},
+		{"a string type", "Priority", "wiregen: registered type " + pkg + ".Priority is not a struct or a map; register it as an enum with StringEnum or TextEnum, or register the struct or named map that holds it"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newTestRegistry()

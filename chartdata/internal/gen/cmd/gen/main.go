@@ -1,7 +1,7 @@
 // Command gen regenerates chartdata's committed contract,
 // contract/types.gen.ts and deadset-edges.json. Run it from the internal/gen
-// module's directory (go run ./cmd/gen), as CI's drift step does before
-// diffing the tree.
+// module's directory (go run ./cmd/gen); the package's tests fail while the
+// committed contract differs from what it writes.
 package main
 
 import (
@@ -14,6 +14,10 @@ import (
 	"path/filepath"
 
 	"github.com/cplieger/go/chartdata/internal/gen"
+	// cplieger/ci's wiregen drift step runs each package main that imports
+	// wiregen itself (go-ci.yaml "Wiregen drift"); gen.Generate alone hides it.
+	_ "github.com/cplieger/go/wiregen/v3"
+	"golang.org/x/mod/modfile"
 )
 
 // root is the chartdata module directory, from the internal/gen module's.
@@ -39,8 +43,8 @@ func main() {
 // decoders and validators the run also writes stay there. The run starts
 // from dir's edges file, so its description and hand-written edges are kept.
 func run(ctx context.Context, module, dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, typesFile)); err != nil {
-		return fmt.Errorf("%s holds no chartdata contract; run from chartdata/internal/gen: %w", dir, err)
+	if err := isChartdata(dir); err != nil {
+		return err
 	}
 	tmp, err := os.MkdirTemp("", "chartdata-gen-")
 	if err != nil {
@@ -56,6 +60,18 @@ func run(ctx context.Context, module, dir string) error {
 	return copyOut(tmp, dir)
 }
 
+// isChartdata refuses dir unless its go.mod declares the chartdata module.
+func isChartdata(dir string) error {
+	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err == nil && modfile.ModulePath(data) == chartdataModule {
+		return nil
+	}
+	return fmt.Errorf("%s is not the %s module; run from chartdata/internal/gen", dir, chartdataModule)
+}
+
+// chartdataModule is the module the contract belongs to.
+const chartdataModule = "github.com/cplieger/go/chartdata"
+
 // copyOut copies the committed files from tmp into dir.
 func copyOut(tmp, dir string) error {
 	out, err := os.OpenRoot(dir)
@@ -63,6 +79,9 @@ func copyOut(tmp, dir string) error {
 		return err
 	}
 	defer out.Close()
+	if err := out.MkdirAll(filepath.Dir(typesFile), 0o755); err != nil {
+		return err
+	}
 	for _, file := range []string{typesFile, "deadset-edges.json"} {
 		data, err := os.ReadFile(filepath.Join(tmp, file))
 		if err == nil {

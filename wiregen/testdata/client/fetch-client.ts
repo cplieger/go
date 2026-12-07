@@ -26,6 +26,9 @@ export interface EndpointSpec<S extends number = number, M extends HttpMethod = 
   readonly operation: string;
   // The operation's method and path pattern as the document lists it.
   readonly route: string;
+  // The WIRE_VERSION of the document the spec was generated from: a write
+  // is sent and judged under it, so two generated clients share one page.
+  readonly wire: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?:
     | { readonly kind: "json"; readonly value: unknown }
@@ -161,13 +164,15 @@ function onRoute(spec: StorableSpec): boolean {
   return got.length === want.length && want.every((w, i) => (/^\{[^/{}]+\}$/.test(w) ? got[i] !== "" : got[i] === w));
 }
 
-// Whether the spec's shape is refused: an answer outside 2xx, a
-// validator off GET, replay on a read, beside setsAccount, a validator or a
+// Whether the spec's shape is refused: a wire that is not 16 lowercase
+// hex digits, an answer outside 2xx, a validator off GET, replay on a read, beside setsAccount, a validator or a
 // bytes body or answer, or a header named twice or one the transport sets.
 function malformed(spec: StorableSpec): boolean {
   const shapes = Object.entries(spec.answers) as [string, AnswerShape][];
   const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
   return (
+    typeof spec.wire !== "string" ||
+    !WIRE.test(spec.wire) ||
     shapes.some(([s]) => !/^2\d\d$/.test(s)) ||
     (spec.ifNoneMatch !== undefined && spec.method !== "GET") ||
     (spec.replay !== undefined &&
@@ -247,10 +252,9 @@ export interface NotModified {
 }
 
 let send: typeof fetch = globalThis.fetch;
-let wireVersion = "";
 let hooks: Hooks = {};
 
-/** The Wire-Version of each well-formed answer that differed from the bundle's, oldest first. */
+/** The Wire-Version of each well-formed answer that differed from its spec's wire, oldest first. */
 export const wireChanges: string[] = [];
 
 const WIRE = /^[0-9a-f]{16}$/;
@@ -258,10 +262,9 @@ const JSON_TYPE = "application/json";
 // RFC 9110 section 5.6.7's IMF-fixdate, the HTTP-date form a sender generates.
 const IMF_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
 
-/** Sends every later request through f, writes carrying version, calling h's hooks. */
-export function useFetch(f: typeof fetch, version: string, h: Hooks = {}): void {
+/** Sends every later request through f, calling h's hooks. */
+export function useFetch(f: typeof fetch, h: Hooks = {}): void {
   send = f;
-  wireVersion = version;
   hooks = h;
 }
 
@@ -293,8 +296,8 @@ export async function clientRequest<T, E extends string>(
     return { ok: false, failure: "invalid", status: 0 };
   }
   // The version a request is sent under judges its answer, whatever the
-  // bundle moves to while it is out.
-  return exchange<T, E>(spec, req, wireVersion, decode, opts);
+  // caller edits the spec to while it is out.
+  return exchange<T, E>(spec, req, spec.wire, decode, opts);
 }
 
 // The media type's essence, lowercase, without parameters (RFC 9110 8.3.1).

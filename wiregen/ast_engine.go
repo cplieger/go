@@ -9,10 +9,12 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -126,7 +128,11 @@ type astEngine struct {
 	// expanding holds the named slices and scalars being planned inline, so
 	// one that reaches itself is refused rather than expanded without end.
 	expanding map[string]bool
-	gen       *generator
+	// selected are the fields encoding/json selects in the struct being
+	// resolved, chosen before any field's type is: a shadowed field's type
+	// never crosses the wire, so it is neither registered nor checked.
+	selected map[*types.Var]bool
+	gen      *generator
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
@@ -340,7 +346,7 @@ func (e *astEngine) reach(used map[string]map[direction]bool, wt Type, d directi
 }
 
 // rootPackages returns the packages of every registered type and enum, in
-// first-registration order.
+// first-registration order, then those an instantiation names.
 func (g *generator) rootPackages() []string {
 	var paths []string
 	seen := map[string]bool{}
@@ -355,6 +361,19 @@ func (g *generator) rootPackages() []string {
 	}
 	for _, ref := range g.Enums {
 		add(ref.Type.PkgPath)
+	}
+	// An instantiation's origin package need not import its arguments'.
+	var addArgs func(sp *typeSpelling)
+	addArgs = func(sp *typeSpelling) {
+		for i := range sp.args {
+			add(sp.args[i].pkg)
+			addArgs(&sp.args[i])
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(g.instances)) {
+		sp := g.instances[name]
+		add(sp.pkg)
+		addArgs(&sp)
 	}
 	return paths
 }
@@ -575,7 +594,7 @@ func (e *astEngine) lookupType(pkg *packages.Package, wt Type) (t types.Type, st
 	if named {
 		return nil, nil, nil, fmt.Errorf("wiregen: %s %s is not %s", role, full, roleShape(role))
 	}
-	return nil, nil, nil, fmt.Errorf("wiregen: registered type %s is not a struct or a map; register an enum with StringEnum or TextEnum, or map the type", full)
+	return nil, nil, nil, fmt.Errorf("wiregen: registered type %s is not a struct or a map; register it as an enum with StringEnum or TextEnum, or register the struct or named map that holds it", full)
 }
 
 // lookupDeclared finds the type wt declares in pkg, refusing it under role
@@ -640,7 +659,9 @@ func (e *astEngine) resolveType(wt Type, allPkgs map[string]*packages.Package) (
 		e.resolveMapTypeInfo(ti, mp, full)
 		return ti, nil
 	}
+	e.selected = selectedFields(st)
 	ti.Fields, ti.Embeds = e.resolveStructFields(st, pkg, allPkgs, 0, nil)
+	e.selected = nil
 	ownFields(ti.Fields, decl)
 	ownEmbeds(ti.Embeds, decl)
 	for i := range ti.Fields {
@@ -732,11 +753,66 @@ func (e *astEngine) resolveStructFields(st *types.Struct, pkg *packages.Package,
 			embeds = append(embeds, inner...)
 			continue
 		}
-		if f.Exported() && !tag.skip {
+		if f.Exported() && !tag.skip && e.selects(f) {
 			raw = append(raw, e.resolveNamedField(f, tag, depth, pkg, allPkgs))
 		}
 	}
 	return dedupJSONFields(raw), embeds
+}
+
+// selects reports whether f is among the selected fields.
+func (e *astEngine) selects(f *types.Var) bool { return e.selected == nil || e.selected[f] }
+
+// selectedFields are the named fields of st, promoted ones included, that
+// survive encoding/json's selection as resolveStructFields applies it,
+// decided from names, depths and tags alone.
+func selectedFields(st *types.Struct) map[*types.Var]bool {
+	var sel fieldSelector
+	kept := sel.walk(st, 0, map[*types.Struct]bool{})
+	selected := make(map[*types.Var]bool, len(kept))
+	for i := range kept {
+		n, _ := strconv.Atoi(kept[i].GoName)
+		selected[sel.vars[n]] = true
+	}
+	return selected
+}
+
+// fieldSelector walks a struct's fields as resolveStructFields does,
+// standing each in for a fieldInfo whose GoName is its index into vars.
+type fieldSelector struct{ vars []*types.Var }
+
+func (s *fieldSelector) walk(st *types.Struct, depth int, visited map[*types.Struct]bool) []fieldInfo {
+	if visited[st] {
+		return nil
+	}
+	visited[st] = true
+	defer delete(visited, st)
+	var raw []fieldInfo
+	for i := range st.NumFields() {
+		f := st.Field(i)
+		tag := parseJSONTag(st.Tag(i))
+		embSt, isStruct := embeddedStruct(f)
+		switch {
+		case tag.skip, !f.Anonymous() && !f.Exported(), f.Anonymous() && !f.Exported() && !isStruct:
+		case f.Anonymous() && tag.name == "" && tag.badName == "" && isStruct:
+			raw = append(raw, s.walk(embSt, depth+1, visited)...)
+		default:
+			s.vars = append(s.vars, f)
+			raw = append(raw, fieldInfo{WireName: cmp.Or(tag.name, f.Name()), Tagged: tag.name != "", Depth: depth, GoName: strconv.Itoa(len(s.vars) - 1)})
+		}
+	}
+	return dedupJSONFields(raw)
+}
+
+// embeddedStruct is the struct embedded field f flattens, through one
+// pointer, and whether its type is a struct.
+func embeddedStruct(f *types.Var) (*types.Struct, bool) {
+	t := types.Unalias(f.Type())
+	if p, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(p.Elem())
+	}
+	st, ok := t.Underlying().(*types.Struct)
+	return st, ok
 }
 
 // jsonTag is a struct field's json tag as encoding/json's typeFields reads
@@ -811,6 +887,9 @@ func (e *astEngine) resolveEmbeddedField(f *types.Var, tag jsonTag, depth int, p
 		return nil, nil
 	}
 	if tag.name != "" || tag.badName != "" || !isStruct {
+		if !e.selects(f) {
+			return nil, nil
+		}
 		return []fieldInfo{e.resolveNamedField(f, tag, depth, pkg, allPkgs)}, nil
 	}
 	promoted, inner := e.resolveStructFields(embSt, pkg, allPkgs, depth+1, visited)

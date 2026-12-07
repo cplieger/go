@@ -107,7 +107,7 @@ func checkClientHeader(name string) error {
 // no row header and no ClientHeader may name one.
 var transportHeaders = []string{
 	"Accept", "Content-Type", headerIfNoneMatch, headerIdempotencyKey, headerWireVersion,
-	"Account-Expect", "Authorization", "Proxy-Authorization", "Cookie",
+	headerAccountExpect, "Authorization", "Proxy-Authorization", "Cookie",
 }
 
 // transportSets reports whether name is one of transportHeaders; header
@@ -127,11 +127,51 @@ func rowHeaderFields(t *httpwire.Table, row *httpwire.Endpoint) ([]httpwire.Head
 		return nil, fmt.Errorf("wiregen: row %s Headers: %w", row.Name, err)
 	}
 	for _, f := range fields {
-		if transportSets(f.Name) {
+		switch {
+		case transportSets(f.Name):
 			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header the transport sets", row.Name, f.Name)
+		case fetchForbids(f.Name):
+			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header a browser's Fetch forbids a script to set", row.Name, f.Name)
+		case !jsSafeRange(f.Schema):
+			return nil, fmt.Errorf("wiregen: row %s Headers field %q can pass 2^53 - 1, which a JS number does not hold exactly; declare it as a decimal string type", row.Name, f.Name)
 		}
 	}
 	return fields, nil
+}
+
+// fetchForbidden are the Fetch standard's forbidden request-header names
+// (https://fetch.spec.whatwg.org/#forbidden-request-header), which a browser
+// sets itself or drops; it also forbids the Proxy- and Sec- prefixes. Until
+// httpwire's CheckHeaders refuses them, wiregen refuses each as an argument.
+var fetchForbidden = []string{
+	"Accept-Charset", "Accept-Encoding", "Access-Control-Request-Headers", "Access-Control-Request-Method",
+	"Connection", "Content-Length", "Cookie", "Cookie2", "Date", "Dnt", "Expect", "Host", "Keep-Alive",
+	"Origin", "Referer", "Set-Cookie", "Te", "Trailer", "Transfer-Encoding", "Upgrade", "Via",
+}
+
+// fetchForbids reports whether a script's fetch cannot set the header name.
+func fetchForbids(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "sec-") ||
+		slices.ContainsFunc(fetchForbidden, func(h string) bool { return strings.EqualFold(h, name) })
+}
+
+// jsSafeRange reports whether a header schema's integer bounds, when it has
+// them, lie within Number.MAX_SAFE_INTEGER either way.
+func jsSafeRange(schema map[string]any) bool {
+	for _, k := range []string{"minimum", "maximum"} {
+		switch v := schema[k].(type) {
+		case int64:
+			if v < -maxSafeInteger || v > maxSafeInteger {
+				return false
+			}
+		case uint64:
+			if v > maxSafeInteger {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // indexSchemes answers schemes by name, refusing one the document cannot
@@ -406,6 +446,7 @@ func policyValue(p *httpwire.IdempotencyPolicy) map[string]any {
 }
 
 const (
+	headerAccountExpect  = "Account-Expect"
 	headerIdempotencyKey = "Idempotency-Key"
 	headerIfMatch        = "If-Match"
 	headerIfNoneMatch    = "If-None-Match"
@@ -417,15 +458,32 @@ var wireVersionLen = len(httpwire.WireVersion([]byte("{}")))
 
 // wireHeader is one header parameter of a row's operation.
 type wireHeader struct {
-	schema   map[string]any
-	name     string
-	required bool
+	schema      map[string]any
+	name        string
+	description string
+	required    bool
+}
+
+// accountExpectHeader is a write's Account-Expect, as httpwire's
+// accountExpected reads it.
+func accountExpectHeader(setsCredential bool) wireHeader {
+	when := "Required on a write by a signed-in session; a write with no principal may omit it."
+	if setsCredential {
+		when = "Required on every write to this row, signed out included."
+	}
+	return wireHeader{
+		name: headerAccountExpect, required: setsCredential,
+		schema: map[string]any{kwType: schemaString, "minLength": 2, kwPattern: httpwire.PatternHeader},
+		description: "The account the request was built for, as an RFC 9651 String: the Account-Hint of the answer the screen was built from, \"\" signed out. " +
+			when + " A malformed value, or one naming another account, is refused account_mismatch.",
+	}
 }
 
 // rowHeaders are row's header parameters: its Headers fields, the
 // Idempotency-Key a Keyed row takes, the If-Match an IfMatch row takes, the
 // If-None-Match a Conditional row may carry, the Wire-Version a write may
-// carry and a Keyed write must, and t's client floor header.
+// carry and a Keyed write must, a write's Account-Expect, and t's client
+// floor header.
 func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField) []wireHeader {
 	printable := func(lo, hi int) map[string]any {
 		return map[string]any{kwType: schemaString, "minLength": lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
@@ -446,7 +504,8 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.Hea
 		hs = append(hs, wireHeader{name: headerIfNoneMatch, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})
 	}
 	if row.Method != http.MethodGet {
-		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: printable(wireVersionLen, wireVersionLen)})
+		hs = append(hs, wireHeader{name: headerWireVersion, required: row.Keyed, schema: printable(wireVersionLen, wireVersionLen)},
+			accountExpectHeader(row.SetsCredential))
 	}
 	if t.ClientHeader != "" {
 		hs = append(hs, wireHeader{name: t.ClientHeader, schema: map[string]any{kwType: schemaString, kwPattern: httpwire.PatternHeader}})

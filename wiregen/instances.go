@@ -182,6 +182,13 @@ func (g *generator) eachType(fn func(*Type)) {
 	for i := range g.Events {
 		slots = append(slots, &g.Events[i].Data)
 	}
+	// A stream row's own copies of its events, which its x-events names.
+	for _, row := range slices.Sorted(maps.Keys(g.streamEvents)) {
+		evs := g.streamEvents[row]
+		for i := range evs {
+			slots = append(slots, &evs[i].Data)
+		}
+	}
 	for i := range g.Unions {
 		slots = append(slots, &g.Unions[i].Type)
 	}
@@ -299,6 +306,9 @@ func (e *astEngine) instantiate(sp *typeSpelling) (types.Type, error) {
 		return types.Universe.Lookup(sp.name).Type(), nil
 	}
 	pkg := e.pkgs[sp.pkg]
+	if pkg == nil || pkg.Types == nil {
+		return nil, fmt.Errorf("package %s, which %s names, is not loaded", sp.pkg, sp.text())
+	}
 	tn, ok := pkg.Types.Scope().Lookup(sp.name).(*types.TypeName)
 	if !ok {
 		return nil, fmt.Errorf("%s.%s is not a type in its package", sp.pkg, sp.name)

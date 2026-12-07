@@ -1,0 +1,8 @@
+{
+  "name": "@cplieger/reactive",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./fetch": "./src/fetch/index.ts"
+  }
+}

@@ -93,12 +93,14 @@ const sends = (): number => recorded.length;
 const lastHeaders = (): Headers | undefined => sentHeaders.at(-1);
 `,
 	"fetch-client.ts": `import { clientRequest, useFetch } from "./fetch-client.ts";
-const WIRE = "0123456789abcdef";
+// Each answer carries the Wire-Version a write was sent under, so it
+// counts as this API's whichever generated client sent it.
+const wireOf = (init?: RequestInit): string => new Headers(init?.headers).get("Wire-Version") ?? "0123456789abcdef";
 const sent: Headers[] = [];
 useFetch(async (_url, init) => {
   sent.push(new Headers(init?.headers));
-  return new Response(JSON.stringify({ id: "j1" }), { status: 202, headers: { "Content-Type": "application/json", "Wire-Version": WIRE } });
-}, WIRE);
+  return new Response(JSON.stringify({ id: "j1" }), { status: 202, headers: { "Content-Type": "application/json", "Wire-Version": wireOf(init) } });
+});
 const sends = (): number => sent.length;
 const lastHeaders = (): Headers | undefined => sent.at(-1);
 `,

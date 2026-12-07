@@ -25,6 +25,9 @@ export interface EndpointSpec<S extends number = number, M extends HttpMethod = 
   readonly operation: string;
   // The operation's method and path pattern as the document lists it.
   readonly route: string;
+  // The WIRE_VERSION of the document the spec was generated from: a write
+  // is sent and judged under it, so two generated clients share one page.
+  readonly wire: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?:
     | { readonly kind: "json"; readonly value: unknown }
@@ -149,13 +152,15 @@ function onRoute(spec: StorableSpec): boolean {
   return got.length === want.length && want.every((w, i) => (/^\{[^/{}]+\}$/.test(w) ? got[i] !== "" : got[i] === w));
 }
 
-// Whether the spec's shape is refused: an answer outside 2xx, a
-// validator off GET, replay on a read, beside setsAccount, a validator or a
+// Whether the spec's shape is refused: a wire that is not 16 lowercase
+// hex digits, an answer outside 2xx, a validator off GET, replay on a read, beside setsAccount, a validator or a
 // bytes body or answer, or a header named twice or one the transport sets.
 function malformed(spec: StorableSpec): boolean {
   const shapes = Object.entries(spec.answers) as [string, AnswerShape][];
   const names = Object.keys(spec.headers ?? {}).map((n) => n.toLowerCase());
   return (
+    typeof spec.wire !== "string" ||
+    !WIRE.test(spec.wire) ||
     shapes.some(([s]) => !/^2\d\d$/.test(s)) ||
     (spec.ifNoneMatch !== undefined && spec.method !== "GET") ||
     (spec.replay !== undefined &&
@@ -248,12 +253,14 @@ export const recordedOpts: (RequestOpts | undefined)[] = [];
 export const sentHeaders: Headers[] = [];
 
 let responder: (spec: StorableSpec) => Answer = () => ({ status: 204 });
-let wireVersion = "0000000000000000";
+let wireVersion: string | undefined;
+// The wire of the spec the responder is answering.
+let answering = "";
 
-/** The Wire-Version of each well-formed answer that differed from the bundle's, oldest first. */
+/** The Wire-Version of each well-formed answer that differed from its spec's wire, oldest first. */
 export const wireChanges: string[] = [];
 
-/** Makes version the bundle's Wire-Version, which writes must be answered under. */
+/** Makes version the Wire-Version marked() answers under, in place of the answered spec's wire. */
 export function useWire(version: string): void {
   wireVersion = version;
 }
@@ -262,9 +269,9 @@ export function respondWith(fn: (spec: StorableSpec) => Answer): void {
   responder = fn;
 }
 
-/** a with the bundle's Wire-Version appended, as this API answers. */
+/** a with useWire's Wire-Version appended, else the answered spec's wire, as this API answers. */
 export function marked(a: Answer): Answer {
-  return { ...a, headers: [...(a.headers ?? []), ["Wire-Version", wireVersion]] };
+  return { ...a, headers: [...(a.headers ?? []), ["Wire-Version", wireVersion ?? answering]] };
 }
 
 /** a with Content-Type application/json, as this API answers a JSON body. */
@@ -302,8 +309,8 @@ export function clientRequest<T, E extends string>(
     return Promise.resolve({ ok: false, failure: "invalid", status: 0 });
   }
   // The version a request is sent under judges its answer, whatever the
-  // bundle moves to while it is out.
-  const sentWire = wireVersion;
+  // caller edits the spec to while it is out.
+  const sentWire = spec.wire;
   const sent: StorableSpec = {
     ...spec,
     path: req.path,
@@ -317,6 +324,7 @@ export function clientRequest<T, E extends string>(
   const method = req.method;
   const validator = req.ifNoneMatch;
   const answers = spec.answers;
+  answering = spec.wire;
   const answer = responder(sent);
   const headers = new Headers();
   for (const [name, value] of answer.headers ?? []) {

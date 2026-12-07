@@ -40,14 +40,16 @@ const lastBody = async (): Promise<string> => {
 };
 `,
 	"fetch-client.ts": `import { useFetch } from "./fetch-client.ts";
-const WIRE = "0123456789abcdef";
+// Each answer carries the Wire-Version a write was sent under, so it
+// counts as this API's whichever generated client sent it.
+const wireOf = (init?: RequestInit): string => new Headers(init?.headers).get("Wire-Version") ?? "0123456789abcdef";
 let last: RequestInit | undefined;
 useFetch(async (_url, init) => {
   last = init;
   return init?.method === "PUT" || init?.method === "DELETE"
-    ? new Response(null, { status: 204, headers: { "Wire-Version": WIRE } })
-    : new Response(JSON.stringify({ id: "n1", text: "t", tag: "0123456789abcdef.1" }), { status: 200, headers: { "Content-Type": "application/json", "Wire-Version": WIRE } });
-}, WIRE);
+    ? new Response(null, { status: 204, headers: { "Wire-Version": wireOf(init) } })
+    : new Response(JSON.stringify({ id: "n1", text: "t", tag: "0123456789abcdef.1" }), { status: 200, headers: { "Content-Type": "application/json", "Wire-Version": wireOf(init) } });
+});
 const lastBody = async (): Promise<string> => {
   const type = new Headers(last?.headers).get("Content-Type");
   if (last?.body == null) {

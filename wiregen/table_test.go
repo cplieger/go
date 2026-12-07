@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
+	"github.com/cplieger/go/wiregen/v3/testdata/integers"
 	"github.com/cplieger/go/wiregen/v3/testdata/namesakes"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -393,6 +395,24 @@ func TestTableStreamEvents(t *testing.T) {
 			}
 		}
 	})
+	// A generic event's x-events entry names the component its instance is
+	// registered under, which httpwire.ParseSchema requires to exist.
+	t.Run("a generic event", func(t *testing.T) {
+		d := derivedTable(t, func(tbl *httpwire.Table) {
+			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+				Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
+				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
+				Events: []httpwire.Event{{Name: "job_list", Data: reflect.TypeFor[generics.List[table.Job]]()}},
+			})
+		})
+		doc := tableDoc(t, d)
+		row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.stream" })]
+		ev := obj(obj(obj(obj(obj(obj(operationOf(doc, row)["responses"])["200"])["content"])["text/event-stream"])["x-events"])["job_list"])
+		name := refName(ev)
+		if _, ok := obj(obj(doc["components"])["schemas"])[name]; !ok || strings.ContainsAny(name, "[]") {
+			t.Errorf("job_list's x-events entry names %q, which is no component", name)
+		}
+	})
 	t.Run("the events file", func(t *testing.T) {
 		events := mustGen(t, tableRegistry(t, derivedTable(t)).eventsFile)
 		if !strings.Contains(events, `"note_changed"`) {
@@ -640,12 +660,13 @@ func TestRowHeaders(t *testing.T) {
 			}
 		}
 	})
-	headers := func(tag string) func(*httpwire.Table) {
+	typedHeader := func(typ reflect.Type, tag string) func(*httpwire.Table) {
 		return func(tbl *httpwire.Table) {
 			i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.audit" })
-			tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: reflect.StructTag(tag)}})
+			tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: typ, Tag: reflect.StructTag(tag)}})
 		}
 	}
+	headers := func(tag string) func(*httpwire.Table) { return typedHeader(reflect.TypeFor[bool](), tag) }
 	type refusal struct {
 		edit       func(*httpwire.Table)
 		name, want string
@@ -662,7 +683,15 @@ func TestRowHeaders(t *testing.T) {
 		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
 		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
 		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
+		refusal{name: "a uint64 header", want: `row notes.audit Headers field "X-Count" can pass 2^53 - 1`, edit: typedHeader(reflect.TypeFor[uint64](), `header:"X-Count"`)},
+		refusal{name: "a wide integer header", want: `row notes.audit Headers field "X-Wide" can pass 2^53 - 1`, edit: typedHeader(reflect.TypeFor[integers.Wide](), `header:"X-Wide"`)},
 	)
+	// The Fetch standard's forbidden request-header names and prefixes
+	// (https://fetch.spec.whatwg.org/#forbidden-request-header): a browser
+	// sends its own value or none, so no argument can set one.
+	for _, name := range []string{"Accept-Encoding", "accept-charset", "Date", "DNT", "Expect", "Origin", "Referer", "Set-Cookie", "Via", "Sec-Fetch-Site", "Proxy-Trace"} {
+		cases = append(cases, refusal{name: "forbidden " + name, want: "row notes.audit Headers field \"" + textproto.CanonicalMIMEHeaderKey(name) + "\" names a header a browser's Fetch forbids a script to set", edit: headers(`header:"` + name + `"`)})
+	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			d := derivedTable(t, audit)
@@ -715,7 +744,20 @@ func TestConditionalRow(t *testing.T) {
 // conditionalProblem, RFC 9110 section 13.1.2), so the document declares it
 // required there and on no other row's response.
 func TestConditionalETag(t *testing.T) {
-	d := derivedTable(t)
+	t.Run("fixture", func(t *testing.T) { checkConditionalETag(t, derivedTable(t), 1) })
+	// A range download's primary 206 carries no required ETag.
+	t.Run("206 primary", func(t *testing.T) {
+		checkConditionalETag(t, derivedTable(t, func(tbl *httpwire.Table) {
+			i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "covers.get" })
+			tbl.Endpoints[i].Status = http.StatusPartialContent
+		}), 0)
+	})
+}
+
+// checkConditionalETag requires ETag on exactly the Conditional rows' 200s,
+// of which d holds want.
+func checkConditionalETag(t *testing.T, d *httpwire.Table, want200s int) {
+	t.Helper()
 	doc := tableDoc(t, d)
 	want := map[string]any{"required": true, "schema": map[string]any{"type": "string"}}
 	conditional := 0
@@ -733,8 +775,8 @@ func TestConditionalETag(t *testing.T) {
 			}
 		}
 	}
-	if conditional == 0 {
-		t.Fatal("the fixture table has no Conditional row with a 200")
+	if conditional != want200s {
+		t.Fatalf("the table has %d Conditional rows with a 200, want %d", conditional, want200s)
 	}
 }
 
@@ -899,6 +941,28 @@ func TestQueryWireNamesSpellTSIdentifiers(t *testing.T) {
 	requireGenerateError(t, r, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by", which is not a valid TS identifier`)
 }
 
+// TestDocumentOnlySkipsTSNames: a run writing only the document makes no
+// TS, so it refuses no wire name for spelling no TS identifier: a query
+// sort-by and a header 2fa are both valid OpenAPI parameter names.
+func TestDocumentOnlySkipsTSNames(t *testing.T) {
+	d := derivedTable(t, withSpelledQuery, withRowsNamed("notes.audit"), func(tbl *httpwire.Table) {
+		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.audit" })
+		tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: `header:"2fa"`}})
+	})
+	path := filepath.Join(t.TempDir(), "openapi.json")
+	if err := tableRegistry(t, d).Generate(t.Context(), wiregen.WithOpenAPIFiles(path)); err != nil {
+		t.Fatalf("Generate without WithTSDir = %v, want the document written", err)
+	}
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := operationOf(decodeDoc(t, string(doc)), &httpwire.Endpoint{Name: "notes.sorted", Method: http.MethodGet})
+	if p := paramNamed(op, "sort-by"); p == nil {
+		t.Errorf("notes.sorted declares no sort-by parameter: %v", op["parameters"])
+	}
+}
+
 // withSpelledQuery adds a read whose query names no TS identifier spells.
 func withSpelledQuery(tbl *httpwire.Table) {
 	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
@@ -906,4 +970,36 @@ func withSpelledQuery(tbl *httpwire.Table) {
 		Query: reflect.TypeFor[table.SpelledQuery](), Response: reflect.TypeFor[[]table.Note](),
 		Access: tbl.Endpoints[0].Access,
 	})
+}
+
+// TestAccountExpectParam: httpwire's accountExpected reads Account-Expect, an
+// RFC 9651 String, on every write, refusing a SetsCredential row's write
+// without one and a session's write without one (api.go), so the document
+// declares it on each write, required on a SetsCredential write, stating
+// when httpwire reads it, and on no read.
+func TestAccountExpectParam(t *testing.T) {
+	d := derivedTable(t, withRowsNamed("notes.remove", "session.signIn", "session.ticket"))
+	doc := tableDoc(t, d)
+	for _, ep := range tableRows(d) {
+		p := headerParam(operationOf(doc, &ep), "Account-Expect")
+		if ep.Method == http.MethodGet || ep.Method == http.MethodHead {
+			if p != nil {
+				t.Errorf("%s is a read, but declares Account-Expect %v", ep.Name, p)
+			}
+			continue
+		}
+		if p == nil {
+			t.Errorf("%s is a write, but declares no Account-Expect", ep.Name)
+			continue
+		}
+		if got, want := p["required"], ep.SetsCredential; got != want {
+			t.Errorf("%s Account-Expect required = %v, want %v", ep.Name, got, want)
+		}
+		if want := map[string]any{"type": "string", "minLength": float64(2), "pattern": httpwire.PatternHeader}; !reflect.DeepEqual(p["schema"], want) {
+			t.Errorf("%s Account-Expect schema = %v, want %v", ep.Name, p["schema"], want)
+		}
+		if desc, _ := p["description"].(string); !strings.Contains(desc, "account_mismatch") {
+			t.Errorf("%s Account-Expect description = %q, want it to say when httpwire refuses", ep.Name, desc)
+		}
+	}
 }

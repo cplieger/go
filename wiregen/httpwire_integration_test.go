@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/transport"
 )
@@ -60,7 +61,7 @@ import { useFetch } from "./fetch-client.js";
 import { ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, notesRead, usersRegister } from "./client.gen.js";
 
 const fake = createFakeServer({ endpoints: ENDPOINTS, wireVersion: WIRE_VERSION, errorCodes: ERROR_CODES });
-useFetch(fake.fetch, WIRE_VERSION);
+useFetch(fake.fetch);
 fake.answer(ENDPOINTS["users.register"], { id: "u1", name: "ada" }, { status: 200 });
 fake.answer(ENDPOINTS["events.wait"], undefined, { status: 204 });
 fake.refuse(ENDPOINTS["notes.read"], "not_found");
@@ -101,8 +102,8 @@ func TestEndpointsFeedTheFakeServer(t *testing.T) {
 const fixtureCasesMain = `import { serveTransportCase, TRANSPORT_FIXTURE, type TransportCase } from "@cplieger/httpwire/testing";
 import { clientRequest, useFetch, type ClientResult, type NotModified, type RequestOpts, type StorableSpec } from "./fetch-client.js";
 import {
-  ENDPOINTS, eventsWait, eventsWaitEndpoint, filesRead, filesReadEndpoint, notesRead, notesReadEndpoint,
-  notesSave, notesSaveEndpoint, usersRegister, usersRegisterEndpoint,
+  ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, eventsWaitEndpoint, filesRead, filesReadEndpoint, notesRead, notesReadEndpoint,
+  notesSave, notesSaveEndpoint, sessionChangeEndpoint, usersRegister, usersRegisterEndpoint,
 } from "./client.gen.js";
 
 type Result = ClientResult<unknown, string> | NotModified;
@@ -138,6 +139,12 @@ function generated(s: Spec): Generated | undefined {
       return { spec: eventsWaitEndpoint.request(), call: (o) => eventsWait(o) };
     case "files.read GET":
       return { spec: filesReadEndpoint.request({ id }, s.ifNoneMatch), call: (o) => filesRead({ id }, s.ifNoneMatch, o) };
+    case "session.change POST": {
+      // The fixture reads this row's answer as JSON, as access's requestRaw
+      // does, so only its descriptor's request facts are compared.
+      const spec = sessionChangeEndpoint.request({ body: s.body?.value as { hint: string } });
+      return { spec, call: () => Promise.reject(new Error("session.change has no generated call the fixture runs")) };
+    }
   }
   return undefined;
 }
@@ -146,6 +153,24 @@ function generated(s: Spec): Generated | undefined {
 const own = (s: object): string => {
   const { method, path, operation, route, headers, body, answers, setsAccount, ifNoneMatch, replay } = s as Spec;
   return JSON.stringify({ method, path, operation, route, headers, body, answers, setsAccount, ifNoneMatch, replay });
+};
+
+// own without answers and ifNoneMatch: the request facts a hand-written
+// case shares with its row's descriptor.
+const shared = (s: object): string => {
+  const { method, path, operation, route, headers, body, setsAccount, replay } = s as Spec;
+  return JSON.stringify({ method, path, operation, route, headers, body, setsAccount, replay });
+};
+
+// A sent body as text, and the text the case's spec says goes: its JSON
+// value serialized, or its bytes body's text.
+const bodyOf = async (b: BodyInit | null | undefined): Promise<string | null> =>
+  b === undefined || b === null ? null : b instanceof Blob ? await b.text() : String(b);
+const specBody = async (s: Spec): Promise<string | null> => {
+  if (s.body === undefined) return null;
+  if (s.body.kind === "json") return JSON.stringify(s.body.value);
+  const v: unknown = s.body.value;
+  return v instanceof Blob ? await v.text() : String(v);
 };
 
 // The fixture's codes in the derived union whose flags the descriptor reads otherwise.
@@ -183,6 +208,16 @@ function hintOf(r: Result): string | null {
   return m?.[1] !== undefined && /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/.test(m[1]) ? m[1] : null;
 }
 
+// The fixture's cases are written under its wireVersion and every spec here
+// goes under the generated WIRE_VERSION, so the harness renames the one to
+// the other at the fetch boundary, both ways, and leaves any other version
+// as the case wrote it.
+function renamed(h: HeadersInit | undefined, from: string, to: string): Headers {
+  const out = new Headers(h);
+  if (out.get("Wire-Version") === from) out.set("Wire-Version", to);
+  return out;
+}
+
 const calls = { onWireChanged: 0, onAuthLost: 0, reported: 0 };
 console.error = () => {
   calls.reported++;
@@ -203,12 +238,15 @@ for (const c of TRANSPORT_FIXTURE.cases) {
   const served = serveTransportCase(c);
   const ctrl = new AbortController();
   const during = c.opts?.abort === "duringBody";
+  const bodies: unknown[] = [];
   const fetchFn = (async (input: URL, init?: RequestInit) => {
-    const res = await served.fetch(input, init);
+    bodies.push(await bodyOf(init?.body));
+    const res = await served.fetch(input, { ...init, headers: renamed(init?.headers, WIRE_VERSION, TRANSPORT_FIXTURE.wireVersion) });
     if (during) ctrl.abort();
-    return res;
+    if (res.headers.get("Wire-Version") !== TRANSPORT_FIXTURE.wireVersion) return res;
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: renamed(res.headers, TRANSPORT_FIXTURE.wireVersion, WIRE_VERSION) });
   }) as typeof fetch;
-  useFetch(fetchFn, TRANSPORT_FIXTURE.wireVersion, {
+  useFetch(fetchFn, {
     onWireChanged: hook("onWireChanged"), onAuthLost: hook("onAuthLost"), authLostCodes: c.opts?.authLostCodes ?? [],
   });
   if (c.opts?.abort === "beforeSend") ctrl.abort();
@@ -221,9 +259,12 @@ for (const c of TRANSPORT_FIXTURE.cases) {
   const g = generated(c.spec);
   const viaGenerated = g?.spec !== undefined && own(g.spec) === own(c.spec);
   const decode = TRANSPORT_FIXTURE.endpoints[c.spec.operation]?.decode ?? ((v: unknown) => v);
-  const r = viaGenerated ? await g.call(opts) : await clientRequest(c.spec as unknown as StorableSpec, decode, opts);
+  const r = viaGenerated ? await g.call(opts) : await clientRequest({ ...(c.spec as unknown as StorableSpec), wire: WIRE_VERSION }, decode, opts);
   cases.push({
-    name: c.name, operation: c.spec.operation, viaGenerated, generated: g?.spec === undefined ? null : own(g.spec), fixture: own(c.spec), flagsOff: viaGenerated ? flagsOff(c.spec, g.spec!) : [],
+    name: c.name, operation: c.spec.operation, viaGenerated, generated: g?.spec === undefined ? null : own(g.spec), fixture: own(c.spec), flagsOff: g?.spec === undefined ? [] : flagsOff(c.spec, g.spec),
+    sharedGenerated: g?.spec === undefined ? null : shared(g.spec), sharedFixture: shared(c.spec),
+    bodies, specBody: await specBody(c.spec),
+    fixtureFlags: { noEffect: c.spec.noEffect, preLookup: c.spec.preLookup, codes: c.spec.codes },
     got: await project(r), want: c.want,
     sent: served.sent.map((q) => ({ method: q.method, path: new URL(q.url).pathname, headers: Object.fromEntries(q.headers.entries()) })),
     requests: c.exchanges.map((x) => x.request),
@@ -231,7 +272,7 @@ for (const c of TRANSPORT_FIXTURE.cases) {
     ...(c.hint === undefined ? {} : { checksHint: true, hint: hintOf(r), wantHint: c.hint }),
   });
 }
-console.log(JSON.stringify({ rows, cases }));
+console.log(JSON.stringify({ rows, cases, errorCodes: ERROR_CODES }));
 `
 
 type fixtureRow struct {
@@ -254,22 +295,35 @@ type fixtureRun struct {
 		Fixture   fixtureRow  `json:"fixture"`
 	} `json:"rows"`
 	Cases []struct {
-		Got          map[string]any   `json:"got"`
-		Want         map[string]any   `json:"want"`
-		Calls        map[string]int   `json:"calls"`
-		WantCalls    map[string]int   `json:"wantCalls"`
-		Hint         *string          `json:"hint"`
-		WantHint     *string          `json:"wantHint"`
-		Name         string           `json:"name"`
-		Operation    string           `json:"operation"`
-		Sent         []fixtureRequest `json:"sent"`
-		Requests     []fixtureRequest `json:"requests"`
-		FlagsOff     []string         `json:"flagsOff"`
-		Generated    *string          `json:"generated"`
-		Fixture      string           `json:"fixture"`
-		ViaGenerated bool             `json:"viaGenerated"`
-		ChecksHint   bool             `json:"checksHint"`
+		Got             map[string]any   `json:"got"`
+		Want            map[string]any   `json:"want"`
+		Calls           map[string]int   `json:"calls"`
+		WantCalls       map[string]int   `json:"wantCalls"`
+		Hint            *string          `json:"hint"`
+		WantHint        *string          `json:"wantHint"`
+		Name            string           `json:"name"`
+		Operation       string           `json:"operation"`
+		Sent            []fixtureRequest `json:"sent"`
+		Requests        []fixtureRequest `json:"requests"`
+		SpecBody        any              `json:"specBody"`
+		SharedGenerated *string          `json:"sharedGenerated"`
+		FixtureFlags    struct {
+			NoEffect  []string `json:"noEffect"`
+			PreLookup []string `json:"preLookup"`
+			Codes     []string `json:"codes"`
+		} `json:"fixtureFlags"`
+		FlagsOff      []string `json:"flagsOff"`
+		Bodies        []any    `json:"bodies"`
+		Generated     *string  `json:"generated"`
+		Fixture       string   `json:"fixture"`
+		SharedFixture string   `json:"sharedFixture"`
+		ViaGenerated  bool     `json:"viaGenerated"`
+		ChecksHint    bool     `json:"checksHint"`
 	} `json:"cases"`
+	ErrorCodes map[string]struct {
+		NoEffect  bool `json:"noEffect"`
+		PreLookup bool `json:"preLookup"`
+	} `json:"errorCodes"`
 }
 
 // lowerKeys is h with its names lower-cased, as fetch's Headers holds them
@@ -284,7 +338,8 @@ func lowerKeys(h map[string]string) map[string]string {
 
 // handWritten holds the rows whose fixture spec no generated function
 // writes: session.change answers its Raw JSON as json, which access's
-// hand-written requestRaw reads, where wiregen's Raw row answers bytes.
+// hand-written requestRaw reads, where wiregen's Raw row answers bytes. Its
+// cases still share every request fact with the descriptor.
 var handWritten = map[string]bool{"session.change": true}
 
 // handWrittenSpecs holds the cases whose spec no generated descriptor of
@@ -306,6 +361,23 @@ func TestTransportFixtureCases(t *testing.T) {
 	if len(run.Rows) != len(transport.Table().Endpoints) || len(run.Cases) == 0 {
 		t.Fatalf("the fixture has %d rows and %d cases", len(run.Rows), len(run.Cases))
 	}
+	d, err := httpwire.Derive(transport.Table(), nil)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	derived := map[string][]string{}
+	for _, ep := range d.Endpoints {
+		derived[ep.Name] = codeStrings(ep.Errors)
+	}
+	// Every code a row can answer carries the catalog's flags, which a case
+	// whose own spec states them is held to as well.
+	for code, flags := range run.ErrorCodes {
+		c := httpserver.ErrorCode(code)
+		spec, ok := d.Catalog.Lookup(c)
+		if !ok || flags.NoEffect != spec.NoEffect || flags.PreLookup != d.Catalog.PreLookup(c) {
+			t.Errorf("ERROR_CODES %s = %+v, want the catalog's noEffect %v, preLookup %v", code, flags, spec.NoEffect, d.Catalog.PreLookup(c))
+		}
+	}
 	for _, row := range run.Rows {
 		t.Run("ENDPOINTS "+row.Name, func(t *testing.T) {
 			g, f := row.Generated, row.Fixture
@@ -314,6 +386,9 @@ func TestTransportFixtureCases(t *testing.T) {
 			}
 			if g.Method != f.Method || g.Path != f.Path || !slices.Equal(g.Statuses, f.Statuses) {
 				t.Errorf("generated %s %s %v, the fixture's %s %s %v", g.Method, g.Path, g.Statuses, f.Method, f.Path, f.Statuses)
+			}
+			if want := derived[row.Name]; !slices.Equal(g.Codes, want) {
+				t.Errorf("the generated union %v, the derived row's %v", g.Codes, want)
 			}
 			// The fixture lists the codes its cases refuse with; a derived
 			// union holds every code the row can answer.
@@ -332,8 +407,27 @@ func TestTransportFixtureCases(t *testing.T) {
 			} else if c.Want["failure"] != "invalid" && !handWritten[c.Operation] && !handWrittenSpecs[c.Name] {
 				t.Errorf("no generated function builds the case's spec %s; the descriptor's is %s", c.Fixture, hintText(c.Generated))
 			}
-			if len(c.FlagsOff) != 0 {
+			invalid := c.Want["failure"] == "invalid"
+			// A hand-written case differs from its row's descriptor only in
+			// what it is hand-written for, the answer's shape or a validator.
+			if !c.ViaGenerated && !invalid && (c.SharedGenerated == nil || *c.SharedGenerated != c.SharedFixture) {
+				t.Errorf("the case's request facts %s differ from the descriptor's %s", c.SharedFixture, hintText(c.SharedGenerated))
+			}
+			if !invalid && len(c.FlagsOff) != 0 {
 				t.Errorf("the descriptor's noEffect and preLookup differ from the fixture's for %v", c.FlagsOff)
+			}
+			if !invalid {
+				for _, code := range c.FixtureFlags.Codes {
+					want, ok := run.ErrorCodes[code]
+					if ok && (slices.Contains(c.FixtureFlags.NoEffect, code) != want.NoEffect || slices.Contains(c.FixtureFlags.PreLookup, code) != want.PreLookup) {
+						t.Errorf("the case's flags for %s differ from the catalog's %+v", code, want)
+					}
+				}
+			}
+			for i, b := range c.Bodies {
+				if !reflect.DeepEqual(b, c.SpecBody) {
+					t.Errorf("sent body %d = %v, want the spec's %v", i, b, c.SpecBody)
+				}
 			}
 			if !reflect.DeepEqual(c.Got, c.Want) {
 				t.Errorf("answered %v, want %v", c.Got, c.Want)

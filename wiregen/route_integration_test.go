@@ -57,19 +57,21 @@ console.log(sends() - before);
 `
 
 // routePreludes set up each testdata transport for routeMain, answering
-// every request with a bodiless 204 under the bundle's Wire-Version.
+// every request with a bodiless 204 under the Wire-Version it was sent with.
 var routePreludes = map[string]string{
 	"api-client.ts": `import { clientRequest, marked, recorded, respondWith } from "./api-client.ts";
 respondWith(() => marked({ status: 204 }));
 const sends = (): number => recorded.length;
 `,
 	"fetch-client.ts": `import { clientRequest, useFetch } from "./fetch-client.ts";
-const WIRE = "0123456789abcdef";
+// Each answer carries the Wire-Version a write was sent under, so it
+// counts as this API's whichever generated client sent it.
+const wireOf = (init?: RequestInit): string => new Headers(init?.headers).get("Wire-Version") ?? "0123456789abcdef";
 let sent = 0;
-useFetch(async () => {
+useFetch(async (_url, init) => {
   sent++;
-  return new Response(null, { status: 204, headers: { "Wire-Version": WIRE } });
-}, WIRE);
+  return new Response(null, { status: 204, headers: { "Wire-Version": wireOf(init) } });
+});
 const sends = (): number => sent;
 `,
 }

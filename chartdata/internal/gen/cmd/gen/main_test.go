@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -22,11 +23,12 @@ func writeFile(t *testing.T, p string, data []byte) {
 	}
 }
 
-// committedCopy copies the committed contract into a temporary tree.
+// committedCopy copies chartdata's go.mod and the committed contract into a
+// temporary tree.
 func committedCopy(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, file := range []string{typesFile, "deadset-edges.json"} {
+	for _, file := range []string{"go.mod", typesFile, "deadset-edges.json"} {
 		data, err := os.ReadFile(filepath.Join(module, file))
 		if err != nil {
 			t.Fatal(err)
@@ -135,8 +137,62 @@ func TestRunWritesTypesOnly(t *testing.T) {
 	}
 }
 
-func TestRunRefusesADirectoryWithoutTheContract(t *testing.T) {
-	if err := run(t.Context(), module, t.TempDir()); err == nil {
-		t.Error("run = nil, want a directory holding no contract refused")
+// TestTheCommittedContractIsCurrent is the contract's drift check: what a
+// run writes equals what is committed, and the committed contract holds no
+// decoder or validator, which a run never writes there.
+func TestTheCommittedContractIsCurrent(t *testing.T) {
+	dir := committedCopy(t)
+	if err := run(t.Context(), module, dir); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	for _, file := range []string{typesFile, "deadset-edges.json"} {
+		want, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(module, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("the committed %s is stale; run go run ./cmd/gen in chartdata/internal/gen and sync @cplieger/ui's copy", file)
+		}
+	}
+	for _, name := range []string{"decoders.gen.ts", "validators.gen.ts"} {
+		if _, err := os.Lstat(filepath.Join(module, "contract", name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("contract/%s is committed, but the contract is types only: delete it", name)
+		}
+	}
+}
+
+// TestRunFindsTheModuleByItsGoMod: run writes into a directory whose go.mod
+// declares chartdata, the contract absent included, and refuses any other.
+func TestRunFindsTheModuleByItsGoMod(t *testing.T) {
+	t.Run("no contract yet", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "go.mod"), []byte("module github.com/cplieger/go/chartdata\n\ngo 1.27.4\n"))
+		if err := run(t.Context(), module, dir); err != nil {
+			t.Fatalf("run = %v, want the contract written", err)
+		}
+		for _, file := range []string{typesFile, "deadset-edges.json"} {
+			if _, err := os.Stat(filepath.Join(dir, file)); err != nil {
+				t.Errorf("run wrote no %s: %v", file, err)
+			}
+		}
+	})
+	for name, gomod := range map[string]string{
+		"no go.mod":         "",
+		"another module":    "module github.com/cplieger/go/chartdata/internal/gen\n",
+		"a module prefixed": "module github.com/cplieger/go/chartdataextra\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if gomod != "" {
+				writeFile(t, filepath.Join(dir, "go.mod"), []byte(gomod))
+			}
+			if err := run(t.Context(), module, dir); err == nil {
+				t.Error("run = nil, want the directory refused")
+			}
+		})
 	}
 }

@@ -91,6 +91,19 @@ func TestDirectFieldWins(t *testing.T) {
 	}
 }
 
+// TestShadowedFieldTypeNotReached: encoding/json drops a promoted field a
+// shallower one of its name shadows, so its type never crosses the wire and
+// is neither emitted nor checked: Opaque's any member would be refused.
+func TestShadowedFieldTypeNotReached(t *testing.T) {
+	out := mustGen(t, edgesReg(wiregen.TypeRef[edges.ShadowsBase]()).typesFile)
+	if !strings.Contains(ifaceBody(out, "ShadowsBase"), "detail: string;") {
+		t.Errorf("ShadowsBase's own detail should win, got:\n%s", out)
+	}
+	if strings.Contains(out, "Opaque") {
+		t.Errorf("the shadowed field's type Opaque is emitted:\n%s", out)
+	}
+}
+
 func TestEmbedFieldOverride(t *testing.T) {
 	r := edgesReg(wiregen.TypeRef[edges.EmbedOverride](), wiregen.TypeRef[edges.EmbedBase2]())
 	out := mustGen(t, r.typesFile)

@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/cplieger/go/chartdata v0.0.0-00010101000000-000000000000
 	github.com/cplieger/go/wiregen/v3 v3.0.0-00010101000000-000000000000
+	golang.org/x/mod v0.43.0
 )
 
 require (
@@ -18,7 +19,6 @@ require (
 	github.com/cplieger/go/ssrf v1.1.0 // indirect
 	github.com/cplieger/go/textsafe v1.1.0 // indirect
 	github.com/cplieger/go/urlform v1.2.0 // indirect
-	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect

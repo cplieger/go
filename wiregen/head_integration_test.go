@@ -22,7 +22,7 @@ console.log(JSON.stringify({ ok: r.ok, status: r.status, method: recorded[0]?.me
 `
 
 const headFetchMain = `import { clientRequest, useFetch, wireChanges } from "./fetch-client.js";
-import { WIRE_VERSION, notesReadEndpoint } from "./client.gen.js";
+import { notesReadEndpoint } from "./client.gen.js";
 
 const other = "fedcba9876543210";
 const get = notesReadEndpoint.request({ id: "n1" });
@@ -36,7 +36,7 @@ useFetch(((_url: URL, init?: RequestInit) => {
   method = init?.method;
   wire = new Headers(init?.headers).get("Wire-Version");
   return Promise.resolve(new Response(null, { status: 200, headers: [["Wire-Version", other]] }));
-}) as typeof fetch, WIRE_VERSION);
+}) as typeof fetch);
 const r = await clientRequest<undefined, string, 200>(head, () => undefined);
 console.log(JSON.stringify({ ok: r.ok, status: r.status, method, wire, changed: wireChanges }));
 `

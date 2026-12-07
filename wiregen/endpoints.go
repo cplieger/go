@@ -241,7 +241,7 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS",
+	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "ENDPOINTS",
 	tsConditionalSpec, tsNotModified,
 }
 
@@ -255,7 +255,8 @@ const (
 )
 
 // validateEndpoints rejects a structurally invalid endpoint table before any
-// package is loaded, claiming each endpoint's identifiers in taken.
+// package is loaded, claiming each endpoint's identifiers in taken on a
+// run writing TS.
 // Field-level checks that need the loaded types are validateEndpointTypes'.
 func (g *generator) validateEndpoints(taken map[string]string) error {
 	names, routes, paths, tsNames := map[string]bool{}, map[string]string{}, map[string]string{}, map[string]string{}
@@ -268,8 +269,10 @@ func (g *generator) validateEndpoints(taken map[string]string) error {
 			return fmt.Errorf("wiregen: endpoint name %s is registered twice", e.Name)
 		}
 		names[e.Name] = true
-		if err := claimTSName(e, tsNames, taken); err != nil {
-			return err
+		if g.o.tsDir != "" {
+			if err := claimTSName(e, tsNames, taken); err != nil {
+				return err
+			}
 		}
 		if err := claimRoute(e, paths, routes); err != nil {
 			return err
@@ -645,8 +648,14 @@ func (a *endpointArgs) segmentParams() []argField {
 }
 
 // mayRefuse reports whether request() may answer no request: a formatted
-// header or a path param can refuse its argument.
-func (a *endpointArgs) mayRefuse() bool { return a.formatted() || len(a.segmentParams()) > 0 }
+// header, a path param or a text header can refuse its argument.
+func (a *endpointArgs) mayRefuse() bool {
+	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, argField.isText)
+}
+
+// isText reports whether f is a text header argument, whose value request()
+// checks against the header grammar.
+func (f argField) isText() bool { return f.tsType == tsString }
 
 // optional reports whether every member is optional, so the whole object may
 // be omitted.
@@ -665,8 +674,8 @@ func (a *endpointArgs) optional() bool {
 // validateEndpointTypes checks what needs the loaded types: that Params
 // fields match the placeholders and are required scalars, that Query fields
 // are scalars, and that no two arguments of a row share a name, which its
-// flattened TS arguments would merge. It records each endpoint's
-// arguments for the emitter.
+// flattened TS arguments would merge, a check only a run writing TS makes.
+// It records each endpoint's arguments for the emitter.
 func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpointArgs, error) {
 	out := make(map[string]*endpointArgs, len(g.endpoints))
 	for i := range g.endpoints {
@@ -675,8 +684,10 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 		if err != nil {
 			return nil, err
 		}
-		if err := args.checkNames(e); err != nil {
-			return nil, err
+		if g.o.tsDir != "" {
+			if err := args.checkNames(e); err != nil {
+				return nil, err
+			}
 		}
 		out[e.Name] = args
 	}
@@ -705,7 +716,7 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 	}
 	for _, h := range e.headers {
 		name := headerArgName(h.Name)
-		if !isValidTSIdent(name) {
+		if g.o.tsDir != "" && !isValidTSIdent(name) {
 			return nil, fmt.Errorf("wiregen: endpoint %s Headers field %q spells no TS argument: %q is not a TS identifier", e.Name, h.Name, name)
 		}
 		args.headers = append(args.headers, argField{
@@ -803,8 +814,8 @@ func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
 }
 
 // scalarFields returns wt's fields as arguments, refusing any that is not a
-// URL scalar or, in a Query, a list of one, and any whose wire name is no TS
-// identifier, which the client function's arguments object spells.
+// URL scalar or, in a Query, a list of one, and, on a run writing TS, any
+// whose wire name is no TS identifier, which the client's arguments spell.
 func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
 	label := wt.Name
@@ -824,7 +835,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		} else if !urlScalar(f) {
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
 		}
-		if !isValidTSIdent(f.WireName) {
+		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
 		}
 		fields = append(fields, arg)
@@ -870,9 +881,11 @@ type clientState struct {
 	spec        bool
 	functions   bool
 	conditional bool
+	notModified bool
 	qs          bool
 	blob        bool
 	segments    bool
+	headerText  bool
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -903,6 +916,19 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  }\n")
 		w.WriteString("  const s = p.toString();\n")
 		w.WriteString("  return s === \"\" ? \"\" : `?${s}`;\n")
+		w.WriteString("}\n\n")
+	}
+	if st.functions {
+		// A throwing argument getter answers no spec, which the transport
+		// answers invalid without sending.
+		w.WriteString("function buildSpec<S>(build: () => S): S | undefined {\n")
+		w.WriteString("  try {\n    return build();\n  } catch {\n    return undefined;\n  }\n}\n\n")
+	}
+	if st.headerText {
+		// Headers throws on a value past Latin-1 and sends the rest as bytes
+		// httpwire decodes otherwise; its PatternHeader is the declared text.
+		w.WriteString("function unsafeHeader(v: string): boolean {\n")
+		w.WriteString("  return !/^[\\x20-\\x7e]*$/.test(v);\n")
 		w.WriteString("}\n\n")
 	}
 	if st.segments {
@@ -995,6 +1021,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		return
 	}
 	st.functions = true
+	st.notModified = st.notModified || e.validator
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
@@ -1030,7 +1057,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	w.WriteString("export function " + fn + "(" + sig + "): globalThis.Promise<" + returns + "> {\n")
 	// A request() that refused an argument answers undefined, which the
 	// transport answers invalid without sending.
-	w.WriteString("  return clientRequest<" + typeArgs + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
+	w.WriteString("  return clientRequest<" + typeArgs + ">(buildSpec(() => " + desc + ".request(" + call + ")), " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
 }
 
@@ -1213,21 +1240,13 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 			w.WriteString("    if (unsafeSegment(" + local + ")) {\n      return undefined;\n    }\n")
 		}
 	}
-	sendsHeaders := args.formatted() || len(args.headers) > 0
-	if sendsHeaders {
-		w.WriteString("    const headers: globalThis.Record<string, string> = {};\n")
-	}
-	for i, h := range args.headers {
-		emitHeaderArg(w, h, i)
-	}
-	if args.ifMatch {
-		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
-	}
+	sendsHeaders := emitSpecHeaders(w, args, st)
 	w.WriteString("    return {\n")
 	w.WriteString("      method: \"" + e.Method + "\",\n")
 	w.WriteString("      path: " + pathExpr(e.Path, args, st) + ",\n")
 	w.WriteString("      operation: \"" + tsStringLiteral(e.Name) + "\",\n")
 	w.WriteString("      route: \"" + tsStringLiteral(e.Method+" "+e.Path) + "\",\n")
+	w.WriteString("      wire: WIRE_VERSION,\n")
 	if sendsHeaders {
 		w.WriteString("      headers,\n")
 	}
@@ -1254,6 +1273,24 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		w.WriteString("      replay: { windowMs: " + strconv.FormatInt(e.windowMs, 10) + " },\n")
 	}
 	w.WriteString("    };\n")
+}
+
+// emitSpecHeaders writes the statements building request()'s headers
+// record, reporting whether the spec carries one.
+func emitSpecHeaders(w *strings.Builder, args *endpointArgs, st *clientState) bool {
+	if !args.formatted() && len(args.headers) == 0 {
+		return false
+	}
+	// No prototype, so a header named __proto__ is an own entry.
+	w.WriteString("    const headers: globalThis.Record<string, string> = globalThis.Object.create(null);\n")
+	for i, h := range args.headers {
+		st.headerText = st.headerText || h.isText()
+		emitHeaderArg(w, h, i)
+	}
+	if args.ifMatch {
+		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
+	}
+	return true
 }
 
 // flaggedList renders the codes of e's union whose x-error-codes entry
@@ -1340,10 +1377,17 @@ func emitHeaderArg(w *strings.Builder, h argField, i int) {
 	local := "hdr" + strconv.Itoa(i)
 	w.WriteString("    const " + local + " = " + read + ";\n")
 	value := local
-	if h.tsType != tsString {
+	if !h.isText() {
 		value = "globalThis.String(" + local + ")"
 	}
 	set := "headers[\"" + tsStringLiteral(h.header) + "\"] = " + value + ";"
+	if h.isText() {
+		cond := "unsafeHeader(" + local + ")"
+		if h.optional {
+			cond = local + " !== undefined && " + cond
+		}
+		w.WriteString("    if (" + cond + ") {\n      return undefined;\n    }\n")
+	}
 	if h.optional {
 		w.WriteString("    if (" + local + " !== undefined) {\n      " + set + "\n    }\n")
 		return
@@ -1492,7 +1536,10 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 		w.WriteString("import { clientRequest } from \"" + transportModule + "\";\n")
 	}
 	if st.conditional {
-		types = append(types, tsConditionalSpec, tsNotModified)
+		types = append(types, tsConditionalSpec)
+	}
+	if st.notModified {
+		types = append(types, tsNotModified)
 	}
 	slices.Sort(types)
 	if len(types) > 0 {

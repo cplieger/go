@@ -13,6 +13,14 @@ export interface ClientOpts {
   readonly expect?: string;
 }
 
+function buildSpec<S>(build: () => S): S | undefined {
+  try {
+    return build();
+  } catch {
+    return undefined;
+  }
+}
+
 function unsafeSegment(v: string): boolean {
   return v === "" || v === "." || v === ".." || /\p{Cs}/u.test(v);
 }
@@ -45,6 +53,7 @@ export const authSsoEndpoint = {
       path: "/api/auth/sso",
       operation: "auth.sso",
       route: "GET /api/auth/sso",
+      wire: WIRE_VERSION,
       answers: {},
       codes: authSsoCodes,
       noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
@@ -80,6 +89,7 @@ function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): Conditiona
     path: `/api/covers/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
     operation: "covers.get",
     route: "GET /api/covers/{id}",
+    wire: WIRE_VERSION,
     answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
     ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
     codes: coversGetCodes,
@@ -116,7 +126,7 @@ export const coversGetEndpoint = {
 export function coversGet(args: CoversGetArgs, ifNoneMatch?: undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200>>;
 export function coversGet(args: CoversGetArgs, ifNoneMatch: string | undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified>;
 export function coversGet(args: CoversGetArgs, ifNoneMatch?: string, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified> {
-  return clientRequest<globalThis.Blob, CoversGetError, 200>(coversGetEndpoint.request(args, ifNoneMatch), coversGetEndpoint.decode, opts);
+  return clientRequest<globalThis.Blob, CoversGetError, 200>(buildSpec(() => coversGetEndpoint.request(args, ifNoneMatch)), coversGetEndpoint.decode, opts);
 }
 
 const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
@@ -140,6 +150,7 @@ export const eventsStreamEndpoint = {
       path: "/api/events",
       operation: "events.stream",
       route: "GET /api/events",
+      wire: WIRE_VERSION,
       answers: { 200: { body: "bytes", types: ["text/event-stream"] } },
       codes: eventsStreamCodes,
       noEffect: ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
@@ -183,6 +194,7 @@ export const filesGetEndpoint = {
       path: `/api/files/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
       operation: "files.get",
       route: "GET /api/files/{name}",
+      wire: WIRE_VERSION,
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
       noEffect: ["invalid_path", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
@@ -203,7 +215,7 @@ export const filesGetEndpoint = {
  * Reads a stored file.
  */
 export function filesGet(args: FilesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, FilesGetError, 200>> {
-  return clientRequest<globalThis.Blob, FilesGetError, 200>(filesGetEndpoint.request(args), filesGetEndpoint.decode, opts);
+  return clientRequest<globalThis.Blob, FilesGetError, 200>(buildSpec(() => filesGetEndpoint.request(args)), filesGetEndpoint.decode, opts);
 }
 
 export interface JobsStartArgs {
@@ -231,6 +243,7 @@ export const jobsStartEndpoint = {
       path: "/api/jobs",
       operation: "jobs.start",
       route: "POST /api/jobs",
+      wire: WIRE_VERSION,
       body: { kind: "json", value: args.body },
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
@@ -253,7 +266,7 @@ export const jobsStartEndpoint = {
  * Starts a job.
  */
 export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Job, JobsStartError, 202>> {
-  return clientRequest<Job, JobsStartError, 202>(jobsStartEndpoint.request(args), jobsStartEndpoint.decode, opts);
+  return clientRequest<Job, JobsStartError, 202>(buildSpec(() => jobsStartEndpoint.request(args)), jobsStartEndpoint.decode, opts);
 }
 
 export interface NotesReadArgs {
@@ -285,6 +298,7 @@ export const notesReadEndpoint = {
       path: `/api/notes/${globalThis.encodeURIComponent(globalThis.String(seg0))}`,
       operation: "notes.read",
       route: "GET /api/notes/{id}",
+      wire: WIRE_VERSION,
       answers: { 200: { body: "json" } },
       codes: notesReadCodes,
       noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
@@ -305,7 +319,7 @@ export const notesReadEndpoint = {
  * Reads one note.
  */
 export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesReadError, 200>> {
-  return clientRequest<Note, NotesReadError, 200>(notesReadEndpoint.request(args), notesReadEndpoint.decode, opts);
+  return clientRequest<Note, NotesReadError, 200>(buildSpec(() => notesReadEndpoint.request(args)), notesReadEndpoint.decode, opts);
 }
 
 export interface UsersRegisterArgs {
@@ -333,6 +347,7 @@ export const usersRegisterEndpoint = {
       path: "/api/users",
       operation: "users.register",
       route: "POST /api/users",
+      wire: WIRE_VERSION,
       body: { kind: "json", value: args.body },
       answers: { 201: { body: "json" }, 200: { body: "json" } },
       codes: usersRegisterCodes,
@@ -358,7 +373,7 @@ export const usersRegisterEndpoint = {
  * Registers a user, or answers the one already registered.
  */
 export function usersRegister(args: UsersRegisterArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<User, UsersRegisterError, 201 | 200>> {
-  return clientRequest<User, UsersRegisterError, 201 | 200>(usersRegisterEndpoint.request(args), usersRegisterEndpoint.decode, opts);
+  return clientRequest<User, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request(args)), usersRegisterEndpoint.decode, opts);
 }
 
 /** Every endpoint's descriptor, keyed by its name. */
@@ -423,7 +438,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "a90478f98161d882";
+export const WIRE_VERSION = "20856470e9f80904";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

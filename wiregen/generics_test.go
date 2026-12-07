@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
 	dotted "github.com/cplieger/go/wiregen/v3/testdata/generics/dotted.v2"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics/other"
@@ -408,6 +409,12 @@ func TestGenerics_ReachedInstances(t *testing.T) {
 			nil,
 			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.List[generics.Peer]]]()},
 			[]string{"export interface List_List_Peer {", "items: List_Peer[];", "export interface List_Peer {", "items: Peer[];", "export interface Peer {"},
+		},
+		{
+			"an argument of a package the origin does not import",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[client.Item]]()},
+			[]string{"export interface List_Item {", "items: Item[];", "export interface Item {"},
 		},
 		{
 			"an instantiation as a field",

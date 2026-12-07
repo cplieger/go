@@ -487,7 +487,7 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 		}
 	}
 	for _, h := range e.wireHeaders {
-		out = append(out, map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema})
+		out = append(out, omitEmpty(map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema, kwDescription: h.description}))
 	}
 	return out
 }
@@ -506,7 +506,7 @@ func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[s
 			content[ct] = map[string]any{}
 		}
 		resp[kwContent] = content
-		if e.conditional {
+		if e.conditional && s.Status == http.StatusOK {
 			resp["headers"] = etagHeader()
 		}
 	case e.Kind == endpointEventStream && primary:
