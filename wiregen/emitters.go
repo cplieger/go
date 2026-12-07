@@ -29,7 +29,7 @@ const (
 func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
 	w.WriteString(headerComment)
 	g.emitEnumTypes(w)
-	g.emitUnionTypes(w, engine)
+	emitUnionTypes(w, engine)
 	emitStructInterfaces(w, engine)
 }
 
@@ -65,7 +65,7 @@ func writeQuoted(w *strings.Builder, values []string, sep string) {
 	}
 }
 
-func (g *generator) emitUnionTypes(w *strings.Builder, engine *astEngine) {
+func emitUnionTypes(w *strings.Builder, engine *astEngine) {
 	for _, ti := range engine.types {
 		if ti.Union != nil {
 			emitUnionType(w, ti)

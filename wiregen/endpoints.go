@@ -898,7 +898,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 	var body strings.Builder
 	for i := range g.endpoints {
 		e := &g.endpoints[i]
-		g.emitEndpoint(&body, e, args[e.Name], st)
+		emitEndpoint(&body, e, args[e.Name], st)
 	}
 
 	w.WriteString(headerComment)
@@ -965,7 +965,7 @@ func (g *generator) emitEndpointsMap(w *strings.Builder) {
 
 // emitEndpoint writes one endpoint's arguments interface, codes and error
 // union, descriptor and, for JSON and raw endpoints, its function.
-func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clientState) {
+func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clientState) {
 	fn := e.tsName()
 	argsType := pascal(fn) + "Args"
 	errType := pascal(fn) + "Error"
@@ -1015,7 +1015,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		emitRequestBody(w, e, codes, args, st)
 		w.WriteString("  },\n")
 	}
-	result, decode := g.endpointResult(e, st)
+	result, decode := endpointResult(e, st)
 	w.WriteString("  decode: " + decode + ",\n")
 	w.WriteString("} as const;\n\n")
 	if !e.hasFunction() {
@@ -1430,7 +1430,7 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 
 // endpointResult returns e's success type and its descriptor's decode, which
 // takes the answer's status and decodes the body that status declares.
-func (g *generator) endpointResult(e *endpoint, st *clientState) (tsType, decode string) {
+func endpointResult(e *endpoint, st *clientState) (tsType, decode string) {
 	successes := e.successes()
 	bodies := make([]successBody, len(successes))
 	for i, s := range successes {
@@ -1439,7 +1439,7 @@ func (g *generator) endpointResult(e *endpoint, st *clientState) (tsType, decode
 			bodies[i] = successBody{tsType: tsBlob, call: "decodeBlob(v)"}
 			continue
 		}
-		bodies[i] = g.jsonBody(s, st)
+		bodies[i] = jsonBody(s, st)
 	}
 	return statusDispatch(successes, bodies)
 }
@@ -1452,7 +1452,7 @@ type successBody struct {
 
 // jsonBody returns the success body that decodes s's Response as JSON, an
 // array of it when s.Array is set, or the value undefined when it is zero.
-func (g *generator) jsonBody(s success, st *clientState) successBody {
+func jsonBody(s success, st *clientState) successBody {
 	t := s.Response
 	if t == (Type{}) {
 		return successBody{tsType: tsUndefined, call: tsUndefined}
