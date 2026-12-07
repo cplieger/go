@@ -925,10 +925,11 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  try {\n    return build();\n  } catch {\n    return undefined;\n  }\n}\n\n")
 	}
 	if st.headerText {
-		// Headers throws on a value past Latin-1 and sends the rest as bytes
-		// httpwire decodes otherwise; its PatternHeader is the declared text.
+		// Headers throws on a value past Latin-1, sends the rest as bytes
+		// httpwire decodes otherwise and strips an edge space (Fetch
+		// "normalize"); its PatternHeader is the declared text.
 		w.WriteString("function unsafeHeader(v: string): boolean {\n")
-		w.WriteString("  return !/^[\\x20-\\x7e]*$/.test(v);\n")
+		w.WriteString("  return !/^[\\x20-\\x7e]*$/.test(v) || v !== v.trim();\n")
 		w.WriteString("}\n\n")
 	}
 	if st.segments {

@@ -467,9 +467,9 @@ type wireHeader struct {
 // accountExpectHeader is a write's Account-Expect, as httpwire's
 // accountExpected reads it.
 func accountExpectHeader(setsCredential bool) wireHeader {
-	when := "Required on a write by a signed-in session; a write with no principal may omit it."
+	when := "Required on a write by a signed-in session; a write with no principal may omit it. A request authenticated by anything but a session must omit it."
 	if setsCredential {
-		when = "Required on every write to this row, signed out included."
+		when = "Required on every write to this row, signed out included. Only a session or a request with no credential may call this row."
 	}
 	return wireHeader{
 		name: headerAccountExpect, required: setsCredential,

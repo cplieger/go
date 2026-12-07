@@ -974,9 +974,9 @@ func withSpelledQuery(tbl *httpwire.Table) {
 
 // TestAccountExpectParam: httpwire's accountExpected reads Account-Expect, an
 // RFC 9651 String, on every write, refusing a SetsCredential row's write
-// without one and a session's write without one (api.go), so the document
-// declares it on each write, required on a SetsCredential write, stating
-// when httpwire reads it, and on no read.
+// without one, a session's write without one and any field from another
+// principal (api.go), so the document declares it on each write, required
+// on a SetsCredential write, stating when httpwire reads it, and on no read.
 func TestAccountExpectParam(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.remove", "session.signIn", "session.ticket"))
 	doc := tableDoc(t, d)
@@ -998,8 +998,18 @@ func TestAccountExpectParam(t *testing.T) {
 		if want := map[string]any{"type": "string", "minLength": float64(2), "pattern": httpwire.PatternHeader}; !reflect.DeepEqual(p["schema"], want) {
 			t.Errorf("%s Account-Expect schema = %v, want %v", ep.Name, p["schema"], want)
 		}
-		if desc, _ := p["description"].(string); !strings.Contains(desc, "account_mismatch") {
+		desc, _ := p["description"].(string)
+		if !strings.Contains(desc, "account_mismatch") {
 			t.Errorf("%s Account-Expect description = %q, want it to say when httpwire refuses", ep.Name, desc)
+		}
+		// accountExpected refuses any field from a principal neither a
+		// session nor none, and a SetsCredential row answers only those two.
+		want := "A request authenticated by anything but a session must omit it."
+		if ep.SetsCredential {
+			want = "Only a session or a request with no credential may call this row."
+		}
+		if !strings.Contains(desc, want) {
+			t.Errorf("%s Account-Expect description = %q, want it to say %q", ep.Name, desc, want)
 		}
 	}
 }

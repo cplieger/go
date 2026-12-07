@@ -21,7 +21,7 @@ const throwing = {
 };
 let before = recorded.length;
 console.log("throwing", JSON.stringify(await notesAudit(throwing)), recorded.length - before);
-for (const v of ["李", "é", "a\u007f", "a\u0000", "a\tb", "a b", "~"]) {
+for (const v of ["李", "é", "a\u007f", "a\u0000", "a\tb", " a", "a ", "a b", "~"]) {
   before = recorded.length;
   const r = await notesAudit({ id: "n1", fixtureAs: v });
   const sent = recorded.length - before;
@@ -32,9 +32,10 @@ for (const v of ["李", "é", "a\u007f", "a\u0000", "a\tb", "a b", "~"]) {
 // TestSpecBuild runs a row's built spec under node: every spec carries its
 // document's WIRE_VERSION as wire, a throwing argument getter answers
 // invalid with nothing sent, and a text header value outside visible ASCII
-// and space (RFC 9110 section 5.5, httpwire.PatternHeader) is refused the
-// same way rather than reaching Headers, which throws on a value outside
-// Latin-1 and sends the rest as bytes the binder decodes otherwise.
+// and interior spaces (RFC 9110 section 5.5, httpwire.PatternHeader) is
+// refused the same way rather than reaching Headers, which throws on a value
+// outside Latin-1, sends the rest as bytes the binder decodes otherwise and
+// strips an edge space.
 func TestSpecBuild(t *testing.T) {
 	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.audit", "notes.remove")))
 	out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": specBuildMain})
@@ -46,6 +47,8 @@ func TestSpecBuild(t *testing.T) {
 		"\"a\x7f\" invalid 0 ", // JSON.stringify leaves DEL unescaped
 		`"a\u0000" invalid 0 `,
 		`"a\tb" invalid 0 `,
+		`" a" invalid 0 `,
+		`"a " invalid 0 `,
 		`"a b" sent 1 "a b"`,
 		`"~" sent 1 "~"`,
 		"",

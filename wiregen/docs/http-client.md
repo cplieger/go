@@ -108,7 +108,7 @@ An `IfMatch` row's function takes `ifMatch`, the tag a read answered. `request()
 
 Each `Headers` field is one member of the arguments object, named from its header in camel case (`Fixture-As` is `fixtureAs`), typed `string`, `number` or `boolean` as its schema is, and optional exactly when the parameter is. `request()` sends it in the spec's `headers` under the canonical name, as its text; an optional one is read once, only when it is an own property of the arguments and not `undefined`.
 
-A text header argument holds visible ASCII and spaces only (RFC 9110 section 5.5, `httpwire.PatternHeader`), so `request()` answers `undefined` for any other value, which `Headers` would refuse or send as bytes the binder reads otherwise. The function also answers `invalid` when building the spec throws, as an argument's getter can.
+A text header argument holds visible ASCII and interior spaces only (RFC 9110 section 5.5, `httpwire.PatternHeader`), so `request()` answers `undefined` for any other value, which `Headers` would refuse, send as bytes the binder reads otherwise, or strip of an edge space. The function also answers `invalid` when building the spec throws, as an argument's getter can.
 
 A path argument is one segment, so `request()` also answers `undefined` for a string or enum placeholder that is empty, `.` or `..`, which a URL parser drops or pops ([WHATWG URL](https://url.spec.whatwg.org/#path-state)), or that holds a lone surrogate, which `encodeURIComponent` throws on; the function returns the same `invalid` result. Every other value is sent through `encodeURIComponent`, so `a.b`, `...` and `%2E` reach the binder as written. A number or boolean placeholder is never refused.
 
