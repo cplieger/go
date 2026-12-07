@@ -178,7 +178,7 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			},
 			{
 				Name: "auth.sso", Method: http.MethodGet, Path: "/sso", Summary: "Sign in", Description: "Redirects to the provider.",
-				Kind: httpwire.Redirect, Access: public, DuringOutage: true,
+				Kind: httpwire.Redirect, Access: public,
 			},
 		},
 	}
@@ -246,7 +246,7 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 }
 
-var everyRow = []httpserver.ErrorCode{"accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
+var everyRow = []httpserver.ErrorCode{"maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
 
 var keyedCodes = []httpserver.ErrorCode{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
@@ -258,20 +258,20 @@ func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slice
 
 func TestUnionOfEachRow(t *testing.T) {
 	want := map[string][]httpserver.ErrorCode{
-		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
+		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
 		"jobs.start": join([]httpserver.ErrorCode{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
 			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
 		"settings.save": join([]httpserver.ErrorCode{
 			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
-			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "store_unavailable", "auth_required", "auth_recent_auth_required",
+			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "auth_required", "auth_recent_auth_required",
 		}, everyRow),
 		"archive.export": join([]httpserver.ErrorCode{
 			"idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
-			"auth_required", "auth_recent_auth_required", "upgrade_required", "store_unavailable",
+			"auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
-		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
-		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required"}, everyRow),
+		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
+		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
 		"auth.sso":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow),
 	}
 	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
@@ -291,6 +291,46 @@ func TestUnionOfEachRow(t *testing.T) {
 	}
 }
 
+// A row publishes a store code exactly when it can answer it: through an
+// owner mapping the store's error, through its Guard's Codes, or, for
+// store_unavailable, through its replay store on a Keyed row
+// (al8-feed-outage-modes "A store failure reaches the wire through its
+// owner"; build delta "Accounts code").
+func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
+	withAccounts := func(a httpwire.Access) []httpserver.ErrorCode {
+		if a.Class == httpwire.Public {
+			return nil
+		}
+		return append(guardCodes(a), "accounts_unavailable")
+	}
+	for name, tc := range map[string]struct {
+		row   string
+		edit  func(*httpwire.Endpoint)
+		guard func(httpwire.Access) []httpserver.ErrorCode
+		code  httpserver.ErrorCode
+		want  bool
+	}{
+		"a row listing no store owner":           {"jobs.get", nil, guardCodes, "store_unavailable", false},
+		"a row whose owner maps the store error": {"jobs.get", func(ep *httpwire.Endpoint) { ep.Owners = append(ep.Owners, storeOwner()) }, guardCodes, "store_unavailable", true},
+		"a Keyed row, through its replay store":  {"jobs.start", nil, guardCodes, "store_unavailable", true},
+		"a Guard whose Codes omit the accounts":  {"jobs.get", nil, guardCodes, "accounts_unavailable", false},
+		"a Guard whose Codes list the accounts":  {"jobs.get", nil, withAccounts, "accounts_unavailable", true},
+		"a Public row under that Guard":          {"auth.sso", nil, withAccounts, "accounts_unavailable", false},
+		"no Guard":                               {"jobs.get", nil, nil, "accounts_unavailable", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			ep := row(tb, tc.row)
+			if tc.edit != nil {
+				tc.edit(ep)
+			}
+			if got := slices.Contains(httpwire.Union(tb, ep, tc.guard), tc.code); got != tc.want {
+				t.Errorf("%s in the union = %v, want %v", tc.code, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	tb := fixtureTable(t)
 	tb.ClientHeader = ""
@@ -298,7 +338,7 @@ func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "store_unavailable"}, everyRow)
+	want := join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported"}, everyRow)
 	if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
@@ -308,7 +348,7 @@ func TestUnionListRowCarriesItsCursorCodes(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").List = true
 	u := httpwire.Union(tb, row(tb, "jobs.list"), guardCodes)
-	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
+	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 	if !slices.Equal(u, want) {
 		t.Errorf("Union = %v, want %v", u, want)
 	}
@@ -925,7 +965,7 @@ func TestDeriveRefusesAnIncomparableSentinel(t *testing.T) {
 
 func TestUnionOfARawRead(t *testing.T) {
 	tb := fixtureTable(t)
-	addRow(httpwire.Endpoint{Name: "files.get", Method: http.MethodGet, Path: "/file", Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}, DuringOutage: true})(tb)
+	addRow(httpwire.Endpoint{Name: "files.get", Method: http.MethodGet, Path: "/file", Kind: httpwire.Raw, ContentTypes: []string{"text/csv"}})(tb)
 	got, err := httpwire.Derive(tb, guardCodes)
 	if err != nil {
 		t.Fatal(err)

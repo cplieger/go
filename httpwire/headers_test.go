@@ -499,7 +499,7 @@ func TestUnionOfARowWithHeaders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := join([]httpserver.ErrorCode{"bad_query", "bad_header", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
+		want := join([]httpserver.ErrorCode{"bad_query", "bad_header", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 		if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 			t.Errorf("Errors = %v, want %v", e, want)
 		}

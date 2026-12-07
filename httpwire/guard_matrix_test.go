@@ -71,8 +71,8 @@ type matrixGuard struct {
 	wrapped map[string]httpwire.Access
 }
 
-// Codes adds the accounts outage the guard answers for a store-down
-// principal.
+// Codes adds accounts_unavailable, which the guard answers while its
+// account store is down.
 func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
 	if a.Class == httpwire.Public {
 		return nil

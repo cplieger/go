@@ -170,8 +170,7 @@ func (a *API) allowed(r *http.Request) string {
 }
 
 // rowHandler is ep's handler under the binder's order: the cross-origin
-// check on a write, maintenance, the outage, the guard,
-// the principal's credential, the key rate, the held-request cap, then the
+// check on a write, maintenance, the guard, the principal's credential, the key rate, the held-request cap, then the
 // wire version on a write, decoding and the handler. So a refused
 // principal is never decoded and a key over its rate costs no decode.
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
@@ -194,9 +193,6 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		if a.o.guard != nil {
 			h = guarded(a.o.guard, ep, a.table.Catalog, a.table.Schemes, h)
 		}
-	}
-	if a.o.outage != nil && !ep.DuringOutage {
-		h = a.outage(h)
 	}
 	h = a.quieted(ep, h)
 	if isWrite(ep.Method) {
@@ -422,28 +418,6 @@ func (a *API) wireCheck(keyed bool, next http.Handler) http.Handler {
 				a.table.Catalog.WriteError(w, r, &Error{Code: codeWire, Message: "the request was built for another version of this API"})
 				return
 			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// outage answers for the file WithOutage names.
-func (a *API) outage(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch file := a.o.outage(); file {
-		case "":
-		case "accounts":
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeAccounts, Message: "the account store cannot open"})
-			return
-		case "store":
-			// store_unavailable is not PreLookup: it answers in the slot stage.
-			markSlot(r)
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreDown, Message: "the data store cannot open"})
-			return
-		default:
-			a.log().ErrorContext(r.Context(), `httpwire: WithOutage answered a file other than "accounts" or "store"`, "file", file)
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
-			return
 		}
 		next.ServeHTTP(w, r)
 	})

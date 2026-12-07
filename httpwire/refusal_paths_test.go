@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -59,8 +58,6 @@ type driveFixture struct {
 	log     *logSink
 	release chan struct{}
 	version string // the document's Wire-Version
-	outage  string
-	mu      sync.Mutex
 }
 
 func (f *driveFixture) refuse(w http.ResponseWriter, r *http.Request, code httpserver.ErrorCode) {
@@ -234,11 +231,6 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		Below:   func(v string) bool { return v == "0" },
 		Message: func(v string) string { return "install a client newer than " + v },
 	})
-	c.opts["outage"] = httpwire.WithOutage(func() string {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.outage
-	})
 	f.store = newMemStore()
 	c.opts["idempotency"] = httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store, MaxPerCredential: 1, MaxAnswer: 1 << 10})
 	f.log = &logSink{}
@@ -246,12 +238,6 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	api := c.mustBuild(t)
 	f.api = api
 	return f
-}
-
-func (f *driveFixture) setOutage(file string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.outage = file
 }
 
 // ServeHTTP hands the scripted Person-Answer and Handler-Answer to the
@@ -297,8 +283,7 @@ var notDriven = map[string]map[httpserver.ErrorCode]string{
 		"internal_error": "a Keyed row settles every fault after its handler ran as outcome_unknown; the code is every row's",
 	},
 	"auth.sso": {
-		"accounts_unavailable": "a DuringOutage Public row passes the outage and asks for no account; the code is every row's",
-		"internal_error":       "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
+		"internal_error": "a Public Redirect row's handler writes its own answer and no credential is read; the code is every row's",
 	},
 }
 
@@ -407,7 +392,7 @@ func drawAll(t *testing.T) map[httpserver.ErrorCode]bool {
 }
 
 // driveEveryRow draws the codes every row may answer, from the router, the
-// floor, maintenance, the outage, the guard and the binder's write checks;
+// floor, maintenance, the guard and the binder's write checks;
 // a fault before the handler answers internal_not_run, one after it
 // internal_error.
 func driveEveryRow(d *drove, ep httpwire.Endpoint) {
@@ -417,13 +402,6 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 	d.send(ep.Name, "not_found", func(tg *rowTarget) { tg.path += "/x/y" })
 	d.send(ep.Name, "upgrade_required", header("Fixture-Version", "0"))
 	driveQuiet(d, ep.Name, write, tg.method == http.MethodGet && ep.Kind == httpwire.Stream)
-	if !ep.DuringOutage {
-		for file, code := range map[string]httpserver.ErrorCode{"accounts": "accounts_unavailable", "store": "store_unavailable", "bogus": "internal_not_run"} {
-			d.f.setOutage(file)
-			d.send(ep.Name, code, nil)
-		}
-		d.f.setOutage("")
-	}
 	if write {
 		d.send(ep.Name, "wire_mismatch", header("Wire-Version", "other"))
 	}
@@ -521,6 +499,17 @@ func driveKeyed(d *drove) {
 	d.send(row, "idempotency_credential_changed", func(tg *rowTarget) {
 		tg.header = []string{"Idempotency-Key", testKey("other"), hCred, "s:another"}
 	})
+
+	down := strings.Trim(testKey("down"), `"`)
+	d.f.store.setHooks(func(ctx context.Context, key string) {
+		if key == down {
+			<-ctx.Done()
+		}
+	}, nil)
+	d.send(row, "store_unavailable", func(tg *rowTarget) {
+		tg.header = []string{"Idempotency-Key", testKey("down"), hCred, "s:down"}
+	})
+	d.f.store.setHooks(nil, nil)
 
 	big := func(tg *rowTarget) {
 		tg.body, tg.header = `{"kind":"big"}`, []string{"Idempotency-Key", testKey("b"), hCred, "s:big"}

@@ -177,15 +177,6 @@ func TestQuietWritesRefusesBeforeTheGuard(t *testing.T) {
 			t.Errorf("a cross-site write answered %d %s, want cross_origin_refused", rec.Code, rec.Body)
 		}
 	})
-	t.Run("maintenance comes before an outage", func(t *testing.T) {
-		file := "store"
-		o, _ := outageCase(t, &file)
-		api := o.mustBuild(t)
-		mustQuiesce(t, api, httpwire.QuietWrites)
-		if rec := answer(api, writeReq()); !isMaintenance(t, rec) {
-			t.Errorf("a write during an outage answered %d %s, want maintenance", rec.Code, rec.Body)
-		}
-	})
 }
 
 func TestQuiesceRefusesAnUnknownQuiet(t *testing.T) {

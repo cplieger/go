@@ -22,10 +22,6 @@ func TestAFaultBeforeTheHandlerAnswersInternalNotRun(t *testing.T) {
 		"WithCredential answers \"\"": func(f *driveFixture) *httptest.ResponseRecorder {
 			return answer(f, request(http.MethodGet, "/api/jobs", "", hCred, "-"))
 		},
-		"WithOutage names another file": func(f *driveFixture) *httptest.ResponseRecorder {
-			f.setOutage("bogus")
-			return answer(f, request(http.MethodGet, "/api/jobs", ""))
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := send(newDrive(t))

@@ -191,3 +191,17 @@ func TestCatalogSettersAreGone(t *testing.T) {
 		t.Error("Catalog still has frozen")
 	}
 }
+
+// A store outage reaches the wire through the row's owner or its Guard, so
+// no gate answers one for every row.
+func TestOutageGateIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"WithOutage", "API.outage"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.Endpoint]().FieldByName("DuringOutage"); ok {
+		t.Error("Endpoint still has DuringOutage")
+	}
+}

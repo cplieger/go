@@ -98,8 +98,6 @@ type Endpoint struct {
 	// ShownOnce marks an answer carrying a secret shown once; such a row is
 	// never Keyed.
 	ShownOnce bool
-	// DuringOutage keeps the row served while a store file cannot open.
-	DuringOutage bool
 }
 
 // ReasonSet is the reasons one code may carry on a row. Open marks a set the

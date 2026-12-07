@@ -196,8 +196,8 @@ func (s *quietState) leave(in *inflight) {
 }
 
 // quieted is ep's maintenance check, after the client floor and before
-// the outage and the guard, which is safe because the refusal names
-// nothing about the principal. Each admitted request's context carries
+// the guard, which is safe because the refusal names nothing about the
+// principal. Each admitted request's context carries
 // its mark, which context.WithoutCancel keeps.
 func (a *API) quieted(ep *Endpoint, next http.Handler) http.Handler {
 	stream := ep.Kind == Stream
