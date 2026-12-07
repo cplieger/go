@@ -14,6 +14,7 @@ const (
 	tsString       = "string"
 	tsNumber       = "number"
 	tsUndefined    = "undefined"
+	tsBlob         = "globalThis.Blob"
 
 	helperDecodeArray  = "decodeArray"
 	helperDecodeRecord = "decodeRecord"

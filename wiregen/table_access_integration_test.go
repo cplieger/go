@@ -76,6 +76,7 @@ const refused = [
   ["a key on a read", () => notesRead({ id: "n1" }, { key: K })],
   ["an expect no sf-string holds", () => jobsStart(args, { key: K, expect: "a\u0001" })],
   ["setsAccount with replay", () => clientRequest({ ...jobsStartEndpoint.request(args)!, setsAccount: true }, jobsStartEndpoint.decode, { key: K })],
+  ["replay with a bytes body", () => clientRequest({ ...jobsStartEndpoint.request(args)!, body: { kind: "bytes", value: new Blob([]), type: "image/png" } }, jobsStartEndpoint.decode, { key: K })],
 ];
 for (const [name, call] of refused) {
   console.log(name, show(await call()));
@@ -127,6 +128,7 @@ func TestKeyedRowSendsKey(t *testing.T) {
 		"a key on a read" + invalid,
 		"an expect no sf-string holds" + invalid,
 		"setsAccount with replay" + invalid,
+		"replay with a bytes body" + invalid,
 		"0",
 	}
 	for _, transport := range transportFiles {

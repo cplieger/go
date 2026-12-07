@@ -428,6 +428,14 @@ func (b *docBuilder) operation(e *endpoint) map[string]any {
 			kwContent:  map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(e.Request.Name, dirRequest)}},
 		}
 	}
+	if len(e.RequestTypes) > 0 {
+		// The empty schema admits any bytes, which is all the binder checks.
+		content := map[string]any{}
+		for _, t := range e.RequestTypes {
+			content[t] = map[string]any{kwSchema: map[string]any{}}
+		}
+		op["requestBody"] = map[string]any{kwRequired: true, kwContent: content}
+	}
 	responses := map[string]any{}
 	for i, s := range e.successes() {
 		responses[strconv.Itoa(s.Status)] = b.successResponse(e, s, i == 0)

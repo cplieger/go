@@ -44,7 +44,7 @@ export interface FieldRange {
   of: RangeUnit;
 }
 
-/** FileParams names a mounted file's path wildcard. */
+/** FileParams names a stored file by its path segment. */
 export interface FileParams {
   name: string;
 }

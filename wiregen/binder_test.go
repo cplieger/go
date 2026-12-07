@@ -78,7 +78,7 @@ func productBindings() []httpwire.Binding {
 // for the binder's query and header checks; queryBindings binds it.
 func queryTable() *httpwire.Table {
 	tbl := servedTable()
-	withRowsNamed("notes.list", "notes.audit", "notes.save")(tbl)
+	withRowsNamed("notes.list", "notes.audit", "notes.save", "notes.attach", "covers.put")(tbl)
 	return tbl
 }
 
@@ -88,7 +88,9 @@ func queryBindings() []httpwire.Binding {
 		httpwire.Bind("notes.audit", func(context.Context, httpwire.Call[table.NoteParams, none, none, table.AuditHeaders]) (table.Note, error) {
 			return table.Note{}, nil
 		}),
-		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"))
+		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"),
+		stub[table.NoteParams, none, none, table.Note]("notes.attach"),
+		stub[table.NoteParams, none, none, none]("covers.put"))
 }
 
 // servedTable is the fixture table New starts at the pinned httpwire.
@@ -245,6 +247,16 @@ func TestDocumentStartsBinder(t *testing.T) {
 				op["parameters"] = slices.DeleteFunc(slices.Clone(params), func(p any) bool { return obj(p)["name"] == "Fixture-As" })
 			},
 			want: `Headers field "Fixture-As" has no header parameter in the document`,
+		},
+		{
+			name: "a bytes body dropped", method: http.MethodPost, path: "/api/notes/{id}/attachment",
+			edit: func(op map[string]any) { delete(op, "requestBody") },
+			want: "takes a image/png or image/jpeg request body, but the document's operation has none",
+		},
+		{
+			name: "a bytes body's media type dropped", method: http.MethodPost, path: "/api/notes/{id}/attachment",
+			edit: func(op map[string]any) { delete(obj(obj(op["requestBody"])["content"]), "image/jpeg") },
+			want: "the document's request body declares image/png, but the row takes image/png, image/jpeg",
 		},
 		{
 			name: "a conditional row's 304 dropped", method: http.MethodGet, path: "/api/covers/{id}",

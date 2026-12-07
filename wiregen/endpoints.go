@@ -92,6 +92,9 @@ type endpoint struct {
 	// ContentTypes are an endpointRaw endpoint's 2xx media types, one or more,
 	// required there and only there.
 	ContentTypes []string
+	// RequestTypes are a bytes request body's media types; a row with
+	// neither them nor a Request takes no body.
+	RequestTypes []string
 	Summary      string
 	Description  string
 	Errors       []errorRef
@@ -598,18 +601,23 @@ type argField struct {
 // endpointArgs is the arguments object of one endpoint: its path params, its
 // query fields, its body and its header arguments, in that order.
 type endpointArgs struct {
-	body    string // the body's TS type; "" when the endpoint takes none
-	params  []argField
-	query   []argField
-	headers []argField
-	ifMatch bool // takes ifMatch, the tag a read answered
+	body string // the body's TS type; "" when the endpoint takes none
+	// bodyTypes are a bytes body's media types; with more than one, the
+	// caller names the one it sends as bodyType.
+	bodyTypes []string
+	params    []argField
+	query     []argField
+	headers   []argField
+	ifMatch   bool // takes ifMatch, the tag a read answered
 }
 
-// The argument names of an IfMatch row's tag and of a conditional row's
-// validator, which is the parameter after the arguments object.
+// The argument names of an IfMatch row's tag, of a conditional row's
+// validator, which is the parameter after the arguments object, and of a
+// bytes body's media type.
 const (
 	argIfMatch     = "ifMatch"
 	argIfNoneMatch = "ifNoneMatch"
+	argBodyType    = "bodyType"
 )
 
 // argsName is the arguments object's parameter in every generated function
@@ -692,6 +700,9 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 	if e.Request != (Type{}) {
 		args.body = e.Request.Name
 	}
+	if len(e.RequestTypes) > 0 {
+		args.body, args.bodyTypes = tsBlob, e.RequestTypes
+	}
 	for _, h := range e.headers {
 		name := headerArgName(h.Name)
 		if !isValidTSIdent(name) {
@@ -757,6 +768,9 @@ func (a *endpointArgs) members() []argMember {
 	}
 	if a.body != "" {
 		members = append(members, argMember{"body", "Request"})
+	}
+	if len(a.bodyTypes) > 1 {
+		members = append(members, argMember{argBodyType, "RequestTypes"})
 	}
 	for _, f := range a.headers {
 		members = append(members, argMember{f.name, roleHeaders})
@@ -1159,7 +1173,15 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 			member(f.doc, f.name, ts, f.optional)
 		}
 	}
-	if args.body != "" {
+	switch {
+	case len(args.bodyTypes) == 1:
+		member(jsDoc("", "Sent as the request body, as "+args.bodyTypes[0]+"."), "body", args.body, false)
+	case len(args.bodyTypes) > 1:
+		member(jsDoc("", "Sent as the request body, as bodyType."), "body", args.body, false)
+		var types strings.Builder
+		writeQuoted(&types, args.bodyTypes, " | ")
+		member(jsDoc("", "The body's media type."), argBodyType, types.String(), false)
+	case args.body != "":
 		used.typeRef(args.body)
 		member("", "body", args.body, false)
 	}
@@ -1209,7 +1231,12 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	if sendsHeaders {
 		w.WriteString("      headers,\n")
 	}
-	if args.body != "" {
+	switch {
+	case len(args.bodyTypes) == 1:
+		w.WriteString("      body: { kind: \"bytes\", value: args.body, type: \"" + tsStringLiteral(args.bodyTypes[0]) + "\" },\n")
+	case len(args.bodyTypes) > 1:
+		w.WriteString("      body: { kind: \"bytes\", value: args.body, type: args." + argBodyType + " },\n")
+	case args.body != "":
 		w.WriteString("      body: { kind: \"json\", value: args.body },\n")
 	}
 	w.WriteString("      answers: " + answersLiteral(e) + ",\n")
@@ -1364,7 +1391,7 @@ func (g *generator) endpointResult(e *endpoint, st *clientState) (tsType, decode
 	for i, s := range successes {
 		if e.Kind == endpointRaw && i == 0 {
 			st.blob = true
-			bodies[i] = successBody{tsType: "globalThis.Blob", call: "decodeBlob(v)"}
+			bodies[i] = successBody{tsType: tsBlob, call: "decodeBlob(v)"}
 			continue
 		}
 		bodies[i] = g.jsonBody(s, st)

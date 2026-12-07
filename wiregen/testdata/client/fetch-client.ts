@@ -27,7 +27,9 @@ export interface EndpointSpec<S extends number = number, M extends HttpMethod = 
   // The operation's method and path pattern as the document lists it.
   readonly route: string;
   readonly headers?: Readonly<Record<string, string>>;
-  readonly body?: { readonly kind: "json"; readonly value: unknown };
+  readonly body?:
+    | { readonly kind: "json"; readonly value: unknown }
+    | { readonly kind: "bytes"; readonly value: Blob; readonly type: string };
   readonly answers: Readonly<Record<S, AnswerShape>>;
   readonly setsAccount?: true;
   readonly ifNoneMatch?: undefined;
@@ -134,12 +136,13 @@ function onRoute(spec: StorableSpec): boolean {
 // What a call sends from the live spec and its options, or undefined for
 // one rule 1 makes invalid: a method and path off the spec's route, a body
 // that does not serialize, a Keyed spec without a well-formed key, a key on
-// any other spec, setsAccount beside replay, an expect no sf-string holds.
+// any other spec, replay beside setsAccount or a bytes body, an expect no
+// sf-string holds.
 function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined): Sent | undefined {
   if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined) || !onRoute(spec)) {
     return undefined;
   }
-  if (spec.setsAccount !== undefined && spec.replay !== undefined) {
+  if (spec.replay !== undefined && (spec.setsAccount !== undefined || spec.body?.kind === "bytes")) {
     return undefined;
   }
   const headers: Record<string, string> = { ...spec.headers };
@@ -156,9 +159,13 @@ function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined
     }
     headers["Account-Expect"] = expect;
   }
+  if (spec.body?.kind === "bytes") {
+    return { method: spec.method, path: spec.path, headers, body: { data: spec.body.value, type: spec.body.type } };
+  }
   try {
-    const body = spec.body === undefined ? undefined : JSON.stringify(spec.body.value);
-    return { method: spec.method, path: spec.path, headers, body };
+    // JSON.stringify answers undefined for a value JSON cannot hold, such as undefined itself.
+    const data = spec.body === undefined ? undefined : (JSON.stringify(spec.body.value) as string | undefined);
+    return { method: spec.method, path: spec.path, headers, body: data === undefined ? undefined : { data, type: JSON_TYPE } };
   } catch {
     return undefined;
   }
@@ -168,7 +175,7 @@ type Sent = {
   readonly method: HttpMethod;
   readonly path: string;
   readonly headers: Record<string, string>;
-  readonly body: string | undefined;
+  readonly body: { readonly data: string | Blob; readonly type: string } | undefined;
 };
 
 // A conditional GET's result widens by this arm, so ClientResult leaves it
@@ -247,8 +254,8 @@ async function exchange<T, E extends string>(
   const answers = spec.answers;
   const init: RequestInit = { method, headers };
   if (req.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    init.body = req.body;
+    headers["Content-Type"] = req.body.type;
+    init.body = req.body.data;
   }
   if (!isRead(method)) {
     headers["Wire-Version"] = sentWire;

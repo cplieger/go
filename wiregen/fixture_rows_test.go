@@ -41,6 +41,14 @@ func extraRows() []httpwire.Endpoint {
 			Params: reflect.TypeFor[table.NoteParams](), Access: fixtureSession,
 		},
 		{
+			Name: "notes.attach", Method: http.MethodPost, Path: "/notes/{id}/attachment", Summary: "Attach an image", Description: "Attaches a PNG or JPEG image to a note.",
+			Params: reflect.TypeFor[table.NoteParams](), RequestTypes: []string{"image/png", "image/jpeg"}, Response: reflect.TypeFor[table.Note](), Access: fixtureSession,
+		},
+		{
+			Name: "covers.put", Method: http.MethodPut, Path: "/covers/{id}", Summary: "Replace a cover", Description: "Stores a note's cover as a WebP image.",
+			Params: reflect.TypeFor[table.NoteParams](), RequestTypes: []string{"image/webp"}, Access: fixtureSession,
+		},
+		{
 			Name: "notes.recent", Method: http.MethodGet, Path: "/recent", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
 			Response: reflect.TypeFor[[]table.Note](), Access: fixtureSession, Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Personal: true,
 		},

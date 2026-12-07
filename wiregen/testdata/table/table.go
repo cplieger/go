@@ -28,7 +28,7 @@ type NoteParams struct {
 	ID NoteID `json:"id"`
 }
 
-// FileParams names a mounted file's path wildcard.
+// FileParams names a stored file by its path segment.
 type FileParams struct {
 	Name FileName `json:"name"`
 }
