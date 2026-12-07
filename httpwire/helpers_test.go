@@ -2,10 +2,12 @@ package httpwire_test
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -52,4 +54,44 @@ func fieldEqual(a, b httpwire.FieldError) bool {
 func rangeEqual(a, b httpwire.FieldRange) bool {
 	same := func(x, y *int64) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	return a.Of == b.Of && same(a.Min, b.Min) && same(a.Max, b.Max)
+}
+
+// newCatalog is NewCatalog(specs), failing t on a refusal.
+func newCatalog(t testing.TB, specs map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+	t.Helper()
+	c, err := httpwire.NewCatalog(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// builtins is the catalog of only httpwire's and httpserver's codes, for a
+// table built outside a test; a catalog never changes, so one is shared.
+var builtins = mustCatalog(nil)
+
+// mustCatalog is NewCatalog(specs), panicking on a refusal, for a table
+// built where no test is in scope.
+func mustCatalog(specs map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+	c, err := httpwire.NewCatalog(specs)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
+// merged is ms in one map, a later map's entry replacing an earlier one's.
+func merged(ms ...map[httpserver.ErrorCode]httpwire.Spec) map[httpserver.ErrorCode]httpwire.Spec {
+	out := map[httpserver.ErrorCode]httpwire.Spec{}
+	for _, m := range ms {
+		maps.Copy(out, m)
+	}
+	return out
+}
+
+// builtinSpec is a built-in code's entry with remediation words and detail
+// type, for an app giving that code its own.
+func builtinSpec(code httpserver.ErrorCode, words string, detail reflect.Type) httpwire.Spec {
+	s, _ := builtins.Lookup(code)
+	return httpwire.Spec{Status: s.Status, Remediation: words, NoEffect: s.NoEffect, PreLookup: builtins.PreLookup(code), Detail: detail}
 }

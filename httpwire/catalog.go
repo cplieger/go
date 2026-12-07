@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -122,194 +121,98 @@ var serverPreLookup = map[httpserver.ErrorCode]bool{
 	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
 }
 
+// Spec is one code's catalog entry. PreLookup marks a code answered before
+// the binder reads a Keyed row's idempotency slot, as every code a Guard
+// declares must be; it implies NoEffect. Detail, when set, is the struct type
+// an Error answering the code may carry as its Detail.
+type Spec struct {
+	Detail      reflect.Type
+	Remediation string
+	Status      int
+	NoEffect    bool
+	PreLookup   bool
+}
+
 // Catalog is the one code table of an app's listeners: every code any layer
-// answers, with its status and remediation. It is safe for concurrent use.
-// Once New builds an API serving it, every change answers an error.
+// answers, with its status and remediation. It never changes once built, so
+// it is safe for concurrent use.
 type Catalog struct {
-	specs   map[httpserver.ErrorCode]httpserver.CodeSpec // each code as it was added
-	words   map[httpserver.ErrorCode]string              // the app's remediation, replacing the added one
-	details map[httpserver.ErrorCode]reflect.Type
-	pre     map[httpserver.ErrorCode]bool
-	mu      sync.RWMutex
-	// frozen is set once an API serves the catalog: New checked its flags
-	// against the document, so they hold for that Wire-Version's life.
-	frozen bool
+	specs map[httpserver.ErrorCode]Spec
 }
 
-var errFrozen = errors.New("httpwire: the catalog serves an API, so it no longer changes")
-
-// NewCatalog returns a catalog holding httpwire's own codes and every code of
-// httpserver.CodeSpecs.
-func NewCatalog() *Catalog {
-	c := &Catalog{specs: maps.Clone(libraryCodes), words: map[httpserver.ErrorCode]string{}, details: map[httpserver.ErrorCode]reflect.Type{}, pre: map[httpserver.ErrorCode]bool{}}
-	maps.Copy(c.specs, httpserver.CodeSpecs())
-	for _, code := range preLookupCodes {
-		c.pre[code] = true
-	}
-	maps.Copy(c.pre, serverPreLookup)
-	return c
-}
-
-// PreLookup reports whether code is answered before the binder reads a
-// Keyed row's idempotency slot, so it says nothing about the slot: a
-// document publishes it as pre_lookup. It implies NoEffect.
-func (c *Catalog) PreLookup(code httpserver.ErrorCode) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.pre[code]
-}
-
-// SetPreLookup flags an app's code PreLookup, as every code a Guard
-// declares must be. It refuses a code not in the catalog, one without
-// NoEffect, and httpwire's and httpserver's codes, whose flag is fixed.
-func (c *Catalog) SetPreLookup(code httpserver.ErrorCode) error {
-	_, lib := libraryCodes[code]
-	_, srv := serverPreLookup[code]
-	if lib || srv {
-		return fmt.Errorf("httpwire: code %q is a library code, whose PreLookup is fixed", code)
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.frozen {
-		return errFrozen
-	}
-	s, ok := c.specs[code]
-	switch {
-	case !ok:
-		return fmt.Errorf("httpwire: code %q is not in the catalog", code)
-	case !s.NoEffect:
-		return fmt.Errorf("httpwire: code %q is not NoEffect, which PreLookup implies", code)
-	}
-	c.pre[code] = true
-	return nil
-}
-
-// Add adds an app's own code. It refuses a code already in the catalog, a
-// code outside the grammar, a status outside 400 to 599, and a remediation
-// that is empty, over 4 KiB or more than one line of valid UTF-8.
-func (c *Catalog) Add(code httpserver.ErrorCode, s httpserver.CodeSpec) error {
-	if err := checkSpec(code, s); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.frozen {
-		return errFrozen
-	}
-	if _, ok := c.specs[code]; ok {
-		return fmt.Errorf("httpwire: code %q is already in the catalog", code)
-	}
-	c.specs[code] = s
-	return nil
-}
-
-// AddOwned adds the codes another module answers itself, under Add's rules.
-// A code already present with the identical spec is skipped, so a module may
-// add its codes twice; one present with another spec is refused. A refusal
-// adds none of specs.
-func (c *Catalog) AddOwned(specs map[httpserver.ErrorCode]httpserver.CodeSpec) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.frozen {
-		return errFrozen
-	}
+// NewCatalog returns the catalog of httpwire's own codes, every code of
+// httpserver.CodeSpecs, and specs: the app's own codes and those of the
+// libraries it serves, and its words or detail type for a built-in code. It
+// refuses a code outside the grammar, a status outside 400 to 599, a
+// remediation that is empty, over 4 KiB or more than one line of valid
+// UTF-8, PreLookup without NoEffect, a Detail that is not a struct or sits on
+// internal_error, and a built-in code given another status, NoEffect or
+// PreLookup. Every refusal is named in the one error.
+func NewCatalog(specs map[httpserver.ErrorCode]Spec) (*Catalog, error) {
+	c := &Catalog{specs: builtinSpecs()}
 	var errs []error
-	add := map[httpserver.ErrorCode]httpserver.CodeSpec{}
 	for _, code := range slices.Sorted(maps.Keys(specs)) {
 		s := specs[code]
 		if err := checkSpec(code, s); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if have, ok := c.specs[code]; ok {
-			if have != s {
-				errs = append(errs, fmt.Errorf("httpwire: code %q is in the catalog as %+v, not %+v", code, have, s))
-			}
+		if have, ok := c.specs[code]; ok && (have.Status != s.Status || have.NoEffect != s.NoEffect || have.PreLookup != s.PreLookup) {
+			errs = append(errs, fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v", code, have.Status, have.NoEffect, have.PreLookup))
 			continue
 		}
-		add[code] = s
+		c.specs[code] = s
 	}
 	if len(errs) > 0 {
-		return errors.Join(errs...)
+		return nil, errors.Join(errs...)
 	}
-	maps.Copy(c.specs, add)
-	return nil
+	return c, nil
 }
 
-// SetRemediation replaces the remediation of a code already in the catalog,
-// keeping its status: the app's words for a library's code. It refuses an
-// unknown code and a remediation Add would refuse.
-func (c *Catalog) SetRemediation(code httpserver.ErrorCode, remediation string) error {
-	if err := checkLine(remediation); err != nil {
-		return fmt.Errorf("httpwire: code %q: %w", code, err)
+func builtinSpecs() map[httpserver.ErrorCode]Spec {
+	out := map[httpserver.ErrorCode]Spec{}
+	for _, set := range []map[httpserver.ErrorCode]httpserver.CodeSpec{libraryCodes, httpserver.CodeSpecs()} {
+		for code, s := range set {
+			out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, PreLookup: serverPreLookup[code] || slices.Contains(preLookupCodes, code)}
+		}
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.frozen {
-		return errFrozen
-	}
-	if _, ok := c.specs[code]; !ok {
-		return fmt.Errorf("httpwire: code %q is not in the catalog", code)
-	}
-	c.words[code] = remediation
-	return nil
+	return out
 }
 
-// SetDetail declares the struct type F as code's detail: an Error answering
-// code may carry an F as its Detail. It refuses an F that is not a struct, a
-// code not in the catalog, internal_error, and a code that already has a
-// detail type.
-func SetDetail[F any](c *Catalog, code httpserver.ErrorCode) error {
-	t := reflect.TypeFor[F]()
-	if t.Kind() != reflect.Struct {
-		return fmt.Errorf("httpwire: code %q: detail type %s is not a struct", code, t)
-	}
-	if code == codeInternal {
-		return fmt.Errorf("httpwire: code %q carries no detail", code)
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.frozen {
-		return errFrozen
-	}
-	if _, ok := c.specs[code]; !ok {
-		return fmt.Errorf("httpwire: code %q is not in the catalog", code)
-	}
-	if have, ok := c.details[code]; ok {
-		return fmt.Errorf("httpwire: code %q already has the detail type %s", code, have)
-	}
-	c.details[code] = t
-	return nil
+// PreLookup reports whether code is answered before the binder reads a
+// Keyed row's idempotency slot, so it says nothing about the slot: a
+// document publishes it as pre_lookup. It implies NoEffect.
+func (c *Catalog) PreLookup(code httpserver.ErrorCode) bool {
+	return c.specs[code].PreLookup
 }
 
-// Detail returns the detail type SetDetail declared for code.
+// Detail returns code's Spec.Detail.
 func (c *Catalog) Detail(code httpserver.ErrorCode) (reflect.Type, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	t, ok := c.details[code]
-	return t, ok
+	t := c.specs[code].Detail
+	return t, t != nil
 }
 
 // Lookup returns code's status and remediation.
 func (c *Catalog) Lookup(code httpserver.ErrorCode) (httpserver.CodeSpec, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
 	s, ok := c.specs[code]
-	if w, set := c.words[code]; set {
-		s.Remediation = w
-	}
-	return s, ok
+	return httpserver.CodeSpec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}, ok
 }
 
-func checkSpec(code httpserver.ErrorCode, s httpserver.CodeSpec) error {
+func checkSpec(code httpserver.ErrorCode, s Spec) error {
 	if !isCode(string(code)) || len(code) > maxEnvelopeString {
 		return fmt.Errorf("httpwire: %q is not a code: one or more of a-z, 0-9 and _", textsafe.SanitizeSingleLineBounded(string(code), maxReason))
 	}
-	if code == httpserver.InvalidErrorCode {
+	switch {
+	case code == httpserver.InvalidErrorCode:
 		return fmt.Errorf("httpwire: %q is httpserver's substitute for a malformed code", code)
-	}
-	if s.Status < 400 || s.Status > 599 {
+	case s.Status < 400 || s.Status > 599:
 		return fmt.Errorf("httpwire: code %q: status %d is not an error status", code, s.Status)
+	case s.PreLookup && !s.NoEffect:
+		return fmt.Errorf("httpwire: code %q is PreLookup without NoEffect, which PreLookup implies", code)
+	case s.Detail != nil && s.Detail.Kind() != reflect.Struct:
+		return fmt.Errorf("httpwire: code %q: detail type %s is not a struct", code, s.Detail)
+	case s.Detail != nil && code == codeInternal:
+		return fmt.Errorf("httpwire: code %q carries no detail", code)
 	}
 	if err := checkLine(s.Remediation); err != nil {
 		return fmt.Errorf("httpwire: code %q: %w", code, err)
@@ -440,7 +343,7 @@ func (c *Catalog) envelope(r *http.Request, e *Error) (env Envelope, status int)
 }
 
 // encodeDetail answers e's detail as a JSON object within boundDetail's
-// bounds, or why it breaks them or the type SetDetail declared for e's code.
+// bounds, or why it breaks them or its code's Spec.Detail.
 func (c *Catalog) encodeDetail(e *Error) (detail json.RawMessage, problem string) {
 	if e.Detail == nil {
 		return nil, ""
@@ -577,10 +480,4 @@ func logErrorContext(ctx context.Context, msg string, args ...any) {
 		l = slog.Default()
 	}
 	l.ErrorContext(ctx, msg, args...)
-}
-
-func (c *Catalog) freeze() {
-	c.mu.Lock()
-	c.frozen = true
-	c.mu.Unlock()
 }

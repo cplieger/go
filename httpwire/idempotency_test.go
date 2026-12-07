@@ -50,18 +50,18 @@ type (
 	}
 )
 
+// keyedSpecs is keyedTable's codes beside the fixture's.
+var keyedSpecs = map[httpserver.ErrorCode]httpwire.Spec{
+	"queue_full":      {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true},
+	"outcome_unknown": {Status: http.StatusBadGateway, Remediation: "Read the jobs first."},
+}
+
 // keyedTable holds Keyed rows of each shape: one with two success
 // statuses, one with a Result read and one without, an IfMatch one, and
 // rows that are not Keyed.
 func keyedTable(t testing.TB) *httpwire.Table {
 	t.Helper()
-	c := fixtureCatalog(t)
-	if err := c.Add("queue_full", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetRemediation("outcome_unknown", "Read the jobs first."); err != nil {
-		t.Fatal(err)
-	}
+	c := fixtureCatalog(t, keyedSpecs)
 	jobCodes := []httpserver.ErrorCode{"queue_full", "outcome_unknown"}
 	return &httpwire.Table{
 		Schemes: fixtureSchemes(),

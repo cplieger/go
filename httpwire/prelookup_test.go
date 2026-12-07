@@ -39,7 +39,7 @@ var serverPreLookupWant = map[httpserver.ErrorCode]bool{
 // catalog holds, httpserver's included: a chain code httpserver does not
 // flag NoEffect is not PreLookup.
 func TestPreLookupImpliesNoEffect(t *testing.T) {
-	c := httpwire.NewCatalog()
+	c := newCatalog(t, nil)
 	for _, code := range httpwire.CatalogCodes(c) {
 		if spec, _ := c.Lookup(code); c.PreLookup(code) && !spec.NoEffect {
 			t.Errorf("%q is PreLookup but not NoEffect", code)
@@ -48,7 +48,7 @@ func TestPreLookupImpliesNoEffect(t *testing.T) {
 }
 
 func TestEveryServerCodeIsClassified(t *testing.T) {
-	c := httpwire.NewCatalog()
+	c := newCatalog(t, nil)
 	for code := range httpserver.CodeSpecs() {
 		if _, ok := httpwire.ServerPreLookup[code]; !ok {
 			t.Errorf("httpserver's code %q has no PreLookup classification in httpwire", code)
@@ -84,7 +84,7 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		"idempotency_record_expired": false, "idempotency_in_flight": false, "outcome_unknown": false,
 		"stale_version": false, "upload_over_cap": false,
 	}
-	c := httpwire.NewCatalog()
+	c := newCatalog(t, nil)
 	for _, code := range httpwire.CatalogCodes(c) {
 		if _, server := httpserver.CodeSpecs()[code]; server {
 			continue
@@ -101,34 +101,6 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		if c.PreLookup(code) && !spec.NoEffect {
 			t.Errorf("%q is PreLookup without NoEffect; the flag implies NoEffect", code)
 		}
-	}
-}
-
-func TestSetPreLookup(t *testing.T) {
-	c := httpwire.NewCatalog()
-	for code, s := range map[httpserver.ErrorCode]httpserver.CodeSpec{
-		"auth_required": {Status: http.StatusUnauthorized, Remediation: "Sign in.", NoEffect: true},
-		"job_busy":      {Status: http.StatusConflict, Remediation: "Wait."},
-	} {
-		if err := c.Add(code, s); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := c.SetPreLookup("auth_required"); err != nil || !c.PreLookup("auth_required") {
-		t.Errorf("SetPreLookup(auth_required) = %v, PreLookup %v; want nil, true", err, c.PreLookup("auth_required"))
-	}
-	for code, why := range map[httpserver.ErrorCode]string{
-		"job_busy":       "a code without NoEffect",
-		"nowhere":        "a code not in the catalog",
-		"bad_query":      "httpwire's own code",
-		"internal_error": "httpserver's code",
-	} {
-		if err := c.SetPreLookup(code); err == nil {
-			t.Errorf("SetPreLookup(%q) = nil; want a refusal of %s", code, why)
-		}
-	}
-	if c.PreLookup("job_busy") || c.PreLookup("bad_query") {
-		t.Error("a refused SetPreLookup flagged its code")
 	}
 }
 

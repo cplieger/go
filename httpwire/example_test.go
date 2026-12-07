@@ -62,9 +62,14 @@ const itemDoc = `{
 // its type, and a value outside its bounds names no resource, so it answers
 // invalid_path without running the handler.
 func ExampleNew() {
+	catalog, err := httpwire.NewCatalog(nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	table := &httpwire.Table{
 		Prefix:  "/api",
-		Catalog: httpwire.NewCatalog(),
+		Catalog: catalog,
 		Endpoints: []httpwire.Endpoint{{
 			Name: "items.get", Method: http.MethodGet, Path: "/items/{id}",
 			Summary: "Read an item", Description: "Reads one item.",
@@ -111,8 +116,13 @@ type adminStatus struct {
 // an app the listener is ownersock.Listen's, which admits only the server's
 // own user, so the rows are Public: the socket is their admission.
 func ExampleNew_adminSocket() {
+	catalog, err := httpwire.NewCatalog(nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	table := &httpwire.Table{
-		Catalog: httpwire.NewCatalog(),
+		Catalog: catalog,
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "admin.status", Method: http.MethodGet, Path: "/status",

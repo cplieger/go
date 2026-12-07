@@ -18,7 +18,7 @@ func prefixTable() *httpwire.Table {
 			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public,
 		}
 	}
-	return &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog(), Endpoints: []httpwire.Endpoint{
+	return &httpwire.Table{Prefix: "/api", Catalog: builtins, Endpoints: []httpwire.Endpoint{
 		raw("notes.read", "/notes", "Read the notes", "Reads the notes."),
 		raw("notes.again", "/api/notes", "Read the notes again", "Reads the notes again."),
 	}}

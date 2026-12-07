@@ -106,9 +106,7 @@ var (
 func errorAPI(t *testing.T, err error) (*httpwire.API, *logSink) {
 	t.Helper()
 	c := newCase(t)
-	if e := c.tb.Catalog.Add("jobs_down", httpserver.CodeSpec{Status: http.StatusServiceUnavailable, Remediation: "Retry later."}); e != nil {
-		t.Fatal(e)
-	}
+	c.tb.Catalog = fixtureCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{"jobs_down": {Status: http.StatusServiceUnavailable, Remediation: "Retry later."}})
 	down := &httpwire.Owner{
 		Name:      "runner",
 		Codes:     []httpwire.OwnerCode{{Err: errJobsDown, Code: "jobs_down"}},

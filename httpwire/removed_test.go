@@ -31,7 +31,7 @@ func TestKeyedRawAndOversizeAreGone(t *testing.T) {
 			t.Errorf("KeptAnswer still has %s", field)
 		}
 	}
-	if slices.Contains(httpwire.CatalogCodes(httpwire.NewCatalog()), "idempotency_answer_too_large") {
+	if slices.Contains(httpwire.CatalogCodes(newCatalog(t, nil)), "idempotency_answer_too_large") {
 		t.Error("the catalog still holds idempotency_answer_too_large")
 	}
 }
@@ -172,5 +172,22 @@ func TestUnkeyedOutcomesCheckIsGone(t *testing.T) {
 		if path, ok := declared[name]; ok {
 			t.Errorf("%s: %s is still declared", path, name)
 		}
+	}
+}
+
+// A catalog is built whole in one NewCatalog call, so nothing changes it
+// after.
+func TestCatalogSettersAreGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"Catalog.SetPreLookup", "Catalog.Add", "Catalog.AddOwned", "Catalog.SetRemediation",
+		"SetDetail", "Catalog.freeze", "errFrozen",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.Catalog]().FieldByName("frozen"); ok {
+		t.Error("Catalog still has frozen")
 	}
 }

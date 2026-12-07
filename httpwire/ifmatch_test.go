@@ -47,7 +47,7 @@ func ifMatchDoc(t *testing.T) []byte {
 // If-Match, and a write carrying a tag in its body.
 func ifMatchTable() *httpwire.Table {
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: httpwire.NewCatalog(),
+		Prefix: "/api", Catalog: builtins,
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note",

@@ -28,9 +28,13 @@ npx jsr add @cplieger/httpwire  # or: npm i @cplieger/httpwire
 ## Usage
 
 ```go
+catalog, err := httpwire.NewCatalog(nil)
+if err != nil {
+	return err
+}
 table := &httpwire.Table{
 	Prefix:  "/api",
-	Catalog: httpwire.NewCatalog(),
+	Catalog: catalog,
 	Endpoints: []httpwire.Endpoint{{
 		Name: "items.get", Method: http.MethodGet, Path: "/items/{id}",
 		Summary: "Read an item", Description: "Reads one item.",
@@ -53,7 +57,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `CheckHeaders` checks a `Headers` struct as `Derive` does, and `HeaderFields` describes its fields as header parameters.
 - `Bounds`, `IntBound`, `IdempotencyKeyMin`, `IdempotencyKeyMax` and `PersonOnlyDescription` give a generator the library's own wire bounds and texts.
 - `New` and its `With*` options build an `API`, which serves the table and quiesces through `Quiesce`.
-- `Catalog`, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `httpserver.ErrorCode`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
+- `Catalog`, built whole by `NewCatalog` from each code's `Spec`, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `httpserver.ErrorCode`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
 - `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Tag`, `OpenToken`, `Idempotency`, `IdempotencyStore`, `HolderSum`, `CredentialSum`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles, tags and replays.
 - `ParseSchema`, `WireVersion` and the `Pattern*` constants read the document.
 - `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds, and `Sentinels`.

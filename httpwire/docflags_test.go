@@ -1,11 +1,9 @@
 package httpwire_test
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -37,20 +35,6 @@ func TestNewRefusesADocumentDisagreeingOnCodeFlags(t *testing.T) {
 				t.Errorf("New = %v, want the published not_found refused", err)
 			}
 		})
-	}
-}
-
-// A catalog an API serves no longer changes, so the flags New checked hold
-// for the life of its Wire-Version.
-func TestACatalogServingAnAPIIsFixed(t *testing.T) {
-	c := newCase(t)
-	c.mustBuild(t)
-	cat := c.tb.Catalog
-	if err := cat.Add("late_code", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Retry."}); err == nil {
-		t.Error("Add changed a catalog an API serves")
-	}
-	if err := cat.SetRemediation("job_busy", "Other words."); err == nil {
-		t.Error("SetRemediation changed a catalog an API serves")
 	}
 }
 

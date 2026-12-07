@@ -34,7 +34,7 @@ type Error struct {
 	Code     httpserver.ErrorCode
 	Message  string
 	// Detail is nil or Code's typed detail, a value of exactly the type
-	// SetDetail declared for Code. It is written with every string, member
+	// Code's Spec.Detail names. It is written with every string, member
 	// names included, cleaned to one line of at most 512 bytes; one over 100
 	// members per object or items per array, depth 8 (the detail is 1) or
 	// 4 KiB as RFC 8785 encodes it answers internal_error.

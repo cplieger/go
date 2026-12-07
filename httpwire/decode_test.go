@@ -108,7 +108,7 @@ func decodeDoc(t *testing.T) []byte {
 // stands between a request and its decode.
 func decodeTable() *httpwire.Table {
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: httpwire.NewCatalog(), MaxBody: 512,
+		Prefix: "/api", Catalog: builtins, MaxBody: 512,
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "items.get", Method: http.MethodGet, Path: "/items/{kind}/{n}", Summary: "Read an item", Description: "Reads one item.",

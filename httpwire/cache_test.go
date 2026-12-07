@@ -24,7 +24,7 @@ func cacheHandler(cc string) http.HandlerFunc {
 		case "404":
 			w.WriteHeader(http.StatusNotFound)
 		case "error":
-			httpwire.NewCatalog().WriteError(w, r, &httpwire.Error{Code: "not_found", Message: "gone"})
+			builtins.WriteError(w, r, &httpwire.Error{Code: "not_found", Message: "gone"})
 		default:
 			w.Header().Set("ETag", `"v1"`)
 			w.Header().Set("Content-Type", "image/webp")
@@ -118,7 +118,7 @@ func TestJSONAndRefusalsAreNoStore(t *testing.T) {
 func TestWriteErrorIsNoStore(t *testing.T) {
 	rec := httptest.NewRecorder()
 	rec.Header().Set("Cache-Control", "public, max-age=60")
-	httpwire.NewCatalog().WriteError(rec, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
+	newCatalog(t, nil).WriteError(rec, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", got)
 	}

@@ -251,7 +251,7 @@ func TestOutcomeUnknownUnion(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ep := httpwire.Endpoint{Name: "jobs.go", Method: http.MethodPost, Path: "/jobs", Keyed: tc.keyed, Owners: tc.owners, Access: session}
-			if u := httpwire.Union(&httpwire.Table{Catalog: httpwire.NewCatalog()}, &ep, nil); slices.Contains(u, "outcome_unknown") != tc.want {
+			if u := httpwire.Union(&httpwire.Table{Catalog: newCatalog(t, nil)}, &ep, nil); slices.Contains(u, "outcome_unknown") != tc.want {
 				t.Errorf("outcome_unknown in the union %q is %v, want %v", u, !tc.want, tc.want)
 			}
 		})
@@ -322,9 +322,9 @@ func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
 // partialJobs adds job_partial, a code whose refusal follows an effect, to
 // jobs.quick's union.
 func partialJobs(tb *httpwire.Table) {
-	if err := tb.Catalog.Add("job_partial", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Read the job first."}); err != nil {
-		panic(err)
-	}
+	tb.Catalog = mustCatalog(merged(fixtureSpecs(), keyedSpecs, map[httpserver.ErrorCode]httpwire.Spec{
+		"job_partial": {Status: http.StatusConflict, Remediation: "Read the job first."},
+	}))
 	q := row(tb, "jobs.quick")
 	q.Codes = append(q.Codes, "job_partial")
 }

@@ -78,65 +78,29 @@ func detailDepth(d int) string {
 
 func detailCatalog(t testing.TB) *httpwire.Catalog {
 	t.Helper()
-	c := httpwire.NewCatalog()
-	for code, spec := range map[httpserver.ErrorCode]httpserver.CodeSpec{
-		"arr_queued":  {Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry."},
+	return newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+		"arr_queued":  {Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry.", Detail: reflect.TypeFor[queueDetail]()},
 		"arr_refused": {Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."},
-		"arr_listed":  {Status: http.StatusConflict, Remediation: "Retry."},
-		"arr_failing": {Status: http.StatusConflict, Remediation: "Retry."},
-		"arr_raw":     {Status: http.StatusConflict, Remediation: "Retry."},
-	} {
-		if err := c.Add(code, spec); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, err := range []error{
-		httpwire.SetDetail[queueDetail](c, "arr_queued"),
-		httpwire.SetDetail[listDetail](c, "arr_listed"),
-		httpwire.SetDetail[failDetail](c, "arr_failing"),
-		httpwire.SetDetail[rawDetail](c, "arr_raw"),
-	} {
-		if err != nil {
-			t.Fatalf("SetDetail: %v", err)
-		}
-	}
-	return c
+		"arr_listed":  {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[listDetail]()},
+		"arr_failing": {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[failDetail]()},
+		"arr_raw":     {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[rawDetail]()},
+	})
 }
 
-func TestSetDetail(t *testing.T) {
+func TestDetail(t *testing.T) {
 	c := detailCatalog(t)
-	t.Run("declared", func(t *testing.T) {
-		if got, ok := c.Detail("arr_queued"); !ok || got != reflect.TypeFor[queueDetail]() {
-			t.Errorf("Detail(arr_queued) = %v, %v; want queueDetail, true", got, ok)
-		}
-	})
-	t.Run("undeclared", func(t *testing.T) {
-		for _, code := range []httpserver.ErrorCode{"arr_refused", "not_found", "no_such_code"} {
-			if got, ok := c.Detail(code); ok || got != nil {
-				t.Errorf("Detail(%s) = %v, %v; want none", code, got, ok)
-			}
-		}
-	})
-	refusals := []struct {
-		set  func() error
-		name string
+	for _, tc := range []struct {
 		code httpserver.ErrorCode
+		want reflect.Type
 	}{
-		{func() error { return httpwire.SetDetail[queueDetail](c, "no_such_code") }, "code_not_in_catalog", "no_such_code"},
-		{func() error { return httpwire.SetDetail[queueDetail](c, "internal_error") }, "internal_error", "internal_error"},
-		{func() error { return httpwire.SetDetail[otherDetail](c, "arr_queued") }, "declared_twice", "arr_queued"},
-		{func() error { return httpwire.SetDetail[string](c, "arr_refused") }, "not_a_struct", "arr_refused"},
-		{func() error { return httpwire.SetDetail[*queueDetail](c, "arr_refused") }, "pointer_to_struct", "arr_refused"},
-		{func() error { return httpwire.SetDetail[any](c, "arr_refused") }, "interface", "arr_refused"},
-	}
-	for _, tc := range refusals {
-		t.Run(tc.name, func(t *testing.T) {
-			before, had := c.Detail(tc.code)
-			if err := tc.set(); err == nil {
-				t.Error("SetDetail succeeded; want a refusal")
-			}
-			if got, ok := c.Detail(tc.code); got != before || ok != had {
-				t.Errorf("Detail(%s) = %v, %v after the refusal; want %v, %v", tc.code, got, ok, before, had)
+		{"arr_queued", reflect.TypeFor[queueDetail]()},
+		{"arr_refused", nil},
+		{"not_found", nil},
+		{"no_such_code", nil},
+	} {
+		t.Run(string(tc.code), func(t *testing.T) {
+			if got, ok := c.Detail(tc.code); got != tc.want || ok != (tc.want != nil) {
+				t.Errorf("Detail = %v, %v; want %v", got, ok, tc.want)
 			}
 		})
 	}

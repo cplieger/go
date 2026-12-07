@@ -16,8 +16,6 @@ var FieldCodes = []string{FieldCodeMalformed, FieldCodeRequired, FieldCodeUnknow
 
 // CatalogCodes answers every code c holds, sorted.
 func CatalogCodes(c *Catalog) []httpserver.ErrorCode {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
 	return slices.Sorted(maps.Keys(c.specs))
 }
 
@@ -27,12 +25,9 @@ var ServerPreLookup = serverPreLookup
 
 // SetFlags sets code's NoEffect and PreLookup in c, unchecked.
 func SetFlags(c *Catalog, code httpserver.ErrorCode, noEffect, preLookup bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	s := c.specs[code]
-	s.NoEffect = noEffect
+	s.NoEffect, s.PreLookup = noEffect, preLookup
 	c.specs[code] = s
-	c.pre[code] = preLookup
 }
 
 // ParseIfMatch reads v as an IfMatch row's If-Match header.

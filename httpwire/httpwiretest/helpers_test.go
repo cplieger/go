@@ -186,21 +186,15 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		scripts: fixtureScripts(), seen: map[principal]int{},
 		jobs: []job{{"a1", "alice"}, {"a2", "alice"}, {"b1", "bob"}, {"b2", "bob"}, {"c1", "carol"}, {"d1", "dave"}},
 	}
-	f.catalog, f.store = httpwire.NewCatalog(), newMemStore()
+	specs := map[httpserver.ErrorCode]httpwire.Spec{}
 	for code, status := range map[httpserver.ErrorCode]int{
 		"probe_missing": http.StatusNotFound, "job_missing": http.StatusNotFound,
 		"auth_required": http.StatusUnauthorized, "auth_forbidden": http.StatusForbidden,
 	} {
 		guard := strings.HasPrefix(string(code), "auth_")
-		if err := f.catalog.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it.", NoEffect: guard}); err != nil {
-			t.Fatal(err)
-		}
-		if guard {
-			if err := f.catalog.SetPreLookup(code); err != nil {
-				t.Fatal(err)
-			}
-		}
+		specs[code] = httpwire.Spec{Status: status, Remediation: "Fix it.", NoEffect: guard, PreLookup: guard}
 	}
+	f.catalog, f.store = newCatalog(t, specs), newMemStore()
 	doc, err := os.ReadFile("testdata/contract.json")
 	if err != nil {
 		t.Fatal(err)
@@ -508,4 +502,14 @@ func bindHandler(name string, h http.Handler) httpwire.Binding {
 		h.ServeHTTP(w, r)
 		return nil
 	})
+}
+
+// newCatalog is httpwire.NewCatalog(specs), failing t on a refusal.
+func newCatalog(t testing.TB, specs map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+	t.Helper()
+	c, err := httpwire.NewCatalog(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

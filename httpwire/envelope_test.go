@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -46,26 +47,18 @@ type writerCase struct {
 
 func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *http.Request) {
 	t.Helper()
-	c := httpwire.NewCatalog()
-	if err := c.Add("arr_refused", httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetRemediation("not_found", "Check the row id in the list."); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Add("arr_queued", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry."}); err != nil {
-		t.Fatal(err)
-	}
-	if err := httpwire.SetDetail[queueDetail](c, "arr_queued"); err != nil {
-		t.Fatal(err)
-	}
+	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+		"arr_refused": {Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."},
+		"not_found":   builtinSpec("not_found", "Check the row id in the list.", nil),
+		"arr_queued":  {Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry.", Detail: reflect.TypeFor[queueDetail]()},
+	})
 	return func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, e) }
 }
 
 func writerCases(t *testing.T) []writerCase {
 	t.Helper()
 	server := httpserver.CodeSpecs()
-	library := httpwire.NewCatalog()
+	library := newCatalog(t, nil)
 	words := func(code httpserver.ErrorCode) string {
 		s, _ := library.Lookup(code)
 		return s.Remediation
@@ -514,7 +507,7 @@ func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
 		fields[i] = httpwire.FieldError{Path: "p", Code: "required", Message: strings.Repeat("<", 4096)}
 	}
 	rec := httptest.NewRecorder()
-	httpwire.NewCatalog().WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})
+	newCatalog(t, nil).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if rec.Body.Len() > httpwire.MaxEnvelopeBytes || err != nil || env.Code != "bad_body" || len(env.Fields) == 0 || len(env.Fields) == 100 {
 		t.Errorf("%d bytes, %v, code %q, %d fields; want bad_body within the budget, its fields cut", rec.Body.Len(), err, env.Code, len(env.Fields))

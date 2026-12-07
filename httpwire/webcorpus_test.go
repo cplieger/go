@@ -29,7 +29,7 @@ func readCorpus(t *testing.T, path string, v any) {
 }
 
 func TestWireCodesFile(t *testing.T) {
-	want := httpwire.CatalogCodes(httpwire.NewCatalog())
+	want := httpwire.CatalogCodes(newCatalog(t, nil))
 	if os.Getenv("UPDATE_GOLDEN") == "1" {
 		b, err := json.MarshalIndent(want, "", "  ")
 		if err != nil {

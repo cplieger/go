@@ -62,38 +62,37 @@ func jobOwner() *httpwire.Owner {
 	}
 }
 
-func fixtureCatalog(t testing.TB) *httpwire.Catalog {
+// fixtureCatalog holds fixtureSpecs and more.
+func fixtureCatalog(t testing.TB, more ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
-	c := httpwire.NewCatalog()
+	return newCatalog(t, merged(append([]map[httpserver.ErrorCode]httpwire.Spec{fixtureSpecs()}, more...)...))
+}
+
+// fixtureSpecs is the fixture table's own codes.
+func fixtureSpecs() map[httpserver.ErrorCode]httpwire.Spec {
+	specs := guardSpecs(map[httpserver.ErrorCode]int{
+		"auth_required":             http.StatusUnauthorized,
+		"auth_forbidden":            http.StatusForbidden,
+		"auth_recent_auth_required": http.StatusForbidden,
+	})
 	for code, status := range map[httpserver.ErrorCode]int{
 		"job_missing":      http.StatusNotFound,
 		"job_busy":         http.StatusConflict,
 		"auth_bad_request": http.StatusBadRequest,
 	} {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Fix it."}); err != nil {
-			t.Fatal(err)
-		}
+		specs[code] = httpwire.Spec{Status: status, Remediation: "Fix it."}
 	}
-	addGuardCodes(t, c, map[httpserver.ErrorCode]int{
-		"auth_required":             http.StatusUnauthorized,
-		"auth_forbidden":            http.StatusForbidden,
-		"auth_recent_auth_required": http.StatusForbidden,
-	})
-	return c
+	return specs
 }
 
-// addGuardCodes adds a guard's refusals as a Guard's codes must be:
-// NoEffect and PreLookup.
-func addGuardCodes(t testing.TB, c *httpwire.Catalog, codes map[httpserver.ErrorCode]int) {
-	t.Helper()
+// guardSpecs is a guard's refusals as a Guard's codes must be: NoEffect
+// and PreLookup.
+func guardSpecs(codes map[httpserver.ErrorCode]int) map[httpserver.ErrorCode]httpwire.Spec {
+	out := map[httpserver.ErrorCode]httpwire.Spec{}
 	for code, status := range codes {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in.", NoEffect: true}); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.SetPreLookup(code); err != nil {
-			t.Fatal(err)
-		}
+		out[code] = httpwire.Spec{Status: status, Remediation: "Sign in.", NoEffect: true, PreLookup: true}
 	}
+	return out
 }
 
 // guardCodes is a fixture guard's codes: every authenticated class may be
@@ -859,7 +858,7 @@ func TestDeriveRefusesCodesOutsideTheCatalog(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"own code": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Codes = []httpserver.ErrorCode{"job_gone"} }), []string{`row "jobs.start"`, `"job_gone"`, "catalog"}},
 		"guard code": {
-			func(tb *httpwire.Table) { tb.Catalog = httpwire.NewCatalog() },
+			func(tb *httpwire.Table) { tb.Catalog = newCatalog(t, nil) },
 			[]string{`row "jobs.list"`, `"auth_required"`, "catalog"},
 		},
 	})

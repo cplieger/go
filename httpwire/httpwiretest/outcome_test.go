@@ -30,13 +30,9 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	keyed.Keyed = true
 	unkeyed := row("act.unkeyed", http.MethodPost, "/act", "Act unkeyed")
 	unkeyed.Owners = []*httpwire.Owner{{Name: "queue", Sentinels: map[string]error{"ErrLost": errLost}, Codes: []httpwire.OwnerCode{{Err: errLost, Code: "outcome_unknown"}}}}
-	c := httpwire.NewCatalog()
-	if err := c.Add("auth_required", httpserver.CodeSpec{Status: http.StatusUnauthorized, Remediation: "Sign in.", NoEffect: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetPreLookup("auth_required"); err != nil {
-		t.Fatal(err)
-	}
+	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+		"auth_required": {Status: http.StatusUnauthorized, Remediation: "Sign in.", NoEffect: true, PreLookup: true},
+	})
 	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}}, Endpoints: []httpwire.Endpoint{
 		unkeyed,
 		keyed,

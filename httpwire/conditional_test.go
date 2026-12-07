@@ -23,7 +23,7 @@ func conditionalTable() *httpwire.Table {
 	}
 	poster := raw("poster.get", "/poster", "Read the poster", "image/jpeg", "image/webp")
 	poster.Conditional = true
-	return &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog(), Endpoints: []httpwire.Endpoint{
+	return &httpwire.Table{Prefix: "/api", Catalog: builtins, Endpoints: []httpwire.Endpoint{
 		poster, raw("poster.plain", "/plain", "Read the plain poster", "image/png"),
 	}}
 }

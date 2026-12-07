@@ -72,7 +72,6 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.Catalog.freeze()
 	a := &API{
 		table: d, logger: o.logger, schema: schema, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
 		idem: newKeyedRuns(o.idem, lim, mark),
@@ -861,7 +860,7 @@ func (c *newChecker) guardCodes() {
 		for _, code := range c.o.guard.Codes(cloneAccess(c.t.Endpoints[i].Access)) {
 			if !named[code] && !c.t.Catalog.PreLookup(code) {
 				named[code] = true
-				c.fail("WithGuard: the guard declares %q, which the catalog does not flag PreLookup (Catalog.SetPreLookup)", code)
+				c.fail("WithGuard: the guard declares %q, which the catalog does not flag PreLookup (Spec.PreLookup)", code)
 			}
 		}
 	}

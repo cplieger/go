@@ -98,19 +98,15 @@ type tick struct {
 // matrixTable has a row of every Access shape, on JSON, Raw and Stream rows.
 func matrixTable(t testing.TB) *httpwire.Table {
 	t.Helper()
-	c := httpwire.NewCatalog()
+	specs := map[httpserver.ErrorCode]httpwire.Spec{}
 	for code, status := range map[httpserver.ErrorCode]int{
 		codeAuthRequired: http.StatusUnauthorized, codeKeyInvalid: http.StatusUnauthorized,
 		codeSessionRequired: http.StatusForbidden, codeKeyRequired: http.StatusForbidden,
 		codeScopeRequired: http.StatusForbidden, codeRecentRequired: http.StatusForbidden, codeForbidden: http.StatusForbidden,
 	} {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Sign in.", NoEffect: true}); err != nil {
-			t.Fatal(err)
-		}
-		if err := c.SetPreLookup(code); err != nil {
-			t.Fatal(err)
-		}
+		specs[code] = httpwire.Spec{Status: status, Remediation: "Sign in.", NoEffect: true, PreLookup: true}
 	}
+	c := newCatalog(t, specs)
 	row := func(name, method, path, summary string, a httpwire.Access) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: a}
 	}

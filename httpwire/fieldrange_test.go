@@ -143,7 +143,7 @@ func TestRangeOnlyOnRangeCode(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 			t.Cleanup(func() { slog.SetDefault(prev) })
 			rec := httptest.NewRecorder()
-			httpwire.NewCatalog().WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: []httpwire.FieldError{tc.field}})
+			newCatalog(t, nil).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: []httpwire.FieldError{tc.field}})
 			env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 			if err != nil {
 				t.Fatalf("the writer wrote a body its own decoder refuses: %v: %s", err, rec.Body)

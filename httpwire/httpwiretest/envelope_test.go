@@ -67,17 +67,11 @@ func slotAPI(t *testing.T) (*httpwire.API, *slotMount, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := httpwire.NewCatalog()
-	for code, status := range map[httpserver.ErrorCode]int{
-		"slot_taken": http.StatusConflict, "slot_full": http.StatusUnprocessableEntity, "slot_bad": http.StatusUnprocessableEntity,
-	} {
-		if err := c.Add(code, httpserver.CodeSpec{Status: status, Remediation: "Pick another slot."}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := httpwire.SetDetail[slotFull](c, "slot_full"); err != nil {
-		t.Fatal(err)
-	}
+	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+		"slot_taken": {Status: http.StatusConflict, Remediation: "Pick another slot."},
+		"slot_full":  {Status: http.StatusUnprocessableEntity, Remediation: "Pick another slot.", Detail: reflect.TypeFor[slotFull]()},
+		"slot_bad":   {Status: http.StatusUnprocessableEntity, Remediation: "Pick another slot."},
+	})
 	public := httpwire.Access{Class: httpwire.Public}
 	get := httpwire.Endpoint{
 		Name: "slot.get", Method: http.MethodGet, Path: "/slot", Summary: "Read the slot", Description: "Read the slot.",
