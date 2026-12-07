@@ -20,7 +20,8 @@ import (
 // The refusal drive scripts every collaborator through request headers:
 // Guard-Answer is the code the guard's Wrap answers, Person-Answer the one
 // Guard.Person answers, Hold-Answer the hold's, Handler-Answer what a
-// handler returns (a code, a sentinel's name, "stray" or "block"), Credential the request's credential ("-" for none) and Key-Id the
+// handler returns (a code, a sentinel's name, "stray" or "block"),
+// Credential the request's credential ("-" for none) and Key-Id the
 // admitted key, if any.
 const (
 	hGuard   = "Guard-Answer"

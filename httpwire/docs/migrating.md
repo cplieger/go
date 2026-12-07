@@ -34,7 +34,6 @@ Make the source edits first, then regenerate the document and the generated clie
 
 1. Regenerate the committed document with the wiregen release that pins this tag: every `List` row's union gains `sealing_key_unavailable`, `Public` ones included.
 2. Handle `sealing_key_unavailable` (503, `NoEffect` and `PreLookup`, with `Retry-After`) on list reads: every `List` row answers it before the handler runs while the server's sealing key is not loaded, so wait and retry. A list read under such a sealer answered `internal_error` or `internal_not_run` (500) before.
-
 3. An envelope is at most 65,536 bytes: the binder cuts a refusal's `fields` to fit, and answers `internal_error` when it cannot.
 4. A row whose handler wrote a refusal after its answer started is aborted, so no envelope is appended to a stream or a download.
 

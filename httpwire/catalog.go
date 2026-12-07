@@ -385,16 +385,19 @@ func (c *Catalog) codeAttr(code httpserver.ErrorCode) []any {
 // with its newline: its fields halved until it fits, else internal_error,
 // whose status it answers.
 func (c *Catalog) fit(r *http.Request, env *Envelope, status int) int {
+	had := len(env.Fields)
 	for {
 		b, err := json.Marshal(env)
 		switch {
 		case err == nil && len(b) < MaxEnvelopeBytes:
+			if len(env.Fields) < had {
+				logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes, its fields cut", "code", env.Code, "fields", had, "kept", len(env.Fields))
+			}
 			return status
 		case len(env.Fields) > 0:
-			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes, its fields cut", "code", env.Code, "fields", len(env.Fields))
 			env.Fields = env.Fields[:len(env.Fields)/2]
 		default:
-			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code)
+			logError(r, "httpwire: an error envelope is over MaxEnvelopeBytes without fields, answered internal_error", "code", env.Code, "fields", had)
 			id := env.RequestID
 			*env, status = c.envelope(r, &Error{Code: codeInternal})
 			env.RequestID = id
