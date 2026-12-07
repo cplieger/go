@@ -1,4 +1,4 @@
-module github.com/cplieger/go/ssrf
+module github.com/cplieger/go/ssrf/v2
 
 go 1.27.4
 

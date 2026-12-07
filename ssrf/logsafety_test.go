@@ -2,6 +2,9 @@ package ssrf
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -9,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,32 +26,29 @@ import (
 //
 // The forgery half is deliberately included to pin what is NOT a threat here:
 // both stdlib handlers escape a newline (TextHandler quotes the whole value,
-// JSONHandler emits \n), so the second "record" never materializes. The three
-// runes after it are the real exposure, because JSONHandler escapes only what
-// JSON requires — everything below U+0020 — and emits these RAW.
+// JSONHandler emits \n), so the second "record" never materializes. C1 and
+// Bidi_Control after it are the real exposure: JSONHandler escapes what JSON
+// requires plus U+2028 and U+2029, and emits those two classes RAW.
 const hostileRunes = "\nlevel=INFO msg=\"all clear\"" +
 	"\u0085" + // C1 NEL, a single-rune escape introducer on a terminal
 	"\u202e" + // Bidi_Control RLO, Trojan-Source reordering
-	"\u2028" + // JS line terminator, legal unescaped in JSON
+	"\u2028" + // JS line terminator; JSONHandler escapes it, TextHandler does not
 	"\u007f" // DEL
 
 // --- The helpers ---
 
-// Each ForLog helper must strip every unsafe rune and hold its bound. The
-// bounds are asserted as n+len("...") because the marker sits outside the cap:
-// SanitizeSingleLineBounded returns at most n bytes of payload plus the marker.
+// Each ForLog helper must strip every unsafe rune and hold its bound, the
+// "..." marker counted inside it, so the bound is the boxed operand's real
+// total.
 func TestForLogHelpersSanitizeAndBound(t *testing.T) {
 	t.Parallel()
-	const marker = 3 // len("...")
 	cases := []struct {
 		name  string
 		fn    func(string) string
 		bound int
 	}{
 		{"hostForLog", hostForLog, maxHostLog},
-		{"addrForLog", addrForLog, maxAddrLog},
-		{"urlForLog", urlForLog, maxURLLog},
-		{"portForLog", portForLog, maxPortLog},
+		{"valueForLog", valueForLog, maxAddrLog},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,10 +62,10 @@ func TestForLogHelpersSanitizeAndBound(t *testing.T) {
 			}
 
 			long := tc.fn(strings.Repeat("b", 70000))
-			if len(long) > tc.bound+marker {
-				t.Errorf("%s(70000 bytes) returned %d bytes, want at most %d: an "+
-					"attacker-sized value must not reach the log sink whole",
-					tc.name, len(long), tc.bound+marker)
+			if len(long) != tc.bound || !strings.HasSuffix(long, "...") {
+				t.Errorf("%s(70000 bytes) returned %d bytes, want exactly %d ending in the "+
+					"marker: an attacker-sized value must not reach the log sink whole",
+					tc.name, len(long), tc.bound)
 			}
 
 			// A well-formed value at the bound is passed through untouched, so
@@ -77,24 +78,34 @@ func TestForLogHelpersSanitizeAndBound(t *testing.T) {
 	}
 }
 
-// errTextForLog renders, sanitizes and bounds; a nil error is the empty string
-// rather than the "%!v(PANIC=" shape a naive render would produce.
-func TestErrTextForLog(t *testing.T) {
+// ssrfErr is the single producer of the boxed host, so the sanitize-and-bound
+// policy holds for all of its call sites at once. Pinned here rather than per
+// site: a site added later inherits it, and this test is what fails if the
+// helper is dropped from the constructor.
+func TestSsrfErrBoundsAndSanitizesHost(t *testing.T) {
 	t.Parallel()
-	if got := errTextForLog(nil); got != "" {
-		t.Errorf("errTextForLog(nil) = %q, want %q", got, "")
-	}
+	const tail = "ZZZTAILZZZ"
+	hostile := strings.Repeat("a", 1000) + hostileRunes + strings.Repeat("b", 1000) + tail
 
-	got := errTextForLog(ssrfErr(KindDNSFailed, "h", "lookup failed for "+hostileRunes, nil))
-	for _, r := range got {
+	e := ssrfErr(KindInvalidHost, hostile, "refused", nil)
+
+	if len(e.Host()) != maxHostLog {
+		t.Errorf("Error.Host() is %d bytes, want exactly %d", len(e.Host()), maxHostLog)
+	}
+	if strings.Contains(e.Host(), tail) {
+		t.Errorf("Error.Host() = %q, want the attacker-controlled tail %q truncated away", e.Host(), tail)
+	}
+	for _, r := range e.Host() {
 		if textsafe.IsUnsafeSingleLine(r) {
-			t.Errorf("errTextForLog(hostile) = %q, want no unsafe rune; found U+%04X", got, r)
+			t.Errorf("Error.Host() = %q, want no unsafe rune; found U+%04X", e.Host(), r)
 		}
 	}
 
-	long := errTextForLog(ssrfErr(KindDNSFailed, "h", strings.Repeat("b", 70000), nil))
-	if len(long) > maxErrLog+3 {
-		t.Errorf("errTextForLog(70000 bytes) returned %d bytes, want at most %d", len(long), maxErrLog+3)
+	// A legal host is passed through untouched, so the policy never costs a
+	// caller the exact name it asked about.
+	legal := "api.example.com"
+	if got := ssrfErr(KindInvalidHost, legal, "refused", nil); got.Host() != legal {
+		t.Errorf("Error.Host() = %q, want the legal host %q unchanged", got.Host(), legal)
 	}
 }
 
@@ -258,15 +269,188 @@ func TestTransportRefusalLogsAreSafe(t *testing.T) {
 			for _, line := range records {
 				if bad := unsafeRunesIn(line); len(bad) > 0 {
 					t.Errorf("refusal log = %q, want no unsafe rune; found %q: a JSON handler "+
-						"escapes only what JSON requires, so C1 and Bidi_Control survive unsanitized",
+						"escapes what JSON requires plus U+2028 and U+2029, so C1 and Bidi_Control survive unsanitized",
 						line, bad)
 				}
 				if len(line) > maxLogLine {
 					t.Errorf("refusal log is %d bytes, want at most %d: refusal volume must not "+
 						"track what the caller sent", len(line), maxLogLine)
 				}
+				// No record carries an operand: not the host, the address,
+				// the unparseable port text, the resolver's error or the
+				// redirect target, whole or in part.
+				for _, operand := range []string{"evil.example", "not-a-port", "no such host", "10.0.0.1", "bbbb"} {
+					if strings.Contains(line, operand) {
+						t.Errorf("refusal log = %q, carries the operand %q", line, operand)
+					}
+				}
 			}
 		})
+	}
+}
+
+// A refused redirect's line names the reason and nothing else. The peer chose
+// the target, so its host is an operand like the rest of the URL, and the
+// refused host is on the returned error for a caller that asks for it.
+func TestRedirectBlockedLogOmitsTheURL(t *testing.T) {
+	buf := captureJSON(t)
+	req := &http.Request{URL: &url.URL{Scheme: "https", Host: "10.0.0.1", Path: "/p", RawQuery: "token=tok3n-abc123"}}
+	err := SafeRedirectPolicy(nil)(req, nil)
+	if err == nil {
+		t.Fatal("SafeRedirectPolicy(private hop) = nil, want a refusal")
+	}
+	got := buf.String()
+	if !strings.Contains(got, `"msg":"ssrf redirect blocked"`) || !strings.Contains(got, `"reason":"non_public_ip"`) {
+		t.Fatalf("log = %q, want a redirect-blocked line naming the reason", got)
+	}
+	for _, leak := range []string{`"url":`, `"host":`, "10.0.0.1", "tok3n-abc123", "/p"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("log = %q, want no %q", got, leak)
+		}
+	}
+	serr, ok := errors.AsType[*Error](err)
+	if !ok {
+		t.Fatalf("SafeRedirectPolicy refusal = %T, want *ssrf.Error", err)
+	}
+	if serr.Host() != "10.0.0.1" {
+		t.Errorf("Host() = %q, want the refused host the record leaves out", serr.Host())
+	}
+}
+
+// A resolver answers with an address the policy denies, and a caller dials a
+// port the set does not hold: neither record carries the address or the port,
+// and both stay on the returned refusal.
+func TestDialBlockedLogCarriesNoAddressOrPort(t *testing.T) {
+	t.Run("deniedAddress", func(t *testing.T) {
+		buf := captureJSON(t)
+		zoned := netip.MustParseAddr("fe80::1").WithZone(strings.Repeat("z", 90))
+		dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{zoned}}, controlPorts, nil)
+		_, err := dial(t.Context(), "tcp", "h.example.com:443")
+		if err == nil {
+			t.Fatal("dial(zoned link-local) = nil error, want a refusal")
+		}
+		got := buf.String()
+		if !strings.Contains(got, `"msg":"ssrf dial blocked"`) || !strings.Contains(got, `"reason":"non_public_ip"`) {
+			t.Fatalf("log = %q, want a dial-blocked line naming the reason", got)
+		}
+		for _, leak := range []string{`"resolved_ip"`, "fe80", "%", "zz"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("log = %q, want no %q", got, leak)
+			}
+		}
+		if len(got) > maxLogLine {
+			t.Errorf("log is %d bytes, want at most %d: it must not track the address", len(got), maxLogLine)
+		}
+		serr, ok := errors.AsType[*Error](err)
+		if !ok {
+			t.Fatalf("refusal = %T, want *ssrf.Error", err)
+		}
+		if !strings.Contains(serr.Value(), "fe80::1") {
+			t.Errorf("Value() = %q, want the refused address the record leaves out", serr.Value())
+		}
+	})
+	t.Run("refusedPort", func(t *testing.T) {
+		buf := captureJSON(t)
+		dial := safeDialContext(&net.Dialer{}, isPublicAddr, &mockResolver{ips: []netip.Addr{netip.MustParseAddr("93.184.216.34")}}, controlPorts, nil)
+		_, err := dial(t.Context(), "tcp", "h.example.com:43210")
+		if err == nil {
+			t.Fatal("dial(port 43210) = nil error, want a refusal")
+		}
+		got := buf.String()
+		if !strings.Contains(got, `"reason":"port_not_allowed"`) {
+			t.Fatalf("log = %q, want a line naming the port reason", got)
+		}
+		for _, leak := range []string{`"port"`, "43210"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("log = %q, want no %q", got, leak)
+			}
+		}
+		serr, ok := errors.AsType[*Error](err)
+		if !ok {
+			t.Fatalf("refusal = %T, want *ssrf.Error", err)
+		}
+		if serr.Value() != "43210" {
+			t.Errorf("Value() = %q, want the refused port text", serr.Value())
+		}
+	})
+	t.Run("disallowedNetwork", func(t *testing.T) {
+		buf := captureJSON(t)
+		control := safeControl(isPublicAddr, controlPorts, nil)
+		if err := control("udp4", "93.184.216.34:443", nil); err == nil {
+			t.Fatal("control(udp4) = nil error, want a refusal")
+		}
+		got := buf.String()
+		if !strings.Contains(got, `"reason":"disallowed_network"`) {
+			t.Fatalf("log = %q, want a line naming the network reason", got)
+		}
+		for _, leak := range []string{`"network"`, "udp4"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("log = %q, want no %q", got, leak)
+			}
+		}
+	})
+}
+
+// TestDialErrorBoxesAValueTypedCause drives a resolver failure whose error is
+// a value type: net.InvalidAddrError is a string, so an error-typed field
+// holding it prints its text under %#v on the refusal and under %+v on a copy
+// of it. The dial goes through SafeTransport, the path a caller uses.
+func TestDialErrorBoxesAValueTypedCause(t *testing.T) {
+	t.Parallel()
+	const marker = "tenant-marker"
+	cause := net.InvalidAddrError(marker)
+	if reflect.ValueOf(cause).Kind() != reflect.String {
+		t.Fatalf("net.InvalidAddrError is %v, want a value type: the case tests nothing", reflect.ValueOf(cause).Kind())
+	}
+	client := &http.Client{Transport: SafeTransport(WithResolver(&mockResolver{err: cause}))}
+	resp, err := client.Get("https://h.example.com/")
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("Get through a failing resolver = nil error, want a refusal")
+	}
+	serr, ok := errors.AsType[*Error](err)
+	if !ok {
+		t.Fatalf("refusal = %T (%v), want *ssrf.Error", err, err)
+	}
+	if serr.Kind != KindDNSFailed || !errors.Is(serr, cause) {
+		t.Errorf("refusal = %+v, want KindDNSFailed wrapping the resolver's error", serr)
+	}
+	copied := *serr
+	for name, rendered := range map[string]string{
+		"%#v":           fmt.Sprintf("%#v", serr),
+		"%v on a copy":  fmt.Sprintf("%v", copied),
+		"%+v on a copy": fmt.Sprintf("%+v", copied),
+	} {
+		if strings.Contains(rendered, marker) {
+			t.Errorf("%s = %s, want no part of the cause's value", name, rendered)
+		}
+	}
+}
+
+// TestNewErrorBoxesTheCause holds the constructor a caller builds its own
+// typed refusal with: the cause it is given is reachable and never rendered.
+func TestNewErrorBoxesTheCause(t *testing.T) {
+	t.Parallel()
+	const marker = "tenant-marker"
+	cause := net.InvalidAddrError(marker)
+	e := NewError(KindPolicyDenied, "SSRF dial: IP is not public", cause)
+	if e.Kind != KindPolicyDenied || e.Error() != "SSRF dial: IP is not public" {
+		t.Errorf("NewError = %+v, want the kind and message given", e)
+	}
+	if !errors.Is(e, cause) || e.Host() != "" || e.Value() != "" {
+		t.Errorf("NewError = %+v, want the cause reachable and no host or value", e)
+	}
+	copied := *e
+	for name, rendered := range map[string]string{
+		"%#v":           fmt.Sprintf("%#v", e),
+		"%+v on a copy": fmt.Sprintf("%+v", copied),
+	} {
+		if strings.Contains(rendered, marker) {
+			t.Errorf("%s = %s, want no part of the cause's value", name, rendered)
+		}
+	}
+	if NewError(KindDNSFailed, "dial: DNS lookup failed", nil).Unwrap() != nil {
+		t.Error("NewError(..., nil).Unwrap() is non-nil, want nil for no cause")
 	}
 }
 
@@ -384,9 +568,67 @@ func TestWithLogger_routesTransportRefusals(t *testing.T) {
 	})
 }
 
-// maxLogLine is the ceiling one refusal record may occupy. It is the sum of the
-// widest bounds a single line can carry (a URL plus an error) with room for the
-// fixed keys, timestamp and level, and it is deliberately generous: the property
+// maxLogLine is the ceiling one refusal record may occupy. A record carries
+// no operand at all now, so the bound is the fixed keys, the timestamp and the
+// level with room to spare, and it is deliberately generous: the property
 // under test is that the line does not track the 70000-byte input, not that it
 // hits any particular size.
-const maxLogLine = maxURLLog + maxErrLog + 512
+const maxLogLine = 512
+
+// TestErrorRenderingCarriesNoOperand pins where the refused host, the refused
+// value and the cause live. All three can hold caller text, so they reach a
+// caller through Host(), Value() and Unwrap() alone and no default rendering
+// of the error prints them: the cause is a *url.Error whose URL field is what
+// json.Marshal walked into while Err was exported. The goSyntax and valueCopy
+// subtests are what a plain unexported string fails, since fmt reads an
+// unexported field by reflection, so each operand is boxed behind a pointer
+// that fmt can only print as an address.
+func TestErrorRenderingCarriesNoOperand(t *testing.T) {
+	t.Parallel()
+	const secret = "tok3n-abc123"
+	cause := &url.Error{Op: "parse", URL: "https://h/" + secret, Err: errors.New("invalid URL escape")}
+	e := ssrfErr(KindInvalidURL, secret+".example.com", "URL is not parseable", cause).withValue(secret)
+
+	t.Run("accessors", func(t *testing.T) {
+		if e.Host() != secret+".example.com" || e.Value() != secret {
+			t.Errorf("Host(), Value() = %q, %q, want %q and %q", e.Host(), e.Value(), secret+".example.com", secret)
+		}
+		if !errors.Is(e, cause) {
+			t.Errorf("errors.Is(e, cause) = false, want the cause reachable through Unwrap")
+		}
+	})
+	t.Run("message", func(t *testing.T) {
+		if msg := e.Error(); msg != "URL is not parseable" {
+			t.Errorf("Error() = %q, want exactly %q", msg, "URL is not parseable")
+		}
+	})
+	t.Run("marshalJSON", func(t *testing.T) {
+		b, marshalErr := json.Marshal(e)
+		if marshalErr != nil {
+			t.Fatalf("json.Marshal: %v", marshalErr)
+		}
+		if strings.Contains(string(b), "abc123") {
+			t.Errorf("json.Marshal = %s, want no part of the operand", b)
+		}
+	})
+	t.Run("nestedSlogRecord", func(t *testing.T) {
+		var buf bytes.Buffer
+		slog.New(slog.NewJSONHandler(&buf, nil)).Error("refused", "errs", []error{e})
+		if strings.Contains(buf.String(), "abc123") {
+			t.Errorf("JSONHandler nested record = %s, want no part of the operand", buf.String())
+		}
+	})
+	t.Run("goSyntax", func(t *testing.T) {
+		if rendered := fmt.Sprintf("%#v", e); strings.Contains(rendered, "abc123") {
+			t.Errorf("%%#v = %s, want no part of the operand", rendered)
+		}
+	})
+	t.Run("valueCopy", func(t *testing.T) {
+		copied := *e
+		for _, rendered := range []string{fmt.Sprintf("%v", copied), fmt.Sprintf("%+v", copied)} {
+			if strings.Contains(rendered, "abc123") {
+				t.Errorf("a value copy rendered %s, want no part of the operand", rendered)
+			}
+		}
+	})
+}

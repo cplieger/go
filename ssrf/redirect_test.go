@@ -111,7 +111,7 @@ func TestSafeRedirectPolicy_propagates_inner_kind(t *testing.T) {
 func TestSafeRedirectPolicy_error_states_inner_reason_once(t *testing.T) {
 	t.Parallel()
 	err := SafeRedirectPolicy(nil)(newTestReq(t, "http://127.0.0.1/x"), nil)
-	const want = `redirect blocked (SSRF): URL scheme must be https, got "http"`
+	const want = "redirect blocked (SSRF): URL scheme must be https"
 	if err == nil || err.Error() != want {
 		t.Fatalf("SafeRedirectPolicy refusal error = %v, want %q", err, want)
 	}
