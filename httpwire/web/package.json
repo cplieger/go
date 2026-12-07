@@ -46,7 +46,7 @@
     ]
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.loose-optional.json && tsc -p tsconfig.loose-index.json",
     "typecheck:tests": "tsc -p tsconfig.tests.json",
     "test": "vitest --run",
     "lint:eslint": "eslint .",

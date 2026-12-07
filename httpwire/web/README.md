@@ -12,7 +12,7 @@ npx jsr add @cplieger/httpwire
 npm i @cplieger/httpwire
 ```
 
-The package ships TypeScript source written to ES2024 (it calls `String.prototype.isWellFormed`), so the project compiling it needs `target` and `lib` at ES2024 or later; a lower `lib` fails with TS2550. It runs on Node.js 22 or later.
+The package ships TypeScript source written to ES2024 (it calls `String.prototype.isWellFormed`), so the project compiling it needs `target` and `lib` at ES2024 or later; a lower `lib` fails with TS2550. It type-checks with `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess` each on or off. It runs on Node.js 22 or later.
 
 ## Usage
 
@@ -75,7 +75,7 @@ for (const c of TRANSPORT_FIXTURE.cases) {
 The package ships TypeScript source and calls only web-platform APIs, so it runs wherever that source is compiled or read as TypeScript:
 
 - **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older. `decodeEnvelope` refuses an integer member's rounded token only where a `JSON.parse` reviver receives the token's source (Chrome 114, Firefox 135, Safari 18.4, Node.js 21); an older browser skips that one check.
-- **Node.js**: both entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both entries in Node.js with no DOM. It needs Node.js 22, the first release with all of ES2024. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
+- **Node.js**: both entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both entries in Node.js with no DOM. It needs Node.js 22, the first release with all of ES2024. The source uses only syntax Node.js's type stripping erases (`erasableSyntaxOnly`), and a test loads both entries that way with a resolve hook mapping each `.js` specifier to its `.ts` file. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
 - **Deno**: install from JSR, which rewrites the source's `.js` import specifiers to its `.ts` files at publish.
 - **Bun**: reads the source from either registry as it is.
 - **Cloudflare Workers**: not tested, and listed as unsupported on JSR.

@@ -677,7 +677,8 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);
       }
       // RFC 9110 section 10.2.3: delay-seconds, rounded up as the Go writer rounds.
-      const retry = wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) };
+      const retry: Record<string, string> =
+        wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) };
       register(ep.name, {
         params: r.params,
         respond: (id, hint) => {
