@@ -96,7 +96,42 @@ func checkClientHeader(name string) error {
 	if err := httpwire.CheckHeaders(probe, ""); err != nil {
 		return fmt.Errorf("wiregen: the Table's ClientHeader %q: %w", name, err)
 	}
+	if transportSets(name) {
+		return fmt.Errorf("wiregen: the Table's ClientHeader %q is a header the transport sets", name)
+	}
 	return nil
+}
+
+// transportHeaders are the request headers the transport sets itself and
+// refuses in a spec's headers (client-contract rule 1), so no row header and
+// no ClientHeader may name one.
+var transportHeaders = []string{
+	"Accept", "Content-Type", headerIfNoneMatch, headerIdempotencyKey, headerWireVersion,
+	"Account-Expect", "Authorization", "Proxy-Authorization", "Cookie",
+}
+
+// transportSets reports whether name is one of transportHeaders; header
+// names are case-insensitive (RFC 9110 section 5.1).
+func transportSets(name string) bool {
+	return slices.ContainsFunc(transportHeaders, func(h string) bool { return strings.EqualFold(h, name) })
+}
+
+// rowHeaderFields are row's Headers as httpwire describes them, refusing
+// what Derive refuses and a header the transport sets.
+func rowHeaderFields(t *httpwire.Table, row *httpwire.Endpoint) ([]httpwire.HeaderField, error) {
+	if row.Headers == nil {
+		return nil, nil
+	}
+	fields, err := httpwire.HeaderFields(row.Headers, t.ClientHeader)
+	if err != nil {
+		return nil, fmt.Errorf("wiregen: row %s Headers: %w", row.Name, err)
+	}
+	for _, f := range fields {
+		if transportSets(f.Name) {
+			return nil, fmt.Errorf("wiregen: row %s Headers field %q names a header the transport sets", row.Name, f.Name)
+		}
+	}
+	return fields, nil
 }
 
 // indexSchemes answers schemes by name, refusing one the document cannot
@@ -194,9 +229,9 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 	if !ok {
 		return endpoint{}, fmt.Errorf("wiregen: row %s has Kind %d, which httpwire does not define", row.Name, row.Kind)
 	}
-	// httpwire.New refuses a document missing these rows' parameters.
-	if row.Headers != nil {
-		return endpoint{}, fmt.Errorf("wiregen: row %s declares Headers, which this wiregen cannot write yet", row.Name)
+	headers, err := rowHeaderFields(t, row)
+	if err != nil {
+		return endpoint{}, err
 	}
 	security, err := accessSecurity(schemes, row.Access)
 	if err != nil {
@@ -210,7 +245,8 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		Security:    security,
 		Extensions:  rowExtensions(row),
 		reasons:     rowReasons(row),
-		wireHeaders: rowHeaders(t, row),
+		wireHeaders: rowHeaders(t, row, headers),
+		headers:     headers,
 		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,
@@ -379,23 +415,25 @@ const (
 // wireVersionLen is the length of every Wire-Version, the hash's.
 var wireVersionLen = len(httpwire.WireVersion([]byte("{}")))
 
-// wireHeader is a header parameter a row's fields give its operation, which
-// the client function never takes as its own argument.
+// wireHeader is one header parameter of a row's operation.
 type wireHeader struct {
 	schema   map[string]any
 	name     string
 	required bool
 }
 
-// rowHeaders are row's header parameters: the Idempotency-Key a Keyed row
-// takes, the If-Match an IfMatch row takes, the If-None-Match a Conditional
-// row may carry, the Wire-Version a write may carry and a Keyed write must,
-// and t's client floor header.
-func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint) []wireHeader {
+// rowHeaders are row's header parameters: its Headers fields, the
+// Idempotency-Key a Keyed row takes, the If-Match an IfMatch row takes, the
+// If-None-Match a Conditional row may carry, the Wire-Version a write may
+// carry and a Keyed write must, and t's client floor header.
+func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint, fields []httpwire.HeaderField) []wireHeader {
 	printable := func(lo, hi int) map[string]any {
 		return map[string]any{kwType: schemaString, "minLength": lo, "maxLength": hi, kwPattern: httpwire.PatternHeader}
 	}
-	var hs []wireHeader
+	hs := make([]wireHeader, 0, len(fields))
+	for _, f := range fields {
+		hs = append(hs, wireHeader{name: f.Name, required: f.Required, schema: f.Schema})
+	}
 	if row.Keyed {
 		// The header holds the key as an RFC 9651 String, and a base64url
 		// key needs no escape: the key and two quotes.

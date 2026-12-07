@@ -37,6 +37,8 @@ const (
 	kwAddlProps   = "additionalProperties"
 	inHeader      = "header"
 	schemaString  = "string"
+	schemaInteger = "integer"
+	schemaBoolean = "boolean"
 	schemaNull    = "null"
 	schemaObject  = "object"
 	schemaArray   = "array"
@@ -399,8 +401,8 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 }
 
 var scalarTypes = map[wireKind]string{
-	kindString: schemaString, kindQuoted: schemaString, kindBool: "boolean",
-	kindNumber: "number", kindInt: "integer", kindUint: "integer",
+	kindString: schemaString, kindQuoted: schemaString, kindBool: schemaBoolean,
+	kindNumber: "number", kindInt: schemaInteger, kindUint: schemaInteger,
 }
 
 // nullable widens s to admit null: a plain type keyword becomes a type list,

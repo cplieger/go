@@ -24,6 +24,10 @@ func extraRows() []httpwire.Endpoint {
 			Query: reflect.TypeFor[table.NotesQuery](), Response: reflect.TypeFor[httpwire.List[table.Note]](), List: true, Access: fixtureSession, Changes: []string{"notes"},
 		},
 		{
+			Name: "notes.audit", Method: http.MethodGet, Path: "/notes/{id}/audit", Summary: "Audit a note", Description: "Reads a note as another person.",
+			Params: reflect.TypeFor[table.NoteParams](), Headers: reflect.TypeFor[table.AuditHeaders](), Response: reflect.TypeFor[table.Note](), Access: fixtureSession,
+		},
+		{
 			Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 			Params: reflect.TypeFor[table.NoteParams](), Request: reflect.TypeFor[table.NoteBody](), Response: reflect.TypeFor[table.Note](),
 			Access: fixtureSession, Codes: []httpserver.ErrorCode{"note_missing"}, IfMatch: true,

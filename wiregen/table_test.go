@@ -615,25 +615,60 @@ func TestTableRefusals(t *testing.T) {
 	})
 }
 
-type traceHeaders struct {
-	Trace bool `header:"Fixture-Trace"`
-}
-
-// httpwire.New refuses a document that leaves out a row's Headers
-// parameters, so Generate must refuse what it cannot write rather than
-// write a document New rejects.
-func TestUnsupportedRowsRefused(t *testing.T) {
-	for _, c := range []struct {
-		edit func(*httpwire.Table)
-		name string
-		want string
-	}{
-		{name: "Headers", want: "row notes.read declares Headers", edit: func(tbl *httpwire.Table) {
-			tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.read" })].Headers = reflect.TypeFor[traceHeaders]()
-		}},
-	} {
+// TestRowHeaders holds a row's Headers to httpwire.HeaderFields (headers.go):
+// one header parameter per field, by its canonical name (the fixture's
+// lower-case fixture-trace tag is written Fixture-Trace), required unless
+// the field is a pointer, omitempty or omitzero, with the schema of the
+// value the binder parses. A name the transport sets (client-contract rule
+// 1), in a row's Headers or as the ClientHeader, a field naming no header,
+// and a name that spells no TS argument or one another argument takes are
+// refused.
+func TestRowHeaders(t *testing.T) {
+	audit := withRowsNamed("notes.audit")
+	t.Run("parameters", func(t *testing.T) {
+		d := derivedTable(t, audit)
+		op := operationOf(tableDoc(t, d), &httpwire.Endpoint{Name: "notes.audit", Method: http.MethodGet})
+		for name, want := range map[string]string{
+			"Fixture-As":    `{"in":"header","name":"Fixture-As","required":true,"schema":{"type":"string","x-max-bytes":64}}`,
+			"Fixture-Trace": `{"in":"header","name":"Fixture-Trace","required":false,"schema":{"type":"boolean"}}`,
+		} {
+			got, err := json.Marshal(headerParam(op, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != want {
+				t.Errorf("%s = %s, want %s", name, got, want)
+			}
+		}
+	})
+	headers := func(tag string) func(*httpwire.Table) {
+		return func(tbl *httpwire.Table) {
+			i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.audit" })
+			tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: reflect.StructTag(tag)}})
+		}
+	}
+	type refusal struct {
+		edit       func(*httpwire.Table)
+		name, want string
+	}
+	var cases []refusal
+	for _, name := range []string{"Accept", "Content-Type", "If-None-Match", "Idempotency-Key", "Wire-Version", "Account-Expect", "Authorization", "Proxy-Authorization", "Cookie"} {
+		cases = append(cases,
+			refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)},
+			refusal{name: "ClientHeader " + name, want: "ClientHeader", edit: func(tbl *httpwire.Table) { tbl.ClientHeader = name }})
+	}
+	cases = append(cases,
+		refusal{name: "Accept as a transport header", want: `"Accept" names a header the transport sets`, edit: headers(`header:"Accept"`)},
+		refusal{name: "ClientHeader Accept as a transport header", want: `ClientHeader "Accept" is a header the transport sets`, edit: func(tbl *httpwire.Table) { tbl.ClientHeader = "Accept" }},
+		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
+		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
+		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
+	)
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t, c.edit))
+			d := derivedTable(t, audit)
+			c.edit(d)
+			r := tableRegistry(t, d)
 			err := r.Generate(t.Context(), append(slices.Clone(r.opts), wiregen.WithTSDir(t.TempDir()))...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("Generate = %v, want an error naming %q", err, c.want)

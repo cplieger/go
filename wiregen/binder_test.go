@@ -74,17 +74,20 @@ func productBindings() []httpwire.Binding {
 }
 
 // queryTable is servedTable with a list whose query takes a page and a
-// label list, and a save that needs If-Match, for the binder's query and
-// header checks; queryBindings binds it.
+// label list, a save that needs If-Match and an audit taking row headers,
+// for the binder's query and header checks; queryBindings binds it.
 func queryTable() *httpwire.Table {
 	tbl := servedTable()
-	withRowsNamed("notes.list", "notes.save")(tbl)
+	withRowsNamed("notes.list", "notes.audit", "notes.save")(tbl)
 	return tbl
 }
 
 func queryBindings() []httpwire.Binding {
 	return append(productBindings(),
 		stub[none, table.NotesQuery, none, httpwire.List[table.Note]]("notes.list"),
+		httpwire.Bind("notes.audit", func(context.Context, httpwire.Call[table.NoteParams, none, none, table.AuditHeaders]) (table.Note, error) {
+			return table.Note{}, nil
+		}),
 		stub[table.NoteParams, none, table.NoteBody, table.Note]("notes.save"))
 }
 
@@ -224,6 +227,24 @@ func TestDocumentStartsBinder(t *testing.T) {
 			name: "a query list sent as one value", method: http.MethodGet, path: "/api/notes",
 			edit: func(op map[string]any) { paramOf(t, op, "query", "label")["explode"] = false },
 			want: "style form and explode true",
+		},
+		{
+			name: "a required row header made optional", method: http.MethodGet, path: "/api/notes/{id}/audit",
+			edit: func(op map[string]any) { paramOf(t, op, "header", "Fixture-As")["required"] = false },
+			want: `Headers field "Fixture-As" is required, but the document's parameter is optional`,
+		},
+		{
+			name: "an optional row header made required", method: http.MethodGet, path: "/api/notes/{id}/audit",
+			edit: func(op map[string]any) { paramOf(t, op, "header", "Fixture-Trace")["required"] = true },
+			want: `Headers field "Fixture-Trace" is optional, but the document's parameter is required`,
+		},
+		{
+			name: "a row header dropped", method: http.MethodGet, path: "/api/notes/{id}/audit",
+			edit: func(op map[string]any) {
+				params, _ := op["parameters"].([]any)
+				op["parameters"] = slices.DeleteFunc(slices.Clone(params), func(p any) bool { return obj(p)["name"] == "Fixture-As" })
+			},
+			want: `Headers field "Fixture-As" has no header parameter in the document`,
 		},
 		{
 			name: "a conditional row's 304 dropped", method: http.MethodGet, path: "/api/covers/{id}",

@@ -661,10 +661,12 @@ func roleShape(role string) string {
 	return "a struct or a map"
 }
 
-// roleParams and roleQuery name an endpoint's URL-argument types in errors.
+// roleParams, roleQuery and roleHeaders name an endpoint's argument types
+// in errors.
 const (
-	roleParams = "Params"
-	roleQuery  = "Query"
+	roleParams  = "Params"
+	roleQuery   = "Query"
+	roleHeaders = "Headers"
 )
 
 // checkURLArguments refuses an endpoint whose Params or Query type is a union

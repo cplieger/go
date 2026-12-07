@@ -51,6 +51,19 @@ type NotesQuery struct {
 	httpwire.Page
 }
 
+// Actor names the person a request acts for.
+type Actor string
+
+// MaxBytes bounds an actor's name.
+func (Actor) MaxBytes() int { return 64 }
+
+// AuditHeaders are the request headers a note's audit reads: a required one
+// and an optional one.
+type AuditHeaders struct {
+	As    Actor `header:"Fixture-As"`
+	Trace bool  `header:"fixture-trace,omitempty"`
+}
+
 // SortColumn is the column a sorted list orders by.
 type SortColumn int32
 

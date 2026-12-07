@@ -111,6 +111,8 @@ type endpoint struct {
 	// it, and whether it takes an If-Match tag or an If-None-Match validator.
 	reasons     map[string]httpwire.ReasonSet
 	wireHeaders []wireHeader
+	// headers are the row's Headers fields, each one client argument.
+	headers []httpwire.HeaderField
 	// windowMs is a Keyed row's idempotency window, which its spec carries
 	// as replay, the member the transport reads keyedness from; zero on any
 	// other.
@@ -586,6 +588,7 @@ func isHexDigit(c byte) bool {
 // argField is one member of an endpoint's arguments object.
 type argField struct {
 	name     string
+	header   string // a Headers field's header name, which request() sends it as
 	tsType   string // a list's element type
 	doc      string // the field's JSDoc, or ""
 	optional bool
@@ -598,6 +601,7 @@ type endpointArgs struct {
 	body    string // the body's TS type; "" when the endpoint takes none
 	params  []argField
 	query   []argField
+	headers []argField
 	ifMatch bool // takes ifMatch, the tag a read answered
 }
 
@@ -613,7 +617,7 @@ const (
 const argsName = "args"
 
 func (a *endpointArgs) empty() bool {
-	return len(a.params)+len(a.query) == 0 && a.body == "" && !a.ifMatch
+	return len(a.params)+len(a.query)+len(a.headers) == 0 && a.body == "" && !a.ifMatch
 }
 
 // formatted reports whether request() formats a header that may refuse
@@ -642,7 +646,7 @@ func (a *endpointArgs) optional() bool {
 	if len(a.params) > 0 || a.body != "" || a.formatted() {
 		return false
 	}
-	for _, f := range a.query {
+	for _, f := range slices.Concat(a.query, a.headers) {
 		if !f.optional {
 			return false
 		}
@@ -688,7 +692,42 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 	if e.Request != (Type{}) {
 		args.body = e.Request.Name
 	}
+	for _, h := range e.headers {
+		name := headerArgName(h.Name)
+		if !isValidTSIdent(name) {
+			return nil, fmt.Errorf("wiregen: endpoint %s Headers field %q spells no TS argument: %q is not a TS identifier", e.Name, h.Name, name)
+		}
+		args.headers = append(args.headers, argField{
+			name: name, header: h.Name, tsType: headerTSType(h.Schema), optional: !h.Required,
+			doc: jsDoc("", "Sent as the "+h.Name+" header."),
+		})
+	}
 	return args, nil
+}
+
+// headerArgName is the TS argument of a header: its name in camel case,
+// split at each hyphen (Fixture-As is fixtureAs).
+func headerArgName(header string) string {
+	var b strings.Builder
+	for i, part := range strings.Split(strings.ToLower(header), "-") {
+		if i > 0 && part != "" {
+			part = strings.ToUpper(part[:1]) + part[1:]
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+// headerTSType is the TS type of a header argument whose value has
+// httpwire's schema s: a string, an integer or a boolean.
+func headerTSType(s map[string]any) string {
+	switch s[kwType] {
+	case schemaInteger:
+		return tsNumber
+	case schemaBoolean:
+		return tsBoolean
+	}
+	return tsString
 }
 
 // checkNames refuses two of e's arguments of one name.
@@ -718,6 +757,9 @@ func (a *endpointArgs) members() []argMember {
 	}
 	if a.body != "" {
 		members = append(members, argMember{"body", "Request"})
+	}
+	for _, f := range a.headers {
+		members = append(members, argMember{f.name, roleHeaders})
 	}
 	if a.ifMatch {
 		members = append(members, argMember{argIfMatch, "the If-Match tag"})
@@ -1121,6 +1163,9 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 		used.typeRef(args.body)
 		member("", "body", args.body, false)
 	}
+	for _, f := range args.headers {
+		member(f.doc, f.name, f.tsType, f.optional)
+	}
 	if args.ifMatch {
 		member(jsDoc("", "The tag a read of the row answered, sent as If-Match."), argIfMatch, tsString, false)
 	}
@@ -1146,9 +1191,12 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 			w.WriteString("    if (unsafeSegment(" + local + ")) {\n      return undefined;\n    }\n")
 		}
 	}
-	sendsHeaders := args.formatted()
+	sendsHeaders := args.formatted() || len(args.headers) > 0
 	if sendsHeaders {
 		w.WriteString("    const headers: globalThis.Record<string, string> = {};\n")
+	}
+	for i, h := range args.headers {
+		emitHeaderArg(w, h, i)
 	}
 	if args.ifMatch {
 		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
@@ -1251,6 +1299,29 @@ func emitFormatted(w *strings.Builder, formatter, arg, header string) {
 	w.WriteString("    const " + arg + " = " + formatter + "(args." + arg + ");\n")
 	w.WriteString("    if (" + arg + " === undefined) {\n      return undefined;\n    }\n")
 	w.WriteString("    headers[\"" + header + "\"] = " + arg + ";\n")
+}
+
+// emitHeaderArg writes the statements that set the i-th header argument h's
+// header from its text, an optional one only when it is an own property of
+// the arguments, as a query field is read, and not undefined. The argument
+// is read once: a getter could answer a value first and undefined after.
+func emitHeaderArg(w *strings.Builder, h argField, i int) {
+	read := argsName + "." + h.name
+	if h.optional {
+		read = "globalThis.Object.hasOwn(" + argsName + ", \"" + h.name + "\") ? " + read + " : undefined"
+	}
+	local := "hdr" + strconv.Itoa(i)
+	w.WriteString("    const " + local + " = " + read + ";\n")
+	value := local
+	if h.tsType != tsString {
+		value = "globalThis.String(" + local + ")"
+	}
+	set := "headers[\"" + tsStringLiteral(h.header) + "\"] = " + value + ";"
+	if h.optional {
+		w.WriteString("    if (" + local + " !== undefined) {\n      " + set + "\n    }\n")
+		return
+	}
+	w.WriteString("    " + set + "\n")
 }
 
 // segmentLocal names request()'s local holding the i-th path argument;
