@@ -78,9 +78,10 @@ func (s ProbePhase) String() string {
 // probe ran, and OK and Writable on the zero ProbeResult returned with it
 // are not a verdict.
 type ProbeResult struct {
-	// Err is the failure from Phase, unwrapped to the underlying filesystem
-	// error so errors.Is against fs.ErrPermission, fs.ErrNotExist or
-	// syscall.ENOSPC works. It is nil exactly when OK reports true.
+	// Err is the failure from Phase, a *NameError naming Dir whose message
+	// renders no path, over the underlying filesystem error so errors.Is
+	// against fs.ErrPermission, fs.ErrNotExist or syscall.ENOSPC works. It is
+	// nil exactly when OK reports true.
 	Err error
 	// Dir is the directory that was probed: the cleaned argument for
 	// ProbeWritable, or root.Name() joined with the cleaned relative name for
@@ -139,16 +140,17 @@ func ProbeWritable(ctx context.Context, dir string, opts ...WriteOption) (ProbeR
 	clean := filepath.Clean(dir)
 	if mode, enforce, create := c.parentDirs(); create {
 		if _, mkErr := mkdirAllAbs(clean, mode, enforce, c.logger); mkErr != nil {
-			return ProbeResult{Dir: clean, Phase: ProbePhaseMkdir, Err: mkErr}, nil
+			return ProbeResult{Dir: clean, Phase: ProbePhaseMkdir, Err: probeErr(clean, ProbePhaseMkdir, mkErr)}, nil
 		}
 	}
 	root, err := os.OpenRoot(dirOpenName(clean))
 	if err != nil {
-		return ProbeResult{Dir: clean, Phase: ProbePhaseCreate, Err: dirOpenErr(err, clean)}, nil
+		return ProbeResult{Dir: clean, Phase: ProbePhaseCreate, Err: probeErr(clean, ProbePhaseCreate, callerPath(clean, err))}, nil
 	}
 	defer root.Close()
 	res := probeInRoot(root, ".", c)
 	res.Dir = clean // report the caller's own directory, not root.Name() with its trailing separator.
+	res.Err = probeErr(clean, res.Phase, res.Err)
 	return res, nil
 }
 
@@ -173,7 +175,9 @@ func ProbeWritableInRoot(ctx context.Context, root *os.Root, name string, opts .
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ProbeResult{}, fmt.Errorf("filesafe: %w", ctxErr)
 	}
-	return probeInRoot(root, clean, c), nil
+	res := probeInRoot(root, clean, c)
+	res.Err = probeErr(res.Dir, res.Phase, res.Err)
+	return res, nil
 }
 
 // probeInRoot is the probe engine both entry points run: optionally create
@@ -189,9 +193,9 @@ func probeInRoot(root *os.Root, dir string, c *cfg) ProbeResult {
 			return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseMkdir, Err: mkErr}
 		}
 	}
-	f, tmpName, err := createTempInRoot(root, dir, c)
+	f, tmpName, err := createTempInRoot(root, dir, destName(root, dir), c)
 	if err != nil {
-		return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseCreate, Err: probeCause(err)}
+		return ProbeResult{Dir: filepath.Join(root.Name(), dir), Phase: ProbePhaseCreate, Err: err}
 	}
 	res := ProbeResult{
 		Dir:    filepath.Join(root.Name(), dir),
@@ -245,12 +249,11 @@ func (r *ProbeResult) recordTeardown(phase ProbePhase, err error, c *cfg) {
 		"dir", r.Dir, "name", r.Name, "phase", phase.String(), "error", err)
 }
 
-// probeCause unwraps the *WriteError createTempInRoot returns so a probe
-// reports the filesystem error itself rather than the write-path wrapper;
-// ProbeResult.Phase already carries the phase.
-func probeCause(err error) error {
-	if we, ok := errors.AsType[*WriteError](err); ok {
-		return we.Err
+// probeErr is the one form ProbeResult.Err takes: the phase's own words over
+// the whole cause, so no path reaches the message while FailedName gives dir.
+func probeErr(dir string, phase ProbePhase, err error) error {
+	if err == nil {
+		return nil
 	}
-	return err
+	return &NameError{Name: dir, Detail: phase.String(), Err: err}
 }

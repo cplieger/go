@@ -20,17 +20,54 @@ var errLeaseBusy = errors.New("filesafe: lease busy")
 // and before the check that the locked file is still the one at its path.
 var leaseLockedHook func(path string)
 
-// Lease is a flock(2) on a lock file, held until Close, or until the *Lease
-// is no longer reachable, since its descriptor closes then: exclusive from
-// AcquireLease and TryLease, shared from AcquireSharedLease and TrySharedLease.
-// flock belongs to the open file, so a second lease on one path in one process
-// waits as another process's would. A lease holds no data: keep yours beside
-// it, written with WriteFile under the lease; docs/leases.md covers NFS and
-// SMB. Each form fails with ErrModeUnsupported and errors.ErrUnsupported on
-// Windows, and with the latter where syscall has no Flock.
+// leaseTarget is the lock file one attempt works on: the cleaned absolute
+// path when root is nil, else the cleaned name inside root.
+type leaseTarget struct {
+	root *os.Root
+	name string
+}
+
+// lstat reads what is at the target now, through root when there is one, so
+// Covers judges the name inside the same tree the lease was taken in.
+func (t leaseTarget) lstat() (os.FileInfo, error) {
+	if t.root != nil {
+		return t.root.Lstat(t.name)
+	}
+	return os.Lstat(t.name)
+}
+
+// pathLeaseTarget validates the absolute-path forms' argument.
+func pathLeaseTarget(path string) (leaseTarget, error) {
+	clean, err := validateAbsClean(path)
+	if err != nil {
+		return leaseTarget{}, err
+	}
+	return leaseTarget{name: clean}, nil
+}
+
+// rootLeaseTarget validates the InRoot forms' arguments.
+func rootLeaseTarget(root *os.Root, name string) (leaseTarget, error) {
+	if root == nil {
+		return leaseTarget{}, fmt.Errorf("%w: nil root", ErrUnsafePath)
+	}
+	clean, err := validateRootEntry(name)
+	if err != nil {
+		return leaseTarget{}, err
+	}
+	return leaseTarget{root: root, name: clean}, nil
+}
+
+// Lease is a flock(2) on a lock file, held until Close, or until the *Lease is
+// reclaimed, which closes its descriptor: exclusive from AcquireLease and
+// TryLease, shared from AcquireSharedLease and TrySharedLease, and from each
+// form's *InRoot sibling. flock belongs to the open file, so a second lease on
+// one lock file in one process waits as another process's would. A lease holds
+// no data: keep yours beside it, written with WriteFile under the lease. Every
+// form fails with ErrModeUnsupported and errors.ErrUnsupported on Windows, and
+// every *InRoot form on macOS and the BSDs (docs/leases.md).
 type Lease struct {
-	f    *os.File
-	path string
+	f      *os.File
+	target leaseTarget
 }
 
 // AcquireLease takes an exclusive lease on the lock file at the absolute
@@ -42,14 +79,24 @@ type Lease struct {
 // (ErrSymlinkTarget), ErrNotRegular, ErrNotOwned, ErrModeTooOpen and, for a
 // created file lacking 0600, ErrModeNotStored.
 func AcquireLease(ctx context.Context, path string) (*Lease, error) {
-	return acquireLease(ctx, path, false)
+	t, err := pathLeaseTarget(path)
+	if err != nil {
+		return nil, err
+	}
+	return acquireLease(ctx, t, false)
 }
 
 // TryLease is AcquireLease's single attempt: ErrLeaseHeld at once while
 // another holder has the lease, and ErrRaced when the lock file was replaced
-// between its open and its lock, which a retry resolves.
+// between its open and its lock, or when the name no longer reaches the file
+// it locked, which a retry resolves. Contention is reported about the name
+// only while the locked file is still the one at it.
 func TryLease(path string) (*Lease, error) {
-	return tryLease(path, false)
+	t, err := pathLeaseTarget(path)
+	if err != nil {
+		return nil, err
+	}
+	return tryLease(t, false)
 }
 
 // AcquireSharedLease takes a shared lease on the existing lock file at the
@@ -58,29 +105,85 @@ func TryLease(path string) (*Lease, error) {
 // error matching fs.ErrNotExist. Otherwise it waits, refuses and fails as
 // AcquireLease does.
 func AcquireSharedLease(ctx context.Context, path string) (*Lease, error) {
-	return acquireLease(ctx, path, true)
+	t, err := pathLeaseTarget(path)
+	if err != nil {
+		return nil, err
+	}
+	return acquireLease(ctx, t, true)
 }
 
 // TrySharedLease is AcquireSharedLease's single attempt, answering as
 // TryLease does.
 func TrySharedLease(path string) (*Lease, error) {
-	return tryLease(path, true)
-}
-
-// acquireLease reopens the path on every poll, so a lock file replaced while
-// it waits is the one it locks.
-func acquireLease(ctx context.Context, path string, shared bool) (*Lease, error) {
-	clean, err := validateAbsClean(path)
+	t, err := pathLeaseTarget(path)
 	if err != nil {
 		return nil, err
 	}
+	return tryLease(t, true)
+}
+
+// AcquireLeaseInRoot is AcquireLease on name inside root. One attempt resolves
+// the lock file's parent once, works through it, and opens the lock file's own
+// name with a no-follow openat(2), so neither a swapped ancestor nor a symlink
+// at name redirects the lock. It then confirms the locked file is the one name
+// reaches, or returns ErrRaced; that confirmation is an identity match on one
+// completed lookup, as Covers explains. name must be relative, NUL-free and
+// name an entry (ErrEmptyPath, ErrUnsafePath); a nil root is ErrUnsafePath.
+// Covers reads through root, so keep it open; Close never closes it.
+func AcquireLeaseInRoot(ctx context.Context, root *os.Root, name string) (*Lease, error) {
+	t, err := rootLeaseTarget(root, name)
+	if err != nil {
+		return nil, err
+	}
+	return acquireLease(ctx, t, false)
+}
+
+// TryLeaseInRoot is AcquireLeaseInRoot's single attempt, answering as
+// TryLease does. The caller owns root and keeps it open while it holds the
+// lease.
+func TryLeaseInRoot(root *os.Root, name string) (*Lease, error) {
+	t, err := rootLeaseTarget(root, name)
+	if err != nil {
+		return nil, err
+	}
+	return tryLease(t, false)
+}
+
+// AcquireSharedLeaseInRoot is AcquireSharedLease on name inside root, taken
+// and re-checked through root as AcquireLeaseInRoot does. It never creates
+// the lock file: a missing one is an error matching fs.ErrNotExist, and it
+// opens nothing in that case, so a symlink appearing at the name cannot be
+// locked in the lock file's place. The caller owns root and keeps it open
+// while it holds the lease.
+func AcquireSharedLeaseInRoot(ctx context.Context, root *os.Root, name string) (*Lease, error) {
+	t, err := rootLeaseTarget(root, name)
+	if err != nil {
+		return nil, err
+	}
+	return acquireLease(ctx, t, true)
+}
+
+// TrySharedLeaseInRoot is AcquireSharedLeaseInRoot's single attempt,
+// answering as TryLease does. The caller owns root and keeps it open while
+// it holds the lease.
+func TrySharedLeaseInRoot(root *os.Root, name string) (*Lease, error) {
+	t, err := rootLeaseTarget(root, name)
+	if err != nil {
+		return nil, err
+	}
+	return tryLease(t, true)
+}
+
+// acquireLease reopens the target on every poll, so a lock file replaced
+// while it waits is the one it locks.
+func acquireLease(ctx context.Context, t leaseTarget, shared bool) (*Lease, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	ticker := time.NewTicker(leasePollInterval)
 	defer ticker.Stop()
 	for {
-		l, err := takeLease(clean, shared)
+		l, err := takeLease(t, shared)
 		if !errors.Is(err, errLeaseBusy) && !errors.Is(err, ErrRaced) {
 			return l, err
 		}
@@ -89,53 +192,54 @@ func acquireLease(ctx context.Context, path string, shared bool) (*Lease, error)
 		case <-ticker.C:
 		}
 		if ctx.Err() != nil {
-			return nil, waitEnded(ctx, clean, err)
+			return nil, waitEnded(ctx, t.name, err)
 		}
 	}
 }
 
 // waitEnded is the answer when ctx ends a wait whose last attempt failed
 // with last: ErrRaced when the lock file was replaced, else ErrLeaseHeld.
-func waitEnded(ctx context.Context, clean string, last error) error {
+func waitEnded(ctx context.Context, name string, last error) error {
 	if errors.Is(last, ErrRaced) {
 		return fmt.Errorf("%w: %w", last, ctx.Err())
 	}
-	return fmt.Errorf("%w: %s: %w", ErrLeaseHeld, clean, ctx.Err())
+	return &NameError{Name: name, Class: ErrLeaseHeld, Detail: "the wait ended", Err: ctx.Err()}
 }
 
-func tryLease(path string, shared bool) (*Lease, error) {
-	clean, err := validateAbsClean(path)
-	if err != nil {
-		return nil, err
-	}
-	l, err := takeLease(clean, shared)
+func tryLease(t leaseTarget, shared bool) (*Lease, error) {
+	l, err := takeLease(t, shared)
 	if errors.Is(err, errLeaseBusy) {
-		return nil, fmt.Errorf("%w: %s", ErrLeaseHeld, clean)
+		return nil, &NameError{Name: t.name, Class: ErrLeaseHeld}
 	}
 	return l, err
 }
 
-// Close releases the lease by closing its descriptor; the lock file stays.
-// A second Close returns an error matching fs.ErrClosed.
+// Close releases the lease by closing its descriptor; the lock file stays,
+// and so does the *os.Root an InRoot form took it through. A second Close
+// returns an error matching fs.ErrClosed.
 func (l *Lease) Close() error {
-	return l.f.Close()
+	return nameOSErr(l.target.name, "close the lease", l.f.Close())
 }
 
 // Covers reports whether the lock file this lease locked is still the one at
-// its path. It is false when nothing is there or another file is (the file
-// was removed, and perhaps made again); any other stat failure is the error,
-// which is evidence of neither.
+// its name, read through the *os.Root it was taken through when it has one,
+// so a closed root is an error rather than a verdict. It is false when
+// nothing is there or another file is (the file was removed, and perhaps made
+// again); any other stat failure is the error, which is evidence of neither.
+// True means the stat on the lookup it completed matched, not that the name
+// denoted the locked file throughout the call, so a stronger inference needs
+// stable ancestors or a pinned immediate parent (docs/leases.md).
 func (l *Lease) Covers() (bool, error) {
 	held, err := l.f.Stat()
 	if err != nil {
-		return false, err
+		return false, nameOSErr(l.target.name, "stat the locked file", err)
 	}
-	at, err := os.Lstat(l.path)
+	at, err := l.target.lstat()
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, nameOSErr(l.target.name, "stat the lock file's name", err)
 	}
 	return os.SameFile(held, at), nil
 }

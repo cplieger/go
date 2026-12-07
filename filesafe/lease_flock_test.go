@@ -443,12 +443,23 @@ func TestAcquireLease_RefusesASymlink(t *testing.T) {
 				if err := os.Symlink(target, path); err != nil {
 					t.Fatalf("symlink: %v", err)
 				}
-				if l, err := form.take(t.Context(), path); !errors.Is(err, ErrSymlinkTarget) {
-					closeIfLease(l)
+				l, err := form.take(t.Context(), path)
+				closeIfLease(l)
+				if !errors.Is(err, ErrSymlinkTarget) {
 					t.Errorf("err = %v, want ErrSymlinkTarget", err)
 				}
-				l := mustTryLease(t, target)
-				_ = l.Close()
+				// The refusal is the kernel's, so the native chain a caller
+				// could already match stays reachable: the open's own
+				// *fs.PathError and the errno this kernel picks for a
+				// no-follow open, which is not ELOOP everywhere.
+				if want := noFollowErrno(t, path); !errors.Is(err, want) {
+					t.Errorf("err = %v, want it to match the no-follow open's %v", err, want)
+				}
+				if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != path {
+					t.Errorf("errors.As *fs.PathError = %v (ok %v), want one naming %s", pe, ok, path)
+				}
+				free := mustTryLease(t, target)
+				_ = free.Close()
 			})
 			t.Run("dangling", func(t *testing.T) {
 				dir := t.TempDir()
@@ -759,6 +770,63 @@ func TestTryLease_ReplacedLockFileIsRaced(t *testing.T) {
 				t.Errorf("err = %v, want ErrRaced", err)
 			}
 		})
+	}
+}
+
+// TestOpenRefusal_EntryGoneAfterARefusedOpenIsRaced pins the identity-first
+// rule where the re-read finds nothing: the file the kernel's refusal is
+// about has left the name, so the answer is a race a waiting form retries,
+// not a verdict about a file the caller never named.
+func TestOpenRefusal_EntryGoneAfterARefusedOpenIsRaced(t *testing.T) {
+	path := newLockFile(t)
+	before, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("lstat the lock file: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove the lock file: %v", err)
+	}
+
+	a := leaseAttempt{dir: osLockDir{}, base: path, name: path}
+	refusal := &fs.PathError{Op: "openat", Path: path, Err: syscall.EACCES}
+	got := a.openRefusal(refusal, before)
+	if !errors.Is(got, ErrRaced) {
+		t.Errorf("openRefusal(refused, entry gone) = %v, want ErrRaced", got)
+	}
+	if !errors.Is(got, syscall.EACCES) {
+		t.Errorf("openRefusal(refused, entry gone) = %v, want the kernel's refusal in the chain", got)
+	}
+	if name, ok := FailedName(got); !ok || name != path {
+		t.Errorf("FailedName = %q (ok %v), want %q on the race", name, ok, path)
+	}
+}
+
+// TestOpenRefusal_UnreadableNameKeepsTheRefusalUnclassed is the other arm: a
+// re-read that fails for any other reason establishes no race, so the
+// kernel's refusal is named and returned as it stands.
+func TestOpenRefusal_UnreadableNameKeepsTheRefusalUnclassed(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "file")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatalf("seed the blocking file: %v", err)
+	}
+	before, err := os.Lstat(blocker)
+	if err != nil {
+		t.Fatalf("lstat the blocking file: %v", err)
+	}
+
+	path := filepath.Join(blocker, "app.lock")
+	a := leaseAttempt{dir: osLockDir{}, base: path, name: path}
+	refusal := &fs.PathError{Op: "openat", Path: path, Err: syscall.EACCES}
+	got := a.openRefusal(refusal, before)
+	if errors.Is(got, ErrRaced) {
+		t.Errorf("openRefusal(refused, unreadable name) = %v, want no race verdict", got)
+	}
+	if !errors.Is(got, syscall.EACCES) {
+		t.Errorf("openRefusal(refused, unreadable name) = %v, want the kernel's refusal returned", got)
+	}
+	if name, ok := FailedName(got); !ok || name != path {
+		t.Errorf("FailedName = %q (ok %v), want %q on the refusal", name, ok, path)
 	}
 }
 

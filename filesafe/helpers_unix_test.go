@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // msgPrivateDirRepaired is the line EnsurePrivateDir logs after repairing a
@@ -43,6 +44,44 @@ func recordFsyncRootDir(t *testing.T) func() []string {
 		return orig(root, dir)
 	}
 	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(seen)
+	}
+}
+
+// once wraps fn so it runs only the first time, so a hook that swaps a name
+// does not keep swapping it on a retry.
+func once(fn func()) func(string) {
+	var o sync.Once
+	return func(string) { o.Do(fn) }
+}
+
+// stubSyncDirFile replaces the syncDirFile seam with one that records the
+// directory it is handed and then returns err, or runs the real sync when err
+// is nil, restoring the original on test end. The returned function reports
+// the recorded directories in call order. Callers must not use t.Parallel:
+// package state.
+func stubSyncDirFile(t *testing.T, err error) func() []os.FileInfo {
+	t.Helper()
+	orig := syncDirFile
+	t.Cleanup(func() { syncDirFile = orig })
+	var mu sync.Mutex
+	var seen []os.FileInfo
+	syncDirFile = func(d *os.File) error {
+		fi, statErr := d.Stat()
+		if statErr != nil {
+			return statErr
+		}
+		mu.Lock()
+		seen = append(seen, fi)
+		mu.Unlock()
+		if err != nil {
+			return err
+		}
+		return orig(d)
+	}
+	return func() []os.FileInfo {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(seen)
@@ -165,3 +204,36 @@ func assertModeTooOpen(t *testing.T, err error, path, name string, want os.FileM
 		t.Errorf("after chmod 0777: Mode %#o, message %q; want Mode %#o and message %q unchanged", uint32(mt.Mode), err.Error(), uint32(want), msg)
 	}
 }
+
+// noFollowErrno is the errno this kernel answers for a no-follow open of the
+// symlink at path, so an assertion derives the value from the running system
+// instead of naming one platform's choice (ELOOP on Linux, EMLINK on FreeBSD
+// and DragonFly, EFTYPE on NetBSD).
+func noFollowErrno(t *testing.T, path string) syscall.Errno {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err == nil {
+		_ = f.Close()
+		t.Fatalf("a no-follow open of %s succeeded, so the fixture is not a symlink", path)
+	}
+	errno, ok := errors.AsType[syscall.Errno](err)
+	if !ok {
+		t.Fatalf("a no-follow open of %s = %v, want a syscall.Errno", path, err)
+	}
+	return errno
+}
+
+// fixedFileInfo is an os.FileInfo this package did not read from the
+// filesystem, for a check whose verdict must not depend on inode allocation.
+// os.SameFile type-asserts the standard library's own implementation, so one
+// of these never matches any real file.
+type fixedFileInfo struct{ mode os.FileMode }
+
+func (fixedFileInfo) Name() string           { return "fixed" }
+func (fixedFileInfo) Size() int64            { return 0 }
+func (f fixedFileInfo) Mode() os.FileMode    { return f.mode }
+func (fixedFileInfo) ModTime() (t time.Time) { return t }
+func (f fixedFileInfo) IsDir() bool          { return f.mode.IsDir() }
+func (fixedFileInfo) Sys() any               { return nil }
+
+var _ os.FileInfo = fixedFileInfo{}

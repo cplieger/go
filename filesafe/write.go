@@ -48,13 +48,13 @@ func openParentRoot(ctx context.Context, path string, c *cfg) (root *os.Root, ba
 	if mode, enforce, create := c.parentDirs(); create {
 		failed, mkErr := mkdirAllAbs(dir, mode, enforce, c.logger)
 		if mkErr != nil {
-			return nil, "", false, fmt.Errorf("filesafe: create parent directory %q: %w", dir, mkErr)
+			return nil, "", false, &NameError{Name: dir, Detail: "create parent directory", Err: mkErr}
 		}
 		dirSyncFailed = failed
 	}
 	root, err = os.OpenRoot(dirOpenName(dir))
 	if err != nil {
-		return nil, "", false, &WriteError{Phase: PhaseTempCreate, Err: dirOpenErr(err, dir)}
+		return nil, "", false, &WriteError{Phase: PhaseTempCreate, Name: cleanPath, Err: callerPath(dir, err)}
 	}
 	return root, filepath.Base(cleanPath), dirSyncFailed, nil
 }
@@ -83,7 +83,7 @@ func mkdirBelowExisting(base, rel string, mode os.FileMode, enforce bool, logger
 	}
 	root, err := os.OpenRoot(dirOpenName(base))
 	if err != nil {
-		return false, dirOpenErr(err, base)
+		return false, callerPath(base, err)
 	}
 	defer root.Close()
 	durable, err := mkdirAllInRoot(root, rel, mode, enforce, true, logger)
@@ -125,8 +125,9 @@ func deepestExistingDir(dir string) (base, rel string, err error) {
 // WithMaxBytes cap against the fstat size (so bytes staged outside the
 // streaming interfaces cannot publish), enforce WithMode's mode when given,
 // fsync, then closeTempBeforeRename. On an error it closes the file; the
-// caller removes the temp.
-func finalizeTempFile(ctx context.Context, tmp *os.File, c *cfg) error {
+// caller removes the temp. dest is the destination every failure reports
+// (WriteError.Name).
+func finalizeTempFile(ctx context.Context, tmp *os.File, dest string, c *cfg) error {
 	if err := ctx.Err(); err != nil {
 		tmp.Close()
 		return fmt.Errorf("filesafe: %w", err)
@@ -135,7 +136,7 @@ func finalizeTempFile(ctx context.Context, tmp *os.File, c *cfg) error {
 		fi, err := tmp.Stat()
 		if err != nil {
 			tmp.Close()
-			return fmt.Errorf("filesafe: stat staged file for WithMaxBytes check: %w", err)
+			return &NameError{Name: dest, Detail: "stat the staged file for the WithMaxBytes check", Err: err}
 		}
 		if fi.Size() > c.maxBytes {
 			tmp.Close()
@@ -145,18 +146,18 @@ func finalizeTempFile(ctx context.Context, tmp *os.File, c *cfg) error {
 	if c.modeSet {
 		if _, err := enforceMode(tmp, c.mode); err != nil {
 			tmp.Close()
-			return &WriteError{Phase: PhaseTempChmod, Err: err}
+			return &WriteError{Phase: PhaseTempChmod, Name: dest, Err: err}
 		}
 	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
-		return &WriteError{Phase: PhaseTempSync, Err: err}
+		return &WriteError{Phase: PhaseTempSync, Name: dest, Err: err}
 	}
 	if err := ctx.Err(); err != nil {
 		tmp.Close()
 		return fmt.Errorf("filesafe: %w", err)
 	}
-	return closeTempBeforeRename(tmp)
+	return closeTempBeforeRename(tmp, dest)
 }
 
 // writeAtomic adapts an absolute-path write onto the root-confined engine:
@@ -337,7 +338,7 @@ func newPendingFromRoot(ctx context.Context, root *os.Root, name string, ownRoot
 		File:          st.file,
 		cfg:           c,
 		root:          root,
-		path:          filepath.Join(root.Name(), st.name),
+		path:          st.dest,
 		name:          st.name,
 		dir:           st.dir,
 		tmpName:       st.tmpName,
@@ -385,7 +386,7 @@ func (p *PendingFile) Write(b []byte) (int, error) {
 	}
 	n, err := p.File.Write(b)
 	p.written += int64(n)
-	return n, err
+	return n, nameOSErr(p.path, "write the staged file", err)
 }
 
 // WriteString applies the same WithMaxBytes cap and byte accounting as
@@ -396,7 +397,7 @@ func (p *PendingFile) WriteString(s string) (int, error) {
 	}
 	n, err := p.File.WriteString(s)
 	p.written += int64(n)
-	return n, err
+	return n, nameOSErr(p.path, "write the staged file", err)
 }
 
 // ReadFrom streams r into the staged temp. With a WithMaxBytes cap set it
@@ -407,11 +408,12 @@ func (p *PendingFile) ReadFrom(r io.Reader) (int64, error) {
 	if p.limit <= 0 {
 		n, err := p.File.ReadFrom(r)
 		p.written += n
-		return n, err
+		return n, nameOSErr(p.path, "stage the reader's data", err)
 	}
 	// The anonymous struct hides this method from io.Copy, forcing the
 	// generic loop through the capped Write.
-	return io.Copy(struct{ io.Writer }{p}, r)
+	n, err := io.Copy(struct{ io.Writer }{p}, r)
+	return n, nameOSErr(p.path, "stage the reader's data", err)
 }
 
 // Truncate resizes the staged temp and re-syncs the byte accounting to the
@@ -422,7 +424,7 @@ func (p *PendingFile) Truncate(size int64) error {
 		return &FileTooLargeError{Size: size, Limit: p.limit}
 	}
 	if err := p.File.Truncate(size); err != nil {
-		return err
+		return nameOSErr(p.path, "truncate the staged file", err)
 	}
 	p.written = size
 	return nil
@@ -481,7 +483,7 @@ func (p *PendingFile) commit(ctx context.Context) (Result, error) {
 			removeTempInRoot(p.root, p.tmpName, p.cfg.logger)
 		}
 	}()
-	if fErr := finalizeTempFile(ctx, p.File, p.cfg); fErr != nil {
+	if fErr := finalizeTempFile(ctx, p.File, p.path, p.cfg); fErr != nil {
 		return Result{}, fErr
 	}
 	committed = true
@@ -499,6 +501,9 @@ func (p *PendingFile) commit(ctx context.Context) (Result, error) {
 // after it fails.
 func (p *PendingFile) Close() error { return p.Cleanup() }
 
+// cleanupDetail is Cleanup's own word for a removal it could not finish.
+const cleanupDetail = "remove the staged file"
+
 // Cleanup closes and removes the temp file, aborting the pending write. It
 // is a no-op once Commit has been called. After a successful Cleanup, a
 // subsequent Commit returns ErrAborted.
@@ -513,7 +518,7 @@ func (p *PendingFile) Cleanup() error {
 		return nil
 	case pendingCleanupFailed:
 		if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return nameOSErr(p.path, cleanupDetail, err)
 		}
 		p.state = pendingCleaned
 		p.closeOwnedRoot()
@@ -525,7 +530,7 @@ func (p *PendingFile) Cleanup() error {
 	}
 	if err := p.root.Remove(p.tmpName); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		p.state = pendingCleanupFailed
-		return err
+		return nameOSErr(p.path, cleanupDetail, err)
 	}
 	p.state = pendingCleaned
 	p.closeOwnedRoot()

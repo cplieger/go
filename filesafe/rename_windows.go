@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -29,9 +30,6 @@ var renameRetryDelays = []time.Duration{
 	80 * time.Millisecond, 160 * time.Millisecond, 320 * time.Millisecond,
 }
 
-// rootRename is the replace call; a package var so tests can count attempts.
-var rootRename = (*os.Root).Rename
-
 // nonDurableVolumes holds the serial of each volume already logged as unable
 // to report a durable write, so each is logged once per process.
 var nonDurableVolumes sync.Map
@@ -52,21 +50,23 @@ const (
 // closeTempBeforeRename keeps the temp open: commitTempInRoot flushes the
 // published file through this handle, and the root's handle shares DELETE,
 // so the rename's own open of the temp is not refused.
-func closeTempBeforeRename(*os.File) error { return nil }
+func closeTempBeforeRename(*os.File, string) error { return nil }
 
 // commitTempInRoot replaces name with the synced, still-open temp through
 // root.Rename, retrying a busy refusal, then flushes the published file
-// through tmp and closes it. A failed replace closes and removes the temp
-// and returns a PhaseRename WriteError. Windows has no directory fsync: on
-// NTFS the flush after the rename persists it ([MS-FSA] 2.1.5.7,
-// https://learn.microsoft.com/openspecs/windows_protocols/ms-fsa/).
+// through tmp and closes it. Windows has no directory fsync: on NTFS the
+// flush after a successful rename persists it ([MS-FSA] 2.1.5.7,
+// https://learn.microsoft.com/openspecs/windows_protocols/ms-fsa/). A failed
+// replace closes and removes the temp and returns a PhaseRename WriteError
+// with no flush, because neither thing a flush could mean there is worth
+// reporting (docs/durability.md).
 func commitTempInRoot(ctx context.Context, root *os.Root, tmp *os.File, tmpName, name, _ string, c *cfg) (durable bool, err error) {
 	if rnErr := renameWithRetry(ctx, root, tmpName, name); rnErr != nil {
 		if clErr := tmp.Close(); clErr != nil {
 			c.logger.Debug("filesafe: temp file close failed", "path", tmpName, "error", clErr)
 		}
 		removeTempInRoot(root, tmpName, c.logger)
-		return false, &WriteError{Phase: PhaseRename, Err: rnErr}
+		return false, &WriteError{Phase: PhaseRename, Name: destName(root, name), Err: rnErr}
 	}
 	durable = publishDurable(root, tmp, name, c)
 	if clErr := tmp.Close(); clErr != nil {
@@ -86,13 +86,23 @@ func renameWithRetry(ctx context.Context, root *os.Root, tmpName, name string) e
 			return err
 		}
 		if attempt == len(renameRetryDelays) {
-			return fmt.Errorf("%w: %d attempts: %w", ErrFileBusy, attempt+1, err)
+			return &NameError{
+				Name:   name,
+				Class:  ErrFileBusy,
+				Detail: strconv.Itoa(attempt+1) + " attempts",
+				Err:    err,
+			}
 		}
 		t := time.NewTimer(renameRetryDelays[attempt])
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return fmt.Errorf("%w: %w: %w", ErrFileBusy, ctx.Err(), err)
+			return &NameError{
+				Name:   name,
+				Class:  ErrFileBusy,
+				Detail: "the wait for the target ended",
+				Err:    errors.Join(ctx.Err(), err),
+			}
 		case <-t.C:
 		}
 	}
@@ -194,7 +204,7 @@ func volumeRemote(f *os.File) (bool, error) {
 // so it fails before a temp exists instead of after the whole retry bound.
 func refuseReadOnlyTarget(name string, mode fs.FileMode) error {
 	if mode.Perm()&0o200 == 0 {
-		return fmt.Errorf("filesafe: target %q has the read-only attribute: %w", name, fs.ErrPermission)
+		return &NameError{Name: name, Detail: "the target has the read-only attribute", Err: fs.ErrPermission}
 	}
 	return nil
 }

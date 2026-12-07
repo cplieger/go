@@ -8,6 +8,6 @@ import (
 )
 
 // takeLease fails: package syscall has no Flock on this platform.
-func takeLease(string, bool) (*Lease, error) {
+func takeLease(leaseTarget, bool) (*Lease, error) {
 	return nil, fmt.Errorf("filesafe: lease: %w", errors.ErrUnsupported)
 }

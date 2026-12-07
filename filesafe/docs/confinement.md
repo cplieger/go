@@ -31,10 +31,12 @@ On Windows a symlink at the target is refused with `ErrSymlinkTarget` too. A jun
 Three openers return the open descriptor together with the `FileInfo` of that same descriptor. A caller streaming the file through a decoder or decryptor needs the descriptor. A caller caching the file needs the `FileInfo` the bytes came from to record a [`FileIdentity`](reload-staleness.md).
 
 - `OpenRegularInRoot(root, name)` opens the name through the root, read-only and non-blocking, and reads the mode from the open handle rather than the pathname. It refuses a directory, FIFO, device node or socket with `ErrNotRegular`. It resolves an in-root symlink at the final component. `ReadBoundedInRoot` is exactly this plus `ReadBoundedFile`.
-- `OpenRegularInRootNoFollow(root, name)` refuses a symlink at the final component with `ErrSymlinkTarget`. `os.Root` resolves in-root symlinks before it opens the last component, so `O_NOFOLLOW` has no effect through it. The refusal comes from `Root.Lstat` instead, and the descriptor is checked against that result. A name repointed in between returns `ErrRaced`.
+- `OpenRegularInRootNoFollow(root, name)` refuses a symlink at the final component with `ErrSymlinkTarget`. `os.Root` resolves an in-root symlink before it opens the last component, so `O_NOFOLLOW` is inert through it. `Root.Lstat` is the refusal, and the descriptor is checked against its result, so a name repointed in between returns `ErrRaced`. A descriptor that is not a regular file returns `ErrRaced` too. Identity alone cannot catch that one, because `os.SameFile` compares device and inode only. On Linux the final component is also opened with `openat(2)` and `O_NOFOLLOW` on its parent's descriptor, so the kernel refuses a link planted after the check. That parent descriptor carries no read access of its own, so a directory whose mode grants search but not read still serves the open. Elsewhere such a link is followed where it resolves to the file the check saw, and the descriptor holds that file.
 - `OpenRegularNoFollow(path)` takes a full path into a directory you trust. `O_NOFOLLOW` makes the kernel refuse a symlink at the final component with `ErrSymlinkTarget`, which no check-then-open sequence can do without a race. On Windows `FILE_FLAG_OPEN_REPARSE_POINT` opens the link itself instead of its target, and the mode of that open handle decides: a symlink is `ErrSymlinkTarget`, a junction is `ErrNotRegular`. The path itself must pass `ValidatePath`.
 
 On Windows every one of these handles, and the one `ReadBounded` opens, shares delete access, so holding one open never blocks a filesafe write of the same file.
+
+One permission limit applies to every `*InRoot` call, not only these three. `os.Root` opens each path component above the last one read-only, so a name whose ancestor grants search but not read is refused with `fs.ErrPermission` before this package sees it. Keep a name's ancestors readable by the process, or open a root at the directory that holds the name.
 
 You own the returned file and close it. None of the three pins the ancestor directories of the name. `OpenParentInRoot` does that.
 
@@ -49,6 +51,8 @@ Confinement still holds and nothing outside the root is reachable, but the opera
 The returned root is always a fresh handle you close. For a name directly under the root, it is a second handle on the root's own directory. So the close is unconditional and never closes your root. A vanished component matches `fs.ErrNotExist`, which is the harmless case of a racing deletion. A refused component does not.
 
 `RemoveFileInRoot(root, name)` applies that descent to an unlink. It removes only a regular file. A directory, symlink, device node, socket or FIFO at the name is refused with `ErrNotRegular` and left as found. A missing file is reported as `fs.ErrNotExist` rather than swallowed, because whether an already-gone name counts as success is the caller's call.
+
+`AcquireLeaseInRoot` and its three siblings take a lease through a root you opened. The lock file they create and lock belongs to the parent directory the attempt resolves once and pins, whatever an ancestor symlink does afterwards. Its own name is opened with `openat(2)` and `O_NOFOLLOW`, so the kernel refuses a symlink there. For a guarantee that spans a read and a later write, pin the data file's parent with `OpenParentInRoot` and run the lease, the check, the read and the write on base names through it. [Leases](leases.md) has that sequence and the platforms these four forms refuse.
 
 ## Walking a shared tree
 

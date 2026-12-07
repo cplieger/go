@@ -34,14 +34,23 @@ type SweepOption interface{ applySweep(*cfg) }
 type PrivateDirOption interface{ applyPrivateDir(*cfg) }
 
 // Option is accepted by every operation that takes options: WithLogger is
-// the one option that applies to writes, probes, sweeps and EnsurePrivateDir
-// alike. Every other option has its operation's own type, so passing it to
-// an operation it does not configure is a compile error.
+// the one option that applies to writes, probes, sweeps, EnsurePrivateDir and
+// the directory syncs alike. Every other option has its operation's own type,
+// so passing it to an operation it does not configure is a compile error.
+//
+// Its method set is the one released in v1.2.0, so a downstream interface
+// that embeds WriteOption, SweepOption and PrivateDirOption stays assignable
+// to it. A new option family widens its own operation, never this set.
 type Option interface {
 	WriteOption
 	SweepOption
 	PrivateDirOption
 }
+
+// SyncDirOption configures SyncDir and SyncDirInRoot. It is Option, since the
+// only option those take is WithLogger, and keeping it Option rather than a
+// wider interface leaves Option's released method set unchanged.
+type SyncDirOption = Option
 
 // writeOption, sweepOption and privateDirOption adapt a func to one family.
 type (
@@ -200,6 +209,16 @@ func buildPrivateDirCfg(opts []PrivateDirOption) *cfg {
 	for _, o := range opts {
 		if o != nil {
 			o.applyPrivateDir(c)
+		}
+	}
+	return c.withDefaults()
+}
+
+func buildSyncDirCfg(opts []SyncDirOption) *cfg {
+	c := &cfg{}
+	for _, o := range opts {
+		if o != nil {
+			o.applyWrite(c)
 		}
 	}
 	return c.withDefaults()

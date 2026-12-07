@@ -11,8 +11,10 @@ import (
 // descriptor with that descriptor's FileInfo, refusing anything not a regular
 // file with ErrNotRegular naming the mode. An in-root symlink resolves;
 // OpenRegularInRootNoFollow refuses one. The caller owns the file and root. A
-// relative, NUL-free name is required (ErrEmptyPath, ErrUnsafePath), a nil
-// root returns ErrUnsafePath, and other errors are the root's own.
+// relative, NUL-free name is required (ErrEmptyPath, ErrUnsafePath) and a nil
+// root returns ErrUnsafePath. An operating-system failure arrives as a
+// *NameError over the root's own error, which errors.Is and errors.As still
+// reach.
 func OpenRegularInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	if root == nil {
 		return nil, nil, fmt.Errorf("%w: nil root", ErrUnsafePath)
@@ -25,25 +27,25 @@ func OpenRegularInRoot(root *os.Root, name string) (*os.File, os.FileInfo, error
 	// O_NONBLOCK makes an open on a planted FIFO a rejection rather than a hang.
 	f, err := root.OpenFile(clean, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, nil, socketRefusal(err, clean, func() (os.FileInfo, error) { return root.Stat(clean) })
+		refusal := socketRefusal(err, clean, func() (os.FileInfo, error) { return root.Stat(clean) })
+		return nil, nil, nameOSErr(clean, "open the file", refusal)
 	}
 	fi, err := statRegular(f, clean)
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, err
+		return nil, nil, nameOSErr(clean, "stat the open file", err)
 	}
 	return f, fi, nil
 }
 
 // OpenRegularNoFollow opens the absolute path read-only and returns the open
-// descriptor with that descriptor's FileInfo, refusing anything not a
-// regular file with ErrNotRegular naming the mode, and a symlink at the final
-// component with ErrSymlinkTarget: the NoFollow suffix means the same as on
-// OpenRegularInRootNoFollow. Ancestor components are not pinned, and the open
-// is non-blocking so a FIFO cannot stall the caller. An empty, NUL-holding or
-// relative path is ErrEmptyPath or ErrUnsafePath; other errors are the
-// filesystem's own (a missing file matches fs.ErrNotExist). On Windows the
-// open handle does not block a filesafe write of the file.
+// descriptor with that descriptor's FileInfo, refusing anything not a regular
+// file with ErrNotRegular naming the mode, and a symlink at the final
+// component with ErrSymlinkTarget, as OpenRegularInRootNoFollow does.
+// Ancestor components are not pinned, and the open is non-blocking so a FIFO
+// cannot stall the caller. An operating-system failure arrives as a
+// *NameError over the filesystem's own error, which errors.Is still matches.
+// On Windows the handle does not block a filesafe write of the file.
 func OpenRegularNoFollow(path string) (*os.File, os.FileInfo, error) {
 	clean, err := validateAbsClean(path)
 	if err != nil {
@@ -52,12 +54,12 @@ func OpenRegularNoFollow(path string) (*os.File, os.FileInfo, error) {
 
 	f, err := openNoFollow(clean)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nameOSErr(clean, "open the file", err)
 	}
 	fi, err := statRegular(f, clean)
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, err
+		return nil, nil, nameOSErr(clean, "stat the open file", err)
 	}
 	return f, fi, nil
 }
@@ -96,7 +98,10 @@ func statRegular(f *os.File, name string) (os.FileInfo, error) {
 // final component with ErrSymlinkTarget instead of resolving it. A name whose
 // identity changes between the check and the open is ErrRaced. It is a
 // separate function so that no zero-value option selects the permissive
-// policy. Ancestor components are not pinned (see OpenParentInRoot).
+// policy. Ancestor components are not pinned (see OpenParentInRoot). On Linux
+// the leaf is opened with openat(2) and O_NOFOLLOW on its parent's descriptor,
+// so a link planted after the check is ErrRaced; elsewhere os.Root follows
+// such a link where it reaches the file the check saw (docs/confinement.md).
 func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInfo, error) {
 	if root == nil {
 		return nil, nil, fmt.Errorf("%w: nil root", ErrUnsafePath)
@@ -106,15 +111,14 @@ func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInf
 		return nil, nil, err
 	}
 
-	// os.Root resolves in-root symlinks before opening the final component, so
-	// O_NOFOLLOW is inert through Root.OpenFile; Root.Lstat is the refusal, and
-	// the descriptor's identity is checked against it below.
+	// Root.Lstat refuses what is at the name now, and the descriptor's
+	// identity is checked against it below.
 	before, err := root.Lstat(clean)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nameOSErr(clean, "stat the name", err)
 	}
 	if before.Mode()&os.ModeSymlink != 0 {
-		return nil, nil, fmt.Errorf("%w: %s", ErrSymlinkTarget, clean)
+		return nil, nil, &NameError{Name: clean, Class: ErrSymlinkTarget}
 	}
 	if !before.Mode().IsRegular() {
 		return nil, nil, notRegular(clean, before.Mode())
@@ -123,22 +127,35 @@ func OpenRegularInRootNoFollow(root *os.Root, name string) (*os.File, os.FileInf
 	if pinOpenHook != nil {
 		pinOpenHook(clean)
 	}
-	// O_NONBLOCK for the same reason as the sibling: a FIFO that slipped in
-	// between the Lstat and here is a rejection rather than a hang.
-	f, err := root.OpenFile(clean, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := openRegularLeafInRoot(root, clean)
 	if err != nil {
-		return nil, nil, racedOpen(root, clean, before, err)
+		return nil, nil, nameOSErr(clean, "open the file", racedOpen(root, clean, before, err))
 	}
 	fi, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
+		return nil, nil, nameOSErr(clean, "stat the open file", err)
+	}
+	if err := confirmRegularOpen(before, fi, clean); err != nil {
+		_ = f.Close()
 		return nil, nil, err
 	}
-	// The Lstat proved a regular file, so the same inode is one; any other
-	// object at the name now is a swap.
-	if !os.SameFile(before, fi) {
-		_ = f.Close()
-		return nil, nil, fmt.Errorf("%w: %s", ErrRaced, clean)
-	}
 	return f, fi, nil
+}
+
+// confirmRegularOpen is the verdict on the descriptor opened at clean, after
+// an Lstat there proved a regular file. The type check comes first, because
+// os.SameFile compares device and inode alone (os/types_unix.go): a FIFO or
+// device node holding an inode number the original released would otherwise
+// pass as the same file and be returned as a regular one. Either
+// contradiction is ErrRaced, since the name no longer holds what was
+// inspected, and a retry can cure it.
+func confirmRegularOpen(before, fi os.FileInfo, clean string) error {
+	if !fi.Mode().IsRegular() {
+		return &NameError{Name: clean, Class: ErrRaced, Detail: "the opened file is not a regular file"}
+	}
+	if !os.SameFile(before, fi) {
+		return &NameError{Name: clean, Class: ErrRaced, Detail: "the file at the name was replaced"}
+	}
+	return nil
 }

@@ -4,7 +4,6 @@ package filesafe
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"syscall"
 )
@@ -27,11 +26,11 @@ func openNoFollow(clean string) (*os.File, error) {
 // os.isNoFollowErr), and socketRefusal's verdict otherwise.
 func noFollowRefusal(err error, name string, lstat func() (os.FileInfo, error)) error {
 	if errors.Is(err, syscall.ELOOP) {
-		return fmt.Errorf("%w: %s: %w", ErrSymlinkTarget, name, err)
+		return &NameError{Name: name, Class: ErrSymlinkTarget, Err: err}
 	}
 	fi, lerr := lstat()
 	if lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: %s: %w", ErrSymlinkTarget, name, err)
+		return &NameError{Name: name, Class: ErrSymlinkTarget, Err: err}
 	}
 	return socketRefusal(err, name, func() (os.FileInfo, error) { return fi, lerr })
 }

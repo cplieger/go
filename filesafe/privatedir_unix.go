@@ -41,7 +41,7 @@ func ensurePrivateDir(clean string, c *cfg) (PrivateDirResult, error) {
 	if created && privateDirCreatedHook != nil {
 		privateDirCreatedHook(clean)
 	}
-	f, err := openPrivateDir(clean)
+	f, err := openDirNoFollow(clean)
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
@@ -108,7 +108,7 @@ func verifyFoundDir(f *os.File, fi os.FileInfo, clean string, c *cfg) (PrivateDi
 
 // checkPrivateDir is CheckPrivateDir after path validation.
 func checkPrivateDir(clean string) error {
-	f, err := openPrivateDir(clean)
+	f, err := openDirNoFollow(clean)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func checkPrivateDirInRoot(root *os.Root, clean string) error {
 	case err != nil:
 		return rootDirRefusal(root, clean, err)
 	case before.Mode()&os.ModeSymlink != 0:
-		return fmt.Errorf("%w: %s", ErrSymlinkTarget, clean)
+		return &NameError{Name: clean, Class: ErrSymlinkTarget}
 	case !before.IsDir():
 		return notDirectory(clean, before.Mode())
 	}
@@ -146,7 +146,7 @@ func checkPrivateDirInRoot(root *os.Root, clean string) error {
 		case lerr != nil:
 			return rootDirRefusal(root, clean, err)
 		case !os.SameFile(before, now):
-			return fmt.Errorf("%w: %w", ErrRaced, err)
+			return &NameError{Name: clean, Class: ErrRaced, Err: err}
 		}
 		return foreignDirErr(err, now, clean)
 	}
@@ -156,7 +156,7 @@ func checkPrivateDirInRoot(root *os.Root, clean string) error {
 		return err
 	}
 	if !os.SameFile(before, fi) {
-		return fmt.Errorf("%w: %s", ErrRaced, clean)
+		return &NameError{Name: clean, Class: ErrRaced}
 	}
 	return nil
 }
@@ -195,10 +195,18 @@ func syncParent(dir string, created bool) error {
 		how = "created"
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return fmt.Errorf("filesafe: parent %s is not readable by the effective uid, so it cannot be synced (%s %s; left in place): %w",
-			parent, dir, how, err)
+		return &NameError{
+			Name:   parent,
+			Detail: "the parent is not readable by the effective uid, so it cannot be synced (" + how + "; left in place)",
+			Err:    err,
+		}
 	}
-	return fmt.Errorf("%w: %s (%s %s; left in place): %w", ErrParentNotSynced, parent, dir, how, err)
+	return &NameError{
+		Name:   parent,
+		Class:  ErrParentNotSynced,
+		Detail: how + "; left in place",
+		Err:    err,
+	}
 }
 
 // mkdirPrivate creates dir at 0700 and reports whether THIS call created
@@ -215,12 +223,11 @@ func mkdirPrivate(dir string) (bool, error) {
 	return false, err
 }
 
-// openPrivateDir opens dir with O_DIRECTORY|O_NOFOLLOW, so the kernel
-// refuses a non-directory or a final-component link before this process
-// holds a descriptor, and O_NONBLOCK, so a planted FIFO cannot stall the
-// open. Which errno names that refusal differs by kernel, hence
-// occupantRefusal.
-func openPrivateDir(dir string) (*os.File, error) {
+// openDirNoFollow opens dir with O_DIRECTORY|O_NOFOLLOW, so the kernel
+// refuses a non-directory or a final-component link before this process holds
+// a descriptor, and O_NONBLOCK, so a planted FIFO cannot stall the open. Which
+// errno names that refusal differs by kernel, hence occupantRefusal.
+func openDirNoFollow(dir string) (*os.File, error) {
 	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, occupantRefusal(err, dir, func() (os.FileInfo, error) { return os.Lstat(dir) })
@@ -242,9 +249,9 @@ func occupantRefusal(err error, dir string, lstat func() (os.FileInfo, error)) e
 	case fi.IsDir():
 		return foreignDirErr(err, fi, dir)
 	case fi.Mode()&os.ModeSymlink != 0:
-		return fmt.Errorf("%w: %s: %w", ErrSymlinkTarget, dir, err)
+		return &NameError{Name: dir, Class: ErrSymlinkTarget, Err: err}
 	default:
-		return fmt.Errorf("%w: %w", notDirectory(dir, fi.Mode()), err)
+		return &NameError{Name: dir, Class: notDirectory(dir, fi.Mode()), Err: err}
 	}
 }
 
@@ -256,7 +263,7 @@ func foreignDirErr(err error, fi os.FileInfo, name string) error {
 		return err
 	}
 	if oerr := ownerErr(fi, name); oerr != nil {
-		return fmt.Errorf("%w: %w", oerr, err)
+		return &NameError{Name: name, Class: oerr, Err: err}
 	}
 	return err
 }

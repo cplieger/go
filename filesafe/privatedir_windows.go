@@ -1,7 +1,6 @@
 package filesafe
 
 import (
-	"fmt"
 	"os"
 )
 
@@ -9,13 +8,13 @@ import (
 // have no Windows equivalent (access is an ACL), so no verdict could keep
 // EnsurePrivateDir's guarantee. The two checks refuse for the same reason.
 func ensurePrivateDir(clean string, _ *cfg) (PrivateDirResult, error) {
-	return PrivateDirResult{}, fmt.Errorf("%w: EnsurePrivateDir %s", ErrModeUnsupported, clean)
+	return PrivateDirResult{}, &NameError{Name: clean, Class: ErrModeUnsupported, Detail: "EnsurePrivateDir"}
 }
 
 func checkPrivateDir(clean string) error {
-	return fmt.Errorf("%w: CheckPrivateDir %s", ErrModeUnsupported, clean)
+	return &NameError{Name: clean, Class: ErrModeUnsupported, Detail: "CheckPrivateDir"}
 }
 
 func checkPrivateDirInRoot(_ *os.Root, clean string) error {
-	return fmt.Errorf("%w: CheckPrivateDirInRoot %s", ErrModeUnsupported, clean)
+	return &NameError{Name: clean, Class: ErrModeUnsupported, Detail: "CheckPrivateDirInRoot"}
 }

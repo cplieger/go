@@ -3,7 +3,9 @@ package filesafe
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"syscall"
 )
 
 var (
@@ -29,10 +31,13 @@ var (
 	// and by OpenParentInRoot (so RemoveFileInRoot) for a symlinked ancestor.
 	ErrSymlinkTarget = errors.New("filesafe: target is a symlink")
 	// ErrRaced is returned when a name changed between a check and the open
-	// after it: by OpenRegularInRootNoFollow, CheckPrivateDirInRoot, the lease
-	// functions and OpenParentInRoot (so RemoveFileInRoot). A retry is the
-	// sane response, unlike ErrSymlinkTarget, a permanent verdict about what is
-	// at the name. Match with errors.Is.
+	// after it: by OpenRegularInRootNoFollow, CheckPrivateDirInRoot,
+	// SyncDirInRoot, the lease functions and OpenParentInRoot (so
+	// RemoveFileInRoot). A lease also returns it when the name no longer
+	// reaches the file it locked, and instead of ErrLeaseHeld when the busy
+	// file is no longer the one at the name. A retry is the sane response,
+	// unlike ErrSymlinkTarget, a permanent verdict about what is at the name.
+	// Match with errors.Is.
 	ErrRaced = errors.New("filesafe: path changed between the check and the open")
 	// ErrNotRegular is returned when a name resolves to something other than a
 	// regular file, which ReadBounded, ReadBoundedInRoot, the OpenRegular
@@ -86,10 +91,133 @@ var (
 	// ErrModeUnsupported is returned on Windows by EnforceMode,
 	// EnsurePrivateDir, the CheckPrivateDir pair, the lease functions and any
 	// write or probe given a nonzero WithMode or WithMkdirMode, before anything
-	// is created: Go's chmod there only sets the read-only attribute. A zero
-	// mode is ErrInvalidArgument on every platform. Match with errors.Is.
+	// is created: Go's chmod there only sets the read-only attribute. The four
+	// *InRoot lease forms return it on macOS and the BSDs too, where package
+	// syscall has no openat(2) to refuse a symlink at the lock file's name; it
+	// wraps errors.ErrUnsupported in both cases. A zero mode is
+	// ErrInvalidArgument on every platform. Match with errors.Is.
 	ErrModeUnsupported = errors.New("filesafe: file modes are not supported on this platform")
 )
+
+// osReason returns the operating system's own reason for err, "" when err
+// holds none. A syscall.Errno's text is a fixed table entry, so it names no
+// path, unlike the *fs.PathError or *os.LinkError around it.
+func osReason(err error) string {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno.Error()
+	}
+	return ""
+}
+
+// pathBearing reports whether err's chain holds one of the standard
+// library's three path-rendering shapes, whose own text names the file the
+// call was about.
+func pathBearing(err error) bool {
+	if _, ok := errors.AsType[*fs.PathError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*os.LinkError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*os.SyscallError](err)
+	return ok
+}
+
+// nameOSErr gives an operating-system failure this package hands back the
+// redacting wrapper, so no public refusal renders the path while errors.Is,
+// errors.As and FailedName still reach the cause. Only this package's own
+// named error passes through as the outermost value: a join or %w wrapper
+// around one can render a path on another branch, so it is wrapped whole.
+func nameOSErr(name, detail string, err error) error {
+	if _, named := err.(namedError); named || !pathBearing(err) {
+		return err
+	}
+	return &NameError{Name: name, Detail: detail, Err: err}
+}
+
+// callerPath puts a copy of err's first path error, carrying the name the
+// caller gave, ahead of err itself. The directory opens pass dirOpenName's
+// appended separator to the kernel, and errors.As must find the caller's
+// form first, while errors.Is still reaches every error in the original tree.
+func callerPath(name string, err error) error {
+	pe, ok := errors.AsType[*fs.PathError](err)
+	if !ok {
+		return err
+	}
+	return errors.Join(&fs.PathError{Op: pe.Op, Path: name, Err: pe.Err}, err)
+}
+
+// namedError is implemented by every error type here that refused a name.
+// FailedName is the one way to read it.
+type namedError interface{ failedName() string }
+
+// FailedName returns the path, root-relative name or path component the
+// refusal in err was about, and whether err holds one: it reaches
+// *NameError, *WriteError, *NotRegularError, *ModeTooOpenError,
+// *NotDirectoryError, *NotOwnedError and *ModeNotStoredError through
+// errors.As, so one call covers every refusal this package reports about a
+// name. No message renders the name (see NameError), so this is the only way
+// to it. *FileTooLargeError is about two byte counts and holds none.
+func FailedName(err error) (string, bool) {
+	var named namedError
+	if errors.As(err, &named) {
+		return named.failedName(), true
+	}
+	return "", false
+}
+
+// NameError reports a refusal about one name: a path, a root-relative name
+// or a single path component, with the class that refused it and the cause
+// underneath.
+//
+// Name is NEVER rendered in the message, because a configured path is
+// operator-chosen text that can carry a deployment's own secret name
+// (/run/secrets/<token>/state.json) wherever a caller sends the error.
+// FailedName reads it back, and errors.Is and errors.As reach the cause.
+type NameError struct {
+	// Class is the sentinel this refusal matches, or another typed error of
+	// this package carrying the verdict's diagnostic. Its text opens the
+	// message, and a nil Class renders "filesafe" in its place.
+	Class error
+	// Err is the cause, kept in the chain for errors.Is and errors.As; only
+	// an errno's text reaches the message.
+	Err error
+	// Name is the path, root-relative name or component refused, cleaned.
+	Name string
+	// Detail is this package's own fixed reason, never a value it read.
+	Detail string
+}
+
+// Error renders Class's text, Detail and the operating system's reason,
+// skipping the empty ones. It renders neither Name nor Err's own text.
+func (e *NameError) Error() string {
+	msg := "filesafe"
+	if e.Class != nil {
+		msg = e.Class.Error()
+	}
+	if e.Detail != "" {
+		msg += ": " + e.Detail
+	}
+	if reason := osReason(e.Err); reason != "" {
+		msg += ": " + reason
+	}
+	return msg
+}
+
+// Unwrap returns the non-nil of Class and Err, so errors.Is matches the
+// class and the cause's sentinels alike.
+func (e *NameError) Unwrap() []error {
+	errs := make([]error, 0, 2)
+	if e.Class != nil {
+		errs = append(errs, e.Class)
+	}
+	if e.Err != nil {
+		errs = append(errs, e.Err)
+	}
+	return errs
+}
+
+func (e *NameError) failedName() string { return e.Name }
 
 // WritePhase identifies which step of an atomic write failed. Each value
 // appears only on a WriteError. A parent-directory fsync failure is not in
@@ -111,7 +239,13 @@ const (
 	PhaseTempSync
 	// PhaseTempClose indicates failure closing the temp file.
 	PhaseTempClose
-	// PhaseRename indicates failure renaming temp to the final path.
+	// PhaseRename indicates failure renaming temp to the final path. Unlike
+	// every earlier phase it leaves publication unknown: the rename can fail
+	// after it took effect, so the destination may hold the new file, the old
+	// one, nothing, or a version another writer published before a read. A
+	// caller whose next step depends on the contents reads the destination
+	// back under its own concurrency protocol; seeing the intended bytes
+	// establishes the current contents only.
 	PhaseRename
 )
 
@@ -136,29 +270,45 @@ func (p WritePhase) String() string {
 }
 
 // WriteError wraps a failure inside an atomic write, once its temp file is
-// being created, with the phase that failed. A WriteError always means the
-// data did NOT reach its final path. A refusal before that point (an invalid
-// argument or option, a done context, an over-cap size, a target that is a
-// symlink or not a regular file, a parent directory that could not be
-// created) is a plain error matching its sentinel instead.
+// being created, with the phase that failed. Every phase before PhaseRename
+// left the final path untouched by this write; PhaseRename's own doc owns
+// what it leaves unknown. A refusal before the temp file (a bad argument or
+// option, a done context, an over-cap size, a bad target, an uncreatable
+// parent directory) is a *NameError or a plain error matching its sentinel,
+// and so are the two barrier failures after staging: a done context and a
+// WithMaxBytes cap the staged size exceeds.
 type WriteError struct {
 	// Err is the failure, matched through Unwrap.
 	Err error
+	// Name is the destination this write targeted, the value Result.Path
+	// would have carried: the cleaned path, or root.Name() joined with the
+	// cleaned relative name for an *InRoot form. It is never rendered.
+	Name string
 	// Phase is the step of the write that failed.
 	Phase WritePhase
 }
 
-// Error renders "filesafe: <phase>: <cause>". A nil Err renders as "no
-// cause", so a WriteError built by hand never panics.
+// Error renders "filesafe: <phase>: <reason>", where reason is the operating
+// system's own (osReason). It renders neither Name nor Err's own text, which
+// in most phases is an *fs.PathError's or *os.LinkError's and names the path.
+// A nil Err renders "no cause" and a cause carrying no errno "no operating
+// system reason", so a WriteError built by hand never panics and errors.As is
+// the one way to the cause.
 func (e *WriteError) Error() string {
-	if e.Err == nil {
-		return "filesafe: " + e.Phase.String() + ": no cause"
+	msg := "filesafe: " + e.Phase.String()
+	switch {
+	case e.Err == nil:
+		return msg + ": no cause"
+	case osReason(e.Err) == "":
+		return msg + ": no operating system reason"
 	}
-	return "filesafe: " + e.Phase.String() + ": " + e.Err.Error()
+	return msg + ": " + osReason(e.Err)
 }
 
 // Unwrap returns Err.
 func (e *WriteError) Unwrap() error { return e.Err }
+
+func (e *WriteError) failedName() string { return e.Name }
 
 // NotRegularError reports that a name resolved to something other than a
 // regular file, and carries the mode that decided it.
@@ -177,13 +327,16 @@ type NotRegularError struct {
 	Mode os.FileMode
 }
 
-// Error renders the verdict, the name and the kind of file found.
+// Error renders the verdict and the kind of file found; the name is read
+// from Name or FailedName (see NameError).
 func (e *NotRegularError) Error() string {
-	return fmt.Sprintf("%s: %s (type %s)", ErrNotRegular.Error(), e.Name, e.Mode.Type())
+	return fmt.Sprintf("%s (type %s)", ErrNotRegular.Error(), e.Mode.Type())
 }
 
 // Unwrap returns ErrNotRegular, so errors.Is matches the verdict.
 func (*NotRegularError) Unwrap() error { return ErrNotRegular }
+
+func (e *NotRegularError) failedName() string { return e.Name }
 
 // notRegular is the one producer, so the refusal sites cannot drift in
 // what they report.
@@ -202,13 +355,15 @@ type ModeTooOpenError struct {
 	Mode os.FileMode
 }
 
-// Error renders the verdict, the name and the mode found, in chmod(1) octal.
+// Error renders the verdict and the mode found, in chmod(1) octal.
 func (e *ModeTooOpenError) Error() string {
-	return fmt.Sprintf("%s: %s (mode %s)", ErrModeTooOpen.Error(), e.Name, octalMode(e.Mode))
+	return fmt.Sprintf("%s (mode %s)", ErrModeTooOpen.Error(), octalMode(e.Mode))
 }
 
 // Unwrap returns ErrModeTooOpen, so errors.Is matches the verdict.
 func (*ModeTooOpenError) Unwrap() error { return ErrModeTooOpen }
+
+func (e *ModeTooOpenError) failedName() string { return e.Name }
 
 // NotDirectoryError reports that a name resolved to something other than a
 // directory, and carries the mode that decided it. It unwraps to
@@ -221,17 +376,19 @@ type NotDirectoryError struct {
 	Mode os.FileMode
 }
 
-// Error renders the verdict, the name and the kind of file found.
+// Error renders the verdict and the kind of file found.
 func (e *NotDirectoryError) Error() string {
 	kind := e.Mode.Type().String()
 	if e.Mode.IsRegular() {
 		kind = "regular file"
 	}
-	return fmt.Sprintf("%s: %s (type %s)", ErrNotDirectory.Error(), e.Name, kind)
+	return fmt.Sprintf("%s (type %s)", ErrNotDirectory.Error(), kind)
 }
 
 // Unwrap returns ErrNotDirectory, so errors.Is matches the verdict.
 func (*NotDirectoryError) Unwrap() error { return ErrNotDirectory }
+
+func (e *NotDirectoryError) failedName() string { return e.Name }
 
 // notDirectory is the one producer, so the refusal sites cannot drift in
 // what they report.
@@ -254,17 +411,19 @@ type NotOwnedError struct {
 	EUID int64
 }
 
-// Error renders the verdict, the name and both uids.
+// Error renders the verdict and both uids.
 func (e *NotOwnedError) Error() string {
 	if e.Owner < 0 {
-		return fmt.Sprintf("%s: %s: ownership could not be determined", ErrNotOwned.Error(), e.Name)
+		return ErrNotOwned.Error() + ": ownership could not be determined"
 	}
-	return fmt.Sprintf("%s: %s: owned by uid %d, want the effective uid %d; its owner could replace the checked path",
-		ErrNotOwned.Error(), e.Name, e.Owner, e.EUID)
+	return fmt.Sprintf("%s: owned by uid %d, want the effective uid %d; its owner could replace the checked path",
+		ErrNotOwned.Error(), e.Owner, e.EUID)
 }
 
 // Unwrap returns ErrNotOwned, so errors.Is matches the verdict.
 func (*NotOwnedError) Unwrap() error { return ErrNotOwned }
+
+func (e *NotOwnedError) failedName() string { return e.Name }
 
 // ModeNotStoredError reports that the mode read back after a chmod is not
 // the one requested, and carries both. It unwraps to ErrModeNotStored.
@@ -276,14 +435,16 @@ type ModeNotStoredError struct {
 	Requested, Stored os.FileMode
 }
 
-// Error renders the verdict, the name and both modes in chmod(1) octal.
+// Error renders the verdict and both modes in chmod(1) octal.
 func (e *ModeNotStoredError) Error() string {
-	return fmt.Sprintf("%s: %s: asked for %s, filesystem stored %s",
-		ErrModeNotStored.Error(), e.Name, octalMode(e.Requested), octalMode(e.Stored))
+	return fmt.Sprintf("%s: asked for %s, filesystem stored %s",
+		ErrModeNotStored.Error(), octalMode(e.Requested), octalMode(e.Stored))
 }
 
 // Unwrap returns ErrModeNotStored, so errors.Is matches the verdict.
 func (*ModeNotStoredError) Unwrap() error { return ErrModeNotStored }
+
+func (e *ModeNotStoredError) failedName() string { return e.Name }
 
 // FileTooLargeError reports content over a size cap, and carries the cap and
 // the size that crossed it. It unwraps to ErrFileTooLarge.
