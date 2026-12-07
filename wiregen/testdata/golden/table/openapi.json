@@ -2567,7 +2567,7 @@
                 }
               }
             },
-            "description": "Service Unavailable: store_unavailable, accounts_unavailable, maintenance",
+            "description": "Service Unavailable: sealing_key_unavailable, store_unavailable, accounts_unavailable, maintenance",
             "x-error-codes": {
               "accounts_unavailable": {
                 "no_effect": true,
@@ -2579,6 +2579,12 @@
                 "no_effect": true,
                 "pre_lookup": true,
                 "remediation": "Wait for the Retry-After delay, then retry.",
+                "status": 503
+              },
+              "sealing_key_unavailable": {
+                "no_effect": true,
+                "pre_lookup": true,
+                "remediation": "Wait for the server's sealing key to load, then retry.",
                 "status": 503
               },
               "store_unavailable": {
