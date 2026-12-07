@@ -81,6 +81,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
+    name: "refused-byte-order-mark",
+    body: '﻿{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1"}',
+    valid: false,
+  },
+  {
     name: "refused-code-empty",
     body: '{"code":"","message":"No such row.","remediation":"Check the id.","request_id":"req-1"}',
     valid: false,
@@ -256,6 +261,16 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: false,
   },
   {
+    name: "refused-member-repeated",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","code":"conflict"}',
+    valid: false,
+  },
+  {
+    name: "refused-member-repeated-nested",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","extra":{"a":1,"\\u0061":2}}',
+    valid: false,
+  },
+  {
     name: "refused-message-lone-surrogate",
     body: '{"code":"not_found","message":"a\\ud800","remediation":"Check the id.","request_id":"req-1"}',
     valid: false,
@@ -326,6 +341,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: false,
   },
   {
+    name: "refused-retry-after-exponent-past-int64",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":0e99999999999999999999}',
+    valid: false,
+  },
+  {
     name: "refused-retry-after-fraction",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":1.5}',
     valid: false,
@@ -341,6 +361,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: false,
   },
   {
+    name: "refused-retry-after-rounded",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":1.00000000000000001}',
+    valid: false,
+  },
+  {
     name: "refused-retry-after-string",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":"5"}',
     valid: false,
@@ -348,6 +373,11 @@ export const ENVELOPE_FIXTURES: readonly {
   {
     name: "refused-retry-after-unsafe",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":9007199254740993}',
+    valid: false,
+  },
+  {
+    name: "refused-retry-after-unsafe-exponent",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":9007199254740993e0}',
     valid: false,
   },
   {
@@ -456,6 +486,11 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
+    name: "valid-detail-number-rounded",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":{"n":1.00000000000000001}}',
+    valid: true,
+  },
+  {
     name: "valid-detail-object",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","detail":{"queue":"sonarr","position":3}}',
     valid: true,
@@ -526,8 +561,23 @@ export const ENVELOPE_FIXTURES: readonly {
     valid: true,
   },
   {
+    name: "valid-retry-after-minus-zero",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":-0}',
+    valid: true,
+  },
+  {
+    name: "valid-retry-after-padded",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":1.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000}',
+    valid: true,
+  },
+  {
     name: "valid-retry-after-zero",
     body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":0}',
+    valid: true,
+  },
+  {
+    name: "valid-retry-after-zero-e400",
+    body: '{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","retry_after_ms":0e400}',
     valid: true,
   },
   {

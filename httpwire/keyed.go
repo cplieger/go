@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
-	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -155,7 +154,7 @@ func bindStore(s IdempotencyStore, now time.Time, log *slog.Logger) (mark time.T
 		return time.Time{}, fmt.Errorf("httpwire: the idempotency store's mark: %w", err)
 	}
 	if err := s.Sweep(ctx, latest(now, mark)); err != nil {
-		log.ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error", err)
+		log.ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error_type", errType(err))
 	}
 	return mark, nil
 }
@@ -233,7 +232,7 @@ func (a *API) sweepDue(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
 	if err := s.store.Sweep(ctx, s.now()); err != nil {
-		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error", err)
+		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not sweep", "error_type", errType(err))
 	}
 }
 
@@ -385,7 +384,7 @@ func (s *keyedRuns) event(row string, o IdempotencyOutcome) {
 func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, run http.HandlerFunc) {
 	fp, err := fingerprint(ep.Name, d)
 	if err != nil {
-		a.log().ErrorContext(r.Context(), "httpwire: a Keyed request does not marshal for its fingerprint", "row", ep.Name, "error", err)
+		a.log().ErrorContext(r.Context(), "httpwire: a Keyed request does not marshal for its fingerprint", "row", ep.Name, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
@@ -449,7 +448,7 @@ func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Ide
 func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (out lookupResult) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", "row", ep.Name, "panic", v, "stack", string(debug.Stack()))
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
 			out = lookupResult{broke: true}
 		}
 	}()
@@ -468,7 +467,7 @@ func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) 
 		}
 		if err != nil {
 			if r.Context().Err() == nil {
-				a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not look up a key", "row", ep.Name, "error", err)
+				a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not look up a key", "row", ep.Name, "error_type", errType(err))
 			}
 			return lookupResult{failed: true}
 		}
@@ -596,7 +595,7 @@ func (a *API) held(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Idemp
 func (a *API) heldRecord(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (rec KeptAnswer, ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", "row", ep.Name, "panic", v, "stack", string(debug.Stack()))
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
 			rec, ok = KeptAnswer{}, false
 		}
 	}()
@@ -606,7 +605,7 @@ func (a *API) heldRecord(r *http.Request, ep *Endpoint, k IdempotencyKey, c *cla
 	rec, found, err := s.store.Load(ctx, k, s.now())
 	if err != nil {
 		if r.Context().Err() == nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not load a held key's record", "row", ep.Name, "error", err)
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store could not load a held key's record", "row", ep.Name, "error_type", errType(err))
 		}
 		return KeptAnswer{}, false
 	}
@@ -682,7 +681,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	defer func() {
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", "row", buf.run.ep.Name, "panic", v, "stack", string(debug.Stack()))
+				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", "row", buf.run.ep.Name, "panic_type", errType(v), "stack", panicStack())
 			}
 			buf.failed = true
 		}
@@ -740,7 +739,7 @@ func (a *API) insertRule(ep *Endpoint, ans *KeptAnswer, captured, typed bool) (i
 func confirm(ctx context.Context, st IdempotencyStore, k IdempotencyKey, ans *KeptAnswer, insert bool, at time.Time) (got KeptAnswer, found bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
-			err = fmt.Errorf("the store's Confirm panicked: %v\n%s", v, debug.Stack())
+			err = fmt.Errorf("httpwire: the store's Confirm panicked (%T)", v)
 		}
 	}()
 	return st.Confirm(ctx, k, *ans, insert, at)
@@ -753,7 +752,7 @@ func (a *API) ranOwn(kr *keyedRun, owed string, got *KeptAnswer, found bool, at 
 	ctx, row := kr.r.Context(), kr.ep.Name
 	switch {
 	case err != nil:
-		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not confirm an answer", "row", row, "error", err)
+		a.log().ErrorContext(ctx, "httpwire: the idempotency store could not confirm an answer", "row", row, "error_type", errType(err))
 		return false
 	case !found:
 		if owed != "" {

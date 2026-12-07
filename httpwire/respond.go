@@ -16,6 +16,21 @@ const (
 	headerAccountHint   = "Account-Hint"
 )
 
+// rowWriter answers the row's answerWriter w is or unwraps to, else nil.
+func rowWriter(w http.ResponseWriter) *answerWriter {
+	for w != nil {
+		if aw, ok := w.(*answerWriter); ok {
+			return aw
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil
+		}
+		w = u.Unwrap()
+	}
+	return nil
+}
+
 // answerWriter carries a row's answer: it adds Feed-Position to a 2xx,
 // logs a success status a Raw, Stream or Redirect handler writes that its
 // row does not declare, and answers upload_over_cap in place of a handler's

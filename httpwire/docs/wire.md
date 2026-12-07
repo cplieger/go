@@ -6,7 +6,7 @@ This page describes what an httpwire API sends and accepts, for anyone writing a
 
 | Header | Direction | Rule |
 | --- | --- | --- |
-| `Wire-Version` | answer, and a write's request | Every answer carries it, whatever a handler set. A write that names another one answers `wire_mismatch` (409), and so does a `Keyed` write naming none; any other request naming none passes |
+| `Wire-Version` | answer, and a write's request | Every answer carries it, whatever a handler set. A write that names another one answers `wire_mismatch` (409), and so does a `Keyed` write naming none; any other request naming none passes. The binder answers `wire_mismatch` before any handler, so a client reads it as a refusal with `NoEffect` and `PreLookup` whatever the document says; any other answer to a write under another version is unknown to it |
 | `Account-Expect` | request | One sf-string naming the account the request was built for, `""` signed out. A malformed one, two field lines, one naming another account than the principal's, `""` from a principal that is not signed out (an API key included), any value from a principal with no account hint, or none on a session's write or on any write to a row that signs a principal in or out, answers `account_mismatch` (409); any other request naming none passes |
 | `Account-Hint` | answer | An sf-string naming the principal's account, `""` for none, on every answer written once the principal is resolved, a replay and `account_mismatch` included, whatever a handler set. A sign-in or sign-out answer names the account it leaves signed in. An answer written before the principal is resolved (the client floor, routing, the cross-origin check, maintenance, the outage, the guard's refusals) carries none |
 | `X-Request-Id` | both | The context's id, else a valid inbound one, else a fresh one. Every answer carries this request's id, whatever a handler set, and a refusal's `request_id` is the same id, except that a replayed answer keeps the first request's |
@@ -22,7 +22,7 @@ The wire version is the first 16 lowercase hex characters of the SHA-256 of the 
 
 ## The error envelope
 
-Every refusal is one JSON object, decoded by the same rules in Go (`DecodeEnvelope`) and TypeScript (`decodeEnvelope`).
+Every refusal is one JSON object of at most 65,536 bytes (`MaxEnvelopeBytes` in Go, `MAX_ENVELOPE_BYTES` in TypeScript), decoded from its bytes by the same rules in Go (`DecodeEnvelope`) and TypeScript (`decodeEnvelope`): UTF-8 text with no byte order mark, nested at most 10,000 deep, naming no member twice in any object ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493) section 2.3), and each integer member written as that integer, so `1.00000000000000001` is no `retry_after_ms`. A reader reads an error body to that budget at most and treats a longer one as a failed read; the binder cuts a refusal's `fields` to fit it. The budget is apart from any download limit.
 
 | Member | Rule |
 | --- | --- |
@@ -52,34 +52,15 @@ A List row's query takes `cursor` (at most 1,416 bytes) and `limit` (1 to 200, 5
 {"items": [{"id": "j1"}, {"id": "j2"}], "offset": 2, "total": 5, "next_cursor": "...", "prev_cursor": "..."}
 ```
 
-`offset` is the count of items before the page's first and `total` the count matching the query at this read, at most 999,999,999,999,999. `prev_cursor` is absent exactly when `offset` is 0, and `next_cursor` exactly when the page ends at `total`. A `prev_cursor` answers the `limit` items before the page in list order, or the first page when fewer precede it. Both halves refuse a page that breaks these rules. The server also refuses, as `internal_error`, a page holding more items than the request's `limit`, and a page with no items that names a `next_cursor`, which a client following cursors would read forever.
+`offset` is the count of items before the page's first and `total` the count matching the query at this read, at most 999,999,999,999,999. `prev_cursor` is absent exactly when `offset` is 0, and `next_cursor` exactly when the page ends at `total`. A `prev_cursor` answers the `limit` items before the page in list order, or the first page when fewer precede it. The server refuses, as `internal_error`, a page that breaks these rules, a page holding more items than the request's `limit`, and a page with no items that names a `next_cursor`, which a client following cursors would read forever.
 
-A cursor is a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) value that expires in 24 hours: its payload is a direction byte and a position of at most 1,024 bytes, so a cursor is at most `sealed.ExpiringLen(1 + 1,024)`, 1,416 bytes, and a URI holding one stays under the 8,000 octets RFC 9110 section 4.1 asks every recipient to support. A longer value is refused before it is opened. Its purpose binds it to the row, the values of the row's path wildcards, the query parameters other than the page's and the request headers the row declares, each as the request sent it, and the owner `WithCursorOwner` names, so every session of one person opens it on the same list and nobody else does. Its purposes are named under `httpwire/`, so an app's own purposes on the same sealer, named under the app's module, never equal one. The sealer is `WithSealer`'s, such as a key file's `Sealer`, so cursors outlive a restart; without it, `New` uses `sealed.NewEphemeral`, and cursors stop opening at a restart. A cursor that does not open answers `cursor_invalid`, and the client reads the list again from its first page. A key `Rotate` leaves open cursors opening, since the previous key still opens what it sealed; after `Retire` they answer `cursor_invalid`. A sealer that holds no key, such as a closed key file's, answers `internal_error`.
+A cursor is a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) value that expires in 24 hours: its payload is a direction byte and a position of at most 1,024 bytes, so a cursor is at most `sealed.ExpiringLen(1 + 1,024)`, 1,416 bytes, and a URI holding one stays under the 8,000 octets RFC 9110 section 4.1 asks every recipient to support. A longer value is refused before it is opened. Its purpose binds it to the row, the values of the row's path wildcards, the query parameters other than the page's and the request headers the row declares, each as the request sent it, and the owner `WithCursorOwner` names, so every session of one person opens it on the same list and nobody else does. Its purposes are named under `httpwire/`, so an app's own purposes on the same sealer, named under the app's module, never equal one. The sealer is `WithSealer`'s, such as a key file's `Sealer`, so cursors outlive a restart; without it, `New` uses `sealed.NewEphemeral`, and cursors stop opening at a restart. A cursor that does not open answers `cursor_invalid`, and the client reads the list again from its first page. A key `Rotate` leaves open cursors opening, since the previous key still opens what it sealed; after `Retire` they answer `cursor_invalid`. A sealer that holds no key, such as the `Sealer` of a key file not yet created or already closed, answers every list read `sealing_key_unavailable` (503) before its handler runs, with a 5 s `Retry-After`; the code is `NoEffect` and `PreLookup`, and every `List` row's union holds it. No other row holds it: a key lost after the check is a handler failure, `internal_error`.
 
 `Seal` and `Open` use the same sealer for a handle bound to one purpose and one credential, which opens until the ttl `Seal` was given.
 
 ## Tags
 
 A tag is `<16 lowercase hex>.<decimal>`, the decimal with no sign or leading zero and at most 2^64 - 1: the value inside `If-Match`'s quotes and a read answer's `tag` field. Its hex half is the token of what the revision lives in: `OpenToken` of a store file's epoch, read inside the transaction that reads or checks the revision, or the first 8 bytes of a shared file's SHA-256. A revision that an older file puts back never matches a tag read before.
-
-## Open checks
-
-An open check reads one item again at each source it came from, and answers `Checked[T]`, generic over the item:
-
-```json
-{"sources": [{"source": "upstream_a", "answer": "updated", "row": {}, "stored": true, "position": "store=1234;epoch=\"9f2c4e1a7b3d5f60819a2b3c4d5e6f70\""}]}
-```
-
-Each entry names its `source` once, and its `answer` decides which other members it carries:
-
-| `answer` | Meaning | Members |
-| --- | --- | --- |
-| `same` | found, and the stored item already matches it | `stored: false`, and no `row`, `not_stored`, `code`, `upstream` or `detail` |
-| `updated` | found, and the item changed | `row` (as stored when `stored`, else as the source answered it), and exactly one of `stored: true` and `not_stored` |
-| `gone` | the source no longer has the item | exactly one of `stored: true` and `not_stored`, and no `row` |
-| `error` | the read failed | `code` in the envelope's code grammar, `upstream` when the source answered (held to the envelope's `upstream` rules), any `detail` (held to the envelope's `detail` rules), `stored: false`, and no `row` or `not_stored` |
-
-`not_stored` is `superseded` when the stored item moved while the check read, and `store_unwritable` when the store refused the write. Only `error` carries `code`, `upstream` or `detail`. A stored answer, and only a stored one, carries `position`: the change feed's `Feed-Position` value right after the write, in printable ASCII of at most 4,096 bytes, so a tab marks seen no further than the write it read, a `gone` answer included. The server never writes an answer that breaks these rules (it answers `internal_error` instead), and the TypeScript `checkChecked` refuses one.
 
 ## The document
 

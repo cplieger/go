@@ -45,7 +45,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 	httpwire.WithSchema(openapiJSON))
 ```
 
-`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, `WithCredential` and `WithCursorOwner`, and `New` names each missing option. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) key file's sealer, so list cursors outlive a restart.
+`ExampleNew` in `example_test.go` runs this with its document, and `go test` keeps it true. The document is the one [wiregen](https://github.com/cplieger/go/tree/main/wiregen) writes from the same table, committed beside it. A row that is not `Public` also needs `WithGuard`, `WithCredential` and `WithCursorOwner`, and `New` names each missing option. Pass `WithSealer(keyFile.Sealer())`, a [go/sealed](https://github.com/cplieger/go/tree/main/sealed) key file's sealer, so list cursors outlive a restart; until its key loads, a list read answers `sealing_key_unavailable` (503) and the client retries.
 
 ## API
 
@@ -55,10 +55,9 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `New` and its `With*` options build an `API`, which serves the table and quiesces through `Quiesce`.
 - `Catalog`, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `httpserver.ErrorCode`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
 - `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Tag`, `OpenToken`, `Idempotency`, `IdempotencyStore`, `HolderSum`, `CredentialSum`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles, tags and replays.
-- `Checked`, `SourceCheck`, `CheckAnswer` and `NotStored` answer an open check, a keyed re-read of one item at each of its sources.
 - `ParseSchema`, `WireVersion` and the `Pattern*` constants read the document.
 - `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds, and `Sentinels`.
-- The TypeScript package decodes envelopes, pages and tags, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.
+- The TypeScript package decodes envelopes and instants and writes a tag's `If-Match` header, and its `./testing` entry holds the fakes and fixtures; [web/README.md](web/README.md) documents it.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpwire) and [JSR](https://jsr.io/@cplieger/httpwire/doc).
 
@@ -66,11 +65,11 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 Every request first meets the client version floor, before routing, so an old client calling a path that is gone reads the install line. A write then meets `httpserver.CrossOrigin`. Then every row meets maintenance, the store outage, the guard, the key rate and the held-request cap, in that order, and only then is the request read, in two stages. The wire stage reads what an idempotency fingerprint covers: the body's media type, the body as one JSON value, `If-Match` and `Idempotency-Key`. The typed stage reads the path, query, headers, body and cursor into the row's types; on a `Keyed` row it runs after the idempotency lookup, so a kept answer replays even when a later release's types would refuse its request. A write naming another `Wire-Version` answers `wire_mismatch` before either stage. So a refused principal is never decoded, and an idempotency key is never looked up for a caller the guard has not admitted. A path value outside its type answers `invalid_path` (404), since it names no resource, a body its type refuses `invalid_body`, and a refused request header `bad_header`.
 
-A handler's error answers through the row's union: an `*Error` whose code the union holds, else the first owner sentinel it wraps, else `internal_error`, logged. [The binder](docs/binder.md) covers the order, request headers, idempotency, the spool for keyed uploads, person-only actions and maintenance.
+A handler's error answers through the row's union: an `*Error` whose code the union holds, else the first owner sentinel it wraps, else `internal_error`, logged. [The binder](docs/binder.md) covers the order, request headers, idempotency, person-only actions and maintenance.
 
 ## The wire both halves agree on
 
-Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the document's normal form, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms` and `upstream`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under `WithSealer`'s sealer, bound to the row, its path values, its query and the request headers it declares, as sent, and the owner, that open for 24 hours. [The wire](docs/wire.md) lists the headers, the envelope bounds, the page rules, the open check's answer, the tag form and the schema keywords `ParseSchema` accepts.
+Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 of the document's normal form, and the request's `X-Request-Id`. Refusals are one envelope (`code`, `message`, `remediation`, `request_id`, optional `reason`, `fields`, `retry_after_ms`, `upstream` and `detail`), decoded by the same rules in Go and TypeScript. A List row's page carries `offset`, `total` and cursors sealed by [go/sealed](https://github.com/cplieger/go/tree/main/sealed) under `WithSealer`'s sealer, bound to the row, its path values, its query and the request headers it declares, as sent, and the owner, that open for 24 hours. [The wire](docs/wire.md) lists the headers, the envelope bounds, the page rules, the tag form and the schema keywords `ParseSchema` accepts.
 
 ## Documentation
 

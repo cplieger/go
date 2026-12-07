@@ -693,12 +693,12 @@ func TestBodyRefusalsNameNoGoInternals(t *testing.T) {
 	}
 }
 
-// TestBodyDecoderErrorIsLoggedAtDebug keeps the decoder's own text, which
-// never crosses the wire, in a DEBUG line naming the row.
+// TestBodyDecoderErrorIsLoggedAtDebug names the decoder's error by its Go
+// type, never its text, in a DEBUG line naming the row.
 func TestBodyDecoderErrorIsLoggedAtDebug(t *testing.T) {
 	for name, tc := range map[string]struct{ body, text string }{
-		"the JSON decoder's refusal": {withItem(t, "n", `"1"`), "cannot unmarshal"},
-		"a type's own decoder":       {withItem(t, "even", "3"), "odd"},
+		"the JSON decoder's refusal": {withItem(t, "n", `"1"`), "error_type=*json.UnmarshalTypeError"},
+		"a type's own decoder":       {withItem(t, "even", "3"), "error_type=*errors.errorString"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}

@@ -313,7 +313,7 @@ func (a *API) decodeBody(ctx context.Context, b []byte, ep *Endpoint) (any, *Err
 	}
 	if len(w.out) > 0 {
 		if err != nil {
-			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error", err)
+			a.log().DebugContext(ctx, "httpwire: a request body did not decode", "row", ep.Name, "error_type", errType(err))
 		}
 		w.applyRefusals()
 		return nil, &Error{Code: codeInvalidBody, Message: "the body does not match this request", Fields: w.out}

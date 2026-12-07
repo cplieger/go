@@ -1,5 +1,46 @@
 # Migrating
 
+## Upgrading to the next dev tag
+
+This dev tag removes the client pieces the TypeScript package carried for one consumer each, gives the transport fixture one hand-written source and one account rule, and answers a list read under a sealer that holds no key with a retryable code:
+
+- `formErrors`, `checkListAnswer`, `pages`, `newIdempotencyKey`, `idempotencyKeyHeader` and the open check types (`Checked`, `SourceCheck` and their answers) are removed from both halves where they existed.
+- The TypeScript `decodeEnvelope` reads the body's bytes.
+- The transport fixture has no credential realm: a call names the account it expects, and the server's answer decides.
+
+Make the source edits first, then regenerate the document and the generated client with the wiregen release that pins this tag.
+
+### Source
+
+1. `New` takes a `WithSealer` sealer that holds no key, a nil one included, where it refused one. An app whose key file is not yet created can pass its `Sealer` and start serving.
+2. Pass `decodeEnvelope` the refusal's bytes (`await res.arrayBuffer()`, or a view over them) in place of a parsed value. It now also refuses a body naming one member twice in any object, a body starting with a byte order mark, and an integer member whose token rounds (`retry_after_ms`, `upstream.status`, a range's `min` and `max`), as the Go `DecodeEnvelope` does. Regenerate a generated client.
+3. Replace `formErrors` and its types `FormErrors`, `FormFieldError` and `FormWideError` with your form's own reading of the envelope's `fields`: each entry names its `path`, `code`, `message` and, on code `range`, the bound it broke.
+4. Replace `checkListAnswer`, `pages` and `ListAnswer` by calling the row's read again with each `next_cursor` the server answers; the server already refuses a page that breaks the page rules before it writes it.
+5. Mint a Keyed write's key in your own client, in place of `newIdempotencyKey`, as 22 to 255 base64url characters, and send it quoted as an RFC 9651 String, in place of `idempotencyKeyHeader`. The corpus `web/testdata/idempotency-keys.json` is removed.
+6. Declare the open check's answer type in your own table and check it in your own code. Go's `Checked`, `SourceCheck`, `CheckAnswer` (`CheckSame`, `CheckUpdated`, `CheckGone`, `CheckError`) and `NotStored` (`NotStoredSuperseded`, `NotStoredUnwritable`) are removed, and so are TypeScript's `checkChecked`, `Checked`, `SourceCheck`, `CheckAnswer`, `NotStored`, `CHECK_ANSWERS` and `NOT_STORED`.
+7. Give each `createFakeServer` `errorCodes` entry its `noEffect` and `preLookup` flags, both required, as the document's `x-error-codes` publishes them. Regenerate a generated code table. `refuse` also takes `upstream` and `detail`, and writes a wait as `Retry-After` in whole seconds rounded up.
+8. Run your transport against the new `TRANSPORT_FIXTURE`. `TransportNone`, `TransportCredential`, `TransportSession`, the `superseded` result and the `onAccountChanged` hook are removed. A case's `opts.account` is `{ expect }`, sent as `Account-Expect`, and its `hint` is the `Account-Hint` the answer names; a write expecting an account the server does not hold reads an `http` result with code `account_mismatch`. Every request is sent with `credentials: "same-origin"`. `TransportSpec.declared` is removed. A parameterized case is named `<case> (<entry>)`, so the Wire-Version matrix and the protected-header cases have new names.
+9. Read a write's `wire_mismatch` under a new version as refused. `TRANSPORT_FIXTURE`'s case "a write's wire_mismatch under another version is http with noEffect and preLookup" wants `http` with status 409, code `wire_mismatch`, `noEffect` and `preLookup` true and `onWireChanged` called once, where it wanted `unexpected`. The binder answers that code before any handler under every version, so the write ran nothing and a deploy no longer leaves every pending write "may have run". Any other answer to a write under another version stays `unexpected`: new cases pin another code (`bad_body`, and a JSON 409 naming a code outside the row's union), a 409 that is no envelope and a malformed JSON 409. Read the 409's body once: a cut read is `truncated` and an aborted one `cancelled`, as for any other body.
+10. Read an error body to at most `MAX_ENVELOPE_BYTES` (TypeScript) or `MaxEnvelopeBytes` (Go) bytes, 65,536 on both sides, and treat a longer one as a read that failed (`truncated`). `decodeEnvelope` and `DecodeEnvelope` refuse a longer body before parsing it, and `decodeEnvelope` parses without the runtime's `JSON.parse` reviver, nested at most 10,000 deep as Go reads, judging an integer member by its token's digits on every runtime. This budget is apart from any download limit.
+11. Give `createFakeServer` only the hints the binder writes: `account`, `accountHint` and the `account` setter take `""` or 128 bits of unpadded base64url, and an `answer` on a `setsCredential` row must name its `accountHint`. A HEAD answer carries no body, a refusal's included. `refuse` writes `internal_error` with its fixed message and no other member, cleans `upstream.message` to one line of at most 512 bytes as the Go writer does, and copies what it is given when it is called.
+
+### Logs
+
+1. The binder's log lines name an error by its Go type in an `error_type` attribute and no longer carry its text in `error`. A panic is logged by its Go type in `panic_type`, never its value, and its stack lists frames without argument words. A failed row's line names the code answered (`code`), or `aborted` when its answer had started.
+2. A value a handler passed that breaks a wire rule is logged by its size or position, never as written: an unknown code or a code outside the row's union as `code_bytes` unless the catalog holds it, a bad reason as `reason_bytes`, a bad upstream service as `service_bytes`, a bad field range by its index in `field`, and a detail that breaks its bounds by a fixed `problem` naming the bound and the error's Go type.
+3. Keep your own logs to the same rule: log an identifier, a count, a position or a type you trust, never an error's text, a panic's value or a value from another system, which can carry a credential.
+
+### Wire
+
+1. Regenerate the committed document with the wiregen release that pins this tag: every `List` row's union gains `sealing_key_unavailable`, `Public` ones included.
+2. Handle `sealing_key_unavailable` (503, `NoEffect` and `PreLookup`, with `Retry-After`) on list reads: every `List` row answers it before the handler runs while the server's sealing key is not loaded, so wait and retry. A list read under such a sealer answered `internal_error` or `internal_not_run` (500) before.
+3. An envelope is at most 65,536 bytes: the binder cuts a refusal's `fields` to fit, and answers `internal_error` when it cannot.
+4. A row whose handler wrote a refusal after its answer started is aborted, so no envelope is appended to a stream or a download.
+
+### Stored state
+
+None.
+
 ## Upgrading to v1.0.0-dev.16
 
 This dev tag reads requests more strictly, owns more of each answer and serves a smaller API than v1.0.0-dev.15 and earlier dev tags:

@@ -10,7 +10,6 @@ import (
 	"slices"
 
 	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/textsafe"
 )
 
 // writeAnswer writes a JSON row's success to the request d decodes; code
@@ -38,17 +37,9 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 			return
 		}
 	}
-	body, problem := boundChecked(body, a.table.Catalog, func(source, service string) {
-		a.log().ErrorContext(r.Context(), "httpwire: an open check's upstream service is outside the code grammar, left out", "row", ep.Name, "source", source, "service", textsafe.SanitizeSingleLineBounded(service, maxReason))
-	})
-	if problem != "" {
-		a.log().ErrorContext(r.Context(), "httpwire: a row answered an open check that breaks its rules", "row", ep.Name, "problem", problem)
-		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
-		return
-	}
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(body); err != nil {
-		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "error", err)
+		a.log().ErrorContext(r.Context(), "httpwire: a handler's answer does not encode as JSON", "row", ep.Name, "code", codeInternal, "error_type", errType(err))
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
@@ -100,9 +91,9 @@ func (a *API) mapError(r *http.Request, ep *Endpoint, err error) *Error {
 	case isErr && e == nil:
 		a.log().Log(ctx, level, "httpwire: a handler returned a nil *Error as its error", "row", ep.Name)
 	case isErr:
-		a.log().Log(ctx, level, "httpwire: a handler answered a code outside its row's union", "row", ep.Name, "code", e.Code)
+		a.log().Log(ctx, level, "httpwire: a handler answered a code outside its row's union", append([]any{attrRow, ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
 	default:
-		a.log().Log(ctx, level, "httpwire: a handler's error matches no code of its row", "row", ep.Name, "error", err)
+		a.log().Log(ctx, level, "httpwire: a handler's error matches no code of its row", "row", ep.Name, "code", codeInternal, "error_type", errType(err))
 	}
 	return &Error{Code: codeInternal}
 }

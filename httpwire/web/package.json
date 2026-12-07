@@ -1,7 +1,7 @@
 {
   "name": "@cplieger/httpwire",
   "version": "0.0.0",
-  "description": "Typed error envelope, cursor pages and idempotency keys for the cplieger web APIs. The TypeScript half of httpwire.",
+  "description": "Typed error envelope and request headers for the cplieger web APIs. The TypeScript half of httpwire.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -22,7 +22,6 @@
     "api",
     "json",
     "error-envelope",
-    "pagination",
     "idempotency-key",
     "typescript"
   ],

@@ -16,9 +16,16 @@ export type { PageCase, PageFixture } from "./pages.js";
 export { serveTransportCase, TRANSPORT_FIXTURE } from "./transport-fixture.js";
 export type { ServedCase } from "./transport-fixture.js";
 export type {
+  TransportAccount,
   TransportAnswer,
+  TransportAnswerShape,
+  TransportBody,
+  TransportCalls,
   TransportCase,
+  TransportExchange,
   TransportFixture,
+  TransportOptions,
   TransportRequest,
+  TransportSpec,
   TransportWant,
 } from "./transport.js";

@@ -455,7 +455,7 @@ export interface NotesListArgs {
   readonly limit?: number;
 }
 
-const notesListCodes = ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const notesListCodes = ["bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type NotesListError = (typeof notesListCodes)[number];
 
@@ -477,7 +477,7 @@ export const notesListEndpoint = {
       operation: "notes.list",
       answers: { 200: { body: "json" } },
       codes: notesListCodes,
-      noEffect: ["bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): List_Note => {
@@ -825,6 +825,7 @@ export const ERROR_CODES = {
   "person_required": { status: 403, remediation: "Do this from a signed-in session; an API key cannot." },
   "bad_query": { status: 400, remediation: "Fix the query parameters as the fields describe, then resend the request." },
   "cursor_invalid": { status: 400, remediation: "Read the list again from its first page, without a cursor." },
+  "sealing_key_unavailable": { status: 503, remediation: "Wait for the server's sealing key to load, then retry." },
   "note_missing": { status: 404, remediation: "Read the note list again; this note is gone." },
   "if_match_required": { status: 428, remediation: "Read the row, then resend with If-Match set to the tag the read returned." },
   "if_match_invalid": { status: 400, remediation: "Send If-Match as the quoted tag a read of the row returned." },
@@ -845,7 +846,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "f42140c45fa40272";
+export const WIRE_VERSION = "419da2c5fc5420ff";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

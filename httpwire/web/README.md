@@ -1,8 +1,8 @@
 # @cplieger/httpwire
 
-> Typed error envelope, cursor pages and idempotency keys for the cplieger web APIs. The TypeScript half of httpwire.
+> Typed error envelope and request headers for the cplieger web APIs. The TypeScript half of httpwire.
 
-The TypeScript half of [github.com/cplieger/go/httpwire](https://github.com/cplieger/go/tree/main/httpwire). It reads the wire a Go `httpwire` API answers: the error envelope every refusal carries, list pages and their cursors, and the instants in a body. It writes the request headers a write sends, `Idempotency-Key` and `If-Match`. The `./testing` entry holds the fixtures both halves are tested against and a fake server that answers only what a generated endpoint list can answer. It has no runtime dependencies.
+The TypeScript half of [github.com/cplieger/go/httpwire](https://github.com/cplieger/go/tree/main/httpwire). It reads the wire a Go `httpwire` API answers: the error envelope every refusal carries and the instants in a body. It writes the `If-Match` value a conditional write sends; a Keyed write's `Idempotency-Key` is the caller's own key, quoted as an RFC 9651 String. The `./testing` entry holds the fixtures both halves are tested against and a fake server that answers only what a generated endpoint list can answer. It has no runtime dependencies.
 
 ## Install
 
@@ -17,45 +17,29 @@ The package ships TypeScript source written to ES2024 (it calls `String.prototyp
 ## Usage
 
 ```ts
-import {
-  decodeEnvelope,
-  IDEMPOTENCY_HEADER,
-  idempotencyKeyHeader,
-  newIdempotencyKey,
-  pages,
-  parseInstant,
-} from "@cplieger/httpwire";
+import { decodeEnvelope, ifMatchHeader, parseInstant } from "@cplieger/httpwire";
 
-// Send the same key with every retry of this one action.
-const keyHeader = idempotencyKeyHeader(newIdempotencyKey());
-if (keyHeader === undefined) throw new Error("a fresh key always encodes");
-const res = await fetch("/api/items", {
-  method: "POST",
-  headers: { "Content-Type": "application/json", [IDEMPOTENCY_HEADER]: keyHeader },
+const ifMatch = ifMatchHeader(item.tag);
+if (ifMatch === undefined) throw new Error("not a tag a read answered");
+const res = await fetch(`/api/items/${item.id}`, {
+  method: "PUT",
+  headers: { "Content-Type": "application/json", "If-Match": ifMatch },
   body: JSON.stringify({ name }),
 });
 if (!res.ok) {
-  const env = decodeEnvelope(await res.json().catch(() => undefined));
+  const env = decodeEnvelope(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
   showRefusal(env?.code ?? "unknown", env?.remediation, env?.request_id);
 }
 
-for await (const page of pages(readItems, { signal })) {
-  for (const item of page.items) {
-    addRow(item.name, parseInstant(item.created_at));
-  }
-}
+addRow(item.name, parseInstant(item.created_at));
 ```
 
 ## The main entry
 
-- `decodeEnvelope(v)` reads an error body by the rules the Go `DecodeEnvelope` holds, and answers `undefined` for anything else, so a body from a proxy or an older server is never read as a refusal. `code`, `message`, `remediation` and `request_id` are always present; `reason`, `fields`, `retry_after_ms`, `upstream` and `detail` only when the server sent them. A `range` field carries `range`, the bound it broke (`min`, `max`, and `of`, one of `RANGE_UNITS`). `detail` is the code's typed detail, one object whose strings are single lines of at most 512 bytes and whose JSON is at most `MAX_DETAIL_BYTES`. `upstream.message` and `detail` are another service's words: show them only as quoted text under your own sentence. `WIRE_CODES` lists the codes the Go catalog holds at its start, with the `httpserver/v2` version this release requires, and `SCHEMA_FIELD_CODES` the codes its decoder writes into `fields[].code`.
-- `formErrors(env, lookup)` maps a decoded refusal onto a form, as the input `reportErrors` in `@cplieger/ui/form` takes. `lookup(path)` answers your control for a field path such as `items[1].key`, or `undefined` when the form has none; that field's sentence then becomes an error of the whole form, shown in its summary. Several sentences for one control are joined into its one error, and a refusal naming no field is one error of the whole form, its `message`. The answer also carries `message`, `remediation` and `requestId`, for the summary to show beside the errors.
-- `pages(page, { signal, maxPages })` reads a list from its first page through each `next_cursor`, yields each page, and returns the first failure your `page` function answers. `checkListAnswer(a)` holds one page to the rules the server checks before it writes it: `offset` and `total` integers from 0 to 999,999,999,999,999, the page inside `total`, `prev_cursor` present exactly when `offset` is above 0 and `next_cursor` exactly when rows follow. A page that breaks them throws a `TypeError`, and a list with pages left after `maxPages` (default 1,000) a `RangeError`.
-- `newIdempotencyKey()` draws a version 4 UUID from `crypto.getRandomValues`, so a page served over plain HTTP from a LAN address, which has no `crypto.randomUUID`, sends keys like any other. `idempotencyKeyHeader(key)` writes the header value for a key of 22 to 255 base64url characters and answers `undefined` for any other key.
+- `decodeEnvelope(body)` reads an error body's bytes (an `ArrayBuffer` or a view, as `res.arrayBuffer()` answers) by the rules the Go `DecodeEnvelope` holds, an object naming a member twice refused as Go refuses it, and answers `undefined` for anything else, so a body from a proxy or an older server is never read as a refusal. `code`, `message`, `remediation` and `request_id` are always present; `reason`, `fields`, `retry_after_ms`, `upstream` and `detail` only when the server sent them. A `range` field carries `range`, the bound it broke (`min`, `max`, and `of`, one of `RANGE_UNITS`). `detail` is the code's typed detail, one object whose strings are single lines of at most 512 bytes and whose JSON is at most `MAX_DETAIL_BYTES`. `upstream.message` and `detail` are another service's words: show them only as quoted text under your own sentence. `WIRE_CODES` lists the codes the Go catalog holds at its start, with the `httpserver/v2` version this release requires, and `SCHEMA_FIELD_CODES` the codes its decoder writes into `fields[].code`.
 - `ifMatchHeader(tag)` writes the `If-Match` value for a tag a read answered, `<16 lowercase hex>.<revision>`, and answers `undefined` for anything else, so a tag that was never a server's is never sent.
 - `parseInstant(text)` reads an RFC 3339 `date-time` as a Go server writes it (uppercase `T`, 0 to 9 fraction digits, `Z` or a `±hh:mm` offset) as Unix milliseconds, truncating past the third fraction digit; any other text throws a `SyntaxError` naming it. `Date.parse` is specified only for exactly three fraction digits, so compare instants through `parseInstant`, never as text, and give a `<time datetime>` `new Date(parseInstant(text)).toISOString()`.
 - `WIRE_VERSION_HEADER`, `IDEMPOTENCY_HEADER` and `REQUEST_ID_HEADER` are the header names both halves use.
-- `checkChecked(a)` holds an open check's answer (`Checked<T>`, one `SourceCheck<T>` per source) to the rules the server checks before it writes one: each source named once, the members each answer carries, and `position` exactly when `stored` (`CHECK_ANSWERS` lists the answers, `NOT_STORED` the reasons an answer was not stored). An answer that breaks them throws a `TypeError`. [The wire](https://github.com/cplieger/go/blob/main/httpwire/docs/wire.md#open-checks) lists the rules.
 
 The package calls no member a non-secure context lacks (`crypto.randomUUID`, `crypto.subtle`, `navigator.locks`, `navigator.clipboard`), and a test over its published sources fails on one.
 
@@ -63,8 +47,8 @@ The package calls no member a non-secure context lacks (`crypto.randomUUID`, `cr
 
 - `ENVELOPE_FIXTURES` holds the envelopes both decoders accept or refuse, each `{ name, body, valid }`.
 - `PAGE_FIXTURES` holds three page tables with the answer `httpserver.PageMatcher` gives for each path, which a client-side router is held to. A case marked `serverOnly` holds a dot segment a browser's URL parser removes before a router sees the path.
-- `createFakeServer({ endpoints, wireVersion, errorCodes })` returns a `fetch` that answers only what the generated rows can answer. `answer(ep, data, { status })` runs the row's own decoder on `data` first, `refuse(ep, code)` writes an envelope for a code of the row's union, `stream()` pushes frames to the `events.stream` row's connections, and `calls` lists what the client sent. A request to a row with no answer, or to no row, rejects and is reported through `reportError` where the runtime has it (browsers, Deno and Bun, not Node.js), so a client that swallows the rejection still fails its test.
-- `TRANSPORT_FIXTURE` is the contract every transport over this wire passes: each case names a row, the arguments its generated function takes, the request the client must send (or none), what the server answers, and the result the client must give. `serveTransportCase(c)` serves one case and records the requests:
+- `createFakeServer({ endpoints, wireVersion, errorCodes })` (`errorCodes` each code's `status`, `remediation`, `noEffect` and `preLookup`, as `x-error-codes` publishes them) returns a `fetch` that answers only what the generated rows can answer. `answer(ep, data, { status })` runs the row's own decoder on `data` first, `refuse(ep, code, { reason, fields, retryAfterMs, upstream, detail })` writes an envelope for a code of the row's union as httpwire's `Catalog.WriteError` does, a wait also as `Retry-After` in whole seconds rounded up, `stream()` pushes frames to the `events.stream` row's connections, and `calls` lists what the client sent. `account` is the signed-in session's hint (`""` signed out, settable as another tab would sign in or out) and `setsCredential` the rows that set it: every answer carries `Account-Hint` and `Cache-Control: no-store`, a request whose `Account-Expect` is malformed or names another account, or a write naming none by a session or to a `setsCredential` row, is refused `account_mismatch` as httpwire's server refuses it, and `answer(ep, data, { accountHint })` on a `setsCredential` row signs in or out as `SetAccountHint` does. A request to a row with no answer, or to no row, rejects and is reported through `reportError` where the runtime has it (browsers, Deno and Bun, not Node.js), so a client that swallows the rejection still fails its test.
+- `TRANSPORT_FIXTURE` is the contract every transport over this wire passes, built from httpwire's `testdata/transport.json` with each parameterized case expanded into one case per entry, named `<case> (<entry>)`: each case gives the `EndpointSpec` and options the transport is called with, the requests it must send in order (none when it must send nothing), what the server does with each (an answer, a refusal, a raw answer, no answer, an opaque redirect, a body cut or stalled after some bytes, or a delay), the `ClientResult` arm the transport must give, and how often it calls `onWireChanged`, `onAuthLost` and `console.error` (`calls`, an absent count being 0; `opts.authLostCodes` and `opts.throwingHooks` set up the hooks). Every answer and refusal is one the Go binder writes for the same request, at its status, `Wire-Version`, media type and code, before a case's `headers` are laid over it; anything else a server would not write is a `raw` answer. `opts.account.expect` is the call's `opts.expect`, which the transport sends as `Account-Expect`; each exchange's `account` is the server's session for that request; and a case's `hint` is the `Account-Hint` the answer names (`null` when it names none or a malformed one), which the caller reads to re-read who is signed in. `serveTransportCase(c)` serves one case and records the requests, rejecting one not sent with `mode: "same-origin"`, `cache: "no-store"`, `redirect: "manual"` and `credentials: "same-origin"`:
 
 ```ts
 import { serveTransportCase, TRANSPORT_FIXTURE } from "@cplieger/httpwire/testing";
@@ -72,15 +56,14 @@ import { serveTransportCase, TRANSPORT_FIXTURE } from "@cplieger/httpwire/testin
 for (const c of TRANSPORT_FIXTURE.cases) {
   it(c.name, async () => {
     const served = serveTransportCase(c);
-    const result = await callRow(served.fetch, c); // your client's function for c.row
-    expect(result).toEqual(c.want);
-    expect(served.sent).toHaveLength(c.request === undefined ? 0 : 1);
-    const req = served.sent[0];
-    if (c.request !== undefined && req !== undefined) {
-      expect(req.method).toBe(c.request.method);
-      expect(new URL(req.url).pathname).toBe(c.request.path);
-      for (const [name, value] of Object.entries(c.request.headers)) {
-        expect(req.headers.get(name)).toBe(value);
+    const result = await callTransport(served.fetch, c.spec, c.opts); // your transport
+    expect(result).toMatchObject(c.want);
+    expect(served.sent).toHaveLength(c.exchanges.length);
+    for (const [i, x] of c.exchanges.entries()) {
+      const req = served.sent[i];
+      expect(req?.method).toBe(x.request.method);
+      for (const [name, value] of Object.entries(x.request.headers)) {
+        expect(req?.headers.get(name)).toBe(value);
       }
     }
   });
@@ -91,7 +74,7 @@ for (const c of TRANSPORT_FIXTURE.cases) {
 
 The package ships TypeScript source and calls only web-platform APIs, so it runs wherever that source is compiled or read as TypeScript:
 
-- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older.
+- **Browsers**: its tests run in Chromium, Firefox and WebKit. It needs `String.prototype.isWellFormed` (Chrome 111, Firefox 119, Safari 16.4); every other API it calls is older. `decodeEnvelope` refuses an integer member's rounded token only where a `JSON.parse` reviver receives the token's source (Chrome 114, Firefox 135, Safari 18.4, Node.js 21); an older browser skips that one check.
 - **Node.js**: both entries run under a TypeScript-aware toolchain (a bundler, vitest, tsx), and a test runs both entries in Node.js with no DOM. It needs Node.js 22, the first release with all of ES2024. Node.js does not strip types from a file under `node_modules`, so plain `node` cannot load the npm package.
 - **Deno**: install from JSR, which rewrites the source's `.js` import specifiers to its `.ts` files at publish.
 - **Bun**: reads the source from either registry as it is.

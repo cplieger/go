@@ -305,13 +305,40 @@ func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	}
 }
 
-func TestUnionListRowCarriesCursorInvalid(t *testing.T) {
+func TestUnionListRowCarriesItsCursorCodes(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").List = true
 	u := httpwire.Union(tb, row(tb, "jobs.list"), guardCodes)
-	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
+	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required"}, everyRow)
 	if !slices.Equal(u, want) {
 		t.Errorf("Union = %v, want %v", u, want)
+	}
+}
+
+// Only the List check before entry answers sealing_key_unavailable, so
+// every List row's union holds it, a Public one included, and no other row's.
+func TestUnionHoldsSealingKeyUnavailableOnListRowsOnly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row  string
+		edit func(*httpwire.Endpoint)
+		want bool
+	}{
+		"a List row":        {"jobs.list", func(ep *httpwire.Endpoint) { ep.List = true }, true},
+		"a Public List row": {"jobs.list", func(ep *httpwire.Endpoint) { ep.List, ep.Access = true, public }, true},
+		"a Held GET":        {"events.wait", nil, false},
+		"a JSON GET":        {"jobs.get", nil, false},
+		"a Stream row":      {"live.stream", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			ep := row(tb, tc.row)
+			if tc.edit != nil {
+				tc.edit(ep)
+			}
+			if got := slices.Contains(httpwire.Union(tb, ep, guardCodes), "sealing_key_unavailable"); got != tc.want {
+				t.Errorf("the union holds sealing_key_unavailable: %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

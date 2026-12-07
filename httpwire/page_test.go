@@ -1055,14 +1055,81 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 	})
 }
 
-func TestNewRefusesASealerWithNoKey(t *testing.T) {
-	s := &pageStore{keys: map[uint64]bool{}}
-	for name, sl := range map[string]*sealed.Sealer{"nil": nil, "the zero Sealer": {}} {
+// TestAKeylessSealerAnswersSealingKeyUnavailable serves a list and a
+// handle row under a sealer holding no key, as an app whose key file is not
+// yet created runs. Every list read, Public ones included, needs the key, so
+// it answers to wait before its handler runs, never that the server failed
+// or that the cursor is bad. Only that check may say nothing ran: a
+// handler whose Seal or Open meets no key answers internal_error (the
+// binder-only codes, response-ownership.md). Open on a Public row answers
+// ErrSealed, since no handle is sealed to one.
+func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
+	keyed := newPageStore(t, 10)
+	c := pageOf(t, keyed.get("/api/items?limit=3", sessionA)).NextCursor
+	handle := sealOn(t, keyed, "/api/handles", sessionA, func(ctx context.Context) string {
+		v, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
+		if err != nil {
+			return "error " + err.Error()
+		}
+		return v
+	})
+	for name, sl := range map[string]*sealed.Sealer{
+		"a nil KeyFile's Sealer": (*sealed.KeyFile)(nil).Sealer(),
+		"the zero Sealer":        {},
+	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := s.newAPI(t, httpwire.WithSealer(sl)); err == nil || !strings.Contains(err.Error(), "WithSealer") {
-				t.Errorf("New = %v, want an error naming WithSealer", err)
+			s := newPageStore(t, 10, httpwire.WithSealer(sl))
+			for _, path := range []string{"/api/items?limit=3", withCursor("/api/items", c, "limit", "3"), "/api/public/items?limit=3"} {
+				t.Run(path, func(t *testing.T) {
+					n := s.ran()
+					wantKeyless(t, s.get(path, sessionA))
+					if s.ran() != n {
+						t.Error("the handler ran")
+					}
+				})
 			}
+			for call, f := range map[string]func(context.Context) error{
+				"a handler's Seal": func(ctx context.Context) error {
+					_, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
+					return err
+				},
+				"a handler's Open": func(ctx context.Context) error {
+					_, err := httpwire.Open(ctx, "state", handle)
+					return err
+				},
+			} {
+				t.Run(call, func(t *testing.T) {
+					s.handle = func(ctx context.Context, _ handleCall) (sealedHandle, error) {
+						return sealedHandle{}, f(ctx)
+					}
+					rec := s.get("/api/handles", sessionA)
+					if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+						t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+					}
+				})
+			}
+			t.Run("Open on a Public row", func(t *testing.T) {
+				got := sealOn(t, s, "/api/public/handles", sessionA, func(ctx context.Context) string {
+					return describe(httpwire.Open(ctx, "state", handle))
+				})
+				if got != "ErrSealed" {
+					t.Errorf("Open = %s, want ErrSealed", got)
+				}
+			})
 		})
+	}
+}
+
+// wantKeyless holds a list read under a keyless sealer to its answer: 503
+// sealing_key_unavailable with its wait in Retry-After and retry_after_ms.
+func wantKeyless(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	env := envelopeOf(t, rec)
+	if rec.Code != http.StatusServiceUnavailable || env.Code != "sealing_key_unavailable" {
+		t.Errorf("answered %d %q, want 503 sealing_key_unavailable", rec.Code, env.Code)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "5" || env.RetryAfterMS != 5000 {
+		t.Errorf("Retry-After %q, retry_after_ms %d; want 5 and 5000", got, env.RetryAfterMS)
 	}
 }
 

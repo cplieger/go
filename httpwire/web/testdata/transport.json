@@ -1,53 +1,83 @@
 {
   "wireVersion": "0123456789abcdef",
   "errorCodes": {
+    "account_mismatch": {
+      "status": 409,
+      "remediation": "Another account is signed in on this server now; reload, then act again as that account or sign in again.",
+      "noEffect": true,
+      "preLookup": true
+    },
     "bad_body": {
       "status": 400,
-      "remediation": "Fix the request body as the fields describe, then resend it."
+      "remediation": "Fix the request body as the fields describe, then resend it.",
+      "noEffect": true,
+      "preLookup": true
     },
     "held_limit": {
       "status": 429,
-      "remediation": "Wait for an open request or stream to end, then retry."
+      "remediation": "Wait for an open request or stream to end, then retry.",
+      "noEffect": true,
+      "preLookup": true
     },
     "idempotency_in_flight": {
       "status": 409,
-      "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer."
+      "remediation": "Wait, then resend with the same Idempotency-Key to get the first request's answer.",
+      "noEffect": true,
+      "preLookup": false
     },
     "idempotency_key_invalid": {
       "status": 400,
-      "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\"."
+      "remediation": "Send the key as a quoted string: Idempotency-Key: \"<key>\".",
+      "noEffect": true,
+      "preLookup": true
     },
     "idempotency_key_required": {
       "status": 400,
-      "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\"."
+      "remediation": "Resend with an Idempotency-Key header: Idempotency-Key: \"<key>\".",
+      "noEffect": true,
+      "preLookup": true
     },
     "idempotency_key_reused": {
       "status": 422,
-      "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action."
+      "remediation": "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action.",
+      "noEffect": true,
+      "preLookup": false
     },
     "if_match_invalid": {
       "status": 400,
-      "remediation": "Send If-Match as the quoted tag a read of the row returned."
+      "remediation": "Send If-Match as the quoted tag a read of the row returned.",
+      "noEffect": true,
+      "preLookup": true
     },
     "if_match_required": {
       "status": 428,
-      "remediation": "Read the row, then resend with If-Match set to the tag the read returned."
+      "remediation": "Read the row, then resend with If-Match set to the tag the read returned.",
+      "noEffect": true,
+      "preLookup": true
     },
     "not_found": {
       "status": 404,
-      "remediation": "Check the path; nothing is served at it."
+      "remediation": "Check the path; nothing is served at it.",
+      "noEffect": false,
+      "preLookup": false
     },
     "rate_limited": {
       "status": 429,
-      "remediation": "Wait for the Retry-After delay, then retry."
+      "remediation": "Wait for the Retry-After delay, then retry.",
+      "noEffect": true,
+      "preLookup": true
     },
     "stale_version": {
       "status": 412,
-      "remediation": "Read the row again, reapply the change, and resend with the new tag."
+      "remediation": "Read the row again, reapply the change, and resend with the new tag.",
+      "noEffect": true,
+      "preLookup": false
     },
     "wire_mismatch": {
       "status": 409,
-      "remediation": "Reload the client: the server's API changed since it loaded."
+      "remediation": "Reload the client: the server's API changed since it loaded.",
+      "noEffect": true,
+      "preLookup": true
     }
   },
   "rows": [
@@ -55,7 +85,7 @@
       "name": "notes.read",
       "method": "GET",
       "path": "/api/notes/{id}",
-      "codes": ["not_found", "rate_limited"],
+      "codes": ["account_mismatch", "not_found", "rate_limited"],
       "statuses": [200]
     },
     {
@@ -63,6 +93,7 @@
       "method": "PUT",
       "path": "/api/notes/{id}",
       "codes": [
+        "account_mismatch",
         "bad_body",
         "if_match_invalid",
         "if_match_required",
@@ -77,6 +108,7 @@
       "method": "POST",
       "path": "/api/users",
       "codes": [
+        "account_mismatch",
         "bad_body",
         "idempotency_in_flight",
         "idempotency_key_invalid",
@@ -90,31 +122,61 @@
       "name": "events.wait",
       "method": "GET",
       "path": "/api/events/wait",
-      "codes": ["held_limit"],
+      "codes": ["account_mismatch", "held_limit"],
       "statuses": [200, 204]
+    },
+    {
+      "name": "files.read",
+      "method": "GET",
+      "path": "/api/files/{id}",
+      "codes": ["account_mismatch", "not_found"],
+      "statuses": [200]
+    },
+    {
+      "name": "session.change",
+      "method": "POST",
+      "path": "/api/session",
+      "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+      "statuses": [200]
     }
   ],
   "cases": [
     {
       "name": "read answers the tag a save sends",
-      "row": "notes.read",
-      "params": {
-        "id": "n1"
-      },
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "headers": {}
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
-        "data": {
-          "id": "n1",
-          "text": "first",
-          "tag": "0123456789abcdef.7"
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
         }
-      },
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -127,32 +189,73 @@
     },
     {
       "name": "save sends the read's tag as If-Match",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "second"
-      },
-      "tag": "0123456789abcdef.7",
-      "request": {
+      "spec": {
         "method": "PUT",
         "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
         "headers": {
-          "Content-Type": "application/json",
-          "If-Match": "\"0123456789abcdef.7\"",
-          "Wire-Version": "0123456789abcdef"
-        }
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
-        "data": {
-          "id": "n1",
-          "text": "second",
-          "tag": "0123456789abcdef.8"
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "second",
+              "tag": "0123456789abcdef.8"
+            }
+          }
         }
-      },
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -165,91 +268,152 @@
     },
     {
       "name": "save over a newer tag is stale",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "third"
-      },
-      "tag": "0123456789abcdef.7",
-      "request": {
+      "spec": {
         "method": "PUT",
         "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
         "headers": {
-          "Content-Type": "application/json",
-          "If-Match": "\"0123456789abcdef.7\"",
-          "Wire-Version": "0123456789abcdef"
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "third"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "stale_version"
+          }
         }
-      },
-      "answer": {
-        "kind": "refuse",
-        "code": "stale_version"
-      },
+      ],
       "want": {
         "ok": false,
         "failure": "http",
         "status": 412,
-        "code": "stale_version"
-      }
-    },
-    {
-      "name": "save with a bare revision sends nothing",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "fourth"
-      },
-      "tag": "7",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "save with a revision past 2^64-1 sends nothing",
-      "row": "notes.save",
-      "params": {
-        "id": "n1"
-      },
-      "body": {
-        "text": "fifth"
-      },
-      "tag": "0123456789abcdef.18446744073709551616",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
+        "code": "stale_version",
+        "noEffect": true,
+        "preLookup": false
       }
     },
     {
       "name": "register first run answers 201",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "answer",
-        "status": 201,
-        "data": {
-          "id": "u1",
-          "name": "ada"
-        }
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 201,
+            "data": {
+              "id": "u1",
+              "name": "ada"
+            }
+          }
+        }
+      ],
       "want": {
         "ok": true,
         "status": 201,
@@ -260,30 +424,165 @@
       }
     },
     {
-      "name": "register resent with its key replays 200",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "name": "a lost reply resent with the same key replays 201",
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 201,
+            "data": {
+              "id": "u1",
+              "name": "ada"
+            },
+            "replay": true
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 201,
         "data": {
           "id": "u1",
           "name": "ada"
         }
+      }
+    },
+    {
+      "name": "register first run answers 200",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
       },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "u1",
+              "name": "ada"
+            }
+          }
+        }
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -294,138 +593,208 @@
       }
     },
     {
-      "name": "register with a key outside base64url sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "grace"
-      },
-      "key": "a\"b\\c",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "register while its first run is in flight",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "name": "a second request under a key in flight is idempotency_in_flight",
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "refuse",
-        "code": "idempotency_in_flight"
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "idempotency_in_flight",
+            "retryAfterMs": 1000
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "http",
         "status": 409,
-        "code": "idempotency_in_flight"
+        "code": "idempotency_in_flight",
+        "noEffect": true,
+        "preLookup": false,
+        "retryAfterMs": 1000
       }
     },
     {
-      "name": "register with an empty key sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "register with a 21-character key sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "kkkkkkkkkkkkkkkkkkkkk",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "register with a 256-byte key sends nothing",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
-      "want": {
-        "ok": false,
-        "failure": "invalid",
-        "status": 0
-      }
-    },
-    {
-      "name": "register refused with a code outside its union is decode",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "name": "register refused with a code outside its union is refused",
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "raw",
-        "status": 412,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
-        },
-        "body": "{\"code\":\"stale_version\",\"message\":\"stale version\",\"remediation\":\"Read the row again, reapply the change, and resend with the new tag.\",\"request_id\":\"req-1\"}"
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 412,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"stale_version\",\"message\":\"stale version\",\"remediation\":\"Read the row again, reapply the change, and resend with the new tag.\",\"request_id\":\"req-1\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
-        "failure": "decode",
-        "status": 412
+        "failure": "refused",
+        "status": 412,
+        "code": "stale_version"
       }
     },
     {
       "name": "held wait answers 200 with a body",
-      "row": "events.wait",
-      "params": {},
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/events/wait",
-        "headers": {}
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
+        },
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 200,
-        "data": {
-          "kind": "jobs"
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "kind": "jobs"
+            }
+          }
         }
-      },
+      ],
       "want": {
         "ok": true,
         "status": 200,
@@ -436,17 +805,38 @@
     },
     {
       "name": "held wait answers 204 with none",
-      "row": "events.wait",
-      "params": {},
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/events/wait",
-        "headers": {}
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
+        },
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
       },
-      "answer": {
-        "kind": "answer",
-        "status": 204
-      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 204
+          }
+        }
+      ],
       "want": {
         "ok": true,
         "status": 204
@@ -454,23 +844,44 @@
     },
     {
       "name": "held wait answering an undeclared 202 is decode",
-      "row": "events.wait",
-      "params": {},
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/events/wait",
-        "headers": {}
-      },
-      "answer": {
-        "kind": "raw",
-        "status": 202,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
         },
-        "body": "{\"kind\":\"jobs\"}"
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 202,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"kind\":\"jobs\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "decode",
@@ -478,59 +889,125 @@
       }
     },
     {
-      "name": "read refused with a body that is no envelope is decode",
-      "row": "notes.read",
-      "params": {
-        "id": "n1"
-      },
-      "request": {
+      "name": "read refused with a body that is no envelope is unexpected",
+      "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "headers": {}
-      },
-      "answer": {
-        "kind": "raw",
-        "status": 500,
-        "headers": {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
         },
-        "body": "oops"
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 500,
+            "headers": {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "oops"
+          }
+        }
+      ],
       "want": {
         "ok": false,
-        "failure": "decode",
+        "failure": "unexpected",
         "status": 500
       }
     },
     {
       "name": "register answering an undeclared 202 is decode",
-      "row": "users.register",
-      "params": {},
-      "body": {
-        "name": "ada"
-      },
-      "key": "00000000-0000-4000-8000-000000000000",
-      "request": {
+      "spec": {
         "method": "POST",
         "path": "/api/users",
-        "headers": {
-          "Content-Type": "application/json",
-          "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
-          "Wire-Version": "0123456789abcdef"
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
         }
       },
-      "answer": {
-        "kind": "raw",
-        "status": 202,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
-        },
-        "body": "{\"id\":\"u1\",\"name\":\"ada\"}"
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 202,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"u1\",\"name\":\"ada\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "decode",
@@ -539,30 +1016,5250 @@
     },
     {
       "name": "read answering a note with no tag is decode",
-      "row": "notes.read",
-      "params": {
-        "id": "n1"
-      },
-      "request": {
+      "spec": {
         "method": "GET",
         "path": "/api/notes/n1",
-        "headers": {}
-      },
-      "answer": {
-        "kind": "raw",
-        "status": 200,
-        "headers": {
-          "Content-Type": "application/json",
-          "Wire-Version": "0123456789abcdef",
-          "X-Request-Id": "req-1"
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
         },
-        "body": "{\"id\":\"n1\",\"text\":\"first\"}"
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
       },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\"}"
+          }
+        }
+      ],
       "want": {
         "ok": false,
         "failure": "decode",
         "status": 200
       }
+    },
+    {
+      "name": "read with no answer is network, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "network"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "network",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "read redirected is unexpected at status 0",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "opaqueRedirect"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 0
+      }
+    },
+    {
+      "name": "read cut after its headers is truncated",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "cutAfter",
+            "bytes": 8,
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "truncated",
+        "status": 200
+      }
+    },
+    {
+      "name": "read answered after its timeout is timeout, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "timeoutMs": 20
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "delay",
+            "ms": 10000,
+            "answer": {
+              "kind": "answer",
+              "status": 200,
+              "data": {
+                "id": "n1",
+                "text": "first",
+                "tag": "0123456789abcdef.7"
+              }
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "timeout",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "read cancelled before it is sent is cancelled, not sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "abort": "beforeSend"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": false
+      }
+    },
+    {
+      "name": "read cancelled during its body is cancelled, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "abort": "duringBody"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "changed input under one key is idempotency_key_reused",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "bob"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/users",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Idempotency-Key": "\"00000000-0000-4000-8000-000000000000\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "idempotency_key_reused"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 422,
+        "code": "idempotency_key_reused",
+        "noEffect": true,
+        "preLookup": false
+      }
+    },
+    {
+      "name": "a write's wire_mismatch under another version is http with noEffect and preLookup",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "wire_mismatch",
+            "headers": {
+              "Wire-Version": "fedcba9876543210"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 409,
+        "code": "wire_mismatch",
+        "noEffect": true,
+        "preLookup": true
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's bad_body under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "bad_body",
+            "headers": {
+              "Wire-Version": "fedcba9876543210"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 400
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's JSON 409 naming another code under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "{\"code\":\"conflict\",\"message\":\"x\",\"remediation\":\"x\",\"request_id\":\"r\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 409
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's malformed JSON 409 under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "{\"code\":"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 409
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's JSON 409 cut under another version is truncated",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "cutAfter",
+            "bytes": 9,
+            "status": 409,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "{\"code\":\"wire_mismatch\",\"message\":\"x\",\"remediation\":\"x\",\"request_id\":\"r\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "truncated",
+        "status": 409
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "a write's JSON 409 under another version cancelled during its body is cancelled, sent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "wire_mismatch",
+            "headers": {
+              "Wire-Version": "fedcba9876543210"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": true
+      },
+      "calls": {
+        "onWireChanged": 1
+      },
+      "opts": {
+        "abort": "duringBody"
+      }
+    },
+    {
+      "name": "a write's non-envelope 409 under another version is unexpected",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 409,
+            "headers": {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Wire-Version": "fedcba9876543210"
+            },
+            "body": "conflict"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 409
+      },
+      "calls": {
+        "onWireChanged": 1
+      }
+    },
+    {
+      "name": "an answer's Wire-Version",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            },
+            "headers": {
+              "Wire-Version": null
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 200
+      },
+      "params": [
+        {
+          "name": "a read's success, absent",
+          "patch": {}
+        },
+        {
+          "name": "a read's refusal, absent",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "not_found",
+                  "headers": {
+                    "Wire-Version": null
+                  }
+                }
+              }
+            ],
+            "want": {
+              "status": 404
+            }
+          }
+        },
+        {
+          "name": "a write's success, absent",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": null
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "a write's refusal, absent",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "stale_version",
+                  "headers": {
+                    "Wire-Version": null
+                  }
+                }
+              }
+            ],
+            "want": {
+              "status": 412
+            }
+          }
+        },
+        {
+          "name": "a read's success, malformed",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "0123456789ABCDEF"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "a read's refusal, malformed",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "not_found",
+                  "headers": {
+                    "Wire-Version": "0123456789ABCDEF"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "status": 404
+            }
+          }
+        },
+        {
+          "name": "a write's success, malformed",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "0123456789ABCDEF"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "a write's refusal, malformed",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "stale_version",
+                  "headers": {
+                    "Wire-Version": "0123456789ABCDEF"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "status": 412
+            }
+          }
+        },
+        {
+          "name": "a read's success, doubled",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "a read's refusal, doubled",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "not_found",
+                  "headers": {
+                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "status": 404
+            }
+          }
+        },
+        {
+          "name": "a write's success, doubled",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "a write's refusal, doubled",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "stale_version",
+                  "headers": {
+                    "Wire-Version": "0123456789abcdef, 0123456789abcdef"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "status": 412
+            }
+          }
+        },
+        {
+          "name": "a read's success, another",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "fedcba9876543210"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "ok": true,
+              "data": {
+                "id": "n1",
+                "text": "first",
+                "tag": "0123456789abcdef.7"
+              },
+              "failure": null
+            },
+            "calls": {
+              "onWireChanged": 1
+            }
+          }
+        },
+        {
+          "name": "a read's refusal, another",
+          "patch": {
+            "exchanges": [
+              {
+                "request": {
+                  "method": "GET",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "not_found",
+                  "headers": {
+                    "Wire-Version": "fedcba9876543210"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "failure": "http",
+              "status": 404,
+              "code": "not_found",
+              "noEffect": false,
+              "preLookup": false
+            },
+            "calls": {
+              "onWireChanged": 1
+            }
+          }
+        },
+        {
+          "name": "a write's success, another",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "answer",
+                  "status": 200,
+                  "data": {
+                    "id": "n1",
+                    "text": "first",
+                    "tag": "0123456789abcdef.7"
+                  },
+                  "headers": {
+                    "Wire-Version": "fedcba9876543210"
+                  }
+                }
+              }
+            ],
+            "calls": {
+              "onWireChanged": 1
+            }
+          }
+        },
+        {
+          "name": "a write's refusal, another",
+          "patch": {
+            "spec": {
+              "method": "PUT",
+              "operation": "notes.save",
+              "route": "PUT /api/notes/{id}",
+              "headers": {
+                "If-Match": "\"0123456789abcdef.7\""
+              },
+              "body": {
+                "kind": "json",
+                "value": {
+                  "text": "second"
+                }
+              },
+              "codes": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "not_found",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "noEffect": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "stale_version",
+                "wire_mismatch"
+              ],
+              "preLookup": [
+                "account_mismatch",
+                "bad_body",
+                "if_match_invalid",
+                "if_match_required",
+                "wire_mismatch"
+              ]
+            },
+            "exchanges": [
+              {
+                "request": {
+                  "method": "PUT",
+                  "path": "/api/notes/n1",
+                  "headers": {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                    "If-Match": "\"0123456789abcdef.7\"",
+                    "Wire-Version": "0123456789abcdef"
+                  }
+                },
+                "answer": {
+                  "kind": "refuse",
+                  "code": "stale_version",
+                  "headers": {
+                    "Wire-Version": "fedcba9876543210"
+                  }
+                }
+              }
+            ],
+            "want": {
+              "status": 412
+            },
+            "calls": {
+              "onWireChanged": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a listed preLookup code is http with noEffect and preLookup",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "bad_body"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 400,
+        "code": "bad_body",
+        "noEffect": true,
+        "preLookup": true
+      }
+    },
+    {
+      "name": "a code the catalog does not flag is http with neither",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "not_found"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 404,
+        "code": "not_found",
+        "noEffect": false,
+        "preLookup": false
+      }
+    },
+    {
+      "name": "a refusal carrying upstream, detail and a wait is http",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "not_found",
+            "retryAfterMs": 2500,
+            "upstream": {
+              "service": "notes_store",
+              "status": 404,
+              "message": "no note n1"
+            },
+            "detail": {
+              "id": "n1"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 404,
+        "code": "not_found",
+        "noEffect": false,
+        "preLookup": false,
+        "retryAfterMs": 2500,
+        "upstream": {
+          "service": "notes_store",
+          "status": 404,
+          "message": "no note n1"
+        },
+        "detail": {
+          "id": "n1"
+        }
+      }
+    },
+    {
+      "name": "a proxy's HTML 502 is unexpected",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 502,
+            "headers": {
+              "Content-Type": "text/html"
+            },
+            "body": "<html><body>Bad Gateway</body></html>"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 502
+      }
+    },
+    {
+      "name": "HTML on a JSON row's 200 is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/html",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "<html><body>Sign in</body></html>"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "a 304 to a read sent without If-None-Match is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 304,
+            "headers": {
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 304
+      }
+    },
+    {
+      "name": "a 304 to a write is decode",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 304,
+            "headers": {
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 304
+      }
+    },
+    {
+      "name": "a JSON row's 200 as text/plain is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/plain",
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "a JSON row's 200 that does not parse is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\","
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "a download in another media type is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/files/f1",
+        "operation": "files.read",
+        "route": "GET /api/files/{id}",
+        "answers": {
+          "200": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          }
+        },
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/files/f1",
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/octet-stream",
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": "hello"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "a 300 is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 300,
+            "headers": {
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 300
+      }
+    },
+    {
+      "name": "a Public conditional read's 304 is notModified",
+      "spec": {
+        "method": "GET",
+        "path": "/api/files/f1",
+        "operation": "files.read",
+        "route": "GET /api/files/{id}",
+        "answers": {
+          "200": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          }
+        },
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"],
+        "ifNoneMatch": "\"v1\""
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/files/f1",
+            "headers": {
+              "Accept": "text/plain, application/json",
+              "If-None-Match": "\"v1\""
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 304,
+            "headers": {
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 304,
+        "notModified": true
+      }
+    },
+    {
+      "name": "a 304 without Wire-Version is unexpected",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"],
+        "ifNoneMatch": "\"0123456789abcdef.7\""
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "If-None-Match": "\"0123456789abcdef.7\""
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 304,
+            "headers": {},
+            "body": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 304
+      }
+    },
+    {
+      "name": "swapped routes are invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a dot-segment path resolving to another row is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/../events/wait",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "replay on a GET is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a Raw descriptor with replay is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          },
+          "201": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "replay beside ifNoneMatch is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        },
+        "ifNoneMatch": "\"0123456789abcdef.7\""
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a synthesized HEAD descriptor reads its GET route",
+      "spec": {
+        "method": "HEAD",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "none"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "HEAD",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200
+      }
+    },
+    {
+      "name": "a path on another origin is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "//other.invalid/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a path with userinfo is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "https://user:pass@app.invalid/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a row header named twice or set by the transport is invalid",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      },
+      "params": [
+        {
+          "name": "If-Match twice",
+          "patch": {
+            "spec": {
+              "headers": {
+                "if-match": "\"0123456789abcdef.7\""
+              }
+            }
+          }
+        },
+        {
+          "name": "Content-Type",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Content-Type": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "If-None-Match",
+          "patch": {
+            "spec": {
+              "headers": {
+                "If-None-Match": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Idempotency-Key": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "Wire-Version",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Wire-Version": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "Account-Expect",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Account-Expect": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "Authorization",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Authorization": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "Proxy-Authorization",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Proxy-Authorization": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "Cookie",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Cookie": "x"
+              }
+            }
+          }
+        },
+        {
+          "name": "Accept",
+          "patch": {
+            "spec": {
+              "headers": {
+                "Accept": "x"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "ifNoneMatch on a PUT is invalid",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ],
+        "ifNoneMatch": "\"0123456789abcdef.7\""
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "setsAccount with replay is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        },
+        "setsAccount": true
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "an answer status outside 2xx is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "304": {
+            "body": "none"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "replay with a bytes body is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "bytes",
+          "value": "ada",
+          "type": "text/plain"
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a header value Headers refuses is invalid",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\"\n\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a key on a spec without replay is invalid",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "key": "00000000-0000-4000-8000-000000000000"
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a Keyed spec without a key is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      }
+    },
+    {
+      "name": "a Keyed key outside 22 to 255 base64url characters is invalid",
+      "spec": {
+        "method": "POST",
+        "path": "/api/users",
+        "operation": "users.register",
+        "route": "POST /api/users",
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "ada"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "201": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_in_flight",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "idempotency_key_reused",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "idempotency_key_invalid",
+          "idempotency_key_required",
+          "wire_mismatch"
+        ],
+        "replay": {
+          "windowMs": 90000
+        }
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "invalid",
+        "status": 0
+      },
+      "params": [
+        {
+          "name": "21 characters",
+          "patch": {
+            "opts": {
+              "key": "AAAAAAAAAAAAAAAAAAAAA"
+            }
+          }
+        },
+        {
+          "name": "256 characters",
+          "patch": {
+            "opts": {
+              "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            }
+          }
+        },
+        {
+          "name": "base64 padding",
+          "patch": {
+            "opts": {
+              "key": "AAAAAAAAAAAAAAAAAAAAAA=="
+            }
+          }
+        },
+        {
+          "name": "a quote",
+          "patch": {
+            "opts": {
+              "key": "AAAAAAAAAAAAAAAAAAAAA\"A"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a download's JSON refusal is http",
+      "spec": {
+        "method": "GET",
+        "path": "/api/files/f1",
+        "operation": "files.read",
+        "route": "GET /api/files/{id}",
+        "answers": {
+          "200": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          }
+        },
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/files/f1",
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "not_found"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 404,
+        "code": "not_found",
+        "noEffect": false,
+        "preLookup": false
+      }
+    },
+    {
+      "name": "a download cut after its headers is truncated",
+      "spec": {
+        "method": "GET",
+        "path": "/api/files/f1",
+        "operation": "files.read",
+        "route": "GET /api/files/{id}",
+        "answers": {
+          "200": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          }
+        },
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/files/f1",
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
+          },
+          "answer": {
+            "kind": "cutAfter",
+            "bytes": 3,
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/plain",
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": "hello world"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "truncated",
+        "status": 200
+      }
+    },
+    {
+      "name": "a zero-byte download is ok",
+      "spec": {
+        "method": "GET",
+        "path": "/api/files/f1",
+        "operation": "files.read",
+        "route": "GET /api/files/{id}",
+        "answers": {
+          "200": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          }
+        },
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/files/f1",
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/plain",
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": ""
+      }
+    },
+    {
+      "name": "a download as text/plain; charset=utf-8 is ok",
+      "spec": {
+        "method": "GET",
+        "path": "/api/files/f1",
+        "operation": "files.read",
+        "route": "GET /api/files/{id}",
+        "answers": {
+          "200": {
+            "body": "bytes",
+            "types": ["text/plain"]
+          }
+        },
+        "codes": ["account_mismatch", "not_found"],
+        "noEffect": ["account_mismatch"],
+        "preLookup": ["account_mismatch"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/files/f1",
+            "headers": {
+              "Accept": "text/plain, application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Wire-Version": "0123456789abcdef"
+            },
+            "body": "hello"
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": "hello"
+      }
+    },
+    {
+      "name": "a timeout already fired is timeout, not sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "timeoutMs": 0
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "timeout",
+        "status": 0,
+        "sent": false
+      }
+    },
+    {
+      "name": "a cancel and a fired timeout before send is cancelled, not sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "abort": "beforeSend",
+        "timeoutMs": 0
+      },
+      "exchanges": [],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": false
+      }
+    },
+    {
+      "name": "a write redirected is unexpected at status 0",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "opaqueRedirect"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 0
+      }
+    },
+    {
+      "name": "a write with no answer is network, sent",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "network"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "network",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "a body stalled past its timeout is timeout, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "timeoutMs": 30
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "cutAfter",
+            "bytes": 8,
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\"}",
+            "stall": true
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "timeout",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "a cancel during the body with a timeout pending is cancelled, sent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "abort": "duringBody",
+        "timeoutMs": 10000
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "cancelled",
+        "status": 0,
+        "sent": true
+      }
+    },
+    {
+      "name": "invalid UTF-8 in a JSON success is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "eyJpZCI6Im4xIiwidGV4dCI6Iv8iLCJ0YWciOiJ0In0=",
+            "base64": true
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "invalid UTF-8 in an envelope is unexpected",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 404,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "eyJjb2RlIjoibm90X2ZvdW5kIiwibWVzc2FnZSI6Im5vIP8gbm90ZSIsInJlbWVkaWF0aW9uIjoiQ2hlY2sgdGhlIHBhdGg7IG5vdGhpbmcgaXMgc2VydmVkIGF0IGl0LiIsInJlcXVlc3RfaWQiOiJyZXEtMSJ9",
+            "base64": true
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 404
+      }
+    },
+    {
+      "name": "a member named twice in a JSON success is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"0123456789abcdef.7\",\"text\":\"second\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "an envelope naming a member twice is unexpected",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 404,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"rate_limited\",\"message\":\"No such note.\",\"remediation\":\"Check the path; nothing is served at it.\",\"request_id\":\"req-1\",\"code\":\"not_found\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 404
+      }
+    },
+    {
+      "name": "9007199254740993 in a JSON success is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"t\",\"n\":9007199254740993}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "1.00000000000000001 in a JSON success is decode",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"id\":\"n1\",\"text\":\"first\",\"tag\":\"t\",\"n\":1.00000000000000001}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      }
+    },
+    {
+      "name": "9007199254740991 in a JSON success is ok",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7",
+              "n": 9007199254740991
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      }
+    },
+    {
+      "name": "a 5xx labelled JSON that does not parse is unexpected",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 503,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "unexpected",
+        "status": 503
+      }
+    },
+    {
+      "name": "onAuthLost on an http code in authLostCodes",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "authLostCodes": ["not_found"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "not_found"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 404,
+        "code": "not_found",
+        "noEffect": false,
+        "preLookup": false
+      },
+      "calls": {
+        "onAuthLost": 1
+      }
+    },
+    {
+      "name": "onAuthLost on a refused code in authLostCodes",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "authLostCodes": ["session_expired"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 401,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"session_expired\",\"message\":\"session expired\",\"remediation\":\"Sign in again.\",\"request_id\":\"req-1\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "refused",
+        "status": 401,
+        "code": "session_expired"
+      },
+      "calls": {
+        "onAuthLost": 1
+      }
+    },
+    {
+      "name": "a 401 outside authLostCodes calls no onAuthLost",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "authLostCodes": ["session_revoked"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 401,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"session_expired\",\"message\":\"session expired\",\"remediation\":\"Sign in again.\",\"request_id\":\"req-1\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "refused",
+        "status": 401,
+        "code": "session_expired"
+      }
+    },
+    {
+      "name": "a throwing onAuthLost is reported and its result kept",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "authLostCodes": ["session_expired"],
+        "throwingHooks": true
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 401,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1"
+            },
+            "body": "{\"code\":\"session_expired\",\"message\":\"session expired\",\"remediation\":\"Sign in again.\",\"request_id\":\"req-1\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "refused",
+        "status": 401,
+        "code": "session_expired"
+      },
+      "calls": {
+        "onAuthLost": 1,
+        "reported": 1
+      }
+    },
+    {
+      "name": "a throwing onWireChanged is reported and its result kept",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "throwingHooks": true
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            },
+            "headers": {
+              "Wire-Version": "fedcba9876543210"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      },
+      "calls": {
+        "onWireChanged": 1,
+        "reported": 1
+      }
+    },
+    {
+      "name": "Retry-After in seconds",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "rate_limited",
+            "headers": {
+              "Retry-After": "3"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 429,
+        "code": "rate_limited",
+        "noEffect": true,
+        "preLookup": true,
+        "retryAfterMs": 3000
+      }
+    },
+    {
+      "name": "Retry-After as a past HTTP-date is 0",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "rate_limited",
+            "headers": {
+              "Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 429,
+        "code": "rate_limited",
+        "noEffect": true,
+        "preLookup": true,
+        "retryAfterMs": 0
+      }
+    },
+    {
+      "name": "an unreadable Retry-After is absent",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "rate_limited",
+            "headers": {
+              "Retry-After": "soon"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 429,
+        "code": "rate_limited",
+        "noEffect": true,
+        "preLookup": true
+      }
+    },
+    {
+      "name": "retry_after_ms wins over Retry-After",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "rate_limited",
+            "retryAfterMs": 1500,
+            "headers": {
+              "Retry-After": "3"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 429,
+        "code": "rate_limited",
+        "noEffect": true,
+        "preLookup": true,
+        "retryAfterMs": 1500
+      }
+    },
+    {
+      "name": "a signed-out read names the empty hint",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      },
+      "hint": ""
+    },
+    {
+      "name": "a signed-in read names its account's hint",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      },
+      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "a session write without Account-Expect is account_mismatch",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 409,
+        "code": "account_mismatch",
+        "noEffect": true,
+        "preLookup": true
+      },
+      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "a write sending Account-Expect with the last received hint is delivered",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "second",
+              "tag": "0123456789abcdef.8"
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "second",
+          "tag": "0123456789abcdef.8"
+        }
+      },
+      "opts": {
+        "account": {
+          "expect": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "a sign-in names the new account's hint",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "expect": ""
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"\""
+            }
+          },
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "accountHint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "account_mismatch naming the request's own account is http",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "expect": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 409,
+        "code": "account_mismatch",
+        "noEffect": true,
+        "preLookup": true
+      },
+      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "a signed-in read of a Public row is delivered",
+      "spec": {
+        "method": "GET",
+        "path": "/api/events/wait",
+        "operation": "events.wait",
+        "route": "GET /api/events/wait",
+        "answers": {
+          "200": {
+            "body": "json"
+          },
+          "204": {
+            "body": "none"
+          }
+        },
+        "codes": ["account_mismatch", "held_limit"],
+        "noEffect": ["account_mismatch", "held_limit"],
+        "preLookup": ["account_mismatch", "held_limit"]
+      },
+      "opts": {
+        "account": {
+          "expect": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/events/wait",
+            "headers": {
+              "Accept": "application/json",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "kind": "changed"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "kind": "changed"
+        }
+      },
+      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "a refusal written before the principal is resolved names no hint",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "rate_limited",
+            "headers": {
+              "Account-Hint": null
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 429,
+        "code": "rate_limited",
+        "noEffect": true,
+        "preLookup": true
+      },
+      "hint": null
+    },
+    {
+      "name": "a sign-out names the empty hint",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": ""
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "expect": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "hint": ""
+            },
+            "accountHint": ""
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "hint": ""
+        }
+      },
+      "hint": ""
+    },
+    {
+      "name": "a sign-in whose body fails to decode still names its hint",
+      "spec": {
+        "method": "POST",
+        "path": "/api/session",
+        "operation": "session.change",
+        "route": "POST /api/session",
+        "body": {
+          "kind": "json",
+          "value": {
+            "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "setsAccount": true,
+        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
+        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+      },
+      "opts": {
+        "account": {
+          "expect": ""
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/session",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"\""
+            }
+          },
+          "answer": {
+            "kind": "raw",
+            "status": 200,
+            "headers": {
+              "Content-Type": "application/json",
+              "Wire-Version": "0123456789abcdef",
+              "X-Request-Id": "req-1",
+              "Account-Hint": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            },
+            "body": "{\"account\":\"a\"}"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "decode",
+        "status": 200
+      },
+      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+    },
+    {
+      "name": "a write expecting A meeting B's account_mismatch is http naming B",
+      "spec": {
+        "method": "PUT",
+        "path": "/api/notes/n1",
+        "operation": "notes.save",
+        "route": "PUT /api/notes/{id}",
+        "headers": {
+          "If-Match": "\"0123456789abcdef.7\""
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "second"
+          }
+        },
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "not_found",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "noEffect": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "stale_version",
+          "wire_mismatch"
+        ],
+        "preLookup": [
+          "account_mismatch",
+          "bad_body",
+          "if_match_invalid",
+          "if_match_required",
+          "wire_mismatch"
+        ]
+      },
+      "opts": {
+        "account": {
+          "expect": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "PUT",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "If-Match": "\"0123456789abcdef.7\"",
+              "Wire-Version": "0123456789abcdef",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          },
+          "account": "BBBBBBBBBBBBBBBBBBBBBA"
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 409,
+        "code": "account_mismatch",
+        "noEffect": true,
+        "preLookup": true
+      },
+      "hint": "BBBBBBBBBBBBBBBBBBBBBA"
+    },
+    {
+      "name": "a read after its session was revoked is account_mismatch naming the empty hint",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "expect": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "answer": {
+            "kind": "refuse",
+            "code": "account_mismatch"
+          }
+        }
+      ],
+      "want": {
+        "ok": false,
+        "failure": "http",
+        "status": 409,
+        "code": "account_mismatch",
+        "noEffect": true,
+        "preLookup": true
+      },
+      "hint": ""
+    },
+    {
+      "name": "a malformed Account-Hint names no hint",
+      "spec": {
+        "method": "GET",
+        "path": "/api/notes/n1",
+        "operation": "notes.read",
+        "route": "GET /api/notes/{id}",
+        "answers": {
+          "200": {
+            "body": "json"
+          }
+        },
+        "codes": ["account_mismatch", "not_found", "rate_limited"],
+        "noEffect": ["account_mismatch", "rate_limited"],
+        "preLookup": ["account_mismatch", "rate_limited"]
+      },
+      "opts": {
+        "account": {
+          "expect": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/notes/n1",
+            "headers": {
+              "Accept": "application/json",
+              "Account-Expect": "\"AAAAAAAAAAAAAAAAAAAAAA\""
+            }
+          },
+          "account": "AAAAAAAAAAAAAAAAAAAAAA",
+          "answer": {
+            "kind": "answer",
+            "status": 200,
+            "data": {
+              "id": "n1",
+              "text": "first",
+              "tag": "0123456789abcdef.7"
+            },
+            "headers": {
+              "Account-Hint": "BBBBBBBBBBBBBBBBBBBBBA"
+            }
+          }
+        }
+      ],
+      "want": {
+        "ok": true,
+        "status": 200,
+        "data": {
+          "id": "n1",
+          "text": "first",
+          "tag": "0123456789abcdef.7"
+        }
+      },
+      "hint": null
     }
   ]
 }

@@ -75,9 +75,9 @@ func rangeProblem(code string, r *FieldRange) string {
 	safe := func(b *int64) bool { return b == nil || *b >= -maxSafeInteger && *b <= maxSafeInteger }
 	switch {
 	case code != FieldCodeRange:
-		return "a range on code " + code
+		return "a range on a code other than " + FieldCodeRange
 	case !slices.Contains(rangeUnits, r.Of):
-		return fmt.Sprintf("unit %q is not one of %q", r.Of, rangeUnits)
+		return fmt.Sprintf("a unit outside %q", rangeUnits)
 	case !safe(r.Min) || !safe(r.Max):
 		return "a bound past ±(2^53 - 1)"
 	case r.Min != nil && r.Max != nil && *r.Min > *r.Max:
