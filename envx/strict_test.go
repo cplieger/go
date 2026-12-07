@@ -1,6 +1,7 @@
 package envx
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -268,209 +269,113 @@ func TestDurationStrict(t *testing.T) {
 	}
 }
 
-// TestStrictErrorContract pins what a caller can rely on in the error: it
-// names the offending variable (operators grep logs for the key) and wraps
-// the underlying parse error for errors.As.
-func TestStrictErrorContract(t *testing.T) {
-	t.Setenv("ENVX_TEST_STRICT_ERR", "junk")
+// The strict getters' messages, written from the contract: the key and the
+// accepted form in fixed words, or that an integer is out of range.
+const (
+	wantBool     = "want true/1/yes/on or false/0/no/off"
+	wantInt      = "want a base-10 integer such as 8080"
+	wantRange    = "out of range for an integer"
+	wantDuration = "want a Go duration such as 30s or 1h30m"
+)
 
-	_, _, err := IntStrict("ENVX_TEST_STRICT_ERR")
-	if err == nil || !strings.Contains(err.Error(), "ENVX_TEST_STRICT_ERR") {
-		t.Errorf("IntStrict error does not name the key: %v", err)
-	}
-	if _, ok := errors.AsType[*strconv.NumError](err); !ok {
-		t.Errorf("IntStrict error does not wrap *strconv.NumError: %v", err)
-	}
-
-	_, _, err = DurationStrict("ENVX_TEST_STRICT_ERR")
-	if err == nil || !strings.Contains(err.Error(), "ENVX_TEST_STRICT_ERR") {
-		t.Errorf("DurationStrict error does not name the key: %v", err)
-	}
+// malformedMessage is the message a strict getter gives key's malformed value.
+func malformedMessage(key Key, reason string) string {
+	return "environment variable " + string(key) + ": malformed value: " + reason
 }
 
-// TestParseErrorCarriesTheTrimmedValue pins the contract that removed the
-// consumers' second environment read: the error carries the value the parser
-// actually saw, TRIMMED. os.Getenv would return " 5x " where the parse failed
-// on "5x", so a caller quoting the raw variable could name a string the parser
-// never parsed. The trimming is the load-bearing half: an untrimmed Value
-// would reintroduce exactly the mismatch this replaced.
-func TestParseErrorCarriesTheTrimmedValue(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		set   string
-		want  string
-		parse func(Key) error
-	}{
-		{"int padded", " 5x ", "5x", func(k Key) error { _, _, err := IntStrict(k); return err }},
-		{"int plain", "seven", "seven", func(k Key) error { _, _, err := IntStrict(k); return err }},
-		{"duration padded", "\t9zz\n", "9zz", func(k Key) error { _, _, err := DurationStrict(k); return err }},
-		{"duration unitless", "30", "30", func(k Key) error { _, _, err := DurationStrict(k); return err }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			const key = "ENVX_TEST_PARSE_ERR"
-			t.Setenv(key, tc.set)
-
-			err := tc.parse(key)
-			perr, ok := errors.AsType[*ParseError](err)
-			if !ok {
-				t.Fatalf("error is not a *ParseError: %v", err)
-			}
-			if perr.Key != key {
-				t.Errorf("Key = %q, want %q", perr.Key, key)
-			}
-			if perr.Value != tc.want {
-				t.Errorf("Value = %q, want %q (the trimmed value the parser saw)", perr.Value, tc.want)
-			}
-			if perr.Err == nil {
-				t.Error("Err is nil; the underlying parse error must survive for errors.As")
-			}
-			echo, reason := splitParseErrorMessage(t, perr)
-			assertCappedEcho(t, echo, tc.want)
-			assertParseReason(t, perr, reason)
-		})
-	}
-}
-
-// TestBoolStrictReturnsNoParseError pins the deliberate asymmetry. BoolStrict
-// exists for a key whose value must never be echoed, so it must NOT hand that
-// value back in a typed error every caller can log. If someone "unifies" the
-// three variants onto ParseError, this fails.
-func TestBoolStrictReturnsNoParseError(t *testing.T) {
-	const key = "ENVX_TEST_BOOLSTRICT_NOVALUE"
-	t.Setenv(key, "s3cret-ish")
-
-	_, _, err := BoolStrict(key)
-	if err == nil {
-		t.Fatal("BoolStrict accepted a malformed value")
-	}
-	if perr, ok := errors.AsType[*ParseError](err); ok {
-		t.Errorf("BoolStrict returned a *ParseError carrying Value %q; it must never echo the value", perr.Value)
-	}
-	if strings.Contains(err.Error(), "s3cret-ish") {
-		t.Errorf("BoolStrict error repeats the value: %v", err)
-	}
-}
-
-// TestParseError_nil_Err_does_not_panic pins that a ParseError built without
-// a cause, as a test might, renders instead of panicking.
-func TestParseError_nil_Err_does_not_panic(t *testing.T) {
-	t.Parallel()
-	if got, want := (&ParseError{Key: "APP_PORT"}).Error(), "environment variable APP_PORT: malformed value"; got != want {
-		t.Errorf("ParseError{Key: APP_PORT}.Error() = %q, want %q", got, want)
-	}
-}
-
-// splitParseErrorMessage reads a ParseError message as its documented shape,
-// `environment variable KEY: malformed value "VALUE": REASON`, and returns the
-// quoted echo and the reason.
-func splitParseErrorMessage(t *testing.T, perr *ParseError) (echo, reason string) {
-	t.Helper()
-	msg := perr.Error()
-	rest, ok := strings.CutPrefix(msg, "environment variable "+string(perr.Key)+": malformed value ")
-	if !ok {
-		t.Fatalf("Error() = %q, want it to open with the key and \"malformed value\"", msg)
-	}
-	echo, err := strconv.QuotedPrefix(rest)
-	if err != nil {
-		t.Fatalf("Error() = %q, want the value as a Go string literal: %v", msg, err)
-	}
-	reason, ok = strings.CutPrefix(rest[len(echo):], ": ")
-	if !ok || reason == "" {
-		t.Fatalf("Error() = %q, want \": REASON\" after the value", msg)
-	}
-	return echo, reason
-}
-
-// durationReason is the fixed reason a ParseError gives for a
-// time.ParseDuration failure, whose own text quotes the whole input.
-const durationReason = "invalid duration (want a form such as 30s or 1h30m)"
-
-// assertParseReason checks the reason envx gives for its parser's failure: the
-// text of the strconv sentinel a *strconv.NumError wraps
-// (https://pkg.go.dev/strconv#pkg-variables) or the fixed duration reason,
-// never the parser's own text, which repeats the value.
-func assertParseReason(t *testing.T, perr *ParseError, reason string) {
-	t.Helper()
-	want := durationReason
-	if ne, ok := errors.AsType[*strconv.NumError](perr); ok {
-		want = ne.Err.Error()
-	}
-	if reason != want {
-		t.Errorf("reason = %q, want %q", reason, want)
-	}
-}
-
-// TestParseError_renders_no_text_of_its_cause pins that Error never prints its
-// cause's own text: a parser's repeats the value (https://pkg.go.dev/strconv#NumError,
-// and time.ParseDuration's quotes its input), and the cause of a ParseError a
-// caller builds can hold anything. A recognised parser failure, found with
-// errors.Is or errors.As through any wrapping, gives a fixed reason, and any
-// other cause the generic one (OWASP Logging Cheat Sheet, "Data to exclude").
-// Value and Unwrap still answer the whole value and the cause.
-func TestParseError_renders_no_text_of_its_cause(t *testing.T) {
-	value := strings.Repeat("v", 100)
-	_, durationErr := time.ParseDuration(value)
+// TestStrictErrorMessage pins each strict getter's message for a rejected
+// value: exactly the key and the reason, so the value, a padded one
+// included, appears nowhere.
+func TestStrictErrorMessage(t *testing.T) {
+	const key = "ENVX_TEST_STRICT_MSG"
+	boolStrict := func(s Source) error { _, _, err := s.BoolStrict(key); return err }
+	intStrict := func(s Source) error { _, _, err := s.IntStrict(key); return err }
+	durationStrict := func(s Source) error { _, _, err := s.DurationStrict(key); return err }
 	for name, tc := range map[string]struct {
-		err    error
+		value  string
+		read   func(Source) error
 		reason string
 	}{
-		"a cause whose text is the value": {err: errors.New(value), reason: "unrecognized reason"},
-		"a syntax error":                  {err: &strconv.NumError{Func: "canary-func", Num: value, Err: strconv.ErrSyntax}, reason: "invalid syntax"},
-		"a range error":                   {err: &strconv.NumError{Func: "canary-func", Num: value, Err: strconv.ErrRange}, reason: "value out of range"},
-		"a wrapped syntax error":          {err: fmt.Errorf("canary-wrap %s: %w", value, strconv.ErrSyntax), reason: "invalid syntax"},
-		"a duration parse failure":        {err: durationErr, reason: durationReason},
-		"a wrapped duration failure":      {err: fmt.Errorf("canary-wrap %s: %w", value, durationErr), reason: durationReason},
+		"a bool typo":           {"ture", boolStrict, wantBool},
+		"a bool out of range":   {"2", boolStrict, wantBool},
+		"an int word":           {"seven", intStrict, wantInt},
+		"a padded int":          {" 5x ", intStrict, wantInt},
+		"a float":               {"1.5", intStrict, wantInt},
+		"an int out of range":   {"9999999999999999999999", intStrict, wantRange},
+		"a negative overflow":   {"-9999999999999999999999", intStrict, wantRange},
+		"a bare number":         {"30", durationStrict, wantDuration},
+		"a padded duration":     {"\t9zz\n", durationStrict, wantDuration},
+		"a duration overflow":   {"999999999999h", durationStrict, wantDuration},
+		"an unknown unit":       {"5parsecs", durationStrict, wantDuration},
+		"a word for a duration": {"soon", durationStrict, wantDuration},
 	} {
 		t.Run(name, func(t *testing.T) {
-			perr := &ParseError{Key: "APP_PORT", Value: value, Err: tc.err}
-			want := `environment variable APP_PORT: malformed value "` + value[:59] + `...": ` + tc.reason
-			if got := perr.Error(); got != want {
+			rec := captureWarns(t)
+			err := tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})})
+			if err == nil {
+				t.Fatalf("%q accepted, want an error", tc.value)
+			}
+			if got, want := err.Error(), malformedMessage(key, tc.reason); got != want {
 				t.Errorf("Error() = %q, want %q", got, want)
 			}
-			if perr.Unwrap() != tc.err || perr.Value != value {
-				t.Error("Unwrap or Value changed; they answer the cause and the whole value")
+			if len(rec.msgs) != 0 {
+				t.Errorf("strict getter logged: %v", rec.msgs)
 			}
 		})
 	}
 }
 
-// TestParseError_caps_the_echoed_value pins that a ParseError prints at most
-// 64 bytes of the value, as the tolerant Warn does, while Value keeps it whole
-// for a caller that applies its own cap.
-func TestParseError_caps_the_echoed_value(t *testing.T) {
-	long := strings.Repeat("s3cret-", 30)
-	intStrict := func(s Source, k Key) error { _, _, err := s.IntStrict(k); return err }
-	durationStrict := func(s Source, k Key) error { _, _, err := s.DurationStrict(k); return err }
+// TestStrictErrorCarriesNoValue pins the property the messages exist for: no
+// rendering of a strict getter's error, and no error it wraps, carries any
+// part of the rejected value, which may be a secret wired to the wrong key
+// (OWASP Logging Cheat Sheet, "Data to exclude"). Each value holds a canary no
+// fixed text contains.
+func TestStrictErrorCarriesNoValue(t *testing.T) {
+	const key, canary = "ENVX_TEST_STRICT_NOVALUE", "c4n4ry"
+	boolStrict := func(s Source) error { _, _, err := s.BoolStrict(key); return err }
+	intStrict := func(s Source) error { _, _, err := s.IntStrict(key); return err }
+	durationStrict := func(s Source) error { _, _, err := s.DurationStrict(key); return err }
 	for name, tc := range map[string]struct {
 		value string
-		parse func(Source, Key) error
+		read  func(Source) error
 	}{
-		"a long int":                       {value: long, parse: intStrict},
-		"an int out of range":              {value: strings.Repeat("9", 100), parse: intStrict},
-		"a long duration":                  {value: "5" + long, parse: durationStrict},
-		"a duration with a long unit":      {value: "5" + strings.Repeat("x", 200), parse: durationStrict},
-		"an int with a line break":         {value: "1\n2", parse: intStrict},
-		"a duration of invalid UTF-8":      {value: "5\xff", parse: durationStrict},
-		"a long int of invalid UTF-8":      {value: strings.Repeat("\xff", 20), parse: intStrict},
-		"a long duration of invalid UTF-8": {value: "5" + strings.Repeat("\xff", 20), parse: durationStrict},
+		"a bool":              {canary, boolStrict},
+		"an int":              {"5" + canary, intStrict},
+		"an int out of range": {"9999999999999999999999", intStrict},
+		"a duration":          {"5" + canary, durationStrict},
+		"a duration unit":     {"5" + canary + "s", durationStrict},
+		"a long value":        {strings.Repeat(canary, 50), intStrict},
 	} {
 		t.Run(name, func(t *testing.T) {
-			const key = "ENVX_TEST_PARSE_ECHO"
-			// An injected source keeps the bytes as written; Windows would store
-			// the process environment as UTF-16 (syscall/wtf8_windows.go).
-			src := Source{Lookup: mapLookup(map[string]string{key: tc.value})}
-			perr, ok := errors.AsType[*ParseError](tc.parse(src, key))
-			if !ok {
-				t.Fatalf("error is not a *ParseError")
+			err := tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})})
+			if err == nil {
+				t.Fatalf("%q accepted, want an error", tc.value)
 			}
-			if perr.Value != tc.value {
-				t.Errorf("Value = %q, want the whole value %q", perr.Value, tc.value)
+			needle := canary
+			if !strings.Contains(tc.value, canary) {
+				needle = tc.value // the digits themselves, which no fixed text holds
 			}
-			echo, reason := splitParseErrorMessage(t, perr)
-			assertCappedEcho(t, echo, tc.value)
-			assertParseReason(t, perr, reason)
-			if len(tc.value) > 64 && strings.Contains(perr.Error(), tc.value[:65]) {
-				t.Errorf("Error() = %q, want at most 64 bytes of the value", perr.Error())
+			js, jerr := json.Marshal(err)
+			if jerr != nil {
+				t.Fatalf("json.Marshal: %v", jerr)
+			}
+			for verb, rendered := range map[string]string{
+				"Error()": err.Error(),
+				"%v":      fmt.Sprintf("%v", err),
+				"%+v":     fmt.Sprintf("%+v", err),
+				"%#v":     fmt.Sprintf("%#v", err),
+				"%q":      fmt.Sprintf("%q", err),
+				"json":    string(js),
+			} {
+				if strings.Contains(rendered, needle) {
+					t.Errorf("%s = %s, which carries the value", verb, rendered)
+				}
+			}
+			if inner := errors.Unwrap(err); inner != nil {
+				t.Errorf("the error wraps %#v, want nothing reachable through errors.Unwrap", inner)
+			}
+			if ne, ok := errors.AsType[*strconv.NumError](err); ok {
+				t.Errorf("errors.As finds a *strconv.NumError holding Num %q", ne.Num)
 			}
 		})
 	}

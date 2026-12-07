@@ -1,7 +1,6 @@
 package envx
 
 import (
-	"log/slog"
 	"runtime"
 	"strconv"
 	"strings"
@@ -172,30 +171,15 @@ func TestKeyNameGrammar(t *testing.T) {
 	}
 }
 
-// TestEcho_formatting_allocates_independently_of_the_value pins that quoting a
-// value for a panic, a Warn or a ParseError costs what the 64-byte echo costs,
-// however long the value: strconv.Quote of the whole value, or a parser's
-// error text, which quotes the input again, would allocate in proportion to a
-// value an injected Source can make as long as it likes.
-func TestEcho_formatting_allocates_independently_of_the_value(t *testing.T) {
-	huge := strings.Repeat("\xff", 1<<20) // each byte quotes as four
-	_, durationErr := time.ParseDuration(huge)
-	_, intErr := strconv.Atoi(huge)
-	// The Warn's attribute is built before slog asks the handler whether it
-	// is enabled, so discarding the record still measures the echo.
-	installDefaultLogger(t, slog.DiscardHandler)
-	for name, format := range map[string]func(){
-		"a malformed-value Warn":        func() { warnMalformed("K", huge, "integer", 0) },
-		"an invalid key's panic":        func() { defer func() { _ = recover() }(); Key(huge).validate() },
-		"a ParseError of a duration":    func() { _ = (&ParseError{Key: "K", Value: huge, Err: durationErr}).Error() },
-		"a ParseError of an integer":    func() { _ = (&ParseError{Key: "K", Value: huge, Err: intErr}).Error() },
-		"a ParseError of another cause": func() { _ = (&ParseError{Key: "K", Value: huge, Err: errFakeIO}).Error() },
-	} {
-		t.Run(name, func(t *testing.T) {
-			if got := bytesAllocatedPerCall(format); got > 64<<10 {
-				t.Errorf("formatting a %d byte value allocated %d bytes a call, want at most 64 KiB", len(huge), got)
-			}
-		})
+// TestKeyPanic_allocates_independently_of_the_key pins that an invalid key's
+// panic costs what its 64-byte echo costs, however long the key:
+// strconv.Quote of the whole key would allocate in proportion to a name a
+// caller can build as long as it likes.
+func TestKeyPanic_allocates_independently_of_the_key(t *testing.T) {
+	huge := Key(strings.Repeat("\xff", 1<<20)) // each byte quotes as four
+	panicOn := func() { defer func() { _ = recover() }(); huge.validate() }
+	if got := bytesAllocatedPerCall(panicOn); got > 64<<10 {
+		t.Errorf("the panic for a %d byte key allocated %d bytes a call, want at most 64 KiB", len(huge), got)
 	}
 }
 

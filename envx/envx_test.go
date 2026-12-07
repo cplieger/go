@@ -5,21 +5,20 @@ import (
 	"context"
 	"log"
 	"log/slog"
-	"strconv"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 // recorder is a minimal slog.Handler capturing messages + attrs so tests can
 // assert on the Warn diagnostics without an external dependency.
 type recorder struct {
-	mu     sync.Mutex
-	msgs   []string
-	keys   []string // the "key" attr of each record
-	values []string // the "value" attr of each record
+	mu    sync.Mutex
+	msgs  []string
+	keys  []string            // the "key" attr of each record
+	attrs []map[string]string // every attr of each record, by key
 }
 
 func (*recorder) Enabled(context.Context, slog.Level) bool { return true }
@@ -28,15 +27,15 @@ func (r *recorder) Handle(_ context.Context, rec slog.Record) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.msgs = append(r.msgs, rec.Message)
+	attrs := map[string]string{}
 	rec.Attrs(func(a slog.Attr) bool {
-		switch a.Key {
-		case "key":
+		if a.Key == "key" {
 			r.keys = append(r.keys, a.Value.String())
-		case "value":
-			r.values = append(r.values, a.Value.String())
 		}
+		attrs[a.Key] = a.Value.String()
 		return true
 	})
+	r.attrs = append(r.attrs, attrs)
 	return nil
 }
 
@@ -248,68 +247,41 @@ func TestWarnCarriesKey(t *testing.T) {
 	}
 }
 
-// assertCappedEcho checks one echo of a rejected value against the 64-byte cap
-// every echo shares: a Go string literal of at most 64 bytes, valid UTF-8 as
-// rendered, that is the whole value when its quoted form fits, else a prefix
-// of the value, byte for byte, with "..." added. The quoting escapes CR and LF,
-// which OWASP's Logging Cheat Sheet asks a log writer to neutralise ("Event
-// collection"), and every invalid byte, so the echo is valid UTF-8 whatever
-// the value holds.
-func assertCappedEcho(t *testing.T, echo, value string) {
-	t.Helper()
-	if len(echo) > 64 {
-		t.Errorf("echo is %d bytes, want at most 64: %s", len(echo), echo)
-	}
-	if strings.ContainsAny(echo, "\r\n") {
-		t.Errorf("echo %q holds a raw CR or LF", echo)
-	}
-	if !utf8.ValidString(echo) {
-		t.Errorf("echo %q is not valid UTF-8", echo)
-	}
-	unquoted, err := strconv.Unquote(echo)
-	if err != nil {
-		t.Fatalf("echo %s is not a Go string literal: %v", echo, err)
-	}
-	if len(strconv.Quote(value)) <= 64 {
-		if unquoted != value {
-			t.Errorf("echo = %s, want the whole value %q", echo, value)
-		}
-		return
-	}
-	prefix, cut := strings.CutSuffix(unquoted, "...")
-	if !cut || !strings.HasPrefix(value, prefix) {
-		t.Errorf("echo = %s, want a prefix of %q followed by ...", echo, value)
-	}
-}
-
-// TestWarn_caps_the_echoed_value pins the tolerant getters' Warn: the trimmed
-// value is echoed so a typo can be fixed, but capped, since a long value or a
-// secret wired to the wrong key would otherwise reach the log whole.
-func TestWarn_caps_the_echoed_value(t *testing.T) {
-	long := strings.Repeat("s3cret-", 30)
+// TestWarn_names_the_reason_never_the_value pins the tolerant getters' Warn:
+// the key, the reason in fixed words and the fallback, and no attribute
+// carrying any part of the value, which may be a secret wired to the wrong
+// key. Each value holds a canary no fixed text contains.
+func TestWarn_names_the_reason_never_the_value(t *testing.T) {
+	const key, canary = "ENVX_TEST_WARN", "c4n4ry"
 	for name, tc := range map[string]struct {
-		value string
-		read  func(Source, Key)
+		value    string
+		read     func(Source, Key)
+		reason   string
+		fallback string
 	}{
-		"a short bool":                  {value: "ture", read: func(s Source, k Key) { s.Bool(k, false) }},
-		"a long int":                    {value: long, read: func(s Source, k Key) { s.Int(k, 0) }},
-		"a long duration":               {value: "5" + long, read: func(s Source, k Key) { s.Duration(k, 0) }},
-		"padding is trimmed":            {value: "  ture\t", read: func(s Source, k Key) { s.Bool(k, false) }},
-		"an interior line break":        {value: "1\n2", read: func(s Source, k Key) { s.Int(k, 0) }},
-		"a multibyte value":             {value: strings.Repeat("é", 40), read: func(s Source, k Key) { s.Int(k, 0) }},
-		"a value of invalid UTF-8":      {value: "\xff\xfe", read: func(s Source, k Key) { s.Int(k, 0) }},
-		"a long value of invalid UTF-8": {value: strings.Repeat("\xff", 20), read: func(s Source, k Key) { s.Int(k, 0) }},
+		"a bool":              {canary, func(s Source, k Key) { s.Bool(k, true) }, "want true/1/yes/on or false/0/no/off", "true"},
+		"an int":              {" 5" + canary + "\t", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080", "7"},
+		"an int out of range": {"9999999999999999999999", func(s Source, k Key) { s.Int(k, 7) }, "out of range for an integer", "7"},
+		"a duration":          {"5" + canary, func(s Source, k Key) { s.Duration(k, time.Minute) }, "want a Go duration such as 30s or 1h30m", "1m0s"},
+		"a line break":        {canary + "\n2", func(s Source, k Key) { s.Int(k, 7) }, "want a base-10 integer such as 8080", "7"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := captureWarns(t)
-			// An injected source keeps the bytes as written; Windows would store
-			// the process environment as UTF-16 (syscall/wtf8_windows.go).
-			src := Source{Lookup: mapLookup(map[string]string{"ENVX_TEST_ECHO": tc.value})}
-			tc.read(src, "ENVX_TEST_ECHO")
-			if len(rec.values) != 1 {
-				t.Fatalf("value attrs = %q, want one", rec.values)
+			tc.read(Source{Lookup: mapLookup(map[string]string{key: tc.value})}, key)
+			if len(rec.attrs) != 1 {
+				t.Fatalf("records = %d, want one Warn", len(rec.attrs))
 			}
-			assertCappedEcho(t, rec.values[0], strings.TrimSpace(tc.value))
+			want := map[string]string{"key": key, "reason": tc.reason, "fallback": tc.fallback}
+			if got := rec.attrs[0]; !maps.Equal(got, want) {
+				t.Errorf("Warn attrs = %q, want %q", got, want)
+			}
+			needle := strings.TrimSpace(tc.value)
+			if strings.Contains(tc.value, canary) {
+				needle = canary
+			}
+			if strings.Contains(rec.msgs[0], needle) {
+				t.Errorf("Warn message %q carries the value", rec.msgs[0])
+			}
 		})
 	}
 }

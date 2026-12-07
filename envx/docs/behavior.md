@@ -1,6 +1,6 @@
 # Behavior contract
 
-This page lists the guarantees envx gives a caller, for a developer deciding how each getter treats a value. The package documentation on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v2) has the full text of each symbol.
+This page lists the guarantees envx gives a caller, for a developer deciding how each getter treats a value. The package documentation on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v3) has the full text of each symbol.
 
 ## Keys
 
@@ -25,21 +25,31 @@ The grammar is narrower than what an operating system accepts, on purpose. A typ
 
 ## Malformed values
 
-A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`. The warning carries the `key`, the trimmed `value`, the expected `kind` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. The warning names the value because a config value is not a secret, but quotes it as a Go string and caps it at 64 bytes, so a line break in it cannot start a new log line and a long value is cut. A value whose quoted form fits in 64 bytes is logged whole, a short secret wired to the wrong key included, so use the strict getters for a key that could hold one. `Secret` never goes through this warning.
+No warning or error carries a malformed value, or any part of one. An operator can set a token on the wrong variable, and envx cannot tell a secret from a setting, so it names the variable and the form it wants, in fixed words. The operator reads the value where it is set.
+
+A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`. The warning carries the `key`, the `reason` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. `Secret` never goes through this warning.
 
 The strict getters hand the result to the caller and never log:
 
-| State | `BoolStrict` | `IntStrict`, `DurationStrict` |
-| --- | --- | --- |
-| Unset or empty | `(false, false, nil)` | `(0, false, nil)` |
-| Malformed | `(false, false, err)` | `(0, false, err)`, where `err` is a `*ParseError` |
-| Valid | `(b, true, nil)` | `(v, true, nil)` |
+| State | `BoolStrict`, `IntStrict`, `DurationStrict` |
+| --- | --- |
+| Unset or empty | `(zero, false, nil)` |
+| Malformed | `(zero, false, err)` |
+| Valid | `(v, true, nil)` |
 
-Read `ok`, not the value, to tell a variable set to `false` from one that is not set.
+Read `ok`, not the value, to tell a variable set to `false` or `0` from one that is not set.
 
-- `IntStrict` and `DurationStrict` return a `*ParseError` carrying the `Key`, the parser's `Err` and the whole trimmed `Value` it rejected. A caller can quote the rejected input without a second `os.Getenv`, which would return it untrimmed. The message quotes the value capped at 64 bytes, as the warning does, then a fixed reason, as in `environment variable APP_PORT: malformed value "80a": invalid syntax`: `invalid syntax` or `value out of range` for `strconv.ErrSyntax` or `strconv.ErrRange`, `invalid duration (want a form such as 30s or 1h30m)` for a `time.ParseDuration` error, and `unrecognized reason` for any other `Err`. The message never includes the text of `Err`, which repeats the whole value. A caller that prints `Value` caps it too. `Unwrap` keeps `*strconv.NumError` reachable with `errors.As`.
-- `BoolStrict` returns an error that names the key and the accepted spellings, never the value. Use it for a key an operator could wire to a secret by mistake, because the `Bool` warning carries the raw value. It does not return a `*ParseError`, because that type carries the value.
-- A tolerant getter and its strict variant share one parser, so they accept exactly the same values. Only the policy for a malformed value differs.
+The error reads `environment variable KEY: malformed value: REASON`, and the warning's `reason` is the same text:
+
+| Getter | Reason |
+| --- | --- |
+| `Bool`, `BoolStrict` | `want true/1/yes/on or false/0/no/off` |
+| `Int`, `IntStrict` | `want a base-10 integer such as 8080`, or `out of range for an integer` for a number that does not fit an `int` |
+| `Duration`, `DurationStrict` | `want a Go duration such as 30s or 1h30m` |
+
+The error wraps nothing, so `errors.As` and `errors.Unwrap` reach no parser error, whose fields hold the input. No `fmt` verb, `slog` handler or `encoding/json` shows the value.
+
+A tolerant getter and its strict variant share one parser, so they accept exactly the same values. Only the policy for a malformed value differs.
 
 ## Required values
 
