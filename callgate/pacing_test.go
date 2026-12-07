@@ -281,6 +281,71 @@ func TestPaceStartGivenBackOnRefusal(t *testing.T) {
 	})
 }
 
+// TestPaceFromRealStart: the next Background start is Spacing after the
+// last real start, under the Spacing current at that start.
+func TestPaceFromRealStart(t *testing.T) {
+	inBubble(t, "two_queued_behind_busy_slots", func(t *testing.T) {
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Second }).Bind(secret("key-a"))
+		start := time.Now()
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { time.Sleep(12 * time.Second); return nil })
+			})
+		}
+		synctest.Wait()
+		var mu sync.Mutex
+		var starts []time.Duration
+		for range 2 {
+			wg.Go(func() {
+				_ = b.Call(t.Context(), callgate.Background, func(context.Context) error {
+					mu.Lock()
+					starts = append(starts, time.Since(start))
+					mu.Unlock()
+					return nil
+				})
+			})
+			synctest.Wait()
+		}
+		wg.Wait()
+		if want := []time.Duration{12 * time.Second, 22 * time.Second}; !slices.Equal(starts, want) {
+			t.Errorf("Background starts = %v, want %v (slots free at 12s, Spacing 10s)", starts, want)
+		}
+	})
+	raised := func(t *testing.T, waiter bool) time.Duration {
+		st := newStore()
+		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = 10 * time.Second })
+		b := g.Bind(secret("key-a"))
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Background, returns(nil))
+		var at time.Duration
+		next := func() {
+			_ = b.Call(t.Context(), callgate.Background, func(context.Context) error { at = time.Since(start); return nil })
+		}
+		var wg sync.WaitGroup
+		time.Sleep(time.Second)
+		if waiter {
+			wg.Go(next)
+		}
+		time.Sleep(4 * time.Second)
+		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Spacing = time.Minute })); err != nil {
+			t.Fatal(err)
+		}
+		if !waiter {
+			next()
+		}
+		wg.Wait()
+		return at
+	}
+	for name, waiter := range map[string]bool{"raised_with_no_waiter": false, "raised_with_a_waiter": true} {
+		inBubble(t, name, func(t *testing.T) {
+			if at := raised(t, waiter); at != time.Minute {
+				t.Errorf("after Spacing went from 10s to 1m at 5s, the next Background start is at %v, want 1m", at)
+			}
+		})
+	}
+}
+
 func TestTimeCap(t *testing.T) {
 	timeCap := func(c *callgate.Config) {
 		c.PoolOf = poolOf
