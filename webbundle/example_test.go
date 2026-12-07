@@ -30,6 +30,32 @@ func ExampleRenderPages() {
 	// export const API_PREFIX = "/api";
 }
 
+// An app commits its icon SVG and the PNGs exported from it; the maskable
+// and monochrome PNGs are optional and listed only in the manifest.
+func ExampleBuild() {
+	_, err := webbundle.Build(webbundle.Config{
+		Src:       "web",
+		Out:       "internal/webui/dist",
+		APIPrefix: "/api",
+		Entries:   []webbundle.Entry{{Name: "app", Path: "src/main.ts", Kind: webbundle.Module}},
+		Icon:      "brand/icon.svg",
+		IconPNGs: map[webbundle.IconPNG]string{
+			{Purpose: webbundle.PurposeAny, Size: 32}:         "brand/icon-32.png",
+			{Purpose: webbundle.PurposeAny, Size: 180}:        "brand/icon-180.png",
+			{Purpose: webbundle.PurposeAny, Size: 192}:        "brand/icon-192.png",
+			{Purpose: webbundle.PurposeAny, Size: 512}:        "brand/icon-512.png",
+			{Purpose: webbundle.PurposeMaskable, Size: 192}:   "brand/maskable-192.png",
+			{Purpose: webbundle.PurposeMaskable, Size: 512}:   "brand/maskable-512.png",
+			{Purpose: webbundle.PurposeMonochrome, Size: 192}: "brand/monochrome-192.png",
+			{Purpose: webbundle.PurposeMonochrome, Size: 512}: "brand/monochrome-512.png",
+		},
+		Manifest: "manifest.json",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
 func ExampleBuildStyle() {
 	src, err := os.MkdirTemp("", "webbundle-example-")
 	if err != nil {

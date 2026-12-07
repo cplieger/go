@@ -156,8 +156,10 @@ func TestBuildReadsShellAsHTML(t *testing.T) {
 	t.Run("HeadEndInCommentUntouched", func(t *testing.T) {
 		t.Parallel()
 		comment := "<!-- the icon links go before </head> -->"
-		c := newFixture(t, files{"index.html": edit("<head>", "<head>\n"+comment), "icon.svg": seedIcon(t, "subflux.svg")})
-		c.Icon = "icon.svg"
+		tree := files{"index.html": edit("<head>", "<head>\n"+comment)}
+		names := iconSet(t, tree)
+		c := newFixture(t, tree)
+		c.Icon, c.IconPNGs = "icon.svg", names
 		mustBuild(t, c)
 		shell := string(readFile(t, c.Out, "index.html"))
 		head, _, _ := strings.Cut(strings.Replace(shell, comment, "", 1), "</head>")
@@ -274,7 +276,7 @@ func TestBuildRefusesShellRenderDoesNotWriteBack(t *testing.T) {
 	}
 	c := newFixture(t, files{"index.html": shell})
 	buildRefused(t, c, "index.html", "read back")
-	outMissing(t, c.Out)
+	unbuilt(t, c.Out)
 }
 
 // parsedLinks counts the HTML link elements html.Parse builds from shell

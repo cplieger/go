@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -71,6 +72,8 @@ func decodeManifest(body []byte) (map[string]any, error) {
 	return doc, nil
 }
 
+var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
 func checkManifest(doc map[string]any) error {
 	if name, _ := doc["name"].(string); strings.TrimSpace(name) == "" {
 		return errors.New(`its "name" is missing, empty or not a string`)
@@ -85,7 +88,7 @@ func checkManifest(doc map[string]any) error {
 		}
 	}
 	if _, ok := doc["icons"]; ok {
-		return errors.New(`it holds "icons"; Build writes them from Config.Icon and Config.MaskableIcon`)
+		return errors.New(`it holds "icons"; Build writes them from Config.IconPNGs`)
 	}
 	return checkManifestURLs(doc)
 }
@@ -297,12 +300,11 @@ func (m *appManifest) write(t *tree, src string, icons []any) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("webbundle: manifest src %s: %w", s.file, err)
 		}
-		ext := path.Ext(s.file)
-		hashed, err := t.writeHashed(strings.TrimSuffix(path.Base(s.file), ext), ext, body)
+		hashed, err := writeHashedFile(t, s.file, body)
 		if err != nil {
 			return "", err
 		}
-		s.in[srcMember] = "/" + hashed
+		s.in[srcMember] = servedURL(hashed)
 	}
 	m.doc["icons"] = icons
 	var body bytes.Buffer

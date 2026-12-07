@@ -54,7 +54,7 @@ func (b *build) readShell(name string) (shell, error) {
 		logical[logicalPath(&e)] = i
 	}
 	sh := shell{name: name, doc: doc, head: headOf(doc)}
-	r := shellReader{shell: &sh, entries: b.entries, logical: logical, named: map[string]bool{}, iconRels: b.icon != nil}
+	r := shellReader{shell: &sh, entries: b.entries, logical: logical, named: map[string]bool{}, iconRels: b.icon != ""}
 	for n := range scriptsAndLinks(doc) {
 		if err := r.element(n); err != nil {
 			return shell{}, err

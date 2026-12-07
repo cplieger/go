@@ -9,9 +9,9 @@
 // built ones, the licence notices of every bundled npm package and own file
 // under licenses/, and bundle.json, the manifest listing every written file
 // with its SHA-256 and every entry with its logical name, kind and path.
-// The tree is built beside Out and swapped in whole, so a failed build
-// leaves the last good one, and two builds of the same inputs write the
-// same bytes.
+// Build clears Out, but its .gitignore, before it writes; a build that fails
+// after that leaves Out without bundle.json, which httpserver.SPA needs. Two
+// builds of the same inputs write the same bytes.
 //
 // [RenderPages] and [RenderPageCorpus] give the bytes of the TypeScript page
 // table and the page corpus go generate commits; Build refuses either file
