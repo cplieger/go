@@ -192,7 +192,7 @@ func CursorOwnerOf(ctx context.Context) string {
 // ttl from now, bound to purpose and CredentialOf(ctx), so only that
 // credential opens it. It refuses a Public row, where a handle would come
 // back from anyone, and wraps sealed's refusals (sealed.ErrShortTTL,
-// sealed.ErrNoKey).
+// sealed.ErrNoKey, which a read row answers sealing_key_unavailable).
 func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration) (string, error) {
 	s := scopeOf(ctx)
 	switch {
@@ -211,16 +211,16 @@ func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration
 }
 
 // Open answers the payload Seal sealed for purpose and this request's
-// credential, before its ttl, else ErrSealed. A sealer holding no key
-// answers an error wrapping sealed.ErrNoKey instead, which is the server's
-// fault and not the client's.
+// credential, before its ttl, else ErrSealed. On a row that is not Public,
+// a sealer holding no key answers an error wrapping sealed.ErrNoKey
+// instead, which a read row answers sealing_key_unavailable.
 func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 	s := scopeOf(ctx)
-	if s == nil {
-		return nil, ErrSealed
-	}
 	// No handle opens on a Public row: Seal refuses one, so none is sealed
 	// to its empty credential.
+	if s == nil || s.public {
+		return nil, ErrSealed
+	}
 	payload, _, err := s.api.sealer.Open(handlePurpose(purpose, s.credential), value)
 	switch {
 	case errors.Is(err, sealed.ErrNoKey):
@@ -236,7 +236,9 @@ func Open(ctx context.Context, purpose, value string) ([]byte, error) {
 // Without it, New uses sealed.NewEphemeral, so cursors stop opening at a
 // restart. A Sealer holding no key, such as a nil KeyFile's or one not yet
 // created, is taken too: until it holds one, every List row answers
-// sealing_key_unavailable, as it does once the KeyFile closes.
+// sealing_key_unavailable, as it does once the KeyFile closes, and so does
+// any other read row that is not Public whose handler's Seal or Open
+// meets no key.
 func WithSealer(s *sealed.Sealer) Option {
 	return func(o *options) { o.sealer, o.sealerSet = s, true }
 }

@@ -22,7 +22,6 @@
     "api",
     "json",
     "error-envelope",
-    "pagination",
     "idempotency-key",
     "typescript"
   ],

@@ -28,8 +28,8 @@ Make the source edits first, then regenerate the document and the generated clie
 
 ### Wire
 
-1. Regenerate the committed document with the wiregen release that pins this tag: every `List` row's union gains `sealing_key_unavailable`.
-2. Handle `sealing_key_unavailable` (503, `NoEffect` and `PreLookup`, with `Retry-After`) on list reads: the server's sealing key is not loaded, so wait and retry. A list read under such a sealer answered `internal_error` or `internal_not_run` (500) before.
+1. Regenerate the committed document with the wiregen release that pins this tag: every `List` row's union gains `sealing_key_unavailable`, and so does every other read row that is not `Public`.
+2. Handle `sealing_key_unavailable` (503, `NoEffect` and `PreLookup`, with `Retry-After`) on list reads and on any other read whose handler seals or opens a handle: the server's sealing key is not loaded, so wait and retry. Such a read under a sealer holding no key answered `internal_error` or `internal_not_run` (500) before.
 
 ### Stored state
 

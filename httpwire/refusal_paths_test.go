@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -15,14 +16,15 @@ import (
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sealed"
 )
 
 // The refusal drive scripts every collaborator through request headers:
 // Guard-Answer is the code the guard's Wrap answers, Person-Answer the one
-// Guard.Person answers, Hold-Answer the hold's,
-// handler's, Handler-Answer what a handler returns (a code, a sentinel's
-// name, "stray" or "block"), Credential the request's credential ("-" for
-// none) and Key-Id the admitted key, if any.
+// Guard.Person answers, Hold-Answer the hold's, Handler-Answer what a
+// handler returns (a code, a sentinel's name, "ErrNoKey", "stray" or
+// "block"), Credential the request's credential ("-" for none) and Key-Id the
+// admitted key, if any.
 const (
 	hGuard   = "Guard-Answer"
 	hPerson  = "Person-Answer"
@@ -125,6 +127,8 @@ func (f *driveFixture) handlerError(r string) error {
 		return errJobMissing
 	case "ErrRunMissing":
 		return errRunMissing
+	case "ErrNoKey":
+		return fmt.Errorf("httpwire: Open: %w", sealed.ErrNoKey)
 	}
 	return &httpwire.Error{Code: httpserver.ErrorCode(r), Reason: reasonOf[httpserver.ErrorCode(r)]}
 }
@@ -471,6 +475,10 @@ func driveRowFeatures(d *drove) {
 	d.send("jobs.get", "job_missing", header(hHandler, "ErrJobMissing"))
 	d.send("jobs.get", "job_missing", header(hHandler, "ErrRunMissing"))
 	d.send("jobs.get", "internal_error", header(hHandler, "stray"))
+	d.send("jobs.list", "sealing_key_unavailable", header(hHandler, "ErrNoKey"))
+	d.send("jobs.get", "sealing_key_unavailable", header(hHandler, "ErrNoKey"))
+	d.send("events.wait", "sealing_key_unavailable", header(hHandler, "ErrNoKey"))
+	d.send("live.stream", "sealing_key_unavailable", header(hHandler, "sealing_key_unavailable"))
 
 	d.send("settings.save", "unsupported_media_type", func(tg *rowTarget) { tg.header = append(tg.header, "Content-Type", "text/plain") })
 	d.send("settings.save", "bad_body", func(tg *rowTarget) { tg.body = `{` })

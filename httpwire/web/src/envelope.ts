@@ -279,12 +279,9 @@ function wellFormed(v: unknown): boolean {
 
 /**
  * Decodes an error body's bytes by the Go DecodeEnvelope's rules: one JSON object of UTF-8 text,
- * each member named once per object, strings well-formed UTF-16; code, message, remediation and
- * request_id present strings; code, reason and upstream.service in the code grammar; reason at
- * most 64 bytes, fields 100 entries, upstream.message 512 bytes, other strings 4 KiB;
- * retry_after_ms an integer from 0 to 2^53 - 1 and upstream.status one from 100 to 599, each
- * written as that integer; a range by FieldRange's rules; detail in boundDetail's bounds. A null
- * member breaks its rule and an unknown one is dropped; anything else answers undefined.
+ * each member named once per object, every member within the bounds above and written as its
+ * type. A null member breaks its rule and an unknown one is dropped; anything else answers
+ * undefined.
  */
 export function decodeEnvelope(body: BufferSource): ErrorEnvelope | undefined {
   const rounded: Rounded = new WeakMap();
