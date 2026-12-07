@@ -1,11 +1,11 @@
-github.com/cplieger/go/callgate v1.0.0-dev.3 h1:n/Vr/PH6CEF3yZS6hpcJY0NwES1dR4a0UgdnaGQBAZA=
-github.com/cplieger/go/callgate v1.0.0-dev.3/go.mod h1:QXohmBhUhfzQk5R9AmltUetd9xKw+TdBsRrTpTPb3Dc=
+github.com/cplieger/go/callgate v1.0.0-dev.4 h1:6uECBC2xrobi07pAQBFDQm9jPvQ+iEM8BMy38IH3RXA=
+github.com/cplieger/go/callgate v1.0.0-dev.4/go.mod h1:UMDVLfHEnj8x782+yZ6FfHkTL9Q57ejYTEIAa+xYEP4=
 github.com/cplieger/go/errcode v1.0.0-dev.1 h1:Ky5azCs1QfS2EcMTH35z3j9Ltckn84ZAUKhzYR2vZvc=
 github.com/cplieger/go/errcode v1.0.0-dev.1/go.mod h1:Nlix0YJ9gZH2HaZS/1XLrxyBIGNiGyF5wSBRXL87zSw=
 github.com/cplieger/go/filesafe v1.2.0 h1:gSl9nLKDhrWee2SvBX2CD8CJKVlrpG1OJ4Sz0veLN2c=
 github.com/cplieger/go/filesafe v1.2.0/go.mod h1:ji4TnJD8S8kgKelJlCQxlHyX0UXQGTW1ylSBqH5xqhI=
-github.com/cplieger/go/httpclient v1.2.0 h1:E+lbIpiNkUkcq3fxdMDYn116cwx6tU1XWmn4mDdBGU0=
-github.com/cplieger/go/httpclient v1.2.0/go.mod h1:couTQSCNdgNwOotbaQREGcM4CjUKZJ4Bdb7FSkNwL8U=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.1 h1:EDGGnO5IHNnCQfVi5R/Sue4XNDYLgxc5Fn8ORCgrtGY=
+github.com/cplieger/go/httpclient/v2 v2.0.0-dev.1/go.mod h1:BLnDE4CemSlSeaqH/cgRoEeK528ubwe4due7pWMHb9s=
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 h1:cY0c40shHSwzcNFfA/WSATVvnwyLWjCJGRD2ro6qiCs=
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16/go.mod h1:9hLy9zR2SLEC/2SNIjcJNbqDFlS54THthyUQ5gIB3rk=
 github.com/cplieger/go/httpwire v1.0.0-dev.19 h1:a4GoExfUjJpD923zTy42nZa5hDYR8FWCbrkjSPdJxKg=

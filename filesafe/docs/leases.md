@@ -12,7 +12,13 @@ The kernel ties the lock to the open file, so it drops it when the holder closes
 
 ## The lock file
 
-Name the lock file after what it guards, `<path>.lock`, in the same directory. The exclusive forms create it at 0600, owned by the process's user, when it is missing. They create no directory, so a missing parent is an error matching `fs.ErrNotExist`. They make the file under a temporary name in the same directory, set its mode, and only then link it to its path, so no other process can open it there before its mode is 0600. A process that can list the directory can still open the temporary file before its mode is set, so on a filesystem whose inherited ACL widens new files, keep the lock file's directory unlistable by other users. A filesystem without hard links cannot create one that way, but a lock file made there beforehand at 0600 works. A crash between the create and the link leaves a temp file that `CleanupStaleTemps` reclaims. The shared forms never create it: a missing file is an error matching `fs.ErrNotExist`, which a reader can take to mean no exclusive holder has run yet.
+Name the lock file after what it guards, `<path>.lock`, in the same directory. The exclusive forms create it at 0600, owned by the process's user, when it is missing. They create no directory, so a missing parent is an error matching `fs.ErrNotExist`. They make the file under a temporary name in the same directory, set its mode, and only then link it to its path, so no other process can open it there before its mode is 0600. A filesystem without hard links cannot create one that way, but a lock file made there beforehand at 0600 works. A crash between the create and the link leaves a temp file that `CleanupStaleTemps` reclaims. The shared forms never create it: a missing file is an error matching `fs.ErrNotExist`, which a reader can take to mean no exclusive holder has run yet.
+
+Exclusive creation requires the other writers in that directory to leave staging entries alone. The temporary name is created exclusively and carries a random suffix. Nothing stops a writer that can create entries in the same directory from replacing that entry before the link. The mode would then be proved on this process's own file while the link publishes the replacement, and the cleanup would unlink it. The attempt names that staging entry twice more, to link it to the lock file's path and then to remove it, so the requirement covers the whole attempt and not only the moment of creation.
+
+So keep the lock file's directory writable only by the users of its lease, which is what makes the owner and mode checks meaningful too. A caller that must tolerate hostile writers in that directory stages its lock file in a directory it controls on the same filesystem, then links it from that directory's own descriptor. The absolute-path forms need more than a cooperative directory. They pin no ancestor and resolve the whole path again on each step, so every directory above the lock file has to be stable as well.
+
+On a filesystem whose inherited ACL widens new files, keep that directory unreadable by other users as well. The staging file holds 0600 only once the attempt has proved its mode. Until then another user who can list the directory can open the widened file and take a `flock` on the inode the link publishes. That published lock file is 0600, so no check refuses it, and your own attempts report `ErrLeaseHeld` for as long as the other descriptor lives.
 
 Never remove a lock file, even after `Close`. A holder that waited on the removed file would lock it while a newcomer locks the new one, and both would believe they hold the lease. `Covers` tells a holder whether the file it locked is still at its path.
 
@@ -24,9 +30,72 @@ Before it locks, every form refuses, from the open descriptor:
 - a file with group or other access, with `ErrModeTooOpen` (a `*ModeTooOpenError`), since another user who can open it could hold the lease against you;
 - a created file whose 0600 the filesystem did not store, with `ErrModeNotStored` (a `*ModeNotStoredError`), which never reaches its path.
 
-Only the final component is checked. The lock file's directory should be one only its users can write, such as the directory the guarded file lives in.
+Each of those errors carries the lock file's path, or its root-relative name as you passed it, cleaned, on the error rather than in the message. Read it with `filesafe.FailedName(err)`, or with `errors.As` for the typed error's `Name`. One refusal names something else. `ErrModeNotStored` on a lock file the attempt created names the staging file, because that file is the one whose mode the filesystem did not store. [Durability and errors](durability.md#errors) explains why no message holds a name.
+
+Only the final component is checked, and the absolute-path forms pin no ancestor. They resolve the whole path again on each step, so an ancestor repointed between two steps carries the rest of the sequence with it. The directory requirements above are what keep those refusals meaningful.
 
 A lock file replaced between its open and its lock is `ErrRaced` from `TryLease` and `TrySharedLease`, and a retry from the waiting forms. A waiting form whose context ends while the file keeps being replaced returns `ErrRaced` wrapping the context's error, since nobody held the lease.
+
+A directory, FIFO, socket or device that is stable at the name is refused before anything is opened, and so is the target of a final symlink, because the kernel refuses the link itself. One case is not. A special file substituted at the name between that read and the open is opened, with `O_NONBLOCK` so a FIFO with no writer cannot stall the call, and then refused on the descriptor. The answer there is `ErrRaced`, because the identity check runs before the type check, or `ErrNotRegular` where the substitute holds the inode number the original released.
+
+Contention is reported as `ErrLeaseHeld` only while the file the attempt locked is still the one at the name. When the name has moved to another file, the answer is `ErrRaced`, because the holder of the file that was opened is not the holder of the lock file you named. A second name for one file, made with `link`, is the same lock, so that case is reported as contention.
+
+## Taking a lease through an os.Root
+
+`AcquireLeaseInRoot`, `TryLeaseInRoot`, `AcquireSharedLeaseInRoot` and `TrySharedLeaseInRoot` take the same four leases on a name inside a root you opened with `os.OpenRoot`. Use them when several steps must act on one file. A lease, a privacy check, a read and a write that each resolve the path again can land on different files. A symlink above the name can be swapped between two of those steps.
+
+The lock file is created, opened, locked and re-checked through the lock file's own parent directory, which the attempt resolves once and pins. No component above the name resolves a second time during one attempt, so a symlink swapped into an ancestor after the attempt starts cannot redirect the lock, its temp or its cleanup. A name whose inner directory is itself a symlink is refused too, so the parent must be a real directory chain. `name` must be relative and must name an entry, so `"."` and `".."` are refused with `ErrUnsafePath`, as is a nil root.
+
+One attempt runs these steps in order, and each one is its own moment.
+
+1. Pin the lock file's parent, component by component, refusing a symlink at any of them.
+2. Read what is at the lock file's name through that pinned parent, with `lstat`. This step reads metadata and opens nothing.
+3. Open that name on the pinned parent's descriptor, or create the file under a staging name and link it there.
+4. Check the open descriptor's type, owner and mode, and that it still holds the file step 2 read.
+5. Take the `flock` on that descriptor. The lock belongs to the open file, not to the name.
+6. Read the name again through the pinned parent, and a second time through your own root, and confirm both reach the locked file.
+
+Steps 2 to 6 are separate observations rather than one instant, which is why a name that changes between any two of them is `ErrRaced` instead of a verdict about whatever is there now. Step 6 resolves your own name a second time on purpose. Reading it again is the only way to learn whether the parent the attempt pinned is still the directory that name reaches.
+
+The lock file itself is opened by its base name on that pinned directory's descriptor, with `openat(2)` and `O_NOFOLLOW`. The kernel refuses a symlink at the name rather than resolving it, as it does for the absolute forms. The shared forms never create the lock file, and they refuse a missing one without opening any leaf, so a link that appears at the name while they decide cannot be locked in its place. Resolving the parent does open directories, and no open there names the lock file.
+
+Step 6 is what makes a nested name safe, and it answers `ErrRaced` when either lookup misses. A directory swapped above the lock file after the pin leaves the lock on a file your name no longer reaches, and another caller could lock a new lock file in the replacement directory. The confirmation establishes coverage at the instant of those two lookups and nothing beyond it. `Covers` answers the same question later.
+
+`Covers` reads through the root you pass, so keep that root open while you hold the lease. A closed root makes `Covers` return an error instead of a verdict, and `Close` on the lease never closes the root. `Covers` resolves the name again on each call, so its verdict holds only for that moment.
+
+## Holding a lease over a file in a shared tree
+
+A lease protects the lock file. It does not pin the path resolution of your data file, and a lock taken through one directory says nothing about a write published into another. Run the whole sequence through one pinned parent:
+
+```go
+parent, base, err := filesafe.OpenParentInRoot(root, "tenants/acme/key.json")
+if err != nil {
+    return err
+}
+defer parent.Close()
+
+if err := filesafe.CheckPrivateDirInRoot(parent, "."); err != nil {
+    return err
+}
+lease, err := filesafe.AcquireLeaseInRoot(ctx, parent, base+".lock")
+if err != nil {
+    return err
+}
+defer lease.Close()
+
+current, err := filesafe.ReadBoundedInRoot(ctx, parent, base, 1<<20)
+if err != nil {
+    return err
+}
+next := update(current)
+if _, err := filesafe.WriteFileInRoot(ctx, parent, base, next); err != nil {
+    return err
+}
+```
+
+`OpenParentInRoot` resolves `tenants/acme` once and refuses a symlink component. `parent` is a fresh root on that directory, which you close yourself. Every later step names only `base` or `base+".lock"` inside it, so the privacy check, the lease, the read and the write all address the same directory, and every waiting retry stays in it.
+
+Take the lease through the outer root instead and the two halves can part. If `acme` is repointed in between, the lock lands on the lock file in one directory while the write publishes into another. Keeping the data file directly under the root, with no swappable directory above it, needs none of this. After a `PhaseRename` error, the reconciliation read goes through that same `parent` and `base`, for the reason [Durability and errors](durability.md) gives.
 
 ## The lease holds no data
 
@@ -45,4 +114,14 @@ A lease is meant for processes on one host. Across hosts it excludes only where 
 
 ## Platforms
 
-Leases build for Linux, macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos, and are tested on Linux. On Windows every form returns an error matching both `ErrModeUnsupported` and `errors.ErrUnsupported`. On AIX and Solaris, where Go's `syscall` has no `Flock`, every form returns an error matching `errors.ErrUnsupported`.
+The absolute-path forms build for the seven platforms where Go's `syscall` package has `Flock`: Linux, macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos. They are tested on Linux. On Windows they return an error matching both `ErrModeUnsupported` and `errors.ErrUnsupported`, because Go has no `flock` there. On AIX and Solaris, where Go's `syscall` has no `Flock`, a stub returns an error matching `errors.ErrUnsupported` alone, without `ErrModeUnsupported`.
+
+The four `*InRoot` forms run on Linux only. They need `openat(2)` to refuse a symlink at the lock file's name, and of those seven platforms Go's `syscall` package provides that call on Linux alone. It provides it on AIX too, which has no `Flock`, so no lease builds there either. On macOS, FreeBSD, OpenBSD, NetBSD, DragonFly and illumos the four forms return the same pair of errors as on Windows, rather than take a lease whose exclusion is weaker than this page describes. That will be revisited when a caller needs macOS or a BSD.
+
+## What a lease guarantees
+
+One statement to hand a caller. While you hold a lease on `<path>.lock`, no other holder on this host holds an exclusive lease on the file your call locked. That file is the regular file, owned by your user and with no group or other access, that `<path>.lock` named at the instant the lease was taken. The attempt confirmed it was still at that name, through the directory it had pinned, before it returned.
+
+That confirmation is a match on the lookup it completed, not a statement that the name denoted the locked file for the whole call. A lookup walks a name one component at a time, so a directory moved aside during the walk, with the locked file restored at the final component inside the moved directory, still matches. To infer more than the match itself, keep the ancestors stable, or name a single basename inside a parent you pinned yourself with `OpenParentInRoot`, where no ancestor is left to move.
+
+The guarantee covers that file and that instant, and `Covers` re-reads the name whenever you need the answer again. It requires the other writers in the lock file's directory to leave the lock file and the staging entries alone, so that directory must be writable only by the users of the lease. On a filesystem whose inherited ACL widens new files, that directory must be unreadable by other users too. The staging file holds 0600 only once the attempt has proved its mode.

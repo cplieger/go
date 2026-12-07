@@ -31,7 +31,7 @@ func validateRootName(name string) (string, error) {
 	// A Windows rooted (\x) or drive-relative (C:x) name is not IsAbs, yet
 	// it is not relative to the root either.
 	if filepath.IsAbs(name) || filepath.VolumeName(name) != "" || os.IsPathSeparator(name[0]) {
-		return "", fmt.Errorf("%w: not relative: %q", ErrUnsafePath, name)
+		return "", &NameError{Name: name, Class: ErrUnsafePath, Detail: "not relative"}
 	}
 	return filepath.Clean(name), nil
 }
@@ -47,7 +47,7 @@ func validateRootEntry(name string) (string, error) {
 	}
 	switch filepath.Base(clean) {
 	case ".", "..", string(filepath.Separator):
-		return "", fmt.Errorf("%w: names no entry: %q", ErrUnsafePath, name)
+		return "", &NameError{Name: name, Class: ErrUnsafePath, Detail: "names no entry"}
 	}
 	return clean, nil
 }
@@ -65,10 +65,11 @@ func randomTempName() string {
 
 // createTempInRoot creates an exclusive temp in dir (relative to root),
 // retrying a name collision as os.CreateTemp does; a failure, an escaping dir
-// included, is a PhaseTempCreate WriteError. Under WithMode the temp is
-// created 0o600 and proved owner-only before any data goes into it; without
-// it the temp is created 0o666 like os.Create and its mode is never checked.
-func createTempInRoot(root *os.Root, dir string, c *cfg) (*os.File, string, error) {
+// included, is a PhaseTempCreate WriteError naming dest. Under WithMode the
+// temp is created 0o600 and proved owner-only before any data goes into it;
+// without it the temp is created 0o666 like os.Create and its mode is never
+// checked.
+func createTempInRoot(root *os.Root, dir, dest string, c *cfg) (*os.File, string, error) {
 	perm := os.FileMode(0o666)
 	if c.modeSet {
 		perm = 0o600
@@ -83,14 +84,14 @@ func createTempInRoot(root *os.Root, dir string, c *cfg) (*os.File, string, erro
 			if _, mErr := enforceMode(f, 0o600); mErr != nil {
 				f.Close()
 				_ = root.Remove(name)
-				return nil, "", &WriteError{Phase: PhaseTempCreate, Err: mErr}
+				return nil, "", &WriteError{Phase: PhaseTempCreate, Name: dest, Err: mErr}
 			}
 			return f, name, nil
 		}
 		if errors.Is(err, fs.ErrExist) && try < 10000 {
 			continue
 		}
-		return nil, "", &WriteError{Phase: PhaseTempCreate, Err: err}
+		return nil, "", &WriteError{Phase: PhaseTempCreate, Name: dest, Err: err}
 	}
 }
 
@@ -105,16 +106,21 @@ func checkWriteTargetInRoot(root *os.Root, name string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("filesafe: stat target %q: %w", name, err)
+		return &NameError{Name: name, Detail: "stat the target", Err: err}
 	}
 	switch {
 	case fi.Mode()&os.ModeSymlink != 0:
-		return fmt.Errorf("%w: %s", ErrSymlinkTarget, name)
+		return &NameError{Name: name, Class: ErrSymlinkTarget}
 	case !fi.Mode().IsRegular():
 		return notRegular(name, fi.Mode())
 	}
 	return refuseReadOnlyTarget(name, fi.Mode())
 }
+
+// rootRename renames inside root. It is a package var so a test can count a
+// retried replace, and can drive the one outcome the real call cannot be
+// asked for: a rename that fails after the new name took effect.
+var rootRename = (*os.Root).Rename
 
 // fsyncRootDir fsyncs a directory inside root so a prior rename survives a
 // crash. It is a package var so tests can inject a failure.
@@ -229,6 +235,9 @@ type stagedTemp struct {
 	file *os.File
 	// name is the cleaned final name, relative to root.
 	name string
+	// dest is the destination path a failure reports (WriteError.Name) and a
+	// published write returns as Result.Path: destName's value.
+	dest string
 	// dir is name's parent inside root, the commit-side dir-fsync target.
 	dir string
 	// tmpName is the temp file's name, relative to root.
@@ -267,21 +276,30 @@ func openTempForRoot(ctx context.Context, root *os.Root, name string, c *cfg) (s
 	if mode, enforce, create := c.parentDirs(); create {
 		durable, mkErr := mkdirAllInRoot(root, dir, mode, enforce, false, c.logger)
 		if mkErr != nil {
-			return stagedTemp{}, fmt.Errorf("filesafe: create parent directory %q: %w", dir, mkErr)
+			return stagedTemp{}, &NameError{Name: dir, Detail: "create parent directory", Err: mkErr}
 		}
 		dirSyncFailed = !durable
 	}
-	tmp, tmpName, err := createTempInRoot(root, dir, c)
+	dest := destName(root, cleanName)
+	tmp, tmpName, err := createTempInRoot(root, dir, dest, c)
 	if err != nil {
 		return stagedTemp{}, err
 	}
 	return stagedTemp{
 		file:          tmp,
 		name:          cleanName,
+		dest:          dest,
 		dir:           dir,
 		tmpName:       tmpName,
 		dirSyncFailed: dirSyncFailed,
 	}, nil
+}
+
+// destName is the destination path an atomic write reports: root.Name()
+// joined with the cleaned name, which for the absolute-path family, whose
+// root is the target's own parent, is the caller's cleaned path.
+func destName(root *os.Root, name string) string {
+	return filepath.Join(root.Name(), name)
 }
 
 // writeAtomicInRoot is the write engine: run the pre-barrier preamble
@@ -303,9 +321,9 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 	}()
 	if wErr := writeData(st.file); wErr != nil {
 		st.file.Close()
-		return Result{}, &WriteError{Phase: PhaseTempWrite, Err: wErr}
+		return Result{}, &WriteError{Phase: PhaseTempWrite, Name: st.dest, Err: wErr}
 	}
-	if fErr := finalizeTempFile(ctx, st.file, c); fErr != nil {
+	if fErr := finalizeTempFile(ctx, st.file, st.dest, c); fErr != nil {
 		return Result{}, fErr
 	}
 	committed = true
@@ -313,7 +331,7 @@ func writeAtomicInRoot(ctx context.Context, root *os.Root, name string, c *cfg, 
 	if cErr != nil {
 		return Result{}, cErr
 	}
-	return Result{Path: filepath.Join(root.Name(), st.name), Durable: durable && !st.dirSyncFailed}, nil
+	return Result{Path: st.dest, Durable: durable && !st.dirSyncFailed}, nil
 }
 
 // WriteFileInRoot is WriteFile for name, a path relative to root: every

@@ -11,11 +11,11 @@ It replaces the temp file, fsync and rename sequence you would otherwise write a
 filesafe is built for Go services that keep state, configuration or credentials on disk and must not lose them to a crash.
 
 - Every write syncs the file and makes its rename durable, and `Result.Durable` reports whether every sync succeeded.
-- A nil error means the new data is at the path. Any other error leaves the old file in place. A failure once the temp file is being created is a `*WriteError` naming the step that failed, and a refusal before it, such as a bad argument, a cancelled context or an over-cap size, is a plain error matching its sentinel.
+- A nil error means the new data is at the path. An error before the rename means this write did not publish. An error from the rename itself leaves publication unknown, so a caller that must know reads the path back. A failure inside the write is a `*WriteError` naming the step, a cancelled copy and an over-cap streamed chunk included. A bad argument, a symlink at the target or over-cap data handed to `WriteFile` refuses before the temp file exists, as a `*NameError` or a plain error matching its sentinel. Two failures after staging carry no `*WriteError` either, a `PendingFile.Commit` whose context is already done and a file staged through the pending file's own descriptor that the `WithMaxBytes` check finds over cap.
 - `WithMode` proves the mode the filesystem stored, so a filesystem that widens a 0600 request fails the write instead of publishing a readable file. It is not available on Windows.
 - The `*InRoot` functions run through an `*os.Root`, so a symlink or `..` in a name cannot leave the directory tree.
 - Writes refuse a symlink, FIFO, socket or device node at the target path.
-- A lease lets one process at a time update a file, on a local filesystem, NFS or SMB (see [Leases](docs/leases.md) for the mount options), and frees itself when its holder exits. It is not available on Windows.
+- A lease lets one process at a time update a file, on a local filesystem, NFS or SMB (see [Leases](docs/leases.md) for the mount options), and frees itself when its holder exits. It is not available on Windows, and the forms that take a lease inside an `*os.Root` run on Linux only.
 
 Consider [google/renameio](https://github.com/google/renameio) if you also need to replace a symbolic link atomically.
 
@@ -86,11 +86,13 @@ To stream content, use `WriteReader`. To write a file piece by piece, call `NewP
 - Writes: `WriteFile`, `WriteReader`, `NewPendingFile` and their `*InRoot` forms.
 - Reads: `ReadBounded`, `ReadBoundedFile`, `ReadBoundedInRoot`, `OpenRegularNoFollow`, `OpenRegularInRoot`, `OpenRegularInRootNoFollow`.
 - Shared directory trees: `WalkDirInRoot`, `OpenParentInRoot`, `RemoveFileInRoot`.
+- Directory durability: `SyncDir`, `SyncDirInRoot`, for a name this package did not publish.
 - Modes: `EnforceMode`, `EnsurePrivateDir`, `CheckPrivateDir`, `CheckPrivateDirInRoot`.
-- Leases: `AcquireLease`, `TryLease`, `AcquireSharedLease`, `TrySharedLease`, and `Lease` with `Close` and `Covers`.
+- Leases: `AcquireLease`, `TryLease`, `AcquireSharedLease`, `TrySharedLease`, their `*InRoot` forms for a directory you pinned yourself, and `Lease` with `Close` and `Covers`.
 - Temp files and checks: `CleanupStaleTemps`, `CleanupStaleTempsInRoot`, `TempName`, `IsPackageTemp`, `ProbeWritable`, `ProbeWritableInRoot`, `ValidatePath`, and `Identify` with `FileIdentity`.
-- Options: `WithMode`, `WithMkdirMode`, `WithMkdirAll` and `WithMaxBytes` for writes and probes (`WriteOption`), `WithRecursive` for sweeps (`SweepOption`), `WithRepairOwnedDir` for `EnsurePrivateDir` (`PrivateDirOption`), and `WithLogger`, which all of them take (`Option`).
-- Results and errors: `Result`, `SweepResult`, `ProbeResult` with its `ProbePhase`, `PrivateDirResult`, sentinel values for `errors.Is`, `ErrInvalidArgument`, `ErrFileBusy` and `ErrModeUnsupported` among them, and `*WriteError` with its `WritePhase` for `errors.As`, beside the typed refusals carrying what each check read: `*NotRegularError`, `*NotDirectoryError`, `*NotOwnedError`, `*ModeTooOpenError`, `*ModeNotStoredError` and `*FileTooLargeError`.
+- Options: `WithMode`, `WithMkdirMode`, `WithMkdirAll` and `WithMaxBytes` for writes and probes (`WriteOption`), `WithRecursive` for sweeps (`SweepOption`), `WithRepairOwnedDir` for `EnsurePrivateDir` (`PrivateDirOption`), and `WithLogger`, which all of them take (`Option`). `SyncDir` and `SyncDirInRoot` take that same `Option` under the name `SyncDirOption`, so `WithLogger` is the only option they accept.
+- Results and errors: `Result`, `SweepResult`, `ProbeResult` with its `ProbePhase`, `PrivateDirResult`, `SyncDirResult`, sentinel values for `errors.Is`, `ErrInvalidArgument`, `ErrFileBusy` and `ErrModeUnsupported` among them, and `*WriteError` with its `WritePhase` for `errors.As`, beside the typed refusals carrying what each check read: `*NameError`, `*NotRegularError`, `*NotDirectoryError`, `*NotOwnedError`, `*ModeTooOpenError`, `*ModeNotStoredError` and `*FileTooLargeError`.
+- The refused name: `FailedName`, which reads it from any of those errors in one call. No message holds a path, a root-relative name or a path component, and none holds the wrapped operating-system error's own text. Each error carries the name on a field and keeps its cause in the chain for `errors.Is` and `errors.As` ([Durability and errors](docs/durability.md#errors)). The rule covers the errors filesafe returns, not those of the handles it gives you: the `*os.File` from `OpenRegularNoFollow`, `OpenRegularInRoot` and `OpenRegularInRootNoFollow`, the `*os.Root` from `OpenParentInRoot`, and the `*os.File` methods a `PendingFile` does not define itself ([Writing incrementally](docs/choosing-a-function.md#writing-incrementally)) return the standard library's errors, which name the path.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/filesafe). [Choosing a function](docs/choosing-a-function.md) says which call fits which job.
 
@@ -98,7 +100,9 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 
 Every write creates a temp file in the target's directory, writes and syncs it, renames it over the target, then syncs the directory. Windows has no directory sync, so there the write flushes the published file instead. After a crash the path holds the complete old content or the complete new content.
 
-A nil error means the data reached its final path. `Result.Durable` then says whether that content will survive a power loss. It is false when the sync after the rename failed, for example with an `EIO` from a failing disk. A crash could then still bring back the old file. The package logs a warning in that case, and a caller that needs crash durability retries the write or raises an alert. A non-nil error means the data did not reach the path, and the previous file is untouched.
+A nil error means the data reached its final path. `Result.Durable` then says whether that content will survive a power loss. It is false when the sync after the rename failed, for example with an `EIO` from a failing disk. A crash could then still bring back the old file. The package logs a warning in that case, and a caller that needs crash durability retries the write or raises an alert.
+
+An error from any step before the rename means this write did not publish. The data did not reach the path, and this write changed nothing there. That is not a claim about what the path holds, because another writer can publish over it while this write is failing. An error from the rename itself leaves publication unknown. The destination may hold the new file, the old one, nothing, or a version another writer published in between. A rename can fail after it took effect. A caller whose next step depends on the contents reads the destination back, through the same root it wrote through, and reading the intended bytes establishes the current contents only. To decide whether a write needs this reconciliation, use `errors.As` for a `*WriteError` and check whether its `Phase` is `PhaseRename`.
 
 Two writers on one path each publish a whole file, and the last rename wins. A write takes no lock. To let one process at a time update a file, hold a lease on a lock file beside it, as [Leases](docs/leases.md) explains.
 
@@ -125,7 +129,7 @@ These limits apply on Windows:
 - Go renames without POSIX semantics when a filesystem refuses them. That rename is still atomic, but it is refused while any handle is open on the target, even one that allows deletion, so the write retries and fails with `ErrFileBusy` as above.
 - A target with the read-only attribute is refused before anything is written, with an error matching `fs.ErrPermission`.
 - `WithMode` and `WithMkdirMode` with a nonzero mode, `EnforceMode`, `EnsurePrivateDir`, `CheckPrivateDir` and `CheckPrivateDirInRoot` return `ErrModeUnsupported` before anything is created. The lease functions return an error matching both `ErrModeUnsupported` and `errors.ErrUnsupported`. A zero mode is `ErrInvalidArgument` there as everywhere. Go's chmod on Windows only sets the read-only attribute, and access is governed by the ACL the new file inherits from its directory. `WithMkdirAll(true)` creates a missing parent directory there.
-- There is no directory sync. On a local NTFS volume the write flushes the published file after the rename, which also persists the rename. On ReFS, FAT, exFAT and network shares nothing documents that, so `Result.Durable` is false there, and the package logs that at `Info` once per volume for the life of the process. A share or mapped drive counts as a network share even when its server's volume is NTFS.
+- There is no directory sync. On a local NTFS volume the write flushes the published file after the rename, which also persists the rename. On ReFS, FAT, exFAT and network shares nothing documents that, so `Result.Durable` is false there, and the package logs that at `Info` once per volume for the life of the process. A share or mapped drive counts as a network share even when its server's volume is NTFS. `SyncDir` and `SyncDirInRoot` validate the name, flush nothing and report `Durable == false` with a nil error.
 - A symlink at the target is refused with `ErrSymlinkTarget`, as on Linux. A junction or any other reparse point, such as a cloud-sync placeholder, is refused with `ErrNotRegular`.
 - An absolute path starts with a drive letter (`C:\`) or is a UNC path (`\\server\share\`). A rooted path such as `\data` and a drive-relative path such as `C:data` are refused with `ErrUnsafePath`, and so is either form as a root-relative name.
 - A stale temp file another process holds open without delete sharing cannot be removed. The sweep counts it in `Failed` and leaves it for a later sweep.
@@ -147,6 +151,7 @@ These are deliberate non-goals, not missing features.
 - [Confinement, symlinks and special files](docs/confinement.md) covers `*os.Root` use and shared trees.
 - [Orphaned temp files and the writability probe](docs/temp-files.md) covers sweeps and `ProbeWritable`.
 - [Detecting a changed file](docs/reload-staleness.md) covers `FileIdentity` for caches.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Credits
 

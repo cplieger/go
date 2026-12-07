@@ -42,26 +42,20 @@ err = b.Call(ctx, callgate.Person, func(ctx context.Context) error {
 })
 ```
 
-A client library that sends on its own transport and reports each attempt to a hook, such as forgeapi's `WithAttemptHook`, is fed through `Admit` instead of `Wrap`: a few lines in your upstream package map its attempt to a `callgate.Attempt` and complete it with `Done`, and the client is built with its retries off (`forgeapi.WithRetries(0)`), since the gate's hold is the retry policy.
+A client library that sends on its own transport takes the gate inside its retry layer: forgeapi v3 takes `gate.Wrap` through `WithAttemptObserver`, and the client is built with its retries off (`forgeapi.WithRetries(0)`), since the gate's hold is the retry policy.
 
 ```go
-Before: func(ctx context.Context, a forgeapi.Attempt) error {
-    ad, err := gate.Admit(ctx, callgate.Attempt{Pool: a.Pool, Write: a.Write, Known: true})
-    if err == nil {
-        admitted.Store(a.Seq, ad) // After calls ad.Done(dispatched, status)
-    }
-    return err
-},
+client, err := github.New(conn, forgeapi.WithAttemptObserver(gate.Wrap), forgeapi.WithRetries(0))
 ```
 
-[A client library's attempt hook](docs/actions.md#a-client-librarys-attempt-hook) has the whole hook.
+A hook that hands the gate no `*http.Request` calls `Admit` before each attempt, `Admitted.Headers` when its headers arrive and `Admitted.Done` after it. [A client library's attempt hook](docs/actions.md#a-client-librarys-attempt-hook) has all three.
 
 The package examples on pkg.go.dev show a held service, a write's outcome and its re-read, and the per-item cooldown, and `go test` keeps them true. callwire's examples show a refusal's wire answer.
 
 ## API
 
 - Gates: `New` with its `Config`, `Bind`, `Binding.Call`, `Probe`, `Forget`, `State` and `Reconfigure`.
-- Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read, and `Admit` with its `Attempt` and `Admitted.Done` for each attempt a client library's own hook reports.
+- Attempts: `Wrap` for each attempt, which the holds, the write cap and the time cap read, and `Admit` with its `Attempt`, `Admitted.Headers` and `Admitted.Done` for each attempt a client library's own hook reports.
 - Gate sets: `Set` with `Add`, `Get`, `Remove`, `Forget` and `Close`, `ForgetRecord` for a key no set holds, and `InGroup` for one App's gates.
 - Writes: `Binding.Act`, `OutcomeOf`, `Settle`, and `Cooldowns` with `Clear` and `ClearAll`.
 - Reads: `Cache` with its options, `Forget` and `ForgetAll`, `Checker` and `ReadSource` for an item's open check.
@@ -83,7 +77,7 @@ These parts are usable now, and their shape may still change in a later dev tag:
 - gate sets and group holds: `Set`, `ForgetRecord`, `InGroup` and `ScopeGroup`;
 - the caps: `WriteCap` and `TimeCap`;
 - writes and open checks: `Act`, `Config.WriteOf`, `OutcomeOf`, `Settle`, `Cooldowns`, `Checker` and `ReadSource`;
-- per-attempt admission from a client library's hook: `Admit`, `Attempt` and `Admitted.Done`.
+- per-attempt admission from a client library's hook: `Admit`, `Attempt`, `Admitted.Headers` and `Admitted.Done`.
 
 An app may adopt both from this tag; what it finds while adopting the second list shapes that later tag.
 
@@ -91,7 +85,7 @@ An app may adopt both from this tag; what it finds while adopting the second lis
 
 Your classifier reads each error as a `Kind`: `OK`, `Refused`, `Limited`, `Transient` or `Deferred`. The gate names no status, so a 403 can mean a refused key on one upstream and a missing permission on another. A refusal attributed to the credential disables it at once, and three in a row otherwise. A success resets the count. A hold lasts until the end the upstream states, however far out, so a weekly quota holds its pool for the rest of the week; holds live in memory only, so a restart clears a wrong one. `State()` gives the worst state for the service's row and, in `Pools`, each pool's hold and `Config.Budget` figures, so a page shows which pool is held and until when.
 
-`Config.Destinations` is where the credential is approved to go, each entry a scheme, host, port and path. A gate you send through `Wrap`, over your own adapter on `httpclient`, sets at least one; with none, `Wrap` refuses every attempt `destination_refused`. A gate fed only through a client library's attempt hook, such as forgeapi's, leaves it empty: that library holds every exchange and redirect to its own root, and the gate never sees a URL. An entry ending in `/` is a subtree: it admits its own path and every path below it at a `/`, so `https://ghe.example/api/v3/` admits `/api/v3/repos/x` and never `/api/v3x`. Any other entry is that exact path alone, such as `https://ghe.example/api/graphql`. An origin with no path is the subtree `/`. `Wrap` refuses every attempt inside no entry with `destination_refused`, inside a call or not, the first send and each redirect net/http would follow alike, so a key in a header of your client's own, such as `X-Api-Key`, never reaches another host or another path on the same host. A path with a `.` or `..` segment is inside none. A redirect into any entry is followed, except a write's redirect with a method change: that one is refused `write_redirect`, as [Writes are sent once](#writes-are-sent-once) describes. Give the upstream's base URL as the origin it answers on: an `http` address its server moves to `https` is refused too. `New` refuses an entry that is not an absolute `http` or `https` URL, or that carries userinfo, a query or a fragment. A gate whose upstream's address is set at run time changes its entries with `Reconfigure`, which keeps the gate's holds and pacing; a call already admitted is judged by the entries it was admitted under until it ends. On a redirect net/http strips userinfo from the `Referer` it sets, but keeps the query, so a client whose URL carries a credential in its query deletes `Referer` in its own `CheckRedirect`; callgate does not edit headers. [Classifying GitHub answers](docs/github.md#destinations) gives a forge's entries.
+`Config.Destinations` is where the credential is approved to go, each entry a scheme, host, port and path. A gate you send through `Wrap`, over your own adapter on `httpclient`, sets at least one; with none, `Wrap` refuses every attempt `destination_refused`. A gate fed only through `Admit` leaves it empty: it never sees a URL. An entry ending in `/` is a subtree: it admits its own path and every path below it at a `/`, so `https://ghe.example/api/v3/` admits `/api/v3/repos/x` and never `/api/v3x`. Any other entry is that exact path alone, such as `https://ghe.example/api/graphql`. An origin with no path is the subtree `/`. `Wrap` refuses every attempt inside no entry with `destination_refused`, inside a call or not, the first send and each redirect net/http would follow alike, so a key in a header of your client's own, such as `X-Api-Key`, never reaches another host or another path on the same host. A path with a `.` or `..` segment is inside none. A redirect into any entry is followed, except a write's redirect with a method change: that one is refused `write_redirect`, as [Writes are sent once](#writes-are-sent-once) describes. Give the upstream's base URL as the origin it answers on: an `http` address its server moves to `https` is refused too. `New` refuses an entry that is not an absolute `http` or `https` URL, or that carries userinfo, a query or a fragment. A gate whose upstream's address is set at run time changes its entries with `Reconfigure`, which keeps the gate's holds and pacing; a call already admitted is judged by the entries it was admitted under until it ends. On a redirect net/http strips userinfo from the `Referer` it sets, but keeps the query, so a client whose URL carries a credential in its query deletes `Referer` in its own `CheckRedirect`; callgate does not edit headers. [Classifying GitHub answers](docs/github.md#destinations) gives a forge's entries.
 
 [How the gate admits and learns](docs/admission-and-learning.md) has the full order, and [Classifying GitHub answers](docs/github.md) gives the GitHub table.
 

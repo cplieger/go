@@ -161,29 +161,33 @@ func CleanupStaleTemps(ctx context.Context, dir string, maxAge time.Duration, op
 	if c.recursive {
 		root, err := os.OpenRoot(dirOpenName(dir))
 		if err != nil {
-			return sweepOpenFailed(dirOpenErr(err, dir))
+			return sweepOpenFailed(err, dir)
 		}
 		defer func() { _ = root.Close() }()
 		err = s.reapTree(root, dir)
-		return s.result, err
+		return s.result, nameOSErr(dir, sweepDetail, err)
 	}
 	d, err := os.Open(dirOpenName(dir))
 	if err != nil {
-		return sweepOpenFailed(dirOpenErr(err, dir))
+		return sweepOpenFailed(err, dir)
 	}
 	defer d.Close()
 	err = s.reapDir(d, dir)
-	return s.result, err
+	return s.result, nameOSErr(dir, sweepDetail, err)
 }
+
+// sweepDetail is the sweep's own word for what it was doing, on every
+// refusal it hands back.
+const sweepDetail = "sweep the directory"
 
 // sweepOpenFailed is CleanupStaleTemps' answer when dir cannot be opened: a
 // dir that does not exist has nothing to reclaim, and any other failure is
-// returned.
-func sweepOpenFailed(err error) (SweepResult, error) {
+// returned about the directory the caller named, not the form the open used.
+func sweepOpenFailed(err error, dir string) (SweepResult, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return SweepResult{}, nil
 	}
-	return SweepResult{}, err
+	return SweepResult{}, nameOSErr(dir, sweepDetail, callerPath(dir, err))
 }
 
 // ambientSweep carries the mutable accounting of one CleanupStaleTemps walk, the
@@ -212,7 +216,7 @@ func (s *ambientSweep) reapDir(d *os.File, dir string) error {
 			return nil
 		}
 		if readErr != nil {
-			return dirOpenErr(readErr, dir)
+			return callerPath(dir, readErr)
 		}
 	}
 }
@@ -242,7 +246,7 @@ func (s *ambientSweep) reapTree(root *os.Root, dir string) error {
 		path := filepath.Join(dir, filepath.FromSlash(rel))
 		if walkErr != nil {
 			if rel == "." {
-				return dirOpenErr(walkErr, dir)
+				return callerPath(dir, walkErr)
 			}
 			s.logger.Debug("filesafe.CleanupStaleTemps: skipping unreadable path", "path", path, "error", walkErr)
 			s.result.Unreadable++

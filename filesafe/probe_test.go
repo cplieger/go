@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -544,20 +545,23 @@ func TestProbeResultWritable(t *testing.T) {
 	}
 }
 
-func TestProbeCause(t *testing.T) {
+func TestProbeErr(t *testing.T) {
 	t.Parallel()
-	// A probe reports the filesystem error, not a *WriteError, which means
-	// "the data did not reach its final path" — a claim about a write the
-	// probe never performed.
-	cause := errors.New("EACCES")
-	if got := probeCause(&WriteError{Phase: PhaseTempCreate, Err: cause}); !errors.Is(got, cause) {
-		t.Errorf("probeCause(*WriteError) = %v, want the unwrapped %v", got, cause)
+	const dir = "/run/secrets/tok3n-abc123"
+	cause := &fs.PathError{Op: "openat", Path: dir + "/.x.tmp", Err: syscall.EACCES}
+	we := &WriteError{Phase: PhaseTempCreate, Name: dir + "/x", Err: cause}
+	got := probeErr(dir, ProbePhaseCreate, we)
+	if want := "filesafe: create probe file: permission denied"; got.Error() != want {
+		t.Errorf("probeErr(...).Error() = %q, want %q", got.Error(), want)
 	}
-	if got := probeCause(cause); !errors.Is(got, cause) {
-		t.Errorf("probeCause(plain) = %v, want it unchanged", got)
+	if name, ok := FailedName(got); !ok || name != dir {
+		t.Errorf("FailedName = %q, %v; want %q", name, ok, dir)
 	}
-	if got := probeCause(nil); got != nil {
-		t.Errorf("probeCause(nil) = %v, want nil", got)
+	if !errors.Is(got, we) || !errors.Is(got, fs.ErrPermission) {
+		t.Errorf("probeErr(...) lost the *WriteError or its cause: %v", got)
+	}
+	if got := probeErr(dir, ProbePhaseNone, nil); got != nil {
+		t.Errorf("probeErr(nil) = %v, want nil", got)
 	}
 }
 

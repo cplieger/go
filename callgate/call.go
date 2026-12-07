@@ -26,14 +26,29 @@ const (
 	sentKey
 )
 
-// attempts is what g saw of one call's attempts; act is set under
-// Act, where every attempt that may write needs a known write fact.
+// attempts is what g saw of one call's attempts, which its attempts read
+// by the classifier, pool mapping and destinations of the Config the call
+// was admitted under; b is nil under Probe, and act is set under Act, where
+// every attempt that may write needs a known write fact.
 type attempts struct {
-	b     *Binding
-	dests []destination
-	tr    trail
-	mu    sync.Mutex
-	act   bool
+	g        *Gate
+	b        *Binding
+	classify func(error) Answer
+	poolOf   func(*http.Request) string
+	dests    []destination
+	tr       trail
+	mu       sync.Mutex
+	act      bool
+}
+
+// callOf is the attempts of a call admitted under cfg on g with b.
+func callOf(g *Gate, b *Binding, cfg *Config, act bool) *attempts {
+	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.dests}
+}
+
+// released reports n a call whose binding was released, false for none.
+func (n *attempts) released() bool {
+	return n != nil && n.b != nil && n.b.released.Load()
 }
 
 // trail is the attempts of a call: the last one sent, the last write sent,
@@ -46,14 +61,18 @@ type trail struct {
 }
 
 // sent is one attempt the gate sent: as a write, whether it ran; answered tells
-// a response, and what its status teaches, from no answer, whose cause is
-// kept.
+// a response, at its arrival, and what its status teaches, from no answer,
+// whose cause is kept. held is a hold its status set at headers, and
+// provisional that hold's end when it held its pool provisionally.
 type sent struct {
-	lesson   Answer
-	cause    httpclient.Cause
-	outcome  Outcome
-	ok       bool
-	answered bool
+	at          time.Time
+	provisional time.Time
+	lesson      Answer
+	cause       httpclient.Cause
+	outcome     Outcome
+	ok          bool
+	answered    bool
+	held        bool
 }
 
 // arrive marks an attempt come to the gate, refused or not, rewritten when
@@ -72,37 +91,42 @@ func (n *attempts) arrive(rewritten bool) {
 	n.tr.afterWrite = n.tr.write.ok
 }
 
-// answered records an attempt sent on pool, a write when write is set, and
-// the response or error it met. A 2xx may have run, since only fn reads
-// whether the upstream applied it; so may a status httpclient retries other
-// than 429; any other status did not, and no answer is told by its cause as
-// OutcomeOf tells it. A 429 teaches a limit on pool with its
-// Retry-After and a retried status a Transient answer, both unattributed.
-func (n *attempts) answered(write bool, pool string, resp *http.Response, err error) {
+// met is what an attempt sent on pool met, and its status error for a
+// non-2xx. A 2xx may have run, since only fn reads whether the upstream
+// applied it; so may a status httpclient retries other than 429; any other
+// status did not, and no answer is told by its cause as OutcomeOf tells it.
+// A 429 teaches a limit on pool with its Retry-After and a retried status a
+// Transient answer, both unattributed.
+func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusError) {
 	a := sent{ok: true, outcome: OutcomeRefused}
 	if err != nil {
 		a.cause = httpclient.CauseOf(err)
 		if !unsent(a.cause) {
 			a.outcome = OutcomeUnknown
 		}
-	} else {
-		a.answered = true
-		se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
-		switch {
-		case !failed:
-			a.outcome = OutcomeUnknown
-		case errors.Is(se, httpclient.ErrRateLimited):
-			a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter(), Pool: pool}
-		case se.IsTransient():
-			a.outcome = OutcomeUnknown
-			a.lesson = Answer{Kind: Transient, Status: se.Code}
-		}
+		return a, nil
 	}
+	a.answered, a.at = true, time.Now()
+	se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
+	switch {
+	case !failed:
+		a.outcome = OutcomeUnknown
+	case errors.Is(se, httpclient.ErrRateLimited):
+		a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter(), Pool: pool}
+	case se.IsTransient():
+		a.outcome = OutcomeUnknown
+		a.lesson = Answer{Kind: Transient, Status: se.Code}
+	}
+	return a, se
+}
+
+// add records a, a write when write is set.
+func (n *attempts) add(write bool, a *sent) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.tr.last = a
+	n.tr.last = *a
 	if write {
-		n.tr.write, n.tr.afterWrite = a, false
+		n.tr.write, n.tr.afterWrite = *a, false
 	}
 }
 
@@ -120,11 +144,12 @@ func classOf(ctx context.Context) Class {
 
 // Call admits a call of class c, runs fn and learns from its error. A
 // refusal, with fn never run, is a *RefusedError. When ctx ended and fn
-// failed, Call returns ctx's error and learns nothing. A Deferred answer is
-// an upstream_reserve *RefusedError wrapping fn's error; any other error is
-// fn's own. After a hold with no stated end the first call is a trial
-// (docs/admission-and-learning.md). fn must not call its own gate: a nested
-// Call takes a second slot, and its attempts are not the outer call's.
+// failed, Call returns ctx's error and learns only a limit. A Deferred
+// answer is an upstream_reserve *RefusedError wrapping fn's error; any other
+// error is fn's own. After a hold with no stated end the first call is a
+// trial (docs/admission-and-learning.md). fn must not call its own gate: a
+// nested Call takes a second slot, and its attempts are not the outer
+// call's.
 func (b *Binding) Call(ctx context.Context, c Class, fn func(context.Context) error) error {
 	end, err := b.run(ctx, c, false, fn)
 	b.g.observeCall(c, end.result, end.took)
@@ -149,31 +174,20 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	if c < Person || c > Held {
 		return callEnd{result: resultError}, errClass
 	}
-	if _, _, err := b.admit(ctx, c, false); err != nil {
+	if _, _, err := b.admit(ctx, c, false, nil); err != nil {
 		return callEnd{result: refusalResult(err)}, err
 	}
-	var paced start
+	var paced *starter
 	if c == Background {
-		var err error
-		if paced, err = b.g.pace(ctx); err != nil {
-			err = b.g.stopped(err)
-			return callEnd{result: refusalResult(err)}, err
-		}
+		paced = b.g.queueStart(ctx.Value(priorityKey) != nil)
+		defer b.g.leaveStart(paced)
+	}
+	cfg, run, err := b.admitSlot(ctx, c, paced)
+	if err != nil {
+		return callEnd{result: refusalResult(err)}, err
 	}
 	if c != Held {
-		if err := b.g.slots.acquire(ctx, c == Person || ctx.Value(priorityKey) != nil); err != nil {
-			b.g.giveBack(paced)
-			err = b.g.stopped(err)
-			return callEnd{result: refusalResult(err)}, err
-		}
 		defer b.g.slots.release()
-	}
-	b.g.begin(&paced)
-	// The waits may have outlived a hold or a release made meanwhile.
-	cfg, run, err := b.admit(ctx, c, true)
-	if err != nil {
-		b.g.giveBack(paced)
-		return callEnd{result: refusalResult(err)}, err
 	}
 	var end callEnd
 	// Deferred, so a fn that panics still hands its trial on.
@@ -188,23 +202,57 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
-	seen := &attempts{b: b, act: act, dests: cfg.dests}
+	seen := callOf(b.g, b, &cfg, act)
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
-	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, end.trail.last)
+	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, &end.trail.last)
 	return end, err
+}
+
+// errRepace is a final admission that found its Background start not due:
+// the call gives its slot back and paces again.
+var errRepace = errors.New("callgate: the start is not due")
+
+// admitSlot takes a slot, but for a Held call, and admits the call again,
+// since the waits may have outlived a hold or a release made meanwhile.
+func (b *Binding) admitSlot(ctx context.Context, c Class, paced *starter) (Config, bool, error) {
+	for {
+		if c != Held {
+			if err := b.g.takeSlot(ctx, c, paced); err != nil {
+				return Config{}, false, b.g.stopped(err)
+			}
+		}
+		cfg, run, err := b.admit(ctx, c, true, paced)
+		if err == nil {
+			return cfg, run, nil
+		}
+		if c != Held {
+			b.g.slots.release()
+		}
+		if !errors.Is(err, errRepace) {
+			return Config{}, false, err
+		}
+	}
 }
 
 // admit is the admission rules, the first-call record check included,
 // waiting while another call's trial runs. It returns the Config the call
-// runs under and, when take is set, whether it runs the trial.
-func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, bool, error) {
+// runs under and, when take is set, whether it runs the trial; then a
+// Background call's paced start is taken too, or errRepace when not due.
+func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter) (Config, bool, error) {
 	for {
 		if err := b.checkRecord(ctx); err != nil {
 			return Config{}, false, err
 		}
-		cfg, wait, run, err := b.admitOnce(c, take)
+		if paced != nil {
+			// A start taken for a caller already gone would space the next
+			// call from a send that never happens.
+			if err := ctx.Err(); err != nil {
+				return Config{}, false, err
+			}
+		}
+		cfg, wait, run, err := b.admitOnce(c, take, paced)
 		if err != nil || wait == nil {
 			return cfg, run, err
 		}
@@ -214,7 +262,7 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, bool, 
 	}
 }
 
-func (b *Binding) admitOnce(c Class, take bool) (cfg Config, wait <-chan struct{}, run bool, err error) {
+func (b *Binding) admitOnce(c Class, take bool, paced *starter) (cfg Config, wait <-chan struct{}, run bool, err error) {
 	g := b.g
 	g.mu.Lock()
 	defer g.unlock()
@@ -241,8 +289,14 @@ func (b *Binding) admitOnce(c Class, take bool) (cfg Config, wait <-chan struct{
 			return Config{}, nil, false, g.refuse(CodePaced, until)
 		}
 	}
+	if paced != nil && !g.startDue(paced) {
+		return Config{}, nil, false, errRepace
+	}
 	if wait, run = g.gateTrials(now, take); wait != nil {
 		return Config{}, wait, false, nil
+	}
+	if paced != nil {
+		g.begin(paced, now)
 	}
 	return g.cfg, nil, run, nil
 }
@@ -267,34 +321,33 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 }
 
 // learn turns fn's error into the call's result, its answer and at most one
-// transition. A fn cut by ctx's end teaches nothing, and its answer is a
+// transition. A fn cut by ctx's end teaches only a limit, and its answer is a
 // Transient one, since what it sent may have run. last is the attempt the
 // gate sent last in the call.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last sent) (string, Answer, error) {
-	switch {
-	case err == nil:
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (string, Answer, error) {
+	if err == nil {
 		if b.live() {
 			g.mu.Lock()
 			g.succeeded(b.key)
 			g.unlock()
 		}
 		return resultOK, Answer{}, nil
-	case ctx.Err() != nil:
-		return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
 	}
 	a, learns := cfg.lesson(err, last)
-	if !learns {
+	if a.Kind == Limited {
+		// The upstream's limit is the service's, so a released binding's
+		// or a cancelled caller's answer still holds it.
+		g.limit(a, last)
+	}
+	switch {
+	case ctx.Err() != nil:
+		return resultCanceled, Answer{Kind: Transient, Cause: httpclient.CauseOf(ctx.Err())}, ctx.Err()
+	case !learns:
 		return refusalResult(err), Answer{}, err
 	}
 	switch a.Kind {
 	case Deferred:
 		return "deferred", a, &RefusedError{Code: CodeReserve, Service: cfg.Service, Until: reserveEnd(cfg, a.Pool), Err: err}
-	case Limited:
-		// The upstream's limit is the service's, so a released binding's
-		// answer still holds it.
-		g.mu.Lock()
-		g.hold(a)
-		g.unlock()
 	case Refused, Transient:
 		var s *disableSave
 		g.mu.Lock()
@@ -316,7 +369,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 // lesson is the answer a call learns from fn's error, false for nothing. A
 // refusal from the gate teaches nothing itself, and the attempt sent before it,
 // which fn never saw, is learned from what it met; no answer may have run.
-func (c *Config) lesson(err error, last sent) (Answer, bool) {
+func (c *Config) lesson(err error, last *sent) (Answer, bool) {
 	if _, ok := errors.AsType[*RefusedError](err); !ok {
 		return c.answer(err), true
 	}
@@ -330,12 +383,14 @@ func (c *Config) lesson(err error, last sent) (Answer, bool) {
 }
 
 // answer classifies err. An error past fn's own deadline under a live caller
-// is Transient, whatever the classifier reads.
+// is Transient unless the classifier reads a limit in it, as in a decoded
+// quota error joined with the deadline.
 func (c *Config) answer(err error) Answer {
-	if errors.Is(err, context.DeadlineExceeded) {
+	a := c.Classify(err)
+	if a.Kind != Limited && errors.Is(err, context.DeadlineExceeded) {
 		return Answer{Kind: Transient, Cause: httpclient.CauseTimeout}
 	}
-	return c.Classify(err)
+	return a
 }
 
 // reserveEnd is the end Budget gives pool, zero when it names none.

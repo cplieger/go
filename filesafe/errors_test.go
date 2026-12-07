@@ -3,6 +3,9 @@ package filesafe
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -98,12 +101,92 @@ func TestErrFileBusy_MatchesThroughWriteError(t *testing.T) {
 	})
 }
 
-func TestWriteError_Error_FormatsPhasePrefix(t *testing.T) {
+func TestWriteError_Error_FormatsPhaseAndTheOSReason(t *testing.T) {
 	t.Parallel()
-	we := &WriteError{Phase: PhaseRename, Err: errors.New("disk gone")}
-	got := we.Error()
-	want := "filesafe: rename to final path: disk gone"
-	if got != want {
-		t.Errorf("WriteError.Error() = %q, want %q", got, want)
+	tests := []struct {
+		err  error
+		name string
+		want string
+	}{
+		{
+			name: "errno_through_a_path_error",
+			err:  &fs.PathError{Op: "rename", Path: "/run/secrets/tok3n-abc123/state.json", Err: syscall.ENOSPC},
+			want: "filesafe: rename to final path: no space left on device",
+		},
+		{
+			name: "bare_errno",
+			err:  syscall.EROFS,
+			want: "filesafe: rename to final path: read-only file system",
+		},
+		{
+			name: "cause_without_an_errno",
+			err:  errors.New("disk gone"),
+			want: "filesafe: rename to final path: no operating system reason",
+		},
+		{
+			name: "no_cause",
+			err:  nil,
+			want: "filesafe: rename to final path: no cause",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			we := &WriteError{Phase: PhaseRename, Err: tt.err}
+			if got := we.Error(); got != tt.want {
+				t.Errorf("WriteError.Error() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNameOSErr_WrapsATreeHoldingANamedRefusalWhole(t *testing.T) {
+	t.Parallel()
+	const secret = "/run/secrets/tok3n-abc123/state.json"
+	refusal := &NameError{Name: "state.json", Class: ErrModeNotStored}
+	pe := &fs.PathError{Op: "remove", Path: secret, Err: syscall.ENOTEMPTY}
+	tests := []struct {
+		in   error
+		name string
+	}{
+		{name: "joined", in: errors.Join(refusal, pe)},
+		{name: "wrapped", in: fmt.Errorf("%w: %w", refusal, pe)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := nameOSErr("entry", "remove the level", tt.in)
+			if strings.Contains(err.Error(), "tok3n-abc123") {
+				t.Errorf("Error() = %q, renders the path", err.Error())
+			}
+			if got, ok := FailedName(err); !ok || got != "entry" {
+				t.Errorf("FailedName = %q, %v; want the entry point's name %q", got, ok, "entry")
+			}
+			if !errors.Is(err, pe) || !errors.Is(err, ErrModeNotStored) || !errors.Is(err, syscall.ENOTEMPTY) {
+				t.Errorf("errors.Is lost a member of %v", tt.in)
+			}
+		})
+	}
+	t.Run("own_named_error_passes", func(t *testing.T) {
+		t.Parallel()
+		named := &NameError{Name: "state.json", Detail: "remove the level", Err: pe}
+		if got := nameOSErr("entry", "detail", named); got != named {
+			t.Errorf("nameOSErr(*NameError) = %v, want the same value back", got)
+		}
+	})
+}
+
+func TestCallerPath_KeepsTheWholeTreeBehindTheCallersName(t *testing.T) {
+	t.Parallel()
+	pe := &fs.PathError{Op: "open", Path: "d/", Err: syscall.ENOENT}
+	err := callerPath("d", errors.Join(pe, syscall.EXDEV))
+	for _, target := range []error{pe, syscall.EXDEV, fs.ErrNotExist} {
+		if !errors.Is(err, target) {
+			t.Errorf("errors.Is(callerPath(...), %v) = false, want true", target)
+		}
+	}
+	got, ok := errors.AsType[*fs.PathError](err)
+	if !ok || got.Path != "d" || got.Op != "open" || !errors.Is(got.Err, syscall.ENOENT) {
+		t.Errorf("errors.As *fs.PathError = %+v, want {Op: open, Path: d, Err: ENOENT}", got)
 	}
 }

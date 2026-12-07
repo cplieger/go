@@ -12,7 +12,7 @@ Admission and the waits before the send (a trial read, the spacing, a slot) foll
 
 `Act` sees only the attempts that pass this gate's `Wrap` or `Admit`, so every attempt `fn` sends must go through one of them: a write sent on another client is one `Act` never saw. `fn` must not call its own gate, under `Act` or `Call`: a nested call takes a second slot, and its attempts are not the outer call's.
 
-No retry runs below a gate. A client under a gate runs with the retry of [httpclient](https://github.com/cplieger/go/tree/main/httpclient) off, for reads and writes alike, and `fn` stops at its first error, so the call's end learns a 429 or a refusal before any further attempt. The gate's hold is the retry policy, and callgate adds no retry loop of its own: a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes.
+No retry runs below a gate. A client under a gate runs with the retry of [httpclient](https://github.com/cplieger/go/tree/main/httpclient) off, for reads and writes alike, and `fn` stops at its first error, so the call learns a refusal before any further attempt, and a limit holds from the attempt that meets it. The gate's hold is the retry policy, and callgate adds no retry loop of its own: a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. Go's `http.Transport` also resends on its own, inside the one attempt the gate admitted: an idempotent HTTP/1 request when a reused connection fails, and an HTTP/2 request on a refused or lost stream. A budget of physical sends therefore needs a transport verified to send once. Where none is at hand, an HTTP/1-only transport with `DisableKeepAlives` set closes the reused-connection case.
 
 ### How Act decides what is a write
 
@@ -37,7 +37,7 @@ A GraphQL endpoint takes queries and mutations on one path, so its fact comes fr
 
 An attempt with a safe method (`GET`, `HEAD`, `OPTIONS` or `TRACE`, RFC 9110 section 9.2.1) is a read whatever `WriteOf` would answer, and `WriteOf` is not asked. Inside `Act`, an attempt with any other method whose fact `WriteOf` does not know, or any such attempt when `WriteOf` is nil, is refused by `Wrap` before it is admitted or sent, as is an `Attempt` with `Known` false that `Admit` is given inside `Act`, with a `*RefusedError` of code `write_unclassified` wrapping `ErrWriteUnclassified`, and logged at ERROR. That refusal is a fault in the app's code, nothing reaches the upstream, and the outcome is `OutcomeRefused`. The method alone never makes an attempt the write. Outside `Act`, an attempt whose fact is unknown is sent, and of its redirects only one net/http would follow with another method, or outside `Config.Destinations`, is refused. A write net/http follows inside an entry after a 307 or 308 is sent with its method and body, since the 307 or 308 shows the write did not run. A `GET` net/http would send after a 301, 302 or 303 answers an attempt `WriteOf` names a write, does not know, or, when `WriteOf` is nil, whose method is not safe is refused `write_redirect` before it is sent, inside `Act` or not, and the write may have run. The write cap counts by the same fact unless `WriteCap.Mutates` is set, as [The write cap and the time cap](write-cap.md) describes.
 
-Each attempt teaches from its own answer, never from a later refusal. When the gate refuses an attempt, `fn`'s error is that refusal and the classifier never sees the attempt sent before it, so the call learns that attempt from what it met: no answer (a cut connection, a timeout) is a `Transient` answer, because it may have run; a 429 is a limit held for its own `Retry-After` on the attempt's own pool; a status httpclient retries is an unattributed `Transient` answer; any other status teaches nothing. The refusal itself teaches nothing.
+Each attempt teaches from its own answer, never from a later refusal. When the gate refuses an attempt, `fn`'s error is that refusal and the classifier never sees the attempt sent before it, so the call learns that attempt from what it met: no answer (a cut connection, a timeout) is a `Transient` answer, because it may have run; a status `Classify` read as `Limited` at its headers, a 503 included, was held then; a 429 is a limit held for its own `Retry-After` on the attempt's own pool; a status httpclient retries is an unattributed `Transient` answer; any other status teaches nothing. The refusal itself teaches nothing.
 
 When another attempt reaches the gate after a write, refused or sent, the write's own answer decides it: a 2xx may have run, because whether the upstream applied it is `fn`'s reading of the answer, a status httpclient retries other than 429 may have run, so may a write net/http would follow with another method, which it does only after a 301, 302 or 303, because the `GET` it would send shows nothing of the write, any other status did not, and no answer is decided by its cause as rule 6 below decides it. The last write, when nothing followed it, is decided by `fn`'s error through `OutcomeOf`, so a 2xx `fn` reads as refused, such as a GraphQL `200` with errors or a merge answered not merged, is `OutcomeRefused`, except that no answer still shows the write may have run. A client that stops at a redirect hands the 301, 302 or 303 to `fn`, and the classifier marks it `Unsure` for a write, since a 303 is the usual answer to a write that ran. When `fn` fails, across the action's write attempts, the least sure decides: one that may have run makes the outcome `OutcomeUnknown`, else it is `OutcomeRefused`, so an answered read-back never hides a write that may have run. Rule 3 below holds after a write too: an `Unsure` answer for `fn`'s own error is `OutcomeUnknown`. When `fn` fails and the gate sent only reads, by `WriteOf`'s answer or by their safe method, nothing was written, and `Act` answers `OutcomeRefused`.
 
@@ -45,31 +45,25 @@ When another attempt reaches the gate after a write, refused or sent, the write'
 
 ### A client library's attempt hook
 
-A client library that sends on its own transport, such as forgeapi, never hands the gate an `*http.Request`, so `Wrap` cannot carry it. It reports each attempt to a hook instead, and a few lines in the app's upstream package map that attempt to a `callgate.Attempt`: `Admit` before the send, `Done` once it ended. The client is built with its retries off, as [Act sends a write once](#act-sends-a-write-once) requires, since each retry it sent would reach `Admit` as another attempt.
+A client library that sends on its own transport takes the gate inside its retry layer. forgeapi v3's `WithAttemptObserver` takes a round-tripper wrapper, so it takes `gate.Wrap` itself, and every attempt meets `Wrap`'s rules with its full request and response headers. The client is built with its retries off, as [Act sends a write once](#act-sends-a-write-once) requires, since each retry it sent would reach the gate as another attempt. The gate reads the pool and the write fact from the client, so it is reconfigured once the client exists:
 
 ```go
-var admitted sync.Map // forgeapi's Attempt.Seq to its *callgate.Admitted
-
-hook := forgeapi.AttemptHook{
-    Before: func(ctx context.Context, a forgeapi.Attempt) error {
-        ad, err := gate.Admit(ctx, callgate.Attempt{Pool: a.Pool, Write: a.Write, Known: true})
-        if err == nil {
-            admitted.Store(a.Seq, ad)
-        }
-        return err // a refusal: forgeapi sends nothing
-    },
-    After: func(_ context.Context, a forgeapi.Attempt, ans forgeapi.Answer) {
-        if ad, ok := admitted.LoadAndDelete(a.Seq); ok {
-            ad.(*callgate.Admitted).Done(ans.Dispatch != forgeapi.DispatchUnsent, ans.Status)
-        }
-    },
+client, err := github.New(conn, forgeapi.WithAttemptObserver(gate.Wrap), forgeapi.WithRetries(0))
+if err != nil {
+    return err
 }
-client, err := forgeapi.Open(ctx, cfg, forgeapi.WithAttemptHook(hook), forgeapi.WithRetries(0))
+cfg.PoolOf = client.PoolOf
+cfg.WriteOf = func(r *http.Request) (write, known bool) { return forgeapi.Mutates(r), true }
+err = gate.Reconfigure(cfg)
 ```
 
-`fn` runs the client's operation under `Binding.Call` or `Act` with the context it was given, which carries the call to `Admit`. `Admit` runs the rules per attempt that need no request ([The write cap and the time cap](write-cap.md#the-rules-per-attempt)) and answers the same `*RefusedError` codes as `Wrap`; a gate fed this way sets no `Config.Destinations`, since the library keeps every attempt on its own root. `Attempt.Pool` names the pool for holds, `TimeCap.PoolCap` and `State()`, and `Attempt.Write` with `Known` is the write fact `Act` and the write cap read. A counted write is committed before `Admit` answers.
+Such a gate sets `Config.Destinations` to the forge's entries ([Classifying GitHub answers](github.md#destinations)), and `Wrap` closes the request body of an attempt it refuses, as a round tripper must.
 
-`Done(dispatched, status)` completes the attempt once, and a second call does nothing. A dispatched attempt adds its time since `Admit` to the time cap, and its status, 0 when no answer came, is the answer `Act` reads to tell whether a write may have run, as the rules above decide it for `Wrap`. An attempt never dispatched adds nothing. `Done` learns nothing: the call learns at its end from `fn`'s error, and a call refused by a later attempt learns the attempt before it from that status alone, so a 429 there holds the whole service on the curve, since a status carries no `Retry-After`.
+A hook that hands the gate no `*http.Request` calls `Admit(ctx, attempt)` before the send and `Done` once it ended. `fn` runs the client's operation under `Binding.Call` or `Act` with the context it was given, which carries the call to `Admit`. `Admit` runs the rules per attempt that need no request ([The write cap and the time cap](write-cap.md#the-rules-per-attempt)) and answers the same `*RefusedError` codes as `Wrap`; a gate fed this way sets no `Config.Destinations`, since it never sees a URL. `Attempt.Pool` names the pool for holds, `TimeCap.PoolCap` and `State()`, and `Attempt.Write` with `Known` is the write fact `Act` and the write cap read. A counted write is committed before `Admit` answers.
+
+`Headers(status, header)` reports the attempt's answer once its headers arrive, before its body is read, and holds at once on a status `Classify` reads as `Limited`, a 503 included, as `Wrap` reads one at its headers, with the headers' `Retry-After`. A hook that has the response's headers calls it, so the stated wait holds even when the call ends on its context while the body is read. Only the first `Headers` counts.
+
+`Done(dispatched, status)` completes the attempt once, and a second call does nothing. A dispatched attempt adds its time since `Admit` to the time cap. Unless `Headers` reported it, its status, 0 when no answer came, is the answer `Act` reads to tell whether a write may have run, as the rules above decide it for `Wrap`, and it holds as `Headers` does with no headers: a 429 `Classify` does not answer holds the attempt's pool provisionally, for the curve's current step, and the whole service on the curve when `Attempt.Pool` is empty. An attempt never dispatched adds nothing. Neither learns anything else: the call learns at its end from `fn`'s error, and a call refused by a later attempt learns the attempt before it from its status alone.
 
 ## The outcome
 
