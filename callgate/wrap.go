@@ -28,12 +28,16 @@ type gateTransport struct {
 func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	g := t.g
 	cfg := g.config()
+	seen := g.attemptsOf(r.Context())
+	poolOf := cfg.PoolOf
+	if seen != nil {
+		poolOf = seen.poolOf
+	}
 	var at Attempt
-	if cfg.PoolOf != nil {
-		at.Pool = cfg.PoolOf(r)
+	if poolOf != nil {
+		at.Pool = poolOf(r)
 	}
 	at.Write, at.Known = cfg.writeOf(r)
-	seen := g.attemptsOf(r.Context())
 	// net/http sets r.Response only on a redirect it follows.
 	rewritten := r.Response != nil && r.Response.Request != nil && r.Method != r.Response.Request.Method
 	if seen != nil {

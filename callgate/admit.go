@@ -24,6 +24,7 @@ type Admitted struct {
 	classify func(error) Answer
 	pool     string
 	once     sync.Once
+	heard    sync.Once
 	write    bool
 }
 
@@ -47,22 +48,32 @@ func (g *Gate) Admit(ctx context.Context, a Attempt) (*Admitted, error) {
 	return g.admit(ctx, &cfg, seen, a, a.Write || !a.Known, "")
 }
 
+// Headers reports the attempt's answer once its status and headers arrive,
+// before its body is read: a limit holds at once with its Retry-After, as
+// Config.Classify documents. Done's status is then not read. Only the first
+// Headers counts.
+func (a *Admitted) Headers(status int, header http.Header) {
+	a.heard.Do(func() { a.answered(&http.Response{StatusCode: status, Header: header}, nil) })
+}
+
 // Done completes the attempt once: a dispatched one adds its time since
 // Admit to the time cap's window, and an attempt never dispatched adds
-// nothing. status is its answer's, 0 for none: a limit holds at once, as
-// Config.Classify documents, Act tells from it whether a write may have
-// run, and a call that ends on a refusal learns from it. A second Done does
-// nothing.
+// nothing. Unless Headers reported it, status is its answer's, 0 for none:
+// a limit holds at once, as Config.Classify documents, Act tells from it
+// whether a write may have run, and a call that ends on a refusal learns
+// from it. A second Done does nothing.
 func (a *Admitted) Done(dispatched bool, status int) {
 	a.once.Do(func() {
 		if !dispatched {
 			return
 		}
-		if status == 0 {
-			a.answered(nil, errNoAnswer)
-		} else {
-			a.answered(&http.Response{StatusCode: status}, nil)
-		}
+		a.heard.Do(func() {
+			if status == 0 {
+				a.answered(nil, errNoAnswer)
+			} else {
+				a.answered(&http.Response{StatusCode: status, Header: http.Header{}}, nil)
+			}
+		})
 		a.count()
 	})
 }
@@ -77,26 +88,61 @@ func (a *Admitted) count() {
 // call ever learns.
 func (a *Admitted) answered(resp *http.Response, err error) {
 	s, se := met(a.pool, resp, err)
-	if a.seen != nil {
-		a.seen.add(a.write, s)
+	if se != nil {
+		a.hear(&s, se)
 	}
-	if se == nil {
+	if a.seen != nil {
+		a.seen.add(a.write, &s)
+	}
+}
+
+// hear classifies se, counted in g.classifying so that grant waits for it,
+// and holds on the limit it reads in the same lock that ends the count,
+// recording on s the hold set, which the call's own answer is reconciled
+// with (Gate.limit).
+func (a *Admitted) hear(s *sent, se error) {
+	g := a.g
+	g.mu.Lock()
+	g.classifying++
+	g.mu.Unlock()
+	var l Answer
+	classified := false
+	defer func() {
+		g.mu.Lock()
+		if classified {
+			a.hold(s, l)
+		}
+		g.classifying--
+		if g.classifying == 0 {
+			close(g.classified)
+			g.classified = make(chan struct{})
+		}
+		g.unlock()
+	}()
+	l = a.classify(se)
+	classified = true
+}
+
+// hold is hear's hold on l, the classifier's answer; g.mu is held.
+func (a *Admitted) hold(s *sent, l Answer) {
+	switch {
+	case l.Kind == Limited:
+		s.lesson = l
+		a.g.hold(l, true)
+	case s.lesson.Kind == Limited && s.lesson.Pool != "" && s.lesson.RetryAfter == 0:
+		s.provisional = a.g.holdPool(s.lesson.Pool)
+	case s.lesson.Kind == Limited:
+		a.g.hold(s.lesson, true)
+	default:
 		return
 	}
-	switch l := a.classify(se); {
-	case l.Kind == Limited:
-		a.g.holdNow(l)
-	case s.lesson.Kind == Limited && s.lesson.Pool != "" && s.lesson.RetryAfter == 0:
-		a.g.holdPool(s.lesson.Pool)
-	case s.lesson.Kind == Limited:
-		a.g.holdNow(s.lesson)
-	}
+	s.held = true
 }
 
 // attemptsOf is the call ctx runs under on g, nil for none.
 func (g *Gate) attemptsOf(ctx context.Context) *attempts {
 	seen, _ := ctx.Value(sentKey).(*attempts)
-	if seen != nil && seen.b.g != g {
+	if seen != nil && seen.g != g {
 		return nil
 	}
 	return seen
@@ -106,7 +152,7 @@ func (g *Gate) attemptsOf(ctx context.Context) *attempts {
 // attempt runs under, counts whether the write cap counts it and method its
 // method for the log, "" for none.
 func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt, counts bool, method string) (*Admitted, error) {
-	if err := g.leftRefusal(cfg.Service, seen != nil && seen.b.released.Load()); err != nil {
+	if err := g.leftRefusal(cfg.Service, seen.released()); err != nil {
 		return nil, err
 	}
 	if seen != nil && seen.act && !a.Known {
@@ -120,7 +166,40 @@ func (g *Gate) admit(ctx context.Context, cfg *Config, seen *attempts, a Attempt
 			return nil, err
 		}
 	}
-	return &Admitted{g: g, seen: seen, classify: cfg.Classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
+	if err := g.grant(ctx, a.Pool); err != nil {
+		return nil, err
+	}
+	classify := cfg.Classify
+	if seen != nil {
+		classify = seen.classify
+	}
+	return &Admitted{g: g, seen: seen, classify: classify, pool: a.Pool, write: a.Write, start: time.Now()}, nil
+}
+
+// grant is an attempt's last check, after the write cap's commit: it waits
+// out the header classifications already running, then refuses the attempt
+// on a hold any of them set. A send granted is not recalled, so a limit read
+// after the grant reaches only later attempts.
+func (g *Gate) grant(ctx context.Context, pool string) error {
+	for {
+		g.mu.Lock()
+		if g.classifying == 0 {
+			until, held := g.heldFor(pool, time.Now())
+			var err error
+			if held {
+				err = g.refuse(CodeHeld, until)
+			}
+			g.unlock()
+			return err
+		}
+		wait := g.classified
+		g.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // admitState is the rules per attempt that read the service's state.

@@ -26,14 +26,29 @@ const (
 	sentKey
 )
 
-// attempts is what g saw of one call's attempts; act is set under
-// Act, where every attempt that may write needs a known write fact.
+// attempts is what g saw of one call's attempts, which its attempts read
+// by the classifier, pool mapping and destinations of the Config the call
+// was admitted under; b is nil under Probe, and act is set under Act, where
+// every attempt that may write needs a known write fact.
 type attempts struct {
-	b     *Binding
-	dests []destination
-	tr    trail
-	mu    sync.Mutex
-	act   bool
+	g        *Gate
+	b        *Binding
+	classify func(error) Answer
+	poolOf   func(*http.Request) string
+	dests    []destination
+	tr       trail
+	mu       sync.Mutex
+	act      bool
+}
+
+// callOf is the attempts of a call admitted under cfg on g with b.
+func callOf(g *Gate, b *Binding, cfg *Config, act bool) *attempts {
+	return &attempts{g: g, b: b, act: act, classify: cfg.Classify, poolOf: cfg.PoolOf, dests: cfg.dests}
+}
+
+// released reports n a call whose binding was released, false for none.
+func (n *attempts) released() bool {
+	return n != nil && n.b != nil && n.b.released.Load()
 }
 
 // trail is the attempts of a call: the last one sent, the last write sent,
@@ -46,14 +61,18 @@ type trail struct {
 }
 
 // sent is one attempt the gate sent: as a write, whether it ran; answered tells
-// a response, and what its status teaches, from no answer, whose cause is
-// kept.
+// a response, at its arrival, and what its status teaches, from no answer,
+// whose cause is kept. held is a hold its status set at headers, and
+// provisional that hold's end when it held its pool provisionally.
 type sent struct {
-	lesson   Answer
-	cause    httpclient.Cause
-	outcome  Outcome
-	ok       bool
-	answered bool
+	at          time.Time
+	provisional time.Time
+	lesson      Answer
+	cause       httpclient.Cause
+	outcome     Outcome
+	ok          bool
+	answered    bool
+	held        bool
 }
 
 // arrive marks an attempt come to the gate, refused or not, rewritten when
@@ -87,7 +106,7 @@ func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusE
 		}
 		return a, nil
 	}
-	a.answered = true
+	a.answered, a.at = true, time.Now()
 	se, failed := errors.AsType[*httpclient.StatusError](httpclient.CheckStatus(resp))
 	switch {
 	case !failed:
@@ -102,12 +121,12 @@ func met(pool string, resp *http.Response, err error) (sent, *httpclient.StatusE
 }
 
 // add records a, a write when write is set.
-func (n *attempts) add(write bool, a sent) {
+func (n *attempts) add(write bool, a *sent) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.tr.last = a
+	n.tr.last = *a
 	if write {
-		n.tr.write, n.tr.afterWrite = a, false
+		n.tr.write, n.tr.afterWrite = *a, false
 	}
 }
 
@@ -183,11 +202,11 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 		ctx, cancel = sendContext(ctx)
 		defer cancel()
 	}
-	seen := &attempts{b: b, act: act, dests: cfg.dests}
+	seen := callOf(b.g, b, &cfg, act)
 	start := time.Now()
 	err = fn(context.WithValue(context.WithValue(ctx, classKey, c), sentKey, seen))
 	end = callEnd{took: time.Since(start), ran: true, trail: seen.trail()}
-	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, end.trail.last)
+	end.result, end.answer, err = b.g.learn(ctx, b, &cfg, err, &end.trail.last)
 	return end, err
 }
 
@@ -305,7 +324,7 @@ func (g *Gate) refuse(code errcode.Code, until time.Time) error {
 // transition. A fn cut by ctx's end teaches only a limit, and its answer is a
 // Transient one, since what it sent may have run. last is the attempt the
 // gate sent last in the call.
-func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last sent) (string, Answer, error) {
+func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, last *sent) (string, Answer, error) {
 	if err == nil {
 		if b.live() {
 			g.mu.Lock()
@@ -318,7 +337,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 	if a.Kind == Limited {
 		// The upstream's limit is the service's, so a released binding's
 		// or a cancelled caller's answer still holds it.
-		g.holdNow(a)
+		g.limit(a, last)
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -350,7 +369,7 @@ func (g *Gate) learn(ctx context.Context, b *Binding, cfg *Config, err error, la
 // lesson is the answer a call learns from fn's error, false for nothing. A
 // refusal from the gate teaches nothing itself, and the attempt sent before it,
 // which fn never saw, is learned from what it met; no answer may have run.
-func (c *Config) lesson(err error, last sent) (Answer, bool) {
+func (c *Config) lesson(err error, last *sent) (Answer, bool) {
 	if _, ok := errors.AsType[*RefusedError](err); !ok {
 		return c.answer(err), true
 	}

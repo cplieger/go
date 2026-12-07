@@ -35,8 +35,9 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		return false, err
 	}
 	cfg := g.config()
+	seen := callOf(g, nil, &cfg, false)
 	start := time.Now()
-	err = fn(context.WithValue(ctx, classKey, Person))
+	err = fn(context.WithValue(context.WithValue(ctx, classKey, Person), sentKey, seen))
 	took = time.Since(start)
 	if err == nil {
 		result = resultOK
@@ -48,7 +49,8 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		a = cfg.answer(err)
 	}
 	if a.Kind == Limited {
-		g.holdNow(a)
+		tr := seen.trail()
+		g.limit(a, &tr.last)
 	}
 	switch {
 	case ctx.Err() != nil:
