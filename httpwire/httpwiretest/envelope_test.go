@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,10 +15,6 @@ import (
 	"github.com/cplieger/go/httpwire/httpwiretest"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
-
-// envelopeDoc declares slot.get's 409 with an inline code enum and its 422
-// as a oneOf over a plain variant and slot_full's variant with its detail.
-const envelopeDoc = "../testdata/openapi/envelope.json"
 
 type slot struct {
 	ID string `json:"id"`
@@ -59,14 +54,10 @@ func (m *slotMount) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// slotAPI serves slot.get through slotMount's script and slot.put, which takes a slot,
-// through the binder, with envelopeDoc as the document.
-func slotAPI(t *testing.T) (*httpwire.API, *slotMount, []byte) {
+// slotAPI serves slot.get through slotMount's script and slot.put, which
+// takes a slot, through the binder.
+func slotAPI(t *testing.T) (*httpwire.API, *slotMount) {
 	t.Helper()
-	doc, err := os.ReadFile(envelopeDoc)
-	if err != nil {
-		t.Fatal(err)
-	}
 	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
 		"slot_taken": {Status: http.StatusConflict, Remediation: "Pick another slot."},
 		"slot_full":  {Status: http.StatusUnprocessableEntity, Remediation: "Pick another slot.", Detail: reflect.TypeFor[slotFull]()},
@@ -87,12 +78,12 @@ func slotAPI(t *testing.T) (*httpwire.API, *slotMount, []byte) {
 		httpwire.Bind("slot.put", func(context.Context, httpwire.Call[httpwire.None, httpwire.None, slot, httpwire.None]) (httpwire.None, error) {
 			return httpwire.None{}, nil
 		}),
-	), httpwire.WithSchema(doc))
+	), httpwire.WithSchema([]byte(`{"openapi":"3.1.0"}`)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	wirelink.Script(api, m, "slot.get")
-	return api, m, doc
+	return api, m
 }
 
 func slotGet(t *testing.T) httpwiretest.Case {
@@ -104,7 +95,7 @@ func slotGet(t *testing.T) httpwiretest.Case {
 // writes additionalProperties true on a response), while the binder still
 // refuses a request member its type lacks.
 func TestContractOpenSuccess(t *testing.T) {
-	api, m, _ := slotAPI(t)
+	api, m := slotAPI(t)
 	m.body = `{"id":"a","more":1}`
 	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, []httpwiretest.Case{slotGet(t)}) })
 	for _, s := range r.failures {
@@ -120,63 +111,53 @@ func TestContractOpenSuccess(t *testing.T) {
 	}
 }
 
-// Contract's refusal path and Schema.CheckBody hold one envelope to the
-// document's schema for its status: the same payload refused by both, and
-// the right one accepted.
-func TestContractChecksTheEnvelopeSchema(t *testing.T) {
+// Contract holds a success body to the row's Response type and a refusal's
+// detail to its code's Detail type, by a strict decode and the bound walk.
+func TestContractChecksAnswersByType(t *testing.T) {
 	for name, tc := range map[string]struct {
+		body      string
 		refuse    httpserver.ErrorCode
 		detail    any
 		old, repl string
 		want      []string // the failure's fragments; none passes
-		field     string   // CheckBody's path=code; "" passes
 	}{
-		"a detail of its code's schema": {refuse: "slot_full", detail: slotFull{Holder: "a", Limit: 2}},
+		"a body of its type":            {body: `{"id":"a"}`},
+		"a detail of its code's type":   {refuse: "slot_full", detail: slotFull{Holder: "a", Limit: 2}},
 		"a code of no detail":           {refuse: "slot_bad"},
-		"a code at its status's enum":   {refuse: "slot_taken"},
+		"a body member of another type": {body: `{"id":1}`, want: []string{`"id"`, "malformed"}},
+		"a body missing a member":       {body: `{}`, want: []string{`"id"`, "required"}},
+		"data after the body":           {body: `{"id":"a"} {}`, want: []string{"malformed"}},
+		"a member named twice":          {body: `{"id":"a","id":"b"}`, want: []string{`"id"`, "malformed"}},
 		"a detail member of the wrong type": {
 			refuse: "slot_full", detail: slotFull{Holder: "a", Limit: 2}, old: `"limit":2`, repl: `"limit":"2"`,
-			want: []string{"detail.limit", "malformed"}, field: "detail.limit=malformed",
+			want: []string{`"detail.limit"`, "malformed"},
 		},
 		"a detail missing a required member": {
 			refuse: "slot_full", detail: slotFull{Holder: "a", Limit: 2}, old: `"holder":"a",`, repl: ``,
-			want: []string{"detail.holder", "required"}, field: "detail.holder=required",
+			want: []string{`"detail.holder"`, "required"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			api, m, doc := slotAPI(t)
-			m.refuse, m.detail, m.old, m.repl = tc.refuse, tc.detail, tc.old, tc.repl
+			api, m := slotAPI(t)
+			m.body, m.refuse, m.detail, m.old, m.repl = tc.body, tc.refuse, tc.detail, tc.old, tc.repl
 			r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, []httpwiretest.Case{slotGet(t)}) })
 			switch {
 			case tc.want == nil && len(r.failures) > 0:
-				t.Errorf("Contract failed a refusal inside the document: %q", r.failures)
+				t.Errorf("Contract failed an answer of its type: %q", r.failures)
 			case tc.want != nil && !r.failed(append([]string{`row "slot.get"`}, tc.want...)...):
 				t.Errorf("failures %q; want one naming %q", r.failures, tc.want)
-			}
-			rec := httptest.NewRecorder()
-			m.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/slot", nil))
-			s, err := httpwire.ParseSchema(doc)
-			if err != nil {
-				t.Fatalf("ParseSchema: %v", err)
-			}
-			var got []string
-			for _, fe := range s.CheckBody("slot.get", rec.Code, rec.Body.Bytes()) {
-				got = append(got, fe.Path+"="+fe.Code)
-			}
-			if want := []string{tc.field}; tc.field == "" && len(got) > 0 || tc.field != "" && !reflect.DeepEqual(got, want) {
-				t.Errorf("CheckBody(%s) = %v, want %q", rec.Body, got, tc.field)
 			}
 		})
 	}
 }
 
-// A code outside its status's enum breaks the document, whatever else
-// Contract finds wrong with it.
-func TestContractFailsACodeOffItsStatusEnum(t *testing.T) {
-	api, m, _ := slotAPI(t)
+// A code answered at another status than its catalog entry's fails,
+// whatever else Contract finds wrong with it.
+func TestContractFailsACodeOffItsStatus(t *testing.T) {
+	api, m := slotAPI(t)
 	m.refuse, m.old, m.repl = "slot_taken", `"code":"slot_taken"`, `"code":"slot_full"`
 	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, []httpwiretest.Case{slotGet(t)}) })
-	if !r.failed(`row "slot.get"`, `"code"`, "enum") {
-		t.Errorf("failures %q; want one naming the code off its status's enum", r.failures)
+	if !r.failed(`row "slot.get"`, `code "slot_full" is answered at 422 by the catalog`) {
+		t.Errorf("failures %q; want one naming the code off its status", r.failures)
 	}
 }

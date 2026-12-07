@@ -99,7 +99,6 @@ func sameShapeRow(ep *httpwire.Endpoint) bool {
 type checker struct {
 	t       testing.TB
 	api     *httpwire.API
-	schema  *httpwire.Schema
 	guard   httpwire.Guard
 	catalog *httpwire.Catalog
 	rows    map[string]*httpwire.Endpoint
@@ -112,7 +111,6 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 	b := wirelink.Inspect(api)
 	tb := api.Table()
 	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), prefix: tb.Prefix}
-	c.schema, _ = b.Schema.(*httpwire.Schema)
 	c.guard, _ = b.Guard.(httpwire.Guard)
 	add := func(ep *httpwire.Endpoint) {
 		c.rows[ep.Name] = ep
@@ -355,9 +353,8 @@ func (c *checker) success(ep *httpwire.Endpoint, status int, resp reflect.Type, 
 		}
 	default:
 		if mediaIs(a, mediaJSON, "the row declares") {
-			decodes(a, body, resp)
-			for _, fe := range c.schema.CheckBody(ep.Name, status, body) {
-				a.fail("the body breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
+			for _, p := range wirelink.Answer(resp, body, "") {
+				a.fail("the body breaks %s %s", resp, p)
 			}
 		}
 	}
@@ -390,17 +387,6 @@ func mediaIs(a answer, want, whose string) bool {
 	return true
 }
 
-// decodes fails a body that does not decode into a new value of rt. A
-// member rt lacks is the document's to judge, since an answer is open; the
-// schema check refuses data after the value.
-func decodes(a answer, body []byte, rt reflect.Type) {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	if err := dec.Decode(reflect.New(rt).Interface()); err != nil {
-		a.fail("the body does not decode into %s: %v", rt, err)
-		return
-	}
-}
-
 func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 	if !mediaIs(a, mediaJSON, "an error envelope is") {
 		return
@@ -419,8 +405,14 @@ func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 	if !httpserver.ValidRequestID(env.RequestID) {
 		a.fail("request_id %q is not a valid request id", env.RequestID)
 	}
-	for _, fe := range c.schema.CheckBody(ep.Name, a.rec.Code, a.rec.Body.Bytes()) {
-		a.fail("the envelope breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
+	dt, typed := c.catalog.Detail(env.Code)
+	switch {
+	case len(env.Detail) > 0 && !typed:
+		a.fail("code %q carries a detail, which its catalog entry types none of", env.Code)
+	case len(env.Detail) > 0:
+		for _, p := range wirelink.Answer(dt, env.Detail, "detail") {
+			a.fail("the detail breaks %s %s", dt, p)
+		}
 	}
 }
 

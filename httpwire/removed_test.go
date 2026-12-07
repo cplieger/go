@@ -245,3 +245,26 @@ func TestQuiesceIsGone(t *testing.T) {
 		t.Error("the catalog still holds maintenance")
 	}
 }
+
+// The Go type is the only request check and New only serves and hashes
+// the document, so nothing parses or walks one.
+func TestSchemaInterpreterIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"ParseSchema", "Schema", "Schema.CheckBody", "Schema.CheckParam", "Schema.checkParamItem", "node", "parser",
+		"newChecker.errorCodes", "newChecker.codeFlags", "newChecker.shapes",
+		"newChecker.schemes", "newChecker.security", "newChecker.decodedParts", "shapeWalk", "paramValue",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if _, ok := reflect.TypeFor[httpwire.API]().FieldByName("schema"); ok {
+		t.Error("API still has schema")
+	}
+	for _, file := range []string{"schema.go", "schemanode.go", "docshape.go"} {
+		if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still exists", file)
+		}
+	}
+}

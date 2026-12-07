@@ -53,13 +53,9 @@ func init() { keyedServed = true }
 // it does an app's.
 func RefuseKeyed() Option { return func(o *options) { o.keyed = false } }
 
-// CheckBodyAs answers the refusals the binder's walk of t's bounds finds
-// in body, apart from any schema.
+// CheckBodyAs answers the refusals the binder's typed stage finds in body
+// for a request of type t.
 func CheckBodyAs(t reflect.Type, body []byte) []FieldError {
-	w := boundWalk{refusals: map[string]string{}}
-	if raw, ok := decodeJSON(body); ok {
-		w.value(t, raw, "")
-	}
-	w.applyRefusals()
-	return w.out
+	_, refused, _ := decodeAs(t, body, false)
+	return refused
 }

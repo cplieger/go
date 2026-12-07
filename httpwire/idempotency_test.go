@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,10 +34,13 @@ type (
 		Created bool   `json:"created"`
 	}
 	jobBody struct {
-		Kind string `json:"kind"`
-		Note string `json:"note,omitempty"`
-		Size int    `json:"size"`
+		Kind string  `json:"kind"`
+		Note string  `json:"note,omitempty"`
+		Size jobSize `json:"size"`
 	}
+	// jobSize's Range ends at jobSizeMax, which a test lowers to stand for a
+	// later release tightening the type.
+	jobSize   int64
 	jobAnswer struct {
 		ID  string `json:"id"`
 		Pad string `json:"pad"`
@@ -63,6 +65,11 @@ var keyedSpecs = map[httpserver.ErrorCode]httpwire.Spec{
 // keyedTable holds Keyed rows of each shape: one with two success
 // statuses, one with a Result read and one without, an IfMatch one, and
 // rows that are not Keyed.
+
+var jobSizeMax int64 = 1 << 53
+
+func (jobSize) Range() (lo, hi int64) { return 0, jobSizeMax }
+
 func keyedTable(t testing.TB) *httpwire.Table {
 	t.Helper()
 	c := fixtureCatalog(t, keyedSpecs)
@@ -352,59 +359,6 @@ func publishPolicies(t testing.TB, doc []byte, tb *httpwire.Table) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-// The published policy is the one the binder enforces, so a client never
-// resends past a window the server has shortened.
-func TestNewHoldsThePublishedIdempotencyPolicy(t *testing.T) {
-	committed := func(t *testing.T) []byte {
-		b, err := os.ReadFile("testdata/openapi/keyed.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	quick := func(t *testing.T, doc []byte, edit func(op map[string]any)) []byte {
-		var d map[string]any
-		if err := json.Unmarshal(doc, &d); err != nil {
-			t.Fatal(err)
-		}
-		edit(d["paths"].(map[string]any)["/api/jobs/quick"].(map[string]any)["post"].(map[string]any))
-		b, _ := json.Marshal(d)
-		return b
-	}
-	member := func(key string, v any) func(op map[string]any) {
-		return func(op map[string]any) { op["x-idempotency"].(map[string]any)[key] = v }
-	}
-	for name, tc := range map[string]struct {
-		table func(*httpwire.Table)
-		doc   func(op map[string]any)
-		want  string
-	}{
-		"another window":     {nil, member("window_s", 60), `row "jobs.quick": the document's x-idempotency`},
-		"the table's window": {func(tb *httpwire.Table) { tb.Window = time.Hour }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_refusals","scope":"credential,operation","window_s":3600}`},
-		"a missing result":   {func(tb *httpwire.Table) { row(tb, "jobs.quick").Result = "jobs.read" }, func(map[string]any) {}, `policy is {"concurrent":"join","kept":"success_and_refusals","result":"jobs.read","scope"`},
-		"another scope":      {nil, member("scope", "credential"), `row "jobs.quick"`},
-		"an extra member":    {nil, member("ttl", 5), `row "jobs.quick"`},
-		"no policy":          {nil, func(op map[string]any) { delete(op, "x-idempotency") }, `row "jobs.quick": the document's x-idempotency is null`},
-		"a policy not Keyed": {func(tb *httpwire.Table) { row(tb, "jobs.quick").Keyed = false }, func(map[string]any) {}, `row "jobs.quick" is not Keyed`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tb := keyedTable(t)
-			if tc.table != nil {
-				tc.table(tb)
-			}
-			kf := &keyedFixture{catalog: tb.Catalog, log: &logSink{}, runs: map[string]int{}, users: map[string]bool{}}
-			_, err := httpwire.New(tb, kf.bindings(), httpwire.WithSchema(quick(t, committed(t), tc.doc)),
-				httpwire.WithGuard(fixtureGuard{}), httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-				httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }), httpwire.WithHold(kf.hold))
-			if err == nil || !slices.ContainsFunc(strings.Split(err.Error(), "\n"), func(line string) bool {
-				return strings.Contains(line, `row "jobs.quick"`) && strings.Contains(line, tc.want)
-			}) {
-				t.Errorf("New answered %v, want a refusal of jobs.quick holding %s", err, tc.want)
-			}
-		})
-	}
 }
 
 // keyedRequest is one request; key is the raw Idempotency-Key value, ""

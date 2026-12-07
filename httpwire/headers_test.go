@@ -57,6 +57,7 @@ type (
 func (sessionToken) Bytes() (lo, hi int)      { return 3, 8 }
 func (delegateName) Bytes() (lo, hi int)      { return 0, 4 }
 func (selfFlag) Bytes() (lo, hi int)          { return 0, 1 }
+func (selfFlag) Values() []string             { return []string{"1"} }
 func (machineSlot) Range() (lo, hi int64)     { return 1, 9 }
 func (envTag) Bytes() (lo, hi int)            { return 0, 4 }
 func (envTag) Refusal() string                { return "env_tag" }
@@ -284,26 +285,26 @@ func TestHeadersDecode(t *testing.T) {
 		header []string
 		want   []string
 	}{
-		"a required header missing":           {nil, []string{"Grelot-Session=required"}},
-		"a header given twice":                {[]string{"Grelot-Session", "abc", "Grelot-Session", "abd"}, []string{"Grelot-Session=malformed"}},
-		"a string over its Bytes":             {[]string{"Grelot-Session", strings.Repeat("s", 9)}, []string{"Grelot-Session=range"}},
-		"a string under its Bytes":            {[]string{"Grelot-Session", "ab"}, []string{"Grelot-Session=range"}},
-		"invalid UTF-8":                       {[]string{"Grelot-Session", "ab\xff"}, []string{"Grelot-Session=pattern"}},
-		"UTF-8 text past visible ASCII":       {[]string{"Grelot-Session", "a\u674e"}, []string{"Grelot-Session=pattern"}},
-		"a tab inside the value":              {[]string{"Grelot-Session", "a\tbc"}, []string{"Grelot-Session=pattern"}},
-		"a DEL byte":                          {[]string{"Grelot-Session", "ab\x7f"}, []string{"Grelot-Session=pattern"}},
-		"a field whose tag is not canonical":  {[]string{"Grelot-Session", "abc", "Grelot-As", "robot"}, []string{"Grelot-As=range"}},
-		"a value outside the document's enum": {[]string{"Grelot-Session", "abc", "Grelot-Self", "2"}, []string{"Grelot-Self=enum"}},
-		"an integer below Range":              {[]string{"Grelot-Session", "abc", "X-Slot", "0"}, []string{"X-Slot=range"}},
-		"an integer above Range":              {[]string{"Grelot-Session", "abc", "X-Slot", "10"}, []string{"X-Slot=range"}},
-		"an integer with a leading zero":      {[]string{"Grelot-Session", "abc", "X-Slot", "07"}, []string{"X-Slot=malformed"}},
-		"an empty integer":                    {[]string{"Grelot-Session", "abc", "X-Slot", ""}, []string{"X-Slot=malformed"}},
-		"a uint64 below zero":                 {[]string{"Grelot-Session", "abc", "X-Count", "-1"}, []string{"X-Count=malformed"}},
-		"past uint64":                         {[]string{"Grelot-Session", "abc", "X-Count", "18446744073709551616"}, []string{"X-Count=range"}},
-		"a bool in another spelling":          {[]string{"Grelot-Session", "abc", "X-Fast", "True"}, []string{"X-Fast=malformed"}},
-		"a text its type refuses":             {[]string{"Grelot-Session", "abc", "X-Env", "PROD"}, []string{"X-Env=env_tag"}},
-		"a text over its Bytes":               {[]string{"Grelot-Session", "abc", "X-Env", "prods"}, []string{"X-Env=env_tag"}},
-		"each fault at once":                  {[]string{"X-Slot", "0", "X-Fast", "no"}, []string{"Grelot-Session=required", "X-Fast=malformed", "X-Slot=range"}},
+		"a required header missing":          {nil, []string{"Grelot-Session=required"}},
+		"a header given twice":               {[]string{"Grelot-Session", "abc", "Grelot-Session", "abd"}, []string{"Grelot-Session=malformed"}},
+		"a string over its Bytes":            {[]string{"Grelot-Session", strings.Repeat("s", 9)}, []string{"Grelot-Session=range"}},
+		"a string under its Bytes":           {[]string{"Grelot-Session", "ab"}, []string{"Grelot-Session=range"}},
+		"invalid UTF-8":                      {[]string{"Grelot-Session", "ab\xff"}, []string{"Grelot-Session=pattern"}},
+		"UTF-8 text past visible ASCII":      {[]string{"Grelot-Session", "a\u674e"}, []string{"Grelot-Session=pattern"}},
+		"a tab inside the value":             {[]string{"Grelot-Session", "a\tbc"}, []string{"Grelot-Session=pattern"}},
+		"a DEL byte":                         {[]string{"Grelot-Session", "ab\x7f"}, []string{"Grelot-Session=pattern"}},
+		"a field whose tag is not canonical": {[]string{"Grelot-Session", "abc", "Grelot-As", "robot"}, []string{"Grelot-As=range"}},
+		"a value outside its Values":         {[]string{"Grelot-Session", "abc", "Grelot-Self", "2"}, []string{"Grelot-Self=enum"}},
+		"an integer below Range":             {[]string{"Grelot-Session", "abc", "X-Slot", "0"}, []string{"X-Slot=range"}},
+		"an integer above Range":             {[]string{"Grelot-Session", "abc", "X-Slot", "10"}, []string{"X-Slot=range"}},
+		"an integer with a leading zero":     {[]string{"Grelot-Session", "abc", "X-Slot", "07"}, []string{"X-Slot=malformed"}},
+		"an empty integer":                   {[]string{"Grelot-Session", "abc", "X-Slot", ""}, []string{"X-Slot=malformed"}},
+		"a uint64 below zero":                {[]string{"Grelot-Session", "abc", "X-Count", "-1"}, []string{"X-Count=malformed"}},
+		"past uint64":                        {[]string{"Grelot-Session", "abc", "X-Count", "18446744073709551616"}, []string{"X-Count=range"}},
+		"a bool in another spelling":         {[]string{"Grelot-Session", "abc", "X-Fast", "True"}, []string{"X-Fast=malformed"}},
+		"a text its type refuses":            {[]string{"Grelot-Session", "abc", "X-Env", "PROD"}, []string{"X-Env=env_tag"}},
+		"a text over its Bytes":              {[]string{"Grelot-Session", "abc", "X-Env", "prods"}, []string{"X-Env=env_tag"}},
+		"each fault at once":                 {[]string{"X-Slot", "0", "X-Fast", "no"}, []string{"Grelot-Session=required", "X-Fast=malformed", "X-Slot=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeaderAPI(t)
@@ -575,17 +576,10 @@ func TestDeriveRefusesHeaders(t *testing.T) {
 	runRefusals(t, cases)
 }
 
-func TestNewHoldsHeadersToTheBindingAndTheDocument(t *testing.T) {
+func TestNewHoldsHeadersToTheBinding(t *testing.T) {
 	agentsGet := func(h httpwire.Handler[noP, noQ, noB, noH, httpwire.None]) httpwire.Binding {
 		return httpwire.Bind("agents.get", h)
 	}
-	param := func(f func(p map[string]any)) func(params []any, i int) []any {
-		return func(params []any, i int) []any {
-			f(params[i].(map[string]any))
-			return params
-		}
-	}
-	drop := func(params []any, i int) []any { return slices.Delete(params, i, i+1) }
 	for name, tc := range map[string]struct {
 		table func(*httpwire.Table)
 		doc   func(t *testing.T) []byte
@@ -611,22 +605,6 @@ func TestNewHoldsHeadersToTheBindingAndTheDocument(t *testing.T) {
 			},
 			want: `row "agents.get": the binding's H is httpwire_test.agentHeaders, but the row's Headers is none (httpwire.None)`,
 		},
-		"a field with no header parameter": {
-			doc:  func(t *testing.T) []byte { return editHeaderDoc(t, "/api/agents", "get", "X-Fast", drop) },
-			want: `row "agents.get": Headers field "X-Fast" has no header parameter in the document`,
-		},
-		"a required field whose parameter is optional": {
-			doc: func(t *testing.T) []byte {
-				return editHeaderDoc(t, "/api/agents", "get", "Grelot-Session", param(func(p map[string]any) { p["required"] = false }))
-			},
-			want: `row "agents.get": Headers field "Grelot-Session" is required, but the document's parameter is optional`,
-		},
-		"an optional field whose parameter is required": {
-			doc: func(t *testing.T) []byte {
-				return editHeaderDoc(t, "/api/agents", "get", "X-Fast", param(func(p map[string]any) { p["required"] = true }))
-			},
-			want: `row "agents.get": Headers field "X-Fast" is optional, but the document's parameter is required`,
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tb := headerTable(t)
@@ -643,48 +621,6 @@ func TestNewHoldsHeadersToTheBindingAndTheDocument(t *testing.T) {
 			}
 		})
 	}
-}
-
-// Header names are case-insensitive (RFC 9110 section 5.1), so a document
-// declares each once whatever its case, and CheckParam finds it by any.
-func TestSchemaHeaderNamesIgnoreCase(t *testing.T) {
-	t.Run("one header declared twice", func(t *testing.T) {
-		doc := editHeaderDoc(t, "/api/agents", "get", "X-Fast", func(params []any, i int) []any {
-			return append(params, map[string]any{"in": "header", "name": "x-fast", "required": false, "schema": map[string]any{"type": "boolean"}})
-		})
-		if _, err := httpwire.ParseSchema(doc); err == nil || !strings.Contains(err.Error(), `parameter header "x-fast" declared twice`) {
-			t.Errorf("ParseSchema = %v, want the second spelling refused", err)
-		}
-	})
-	t.Run("CheckParam by another case", func(t *testing.T) {
-		s, err := httpwire.ParseSchema(headerDoc(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, tc := range map[string]struct {
-			header string
-			value  any
-			want   string
-		}{
-			"the document's spelling refused": {"grelot-self", "2", "enum"},
-			"the canonical spelling refused":  {"Grelot-Self", "2", "enum"},
-			"another spelling accepted":       {"GRELOT-SELF", "1", ""},
-		} {
-			t.Run(name, func(t *testing.T) {
-				e := s.CheckParam("agents.get", "header", tc.header, tc.value)
-				if got := fieldErrorCode(e); got != tc.want {
-					t.Errorf("CheckParam = %+v, want code %q", e, tc.want)
-				}
-			})
-		}
-	})
-}
-
-func fieldErrorCode(e *httpwire.FieldError) string {
-	if e == nil {
-		return ""
-	}
-	return e.Code
 }
 
 // TestCheckHeaders holds the exported check to the reasons Derive gives for

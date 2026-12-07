@@ -87,57 +87,6 @@ func TestDeriveRefusesContentTypesAndConditional(t *testing.T) {
 	})
 }
 
-func TestNewHoldsContentTypesAndConditionalToTheDocument(t *testing.T) {
-	responses := func(op map[string]any) map[string]any { return op["responses"].(map[string]any) }
-	content := func(op map[string]any) map[string]any {
-		return responses(op)["200"].(map[string]any)["content"].(map[string]any)
-	}
-	for name, tc := range map[string]struct {
-		doc  func(t *testing.T) []byte
-		want string
-	}{
-		"a type the document lacks": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/poster", func(op map[string]any) { delete(content(op), "image/webp") })
-		}, `row "poster.get" answers image/webp, but the document's 200 does not declare it`},
-		"a type the row lacks": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/plain", func(op map[string]any) { content(op)["image/gif"] = map[string]any{} })
-		}, `row "poster.plain": the document's 200 declares image/gif, which is not one of the row's ContentTypes`},
-		"no 304 on a Conditional row": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/poster", func(op map[string]any) { delete(responses(op), "304") })
-		}, `row "poster.get" is Conditional, but the document's operation declares no 304`},
-		"a 304 with content": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/poster", func(op map[string]any) {
-				responses(op)["304"].(map[string]any)["content"] = map[string]any{"image/jpeg": map[string]any{}}
-			})
-		}, `row "poster.get": the document's 304 declares a body`},
-		"no If-None-Match on a Conditional row": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/poster", func(op map[string]any) { delete(op, "parameters") })
-		}, `row "poster.get" is Conditional, but the document's operation takes no If-None-Match header`},
-		"a required If-None-Match": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/poster", func(op map[string]any) {
-				op["parameters"].([]any)[0].(map[string]any)["required"] = true
-			})
-		}, `row "poster.get": the document's If-None-Match header parameter is required`},
-		"a 304 on a plain row": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/plain", func(op map[string]any) {
-				responses(op)["304"] = map[string]any{"description": "Not Modified"}
-			})
-		}, `row "poster.plain" is not Conditional, but the document's operation declares a 304`},
-		"If-None-Match on a plain row": {func(t *testing.T) []byte {
-			return editConditionalDoc(t, "/api/plain", func(op map[string]any) {
-				op["parameters"] = []any{map[string]any{"in": "header", "name": "if-none-match", "required": false, "schema": map[string]any{"type": "string"}}}
-			})
-		}, `row "poster.plain" is not Conditional, but the document's operation takes an If-None-Match header`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := httpwire.New(conditionalTable(), nil, httpwire.WithSchema(tc.doc(t)))
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("New = %v, want %q", err, tc.want)
-			}
-		})
-	}
-}
-
 // answers writes the status and ETag named by the request's Want header,
 // with a body on a 200.
 func answers(w http.ResponseWriter, r *http.Request) {

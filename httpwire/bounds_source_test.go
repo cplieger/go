@@ -16,9 +16,9 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// TestDocumentBoundsComeFromGoMethods holds each bound a test table's
-// document states on a row's own types to one of the type's bound methods,
-// so the Go type alone can check every request and answer.
+// TestDocumentBoundsComeFromGoMethods holds each bound, enum and oneOf a test
+// table's document states on a row's own types to one of the type's
+// methods, so the Go type alone can check every request and answer.
 func TestDocumentBoundsComeFromGoMethods(t *testing.T) {
 	read := func(name string) []byte {
 		b, err := os.ReadFile("testdata/openapi/" + name)
@@ -175,6 +175,9 @@ func (w *boundWalker) walk(t reflect.Type, v any, at string) {
 		}
 		return
 	}
+	if _, union := s["oneOf"]; union && !reflect.Zero(t).MethodByName("Cases").IsValid() {
+		w.fail(at, "a oneOf on %s, which has no Cases method", t)
+	}
 	for _, k := range []string{"anyOf", "oneOf"} {
 		alts, _ := s[k].([]any)
 		for _, alt := range alts {
@@ -267,6 +270,15 @@ func (w *boundWalker) check(t reflect.Type, s map[string]any, at string) {
 			w.fail(at, "%s %d on %s, which has no Bytes method", k, n, t)
 		case k == "x-min-bytes" && n != blo, k != "x-min-bytes" && n != bhi:
 			w.fail(at, "%s %d, but %s's Bytes is %d to %d", k, n, t, blo, bhi)
+		}
+	}
+	if enum, ok := s["enum"].([]any); ok {
+		m := reflect.Zero(t).MethodByName("Values")
+		switch {
+		case !m.IsValid():
+			w.fail(at, "an enum on %s, which has no Values method", t)
+		case fmt.Sprint(enum) != fmt.Sprint(m.Call(nil)[0].Interface()):
+			w.fail(at, "enum %v, but %s's Values is %v", enum, t, m.Call(nil)[0].Interface())
 		}
 	}
 	w.stated(t, s, at, "string", "Bytes", "x-min-bytes", "x-max-bytes")

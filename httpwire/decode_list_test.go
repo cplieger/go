@@ -136,47 +136,6 @@ func holdersParam(t *testing.T, edit func(p map[string]any)) []byte {
 	return b
 }
 
-func TestNewRefusesAQueryListTheDocumentDescribesOtherwise(t *testing.T) {
-	schema := func(p map[string]any) map[string]any { return p["schema"].(map[string]any) }
-	for name, tc := range map[string]struct {
-		edit func(p map[string]any)
-		want string
-	}{
-		"a scalar parameter":    {func(p map[string]any) { p["schema"] = map[string]any{"type": "string"} }, "array"},
-		"no maxItems":           {func(p map[string]any) { delete(schema(p), "maxItems") }, "maxItems 3"},
-		"another maxItems":      {func(p map[string]any) { schema(p)["maxItems"] = 4 }, "maxItems 3"},
-		"no minItems":           {func(p map[string]any) { delete(schema(p), "minItems") }, "minItems 1"},
-		"no style":              {func(p map[string]any) { delete(p, "style") }, "style form"},
-		"no explode":            {func(p map[string]any) { delete(p, "explode") }, "explode true"},
-		"another minItems":      {func(p map[string]any) { schema(p)["minItems"] = 2 }, "minItems 1"},
-		"explode false":         {func(p map[string]any) { p["explode"] = false }, "explode true"},
-		"another style":         {func(p map[string]any) { p["style"] = "pipeDelimited" }, "style"},
-		"explode not a boolean": {func(p map[string]any) { p["explode"] = "yes" }, "explode"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := httpwire.New(decodeTable(), nil, httpwire.WithSchema(holdersParam(t, tc.edit)))
-			if err == nil || !strings.Contains(err.Error(), `row "items.holders"`) && !strings.Contains(err.Error(), "ParseSchema") || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("New answered %v, want a refusal naming %q", err, tc.want)
-			}
-		})
-	}
-	t.Run("an array for a scalar field", func(t *testing.T) {
-		doc := holdersParam(t, func(map[string]any) {})
-		var m map[string]any
-		_ = json.Unmarshal(doc, &m)
-		params := m["paths"].(map[string]any)["/api/holders"].(map[string]any)["get"].(map[string]any)["parameters"].([]any)
-		for _, p := range params {
-			if p.(map[string]any)["name"] == "kind" {
-				p.(map[string]any)["schema"] = map[string]any{"type": "array", "maxItems": 3, "items": map[string]any{"type": "string"}}
-			}
-		}
-		doc, _ = json.Marshal(m)
-		if _, err := httpwire.New(decodeTable(), nil, httpwire.WithSchema(doc)); err == nil || !strings.Contains(err.Error(), `"kind"`) {
-			t.Errorf("New answered %v, want a refusal naming the kind parameter", err)
-		}
-	})
-}
-
 func TestDeriveRefusesQueryLists(t *testing.T) {
 	list := func(name string, params, query reflect.Type) func(*httpwire.Table) {
 		path := "/api/holders"

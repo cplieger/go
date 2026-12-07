@@ -91,7 +91,7 @@ func normServer(m map[string]any) {
 
 func normPathItem(m map[string]any) {
 	dropDocs(m)
-	for _, method := range methods {
+	for _, method := range []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"} {
 		member(m, method, normOperation)
 	}
 	eachItem(m, "servers", normServer)
@@ -151,8 +151,8 @@ func normEncoding(m map[string]any) {
 // The JSON Schema 2020-12 keywords whose values are subschemas, by shape;
 // definitions is the draft 7 name of $defs.
 var (
-	subschemaKeywords     = []string{kwItems, "additionalProperties", "propertyNames", "contains", "not", "if", "then", "else", "unevaluatedItems", "unevaluatedProperties", "contentSchema"}
-	subschemaListKeywords = []string{"allOf", "anyOf", "oneOf", "prefixItems", kwItems}
+	subschemaKeywords     = []string{"items", "additionalProperties", "propertyNames", "contains", "not", "if", "then", "else", "unevaluatedItems", "unevaluatedProperties", "contentSchema"}
+	subschemaListKeywords = []string{"allOf", "anyOf", "oneOf", "prefixItems", "items"}
 	subschemaMapKeywords  = []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
 )
 

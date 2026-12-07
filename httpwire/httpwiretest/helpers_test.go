@@ -107,11 +107,32 @@ type shape struct {
 	Kind   string `json:"kind"`
 }
 
+func (shape) Cases() (string, map[string]reflect.Type) {
+	return "kind", map[string]reflect.Type{
+		"circle": reflect.TypeFor[struct {
+			Radius int `json:"radius"`
+		}](),
+		"square": reflect.TypeFor[struct {
+			Side int `json:"side"`
+		}](),
+	}
+}
+
+type (
+	probeLabel string
+	probeState string
+	probeTags  []string
+)
+
+func (probeLabel) Bytes() (lo, hi int) { return 0, 8 }
+func (probeState) Values() []string    { return []string{"on", "off"} }
+func (probeTags) Count() (lo, hi int)  { return 1, 8 }
+
 type probe struct {
 	At    *time.Time `json:"at,omitempty"`
-	Name  string     `json:"name"`
-	State string     `json:"state"`
-	Tags  []string   `json:"tags"`
+	Name  probeLabel `json:"name"`
+	State probeState `json:"state"`
+	Tags  probeTags  `json:"tags"`
 	Shape shape      `json:"shape"`
 }
 

@@ -7,6 +7,8 @@ import (
 	"strconv"
 )
 
+const mediaJSON = "application/json"
+
 // DocumentEndpoint is the row serving the API's own OpenAPI document: a Raw
 // GET named name at /openapi.json under the table's Prefix, answering
 // application/json, admitting a. Bind it with DocumentBinding.

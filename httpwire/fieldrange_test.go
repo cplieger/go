@@ -123,7 +123,7 @@ func TestBinderFillsRange(t *testing.T) {
 		})
 	}
 	t.Run("the Go type alone refuses a string under its Bytes", func(t *testing.T) {
-		got := httpwire.CheckBodyAs(reflect.TypeFor[itemBody](), []byte(`{"code":"a"}`))
+		got := httpwire.CheckBodyAs(reflect.TypeFor[itemBody](), []byte(withItem(t, "code", `"a"`)))
 		want := httpwire.FieldRange{Min: bound(2), Max: bound(4), Of: httpwire.RangeBytes}
 		if len(got) != 1 || got[0].Path != "code" || got[0].Range == nil || !rangeEqual(*got[0].Range, want) {
 			t.Errorf("CheckBodyAs = %+v, want code=range %+v", got, want)

@@ -78,14 +78,13 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		check string
 		want  []string
 	}{
-		"an extra field":                    {s: body(`"name"`, `"extra":1,"name"`), want: []string{"extra"}},
 		"a missing required field":          {s: body(`"state":"on",`, ""), want: []string{`"state"`, "required"}},
 		"a value off its enum":              {s: body(`"on"`, `"dim"`), want: []string{`"state"`, "enum"}},
 		"a string a byte over its bound":    {s: body(`"p"`, `"123456789"`), want: []string{`"name"`, "range"}},
 		"a null under a count of one":       {s: body(`["x"]`, "null"), want: []string{`"tags"`, "required"}},
 		"an array under its count":          {s: body(`["x"]`, "[]"), want: []string{`"tags"`, "range"}},
-		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{"does not decode"}},
-		"a date-time off RFC 3339":          {s: body(`"name"`, `"at":"2026-11-15 10:00","name"`), want: []string{"does not decode"}},
+		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{`"at"`, "malformed"}},
+		"a date-time off RFC 3339":          {s: body(`"name"`, `"at":"2026-11-15 10:00","name"`), want: []string{`"at"`, "malformed"}},
 		"a body cut short":                  {s: script{body: goodProbe[:20]}, want: []string{`at ""`, "malformed"}},
 		"a union case with another's field": {s: body(`"radius":1`, `"radius":1,"side":2`), want: []string{"shape.side", "union"}},
 		"a union case with another's tag":   {s: body(`"circle"`, `"square"`), want: []string{"shape", "union"}},
@@ -99,7 +98,7 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		},
 		"an envelope of another media": {s: script{refuse: "probe_missing", header: map[string]string{"Content-Type": "text/plain"}}, want: []string{"error envelope is"}},
 		"a JSON body of another media": {s: script{body: goodProbe, header: map[string]string{"Content-Type": "text/plain"}}, want: []string{"Content-Type"}},
-		"no body":                      {s: script{}, want: []string{"decode"}},
+		"no body":                      {s: script{}, want: []string{"empty"}},
 		"trailing data":                {s: script{body: goodProbe + "{}"}, want: []string{`at ""`, "malformed"}},
 		"a Raw answer of another media": {
 			key: "GET /api/probe/file", row: "probe.file", check: "/api/probe/file",

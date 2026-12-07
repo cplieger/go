@@ -275,33 +275,6 @@ func TestNewRefusesTheDocument(t *testing.T) {
 		"no schema": {func(_ *testing.T, c *apiCase) { delete(c.opts, "schema") }, []string{
 			"New needs WithSchema: the table's committed OpenAPI document",
 		}},
-		"a document ParseSchema refuses": {func(_ *testing.T, c *apiCase) {
-			c.opts["schema"] = httpwire.WithSchema([]byte(`{"openapi": "3.1.0", "paths": {}, "webhooks": {}}`))
-		}, []string{"WithSchema: httpwire: ParseSchema", `"webhooks"`}},
-		"a row with no operation": {func(t *testing.T, c *apiCase) {
-			c.opts["schema"] = httpwire.WithSchema(editDoc(t, deleteOp("/api/jobs/{id}", "get")))
-		}, []string{`row "jobs.get" has no operation of that operationId in the document`}},
-		"an operation under another method": {func(t *testing.T, c *apiCase) {
-			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-				item := paths["/api/jobs/{id}"].(map[string]any)
-				item["put"] = item["get"]
-				delete(item, "get")
-			}))
-		}, []string{`row "jobs.get" is GET /api/jobs/{id}, but the document's operation is PUT /api/jobs/{id}`}},
-		"an operation under another path": {func(t *testing.T, c *apiCase) {
-			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-				paths["/api/job/{id}"] = paths["/api/jobs/{id}"]
-				delete(paths, "/api/jobs/{id}")
-			}))
-		}, []string{`row "jobs.get" is GET /api/jobs/{id}, but the document's operation is GET /api/job/{id}`}},
-		"an operation with no row": {func(t *testing.T, c *apiCase) {
-			c.opts["schema"] = httpwire.WithSchema(editDoc(t, func(paths map[string]any) {
-				paths["/api/extra"] = map[string]any{"get": map[string]any{
-					"operationId": "jobs.extra",
-					"responses":   map[string]any{"204": map[string]any{"description": "No Content"}},
-				}}
-			}))
-		}, []string{`the document's operation "jobs.extra" (GET /api/extra) has no row`}},
 	})
 }
 
@@ -324,40 +297,6 @@ func param(in, name string, required bool) map[string]any {
 	return map[string]any{"in": in, "name": name, "required": required, "schema": map[string]any{"type": "string"}}
 }
 
-func TestNewRefusesADocumentOffTheRowTypes(t *testing.T) {
-	doc := func(f func(map[string]any)) func(*testing.T, *apiCase) {
-		return func(t *testing.T, c *apiCase) { c.opts["schema"] = httpwire.WithSchema(editDoc(t, f)) }
-	}
-	runNewRefusals(t, map[string]newRefusal{
-		"a query field the document lacks": {doc(setParams("/api/jobs", "get")), []string{
-			`row "jobs.list": Query field "state" has no query parameter in the document`,
-		}},
-		"a query parameter no field reads": {doc(setParams("/api/jobs", "get", param("query", "state", false), param("query", "page", false))), []string{
-			`row "jobs.list": the document's query parameter "page" is no Query field`,
-		}},
-		"a query parameter required for an optional field": {doc(setParams("/api/jobs", "get", param("query", "state", true))), []string{
-			`row "jobs.list": Query field "state" is optional, but the document's parameter is required`,
-		}},
-		"a path parameter the document lacks": {doc(setParams("/api/jobs/{id}", "get")), []string{
-			`row "jobs.get": Params field "id" has no path parameter in the document`,
-		}},
-		"a path parameter the document leaves optional": {doc(setParams("/api/jobs/{id}", "get", param("path", "id", false))), []string{
-			`a path parameter is required (OpenAPI 3.1 section 4.8.12.2)`,
-		}},
-		"a request body the document lacks": {doc(func(paths map[string]any) { delete(opOf(paths, "/api/jobs", "post"), "requestBody") }), []string{
-			`row "jobs.start": the row takes a application/json request body, but the document's operation has none`,
-		}},
-		"a request body the document leaves optional": {doc(func(paths map[string]any) {
-			opOf(paths, "/api/jobs", "post")["requestBody"].(map[string]any)["required"] = false
-		}), []string{`row "jobs.start": the document's request body is not required, but the row always takes one`}},
-		"a request body the row lacks": {doc(func(paths map[string]any) {
-			opOf(paths, "/api/sso", "get")["requestBody"] = map[string]any{
-				"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object"}}},
-			}
-		}), []string{`row "auth.sso": the document's operation has a request body, but the row takes none`}},
-	})
-}
-
 func TestNewIncludesDeriveRefusals(t *testing.T) {
 	runNewRefusals(t, map[string]newRefusal{
 		"an empty Summary": {func(_ *testing.T, c *apiCase) { row(c.tb, "jobs.list").Summary = "" }, []string{`row "jobs.list": Summary is empty`}},
@@ -375,7 +314,7 @@ func TestNewListsEveryRefusalInOneError(t *testing.T) {
 	delete(c.binds, "jobs.get")
 	delete(c.opts, "guard")
 	row(c.tb, "jobs.list").Summary = ""
-	c.opts["schema"] = httpwire.WithSchema(editDoc(t, deleteOp("/api/sso", "get")))
+	row(c.tb, "jobs.start").Codes = append(row(c.tb, "jobs.start").Codes, "invalid_body")
 	_, err := c.build()
 	if err == nil {
 		t.Fatal("New accepted the table")
@@ -386,7 +325,7 @@ func TestNewListsEveryRefusalInOneError(t *testing.T) {
 	}
 	for _, w := range []string{
 		`row "jobs.get" has no binding`, "needs WithGuard", `row "jobs.list": Summary is empty`,
-		`row "auth.sso" has no operation`,
+		`row "jobs.start": the row's own code "invalid_body"`,
 	} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("error does not hold %q:\n%v", w, err)

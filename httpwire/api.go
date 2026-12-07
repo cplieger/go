@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,10 +11,8 @@ import (
 	"maps"
 	"net/http"
 	"net/textproto"
-	"reflect"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,7 +26,6 @@ type API struct {
 	table  *Table
 	mux    *http.ServeMux
 	logger *slog.Logger
-	schema *Schema
 	sealer *sealed.Sealer
 	idem   *keyedRuns
 	// scripts answer named rows in place of the binder: httpwiretest's own
@@ -61,7 +57,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	c := &newChecker{t: d, o: &o, errs: errs}
 	bound := c.bindings(bs)
 	c.options()
-	schema := c.document()
+	c.document()
 	s := c.sealer()
 	lim, keyed := c.idempotency()
 	if len(c.errs) > 0 {
@@ -72,7 +68,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 		return nil, err
 	}
 	a := &API{
-		table: d, logger: o.logger, schema: schema, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
+		table: d, logger: o.logger, sealer: s, version: WireVersion(o.schema), o: o, mux: http.NewServeMux(),
 		idem: newKeyedRuns(o.idem, lim, mark),
 	}
 	for i := range d.Endpoints {
@@ -501,14 +497,14 @@ func (a *API) wireBody(r *http.Request, ep *Endpoint, d *decoded) ([]byte, *Erro
 // later release refuses still replays its record.
 func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Params != nil {
-		v, ok := a.decodePath(r, ep)
+		v, ok := decodePath(r, ep)
 		if !ok {
 			return &Error{Code: codeInvalidPath, Message: "no resource matches the path"}
 		}
 		d.params = v
 	}
 	if ep.Query != nil {
-		v, fields := a.decodeQuery(r, ep)
+		v, fields := decodeQuery(r, ep)
 		if len(fields) > 0 {
 			return &Error{Code: "bad_query", Message: "the query does not match this request", Fields: fields}
 		}
@@ -887,370 +883,10 @@ func (c *newChecker) sealer() *sealed.Sealer {
 	return c.o.sealer
 }
 
-// document parses WithSchema's document and matches its operations with
-// the table's rows, one to one.
-func (c *newChecker) document() *Schema {
+// document refuses a New given no WithSchema: the document the API serves
+// and hashes into its wire version.
+func (c *newChecker) document() {
 	if !c.o.schemaSet {
 		c.fail("New needs WithSchema: the table's committed OpenAPI document")
-		return nil
-	}
-	s, err := ParseSchema(c.o.schema)
-	if err != nil {
-		c.fail("WithSchema: %w", err)
-		return nil
-	}
-	c.schemes(s)
-	names := map[string]bool{}
-	for i := range c.t.Endpoints {
-		ep := &c.t.Endpoints[i]
-		names[ep.Name] = true
-		op := s.ops[ep.Name]
-		switch {
-		case op == nil:
-			c.fail("row %q has no operation of that operationId in the document", ep.Name)
-		case op.method != ep.Method || op.path != c.t.Prefix+ep.Path:
-			c.fail("row %q is %s, but the document's operation is %s %s", ep.Name, pattern(c.t.Prefix, ep), op.method, op.path)
-		default:
-			c.security(ep, op, s)
-			c.successes(ep, op)
-			if c.t.Catalog != nil {
-				c.errorCodes(ep, op)
-			}
-			c.shapes(ep, op)
-			c.keyedHeaders(ep, op)
-			c.idempotencyPolicy(ep, op)
-			c.rawContent(ep, op)
-			c.conditionalParts(ep, op)
-			c.decodedParts(ep, op)
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(s.ops)) {
-		if !names[id] {
-			c.fail("the document's operation %q (%s %s) has no row", id, s.ops[id].method, s.ops[id].path)
-		}
-	}
-	return s
-}
-
-// successes matches op's success statuses (2xx, and 3xx but 304, which
-// conditionalParts holds) with the row's, one to one, each with a body
-// exactly where the row answers one, so a generated client reads every
-// success the row answers and only those.
-func (c *newChecker) successes(ep *Endpoint, op *operation) {
-	want := map[int]bool{primaryStatus(ep): true}
-	for _, s := range ep.Successes {
-		want[s.Status] = true
-	}
-	for _, st := range slices.Sorted(maps.Keys(op.responses)) {
-		if st >= 200 && st < 400 && st != http.StatusNotModified && !want[st] {
-			c.fail("row %q answers no %d, but the document's operation declares it", ep.Name, st)
-		}
-	}
-	for _, st := range slices.Sorted(maps.Keys(want)) {
-		r := op.responses[st]
-		switch body := successBody(ep, st); {
-		case r == nil:
-			c.fail("row %q answers %d, but the document's operation does not declare it", ep.Name, st)
-		case body && len(r.media) == 0:
-			c.fail("row %q answers %d with a body, but the document's %d declares none", ep.Name, st, st)
-		case !body && len(r.media) > 0:
-			c.fail("row %q answers %d with no body, but the document's %d declares one", ep.Name, st, st)
-		}
-	}
-}
-
-// errorCodes holds each x-error-codes entry the document publishes to the
-// row and the catalog: a code of its union, at its status, with no_effect
-// and pre_lookup the catalog's flags (absent is false), since a client
-// decides whether to resend from them.
-func (c *newChecker) errorCodes(ep *Endpoint, op *operation) {
-	for _, st := range slices.Sorted(maps.Keys(op.responses)) {
-		r := op.responses[st]
-		for _, code := range slices.Sorted(maps.Keys(r.codes)) {
-			e, ec := r.codes[code], httpserver.ErrorCode(code)
-			spec, ok := c.t.Catalog.Lookup(ec)
-			switch {
-			case !ok || !slices.Contains(ep.Errors, ec):
-				c.fail("row %q: the document publishes %q, which is not in the row's union", ep.Name, code)
-				continue
-			case spec.Status != st || publishedInt(e["status"], st) != st:
-				c.fail("row %q: the document publishes %q at %d, but the catalog answers it at %d", ep.Name, code, st, spec.Status)
-			}
-			c.codeFlags(ep, code, e, spec.NoEffect, c.t.Catalog.PreLookup(ec))
-		}
-	}
-}
-
-// codeFlags holds a published entry's no_effect and pre_lookup to the
-// catalog's, an absent flag false.
-func (c *newChecker) codeFlags(ep *Endpoint, code string, e map[string]any, noEffect, preLookup bool) {
-	for _, flag := range []struct {
-		name string
-		want bool
-	}{{"no_effect", noEffect}, {"pre_lookup", preLookup}} {
-		v, has := e[flag.name]
-		if !has {
-			v = false
-		}
-		if v != flag.want {
-			c.fail("row %q: the document publishes %q with %s %v, but the catalog's is %v", ep.Name, code, flag.name, v, flag.want)
-		}
-	}
-}
-
-// publishedInt is a document's integer v, def when absent.
-func publishedInt(v any, def int) int {
-	n, ok := v.(json.Number)
-	if !ok {
-		return def
-	}
-	i, err := n.Int64()
-	if err != nil {
-		return -1
-	}
-	return int(i)
-}
-
-// successBody reports whether ep's success at st has a body.
-func successBody(ep *Endpoint, st int) bool {
-	switch ep.Kind {
-	case JSON:
-		_, body := declaredStatus(ep, st)
-		return body
-	case Redirect:
-		return false
-	}
-	return st != http.StatusNoContent
-}
-
-// keyedHeaders holds a Keyed row's operation to the headers the binder
-// requires of it, each a required header parameter.
-func (c *newChecker) keyedHeaders(ep *Endpoint, op *operation) {
-	if !ep.Keyed {
-		return
-	}
-	for _, h := range []string{headerIdempotencyKey, headerWireVersion} {
-		if p := op.params[paramKeyOf(inHeader, h)]; p == nil || !p.required {
-			c.fail("row %q is Keyed, but the document's operation does not require the %s header", ep.Name, h)
-		}
-	}
-}
-
-// rawContent matches a Raw row's ContentTypes with the media types its
-// primary response declares, one to one.
-func (c *newChecker) rawContent(ep *Endpoint, op *operation) {
-	if ep.Kind != Raw {
-		return
-	}
-	status := primaryStatus(ep)
-	declared := map[string]bool{}
-	if r := op.responses[status]; r != nil {
-		for _, m := range r.media {
-			declared[m] = true
-		}
-	}
-	want := map[string]bool{}
-	for _, t := range ep.ContentTypes {
-		m := mediaOf(t)
-		want[m] = true
-		if !declared[m] {
-			c.fail("row %q answers %s, but the document's %d does not declare it", ep.Name, m, status)
-		}
-	}
-	for _, m := range slices.Sorted(maps.Keys(declared)) {
-		if !want[m] {
-			c.fail("row %q: the document's %d declares %s, which is not one of the row's ContentTypes", ep.Name, status, m)
-		}
-	}
-}
-
-// conditionalParts matches a Conditional row with a bodiless 304 and an
-// optional If-None-Match header parameter in op, and any other row with
-// neither.
-func (c *newChecker) conditionalParts(ep *Endpoint, op *operation) {
-	notModified := op.responses[http.StatusNotModified]
-	inm := op.params[paramKeyOf(inHeader, headerIfNoneMatch)]
-	if !ep.Conditional {
-		if notModified != nil {
-			c.fail("row %q is not Conditional, but the document's operation declares a 304", ep.Name)
-		}
-		if inm != nil {
-			c.fail("row %q is not Conditional, but the document's operation takes an If-None-Match header", ep.Name)
-		}
-		return
-	}
-	switch {
-	case notModified == nil:
-		c.fail("row %q is Conditional, but the document's operation declares no 304", ep.Name)
-	case len(notModified.media) > 0:
-		c.fail("row %q: the document's 304 declares a body, which a 304 never has", ep.Name)
-	}
-	switch {
-	case inm == nil:
-		c.fail("row %q is Conditional, but the document's operation takes no If-None-Match header", ep.Name)
-	case inm.required:
-		c.fail("row %q: the document's If-None-Match header parameter is required, but a client sends one only with an ETag it holds", ep.Name)
-	}
-}
-
-// idempotencyPolicy holds a Keyed row's x-idempotency to the policy the
-// binder enforces, so a client never resends past a window the server has
-// shortened; any other row's operation carries none.
-func (c *newChecker) idempotencyPolicy(ep *Endpoint, op *operation) {
-	want := publishedPolicy(ep)
-	switch {
-	case want == nil && op.idempotency != nil:
-		c.fail("row %q is not Keyed, but the document's operation carries x-idempotency", ep.Name)
-	case want != nil && !jsonEqual(op.idempotency, want):
-		got, _ := json.Marshal(op.idempotency)
-		exp, _ := json.Marshal(want)
-		c.fail("row %q: the document's x-idempotency is %s, but the row's policy is %s", ep.Name, got, exp)
-	}
-}
-
-// publishedPolicy is PolicyOf's answer as the decoded JSON value New
-// compares a document's x-idempotency with; nil on a row that is not Keyed.
-func publishedPolicy(ep *Endpoint) map[string]any {
-	p, ok := PolicyOf(ep)
-	if !ok {
-		return nil
-	}
-	v := map[string]any{
-		"window_s":   json.Number(strconv.FormatInt(p.WindowS, 10)),
-		"scope":      p.Scope,
-		"concurrent": p.Concurrent,
-		"kept":       p.Kept,
-	}
-	if p.Result != "" {
-		v["result"] = p.Result
-	}
-	return v
-}
-
-// decodedParts matches what the binder decodes on ep with what op declares:
-// each Params, Query and Headers field a parameter, required as the field
-// is, no other path or query parameter, and the request body ep's kind
-// takes. Other header parameters stay, since the document declares the ones
-// the binder reads itself (Idempotency-Key, Wire-Version). A mismatch would
-// refuse every request at run time.
-func (c *newChecker) decodedParts(ep *Endpoint, op *operation) {
-	at := fmt.Sprintf("row %q", ep.Name)
-	declared := map[paramKey]bool{}
-	c.fieldParams(at, ep.Params, inPath, op, declared)
-	c.fieldParams(at, ep.Query, inQuery, op, declared)
-	if ep.Headers != nil {
-		fields, _ := headerFields(ep.Headers, c.t.ClientHeader)
-		c.paramsOf(at, fields, inHeader, op, declared)
-	}
-	for _, key := range slices.SortedFunc(maps.Keys(op.params), func(x, y paramKey) int {
-		return cmp.Or(cmp.Compare(x.in, y.in), cmp.Compare(x.name, y.name))
-	}) {
-		if (key.in == inPath || key.in == inQuery) && !declared[key] {
-			c.fail("%s: the document's %s parameter %q is no %s field", at, key.in, key.name, partOf[key.in])
-		}
-	}
-	c.ifMatchParam(at, ep, op)
-	c.requestBody(at, ep, op)
-}
-
-// requestBody matches op's request body with ep's: none, a required
-// application/json body for a Request, or a required body of exactly the
-// RequestTypes media types.
-func (c *newChecker) requestBody(at string, ep *Endpoint, op *operation) {
-	want := make([]string, 0, len(ep.RequestTypes)+1)
-	if ep.Request != nil {
-		want = append(want, mediaJSON)
-	}
-	for _, t := range ep.RequestTypes {
-		want = append(want, mediaOf(t))
-	}
-	switch rb := op.request; {
-	case rb == nil && len(want) > 0:
-		c.fail("%s: the row takes a %s request body, but the document's operation has none", at, strings.Join(want, " or "))
-	case rb == nil:
-	case len(want) == 0:
-		c.fail("%s: the document's operation has a request body, but the row takes none", at)
-	case !rb.required:
-		c.fail("%s: the document's request body is not required, but the row always takes one", at)
-	case !slices.Equal(slices.Sorted(slices.Values(rb.media)), slices.Sorted(slices.Values(want))):
-		c.fail("%s: the document's request body declares %s, but the row takes %s", at, strings.Join(rb.media, ", "), strings.Join(want, ", "))
-	case ep.Request != nil && rb.schema == nil:
-		c.fail("%s: the row decodes a Request, but the document's application/json request body has no schema", at)
-	}
-}
-
-var partOf = map[string]string{inPath: partParams, inQuery: partQuery, inHeader: partHeaders}
-
-// ifMatchParam matches an IfMatch row with a required If-Match header
-// parameter in op, and any other row with none; header names are
-// case-insensitive (RFC 9110 section 5.1).
-func (c *newChecker) ifMatchParam(at string, ep *Endpoint, op *operation) {
-	var found []*param
-	for key, p := range op.params {
-		if key.in == inHeader && strings.EqualFold(key.name, headerIfMatch) {
-			found = append(found, p)
-		}
-	}
-	switch {
-	case !ep.IfMatch && len(found) > 0:
-		c.fail("%s: the document's operation takes an If-Match header, but the row is not IfMatch", at)
-	case !ep.IfMatch:
-	case len(found) != 1:
-		c.fail("%s: an IfMatch row's operation declares one If-Match header parameter, not %d", at, len(found))
-	case !found[0].required:
-		c.fail("%s: the document's If-Match header parameter is not required, but the row always reads one", at)
-	}
-}
-
-// listParam matches a query list field with an array parameter of its
-// Count sent once per element, and any other field with no array.
-func (c *newChecker) listParam(at string, f *textField, p *param) {
-	n := p.schema.final()
-	isArray := n.types == typeArray
-	if !f.list {
-		if isArray {
-			c.fail("%s: Query field %q is one value, but the document's parameter is an array", at, f.name)
-		}
-		return
-	}
-	m, _ := methodOf[counted](f.typ)
-	lo, hi := m.Count()
-	switch {
-	case !isArray:
-		c.fail("%s: Query field %q is a list, but the document's parameter is not an array", at, f.name)
-	case n.maxItems != hi || max(n.minItems, 0) != lo:
-		c.fail("%s: Query field %q takes minItems %d and maxItems %d, but the document's parameter says %d and %d",
-			at, f.name, lo, hi, n.minItems, n.maxItems)
-	case !p.form:
-		c.fail("%s: Query field %q is sent once per value, so the document's parameter needs style form and explode true", at, f.name)
-	}
-}
-
-// fieldParams matches each field of t, decoded from the in parameters, with
-// op's parameter of its name, marking it in declared.
-func (c *newChecker) fieldParams(at string, t reflect.Type, in string, op *operation, declared map[paramKey]bool) {
-	if t == nil {
-		return
-	}
-	fields, _ := textFields(t)
-	c.paramsOf(at, fields, in, op, declared)
-}
-
-// paramsOf matches each field, decoded from the in parameters, with op's
-// parameter of its name, marking it in declared.
-func (c *newChecker) paramsOf(at string, fields []textField, in string, op *operation, declared map[paramKey]bool) {
-	for _, f := range fields {
-		key := paramKeyOf(in, f.name)
-		declared[key] = true
-		switch p := op.params[key]; {
-		case p == nil:
-			c.fail("%s: %s field %q has no %s parameter in the document", at, partOf[in], f.name, in)
-		case f.optional && p.required:
-			c.fail("%s: %s field %q is optional, but the document's parameter is required", at, partOf[in], f.name)
-		case !f.optional && !p.required:
-			c.fail("%s: %s field %q is required, but the document's parameter is optional", at, partOf[in], f.name)
-		default:
-			c.listParam(at, &f, p)
-		}
 	}
 }

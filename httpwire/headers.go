@@ -155,13 +155,13 @@ func (a *API) sentHeaders(r *http.Request, ep *Endpoint) map[string][]string {
 
 // decodeHeaders parses ep's Headers from r's header, or answers one entry
 // per refused header: missing when required, given twice, or whose value
-// does not parse or fails its schema. A header no field names is ignored.
+// does not parse. A header no field names is ignored.
 func (a *API) decodeHeaders(r *http.Request, ep *Endpoint) (value any, refused []FieldError) {
 	hv := reflect.New(ep.Headers).Elem()
 	fields, _ := headerFields(ep.Headers, a.table.ClientHeader)
 	var c checker
 	for _, f := range fields {
-		if refused := a.textValue(hv, ep, inHeader, &f, r.Header.Values(f.name)); refused != nil {
+		if refused := textValue(hv, inHeader, &f, r.Header.Values(f.name)); refused != nil {
 			c.addField(refusalAt(f.typ, f.name, refused))
 		}
 	}
@@ -196,14 +196,14 @@ func textSchema(t reflect.Type) map[string]any {
 	s := map[string]any{}
 	switch {
 	case isTextType(t) || t.Kind() == reflect.String:
-		s["type"], s["pattern"] = typeNameString, PatternHeader
+		s["type"], s["pattern"] = "string", PatternHeader
 	case t.Kind() == reflect.Bool:
-		s["type"] = typeNameBoolean
+		s["type"] = "boolean"
 	case t.Kind() == reflect.Uint64:
-		s["type"], s["minimum"], s["maximum"] = typeNameInteger, int64(0), uint64(math.MaxUint64)
+		s["type"], s["minimum"], s["maximum"] = "integer", int64(0), uint64(math.MaxUint64)
 	default:
 		lo, hi := rangeOf(t)
-		s["type"], s["minimum"], s["maximum"] = typeNameInteger, lo, hi
+		s["type"], s["minimum"], s["maximum"] = "integer", lo, hi
 	}
 	if b, ok := methodOf[byteBound](t); ok {
 		lo, hi := b.Bytes()

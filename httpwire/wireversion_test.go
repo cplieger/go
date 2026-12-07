@@ -85,12 +85,6 @@ func under(base []string, more ...string) []string {
 	return append(slices.Clone(base), more...)
 }
 
-func TestWireVersionFixtureParses(t *testing.T) {
-	if _, err := httpwire.ParseSchema(wireFixture(t)); err != nil {
-		t.Fatalf("ParseSchema: %v", err)
-	}
-}
-
 func TestWireVersionKeepsWordsOnlyEdits(t *testing.T) {
 	doc := wireFixture(t)
 	want := httpwire.WireVersion(doc)

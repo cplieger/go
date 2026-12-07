@@ -917,8 +917,11 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 		}
 	}
 	for _, code := range own {
-		if c.t.Catalog.PreLookup(code) {
+		switch {
+		case c.t.Catalog.PreLookup(code):
 			c.fail("%s: the row's own code %q is PreLookup, which a handler's answer never is", at, code)
+		case code == codeInvalidBody || code == codeInvalidPath:
+			c.fail("%s: the row's own code %q is the binder's typed-stage refusal, which a handler never answers", at, code)
 		}
 	}
 }

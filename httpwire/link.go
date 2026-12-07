@@ -1,7 +1,9 @@
 package httpwire
 
 import (
+	"fmt"
 	"net/http"
+	"reflect"
 
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
@@ -9,7 +11,7 @@ import (
 func init() {
 	wirelink.Inspect = func(v any) wirelink.Built {
 		a, _ := v.(*API)
-		return wirelink.Built{Schema: a.schema, Guard: a.o.guard, Version: a.version}
+		return wirelink.Built{Guard: a.o.guard, Version: a.version}
 	}
 	wirelink.Primary = func(v any) int {
 		ep, _ := v.(*Endpoint)
@@ -26,6 +28,23 @@ func init() {
 		return stubBinding(ep)
 	}
 	wirelink.PageProblem = pageProblem
+	wirelink.Answer = func(t reflect.Type, body []byte, at string) []string {
+		refused := []FieldError{}
+		if f := wireJSON(body); f != nil {
+			refused = append(refused, *f)
+		} else {
+			_, refused, _ = decodeAs(t, body, true)
+		}
+		out := make([]string, len(refused))
+		for i, f := range refused {
+			path := at
+			if f.Path != "" {
+				path = memberPath(at, f.Path)
+			}
+			out[i] = fmt.Sprintf("at %q: %s (%s)", path, f.Message, f.Code)
+		}
+		return out
+	}
 	wirelink.AllowKeyed = func() any { return withKeyed() }
 	wirelink.Script = func(v any, h http.Handler, rows ...string) {
 		a, _ := v.(*API)

@@ -5,8 +5,10 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +22,15 @@ type (
 	// refuser names the field code a refused value of the type answers, in
 	// place of the field-code map's.
 	refuser interface{ Refusal() string }
+	// enumerated lists every value a string or TextUnmarshaler type takes, in
+	// the order a document lists them.
+	enumerated interface{ Values() []string }
+	// unioned names a struct's tag member and, per tag value, the struct
+	// whose JSON members that case takes besides the tag; a member the
+	// union type holds as json.RawMessage may take its own type there.
+	unioned interface {
+		Cases() (tag string, cases map[string]reflect.Type)
+	}
 )
 
 // The parameter places the binder decodes, and the Endpoint fields they fill.
@@ -27,7 +38,6 @@ const (
 	inPath      = "path"
 	inQuery     = "query"
 	inHeader    = "header"
-	inCookie    = "cookie"
 	partParams  = "Params"
 	partQuery   = "Query"
 	partHeaders = "Headers"
@@ -36,6 +46,7 @@ const (
 var (
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	rawMessageType      = reflect.TypeFor[json.RawMessage]()
 )
 
 // methodOf answers t's methods of interface I, every one taking no
@@ -271,10 +282,84 @@ func typeSizeProblem(t reflect.Type) string {
 	return ""
 }
 
+// valuesProblem says why t's Values cannot be the values it takes: on a
+// type the decode does not read as text, none, one twice, or one the type
+// itself refuses.
+func valuesProblem(t reflect.Type) string {
+	e, ok := methodOf[enumerated](t)
+	if !ok {
+		return ""
+	}
+	if t.Kind() != reflect.String && !isTextType(t) {
+		return fmt.Sprintf("type %s has Values, which only a string or TextUnmarshaler type takes", t)
+	}
+	vals := e.Values()
+	if len(vals) == 0 {
+		return fmt.Sprintf("type %s has Values listing no value", t)
+	}
+	seen := map[string]bool{}
+	for _, v := range vals {
+		if seen[v] {
+			return fmt.Sprintf("type %s has Values listing %q twice", t, v)
+		}
+		seen[v] = true
+		if parseText(reflect.New(t).Elem(), v) != nil {
+			return fmt.Sprintf("type %s has Values listing %q, which its type refuses", t, v)
+		}
+	}
+	return ""
+}
+
+// unionProblem says why t's Cases cannot be checked: a tag that is no
+// string member of t, no case, or a case member t does not decode as that
+// type.
+func unionProblem(t reflect.Type) string {
+	u, ok := methodOf[unioned](t)
+	if !ok || t.Kind() != reflect.Struct {
+		return ""
+	}
+	tag, cases := u.Cases()
+	members := jsonMembers(t)
+	if m, ok := members[tag]; !ok || deref(m.t).Kind() != reflect.String {
+		return fmt.Sprintf("type %s has Cases tagged %q, which is no string member of it", t, tag)
+	}
+	if len(cases) == 0 {
+		return fmt.Sprintf("type %s has Cases listing no case", t)
+	}
+	for _, v := range slices.Sorted(maps.Keys(cases)) {
+		ct := cases[v]
+		if ct == nil || ct.Kind() != reflect.Struct {
+			return fmt.Sprintf("type %s has case %q of type %v, which is no struct", t, v, ct)
+		}
+		cm := jsonMembers(ct)
+		for _, name := range slices.Sorted(maps.Keys(cm)) {
+			own, ok := members[name]
+			switch {
+			case name == tag:
+				return fmt.Sprintf("type %s has case %q with member %q, its tag", t, v, name)
+			case !ok:
+				return fmt.Sprintf("type %s has case %q with member %q, which it does not decode", t, v, name)
+			case deref(own.t) != deref(cm[name].t) && own.t != rawMessageType:
+				return fmt.Sprintf("type %s has case %q with member %q of type %s, but it decodes %s", t, v, name, cm[name].t, own.t)
+			}
+		}
+	}
+	return ""
+}
+
+func deref(t reflect.Type) reflect.Type {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), ambiguousProblem(t)} {
+		for _, p := range []string{
+			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), ambiguousProblem(t), valuesProblem(t), unionProblem(t),
+		} {
 			if p != "" {
 				out = append(out, p)
 			}
@@ -288,7 +373,7 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t)} {
+		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t), valuesProblem(t), unionProblem(t)} {
 			if p != "" {
 				out = append(out, p)
 			}
@@ -308,15 +393,33 @@ func typeProblems(t reflect.Type, seen map[reflect.Type]bool, check func(reflect
 	}
 	seen[t] = true
 	out := check(t)
+	for _, next := range reached(t) {
+		out = append(out, typeProblems(next, seen, check)...)
+	}
+	return out
+}
+
+// reached is the types t's values hold: its exported and embedded fields'
+// types, its element type, and its union cases' structs.
+func reached(t reflect.Type) []reflect.Type {
+	var out []reflect.Type
 	switch t.Kind() {
 	case reflect.Struct:
 		for f := range t.Fields() {
 			if f.IsExported() || f.Anonymous {
-				out = append(out, typeProblems(f.Type, seen, check)...)
+				out = append(out, f.Type)
 			}
 		}
 	case reflect.Slice, reflect.Array, reflect.Map:
-		out = append(out, typeProblems(t.Elem(), seen, check)...)
+		out = append(out, t.Elem())
+	}
+	if u, ok := methodOf[unioned](t); ok {
+		_, cases := u.Cases()
+		for _, v := range slices.Sorted(maps.Keys(cases)) {
+			if ct := cases[v]; ct != nil {
+				out = append(out, ct)
+			}
+		}
 	}
 	return out
 }

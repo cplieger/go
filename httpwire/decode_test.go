@@ -33,6 +33,7 @@ type (
 )
 
 func (itemKind) Bytes() (lo, hi int)  { return 0, 16 }
+func (itemKind) Values() []string     { return []string{"book", "disc"} }
 func (shortCode) Bytes() (lo, hi int) { return 2, 4 }
 func (itemNum) Range() (lo, hi int64) { return 1, 100 }
 func (bigNum) Range() (lo, hi int64)  { return 0, 1 << 53 }
@@ -48,6 +49,10 @@ func (k *keyList) UnmarshalText(b []byte) error {
 	}
 	*k = keyList(b)
 	return nil
+}
+
+func (shape) Cases() (tag string, cases map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"circle": reflect.TypeFor[circleCase](), "square": reflect.TypeFor[squareCase]()}
 }
 
 func (p *parity) UnmarshalJSON(b []byte) error {
@@ -81,6 +86,12 @@ type (
 		Radius *int64 `json:"radius,omitempty"`
 		Side   *int64 `json:"side,omitempty"`
 		Type   string `json:"type"`
+	}
+	circleCase struct {
+		Radius int64 `json:"radius"`
+	}
+	squareCase struct {
+		Side int64 `json:"side"`
 	}
 	itemBody struct {
 		Slots  map[int64]label  `json:"slots,omitempty"`
@@ -361,39 +372,37 @@ func TestDecodeBody(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
 		want []string
-		// schemaToo marks a case CheckBody answers alike on the same bytes.
-		schemaToo bool
 	}{
-		"an empty body":                      {"", []string{"=required"}, true},
-		"not JSON":                           {"{", []string{"=malformed"}, true},
-		"two values":                         {validItem + " {}", []string{"=malformed"}, true},
-		"not an object":                      {"[]", []string{"=malformed"}, true},
-		"an unknown field":                   {withItem(t, "zz", "1"), []string{"zz=unknown"}, true},
-		"a required field sent as null":      {withItem(t, "name", "null"), []string{"name=required"}, true},
-		"a required field missing":           {withItem(t, "name", ""), []string{"name=required"}, true},
-		"a string a byte over its Bytes":     {withItem(t, "name", `"abcdefghi"`), []string{"name=range"}, true},
-		"a value outside its enum":           {withItem(t, "kind", `"tape"`), []string{"kind=enum"}, true},
-		"a field of another union case":      {withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), []string{"shape.side=union"}, true},
-		"a union tag naming no case":         {withItem(t, "shape", `{"type":"oval","radius":1}`), []string{"shape.type=union"}, true},
-		"a ,string integer off its grammar":  {withItem(t, "copies", `"5x"`), []string{"copies=pattern"}, true},
-		"a ,string integer over Range":       {withItem(t, "copies", `"101"`), []string{"copies=range"}, false},
-		"a ,string integer past int64":       {withItem(t, "copies", `"99999999999999999999"`), []string{"copies=range"}, false},
-		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots.x=pattern"}, true},
-		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots.0=malformed"}, false},
-		"an integer a unit over Range":       {withItem(t, "size", "9007199254740993"), []string{"size=range"}, true},
-		"a fraction under integer":           {withItem(t, "n", "1.5"), []string{"n=malformed"}, true},
-		"an integer below Range":             {withItem(t, "n", "0"), []string{"n=range"}, true},
-		"a wrong JSON type":                  {withItem(t, "n", `"1"`), []string{"n=malformed"}, true},
-		"a null under a Count from 1":        {withItem(t, "tags", "null"), []string{"tags=required"}, true},
-		"too few items":                      {withItem(t, "tags", "[]"), []string{"tags=range"}, true},
-		"too many items":                     {withItem(t, "tags", `["a","b","c","d"]`), []string{"tags=range"}, true},
-		"an item over its Bytes":             {withItem(t, "tags", `["a","abcdefghi"]`), []string{"tags[1]=range"}, true},
-		"a text its type refuses":            {withItem(t, "keys", `"A"`), []string{"keys=key_list"}, false},
-		"a value its own decoder refuses":    {withItem(t, "even", "3"), []string{"even=malformed"}, false},
-		"an int8 past its range":             {withItem(t, "small", "128"), []string{"small=range"}, true},
-		"a text over its Bytes":              {withItem(t, "keys", `"`+strings.Repeat("a", 33)+`"`), []string{"keys=key_list"}, false},
-		"a name in another letter case":      {strings.Replace(validItem, `"name"`, `"NAME"`, 1), []string{"NAME=unknown", "name=required"}, true},
-		"each fault at once":                 {`{"name":"abcdefghi","kind":"tape","n":0,"copies":"5","size":0,"tags":[],"shape":{"type":"square","side":1}}`, []string{"kind=enum", "n=range", "name=range", "tags=range"}, true},
+		"an empty body":                      {"", []string{"=required"}},
+		"not JSON":                           {"{", []string{"=malformed"}},
+		"two values":                         {validItem + " {}", []string{"=malformed"}},
+		"not an object":                      {"[]", []string{"=malformed"}},
+		"an unknown field":                   {withItem(t, "zz", "1"), []string{"zz=unknown"}},
+		"a required field sent as null":      {withItem(t, "name", "null"), []string{"name=required"}},
+		"a required field missing":           {withItem(t, "name", ""), []string{"name=required"}},
+		"a string a byte over its Bytes":     {withItem(t, "name", `"abcdefghi"`), []string{"name=range"}},
+		"a value outside its enum":           {withItem(t, "kind", `"tape"`), []string{"kind=enum"}},
+		"a field of another union case":      {withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), []string{"shape.side=union"}},
+		"a union tag naming no case":         {withItem(t, "shape", `{"type":"oval","radius":1}`), []string{"shape.type=union"}},
+		"a ,string integer off its grammar":  {withItem(t, "copies", `"5x"`), []string{"copies=malformed"}},
+		"a ,string integer over Range":       {withItem(t, "copies", `"101"`), []string{"copies=range"}},
+		"a ,string integer past int64":       {withItem(t, "copies", `"99999999999999999999"`), []string{"copies=range"}},
+		"an integer map key that is not one": {withItem(t, "slots", `{"x":"s"}`), []string{"slots.x=malformed"}},
+		"an integer map key spelled -0":      {withItem(t, "slots", `{"0":"a","-0":"b"}`), []string{"slots.0=malformed"}},
+		"an integer a unit over Range":       {withItem(t, "size", "9007199254740993"), []string{"size=range"}},
+		"a fraction under integer":           {withItem(t, "n", "1.5"), []string{"n=malformed"}},
+		"an integer below Range":             {withItem(t, "n", "0"), []string{"n=range"}},
+		"a wrong JSON type":                  {withItem(t, "n", `"1"`), []string{"n=malformed"}},
+		"a null under a Count from 1":        {withItem(t, "tags", "null"), []string{"tags=required"}},
+		"too few items":                      {withItem(t, "tags", "[]"), []string{"tags=range"}},
+		"too many items":                     {withItem(t, "tags", `["a","b","c","d"]`), []string{"tags=range"}},
+		"an item over its Bytes":             {withItem(t, "tags", `["a","abcdefghi"]`), []string{"tags[1]=range"}},
+		"a text its type refuses":            {withItem(t, "keys", `"A"`), []string{"keys=key_list"}},
+		"a value its own decoder refuses":    {withItem(t, "even", "3"), []string{"even=malformed"}},
+		"an int8 past its range":             {withItem(t, "small", "128"), []string{"small=range"}},
+		"a text over its Bytes":              {withItem(t, "keys", `"`+strings.Repeat("a", 33)+`"`), []string{"keys=key_list"}},
+		"a name in another letter case":      {strings.Replace(validItem, `"name"`, `"NAME"`, 1), []string{"NAME=unknown", "name=required"}},
+		"each fault at once":                 {`{"name":"abcdefghi","kind":"tape","n":0,"copies":"5","size":0,"tags":[],"shape":{"type":"square","side":1}}`, []string{"kind=enum", "n=range", "name=range", "tags=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
@@ -410,16 +419,6 @@ func TestDecodeBody(t *testing.T) {
 			}
 			if d.ran() {
 				t.Error("the handler ran")
-			}
-			if !tc.schemaToo {
-				return
-			}
-			s, err := httpwire.ParseSchema(decodeDoc(t))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := fieldCodes(httpwire.Envelope{Fields: s.CheckBody("items.put", 0, []byte(tc.body))}); !slices.Equal(got, tc.want) {
-				t.Errorf("CheckBody on the same bytes = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -478,24 +477,6 @@ func TestBodyUTF8(t *testing.T) {
 				t.Errorf("the handler ran with %+v", *d.body)
 			}
 		})
-	}
-}
-
-// A document whose body schema admits members a closed request type
-// lacks disagrees with the binder, which refuses them (encoding/json would
-// match them without case), so New refuses it.
-func TestNewRefusesADocumentAdmittingMembersTheTypeLacks(t *testing.T) {
-	var doc map[string]any
-	if err := json.Unmarshal(decodeDoc(t), &doc); err != nil {
-		t.Fatal(err)
-	}
-	doc["components"].(map[string]any)["schemas"].(map[string]any)["ItemBody"].(map[string]any)["additionalProperties"] = true
-	open, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := httpwire.New(decodeTable(), nil, httpwire.WithSchema(open)); err == nil || !strings.Contains(err.Error(), "additionalProperties false") {
-		t.Errorf("New = %v, want the open ItemBody refused", err)
 	}
 }
 
@@ -619,9 +600,10 @@ func openItemDoc(t *testing.T) []byte {
 	return plain
 }
 
-// TestDecodeHoldsBoundsTheSchemaLacks serves a document that states none of
-// the types' bounds and leaves the body open: the decode refuses on its own.
-func TestDecodeHoldsBoundsTheSchemaLacks(t *testing.T) {
+// TestDecodeHoldsBoundsAnyDocumentLacks serves a document that states none
+// of the types' bounds and leaves the body open: the decode refuses on its
+// own.
+func TestDecodeHoldsBoundsAnyDocumentLacks(t *testing.T) {
 	plain := openItemDoc(t)
 	for name, tc := range map[string]struct {
 		member, raw, want string
@@ -632,7 +614,7 @@ func TestDecodeHoldsBoundsTheSchemaLacks(t *testing.T) {
 		"a null under a Count from 1": {"tags", "null", "tags=required"},
 		"an item's Bytes":             {"tags", `["abcdefghi"]`, "tags[0]=range"},
 		"an unknown field":            {"zz", "1", "zz=unknown"},
-		"an int8 past its range":      {"small", "300", "small=malformed"},
+		"an int8 past its kind":       {"small", "300", "small=range"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, plain)
