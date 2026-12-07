@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ import (
 const otherVersion = "0123456789abcdef"
 
 // wireRequests reach every kind of answer the fixture API writes: a row's
-// success of each kind, a refusal, the router's own answers and a mount's.
+// success of each kind, a refusal and the router's own answers.
 var wireRequests = map[string]struct{ method, path, body string }{
 	"a JSON read":       {http.MethodGet, "/api/jobs", ""},
 	"a bodiless write":  {http.MethodPatch, "/api/settings", `{"name":"x"}`},
@@ -27,25 +28,10 @@ var wireRequests = map[string]struct{ method, path, body string }{
 	"a Redirect answer": {http.MethodGet, "/api/sso", ""},
 	"no route":          {http.MethodGet, "/api/nowhere", ""},
 	"another method":    {http.MethodDelete, "/api/jobs", ""},
-	"a mount read":      {http.MethodGet, "/api/auth/keys", ""},
-	"a mount write":     {http.MethodPost, "/api/auth/keys", `{"name":"x"}`},
-}
-
-// mountReached points the fixture mount at a handler answering 200 and
-// reports whether it ran.
-func mountReached(c *apiCase) *bool {
-	reached := false
-	c.tb.Mounts[0].Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		reached = true
-		w.WriteHeader(http.StatusOK)
-	})
-	return &reached
 }
 
 func TestEveryAnswerCarriesWireVersionAndRequestID(t *testing.T) {
-	c := newCase(t)
-	mountReached(c)
-	api := c.mustBuild(t)
+	api := newCase(t).mustBuild(t)
 	want := httpwire.WireVersion(apiDoc(t))
 	if len(want) != 16 {
 		t.Fatalf("fixture wire version %q", want)
@@ -133,12 +119,10 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 		"a table write with an empty pin": {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{""}},
 		"a table write with two pins":     {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{version, otherVersion}},
 		"a Raw write":                     {http.MethodPost, "/api/archive", "", []string{otherVersion}},
-		"a mount write":                   {http.MethodPost, "/api/auth/keys", `{"name":"x"}`, []string{otherVersion}},
-		"a mount write in upper case":     {http.MethodPost, "/api/auth/keys", `{"name":"x"}`, []string{strings.ToUpper(version)}},
+		"a table write in upper case":     {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{strings.ToUpper(version)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := newOrderCase(t)
-			mounted := mountReached(o.apiCase)
 			var header []string
 			for _, p := range tc.pins {
 				header = append(header, "Wire-Version", p)
@@ -147,8 +131,8 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 			if env := envelopeOf(t, rec); rec.Code != http.StatusConflict || env.Code != "wire_mismatch" {
 				t.Errorf("answer %d %s, want 409 wire_mismatch", rec.Code, env.Code)
 			}
-			if len(o.handled) != 0 || *mounted {
-				t.Errorf("the handler ran: %v, mount %v", o.handled, *mounted)
+			if len(o.handled) != 0 {
+				t.Errorf("the handler ran: %v", o.handled)
 			}
 		})
 	}
@@ -160,12 +144,9 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 		"a table write at this version": {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"Wire-Version", version, "If-Match", fixtureIfMatch}, http.StatusNoContent},
 		"a table write with no pin":     {http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, http.StatusNoContent},
 		"a table read with another pin": {http.MethodGet, "/api/jobs", "", []string{"Wire-Version", otherVersion}, http.StatusOK},
-		"a mount write at this version": {http.MethodPost, "/api/auth/keys", `{"name":"x"}`, []string{"Wire-Version", version}, http.StatusOK},
-		"a mount read with another pin": {http.MethodGet, "/api/auth/keys", "", []string{"Wire-Version", otherVersion}, http.StatusOK},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := newOrderCase(t)
-			mountReached(o.apiCase)
 			rec := answer(o.mustBuild(t), request(tc.method, tc.path, tc.body, tc.header...))
 			if rec.Code != tc.status {
 				t.Errorf("answer %d %q, want %d", rec.Code, rec.Body.String(), tc.status)
@@ -179,26 +160,6 @@ func TestWriteWithAnotherWireVersionIsMismatch(t *testing.T) {
 			t.Errorf("answer %d %s, want the guard's auth_required", rec.Code, env.Code)
 		}
 	})
-}
-
-func TestMountRowsMeetTheClientFloor(t *testing.T) {
-	for name, tc := range map[string]struct {
-		method, body string
-	}{"a mount read": {http.MethodGet, ""}, "a mount write": {http.MethodPost, `{"name":"x"}`}} {
-		t.Run(name, func(t *testing.T) {
-			c := newCase(t)
-			c.opts["floor"] = floorOption()
-			mounted := mountReached(c)
-			api := c.mustBuild(t)
-			rec := answer(api, request(tc.method, "/api/auth/keys", tc.body, "Fixture-Version", "1", "Wire-Version", otherVersion))
-			if env := envelopeOf(t, rec); rec.Code != http.StatusBadRequest || env.Code != "upgrade_required" || *mounted {
-				t.Errorf("answer %d %s, mount reached %v; want upgrade_required first", rec.Code, env.Code, *mounted)
-			}
-			if rec := answer(api, request(tc.method, "/api/auth/keys", tc.body, "Fixture-Version", "2")); rec.Code != http.StatusOK || !*mounted {
-				t.Errorf("a client at the floor: answer %d, mount reached %v", rec.Code, *mounted)
-			}
-		})
-	}
 }
 
 // orderFeed records, beside the handlers' runs, when its position is read
@@ -255,15 +216,48 @@ func TestFeedPositionSeedsAFeedRowsSuccess(t *testing.T) {
 		"a feed row's path refusal":      {http.MethodGet, "/api/jobs/" + strings.Repeat("a", 65), nil},
 		"another method on a feed route": {http.MethodDelete, "/api/jobs", nil},
 		"a row with no Changes":          {http.MethodGet, "/api/events/wait", nil},
-		"a mount row with Changes":       {http.MethodGet, "/api/auth/keys", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, _ := newFeedCase(t)
-			mountReached(o.apiCase)
 			rec := answer(o.mustBuild(t), request(tc.method, tc.path, "", tc.header...))
 			if v := rec.Header().Values("Feed-Position"); v != nil {
 				t.Errorf("answer %d carries Feed-Position %q", rec.Code, v)
 			}
 		})
 	}
+}
+
+// A Keyed write's record is bound to the document its client was built
+// from, so it must name that document's version.
+func TestKeyedWriteNamingNoWireVersionIsMismatch(t *testing.T) {
+	doc, err := os.ReadFile("testdata/openapi/keyed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := httpwire.WireVersion(doc)
+	for name, pins := range map[string][]string{
+		"no pin":      nil,
+		"another pin": {"Wire-Version", otherVersion},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+			rec := answer(kf.api, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("w"), pins...))
+			if env := envelopeOf(t, rec); rec.Code != http.StatusConflict || env.Code != "wire_mismatch" {
+				t.Errorf("answer %d %s, want 409 wire_mismatch", rec.Code, env.Code)
+			}
+			if n := kf.runsOf("jobs.quick"); n != 0 {
+				t.Errorf("the handler ran %d times", n)
+			}
+			rec = answer(kf.api, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("w"), "Wire-Version", version))
+			if rec.Code != http.StatusOK || kf.runsOf("jobs.quick") != 1 {
+				t.Errorf("the key's first claim answered %d %q, runs %d; want the refusal to have claimed nothing", rec.Code, rec.Body.String(), kf.runsOf("jobs.quick"))
+			}
+		})
+	}
+	t.Run("a write on a row not Keyed naming none", func(t *testing.T) {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		if rec := answer(kf.api, request(http.MethodPost, "/api/notes/touch", "")); rec.Code != http.StatusNoContent {
+			t.Errorf("answer %d %q, want 204", rec.Code, rec.Body.String())
+		}
+	})
 }

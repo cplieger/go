@@ -4,8 +4,10 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -48,7 +50,7 @@ func verdictOf(a httpwire.Access, p string) verdict {
 		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture"`)}
 	case p == "revoked":
 		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture", error="invalid_token"`)}
-	case isKey && a.Class == httpwire.Session:
+	case isKey && (a.Class == httpwire.Session || !slices.Contains(a.Schemes, "key")):
 		return verdict{code: "auth_required", header: challenge(`Bearer realm="fixture"`)}
 	case isKey && scopeRank[key] < scopeRank[a.Scope]:
 		return verdict{code: "auth_forbidden", header: challenge(`Bearer realm="fixture", error="insufficient_scope", scope="` + a.Scope + `"`)}
@@ -67,6 +69,23 @@ type matrixGuard struct {
 	catalog *httpwire.Catalog
 	mu      *sync.Mutex
 	wrapped map[string]httpwire.Access
+}
+
+// Codes adds the accounts outage the guard answers for a store-down
+// principal.
+func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+	if a.Class == httpwire.Public {
+		return nil
+	}
+	return append(guardCodes(a), "accounts_unavailable")
+}
+
+// Scheme is a key's for a key principal, else the session's.
+func (matrixGuard) Scheme(r *http.Request) string {
+	if strings.HasPrefix(r.Header.Get(hPrincipal), "key:") {
+		return "key"
+	}
+	return "session"
 }
 
 func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
@@ -93,7 +112,7 @@ func (g matrixGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler
 // principal: the guard is handed each row's own Access once, a refusal
 // keeps the guard's status and headers with the code in the row's union at
 // the catalog's status, and an admitted request reaches its handler with
-// the principal the guard admitted. Mount rows guard themselves.
+// the principal the guard admitted.
 func TestGuardMatrix(t *testing.T) {
 	c := newCase(t)
 	g := matrixGuard{catalog: c.tb.Catalog, mu: &sync.Mutex{}, wrapped: map[string]httpwire.Access{}}
@@ -113,15 +132,8 @@ func TestGuardMatrix(t *testing.T) {
 		t.Errorf("the guard wrapped %d rows, want the table's %d own rows", len(g.wrapped), len(own))
 	}
 	for name, a := range own {
-		if got, ok := g.wrapped[name]; !ok || got != a {
+		if got, ok := g.wrapped[name]; !ok || !reflect.DeepEqual(got, a) {
 			t.Errorf("row %s wrapped with %+v (wrapped %v), want its own %+v", name, got, ok, a)
-		}
-	}
-	for _, m := range derived.Mounts {
-		for _, ep := range m.Rows {
-			if _, ok := g.wrapped[ep.Name]; ok {
-				t.Errorf("mount row %s was wrapped by the app's guard", ep.Name)
-			}
 		}
 	}
 
@@ -131,7 +143,7 @@ func TestGuardMatrix(t *testing.T) {
 				tg := driveTargets[ep.Name]
 				header := slices.Clone(tg.header)
 				if ep.Keyed {
-					header = []string{"Idempotency-Key", `"matrix-` + strconv.Itoa(i) + `"`}
+					header = []string{"Idempotency-Key", testKey("matrix-" + strconv.Itoa(i)), "Wire-Version", httpwire.WireVersion(apiDoc(t))}
 				}
 				header = append(header, hPrincipal, p)
 				rec := answer(api, request(tg.method, tg.path, tg.body, header...))

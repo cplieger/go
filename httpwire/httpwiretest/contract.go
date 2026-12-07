@@ -28,7 +28,7 @@ const codeOutcomeUnknown = "outcome_unknown"
 type Case struct {
 	// Request is built by the test, carrying its own principal.
 	Request *http.Request
-	// Row is a row name of the API's table, mount rows included.
+	// Row is a row name of the API's table.
 	Row string
 }
 
@@ -57,10 +57,10 @@ func WithSameShape(s SameShape) Option {
 
 // Contract serves each case through api and fails t, naming the row, on any
 // answer outside the row's shapes in the document api was built with (a
-// status, body, media type, envelope, Wire-Version or this request's
-// X-Request-Id; a refusal's request_id may name an earlier request, as a
-// replay's does, and a HEAD answer's body is not read), and fails every
-// write row, mount rows included, whose union holds outcome_unknown and that
+// status, body, media type or envelope; a refusal's request_id may name an
+// earlier request, as a replay's does, and a HEAD answer's body is not
+// read), and fails every
+// write row whose union holds outcome_unknown and that
 // is not Keyed. docs/testing.md lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	t.Helper()
@@ -109,7 +109,6 @@ type checker struct {
 	catalog *httpwire.Catalog
 	rows    map[string]*httpwire.Endpoint
 	mux     *http.ServeMux
-	version string
 	prefix  string
 	order   []*httpwire.Endpoint
 }
@@ -117,7 +116,7 @@ type checker struct {
 func newChecker(t testing.TB, api *httpwire.API) *checker {
 	b := wirelink.Inspect(api)
 	tb := api.Table()
-	c := &checker{t: t, api: api, version: b.Version, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), prefix: tb.Prefix}
+	c := &checker{t: t, api: api, catalog: tb.Catalog, rows: map[string]*httpwire.Endpoint{}, mux: http.NewServeMux(), prefix: tb.Prefix}
 	c.schema, _ = b.Schema.(*httpwire.Schema)
 	c.guard, _ = b.Guard.(httpwire.Guard)
 	add := func(ep *httpwire.Endpoint) {
@@ -127,11 +126,6 @@ func newChecker(t testing.TB, api *httpwire.API) *checker {
 	}
 	for i := range tb.Endpoints {
 		add(&tb.Endpoints[i])
-	}
-	for _, m := range tb.Mounts {
-		for i := range m.Rows {
-			add(&m.Rows[i])
-		}
 	}
 	return c
 }
@@ -210,30 +204,16 @@ type answer struct {
 }
 
 func (c *checker) serve(ep *httpwire.Endpoint, r *http.Request) *httptest.ResponseRecorder {
-	r, id := wirelink.RequestID(r)
 	rec := httptest.NewRecorder()
 	c.api.ServeHTTP(rec, r)
 	a := answer{rec: rec, fail: func(format string, args ...any) {
 		c.t.Errorf("httpwiretest: row %q, %s %s answered %d: %s", ep.Name, r.Method, r.URL.RequestURI(), rec.Code, fmt.Sprintf(format, args...))
 	}}
-	c.check(ep, r, id, a)
+	c.check(ep, r, a)
 	return rec
 }
 
-func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, id string, a answer) {
-	h := a.rec.Header()
-	switch v := h.Get("Wire-Version"); {
-	case v == "":
-		a.fail("no Wire-Version header")
-	case v != c.version:
-		a.fail("Wire-Version %q; the API's is %q", v, c.version)
-	}
-	switch got := h.Get(httpserver.HeaderRequestID); {
-	case got == "":
-		a.fail("no X-Request-Id header")
-	case got != id:
-		a.fail("X-Request-Id %q is not this request's id %q", got, id)
-	}
+func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	st := a.rec.Code
 	if c.conditionalAnswer(ep, r, a) {
 		return
@@ -243,6 +223,11 @@ func (c *checker) check(ep *httpwire.Endpoint, r *http.Request, id string, a ans
 	switch {
 	case declared && r.Method != http.MethodHead:
 		c.success(ep, st, resp, a)
+		if ep.List && st == wirelink.Primary(ep) {
+			if p := wirelink.PageProblem(r, a.rec.Body.Bytes()); p != "" {
+				a.fail("the page breaks a page rule: %s", p)
+			}
+		}
 	case declared:
 	case st >= 200 && st < 300, ep.Kind == httpwire.Redirect && st >= 300 && st < 400:
 		a.fail("success status %d is not declared; the row declares %v", st, sortedKeys(statuses))
@@ -258,6 +243,9 @@ func (c *checker) conditionalAnswer(ep *httpwire.Endpoint, r *http.Request, a an
 	switch {
 	case a.rec.Code == http.StatusNotModified:
 		notModified(ep, r, a)
+		if ep.Conditional && r.Header.Get(headerIfNoneMatch) != "" {
+			c.validator(r, a)
+		}
 		return true
 	case ep.Conditional && a.rec.Code == http.StatusOK:
 		c.conditional(ep, r, a)
@@ -265,9 +253,8 @@ func (c *checker) conditionalAnswer(ep *httpwire.Endpoint, r *http.Request, a an
 	return false
 }
 
-// notModified checks a 304: only a Conditional row answers one, only to a
-// request carrying If-None-Match, and with no body (RFC 9110 section
-// 15.4.5).
+// notModified checks a 304: only a Conditional row answers one, and only
+// to a request carrying If-None-Match. The binder sends no 304 body.
 func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	switch {
 	case !ep.Conditional:
@@ -275,8 +262,36 @@ func notModified(ep *httpwire.Endpoint, r *http.Request, a answer) {
 	case r.Header.Get(headerIfNoneMatch) == "":
 		a.fail("a 304 to a request with no If-None-Match")
 	}
-	if n := a.rec.Body.Len(); n > 0 && r.Method != http.MethodHead {
-		a.fail("a 304 with a body of %d bytes", n)
+}
+
+// validator judges a Conditional row's 304 against the answer to r without
+// If-None-Match: r must match its entity-tag, and the 304 sends the ETag,
+// Cache-Control, Vary and Expires that 200 sends (RFC 9110 sections 13.1.2
+// and 15.4.5).
+func (c *checker) validator(r *http.Request, a answer) {
+	plain := r.Clone(r.Context())
+	plain.Header.Del(headerIfNoneMatch)
+	if plain.Body != nil {
+		plain.Body = http.NoBody
+	}
+	current := httptest.NewRecorder()
+	c.api.ServeHTTP(current, plain)
+	if current.Code != http.StatusOK {
+		a.fail("a 304 while the request without If-None-Match answers %d", current.Code)
+		return
+	}
+	if etag := current.Header().Get("ETag"); !httpserver.IfNoneMatch(r.Header, etag) {
+		a.fail("a 304 to If-None-Match %s, which does not match the current ETag %s", strings.Join(r.Header.Values(headerIfNoneMatch), ", "), etag)
+	}
+	for _, name := range []string{"ETag", "Cache-Control", "Vary", "Expires"} {
+		want, got := current.Header().Values(name), a.rec.Header().Values(name)
+		switch {
+		case len(want) == 0:
+		case len(got) == 0:
+			a.fail("a 304 with no %s; the 200 sends %s", name, strings.Join(want, ", "))
+		case !slices.Equal(got, want):
+			a.fail("a 304 with %s %s; the 200 sends %s", name, strings.Join(got, ", "), strings.Join(want, ", "))
+		}
 	}
 }
 
@@ -355,7 +370,7 @@ func (c *checker) success(ep *httpwire.Endpoint, status int, resp reflect.Type, 
 		}
 	default:
 		if mediaIs(a, mediaJSON, "the row declares") {
-			strict(a, body, resp)
+			decodes(a, body, resp)
 			for _, fe := range c.schema.CheckBody(ep.Name, status, body) {
 				a.fail("the body breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
 			}
@@ -390,11 +405,11 @@ func mediaIs(a answer, want, whose string) bool {
 	return true
 }
 
-// strict decodes body into a new value of rt, refusing a member rt lacks;
-// the schema check refuses data after the value.
-func strict(a answer, body []byte, rt reflect.Type) {
+// decodes fails a body that does not decode into a new value of rt. A
+// member rt lacks is the document's to judge, since an answer is open; the
+// schema check refuses data after the value.
+func decodes(a answer, body []byte, rt reflect.Type) {
 	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(reflect.New(rt).Interface()); err != nil {
 		a.fail("the body does not decode into %s: %v", rt, err)
 		return
@@ -418,6 +433,9 @@ func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 	}
 	if !httpserver.ValidRequestID(env.RequestID) {
 		a.fail("request_id %q is not a valid request id", env.RequestID)
+	}
+	for _, fe := range c.schema.CheckBody(ep.Name, a.rec.Code, a.rec.Body.Bytes()) {
+		a.fail("the envelope breaks the document at %q: %s (%s)", fe.Path, fe.Message, fe.Code)
 	}
 }
 

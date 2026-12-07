@@ -50,7 +50,9 @@ func (c Cause) MarshalText() ([]byte, error) {
 	return []byte(causeNames[c]), nil
 }
 
-// UnmarshalText reads a name [Cause.MarshalText] writes, and refuses any other.
+// UnmarshalText reads a name [Cause.MarshalText] writes, and refuses any
+// other with [ErrUnknownCause]. The refused text is stored or transmitted
+// state this package did not write, so the refusal quotes none of it.
 func (c *Cause) UnmarshalText(text []byte) error {
 	for i, name := range causeNames {
 		if string(text) == name {
@@ -58,8 +60,12 @@ func (c *Cause) UnmarshalText(text []byte) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("httpclient: unknown cause %q", text)
+	return ErrUnknownCause
 }
+
+// ErrUnknownCause is [Cause.UnmarshalText]'s refusal of text no
+// [Cause.MarshalText] writes.
+var ErrUnknownCause = errors.New("httpclient: unknown cause")
 
 // CauseOf names the first cause it recognizes in err's chain, trying too large,
 // TLS, DNS, refused, reset, then timeout, so a DNS lookup that timed out reads

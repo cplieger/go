@@ -1,4 +1,13 @@
 {
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
+    }
+  },
   "info": {
     "title": "person fixture",
     "version": "1"
@@ -19,6 +28,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Export an archive"
       }
     },
@@ -31,6 +45,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Rotate a key"
       }
     },
@@ -43,6 +62,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Save settings"
       }
     }

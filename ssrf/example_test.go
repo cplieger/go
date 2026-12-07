@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/cplieger/go/ssrf"
+	"github.com/cplieger/go/ssrf/v2"
 )
 
 func ExampleValidateURL() {

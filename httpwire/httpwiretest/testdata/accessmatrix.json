@@ -11,6 +11,17 @@
         "required": ["n"],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "key": {
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -28,6 +39,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "key": ["operate"]
+          }
+        ],
         "summary": "Read the exports"
       }
     },
@@ -45,6 +61,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "key": []
+          }
+        ],
         "summary": "Read the feed"
       }
     },
@@ -57,6 +78,14 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": ["admin"]
+          },
+          {
+            "key": ["admin"]
+          }
+        ],
         "summary": "Drop the items"
       },
       "get": {
@@ -67,6 +96,14 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": ["read"]
+          },
+          {
+            "key": ["read"]
+          }
+        ],
         "summary": "List the items"
       }
     },
@@ -89,6 +126,14 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": ["read"]
+          },
+          {
+            "key": ["read"]
+          }
+        ],
         "summary": "Read an item"
       }
     },
@@ -101,6 +146,14 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": ["admin"]
+          },
+          {
+            "key": ["admin"]
+          }
+        ],
         "summary": "Permit a key"
       }
     },
@@ -125,6 +178,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Stream the live events"
       }
     },
@@ -137,6 +195,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read me"
       },
       "post": {
@@ -147,6 +210,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Save me"
       }
     },
@@ -171,6 +239,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": ["admin"]
+          }
+        ],
         "summary": "Read the roles"
       }
     },
@@ -183,6 +256,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read over HTTPS"
       }
     },
@@ -195,6 +273,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read the security settings"
       },
       "post": {
@@ -205,6 +288,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Save the security settings"
       }
     }

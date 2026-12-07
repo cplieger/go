@@ -449,7 +449,7 @@ func TestValidateURL_empty_brackets_rejected(t *testing.T) {
 // the caller cannot see, configure or silence that sink. And the text these
 // paths would log is caller-supplied, so a hostile host would reach a JSON
 // handler with its C1 and Bidi_Control runes intact (slog escapes only what
-// JSON requires). Refusing to log is what closes both, and it costs nothing the
+// JSON requires plus U+2028 and U+2029). Refusing to log is what closes both, and it costs nothing the
 // returned error does not already carry.
 //
 // This test mutates slog.Default(), so it is NOT parallel — the testing
@@ -481,14 +481,11 @@ func TestValidationPathIsSilent(t *testing.T) {
 	}
 }
 
-// A rejected host's Msg must not carry raw control runes. The host reaches Msg
-// through fmt.Sprintf, and %q escapes every rune the four unsafe classes cover,
-// which is why the interpolations use it — Google recommends %q for exactly
-// this, "output intended for humans where the input value could possibly be
-// empty or contain control characters".
+// A rejected host's Msg must not carry raw control runes. Msg is fixed text,
+// so no host rune can reach it; this pins that for hosts carrying one.
 //
-// This is the wider of the two exposures: Msg travels to every consumer that
-// prints the error, including sinks that are not slog and do no escaping.
+// Msg travels to every consumer that prints the error, including sinks that
+// are not slog and do no escaping.
 //
 // It calls hostValidationError rather than ValidateURL because url.Parse
 // rejects a raw control character in a URL, so these branches are only
@@ -504,16 +501,14 @@ func TestErrorMsgEscapesControlRunes(t *testing.T) {
 		host string
 		kind ErrorKind
 	}{
-		// Every host carrying an unsafe rune now lands on the canonical-host
-		// gate, which refuses non-ASCII before any structural check. That is
-		// one branch instead of the two this test used to straddle, and its
-		// message interpolates with %q like the rest.
+		// Every host carrying an unsafe rune lands on the canonical-host
+		// gate, which refuses non-ASCII before any structural check.
 		"bare hostname, RLO":         {"internal\u202e", KindInvalidHost},
 		"bare hostname, arabic mark": {"internal\u061c", KindInvalidHost},
 		"interior tab":               {"example.com\t\u202e", KindInvalidHost},
 		"interior space":             {"example.com \u202e", KindInvalidHost},
-		// An ASCII-only structural refusal takes the same %q path, so the
-		// escaping is pinned for a host with no unsafe rune in it too.
+		// An ASCII-only structural refusal, pinned for a host with an ASCII
+		// control rune.
 		"ascii control via authority syntax": {"example.com[\u007f]", KindInvalidHost},
 	}
 	for name, tc := range cases {

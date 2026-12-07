@@ -5,27 +5,37 @@ import (
 	"os"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
 
 // poster is how the fixture's handler answers a Conditional row: the ETag
 // it sets, the media type of a 200, and whether it reads If-None-Match.
+// stale, when set, is the tag a request with If-None-Match is matched and
+// answered 304 with; bare304 leaves the ETag off a 304.
 type poster struct {
 	etag, media string
-	body304     string
+	stale       string
 	always304   bool
 	ignoreINM   bool
+	bare304     bool
 }
 
 func (p poster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	inm, tag := r.Header.Get("If-None-Match"), p.etag
+	if p.stale != "" && inm != "" {
+		tag = p.stale
+	}
+	if p.always304 || !p.ignoreINM && tag != "" && httpserver.IfNoneMatch(r.Header, tag) {
+		if tag != "" && !p.bare304 {
+			w.Header().Set("ETag", tag)
+		}
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	if p.etag != "" {
 		w.Header().Set("ETag", p.etag)
-	}
-	if p.always304 || !p.ignoreINM && p.etag != "" && r.Header.Get("If-None-Match") == p.etag {
-		w.WriteHeader(http.StatusNotModified)
-		_, _ = w.Write([]byte(p.body304))
-		return
 	}
 	w.Header().Set("Content-Type", p.media)
 	_, _ = w.Write([]byte("RIFF"))
@@ -50,7 +60,7 @@ func conditionalAPI(t *testing.T, p poster) *httpwire.API {
 	tb := &httpwire.Table{Catalog: httpwire.NewCatalog(), Prefix: "/api", Endpoints: []httpwire.Endpoint{
 		get, raw("poster.plain", "/plain", "Read the plain poster", "image/png"),
 	}}
-	api, err := httpwire.New(tb, []httpwire.Binding{httpwire.BindRaw("poster.get", p), httpwire.BindRaw("poster.plain", p)}, httpwire.WithSchema(doc))
+	api, err := httpwire.New(tb, []httpwire.Binding{bindHandler("poster.get", p), bindHandler("poster.plain", p)}, httpwire.WithSchema(doc))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -65,7 +75,9 @@ func TestContractPassesAConditionalRowThatFollowsItsRule(t *testing.T) {
 	}
 	matching := request(t, http.MethodGet, "/api/poster", "")
 	matching.Header.Set("If-None-Match", `"v1"`)
-	cases = append(cases, httpwiretest.Case{Row: "poster.get", Request: matching})
+	weak := request(t, http.MethodGet, "/api/poster", "")
+	weak.Header.Set("If-None-Match", `W/"v1", "v0"`)
+	cases = append(cases, httpwiretest.Case{Row: "poster.get", Request: matching}, httpwiretest.Case{Row: "poster.get", Request: weak})
 	r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, api, cases) })
 	for _, s := range r.failures {
 		t.Errorf("Contract failed a correct answer: %s", s)
@@ -83,10 +95,11 @@ func TestContractFailsAConditionalRowOffItsRule(t *testing.T) {
 		"an ETag that is no entity-tag":            {p: poster{etag: "v1", media: "image/webp"}, want: []string{`ETag "v1"`, "entity-tag"}},
 		"a matching If-None-Match answered 200":    {p: poster{etag: `"v1"`, media: "image/webp", ignoreINM: true}, want: []string{`If-None-Match "v1"`, "200", "want 304"}},
 		"a 304 to a request with no If-None-Match": {p: poster{etag: `"v1"`, always304: true}, want: []string{"304", "no If-None-Match"}},
-		"a 304 with a body": {
-			p: poster{etag: `"v1"`, media: "image/webp", body304: "RIFF"}, ifNoneMatch: `"v1"`, want: []string{"304", "body"},
+		"a 200 of a type outside the set":          {p: poster{etag: `"v1"`, media: "image/png"}, want: []string{"Content-Type", "image/png"}},
+		"a 304 whose validator is stale": {
+			p: poster{etag: `"v2"`, stale: `"v1"`, media: "image/webp"}, ifNoneMatch: `"v1"`, want: []string{"304", `"v2"`},
 		},
-		"a 200 of a type outside the set": {p: poster{etag: `"v1"`, media: "image/png"}, want: []string{"Content-Type", "image/png"}},
+		"a 304 without the 200's ETag": {p: poster{etag: `"v1"`, media: "image/webp", bare304: true}, want: []string{"304 with no ETag", `"v1"`}},
 		"a 304 on a row that is not Conditional": {
 			p: poster{always304: true}, row: "poster.plain", path: "/api/plain", ifNoneMatch: `"v1"`, want: []string{"304", "not Conditional"},
 		},

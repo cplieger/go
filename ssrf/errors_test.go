@@ -3,8 +3,57 @@ package ssrf
 import (
 	"errors"
 	"net"
+	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/cplieger/go/textsafe"
 )
+
+// TestError_HostAndMsgAreSanitizedAndBounded pins the typed surface's
+// log-safety contract on the two refusals that fire BEFORE the DNS-length
+// check, where the host is still unbounded: an attacker-sized host reaches the
+// caller sanitized to one line and capped behind Host(), marker included, and
+// the message holds none of it.
+func TestError_HostAndMsgAreSanitizedAndBounded(t *testing.T) {
+	t.Parallel()
+	const tail = "ZZZTAILZZZ"
+	cases := []struct {
+		name string
+		host string
+	}{
+		// Non-ASCII arm: C1, Bidi and U+2028 are all above U+007F, so this is
+		// the arm they reach.
+		{"non-ASCII diagnostic", strings.Repeat("a", 1000) + hostileRunes + strings.Repeat("b", 1000) + tail},
+		// Authority-syntax arm: reached only by a pure-ASCII host, so the
+		// hostile bytes here are the ASCII ones.
+		{"authority syntax", "[" + strings.Repeat("a", 1000) + "\n\u007f" + strings.Repeat("b", 1000) + tail + "]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := canonicalHostError(tc.host)
+			if e == nil {
+				t.Fatalf("canonicalHostError(%d-byte hostile host) = nil, want a refusal", len(tc.host))
+			}
+			if len(e.Host()) != maxHostLog {
+				t.Errorf("Error.Host() is %d bytes, want exactly %d with the marker inside the cap",
+					len(e.Host()), maxHostLog)
+			}
+			if strings.Contains(e.Host(), tail) {
+				t.Errorf("Error.Host() = %q, want the attacker-controlled tail %q truncated away", e.Host(), tail)
+			}
+			if strings.Contains(e.Msg, "aaaa") || strings.Contains(e.Msg, tail) {
+				t.Errorf("Error.Msg = %q, want none of the refused host", e.Msg)
+			}
+			for _, r := range e.Host() {
+				if textsafe.IsUnsafeSingleLine(r) {
+					t.Errorf("Error.Host() = %q, want no unsafe rune; found U+%04X", e.Host(), r)
+				}
+			}
+		})
+	}
+}
 
 func TestNoIPsResolvedIsDNSNotFound(t *testing.T) {
 	t.Parallel()
@@ -28,8 +77,87 @@ func TestNoIPsResolvedIsDNSNotFound(t *testing.T) {
 	if ssrfError.Kind != KindDNSFailed {
 		t.Errorf("Error.Kind = %d, want KindDNSFailed (%d)", ssrfError.Kind, KindDNSFailed)
 	}
-	if got, want := err.Error(), `dial: no IPs resolved for "empty.example"`; got != want {
+	if got, want := err.Error(), "dial: no IPs resolved"; got != want {
 		t.Errorf("DialContext() error = %q, want %q", got, want)
+	}
+}
+
+// A malformed escape makes url.Parse fail with an error quoting the whole URL,
+// path and query included. The message must hold none of it while the parser
+// error stays reachable for errors.As.
+func TestValidateURL_malformedEscapeKeepsURLOutOfMessage(t *testing.T) {
+	t.Parallel()
+	const raw = "https://h/%zz?t=tok3n-abc123"
+	err := ValidateURL(raw)
+	if err == nil {
+		t.Fatalf("ValidateURL(%q) = nil, want a refusal", raw)
+	}
+	for _, leak := range []string{"%zz", "tok3n-abc123", "https://h"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("ValidateURL(%q) error = %q, want no %q", raw, err, leak)
+		}
+	}
+	if e, ok := errors.AsType[*Error](err); !ok || e.Kind != KindInvalidURL {
+		t.Errorf("ValidateURL(%q) error = %#v, want an *Error with KindInvalidURL", raw, err)
+	}
+	if _, ok := errors.AsType[*url.Error](err); !ok {
+		t.Errorf("ValidateURL(%q) error = %v, want one wrapping the *url.Error", raw, err)
+	}
+}
+
+// Every host refusal's Msg is fixed text: a short host the old bound let
+// through whole sits on Host, and a zone on Value, never in the message.
+func TestHostRefusalMsgOmitsTheHost(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, host, wantValue string
+		kind                  ErrorKind
+	}{
+		{"bare hostname", "zq7", "", KindBareHostname},
+		{"non-ASCII", "zq7.\u00e9", "", KindInvalidHost},
+		{"authority syntax", "[zq7.x]", "", KindInvalidHost},
+		{"empty label", "zq7..x", "", KindInvalidHost},
+		{"hyphen-bounded label", "-zq7.x", "", KindInvalidHost},
+		{"non-canonical name", "zq7.x!y", "", KindInvalidHost},
+		{"non-canonical IP encoding", "zq7.0x1", "", KindNonPublicIP},
+		{"zone identifier", "2606:4700::1111%zq7", "zq7", KindInvalidHost},
+		{"non-public IP", "10.0.0.7", "", KindNonPublicIP},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := hostValidationError(tc.host)
+			if e == nil {
+				t.Fatalf("hostValidationError(%q) = nil, want a refusal", tc.host)
+			}
+			if e.Kind != tc.kind {
+				t.Errorf("hostValidationError(%q).Kind = %d, want %d", tc.host, e.Kind, tc.kind)
+			}
+			if strings.Contains(e.Error(), "zq7") || strings.Contains(e.Error(), tc.host) {
+				t.Errorf("hostValidationError(%q).Error() = %q, want the host left out", tc.host, e.Error())
+			}
+			if e.Host() != tc.host {
+				t.Errorf("hostValidationError(%q).Host() = %q, want the host itself", tc.host, e.Host())
+			}
+			if e.Value() != tc.wantValue {
+				t.Errorf("hostValidationError(%q).Value() = %q, want %q", tc.host, e.Value(), tc.wantValue)
+			}
+		})
+	}
+}
+
+// An over-length host is cut to exactly maxHostLog bytes, the marker counted
+// inside the cap, so the advertised ceiling is the field's real total.
+func TestOverlongHostIsCappedMarkerIncluded(t *testing.T) {
+	t.Parallel()
+	host := strings.Repeat("a", 296) + ".com"
+	e := hostValidationError(host)
+	if e == nil {
+		t.Fatalf("hostValidationError(%d-byte host) = nil, want a refusal", len(host))
+	}
+	if h := e.Host(); len(h) != maxHostLog || !strings.HasSuffix(h, "...") {
+		t.Errorf("Error.Host() is %d bytes ending %q, want exactly %d ending in the marker",
+			len(h), h[max(0, len(h)-3):], maxHostLog)
 	}
 }
 
@@ -74,7 +202,7 @@ func TestError_Unwrap(t *testing.T) {
 	}
 	if ssrfError, ok := errors.AsType[*Error](err); ok {
 		// KindInvalidURL should wrap the url.Parse error
-		if ssrfError.Kind == KindInvalidURL && ssrfError.Err == nil {
+		if ssrfError.Kind == KindInvalidURL && ssrfError.Unwrap() == nil {
 			t.Error("KindInvalidURL should wrap underlying parse error")
 		}
 	}

@@ -3,7 +3,6 @@ package httpclient
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 )
@@ -217,7 +216,7 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		switch {
 		case checkErr != nil:
 			drainResp(resp)
-			resp, err = nil, checkErr
+			resp, err = nil, newStageError("check retry", transportCause(checkErr))
 			return true, 0
 		case !retry:
 			return true, 0
@@ -235,15 +234,9 @@ func (rt *RetryRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	}, obs.settle)
 	switch {
 	case errors.Is(stopErr, ErrMaxElapsed) && err != nil:
-		ret := fmt.Errorf("%w (%s): %w", ErrMaxElapsed, rt.maxElapsedTime, err)
-		if !obs.on {
-			return nil, ret
-		}
-		// The observer gets the cause reduced inside the wrap, so its record
-		// keeps the ceiling and the format.
-		return nil, obs.finishAs(ret, fmt.Errorf("%w (%s): %w", ErrMaxElapsed, rt.maxElapsedTime, LogSafeError(err)))
+		return nil, obs.finish(newElapsedError(err))
 	case errors.Is(stopErr, ErrMaxElapsed):
-		return nil, obs.finish(fmt.Errorf("%w (%s)", ErrMaxElapsed, rt.maxElapsedTime))
+		return nil, obs.finish(ErrMaxElapsed)
 	case stopErr != nil:
 		return nil, obs.finish(stopErr)
 	}
@@ -260,10 +253,12 @@ func (rt *RetryRoundTripper) observedTrip(obs *observation, req *http.Request) (
 }
 
 // roundTripOnce sends one attempt through the base transport, naming its bare
-// io.EOF hang-up so CheckRetry, OnRetry and the caller all see a reset.
+// io.EOF hang-up so CheckRetry, OnRetry and the caller all see a reset, and
+// classifying what the transport returned: it is the boundary this package's
+// diagnostics enter from outside, so no text it cannot vouch for leaves here.
 func (rt *RetryRoundTripper) roundTripOnce(req *http.Request) (*http.Response, error) {
 	resp, err := rt.transport().RoundTrip(req)
-	return resp, nameHangUp(err)
+	return resp, transportCause(nameHangUp(err))
 }
 
 // buildAttemptRequest clones req for a single attempt. The caller's request is
@@ -277,32 +272,55 @@ func (rt *RetryRoundTripper) buildAttemptRequest(ctx context.Context, req *http.
 	if req.GetBody != nil {
 		body, bodyErr := req.GetBody()
 		if bodyErr != nil {
-			return nil, &stageError{stage: "rewind request body", err: bodyErr}
+			return nil, newStageError("rewind request body", transportCause(bodyErr))
 		}
 		tryReq.Body = body
 	}
 	if rt.prepareRetry != nil {
 		if prepErr := rt.prepareRetry(tryReq); prepErr != nil {
-			return nil, &stageError{stage: "prepare retry", err: prepErr}
+			return nil, newStageError("prepare retry", transportCause(prepErr))
 		}
 	}
 	return tryReq, nil
 }
 
-// stageError names the step of a retry that failed before its send: the body
-// rewind or PrepareRetry. LogSafeError keeps it around the reduced cause, as it
-// keeps this package's marks, so a redacted error still says which step
-// failed rather than reading as the upstream's.
+// stageError names the step of a call whose own failure text is not this
+// package's: the body rewind, PrepareRetry, the retry check or the response
+// read. It renders the step alone, since the cause is a caller's or a peer's
+// and may carry a URL or a path, and unwraps to that cause from a box, so
+// nothing renders it even under %#v; LogSafeError keeps the step around the
+// reduced cause, so an observed error still says which step failed rather
+// than reading as the upstream's.
 type stageError struct {
-	err   error
+	err   *valueBox[error]
 	stage string
 }
 
-// Error renders the cause with %v, as fmt.Errorf's %w does, so a cause that
-// implements fmt.Formatter renders the same through the step.
-func (e *stageError) Error() string { return fmt.Sprintf("%s: %v", e.stage, e.err) }
+func newStageError(stage string, cause error) *stageError {
+	return &stageError{err: boxValue(cause), stage: stage}
+}
 
-func (e *stageError) Unwrap() error { return e.err }
+func (e *stageError) Error() string { return "httpclient: " + e.stage }
+
+func (e *stageError) Unwrap() error { return unbox(e.err) }
+
+// elapsedError is the MaxElapsedTime stop that follows a failed attempt. It
+// renders the sentinel alone, since the ceiling that produced it is the
+// caller's own configuration, and matches both ErrMaxElapsed and the last
+// attempt's error unchanged; LogSafeError keeps it around the reduced cause.
+type elapsedError struct {
+	err *valueBox[error]
+}
+
+func newElapsedError(cause error) *elapsedError {
+	return &elapsedError{err: boxValue(cause)}
+}
+
+func (*elapsedError) Error() string { return ErrMaxElapsed.Error() }
+
+func (e *elapsedError) cause() error { return unbox(e.err) }
+
+func (e *elapsedError) Unwrap() []error { return []error{ErrMaxElapsed, e.cause()} }
 
 // CloseIdleConnections closes the base transport's idle connections where it
 // can, so [http.Client.CloseIdleConnections] reaches them.

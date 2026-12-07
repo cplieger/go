@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2/internal/httpfield"
+	"github.com/cplieger/go/httpserver/v2"
 )
 
 const cacheControl = "private, max-age=86400"
@@ -112,7 +112,7 @@ func (c *Cache) serveFile(w http.ResponseWriter, r *http.Request, e *entry) bool
 // notModified answers 304 when If-None-Match matches etag (RFC 9110 section
 // 13.1.2); a 304 carries the headers a 200 would cache by (section 15.4.5).
 func notModified(w http.ResponseWriter, r *http.Request, etag string) bool {
-	if !httpfield.IfNoneMatch(r.Header, etag) {
+	if !httpserver.IfNoneMatch(r.Header, etag) {
 		return false
 	}
 	h := w.Header()

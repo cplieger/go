@@ -2,16 +2,20 @@ package httpclient
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/textproto"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,32 +69,65 @@ var (
 	ErrServerError = errors.New("server error")
 )
 
+// --- Boxed error values ---
+
+// valueBox holds a value an error carries behind a pointer, so the error's
+// own structural output reaches an address and never the value: fmt prints a
+// nested pointer as one, and encoding/json skips an unexported field. An
+// accessor is the one way to read it.
+type valueBox[T any] struct{ v T }
+
+func boxValue[T any](v T) *valueBox[T] { return &valueBox[T]{v: v} }
+
+// unbox reads b's value, the zero value for a nil box, so an error a caller
+// built as a literal still answers its accessors.
+func unbox[T any](b *valueBox[T]) T {
+	if b == nil {
+		var zero T
+		return zero
+	}
+	return b.v
+}
+
 // --- HTTP status errors ---
 
 // StatusError is the error [CheckStatus] and [GetBytes] return for a non-2xx
 // response. Match a status class with errors.Is against [ErrUnauthorized],
 // [ErrForbidden], [ErrRateLimited] or [ErrServerError], or read Code.
+// [NewStatusError] builds one.
 type StatusError struct {
-	// redacted is the URL GetBytes was given, its userinfo and query values
-	// masked at construction, so no rendering of the error, reflection and
-	// value copies included, can reach the raw one. CheckStatus leaves it
-	// empty.
-	redacted string
-	Code     int
-	// RetryAfter is the response's Retry-After, raw and uncapped, zero when
-	// absent or malformed. The server controls it (CWE-400): bound it before
-	// sleeping on it, as Do's rate-limit options do.
-	RetryAfter time.Duration
+	// retryAfter holds what [StatusError.RetryAfter] answers.
+	retryAfter *valueBox[time.Duration]
+	// origin holds what [StatusError.RequestOrigin] answers.
+	origin *valueBox[string]
+	// Code is the response's status code. It is the one peer-selected value
+	// this package keeps in an exported field, so that a caller branches on
+	// it and a serialized error carries it; docs/security-model.md records
+	// the exception.
+	Code int
 }
 
 var _ Transient = (*StatusError)(nil)
 
-func (e *StatusError) Error() string {
-	if e.redacted == "" {
-		return fmt.Sprintf("HTTP %d", e.Code)
-	}
-	return fmt.Sprintf("HTTP %d from %s", e.Code, e.redacted)
+// NewStatusError returns the error for a response with status code and the
+// Retry-After retryAfter, raw and uncapped as the response carried it.
+func NewStatusError(code int, retryAfter time.Duration) *StatusError {
+	return &StatusError{Code: code, retryAfter: boxValue(retryAfter)}
 }
+
+func (e *StatusError) Error() string { return "HTTP " + strconv.Itoa(e.Code) }
+
+// RetryAfter returns the response's Retry-After, raw and uncapped, zero when
+// absent or malformed. The server controls it (CWE-400): bound it before
+// sleeping on it, as Do's rate-limit options do. It is a method because a
+// field would put a peer-chosen number in a JSON log record of the error.
+func (e *StatusError) RetryAfter() time.Duration { return unbox(e.retryAfter) }
+
+// RequestOrigin returns the scheme and host of the URL [GetBytes] was given,
+// as [RedirectRefusedError].Origin is spelled, and empty for a [CheckStatus]
+// answer or an error built by [NewStatusError]. It is a method because a
+// field would put the caller's own host in a JSON log record of the error.
+func (e *StatusError) RequestOrigin() string { return unbox(e.origin) }
 
 // Is matches the sentinel for e's Code.
 func (e *StatusError) Is(target error) bool {
@@ -114,27 +151,48 @@ func (e *StatusError) IsTransient() bool {
 }
 
 // newStatusError builds the *StatusError for resp, a non-2xx response to a
-// request for reqURL.
+// request for reqURL, whose origin the error keeps for an explicit read.
 func newStatusError(resp *http.Response, reqURL string) *StatusError {
-	se := &StatusError{Code: resp.StatusCode, RetryAfter: ParseRetryAfterResponse(resp)}
+	se := NewStatusError(resp.StatusCode, ParseRetryAfterResponse(resp))
 	if reqURL != "" {
-		se.redacted = redactURL(reqURL)
+		se.origin = boxValue(redactOrigin(reqURL))
 	}
 	return se
+}
+
+// redactOrigin returns rawURL's origin as [originOf] serializes it, the
+// userinfo, path, query and fragment dropped, so a secret in any of them never
+// renders. It is the one rendering of a request URL this package writes to a
+// log line or an error, and it shares its serializer with
+// [RedirectRefusedError].Origin so both spell one origin one way.
+func redactOrigin(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "[unparseable url]"
+	}
+	return originOf(u)
 }
 
 // ResponseTooLargeError is returned by GetBytes when the response body exceeds
 // the configured maximum (WithMaxBodyBytes, default 10 MB). The
 // body is not returned: a truncated payload indistinguishable from a complete
-// one is a silent-corruption hazard, so GetBytes fails loud instead. Limit is
-// the cap that was exceeded, mirroring the stdlib *http.MaxBytesError shape.
+// one is a silent-corruption hazard, so GetBytes fails loud instead.
+// [NewResponseTooLargeError] builds one.
 type ResponseTooLargeError struct {
-	Limit int64
+	// limit holds what [ResponseTooLargeError.Limit] answers.
+	limit *valueBox[int64]
 }
 
-func (e *ResponseTooLargeError) Error() string {
-	return fmt.Sprintf("response body exceeds %d bytes", e.Limit)
+// NewResponseTooLargeError returns the error for a body that exceeded limit.
+func NewResponseTooLargeError(limit int64) *ResponseTooLargeError {
+	return &ResponseTooLargeError{limit: boxValue(limit)}
 }
+
+func (*ResponseTooLargeError) Error() string { return "response body exceeds its limit" }
+
+// Limit returns the cap that was exceeded. It is a method because a field
+// would put the caller's configured limit in a JSON log record of the error.
+func (e *ResponseTooLargeError) Limit() int64 { return unbox(e.limit) }
 
 // --- Permanent marking ---
 
@@ -662,6 +720,10 @@ func unwrapsTo(err, target error) bool {
 			return true
 		}
 		switch x := err.(type) {
+		case *diagError:
+			// A class of this package's own keeps its cause out of the
+			// printable chain, so the identity walk reads the box.
+			err = unbox(x.cause)
 		case interface{ Unwrap() error }:
 			err = x.Unwrap()
 		case interface{ Unwrap() []error }:
@@ -768,7 +830,7 @@ func ReadLimitedBody(body io.ReadCloser, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, &ResponseTooLargeError{Limit: limit}
+		return nil, NewResponseTooLargeError(limit)
 	}
 	return data, nil
 }
@@ -914,16 +976,35 @@ func (r RedirectReason) String() string {
 // [http.ErrUseLastResponse] instead. An [http.Client] returns it inside a
 // [*url.Error], and it is never transient.
 type RedirectRefusedError struct {
-	// Origin is the refused target's origin, "scheme://host" plus ":port"
-	// when the port is not the scheme's default, escaped so [url.Parse]
-	// reads it back. It never holds the target's userinfo, path or query, so
-	// Error is safe to log for a target that carried a credential there.
+	// resolved holds what [RedirectRefusedError.ResolvedOrigin] answers.
+	resolved *valueBox[string]
+	// Origin is the redirect target's origin when the peer's own Location
+	// header supplied the authority: "scheme://host" plus ":port" when the
+	// port is not the scheme's default, escaped so [url.Parse] reads it
+	// back, and never its userinfo, path or query. It is empty when
+	// net/http resolved that authority from the request this package was
+	// given, the case [RedirectRefusedError.ResolvedOrigin] answers. It is
+	// a field, and Error renders it nowhere, because a caller that logs or
+	// serializes it is recording text an upstream chose knowingly.
 	Origin string
 	// Reason is the rule that refused the hop.
 	Reason RedirectReason
 }
 
-// Error renders the refusal from Reason and Origin only.
+// ResolvedOrigin returns the refused hop's origin as net/http resolved it:
+// Origin when the peer's Location carried an authority, and the origin of
+// the request this package was given when it did not. It is a method because
+// the inherited case is the caller's own authority, which a field would put
+// in a JSON log record of the error. An error built as a literal answers its
+// Origin.
+func (e *RedirectRefusedError) ResolvedOrigin() string {
+	if e.resolved == nil {
+		return e.Origin
+	}
+	return unbox(e.resolved)
+}
+
+// Error renders the refusal from Reason alone.
 func (e *RedirectRefusedError) Error() string {
 	switch e.Reason {
 	case RedirectNotAllowed:
@@ -931,21 +1012,47 @@ func (e *RedirectRefusedError) Error() string {
 	case RedirectTooMany:
 		return "too many redirects"
 	case RedirectDowngrade:
-		return "refusing scheme downgrade to " + e.Origin
+		return "refusing scheme downgrade"
 	default:
-		return "refusing redirect to " + e.Origin
+		return "refusing redirect to a target not allowed"
 	}
 }
 
-func refuseHop(target *url.URL, reason RedirectReason) *RedirectRefusedError {
-	return &RedirectRefusedError{Origin: originOf(target), Reason: reason}
+// refuseHop builds the refusal of the hop req would make. Origin carries the
+// target's origin only when the peer's own Location supplied the authority,
+// because net/http resolves a relative one against the request this package
+// was given (net/http/client.go, Client.do), which makes that authority the
+// caller's; ResolvedOrigin answers the resolved origin either way.
+func refuseHop(req *http.Request, reason RedirectReason) *RedirectRefusedError {
+	e := &RedirectRefusedError{resolved: boxValue(originOf(req.URL)), Reason: reason}
+	if peerSuppliedAuthority(req) {
+		e.Origin = unbox(e.resolved)
+	}
+	return e
+}
+
+// peerSuppliedAuthority reports whether the Location header of the response
+// that produced req carried an authority of its own. A request with no
+// Response carries no provenance to read, which counts as inherited: a
+// caller can hand a policy a request it built itself.
+func peerSuppliedAuthority(req *http.Request) bool {
+	if req.Response == nil {
+		return false
+	}
+	ref, err := url.Parse(req.Response.Header.Get("Location"))
+	return err == nil && ref.Host != ""
 }
 
 // originOf serializes u's origin as a URL [url.Parse] reads back: the
 // lowercased scheme, the host as the target wrote it (not case-folded, so a
 // caller redacting a credential from Origin finds its bytes), and the port
-// only when it is not the default. [url.URL.String] escapes the host as a URL
+// only when it is not the scheme's default, so one host reads one way whether
+// or not the URL spelled :443 out. [url.URL.String] escapes the host as a URL
 // does: an IPv6 zone's % reads %25, a non-ASCII byte %XX.
+//
+// It is the package's one origin serializer: [RedirectRefusedError].Origin,
+// every log line's url attribute and [StatusError]'s rendering all come
+// through here, so none of them can spell an origin its own way.
 func originOf(u *url.URL) string {
 	if u == nil {
 		return ""
@@ -1055,7 +1162,7 @@ func RedirectPolicy(opts ...RedirectOption) CheckRedirect {
 	}
 	if len(cfg.allowedHosts) == 0 && len(cfg.allowedSuffixes) == 0 && !cfg.sameHost && !cfg.sameOrigin {
 		return func(req *http.Request, _ []*http.Request) error {
-			return refuseHop(req.URL, RedirectNotAllowed)
+			return refuseHop(req, RedirectNotAllowed)
 		}
 	}
 	maxHops := cfg.maxHops
@@ -1094,7 +1201,7 @@ func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error 
 	// net/http calls CheckRedirect with every request sent so far in via, so
 	// len(via) is the number of the hop being judged.
 	if len(via) > rp.maxHops {
-		return refuseHop(req.URL, RedirectTooMany)
+		return refuseHop(req, RedirectTooMany)
 	}
 	// via[0] is the original request; net/http always populates its URL, but
 	// guard against a nil URL so the policy degrades gracefully rather than
@@ -1104,10 +1211,10 @@ func (rp *resolvedRedirect) check(req *http.Request, via []*http.Request) error 
 		origURL = via[0].URL
 	}
 	if !rp.targetAllowed(req.URL, origURL) {
-		return refuseHop(req.URL, RedirectOtherOrigin)
+		return refuseHop(req, RedirectOtherOrigin)
 	}
 	if origURL != nil && isSchemeDowngrade(origURL.Scheme, req.URL.Scheme) {
-		return refuseHop(req.URL, RedirectDowngrade)
+		return refuseHop(req, RedirectDowngrade)
 	}
 	// Ordered last on purpose: the refusals above are the stronger security
 	// decisions and must keep precedence, because they fail the request with a
@@ -1345,26 +1452,8 @@ func RedactSecret(err error, secret string) error {
 //
 // Composed, that order is: redact, normalize, redact, cap.
 //
-// # This package performs one of those transforms
-//
-// Every URL httpclient renders — *[StatusError].Error(), and every "url" attribute
-// in a [GetBytes] log line — goes through a parse-and-re-serialize step that
-// blanks query values and drops userinfo. That step is a URL-encoding transform
-// in rule 2's sense, so redacting a known secret out of one of those strings is
-// the "only after the transform" mistake. Measured on go1.27.0 (identical on
-// go1.26.7): for a secret in the request PATH, which is the one
-// credential-bearing position the rendering keeps verbatim, a secret containing
-// a space renders as tok%20en, a non-ASCII byte as tok%C3%A9n, and a '#'
-// truncates the value at the fragment boundary — so a byte-exact needle held in
-// the caller's own representation matches none of them and the value reaches the
-// log percent-encoded. A stray '%' is the safe case: the URL fails to parse and
-// the whole rendering collapses to a fixed placeholder.
-//
-// So a caller holding a credential that rides in a URL PATH must redact it
-// before the URL reaches this package (or pass the needle in its
-// percent-encoded form as well). A credential in the query string or the
-// userinfo needs nothing: the rendering removes those wholesale, without
-// matching anything.
+// httpclient itself renders a request URL as its scheme and host alone, so
+// a credential elsewhere in a URL passed to it needs no redaction.
 func RedactSecretString(s string, secret Secret) string {
 	if secret == "" {
 		return s
@@ -1372,54 +1461,18 @@ func RedactSecretString(s string, secret Secret) string {
 	return strings.ReplaceAll(s, string(secret), "REDACTED")
 }
 
-// redactURL returns a log-safe rendering of rawURL. It masks the userinfo
-// password (like url.URL.Redacted, mirroring the go-retryablehttp CVE-2024-6104
-// fix) and replaces every query value with "REDACTED" (query values commonly
-// carry api keys, tokens, and signatures — the same default .NET 9's
-// IHttpClientFactory adopted). Query keys, scheme, host, and path are kept for
-// debugging; the fragment is dropped. Unparseable input yields a fixed
-// placeholder rather than risk logging a raw secret-bearing string.
-//
-// It re-serializes the URL, so it is a normalizing transform in the sense
-// [RedactSecretString]'s ordering contract means: a secret in the PATH — the one
-// credential-bearing position this function keeps verbatim — can come out
-// percent-encoded, and a caller redacting it out of the result afterwards then
-// matches nothing. The contract's "this package performs one of those
-// transforms" section carries the measurements and the caller's obligation.
-func redactURL(rawURL string) string {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "[unparseable url]"
-	}
-	if u.RawQuery != "" {
-		q := u.Query()
-		for k := range q {
-			q[k] = []string{"REDACTED"}
-		}
-		u.RawQuery = q.Encode()
-	}
-	u.Fragment = ""
-	u.RawFragment = ""
-	// Drop userinfo entirely rather than leaning on url.Redacted(), which masks
-	// only the PASSWORD and preserves the username verbatim. A username-only
-	// token is a real credential shape for API endpoints
-	// (https://token@prowlarr/1/api), so Redacted() alone leaks it into every
-	// log line this helper is supposed to make safe (CWE-532) - and callers
-	// cannot tell, because the function's whole promise is log-safety.
-	if u.User != nil {
-		u.User = url.User("REDACTED")
-	}
-	return u.Redacted()
-}
-
 // LogSafeError returns err with each *url.Error in its chain, which renders the
 // raw request URL, replaced by its cause. It keeps [Permanent], [MarkTransient],
-// [AttemptTimeout], the RetryRoundTripper's retry steps and each branch of an
-// errors.Join or multi-%w fmt.Errorf (rejoined with errors.Join), and drops any
-// other wrapper above a *url.Error: reduce before you wrap. An error with no
-// *url.Error is returned unchanged, nil stays nil, a non-nil error never becomes
-// nil, and a chain over eight *url.Error deep becomes "request failed". It is
-// RedactTransportError(err, "", ""), which httpclient applies before it logs.
+// [AttemptTimeout], the RetryRoundTripper's retry steps and [ErrMaxElapsed]
+// stop, and each branch of an errors.Join or multi-%w fmt.Errorf (rejoined
+// with errors.Join), and drops any other wrapper above a *url.Error: reduce
+// before you wrap. An error whose text quotes the remote end, such as a
+// redirect's Location, renders as a fixed class like "bad redirect location"
+// and still unwraps to it. Any other error
+// with no *url.Error is returned unchanged, nil stays nil, a non-nil error
+// never becomes nil, and a chain over eight *url.Error deep becomes "request
+// failed". It is RedactTransportError(err, "", ""), which httpclient applies
+// before it logs.
 func LogSafeError(err error) error {
 	if err == nil {
 		return nil
@@ -1434,13 +1487,14 @@ const maxURLErrorDepth = 8
 
 // reduceURLErrors is LogSafeError's reduction. A chain still holding a
 // *url.Error after maxURLErrorDepth replacements reduces to errRequestFailed
-// rather than render a URL.
+// rather than render a URL, and text the remote end wrote renders as its class.
 func reduceURLErrors(err error) error {
 	reduced := reduceURL(err, maxURLErrorDepth)
 	if reduced == errURLDepth {
 		return errRequestFailed
 	}
-	return reduced
+	_, classified := classify(reduced, chainClass)
+	return classified
 }
 
 // errURLDepth is reduceURL's internal verdict that a *url.Error remained when
@@ -1449,9 +1503,9 @@ func reduceURLErrors(err error) error {
 var errURLDepth = errors.New("url error depth exceeded")
 
 // reduceURL rebuilds err with each *url.Error replaced by its cause, keeping
-// this package's marks, the transport's stageError steps and every branch of
-// an Unwrap() []error (rejoined with errors.Join), and dropping any other
-// wrapper above a *url.Error. budget counts the replacements left; the result
+// this package's marks, the transport's stageError steps and elapsedError
+// stop, and every branch of an Unwrap() []error (rejoined with errors.Join),
+// and dropping any other wrapper above a *url.Error. budget counts the replacements left; the result
 // is errURLDepth once a *url.Error remains when it runs out.
 func reduceURL(err error, budget int) error {
 	if _, has := errors.AsType[*url.Error](err); !has {
@@ -1470,7 +1524,9 @@ func reduceURL(err error, budget int) error {
 	case *attemptTimeoutError:
 		return rewrap(reduceURL(e.Err, budget), func(inner error) error { return &attemptTimeoutError{Err: inner} })
 	case *stageError:
-		return rewrap(reduceURL(e.err, budget), func(inner error) error { return &stageError{stage: e.stage, err: inner} })
+		return rewrap(reduceURL(e.Unwrap(), budget), func(inner error) error { return newStageError(e.stage, inner) })
+	case *elapsedError:
+		return rewrap(reduceURL(e.cause(), budget), func(inner error) error { return newElapsedError(inner) })
 	case interface{ Unwrap() []error }:
 		branches := e.Unwrap()
 		kept := make([]error, 0, len(branches))
@@ -1521,5 +1577,361 @@ func urlErrorCause(urlErr *url.Error) error {
 	if urlErr == nil || urlErr.Err == nil {
 		return errRequestFailed
 	}
-	return nameHangUp(urlErr.Err)
+	return transportCause(nameHangUp(urlErr.Err))
 }
+
+// diagError renders a fixed diagnostic class in place of an error whose own
+// text carries an operand: text copied out of the request URL, a peer's
+// reason phrase, a header field name, a certificate's names, a file path, or
+// any other text a round trip built that no class names. The operand is kept
+// out of every rendering, a wrapper's %v, a slog handler's encoding and a
+// %#v of the diagnostic itself included, because the cause is boxed and not
+// in the printable chain: errors.Is, errors.As and [CauseOf] reach it
+// through Is and As instead.
+type diagError struct {
+	cause *valueBox[error]
+	class string
+}
+
+func newDiag(class string, cause error) *diagError {
+	return &diagError{cause: boxValue(cause), class: class}
+}
+
+func (e *diagError) Error() string { return e.class }
+
+// Is forwards to the cause, so a sentinel that matched before the class
+// replaced the rendering still matches.
+func (e *diagError) Is(target error) bool { return errors.Is(unbox(e.cause), target) }
+
+// As forwards to the cause, so a caller inspecting a typed error's fields
+// deliberately still reaches it.
+func (e *diagError) As(target any) bool { return errors.As(unbox(e.cause), target) }
+
+// transportCause classifies an error that entered this package from outside
+// it: a round trip's answer, a response body's reader, a caller's retry
+// callback. The renderings it keeps are the ones this package can vouch for;
+// any other text is opaque, whatever type the error has, and the value
+// behind an allowlisted rendering is this package's own, so no Format,
+// LogValue, GoString or marshaler of a foreign type renders what its Error
+// does not.
+func transportCause(cause error) error {
+	_, classified := classify(cause, foreignClass)
+	return classified
+}
+
+// foreignClass names what an error from outside this package renders as, and
+// "" for one to keep as it is: a *url.Error, which reduceURL descends first
+// because rendering one renders the URL and a self-referencing one recurses
+// until the stack ends, and this package's own fixed renderings.
+func foreignClass(err error) string {
+	if _, nested := errors.AsType[*url.Error](err); nested {
+		return ""
+	}
+	if ownRendering(err) {
+		return ""
+	}
+	if renderedFixed(err) {
+		if vouchedRendering(err) {
+			return ""
+		}
+		return err.Error()
+	}
+	if class := chainClass(err); class != "" {
+		return class
+	}
+	return classTransport
+}
+
+// ownRendering reports whether cause renders one of this package's own error
+// types, whose text is fixed at the site that builds it: a hop refusal's
+// reason, a status, the body cap, a class already assigned, a call's step or
+// the elapsed stop. A mark is not one of them, because it renders the error
+// it carries; classify descends those instead of trusting them.
+func ownRendering(cause error) bool {
+	switch cause.(type) {
+	case *RedirectRefusedError, *StatusError, *ResponseTooLargeError, *diagError,
+		*stageError, *elapsedError:
+		return true
+	}
+	return false
+}
+
+// classTransport is the opaque fallback transportCause renders over text no
+// class names: a proxy's reason phrase for a refused CONNECT, a TLS parser's
+// quote of a malformed name in a certificate, a [http.Client.CheckRedirect]
+// refusal a caller wrote with the request's path in it.
+const classTransport = "transport failure"
+
+// fixedTransportTexts are the renderings a round trip produces that hold no
+// operand, so transportCause keeps them rather than render the opaque class.
+// Each is matched by its whole text, not by a link's identity: a wrapper that
+// adds words to a sentinel renders those words too, and they are what this
+// reduction cannot vouch for. The literals are net/http's own verdicts whose
+// values are unexported (transport.go, errServerClosedIdle,
+// errRequestCanceledConn and errTimeout; internal/common.go,
+// ErrRequestCanceled).
+var fixedTransportTexts = []string{
+	io.EOF.Error(),
+	io.ErrUnexpectedEOF.Error(),
+	io.ErrClosedPipe.Error(),
+	io.ErrNoProgress.Error(),
+	http.ErrSchemeMismatch.Error(),
+	http.ErrBodyReadAfterClose.Error(),
+	errServerClosed.Error(),
+	errRequestFailed.Error(),
+	"http: server closed idle connection",
+	"net/http: request canceled while waiting for connection",
+	"net/http: timeout awaiting response headers",
+	"net/http: request canceled",
+	context.DeadlineExceeded.Error(),
+	context.Canceled.Error(),
+	// Client.Timeout adds its words to whatever the send returned
+	// (client.go, Client.do and cancelTimerBody.Read), so a cause with an
+	// operand in it renders that operand beside them: only the
+	// combinations over a context's own error hold none.
+	"context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+	"context canceled (Client.Timeout exceeded while awaiting headers)",
+	"context deadline exceeded (Client.Timeout or context cancellation while reading body)",
+	"context canceled (Client.Timeout or context cancellation while reading body)",
+}
+
+// renderedFixed reports whether err renders exactly one of
+// fixedTransportTexts.
+func renderedFixed(err error) bool {
+	return slices.Contains(fixedTransportTexts, err.Error())
+}
+
+// vouchedRendering reports whether err can render nothing beyond the words
+// its Error returns, which makes an allowlisted text the whole of what it
+// discloses: errors.New's and fmt.Errorf's results, whose state is that text
+// and a nested pointer, and context's deadline value, which has no state at
+// all. Any other type can disclose what Error does not, through a Format,
+// GoString, LogValue or marshal method, or an exported field under %#v, so
+// foreignClass gives its words a value of this package's own instead.
+func vouchedRendering(err error) bool {
+	if err == context.DeadlineExceeded { //nolint:errorlint // the value itself, not an error claiming to match it
+		return true
+	}
+	t := reflect.TypeOf(err)
+	return t == errorStringType || t == wrapErrorType
+}
+
+// wrapErrorType is the type fmt.Errorf returns when it wraps one error, whose
+// own state is the message it rendered and the wrapped error.
+var wrapErrorType = reflect.TypeOf(fmt.Errorf("%w", errRequestFailed))
+
+// classify rebuilds err with every rendering that carries an operand
+// replaced by its class, descending this package's marks, the call's steps
+// and every join branch, so each is judged by what it renders. leaf names
+// the class of an error that is none of those wrappers, or "" to keep that
+// error and its identity. It reports whether anything changed rather than
+// leaving the caller to compare two errors, because == on two values of one
+// uncomparable type (go/scanner.ErrorList is a slice) panics.
+func classify(err error, leaf func(error) string) (changed bool, classified error) {
+	if err == nil {
+		return false, nil
+	}
+	switch e := err.(type) {
+	case *permanentError:
+		return remark(err, e.Err, leaf, func(inner error) error { return &permanentError{Err: inner} })
+	case *transientError:
+		return remark(err, e.Err, leaf, func(inner error) error { return &transientError{Err: inner} })
+	case *attemptTimeoutError:
+		return remark(err, e.Err, leaf, func(inner error) error { return &attemptTimeoutError{Err: inner} })
+	case *stageError:
+		return remark(err, e.Unwrap(), leaf, func(inner error) error { return newStageError(e.stage, inner) })
+	case *elapsedError:
+		return remark(err, e.cause(), leaf, func(inner error) error { return newElapsedError(inner) })
+	case interface{ Unwrap() []error }:
+		return classifyBranches(err, e.Unwrap(), leaf)
+	}
+	if class := leaf(err); class != "" {
+		return true, newDiag(class, err)
+	}
+	return false, err
+}
+
+// remark rebuilds err's wrapper over a classified inner error, and returns
+// err untouched when the inner one needed no class.
+func remark(err, inner error, leaf func(error) string, mark func(error) error) (bool, error) {
+	changed, classified := classify(inner, leaf)
+	if !changed {
+		return false, err
+	}
+	return true, mark(classified)
+}
+
+// classifyBranches classifies each branch of a join on its own, since a
+// branch a fixed step hides renders nothing while its sibling renders in
+// full. An untouched join is returned whole.
+func classifyBranches(err error, branches []error, leaf func(error) string) (bool, error) {
+	kept := make([]error, 0, len(branches))
+	changed := false
+	for _, b := range branches {
+		if b == nil {
+			continue
+		}
+		branchChanged, classified := classify(b, leaf)
+		changed = changed || branchChanged
+		kept = append(kept, classified)
+	}
+	if !changed {
+		return false, err
+	}
+	if joined := errors.Join(kept...); joined != nil {
+		return true, joined
+	}
+	return false, err
+}
+
+// chainClass names the class of the first error in err's tree whose own
+// rendering reaches err's rendering. A link a wrapper hides, such as the
+// cause under a retry step, renders nothing and is skipped rather than
+// ending the walk. err is rendered only once a link has a class, so a
+// reduction that classifies nothing costs no allocation.
+func chainClass(err error) string {
+	rendered := ""
+	return descendantClass(err, err, &rendered, maxChainDepth)
+}
+
+// maxChainDepth bounds descendantClass, so an error whose Unwrap returns
+// itself cannot run the stack out.
+const maxChainDepth = 32
+
+// descendantClass names the class of link, or of its first descendant
+// through EITHER unwrap signature whose rendering appears in root's: a join
+// renders every branch through the wrapper above it, so a walk that followed
+// Unwrap() error alone stopped at the join and missed them.
+func descendantClass(root, link error, rendered *string, budget int) string {
+	if link == nil || budget == 0 {
+		return ""
+	}
+	if class := operandClass(link); class != "" {
+		if *rendered == "" {
+			*rendered = root.Error()
+		}
+		if strings.Contains(*rendered, link.Error()) {
+			return class
+		}
+	}
+	switch u := link.(type) {
+	case interface{ Unwrap() error }:
+		return descendantClass(root, u.Unwrap(), rendered, budget-1)
+	case interface{ Unwrap() []error }:
+		for _, branch := range u.Unwrap() {
+			if class := descendantClass(root, branch, rendered, budget-1); class != "" {
+				return class
+			}
+		}
+	}
+	return ""
+}
+
+// errorStringType is the type of errors.New's result, which fmt.Errorf also
+// returns when it wraps nothing, so the words it rendered are all that names
+// it.
+var errorStringType = reflect.TypeOf(errors.New(""))
+
+// operandClass names the class of err itself when its rendering carries an
+// operand: bytes the remote end wrote, text copied out of the request URL, a
+// header field name a caller set, or a file path a reader reported. The
+// net/http errors are plain text or unexported types (client.go, Client.do;
+// transport.go, Transport.roundTrip; response.go, ReadResponse; transfer.go),
+// so their own words are what names them.
+func operandClass(err error) string {
+	if class := stdlibOperandClass(err); class != "" {
+		return class
+	}
+	t := reflect.TypeOf(err)
+	if t == errorStringType {
+		return plainOperandClass(err.Error())
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case t.PkgPath() == "net/http" && t.Name() == "unsupportedTEError":
+		return "unsupported transfer encoding"
+	case t.PkgPath() == http2Pkg && t.Name() == "GoAwayError":
+		return "http2: server sent GOAWAY and closed the connection"
+	case t.PkgPath() == http2Pkg && t.Name() == "StreamError":
+		// StreamError renders Cause, which carries a malformed header
+		// field's name, and Unwrap does not expose it (errors.go,
+		// StreamError).
+		return "http2: stream error"
+	case t.PkgPath() == http2Pkg && slices.Contains(http2HeaderErrors, t.Name()):
+		return "http2: malformed response header"
+	}
+	return ""
+}
+
+// stdlibOperandClass names the class of an exported standard-library error
+// type whose rendering carries an operand, and is empty otherwise.
+func stdlibOperandClass(err error) string {
+	switch e := err.(type) {
+	case textproto.ProtocolError:
+		return "malformed response header"
+	case url.EscapeError, url.InvalidHostError:
+		// Both quote the fragment of the request URL they refused
+		// (net/url, url.go).
+		return classBadRequestURL
+	case x509.HostnameError:
+		return "tls: certificate is not valid for the host"
+	case x509.UnknownAuthorityError:
+		return "tls: certificate signed by unknown authority"
+	case x509.CertificateInvalidError:
+		return "tls: certificate is not valid"
+	case *fs.PathError:
+		// A body reader or a retried callback reports the path it was
+		// reading (io/fs, PathError).
+		return "file operation failed"
+	case *net.OpError:
+		// A proxy's refused CONNECT is its reason phrase as plain text
+		// (transport.go, Transport.dialConn).
+		if e.Op == "proxyconnect" && reflect.TypeOf(e.Err) == errorStringType {
+			return "proxyconnect: the proxy refused the tunnel"
+		}
+	}
+	return ""
+}
+
+// classBadRequestURL is the class of a refusal that quotes the request URL
+// back: net/url's escape and host errors, and net/http's parse text.
+const classBadRequestURL = "bad request url"
+
+// plainOperandClass names the class of the plain-text errors net/http, net/url
+// and crypto/tls build with an operand in them, by the words they write before
+// it.
+func plainOperandClass(msg string) string {
+	switch {
+	case strings.HasPrefix(msg, "failed to parse Location header "):
+		return "bad redirect location"
+	case strings.HasPrefix(msg, "unsupported protocol scheme "):
+		return "unsupported protocol scheme"
+	case strings.HasPrefix(msg, "parse "),
+		strings.HasPrefix(msg, "net/url: "),
+		strings.HasPrefix(msg, "net/http: invalid method "):
+		return classBadRequestURL
+	case strings.HasPrefix(msg, "net/http: invalid header "),
+		strings.HasPrefix(msg, "net/http: invalid trailer "):
+		return "bad outgoing header"
+	case strings.HasPrefix(msg, "tls: failed to parse certificate from server: "):
+		return "tls: certificate is not parseable"
+	case strings.HasPrefix(msg, "malformed HTTP "),
+		strings.HasPrefix(msg, "bad Content-Length "),
+		strings.HasPrefix(msg, "invalid empty Content-Length "),
+		strings.HasPrefix(msg, "bad trailer key "),
+		strings.HasPrefix(msg, "http: message cannot contain multiple Content-Length headers"):
+		return "malformed HTTP response"
+	}
+	return ""
+}
+
+// http2Pkg is the import path of net/http's bundled HTTP/2 implementation,
+// whose error types are unexported, so only their package and name identify
+// them.
+const http2Pkg = "net/http/internal/http2"
+
+// http2HeaderErrors are the HTTP/2 error types that quote a header field the
+// peer sent (net/http/internal/http2, errors.go).
+var http2HeaderErrors = []string{"pseudoHeaderError", "duplicatePseudoHeaderError", "headerFieldNameError", "headerFieldValueError"}

@@ -1,24 +1,39 @@
 package httpwire_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"maps"
+	"math"
+	"mime"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
 // The TS half's TRANSPORT_FIXTURE is held to this file, so every header a
-// client sends from it is one this package's parse accepts.
+// transport sends from it is one this package's parse accepts.
 const transportFile = "web/testdata/transport.json"
 
 type transportFixture struct {
 	WireVersion string `json:"wireVersion"`
 	ErrorCodes  map[string]struct {
-		Status      int    `json:"status"`
 		Remediation string `json:"remediation"`
+		Status      int    `json:"status"`
+		NoEffect    bool   `json:"noEffect"`
+		PreLookup   bool   `json:"preLookup"`
 	} `json:"errorCodes"`
 	Rows []struct {
 		Name   string   `json:"name"`
@@ -28,105 +43,229 @@ type transportFixture struct {
 	Cases []transportCase `json:"cases"`
 }
 
+type transportAnswer struct {
+	Answer       *transportAnswer   `json:"answer"`
+	Headers      map[string]*string `json:"headers"`
+	RetryAfterMS *int64             `json:"retryAfterMs"`
+	Upstream     *httpwire.Upstream `json:"upstream"`
+	AccountHint  *string            `json:"accountHint"`
+	Kind         string             `json:"kind"`
+	Code         string             `json:"code"`
+	Body         string             `json:"body"`
+	Data         json.RawMessage    `json:"data"`
+	Detail       json.RawMessage    `json:"detail"`
+	Status       int                `json:"status"`
+	Base64       bool               `json:"base64"`
+	Replay       bool               `json:"replay"`
+}
+
+// transportShape is a spec answer's body shape and, for bytes, its types.
+type transportShape struct {
+	Body  string   `json:"body"`
+	Types []string `json:"types"`
+}
+
+// acceptOf is the Accept client-contract rule 1 has the transport set:
+// each success's media type once, in status order, then application/json,
+// which every refusal is (RFC 9110 section 12.5.1).
+func acceptOf(answers map[string]transportShape) string {
+	var types []string
+	for _, status := range slices.Sorted(maps.Keys(answers)) {
+		switch a := answers[status]; a.Body {
+		case "json":
+			types = append(types, "application/json")
+		case "bytes":
+			types = append(types, a.Types...)
+		}
+	}
+	types = append(types, "application/json")
+	var out []string
+	for _, t := range types {
+		if !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// keepsWire reports whether the answer carries the fixture's own Wire-Version,
+// as the fake writes it, rather than one a case overrides or removes.
+func (a *transportAnswer) keepsWire() bool {
+	_, ok := a.Headers["Wire-Version"]
+	return !ok
+}
+
 type transportCase struct {
-	Name    string  `json:"name"`
-	Row     string  `json:"row"`
-	Tag     *string `json:"tag"`
-	Key     *string `json:"key"`
-	Body    any     `json:"body"`
-	Request *struct {
-		Method  string            `json:"method"`
+	Name string `json:"name"`
+	Spec struct {
 		Headers map[string]string `json:"headers"`
-	} `json:"request"`
-	Answer *struct {
-		Kind string `json:"kind"`
-		Code string `json:"code"`
-		Body string `json:"body"`
-	} `json:"answer"`
+		Body    *struct {
+			Kind  string          `json:"kind"`
+			Value json.RawMessage `json:"value"`
+		} `json:"body"`
+		Answers   map[string]transportShape `json:"answers"`
+		Method    string                    `json:"method"`
+		Operation string                    `json:"operation"`
+		Codes     []string                  `json:"codes"`
+		NoEffect  []string                  `json:"noEffect"`
+		PreLookup []string                  `json:"preLookup"`
+	} `json:"spec"`
+	Opts *struct {
+		Key     *string `json:"key"`
+		Account *struct {
+			Expect *string `json:"expect"`
+		} `json:"account"`
+	} `json:"opts"`
+	Exchanges []struct {
+		Account *string         `json:"account"`
+		Answer  transportAnswer `json:"answer"`
+		Request struct {
+			Headers map[string]string `json:"headers"`
+			Method  string            `json:"method"`
+			Path    string            `json:"path"`
+		} `json:"request"`
+	} `json:"exchanges"`
+	Hint *string `json:"hint"`
 	Want struct {
-		OK      bool   `json:"ok"`
-		Failure string `json:"failure"`
-		Status  int    `json:"status"`
-		Code    string `json:"code"`
+		Sent      *bool  `json:"sent"`
+		Failure   string `json:"failure"`
+		Code      string `json:"code"`
+		Status    int    `json:"status"`
+		OK        bool   `json:"ok"`
+		NoEffect  bool   `json:"noEffect"`
+		PreLookup bool   `json:"preLookup"`
 	} `json:"want"`
 }
 
+func (c *transportCase) key() *string {
+	if c.Opts == nil {
+		return nil
+	}
+	return c.Opts.Key
+}
+
+// expect is the call's opts.expect, nil when it names no account.
+func (c *transportCase) expect() *string {
+	if c.Opts == nil || c.Opts.Account == nil {
+		return nil
+	}
+	return c.Opts.Account.Expect
+}
+
+// expectsOwn reports a request whose Account-Expect names the account the
+// server answers it under, which the binder admits; an account_mismatch to
+// it is the handler's.
+func (c *transportCase) expectsOwn() bool {
+	x := c.Exchanges[len(c.Exchanges)-1]
+	return x.Request.Headers["Account-Expect"] == c.wantHint()
+}
+
+// wantHint is the Account-Hint, as an sf-string, the server answers the
+// last exchange with: the hint a sign-in names, else its own session's.
+func (c *transportCase) wantHint() string {
+	x := c.Exchanges[len(c.Exchanges)-1]
+	hint := x.Account
+	if a := c.last(); a.AccountHint != nil {
+		hint = a.AccountHint
+	}
+	if hint == nil {
+		return `""`
+	}
+	return `"` + *hint + `"`
+}
+
+// last is the answer the case's result comes from, a delay's own answer.
+func (c *transportCase) last() *transportAnswer {
+	if len(c.Exchanges) == 0 {
+		return nil
+	}
+	a := &c.Exchanges[len(c.Exchanges)-1].Answer
+	for a.Kind == "delay" && a.Answer != nil {
+		a = a.Answer
+	}
+	return a
+}
+
 func TestTransportFixtureHeadersParse(t *testing.T) {
-	var f transportFixture
-	readCorpus(t, transportFile, &f)
+	f, _ := readTransport(t)
 	methods := map[string]string{}
 	for _, r := range f.Rows {
 		methods[r.Name] = r.Method
 	}
 	for _, c := range f.Cases {
-		method, ok := methods[c.Row]
-		if !ok {
-			t.Errorf("%s: row %q is not in the fixture", c.Name, c.Row)
+		method, ok := methods[c.Spec.Operation]
+		// A synthesized HEAD descriptor reads its GET row (RFC 9110 section 9.3.2).
+		if c.Spec.Method == http.MethodHead && method == http.MethodGet {
+			method = http.MethodHead
+		}
+		if !ok || c.Spec.Method != method {
+			t.Errorf("%s: spec %s %q, the fixture's row is %q", c.Name, c.Spec.Method, c.Spec.Operation, method)
 			continue
 		}
-		if c.Request == nil {
-			if c.Want.Failure != "invalid" || c.Answer != nil {
-				t.Errorf("%s: a case that sends nothing must want invalid and register no answer", c.Name)
+		if len(c.Exchanges) == 0 && c.Want.Failure != "invalid" && (c.Want.Sent == nil || *c.Want.Sent) {
+			t.Errorf("%s: a case that sends nothing wants invalid or sent false, got %+v", c.Name, c.Want)
+		}
+		tag, hasTag := c.Spec.Headers["If-Match"]
+		for _, x := range c.Exchanges {
+			h := x.Request.Headers
+			if x.Request.Method != method {
+				t.Errorf("%s: request method %s, row's is %s", c.Name, x.Request.Method, method)
 			}
-			switch {
-			case c.Tag != nil:
-				if _, ok := httpwire.ParseIfMatch(`"` + *c.Tag + `"`); ok {
-					t.Errorf("%s: If-Match %q is accepted, so the client must send it", c.Name, *c.Tag)
+			write := method != http.MethodGet && method != http.MethodHead
+			if v, ok := h["Wire-Version"]; ok != write || (ok && v != f.WireVersion) {
+				t.Errorf("%s: Wire-Version %q (sent %v) on a %s; a write carries %q, a read none", c.Name, v, ok, method, f.WireVersion)
+			}
+			if got, ok := h["If-Match"]; ok != hasTag || got != tag {
+				t.Errorf("%s: If-Match sent %q, the spec's is %q", c.Name, got, tag)
+			}
+			if _, ok := httpwire.ParseIfMatch(tag); hasTag && !ok {
+				t.Errorf("%s: If-Match %q does not parse", c.Name, tag)
+			}
+			key := c.key()
+			if (key != nil) != (h["Idempotency-Key"] != "") {
+				t.Errorf("%s: an attempt key and an Idempotency-Key header go together", c.Name)
+			}
+			if key != nil {
+				got, ok := httpwire.ParseIdempotencyKey(h["Idempotency-Key"])
+				if !ok || got != *key {
+					t.Errorf("%s: Idempotency-Key %q parses to %q %v, want the key %q", c.Name, h["Idempotency-Key"], got, ok, *key)
 				}
-			case c.Key != nil:
-				if _, ok := httpwire.ParseIdempotencyKey(naiveQuote(*c.Key)); ok {
-					t.Errorf("%s: key %q is accepted, so the client must send it", c.Name, *c.Key)
+			}
+			isJSON := c.Spec.Body != nil && c.Spec.Body.Kind == "json"
+			if v, ok := h["Content-Type"]; ok != (c.Spec.Body != nil) || (isJSON && v != "application/json") {
+				t.Errorf("%s: Content-Type %q (sent %v); a JSON body goes as application/json, no body with none", c.Name, v, ok)
+			}
+			// client-contract "The expected account": opts.expect goes as one sf-string.
+			want := ""
+			if e := c.expect(); e != nil {
+				want = `"` + *e + `"`
+			}
+			if v, ok := h["Account-Expect"]; ok != (want != "") || v != want {
+				t.Errorf("%s: Account-Expect %q (sent %v), want opts.expect as the sf-string %q", c.Name, v, ok, want)
+			}
+			if got, want := h["Accept"], acceptOf(c.Spec.Answers); got != want {
+				t.Errorf("%s: Accept %q, want %q: the successes' media types, then application/json", c.Name, got, want)
+			}
+			for name := range h {
+				if !slices.Contains([]string{"Accept", "Content-Type", "Wire-Version", "If-Match", "If-None-Match", "Idempotency-Key", "Account-Expect"}, name) {
+					t.Errorf("%s: header %q is not one the transport writes", c.Name, name)
 				}
-			default:
-				t.Errorf("%s: sends nothing with no tag or key to refuse", c.Name)
-			}
-			continue
-		}
-		h := c.Request.Headers
-		if c.Request.Method != method {
-			t.Errorf("%s: request method %s, row's is %s", c.Name, c.Request.Method, method)
-		}
-		write := method != http.MethodGet && method != http.MethodHead
-		if v, ok := h["Wire-Version"]; ok != write || (ok && v != f.WireVersion) {
-			t.Errorf("%s: Wire-Version %q (sent %v) on a %s; a write carries %q, a read none", c.Name, v, ok, method, f.WireVersion)
-		}
-		if (c.Tag != nil) != (h["If-Match"] != "") {
-			t.Errorf("%s: a tag and an If-Match header go together", c.Name)
-		}
-		if c.Tag != nil {
-			tag, ok := httpwire.ParseIfMatch(h["If-Match"])
-			if !ok || tag.String() != *c.Tag {
-				t.Errorf("%s: If-Match %q parses to %v %v, want the tag %q", c.Name, h["If-Match"], tag, ok, *c.Tag)
-			}
-		}
-		if (c.Key != nil) != (h["Idempotency-Key"] != "") {
-			t.Errorf("%s: a key and an Idempotency-Key header go together", c.Name)
-		}
-		if c.Key != nil {
-			key, ok := httpwire.ParseIdempotencyKey(h["Idempotency-Key"])
-			if !ok || key != *c.Key {
-				t.Errorf("%s: Idempotency-Key %q parses to %q %v, want the key %q", c.Name, h["Idempotency-Key"], key, ok, *c.Key)
-			}
-		}
-		if v, ok := h["Content-Type"]; ok != (c.Body != nil) || (ok && v != "application/json") {
-			t.Errorf("%s: Content-Type %q (sent %v); a body goes as application/json, no body with none", c.Name, v, ok)
-		}
-		for name := range h {
-			if !slices.Contains([]string{"Content-Type", "Wire-Version", "If-Match", "Idempotency-Key"}, name) {
-				t.Errorf("%s: header %q is not one the transport writes", c.Name, name)
 			}
 		}
 	}
 }
 
 func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
-	var f transportFixture
-	readCorpus(t, transportFile, &f)
+	f, _ := readTransport(t)
 	cat := httpwire.NewCatalog()
 	for code, spec := range f.ErrorCodes {
 		got, ok := cat.Lookup(httpserver.ErrorCode(code))
 		if !ok || got.Status != spec.Status || got.Remediation != spec.Remediation {
 			t.Errorf("errorCodes[%q] = %d %q, the catalog's is %d %q (%v)", code, spec.Status, spec.Remediation, got.Status, got.Remediation, ok)
+		}
+		pre := got.NoEffect && cat.PreLookup(httpserver.ErrorCode(code))
+		if spec.NoEffect != got.NoEffect || spec.PreLookup != pre {
+			t.Errorf("errorCodes[%q] flags noEffect %v preLookup %v, the catalog's are %v %v", code, spec.NoEffect, spec.PreLookup, got.NoEffect, pre)
 		}
 	}
 	for _, r := range f.Rows {
@@ -140,12 +279,35 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 		}
 	}
 	for _, c := range f.Cases {
-		if c.Answer == nil || c.Answer.Kind != "refuse" {
-			continue
+		var noEffect, preLookup []string
+		for _, code := range c.Spec.Codes {
+			spec, _ := cat.Lookup(httpserver.ErrorCode(code))
+			if spec.NoEffect {
+				noEffect = append(noEffect, code)
+				if cat.PreLookup(httpserver.ErrorCode(code)) {
+					preLookup = append(preLookup, code)
+				}
+			}
 		}
-		spec, ok := f.ErrorCodes[c.Answer.Code]
-		if !ok || c.Want.Failure != "http" || c.Want.Code != c.Answer.Code || c.Want.Status != spec.Status {
-			t.Errorf("%s: refusing %q wants %+v, the catalog answers %d", c.Name, c.Answer.Code, c.Want, spec.Status)
+		if !slices.Equal(c.Spec.NoEffect, noEffect) || !slices.Equal(c.Spec.PreLookup, preLookup) {
+			t.Errorf("%s: spec flags noEffect %q preLookup %q, the catalog's are %q %q", c.Name, c.Spec.NoEffect, c.Spec.PreLookup, noEffect, preLookup)
+		}
+		if a := c.last(); a != nil && a.Kind == "refuse" {
+			spec, ok := f.ErrorCodes[a.Code]
+			w := c.Want
+			flags, _ := cat.Lookup(httpserver.ErrorCode(a.Code))
+			pre := flags.NoEffect && cat.PreLookup(httpserver.ErrorCode(a.Code))
+			switch {
+			case w.Failure == "cancelled" || w.Failure == "timeout":
+				// The read stopped in the body, so the code is never read.
+			case w.Failure == "unexpected" && !a.keepsWire():
+				// An answer under another or no Wire-Version is no evidence of its code.
+				if !ok || w.Status != spec.Status {
+					t.Errorf("%s: refusing %q wants status %d, the catalog answers %d", c.Name, a.Code, w.Status, spec.Status)
+				}
+			case !ok || w.Failure != "http" || w.Code != a.Code || w.Status != spec.Status || w.NoEffect != flags.NoEffect || w.PreLookup != pre:
+				t.Errorf("%s: refusing %q wants %+v, the catalog answers %d noEffect %v preLookup %v", c.Name, a.Code, w, spec.Status, flags.NoEffect, pre)
+			}
 		}
 	}
 	if len(f.ErrorCodes) == 0 {
@@ -153,12 +315,41 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 	}
 }
 
+// A JSON refusal the client must answer unexpected, under the fixture's own
+// Wire-Version, is one the Go DecodeEnvelope refuses too.
+func TestTransportFixtureUnexpectedEnvelopesAreRefused(t *testing.T) {
+	f, _ := readTransport(t)
+	checked := 0
+	for _, c := range f.Cases {
+		a := c.last()
+		if a == nil || a.Kind != "raw" || c.Want.Failure != "unexpected" || a.Status < 400 || a.Status > 599 {
+			continue
+		}
+		if ct, wv := a.Headers["Content-Type"], a.Headers["Wire-Version"]; ct == nil || *ct != "application/json" || wv == nil || *wv != f.WireVersion {
+			continue
+		}
+		body := []byte(a.Body)
+		if a.Base64 {
+			var err error
+			if body, err = base64.StdEncoding.DecodeString(a.Body); err != nil {
+				t.Fatalf("%s: %v", c.Name, err)
+			}
+		}
+		checked++
+		if env, err := httpwire.DecodeEnvelope(body); err == nil {
+			t.Errorf("%s: wants unexpected, DecodeEnvelope reads %+v", c.Name, env)
+		}
+	}
+	if checked < 3 {
+		t.Errorf("%d JSON refusals the client answers unexpected; want at least 3", checked)
+	}
+}
+
 // A generated client takes its rows' codes from Derive, so a case refusing
 // with a code outside its row's union names one the derived row lacks too;
 // a code every row may answer would leave the case untested.
 func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
-	var f transportFixture
-	readCorpus(t, transportFile, &f)
+	f, _ := readTransport(t)
 	table := &httpwire.Table{Prefix: "/api", Catalog: httpwire.NewCatalog()}
 	derived := map[string]*httpwire.Endpoint{
 		"users.register": {
@@ -170,20 +361,22 @@ func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
 	}
 	checked := 0
 	for _, c := range f.Cases {
-		if c.Answer == nil || c.Answer.Kind != "raw" || c.Want.Failure != "decode" {
+		a := c.last()
+		if a == nil || a.Kind != "raw" || c.Want.Failure != "refused" {
 			continue
 		}
-		env, err := httpwire.DecodeEnvelope([]byte(c.Answer.Body))
-		if err != nil {
+		env, err := httpwire.DecodeEnvelope([]byte(a.Body))
+		if err != nil || string(env.Code) != c.Want.Code {
+			t.Errorf("%s: wants refused %q, its answer decodes to %v %v", c.Name, c.Want.Code, env, err)
 			continue
 		}
 		if _, known := f.ErrorCodes[string(env.Code)]; !known {
 			continue
 		}
 		checked++
-		ep, ok := derived[c.Row]
+		ep, ok := derived[c.Spec.Operation]
 		if !ok {
-			t.Errorf("%s: row %q has no derived counterpart here", c.Name, c.Row)
+			t.Errorf("%s: row %q has no derived counterpart here", c.Name, c.Spec.Operation)
 			continue
 		}
 		if union := httpwire.Union(table, ep, nil); slices.Contains(union, env.Code) {
@@ -191,6 +384,445 @@ func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
 		}
 	}
 	if checked == 0 {
-		t.Errorf("%s holds no case refusing with a code outside its row's union", transportFile)
+		t.Errorf("%s holds no case refusing with a catalog code outside its row's union", transportFile)
+	}
+}
+
+type (
+	// N carries the largest integer a JSON number holds exactly
+	// (Number.MAX_SAFE_INTEGER), which one case's note answers.
+	transportNote struct {
+		ID   string `json:"id"`
+		Text string `json:"text"`
+		Tag  string `json:"tag"`
+		N    int64  `json:"n,omitempty"`
+	}
+	transportNoteBody struct {
+		Text string `json:"text"`
+	}
+	transportRegistration struct {
+		Name string `json:"name"`
+	}
+	transportUser struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	transportNudge struct {
+		Kind string `json:"kind"`
+	}
+	transportHint struct {
+		Hint string `json:"hint"`
+	}
+	transportID struct {
+		ID transportIDValue `json:"id"`
+	}
+	transportIDValue string
+	// transportMissing is not_found's detail in the fixture's catalog.
+	transportMissing struct {
+		ID string `json:"id"`
+	}
+)
+
+func (transportIDValue) MaxBytes() int { return 64 }
+
+// transportTable is the Go table of the fixture's rows, as wiregen's
+// testdata/transport declares them, with files.read and session.change
+// beside them; its catalog adds the guard's codes to NewCatalog's.
+func transportTable(t *testing.T) *httpwire.Table {
+	t.Helper()
+	return &httpwire.Table{
+		Prefix: "/api", Catalog: fixtureCatalog(t), Schemes: append(fixtureSchemes(), keyScheme),
+		Endpoints: []httpwire.Endpoint{
+			{
+				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
+				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}},
+			},
+			{
+				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
+				Params: reflect.TypeFor[transportID](), Request: reflect.TypeFor[transportNoteBody](), Response: reflect.TypeFor[transportNote](),
+				Access: public, IfMatch: true,
+			},
+			{
+				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
+				Request: reflect.TypeFor[transportRegistration](), Response: reflect.TypeFor[transportUser](), Status: http.StatusCreated,
+				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[transportUser]()}},
+				Access:    session, Keyed: true,
+			},
+			{
+				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",
+				Response: reflect.TypeFor[transportNudge](), Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Access: public, Held: true,
+			},
+			{
+				Name: "session.change", Method: http.MethodPost, Path: "/session", Summary: "Change the session", Description: "Signs in or out as the named account.",
+				Request: reflect.TypeFor[transportHint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
+			},
+			{
+				Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
+				Params: reflect.TypeFor[transportID](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public, Conditional: true,
+			},
+		},
+	}
+}
+
+// transportGuard signs the request in as the exchange's account, none
+// when it names no account.
+type transportGuard struct {
+	fixtureGuard
+	account *string
+}
+
+type transportSchemeKey struct{}
+
+// Wrap admits every request by the row's first scheme, which Scheme
+// answers: a non-public row runs only on a scheme its Access names.
+func (transportGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
+	if len(ep.Access.Schemes) == 0 {
+		return next
+	}
+	s := ep.Access.Schemes[0]
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), transportSchemeKey{}, s)))
+	})
+}
+
+func (transportGuard) Scheme(r *http.Request) string {
+	s, _ := r.Context().Value(transportSchemeKey{}).(string)
+	return s
+}
+
+func (g transportGuard) AccountHint(*http.Request) (string, bool) {
+	if g.account == nil {
+		return "", false
+	}
+	return *g.account, true
+}
+
+// transportFileTag is the ETag the Conditional files.read row answers.
+const transportFileTag = `"v1"`
+
+// binderCodes are the refusals the binder writes from the request alone;
+// the server below causes each, and its handlers return every other code.
+var binderCodes = []string{"wire_mismatch", "bad_body", "idempotency_key_reused", "idempotency_in_flight"}
+
+// transportServer answers the case in a through the Go binder.
+type transportServer struct {
+	a       *transportAnswer
+	account *string
+	store   *memStore
+	cat     *httpwire.Catalog
+	held    chan struct{} // set: users.register waits on it
+	running chan struct{}
+	runs    int // users.register's handler runs
+}
+
+func (s *transportServer) refusal() *httpwire.Error {
+	if s.a.Kind != "refuse" {
+		return nil
+	}
+	e := &httpwire.Error{Code: httpserver.ErrorCode(s.a.Code), Upstream: s.a.Upstream}
+	if s.a.RetryAfterMS != nil {
+		e.RetryAfter = time.Duration(*s.a.RetryAfterMS) * time.Millisecond
+	}
+	if len(s.a.Detail) > 0 {
+		var d transportMissing
+		if err := json.Unmarshal(s.a.Detail, &d); err != nil {
+			return &httpwire.Error{Code: "internal_error"}
+		}
+		e.Detail = d
+	}
+	return e
+}
+
+func transportData[T any](s *transportServer) (T, error) {
+	var v T
+	if err := s.refusal(); err != nil {
+		return v, err
+	}
+	if len(s.a.Data) > 0 {
+		if err := json.Unmarshal(s.a.Data, &v); err != nil {
+			return v, err
+		}
+	}
+	return v, nil
+}
+
+func transportStatus[T any](s *transportServer) (httpwire.Status[T], error) {
+	v, err := transportData[T](s)
+	return httpwire.Answer(s.a.Status, v), err
+}
+
+func (s *transportServer) bindings() []httpwire.Binding {
+	return []httpwire.Binding{
+		httpwire.Bind("notes.read", func(context.Context, httpwire.Call[transportID, noQ, noB, noH]) (transportNote, error) {
+			return transportData[transportNote](s)
+		}),
+		httpwire.Bind("notes.save", func(context.Context, httpwire.Call[transportID, noQ, transportNoteBody, noH]) (transportNote, error) {
+			return transportData[transportNote](s)
+		}),
+		httpwire.Bind("users.register", func(ctx context.Context, _ httpwire.Call[noP, noQ, transportRegistration, noH]) (httpwire.Status[transportUser], error) {
+			s.runs++
+			if s.held != nil {
+				close(s.running)
+				<-s.held
+			}
+			v, err := transportStatus[transportUser](s)
+			return keepJSON(ctx, s.store, v, err)
+		}),
+		httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[transportNudge], error) {
+			return transportStatus[transportNudge](s)
+		}),
+		httpwire.BindProducer("session.change", func(w http.ResponseWriter, r *http.Request) error {
+			if e := s.refusal(); e != nil {
+				s.cat.WriteError(w, r, e)
+				return nil
+			}
+			v, err := transportData[transportHint](s)
+			if err != nil {
+				return err
+			}
+			if s.a.AccountHint != nil {
+				httpwire.SetAccountHint(r.Context(), *s.a.AccountHint)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			return json.NewEncoder(w).Encode(v)
+		}),
+		httpwire.BindProducer("files.read", func(w http.ResponseWriter, r *http.Request) error {
+			if e := s.refusal(); e != nil {
+				s.cat.WriteError(w, r, e)
+				return nil
+			}
+			w.Header().Set("ETag", transportFileTag)
+			if r.Header.Get("If-None-Match") == transportFileTag {
+				w.WriteHeader(http.StatusNotModified)
+				return nil
+			}
+			w.Header().Set("Content-Type", "text/plain")
+			_, err := w.Write(s.a.Data)
+			return err
+		}),
+	}
+}
+
+func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
+	t.Helper()
+	doc, err := os.ReadFile("testdata/openapi/transport.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.store = newMemStore()
+	table := transportTable(t)
+	s.cat = table.Catalog
+	if err := httpwire.SetDetail[transportMissing](s.cat, "not_found"); err != nil {
+		t.Fatal(err)
+	}
+	api, err := httpwire.New(table, s.bindings(),
+		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
+		httpwire.WithCredential(func(*http.Request) string { return "s:transport" }),
+		httpwire.WithCursorOwner(func(*http.Request) string { return "u:transport" }),
+		httpwire.WithKeyRate(fixtureLimiter(t), func(*http.Request) (string, bool) { return "", false }),
+		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s.store}))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return api, httpwire.WireVersion(doc)
+}
+
+// sendCase sends the case's request with the document's Wire-Version in
+// place of the fixture's, except where the answer is the binder's
+// wire_mismatch, and the spec's body (or body in place of it). A budget
+// above zero is its server's WriteTimeout, the time a join waits.
+func sendCase(api http.Handler, c *transportCase, version string, body []byte, budget time.Duration) *httptest.ResponseRecorder {
+	q := c.Exchanges[0].Request
+	if body == nil && c.Spec.Body != nil {
+		body = c.Spec.Body.Value
+	}
+	r := httptest.NewRequest(q.Method, q.Path, bytes.NewReader(body))
+	for k, v := range q.Headers {
+		if k == "Wire-Version" && c.last().Code != "wire_mismatch" {
+			v = version
+		}
+		r.Header.Set(k, v)
+	}
+	if budget > 0 {
+		r = r.WithContext(context.WithValue(r.Context(), http.ServerContextKey, &http.Server{WriteTimeout: budget}))
+	}
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, r)
+	return rec
+}
+
+// serveTransport answers c from the Go binder, first causing the state a
+// binder refusal of c's answer comes from.
+func serveTransport(t *testing.T, c *transportCase) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	a := c.last()
+	s := &transportServer{a: a, account: c.Exchanges[len(c.Exchanges)-1].Account}
+	if slices.Contains(binderCodes, a.Code) || a.Code == "account_mismatch" && !c.expectsOwn() {
+		s.a = &transportAnswer{Kind: "answer", Status: http.StatusCreated, Data: json.RawMessage(`{"id":"u0","name":"first"}`)}
+	}
+	api, version := transportAPI(t, s)
+	if a.Replay {
+		// The first run's answer is lost: the resend below is the one the client reads.
+		if rec := sendCase(api, c, version, nil, 0); rec.Code != a.Status {
+			t.Fatalf("the first run under the key = %d %s", rec.Code, rec.Body)
+		}
+		s.a = &transportAnswer{Kind: "refuse", Code: "internal_error"}
+		defer func() {
+			if s.runs != 1 {
+				t.Errorf("the handler ran %d times, want once: a resend replays", s.runs)
+			}
+		}()
+	}
+	switch a.Code {
+	case "bad_body":
+		return sendCase(api, c, version, []byte(`{`), 0), version
+	case "idempotency_key_reused":
+		if rec := sendCase(api, c, version, []byte(`{"name":"first"}`), 0); rec.Code != http.StatusCreated {
+			t.Fatalf("the first run under the key = %d %s", rec.Code, rec.Body)
+		}
+	case "idempotency_in_flight":
+		s.held, s.running = make(chan struct{}), make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			sendCase(api, c, version, nil, 0)
+		}()
+		<-s.running
+		defer func() { close(s.held); <-done }()
+		return sendCase(api, c, version, nil, 50*time.Millisecond), version
+	}
+	return sendCase(api, c, version, nil, 0), version
+}
+
+var wireVersionGrammar = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// Every answer a server writes in the fixture is one the Go binder writes
+// for the same request: its status, one Wire-Version, its media type, its
+// body or envelope, and its code's flags. A case's header overrides are the
+// fixture's own, laid over the server's answer, so they are not compared.
+func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
+	f, _ := readTransport(t)
+	if !wireVersionGrammar.MatchString(f.WireVersion) {
+		t.Fatalf("the fixture's wireVersion %q is not a Wire-Version", f.WireVersion)
+	}
+	cat := httpwire.NewCatalog()
+	served := 0
+	for i := range f.Cases {
+		c := &f.Cases[i]
+		a := c.last()
+		if a == nil || (a.Kind != "answer" && a.Kind != "refuse") {
+			continue
+		}
+		served++
+		t.Run(c.Name, func(t *testing.T) {
+			rec, version := serveTransport(t, c)
+			status := a.Status
+			if a.Kind == "refuse" {
+				status = f.ErrorCodes[a.Code].Status
+			}
+			if rec.Code != status {
+				t.Fatalf("the binder answered %d %s, the fixture's answer is %d", rec.Code, rec.Body, status)
+			}
+			if vs := rec.Header().Values("Wire-Version"); len(vs) != 1 || vs[0] != version {
+				t.Errorf("Wire-Version %q, want the document's %q once", vs, version)
+			}
+			if _, overlaid := a.Headers["Account-Hint"]; !overlaid {
+				if got, want := rec.Header().Values("Account-Hint"), c.wantHint(); len(got) != 1 || got[0] != want {
+					t.Errorf("Account-Hint %q, want %s once", got, want)
+				}
+				if got := rec.Header().Get("Account-Hint"); c.Hint != nil && got != `"`+*c.Hint+`"` {
+					t.Errorf("Account-Hint %q, the case's hint is %q", got, *c.Hint)
+				}
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control %q, the fake's is no-store", got)
+			}
+			head := c.Spec.Method == http.MethodHead
+			media, _, _ := mime.ParseMediaType(rec.Header().Get("Content-Type"))
+			switch {
+			case a.Kind == "refuse":
+				if media != "application/json" {
+					t.Errorf("a refusal's media type is %q, the fake's is application/json", media)
+				}
+				env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+				if err != nil || string(env.Code) != a.Code {
+					t.Fatalf("the envelope %s decodes to %v %v, want code %q", rec.Body, env.Code, err, a.Code)
+				}
+				var wantMS int64
+				if a.RetryAfterMS != nil {
+					wantMS = *a.RetryAfterMS
+				}
+				// A binder code's wait is the binder's own, such as an in-flight key's time left.
+				if slices.Contains(binderCodes, a.Code) && (env.RetryAfterMS > 0) == (wantMS > 0) {
+					wantMS = env.RetryAfterMS
+				}
+				if env.RetryAfterMS != wantMS {
+					t.Errorf("retry_after_ms %d, the fixture's answer names %d", env.RetryAfterMS, wantMS)
+				}
+				// RFC 9110 section 10.2.3 delay-seconds: the wait in whole seconds, rounded up.
+				wantRetry := ""
+				if wantMS > 0 {
+					wantRetry = strconv.FormatInt(int64(math.Ceil(float64(wantMS)/1000)), 10)
+				}
+				if _, overlaid := a.Headers["Retry-After"]; !overlaid && rec.Header().Get("Retry-After") != wantRetry {
+					t.Errorf("Retry-After %q, the fake writes %q", rec.Header().Get("Retry-After"), wantRetry)
+				}
+				if !reflect.DeepEqual(env.Upstream, a.Upstream) {
+					t.Errorf("upstream %+v, the fixture's answer names %+v", env.Upstream, a.Upstream)
+				}
+				var gotDetail, wantDetail any
+				_ = json.Unmarshal(env.Detail, &gotDetail)
+				_ = json.Unmarshal(a.Detail, &wantDetail)
+				if !reflect.DeepEqual(gotDetail, wantDetail) {
+					t.Errorf("detail %s, the fixture's answer names %s", env.Detail, a.Detail)
+				}
+				spec, _ := cat.Lookup(env.Code)
+				pre := spec.NoEffect && cat.PreLookup(env.Code)
+				if c.Want.Failure == "http" && (c.Want.NoEffect != spec.NoEffect || c.Want.PreLookup != pre) {
+					t.Errorf("wants noEffect %v preLookup %v, the catalog's are %v %v", c.Want.NoEffect, c.Want.PreLookup, spec.NoEffect, pre)
+				}
+			case head:
+				// net/http drops a HEAD answer's body (RFC 9110 section 9.3.2); its headers are the GET's.
+				if media != "application/json" {
+					t.Errorf("a HEAD answer's media type is %q, its GET's is application/json", media)
+				}
+			case len(a.Data) == 0:
+				if rec.Body.Len() != 0 || media != "" {
+					t.Errorf("a bodiless answer wrote %q as %q", rec.Body, media)
+				}
+			default:
+				if media != "application/json" {
+					t.Errorf("a JSON answer's media type is %q, the fake's is application/json", media)
+				}
+				var got, want any
+				if json.Unmarshal(rec.Body.Bytes(), &got) != nil || json.Unmarshal(a.Data, &want) != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("the binder wrote %s, the fixture's data is %s", strings.TrimSpace(rec.Body.String()), a.Data)
+				}
+			}
+		})
+	}
+	if served == 0 {
+		t.Fatalf("%s holds no answer a server writes", transportFile)
+	}
+}
+
+// The fixture's Public conditional read is a Raw GET the binder serves as
+// Conditional: its 200 carries the validator, and a request naming it
+// answers 304 with no body (RFC 9110 section 13.1.2).
+func TestTransportConditionalReadIsTheBinders(t *testing.T) {
+	s := &transportServer{a: &transportAnswer{Kind: "answer", Status: http.StatusOK, Data: json.RawMessage(`"hello"`)}}
+	api, version := transportAPI(t, s)
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/files/f1", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("ETag") != transportFileTag {
+		t.Fatalf("GET = %d with ETag %q, want 200 with %s", rec.Code, rec.Header().Get("ETag"), transportFileTag)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/files/f1", nil)
+	r.Header.Set("If-None-Match", transportFileTag)
+	rec = httptest.NewRecorder()
+	api.ServeHTTP(rec, r)
+	if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 || rec.Header().Get("Wire-Version") != version {
+		t.Errorf("GET with If-None-Match = %d %q Wire-Version %q, want 304, no body, %s", rec.Code, rec.Body, rec.Header().Get("Wire-Version"), version)
 	}
 }

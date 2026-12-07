@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -13,28 +14,43 @@ import (
 )
 
 // The suite generates from the same fixture packages hundreds of times, and
-// a load runs the go command: one load per root set and target keeps the race run
-// inside go test's default timeout. An unset GOOS or GOARCH is the test
-// binary's own, which go test built for the target the go command defaults
-// to, so a test pinning that target shares the default load. A cancelled context still loads, so the
+// a load runs the go command: reusing a load per root set and target keeps
+// the race run inside go test's default timeout. Only the last loadsKept
+// loads stay, because every kept load holds a type-checked package graph and
+// keeping all of them ran a Windows runner's race binary out of memory. An
+// unset GOOS or GOARCH is the test binary's own, so a test pinning that
+// target shares the default load. A cancelled context still loads, so the
 // cancellation tests see the real error.
+const loadsKept = 8
+
 func init() {
+	type kept struct {
+		load func() ([]*packages.Package, error)
+		key  string
+	}
 	load := loadPackages
 	var mu sync.Mutex
-	cache := map[string]func() ([]*packages.Package, error){}
+	var recent []kept // the most recently used last
 	loadPackages = func(ctx context.Context, paths []string) ([]*packages.Package, error) {
 		if ctx.Err() != nil {
 			return load(ctx, paths)
 		}
 		key := cmp.Or(os.Getenv("GOOS"), runtime.GOOS) + "/" + cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH) + "\x00" + strings.Join(paths, "\x00")
 		mu.Lock()
-		once, ok := cache[key]
-		if !ok {
-			once = sync.OnceValues(func() ([]*packages.Package, error) { return load(context.Background(), paths) })
-			cache[key] = once
+		i := slices.IndexFunc(recent, func(k kept) bool { return k.key == key })
+		var k kept
+		if i >= 0 {
+			k = recent[i]
+			recent = slices.Delete(recent, i, i+1)
+		} else {
+			k = kept{key: key, load: sync.OnceValues(func() ([]*packages.Package, error) { return load(context.Background(), paths) })}
+			if len(recent) == loadsKept {
+				recent = slices.Delete(recent, 0, 1)
+			}
 		}
+		recent = append(recent, k)
 		mu.Unlock()
-		return once()
+		return k.load()
 	}
 }
 

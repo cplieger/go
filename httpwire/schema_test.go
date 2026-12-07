@@ -330,3 +330,80 @@ func TestNilSchemaChecksNothingKnown(t *testing.T) {
 		t.Errorf("CheckParam on a nil Schema = %v, want code unknown", fe)
 	}
 }
+
+// JSON Schema 2020-12 section 10.3.2.3: additionalProperties false admits no
+// other member, true admits any, and a schema checks each other member's
+// value; an object with properties and no additionalProperties admits any
+// other member, as JSON Schema 2020-12 section 10.3.2.3 reads it.
+func TestAdditionalProperties(t *testing.T) {
+	for _, c := range []struct {
+		name, addl, body string
+		want             []string
+	}{
+		{"false refuses another member", `,"additionalProperties":false`, `{"a":1,"unknown":2}`, []string{"unknown=unknown"}},
+		{"false admits a declared member", `,"additionalProperties":false`, `{"a":1}`, nil},
+		{"true admits another member", `,"additionalProperties":true`, `{"a":1,"unknown":2}`, nil},
+		{"true still checks a declared member", `,"additionalProperties":true`, `{"a":"x"}`, []string{"a=malformed"}},
+		{"a schema refuses another member off it", `,"additionalProperties":{"type":"integer"}`, `{"a":1,"unknown":"x"}`, []string{"unknown=malformed"}},
+		{"a schema admits another member on it", `,"additionalProperties":{"type":"integer"}`, `{"a":1,"unknown":3}`, nil},
+		{"omitted admits another member", ``, `{"a":1,"unknown":2}`, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, err := httpwire.ParseSchema([]byte(schemaDoc(`{"Root":{"type":"object","properties":{"a":{"type":"integer"}}` + c.addl + `}}`)))
+			if err != nil {
+				t.Fatalf("ParseSchema: %v", err)
+			}
+			got := codes(s.CheckBody("op", 200, []byte(c.body)))
+			if c.want == nil {
+				c.want = []string{}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("CheckBody = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// Each error status's envelope is its own schema: an inline code enum, or a
+// oneOf on code (OpenAPI 3.1 section 4.8.25) over per-code variants, each
+// code a const and its detail that code's schema.
+func TestEnvelopePerStatus(t *testing.T) {
+	b, err := os.ReadFile("testdata/openapi/envelope.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := httpwire.ParseSchema(b)
+	if err != nil {
+		t.Fatalf("ParseSchema: %v", err)
+	}
+	env := func(code, extra string) string {
+		return `{"code":"` + code + `","message":"m","remediation":"r","request_id":"id"` + extra + `}`
+	}
+	for _, c := range []struct {
+		name, body string
+		want       []string
+		status     int
+	}{
+		{"a code of its status", env("slot_taken", ""), nil, 409},
+		{"a code of another status", env("not_found", ""), []string{"code=enum"}, 409},
+		{"a code another operation answers at the status", env("bad_body", ""), []string{"code=enum"}, 404},
+		{"another member of an open envelope", env("slot_taken", `,"later":1`), nil, 409},
+		{"a variant's code", env("slot_bad", ""), nil, 422},
+		{"a code in no variant", env("slot_taken", ""), []string{"code=union"}, 422},
+		{"a code's detail", env("slot_full", `,"detail":{"holder":"a","limit":2}`), nil, 422},
+		{"a detail member of the wrong type", env("slot_full", `,"detail":{"holder":"a","limit":"2"}`), []string{"detail.limit=malformed"}, 422},
+		{"a detail missing a member", env("slot_full", `,"detail":{"limit":2}`), []string{"detail.holder=required"}, 422},
+		{"a detail not an object", env("slot_full", `,"detail":[]`), []string{"detail=malformed"}, 422},
+		{"an envelope missing its message", `{"code":"slot_bad","request_id":"id"}`, []string{"message=required"}, 422},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := codes(s.CheckBody("slot.get", c.status, []byte(c.body)))
+			if c.want == nil {
+				c.want = []string{}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("CheckBody = %v, want %v", got, c.want)
+			}
+		})
+	}
+}

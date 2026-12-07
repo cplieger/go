@@ -21,7 +21,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sealed"
 )
@@ -85,7 +84,8 @@ func pageTable(t testing.TB) *httpwire.Table {
 	scopedRow := listRow("items.scoped", "/items/scoped", "List a scope's items", session, reflect.TypeFor[httpwire.List[entry]]())
 	scopedRow.Headers = reflect.TypeFor[scopeHeaders]()
 	return &httpwire.Table{
-		Prefix: "/api", Catalog: fixtureCatalog(t),
+		Schemes: fixtureSchemes(),
+		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			listRow("items.list", "/items", "List items", session, reflect.TypeFor[httpwire.List[entry]]()),
 			listRow("items.archived", "/items/archived", "List archived items", session, reflect.TypeFor[archivedPage]()),
@@ -517,6 +517,83 @@ func TestListAnswerChecksRefuseInconsistentPage(t *testing.T) {
 		rec := s.get("/api/items/archived", sessionA)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"fresh"`) {
 			t.Errorf("answered %d %q, want 200 with the embedding type's own field", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// pageItems answers n entries keyed 1 to n.
+func pageItems(n int) []entry {
+	out := make([]entry, n)
+	for i := range out {
+		out[i] = entry{Key: uint64(i + 1)}
+	}
+	return out
+}
+
+// TestPageAboveLimit holds a page to the limit the request asked for, 50
+// when it named none: a limit is a maximum (Google AIP-158, page size).
+func TestPageAboveLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		items        int
+		want         int
+	}{
+		{"3 items for limit=2", "/api/items?limit=2", 3, http.StatusInternalServerError},
+		{"2 items for limit=2", "/api/items?limit=2", 2, http.StatusOK},
+		{"51 items for no limit", "/api/items", 51, http.StatusInternalServerError},
+		{"50 items for no limit", "/api/items", 50, http.StatusOK},
+		{"201 items for limit=200", "/api/items?limit=200", 201, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &logSink{}
+			s := newPageStore(t, 0, httpwire.WithLogger(slog.New(sink)))
+			s.answer = func(listCall) (httpwire.List[entry], error) {
+				return httpwire.List[entry]{Items: pageItems(tc.items), Total: 300, NextCursor: "n"}, nil
+			}
+			rec := s.get(tc.target, sessionA)
+			if rec.Code != tc.want {
+				t.Fatalf("answered %d %q, want %d", rec.Code, rec.Body, tc.want)
+			}
+			if tc.want == http.StatusOK {
+				return
+			}
+			if env := envelopeOf(t, rec); env.Code != "internal_error" {
+				t.Errorf("code %q, want internal_error", env.Code)
+			}
+			if !sink.has("ERROR", "row=items.list", "limit") {
+				t.Errorf("no ERROR line naming the row and the limit: %q", sink.all())
+			}
+		})
+	}
+}
+
+// TestNoProgressPage refuses a page before the end that holds no items,
+// which a client following next_cursor would read forever.
+func TestNoProgressPage(t *testing.T) {
+	for name, page := range map[string]httpwire.List[entry]{
+		"an empty first page with a next cursor": {Offset: 0, Total: 5, NextCursor: "n"},
+		"an empty middle page":                   {Offset: 2, Total: 5, PrevCursor: "p", NextCursor: "n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sink := &logSink{}
+			s := newPageStore(t, 0, httpwire.WithLogger(slog.New(sink)))
+			s.answer = func(listCall) (httpwire.List[entry], error) { return page, nil }
+			rec := s.get("/api/items?limit=2", sessionA)
+			if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+				t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+			}
+			if !sink.has("ERROR", "row=items.list", "no items") {
+				t.Errorf("no ERROR line naming the row and the empty page: %q", sink.all())
+			}
+		})
+	}
+	t.Run("an empty last page", func(t *testing.T) {
+		s := newPageStore(t, 0)
+		s.answer = func(listCall) (httpwire.List[entry], error) {
+			return httpwire.List[entry]{Offset: 5, Total: 5, PrevCursor: "p"}, nil
+		}
+		if rec := s.get("/api/items?limit=2", sessionA); rec.Code != http.StatusOK {
+			t.Errorf("answered %d %q, want 200: a page at the end may hold nothing", rec.Code, rec.Body)
 		}
 	})
 }
@@ -978,14 +1055,81 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 	})
 }
 
-func TestNewRefusesASealerWithNoKey(t *testing.T) {
-	s := &pageStore{keys: map[uint64]bool{}}
-	for name, sl := range map[string]*sealed.Sealer{"nil": nil, "the zero Sealer": {}} {
+// TestAKeylessSealerAnswersSealingKeyUnavailable serves a list and a
+// handle row under a sealer holding no key, as an app whose key file is not
+// yet created runs. Every list read, Public ones included, needs the key, so
+// it answers to wait before its handler runs, never that the server failed
+// or that the cursor is bad. Only that check may say nothing ran: a
+// handler whose Seal or Open meets no key answers internal_error (the
+// binder-only codes, response-ownership.md). Open on a Public row answers
+// ErrSealed, since no handle is sealed to one.
+func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
+	keyed := newPageStore(t, 10)
+	c := pageOf(t, keyed.get("/api/items?limit=3", sessionA)).NextCursor
+	handle := sealOn(t, keyed, "/api/handles", sessionA, func(ctx context.Context) string {
+		v, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
+		if err != nil {
+			return "error " + err.Error()
+		}
+		return v
+	})
+	for name, sl := range map[string]*sealed.Sealer{
+		"a nil KeyFile's Sealer": (*sealed.KeyFile)(nil).Sealer(),
+		"the zero Sealer":        {},
+	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := s.newAPI(t, httpwire.WithSealer(sl)); err == nil || !strings.Contains(err.Error(), "WithSealer") {
-				t.Errorf("New = %v, want an error naming WithSealer", err)
+			s := newPageStore(t, 10, httpwire.WithSealer(sl))
+			for _, path := range []string{"/api/items?limit=3", withCursor("/api/items", c, "limit", "3"), "/api/public/items?limit=3"} {
+				t.Run(path, func(t *testing.T) {
+					n := s.ran()
+					wantKeyless(t, s.get(path, sessionA))
+					if s.ran() != n {
+						t.Error("the handler ran")
+					}
+				})
 			}
+			for call, f := range map[string]func(context.Context) error{
+				"a handler's Seal": func(ctx context.Context) error {
+					_, err := httpwire.Seal(ctx, "state", []byte("payload"), time.Hour)
+					return err
+				},
+				"a handler's Open": func(ctx context.Context) error {
+					_, err := httpwire.Open(ctx, "state", handle)
+					return err
+				},
+			} {
+				t.Run(call, func(t *testing.T) {
+					s.handle = func(ctx context.Context, _ handleCall) (sealedHandle, error) {
+						return sealedHandle{}, f(ctx)
+					}
+					rec := s.get("/api/handles", sessionA)
+					if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+						t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+					}
+				})
+			}
+			t.Run("Open on a Public row", func(t *testing.T) {
+				got := sealOn(t, s, "/api/public/handles", sessionA, func(ctx context.Context) string {
+					return describe(httpwire.Open(ctx, "state", handle))
+				})
+				if got != "ErrSealed" {
+					t.Errorf("Open = %s, want ErrSealed", got)
+				}
+			})
 		})
+	}
+}
+
+// wantKeyless holds a list read under a keyless sealer to its answer: 503
+// sealing_key_unavailable with its wait in Retry-After and retry_after_ms.
+func wantKeyless(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	env := envelopeOf(t, rec)
+	if rec.Code != http.StatusServiceUnavailable || env.Code != "sealing_key_unavailable" {
+		t.Errorf("answered %d %q, want 503 sealing_key_unavailable", rec.Code, env.Code)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "5" || env.RetryAfterMS != 5000 {
+		t.Errorf("Retry-After %q, retry_after_ms %d; want 5 and 5000", got, env.RetryAfterMS)
 	}
 }
 
@@ -1055,12 +1199,6 @@ func TestDeriveRefusesListMisuse(t *testing.T) {
 			ep := listRow(tb)
 			ep.Kind, ep.ContentTypes, ep.Response = httpwire.Raw, []string{"text/csv"}, nil
 		}, []string{`row "items.list"`, "JSON"}},
-		"a mount List row with no Page": {func(tb *httpwire.Table) {
-			tb.Mounts = []httpwire.Mount{{Handler: http.NotFoundHandler(), Rows: []httpwire.Endpoint{{
-				Name: "auth.keys", Method: http.MethodGet, Path: "/auth/keys", Summary: "List keys", Description: "Lists keys.",
-				Response: reflect.TypeFor[httpwire.List[entry]](), Access: session, List: true, Codes: []httpserver.ErrorCode{"auth_required"},
-			}}}}
-		}, []string{`row "auth.keys"`, "Page"}},
 		"a pointer to Page": {func(tb *httpwire.Table) { listRow(tb).Query = reflect.TypeFor[pageByPointer]() }, []string{`row "items.list"`, "Page"}},
 	} {
 		t.Run(name, func(t *testing.T) {

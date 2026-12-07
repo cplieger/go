@@ -61,7 +61,7 @@ func newQuietCase(t *testing.T) *quietCase {
 			_, _ = io.WriteString(w, "event: changed\ndata: {}\n\n")
 		}
 	}))
-	q.binds["archive.export"] = httpwire.BindRaw("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	q.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if q.rawWrite.hold(r.Context()) == nil {
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write([]byte("PK"))
@@ -137,12 +137,10 @@ func TestQuietWritesRefusesBeforeTheGuard(t *testing.T) {
 		{http.MethodPost, "/api/jobs", `{"kind":"a"}`},
 		{http.MethodPatch, "/api/settings", `{"name":"x"}`},
 		{http.MethodPost, "/api/archive", "PK"},
-		{http.MethodPost, "/api/auth/keys", `{"name":"x"}`},
 		{http.MethodGet, "/api/stream", ""},
 	}
-	t.Run("writes, mount writes and the stream answer maintenance", func(t *testing.T) {
+	t.Run("writes and the stream answer maintenance", func(t *testing.T) {
 		o := newOrderCase(t)
-		mounted := mountReached(o.apiCase)
 		api := o.mustBuild(t)
 		mustQuiesce(t, api, httpwire.QuietWrites)
 		for _, w := range writes {
@@ -150,14 +148,11 @@ func TestQuietWritesRefusesBeforeTheGuard(t *testing.T) {
 				t.Errorf("%s %s: answer %d %s Retry-After %q, want 503 maintenance with Retry-After 5", w.method, w.path, rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 			}
 		}
-		if len(o.guarded) != 0 || len(o.handled) != 0 || *mounted {
-			t.Errorf("guarded %v, handled %v, mount reached %v; want nothing run", o.guarded, o.handled, *mounted)
+		if len(o.guarded) != 0 || len(o.handled) != 0 {
+			t.Errorf("guarded %v, handled %v; want nothing run", o.guarded, o.handled)
 		}
 		if rec := answer(api, readReq()); rec.Code != http.StatusOK {
 			t.Errorf("a read answered %d %s, want 200", rec.Code, rec.Body)
-		}
-		if answer(api, request(http.MethodGet, "/api/auth/keys", "")); !*mounted {
-			t.Error("a mount read was not served")
 		}
 	})
 	t.Run("resume serves writes again, twice called", func(t *testing.T) {
@@ -178,16 +173,13 @@ func TestQuietWritesRefusesBeforeTheGuard(t *testing.T) {
 		if rec := answer(api, request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Fixture-Version", "1")); codeOf(t, rec) != "upgrade_required" {
 			t.Errorf("a client below the floor answered %d %s, want upgrade_required", rec.Code, rec.Body)
 		}
-		if rec := answer(api, request(http.MethodPost, "/api/auth/keys", `{"name":"x"}`, "Fixture-Version", "1")); codeOf(t, rec) != "upgrade_required" {
-			t.Errorf("a mount write below the floor answered %d %s, want upgrade_required", rec.Code, rec.Body)
-		}
 		if rec := answer(api, request(http.MethodPatch, "/api/settings", `{"name":"x"}`, "Sec-Fetch-Site", "cross-site")); codeOf(t, rec) != "cross_origin_refused" {
 			t.Errorf("a cross-site write answered %d %s, want cross_origin_refused", rec.Code, rec.Body)
 		}
 	})
 	t.Run("maintenance comes before an outage", func(t *testing.T) {
 		file := "store"
-		o, _, _ := outageCase(t, &file)
+		o, _ := outageCase(t, &file)
 		api := o.mustBuild(t)
 		mustQuiesce(t, api, httpwire.QuietWrites)
 		if rec := answer(api, writeReq()); !isMaintenance(t, rec) {
@@ -321,7 +313,6 @@ func TestQuietAllHoldsReadsUntilResume(t *testing.T) {
 			api := q.build(t)
 			resume := mustQuiesce(t, api, httpwire.QuietAll)
 			read := start(api, readReq())
-			mount := start(api, request(http.MethodGet, "/api/auth/keys", ""))
 			began := time.Now()
 			time.Sleep(2 * time.Second)
 			if _, ok := ready(read); ok {
@@ -334,9 +325,6 @@ func TestQuietAllHoldsReadsUntilResume(t *testing.T) {
 			rec := <-read
 			if rec.Code != http.StatusOK || time.Since(began) != 2*time.Second {
 				t.Errorf("the held read answered %d %s after %v, want 200 at resume, 2 s in", rec.Code, rec.Body, time.Since(began))
-			}
-			if rec := <-mount; rec.Code != http.StatusNotFound {
-				t.Errorf("the held mount read answered %d, want the mount's own 404 after resume", rec.Code)
 			}
 		})
 	})
@@ -460,10 +448,11 @@ func TestQuietAllCancelsRequestsRunningTenSecondsIn(t *testing.T) {
 			if !errors.Is(heldCtx.Err(), context.Canceled) || !errors.Is(writeCtx.Err(), context.Canceled) {
 				t.Errorf("long wait %v, write %v; want both cancelled", heldCtx.Err(), writeCtx.Err())
 			}
-			for name, ch := range map[string]<-chan *httptest.ResponseRecorder{"long wait": held, "write": write} {
-				if rec := <-ch; !isMaintenance(t, rec) {
-					t.Errorf("the cancelled %s answered %d %s, want maintenance", name, rec.Code, rec.Body)
-				}
+			if rec := <-held; !isMaintenance(t, rec) {
+				t.Errorf("the cancelled long wait answered %d %s, want maintenance", rec.Code, rec.Body)
+			}
+			if rec := <-write; codeOf(t, rec) != "internal_error" {
+				t.Errorf("the cancelled write answered %d %s, want internal_error: it may have run", rec.Code, rec.Body)
 			}
 			got.resume()
 		})

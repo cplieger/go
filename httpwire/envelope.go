@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"strconv"
 
 	"github.com/cplieger/go/httpserver/v2"
 )
@@ -21,6 +19,11 @@ const (
 	maxSafeInteger     = 1<<53 - 1 // the largest integer a JS number holds exactly
 )
 
+// MaxEnvelopeBytes is the most bytes an error body takes, the TypeScript
+// MAX_ENVELOPE_BYTES: WriteError cuts an envelope's fields to fit it, and
+// DecodeEnvelope refuses a longer body before parsing it.
+const MaxEnvelopeBytes = 64 << 10
+
 // Envelope is the decoded error body every listener of an app answers.
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
@@ -33,17 +36,23 @@ type Envelope struct {
 	// RetryAfterMS is the wait before a retry, in milliseconds; 0 is none.
 	RetryAfterMS int64     `json:"retry_after_ms,omitempty"`
 	Upstream     *Upstream `json:"upstream,omitempty"`
-	RequestID    string    `json:"request_id"`
+	// Detail is the code's typed detail, a JSON object, kept undecoded.
+	Detail    json.RawMessage `json:"detail,omitempty"`
+	RequestID string          `json:"request_id"`
 }
 
-// DecodeEnvelope decodes an error body by the rules the TypeScript
-// decodeEnvelope holds too: code, message, remediation and request_id
-// present and strings; code, reason and upstream.service in the code grammar;
-// reason at most 64 bytes, fields at most 100 entries, upstream.message at
-// most 512 bytes and every other string at most 4 KiB; retry_after_ms an
-// integer from 0 to 2^53 - 1 and upstream.status one from 100 to 599. A
-// member present as null breaks its rule, and an unknown member is ignored.
+// DecodeEnvelope decodes an error body by the TypeScript decodeEnvelope's
+// rules: at most MaxEnvelopeBytes of one JSON object of UTF-8 text, its
+// four strings present, each member within the bounds above and written as
+// its type (docs/wire.md, "The error envelope"), detail kept undecoded. A
+// null member breaks its rule, an unknown one is ignored, a repeat refused.
 func DecodeEnvelope(body []byte) (Envelope, error) {
+	if len(body) > MaxEnvelopeBytes {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: %d bytes, over %d", len(body), MaxEnvelopeBytes)
+	}
+	if f := strictJSON(body); f != nil {
+		return Envelope{}, fmt.Errorf("httpwire: error envelope: %s at %q", f.Message, f.Path)
+	}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(body, &top); err != nil {
 		return Envelope{}, fmt.Errorf("httpwire: error envelope: %w", err)
@@ -83,6 +92,12 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		env.Upstream, err = decodeUpstream(raw)
 		note("upstream", err)
 	}
+	if raw, ok := top["detail"]; ok {
+		if _, problem := boundDetail(raw, true); problem != "" {
+			note("detail", errors.New(problem))
+		}
+		env.Detail = raw
+	}
 	if len(errs) > 0 {
 		return Envelope{}, errors.Join(errs...)
 	}
@@ -103,24 +118,67 @@ func decodeFields(raw json.RawMessage) ([]FieldError, error) {
 	}
 	out := make([]FieldError, len(items))
 	for i, item := range items {
-		obj, err := decodeObject(item)
-		if err != nil {
-			return nil, fmt.Errorf("[%d]: %w", i, err)
-		}
-		var errs []error
-		for _, m := range []struct {
-			dst  *string
-			name string
-		}{{&out[i].Path, "path"}, {&out[i].Code, "code"}, {&out[i].Message, "message"}} {
-			if *m.dst, err = stringMember(obj, m.name, maxEnvelopeString); err != nil {
-				errs = append(errs, fmt.Errorf("[%d].%s: %w", i, m.name, err))
-			}
-		}
-		if len(errs) > 0 {
-			return nil, errors.Join(errs...)
+		var err error
+		if out[i], err = decodeField(item, i); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// decodeField reads fields entry i.
+func decodeField(item json.RawMessage, i int) (FieldError, error) {
+	obj, err := decodeObject(item)
+	if err != nil {
+		return FieldError{}, fmt.Errorf("[%d]: %w", i, err)
+	}
+	var f FieldError
+	var errs []error
+	for _, m := range []struct {
+		dst  *string
+		name string
+	}{{&f.Path, "path"}, {&f.Code, "code"}, {&f.Message, "message"}} {
+		if *m.dst, err = stringMember(obj, m.name, maxEnvelopeString); err != nil {
+			errs = append(errs, fmt.Errorf("[%d].%s: %w", i, m.name, err))
+		}
+	}
+	if raw, ok := obj["range"]; ok {
+		if f.Range, err = decodeRange(raw, f.Code); err != nil {
+			errs = append(errs, fmt.Errorf("[%d].range: %w", i, err))
+		}
+	}
+	return f, errors.Join(errs...)
+}
+
+// decodeRange reads a field error's range by rangeProblem's rules.
+func decodeRange(raw json.RawMessage, code string) (*FieldRange, error) {
+	obj, err := decodeObject(raw)
+	if err != nil {
+		return nil, err
+	}
+	of, err := stringMember(obj, "of", maxEnvelopeString)
+	if err != nil {
+		return nil, fmt.Errorf("of: %w", err)
+	}
+	r := &FieldRange{Of: RangeUnit(of)}
+	for _, b := range []struct {
+		dst  **int64
+		name string
+	}{{&r.Min, "min"}, {&r.Max, "max"}} {
+		v, ok := obj[b.name]
+		if !ok {
+			continue
+		}
+		n, err := decodeInteger(v, -maxSafeInteger, maxSafeInteger)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", b.name, err)
+		}
+		*b.dst = &n
+	}
+	if problem := rangeProblem(code, r); problem != "" {
+		return nil, errors.New(problem)
+	}
+	return r, nil
 }
 
 func decodeUpstream(raw json.RawMessage) (*Upstream, error) {
@@ -192,22 +250,19 @@ func codeMember(obj map[string]json.RawMessage, name string, limit int) (string,
 	return s, nil
 }
 
-// decodeInteger reads a JSON number as a JS reader does, as a float64, and
-// requires a whole value from lo to hi, so 1.5e3 is the integer 1500 in both
-// decoders.
+// decodeInteger requires a JSON number whose exact decimal value is a whole
+// number from lo to hi, so 1.5e3 is the integer 1500 and
+// 1.00000000000000001 is no integer.
 func decodeInteger(raw json.RawMessage, lo, hi float64) (int64, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '-' && (raw[0] < '0' || raw[0] > '9') {
 		return 0, errors.New("not a number")
 	}
-	f, err := strconv.ParseFloat(string(raw), 64)
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return 0, err
-	}
-	if f != math.Trunc(f) || f < lo || f > hi {
+	r, ok := exactDecimal(string(raw))
+	if !ok || !r.IsInt() || !r.Num().IsInt64() || r.Num().Int64() < int64(lo) || r.Num().Int64() > int64(hi) {
 		return 0, fmt.Errorf("%s is not an integer from %.0f to %.0f", raw, lo, hi)
 	}
-	return int64(f), nil
+	return r.Num().Int64(), nil
 }
 
 // isCode reports whether s is in the code grammar: one or more lowercase

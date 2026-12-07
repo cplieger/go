@@ -1,0 +1,123 @@
+# Migrating
+
+## Upgrading to the next dev tag
+
+This dev tag removes the client pieces the TypeScript package carried for one consumer each, gives the transport fixture one hand-written source and one account rule, and answers a list read under a sealer that holds no key with a retryable code:
+
+- `formErrors`, `checkListAnswer`, `pages`, `newIdempotencyKey`, `idempotencyKeyHeader` and the open check types (`Checked`, `SourceCheck` and their answers) are removed from both halves where they existed.
+- The TypeScript `decodeEnvelope` reads the body's bytes.
+- The transport fixture has no credential realm: a call names the account it expects, and the server's answer decides.
+
+Make the source edits first, then regenerate the document and the generated client with the wiregen release that pins this tag.
+
+### Source
+
+1. `New` takes a `WithSealer` sealer that holds no key, a nil one included, where it refused one. An app whose key file is not yet created can pass its `Sealer` and start serving.
+2. Pass `decodeEnvelope` the refusal's bytes (`await res.arrayBuffer()`, or a view over them) in place of a parsed value. It now also refuses a body naming one member twice in any object, a body starting with a byte order mark, and an integer member whose token rounds (`retry_after_ms`, `upstream.status`, a range's `min` and `max`), as the Go `DecodeEnvelope` does. Regenerate a generated client.
+3. Replace `formErrors` and its types `FormErrors`, `FormFieldError` and `FormWideError` with your form's own reading of the envelope's `fields`: each entry names its `path`, `code`, `message` and, on code `range`, the bound it broke.
+4. Replace `checkListAnswer`, `pages` and `ListAnswer` by calling the row's read again with each `next_cursor` the server answers; the server already refuses a page that breaks the page rules before it writes it.
+5. Mint a Keyed write's key in your own client, in place of `newIdempotencyKey`, as 22 to 255 base64url characters, and send it quoted as an RFC 9651 String, in place of `idempotencyKeyHeader`. The corpus `web/testdata/idempotency-keys.json` is removed.
+6. Declare the open check's answer type in your own table and check it in your own code. Go's `Checked`, `SourceCheck`, `CheckAnswer` (`CheckSame`, `CheckUpdated`, `CheckGone`, `CheckError`) and `NotStored` (`NotStoredSuperseded`, `NotStoredUnwritable`) are removed, and so are TypeScript's `checkChecked`, `Checked`, `SourceCheck`, `CheckAnswer`, `NotStored`, `CHECK_ANSWERS` and `NOT_STORED`.
+7. Give each `createFakeServer` `errorCodes` entry its `noEffect` and `preLookup` flags, both required, as the document's `x-error-codes` publishes them. Regenerate a generated code table. `refuse` also takes `upstream` and `detail`, and writes a wait as `Retry-After` in whole seconds rounded up.
+8. Run your transport against the new `TRANSPORT_FIXTURE`. `TransportNone`, `TransportCredential`, `TransportSession`, the `superseded` result and the `onAccountChanged` hook are removed. A case's `opts.account` is `{ expect }`, sent as `Account-Expect`, and its `hint` is the `Account-Hint` the answer names; a write expecting an account the server does not hold reads an `http` result with code `account_mismatch`. Every request is sent with `credentials: "same-origin"`. `TransportSpec.declared` is removed. A parameterized case is named `<case> (<entry>)`, so the Wire-Version matrix and the protected-header cases have new names.
+9. Read a write's `wire_mismatch` under a new version as refused. `TRANSPORT_FIXTURE`'s case "a write's wire_mismatch under another version is http with noEffect and preLookup" wants `http` with status 409, code `wire_mismatch`, `noEffect` and `preLookup` true and `onWireChanged` called once, where it wanted `unexpected`. The binder answers that code before any handler under every version, so the write ran nothing and a deploy no longer leaves every pending write "may have run". Any other answer to a write under another version stays `unexpected`: new cases pin another code (`bad_body`, and a JSON 409 naming a code outside the row's union), a 409 that is no envelope and a malformed JSON 409. Read the 409's body once: a cut read is `truncated` and an aborted one `cancelled`, as for any other body.
+10. Read an error body to at most `MAX_ENVELOPE_BYTES` (TypeScript) or `MaxEnvelopeBytes` (Go) bytes, 65,536 on both sides, and treat a longer one as a read that failed (`truncated`). `decodeEnvelope` and `DecodeEnvelope` refuse a longer body before parsing it, and `decodeEnvelope` parses without the runtime's `JSON.parse` reviver, nested at most 10,000 deep as Go reads, judging an integer member by its token's digits on every runtime. This budget is apart from any download limit.
+11. Give `createFakeServer` only the hints the binder writes: `account`, `accountHint` and the `account` setter take `""` or 128 bits of unpadded base64url, and an `answer` on a `setsCredential` row must name its `accountHint`. A HEAD answer carries no body, a refusal's included. `refuse` writes `internal_error` with its fixed message and no other member, cleans `upstream.message` to one line of at most 512 bytes as the Go writer does, and copies what it is given when it is called.
+
+### Logs
+
+1. The binder's log lines name an error by its Go type in an `error_type` attribute and no longer carry its text in `error`. A panic is logged by its Go type in `panic_type`, never its value, and its stack lists frames without argument words. A failed row's line names the code answered (`code`), or `aborted` when its answer had started.
+2. A value a handler passed that breaks a wire rule is logged by its size or position, never as written: an unknown code or a code outside the row's union as `code_bytes` unless the catalog holds it, a bad reason as `reason_bytes`, a bad upstream service as `service_bytes`, a bad field range by its index in `field`, and a detail that breaks its bounds by a fixed `problem` naming the bound and the error's Go type.
+3. Keep your own logs to the same rule: log an identifier, a count, a position or a type you trust, never an error's text, a panic's value or a value from another system, which can carry a credential.
+
+### Wire
+
+1. Regenerate the committed document with the wiregen release that pins this tag: every `List` row's union gains `sealing_key_unavailable`, `Public` ones included.
+2. Handle `sealing_key_unavailable` (503, `NoEffect` and `PreLookup`, with `Retry-After`) on list reads: every `List` row answers it before the handler runs while the server's sealing key is not loaded, so wait and retry. A list read under such a sealer answered `internal_error` or `internal_not_run` (500) before.
+3. An envelope is at most 65,536 bytes: the binder cuts a refusal's `fields` to fit, and answers `internal_error` when it cannot.
+4. A row whose handler wrote a refusal after its answer started is aborted, so no envelope is appended to a stream or a download.
+
+### Stored state
+
+None.
+
+## Upgrading to v1.0.0-dev.16
+
+This dev tag reads requests more strictly, owns more of each answer and serves a smaller API than v1.0.0-dev.15 and earlier dev tags:
+
+- `New` refuses `Keyed` rows until a later v1.0.0 dev tag.
+- `Mount`, `Table.Mounts` and `Endpoint.Cacheable` are removed. `Cacheable` comes back in a later dev tag, on Public rows only.
+- `BindRaw` is removed, so `Raw` and `Redirect` rows bind through `BindProducer`.
+- Every row that is not Public names the security schemes it accepts, and the guard reports the scheme and the account it admitted.
+
+Make the source edits first, then regenerate the document with the wiregen release that pins this tag, then update clients and stored state.
+
+### Source
+
+1. Implement `Guard.Scheme(r)`, naming the table scheme that admitted the request, and `Guard.AccountHint(r)`, answering the request's account hint and whether the principal is a session.
+2. Answer each account hint as 128 bits of unpadded base64url, 22 characters, from `Guard.AccountHint` and `SetAccountHint`.
+3. Call `SetAccountHint` on every successful answer of a `SetsCredential` row, with `""` for a sign-out.
+4. Pass `WithGuard` to an API that has a Public `SetsCredential` row.
+5. Declare the table's `Schemes`, and name each row's accepted schemes in `Access.Schemes`. `Access` now holds a slice, so compare two values field by field instead of with `==`.
+6. Declare `RequestTypes` on every `Raw` write that reads its body. Without it, the handler reads an empty body.
+7. Move `SetsCredential` off every `Stream` row, and `PersonActions` off every GET row.
+8. Give two rows of one method paths that no single request can match.
+9. Finish every `Catalog` change before `New`. A served catalog refuses changes.
+10. Remove `MaxKept` from each row, and any use of `KeptAnswer.Oversize` and `OutcomeOversize`.
+11. An `IdempotencyStore` of your own implements the new interface: `Load` takes the current time, `Save` is gone, and `Holder`, `Confirm`, `Sweep`, `Mark` and `LatestExpiry` are added.
+12. Follow the sections below for `Keyed` rows, mounts, `Cacheable` rows, schemes no row accepts and `BindRaw`.
+
+### Wire
+
+1. Regenerate the committed document with the wiregen release that pins this tag. `New` reads an absent `no_effect` or `pre_lookup` as false, so the document publishes each flag the catalog sets true. It also requires `additionalProperties: false` on the schema of every closed request type, each member an answer type writes in its closed answer schema, every success status a row answers, a required `const` of its mapped value on each discriminator case's tag, the table's `components.securitySchemes` and each operation's security requirements, and a required `requestBody` listing exactly a row's `RequestTypes`.
+2. The new document has a new wire version. A client built against the old document reads `wire_mismatch` (409) on every write until it loads the new one.
+3. Send `Account-Expect` on every write from a session and on every write to a row that signs a principal in or out, naming the account the request was built for, `""` when signed out. Read it from the `Account-Hint` answer header. A missing or wrong one answers `account_mismatch` (409).
+4. Handle the new codes: `internal_not_run` (500) for a fault before the handler ran, so `internal_error` now always means the request may have run; `upload_over_cap` (413, which may have run) where a bytes row's handler reads past its cap, in place of `body_too_large`; `bad_body` (400) for an empty upload, which each bytes row's `x-error-codes` publishes at 400; `invalid_path` (404) for a path value outside its type; and `invalid_body` (400) for a body its schema refuses.
+5. Expect `Cache-Control: no-store` on every answer. `Wire-Version`, `X-Request-Id`, `Account-Hint` and `Cache-Control` are the binder's, whatever a handler or middleware sets.
+6. When the server sets `ClientFloor.Required`, a client sends its version header on those requests, or reads `upgrade_required` (400). The floor now runs before routing.
+7. A refusal may carry `detail`, the code's typed detail, and a `range` field error may carry the bound it broke. The TypeScript `decodeEnvelope` reads both. The TypeScript package needs `target` and `lib` at ES2024 or later and Node.js 22 or later.
+
+### Stored state
+
+1. Idempotency records written by an earlier dev tag are never read, since the store now keys each record by a slot hash and `New` serves no `Keyed` row. Delete them or leave them.
+2. If your sessions keep an account hint, store 128 random bits as 22 base64url characters. Give each existing session such a hint before this tag serves it, or sign those sessions out.
+3. List cursors keep their format, so a cursor sealed before the upgrade still opens.
+
+### Keyed rows
+
+`New` refuses a table with a `Keyed` row. `Idempotency-Key` replay comes back in a later v1.0.0 dev tag. Until then:
+
+1. Remove `Keyed`, `Window` and `Result` from each row.
+2. Remove `x-idempotency` and the required `Idempotency-Key` parameter from each operation in the committed document.
+3. Make each such write safe to resend another way, for example with `IfMatch`, or let the client read the result before it retries.
+
+### Mounts
+
+`Mount` and `Table.Mounts` are removed. A later v1.0.0 dev tag replaces them with wrapping and upgrade bindings. To upgrade:
+
+1. Move each mount row into `Table.Endpoints` and bind it with `BindProducer`, so the binder guards, decodes and answers it like any other row.
+2. Or serve the mounted handler outside the API, on its own path beside it, and remove its operations from the committed document.
+
+### Cacheable rows
+
+`Endpoint.Cacheable` is removed, and every answer is `no-store`. A later v1.0.0 dev tag adds it back, on Public rows only. To upgrade:
+
+1. Remove `Cacheable` from each row.
+2. A `Conditional` row still answers 304 to a matching `If-None-Match`, so a client that keeps the body and its `ETag` still revalidates without reading the body again.
+
+### Schemes no row accepts
+
+`Derive` refuses a `Table.Schemes` entry that no row names in `Access.Schemes`, typed or `SchemeNone`. `New` already holds the document's `components.securitySchemes` to the table's typed schemes, so the document declares exactly the schemes its rows accept. To upgrade:
+
+1. Remove each `Table.Schemes` entry no row's `Access.Schemes` names.
+2. Remove its entry from `components.securitySchemes` in the committed document, and the `components.securitySchemes` member when none is left.
+
+### BindRaw
+
+`BindRaw` is removed. A `Raw` or `Redirect` row binds with `BindProducer`, whose function returns the error it failed with, so a failed download is aborted instead of read as complete. To upgrade:
+
+1. Replace `httpwire.BindRaw(name, h)` with `httpwire.BindProducer(name, func(w http.ResponseWriter, r *http.Request) error { ... })`.
+2. Return each error the producer meets, a source or copy error included, rather than writing a partial answer and returning.
+3. Keep any recovering middleware outside the producer, so a panic reaches the binder.
+4. Stop setting `Transfer-Encoding` in a producer: the binder drops it, so an answer of no declared length is chunked.
+5. Stop reaching the connection through `Unwrap` on a producer's writer. Use `http.ResponseController` to flush and set deadlines.

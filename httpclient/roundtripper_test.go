@@ -5,16 +5,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 func TestRetryRoundTripper_success_no_retry(t *testing.T) {
@@ -988,5 +992,73 @@ func TestClosingARetryClientsIdleConnectionsReachesItsBase(t *testing.T) {
 	httpclient.NewRetry(base, httpclient.DefaultRedirectPolicy, httpclient.TransportConfig{}).CloseIdleConnections()
 	if got := base.closed.Load(); got != 1 {
 		t.Errorf("the base transport's idle connections were closed %d time(s), want 1", got)
+	}
+}
+
+// A credential in the request URL must not reach the error RoundTrip returns
+// when it stops at MaxElapsedTime: the error renders ErrMaxElapsed and the
+// ceiling only, and the last attempt's own *url.Error stays reachable.
+func TestRetryRoundTripper_maxElapsedCauseRendersNoURL(t *testing.T) {
+	const secret = "s3cr3t"
+	cause := &url.Error{
+		Op:  "Get",
+		URL: "http://user:" + secret + "@api.example/x?token=" + secret,
+		Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+	}
+	rt := httpclient.NewRetryRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, cause
+	}), httpclient.TransportConfig{
+		MaxAttempts:    3,
+		BaseDelay:      time.Millisecond,
+		MaxElapsedTime: time.Nanosecond,
+	})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://api.example/x", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rt.RoundTrip(req) //nolint:bodyclose // error path, no body
+	if !errors.Is(err, httpclient.ErrMaxElapsed) || !errors.Is(err, cause) {
+		t.Fatalf("RoundTrip err = %v, want ErrMaxElapsed over the last attempt's error", err)
+	}
+	if got := err.Error(); got != "max elapsed time exceeded" {
+		t.Errorf("RoundTrip err = %q, want the sentinel alone", got)
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); !ok || urlErr != cause {
+		t.Errorf("errors.As(RoundTrip err, *url.Error) = %v, %v, want the last attempt's own error", urlErr, ok)
+	}
+	safe := httpclient.LogSafeError(err)
+	if _, ok := errors.AsType[*url.Error](safe); ok || safe.Error() != err.Error() || !errors.Is(safe, httpclient.ErrMaxElapsed) || !errors.Is(safe, syscall.ECONNREFUSED) {
+		t.Errorf("LogSafeError(err) = %q, want the ceiling over the reduced cause", safe)
+	}
+}
+
+// A body rewind that fails with a path-bearing error renders the step alone:
+// the path and the credential-shaped name in it stay on the cause, which
+// errors.Is and errors.As still reach.
+func TestRetryRoundTripper_rewindPathErrorRendersNoPath(t *testing.T) {
+	pathErr := &fs.PathError{Op: "open", Path: "/run/secrets/tok3n-abc123/body", Err: syscall.EACCES}
+	rt := httpclient.NewRetryRoundTripper(roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+	}), httpclient.TransportConfig{MaxAttempts: 2, BaseDelay: time.Millisecond})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://api.example/x", strings.NewReader("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Idempotency-Key", "k")
+	req.GetBody = func() (io.ReadCloser, error) { return nil, pathErr }
+	_, err = rt.RoundTrip(req) //nolint:bodyclose // error path, no body
+	if err == nil {
+		t.Fatal("RoundTrip err = nil, want the rewind failure")
+	}
+	for _, leak := range []string{"/run/secrets", "tok3n-abc123"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("RoundTrip err = %q, renders %q", err, leak)
+		}
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("errors.Is(%v, fs.ErrPermission) = false", err)
+	}
+	if got, ok := errors.AsType[*fs.PathError](err); !ok || got != pathErr {
+		t.Errorf("errors.As(RoundTrip err, *fs.PathError) = %v, %v, want GetBody's own error", got, ok)
 	}
 }

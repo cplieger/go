@@ -4,13 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -29,7 +27,7 @@ func blockedClaimant(t *testing.T, kf *keyedFixture) (release chan struct{}, ans
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		rec = kf.quickJob(`"j"`)
+		rec = kf.quickJob(testKey("j"))
 	}()
 	synctest.Wait()
 	if kf.runsOf("jobs.quick") != 1 {
@@ -45,13 +43,13 @@ func TestJoinWaitsForTheRunInFlight_Concurrent(t *testing.T) {
 		recs := make([]*httptest.ResponseRecorder, 5)
 		var wg sync.WaitGroup
 		for i := range recs {
-			wg.Go(func() { recs[i] = kf.quickJob(`"j"`) })
+			wg.Go(func() { recs[i] = kf.quickJob(testKey("j")) })
 		}
 		synctest.Wait()
 		if kf.runsOf("jobs.quick") != 1 || kf.holdCount() != 5 {
 			t.Fatalf("%d runs and %d held waiters, want one run and every waiter held", kf.runsOf("jobs.quick"), kf.holdCount())
 		}
-		if rec := kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"b","size":1}`, `"j"`); codeOf(t, rec) != "idempotency_key_reused" {
+		if rec := kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"b","size":1}`, testKey("j")); codeOf(t, rec) != "idempotency_key_reused" {
 			t.Errorf("another body under the key in flight answered %d %s, want idempotency_key_reused at once", rec.Code, rec.Body)
 		}
 		close(release)
@@ -81,9 +79,9 @@ func TestJoinWaiterPastItsDeadlineAnswersInFlight(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		release, first := blockedClaimant(t, kf)
 		start := time.Now()
-		rec := kf.quickJob(`"j"`)
-		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_in_flight" || rec.Header().Get("Retry-After") != "5" {
-			t.Errorf("waiter answered %d %s Retry-After %q, want 409 idempotency_in_flight with Retry-After 5", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+		rec := kf.quickJob(testKey("j"))
+		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_in_flight" || envelopeOf(t, rec).RetryAfterMS != 1 || rec.Header().Get("Retry-After") != "1" {
+			t.Errorf("waiter answered %d %s Retry-After %q, want 409 idempotency_in_flight with retry_after_ms 1, the floor once the first run's deadline has passed", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 		}
 		if waited := time.Since(start); waited != 2*time.Minute {
 			t.Errorf("the waiter waited %v, want the 2 minute row deadline", waited)
@@ -95,6 +93,32 @@ func TestJoinWaiterPastItsDeadlineAnswersInFlight(t *testing.T) {
 	})
 }
 
+func TestInFlightCarriesRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+		release := make(chan struct{})
+		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
+			<-release
+			return jobAnswer{ID: "one"}, nil
+		}
+		ctx := context.WithValue(t.Context(), http.ServerContextKey, &http.Server{WriteTimeout: 4 * time.Minute})
+		first := httptest.NewRecorder()
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			kf.api.ServeHTTP(first, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
+		})
+		defer wg.Wait()
+		defer close(release)
+		time.Sleep(20 * time.Second)
+		// The first run's budget is its server's 4 minute WriteTimeout, ending
+		// at 240 s; the waiter's 2 minute default ends at 140 s.
+		rec := kf.quickJob(testKey("j"))
+		if rec.Code != http.StatusConflict || codeOf(t, rec) != "idempotency_in_flight" || envelopeOf(t, rec).RetryAfterMS != 100_000 || rec.Header().Get("Retry-After") != "100" {
+			t.Errorf("waiter answered %d %s Retry-After %q, want idempotency_in_flight with retry_after_ms 100000", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+		}
+	})
+}
+
 func TestJoinWaiterOverTheHoldCapAnswersHeldLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
@@ -102,7 +126,7 @@ func TestJoinWaiterOverTheHoldCapAnswersHeldLimit(t *testing.T) {
 		kf.mu.Lock()
 		kf.refuse = true
 		kf.mu.Unlock()
-		rec := kf.quickJob(`"j"`)
+		rec := kf.quickJob(testKey("j"))
 		if rec.Code != http.StatusTooManyRequests || codeOf(t, rec) != "held_limit" {
 			t.Errorf("waiter answered %d %s, want held_limit at once", rec.Code, rec.Body)
 		}
@@ -123,11 +147,11 @@ func TestJoinPastTheHoldCapAnswersHeldLimitAtOnce(t *testing.T) {
 		recs := make([]*httptest.ResponseRecorder, 8)
 		var wg sync.WaitGroup
 		for i := range recs {
-			wg.Go(func() { recs[i] = kf.quickJob(`"j"`) })
+			wg.Go(func() { recs[i] = kf.quickJob(testKey("j")) })
 		}
 		synctest.Wait()
 		start := time.Now()
-		rec := kf.quickJob(`"j"`)
+		rec := kf.quickJob(testKey("j"))
 		if rec.Code != http.StatusTooManyRequests || codeOf(t, rec) != "held_limit" || rec.Header().Get("Retry-After") != "5" {
 			t.Errorf("the ninth waiter answered %d %s Retry-After %q, want 429 held_limit with Retry-After 5", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
 		}
@@ -156,7 +180,7 @@ func TestJoinWaiterWhoseClientLeftAnswersNothing(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			kf.api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, `"j"`).WithContext(ctx))
+			kf.api.ServeHTTP(rec, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
 		}()
 		synctest.Wait()
 		cancel()
@@ -171,7 +195,9 @@ func TestJoinWaiterWhoseClientLeftAnswersNothing(t *testing.T) {
 	})
 }
 
-func TestJoinAfterADroppedClaimantRunsAgain(t *testing.T) {
+// A claimant whose client left settles with no record, so its waiter gets
+// outcome_unknown and never runs the handler again.
+func TestJoinAfterADroppedClaimantGetsItsOutcome(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
 		kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
@@ -182,13 +208,13 @@ func TestJoinAfterADroppedClaimantRunsAgain(t *testing.T) {
 			return jobAnswer{ID: "one"}, nil
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		go kf.api.ServeHTTP(httptest.NewRecorder(), keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, `"j"`).WithContext(ctx))
+		go kf.api.ServeHTTP(httptest.NewRecorder(), kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("j")).WithContext(ctx))
 		synctest.Wait()
 		var waiter *httptest.ResponseRecorder
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			waiter = kf.quickJob(`"j"`)
+			waiter = kf.quickJob(testKey("j"))
 		}()
 		synctest.Wait()
 		if kf.runsOf("jobs.quick") != 1 || kf.holdCount() != 1 {
@@ -196,48 +222,8 @@ func TestJoinAfterADroppedClaimantRunsAgain(t *testing.T) {
 		}
 		cancel()
 		<-done
-		if waiter.Code != http.StatusOK || waiter.Body.String() != quickOne || kf.runsOf("jobs.quick") != 2 {
-			t.Errorf("waiter answered %d %q after %d runs, want a second run's answer", waiter.Code, waiter.Body, kf.runsOf("jobs.quick"))
-		}
-	})
-}
-
-func TestJoinAfterAPanickingClaimantRunsAgain(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
-		release := make(chan struct{})
-		kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			if kf.runsOf("jobs.quick") == 1 {
-				<-release
-				panic("boom")
-			}
-			return jobAnswer{ID: "one"}, nil
-		}
-		var first *httptest.ResponseRecorder
-		claimant := make(chan struct{})
-		go func() {
-			defer close(claimant)
-			first = kf.quickJob(`"j"`)
-		}()
-		synctest.Wait()
-		var waiter *httptest.ResponseRecorder
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			waiter = kf.quickJob(`"j"`)
-		}()
-		synctest.Wait()
-		close(release)
-		<-claimant
-		<-done
-		if first.Code != http.StatusInternalServerError || codeOf(t, first) != "internal_error" {
-			t.Errorf("the panicking claimant answered %d %q, want 500 internal_error", first.Code, first.Body)
-		}
-		if waiter.Code != http.StatusOK || waiter.Body.String() != quickOne || kf.runsOf("jobs.quick") != 2 {
-			t.Errorf("waiter answered %d %q after %d runs, want a second run's answer", waiter.Code, waiter.Body, kf.runsOf("jobs.quick"))
-		}
-		if rec := kf.quickJob(`"j"`); rec.Body.String() != quickOne || kf.runsOf("jobs.quick") != 2 {
-			t.Errorf("a resend answered %q after %d runs, want the second run's answer replayed", rec.Body, kf.runsOf("jobs.quick"))
+		if codeOf(t, waiter) != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
+			t.Errorf("waiter answered %d %q after %d runs, want outcome_unknown after 1", waiter.Code, waiter.Body, kf.runsOf("jobs.quick"))
 		}
 	})
 }
@@ -268,7 +254,7 @@ func TestKeyedHandlerContextEndsAtTheRowDeadline(t *testing.T) {
 				ctx, cancel := tc.ctx(t.Context())
 				defer cancel()
 				rec := httptest.NewRecorder()
-				kf.api.ServeHTTP(rec, keyedRequest(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, `"d"`).WithContext(ctx))
+				kf.api.ServeHTTP(rec, kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("d")).WithContext(ctx))
 				if left != tc.want {
 					t.Errorf("the handler's context ended after %v, want %v", left, tc.want)
 				}
@@ -288,117 +274,53 @@ func TestCommitAfterTheDeadline(t *testing.T) {
 			return jobAnswer{ID: "late"}, nil
 		}
 		job := func(kind string) *httptest.ResponseRecorder {
-			return kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"`+kind+`","size":1}`, `"`+kind+`"`)
+			return kf.do(http.MethodPost, "/api/jobs/quick", `{"kind":"`+kind+`","size":1}`, testKey(kind))
 		}
 		first := job("commit")
 		if rec := job("commit"); first.Code != http.StatusOK || rec.Body.String() != first.Body.String() || kf.runsOf("jobs.quick") != 1 {
 			t.Errorf("a success: first %d, resend %d %q after %d runs, want the committed answer replayed", first.Code, rec.Code, rec.Body, kf.runsOf("jobs.quick"))
 		}
 		job("rollback")
-		job("rollback")
-		if kf.runsOf("jobs.quick") != 3 {
-			t.Errorf("an error after the context ended: %d runs, want the resend run again", kf.runsOf("jobs.quick"))
+		if rec := job("rollback"); codeOf(t, rec) != "outcome_unknown" || kf.runsOf("jobs.quick") != 2 {
+			t.Errorf("an error after the context ended: resend %q after %d runs, want outcome_unknown and no second run", codeOf(t, rec), kf.runsOf("jobs.quick"))
 		}
 	})
 }
 
-// A handler that names a code of its row's union after its client left has
-// decided the answer itself, so the kept rule reads that code's NoEffect;
-// an answer the binder wrote for a context error is never kept.
-func TestUnknownOutcomeKeptAfterTheClientLeaves(t *testing.T) {
-	cases := map[string]struct {
-		answer   func(ctx context.Context) error
-		wantCode httpserver.ErrorCode
-		wantRuns int
-	}{
-		"a union code that may have acted": {func(context.Context) error {
+// Once a run's client left, the binder cannot write the handler's answer
+// into the capture, so whatever the handler returns, with no record of its
+// own the run holds the slot and a resend answers outcome_unknown.
+func TestARunWhoseClientLeftHoldsTheSlot(t *testing.T) {
+	cases := map[string]func(ctx context.Context) error{
+		"a library code": func(context.Context) error {
 			return &httpwire.Error{Code: "outcome_unknown", Message: "the write was sent"}
-		}, "outcome_unknown", 1},
-		"a union code that may have acted, past MaxAnswer": {func(context.Context) error {
-			fields := make([]httpwire.FieldError, 20)
-			for i := range fields {
-				fields[i] = httpwire.FieldError{Path: "items", Code: "invalid", Message: strings.Repeat("m", 4096)}
-			}
-			return &httpwire.Error{Code: "outcome_unknown", Message: "the write was sent", Fields: fields}
-		}, "idempotency_answer_too_large", 1},
-		"a union code with no effect": {func(context.Context) error {
-			return &httpwire.Error{Code: "queue_full", Message: "the queue is full", RetryAfter: 5 * time.Second}
-		}, "", 2},
-		"the context's own error": {func(ctx context.Context) error { return ctx.Err() }, "", 2},
+		},
+		"a union code of its own":  func(context.Context) error { return &httpwire.Error{Code: "queue_full", Message: "the queue is full"} },
+		"the context's own error":  func(ctx context.Context) error { return ctx.Err() },
+		"a success with no record": func(context.Context) error { return nil },
 	}
-	for name, tc := range cases {
+	for name, answer := range cases {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				kf := newKeyed(t, httpwire.IdempotencyOptions{}, nil)
+				kf.noCommit = true
 				leave := make(chan struct{})
-				kf.quick = func(ctx context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-					if c.Body.Kind != "leave" {
-						return jobAnswer{ID: "again"}, nil
-					}
+				kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
 					close(leave)
 					<-ctx.Done()
-					return jobAnswer{}, tc.answer(ctx)
+					return jobAnswer{ID: "late"}, answer(ctx)
 				}
 				ctx, cancel := context.WithCancel(t.Context())
 				go func() {
 					<-leave
 					cancel()
 				}()
-				body := `{"kind":"leave","size":1}`
-				kf.api.ServeHTTP(httptest.NewRecorder(), keyedRequest(http.MethodPost, "/api/jobs/quick", body, `"k"`).WithContext(ctx))
-				kf.quick = func(context.Context, httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-					return jobAnswer{ID: "again"}, nil
-				}
-				rec := kf.do(http.MethodPost, "/api/jobs/quick", body, `"k"`)
-				if got := codeOf(t, rec); got != tc.wantCode || kf.runsOf("jobs.quick") != tc.wantRuns {
-					t.Errorf("resend answered %d %q after %d runs, want code %q after %d runs", rec.Code, got, kf.runsOf("jobs.quick"), tc.wantCode, tc.wantRuns)
+				kf.api.ServeHTTP(httptest.NewRecorder(), kf.request(http.MethodPost, "/api/jobs/quick", `{"kind":"a","size":1}`, testKey("k")).WithContext(ctx))
+				rec := kf.quickJob(testKey("k"))
+				if got := codeOf(t, rec); got != "outcome_unknown" || kf.runsOf("jobs.quick") != 1 {
+					t.Errorf("resend answered %d %q after %d runs, want outcome_unknown after 1", rec.Code, got, kf.runsOf("jobs.quick"))
 				}
 			})
 		})
 	}
-}
-
-// txStore is a store whose answers the handler commits with its work;
-// Save writes nothing.
-type txStore struct {
-	answers map[httpwire.IdempotencyKey]httpwire.KeptAnswer
-	mu      sync.Mutex
-}
-
-func (s *txStore) Load(_ context.Context, k httpwire.IdempotencyKey) (httpwire.KeptAnswer, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, ok := s.answers[k]
-	return a, ok, nil
-}
-
-func (*txStore) Save(context.Context, httpwire.IdempotencyKey, httpwire.KeptAnswer) error { return nil }
-
-func TestAnswerCommittedThroughIdempotencyIsReplayed(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := &txStore{answers: map[httpwire.IdempotencyKey]httpwire.KeptAnswer{}}
-		kf := newKeyed(t, httpwire.IdempotencyOptions{Store: store}, nil)
-		kf.quick = func(ctx context.Context, _ httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
-			k, fp, ok := httpwire.Idempotency(ctx)
-			if !ok {
-				t.Error("Idempotency answered false inside a Keyed handler")
-			}
-			store.mu.Lock()
-			store.answers[k] = httpwire.KeptAnswer{
-				Fingerprint: fp, Status: http.StatusOK, ContentType: "application/json",
-				Body: []byte("{\"id\":\"tx\",\"pad\":\"\"}\n"), Expires: time.Now().Add(time.Hour),
-			}
-			store.mu.Unlock()
-			<-ctx.Done()
-			return jobAnswer{}, ctx.Err()
-		}
-		kf.quickJob(`"tx"`)
-		rec := kf.quickJob(`"tx"`)
-		if rec.Code != http.StatusOK || rec.Body.String() != "{\"id\":\"tx\",\"pad\":\"\"}\n" || kf.runsOf("jobs.quick") != 1 {
-			t.Errorf("resend answered %d %q after %d runs, want the committed answer and one run", rec.Code, rec.Body, kf.runsOf("jobs.quick"))
-		}
-		if _, _, ok := httpwire.Idempotency(t.Context()); ok {
-			t.Error("Idempotency answered true outside a handler")
-		}
-	})
 }

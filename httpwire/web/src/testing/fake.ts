@@ -1,4 +1,4 @@
-import { decodeEnvelope, type ErrorEnvelope, type FieldError } from "../envelope.js";
+import { decodeEnvelope, singleLine, type ErrorEnvelope, type FieldError } from "../envelope.js";
 import { REQUEST_ID_HEADER, WIRE_VERSION_HEADER } from "../headers.js";
 
 /** One row of a generated client's `ENDPOINTS`. */
@@ -26,6 +26,10 @@ export interface ErrorCodeSpec {
   readonly status: number;
   /** The catalog's remediation for the code. */
   readonly remediation: string;
+  /** The code's `no_effect`: the refused request took no effect. */
+  readonly noEffect: boolean;
+  /** The code's `pre_lookup`: answered before any idempotency slot was read; only with `noEffect`. */
+  readonly preLookup: boolean;
 }
 
 /** The rows a fake server answers for, and the wire version every answer carries. */
@@ -36,6 +40,10 @@ export interface FakeServerOptions {
   readonly wireVersion: string;
   /** Each code's status and remediation; `refuse` of a code missing here needs its own status. */
   readonly errorCodes?: Readonly<Record<string, ErrorCodeSpec>>;
+  /** The signed-in session's account hint, printable ASCII; absent or `""` when signed out. */
+  readonly account?: string;
+  /** The rows that set or clear the session, as a `SetsCredential` row does. */
+  readonly setsCredential?: readonly string[];
 }
 
 /** One request the fake routed to a row. */
@@ -70,11 +78,13 @@ export interface AnswerOptions {
   readonly headers?: Readonly<Record<string, string>>;
   /** Answer only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
+  /** On a `setsCredential` row, the account the answer leaves signed in, `""` signed out. */
+  readonly accountHint?: string;
 }
 
 /**
- * A refusal's status (the catalog's when absent), its envelope's `reason` and `fields`, and the
- * path parameters it is limited to.
+ * A refusal's status (the catalog's when absent), its envelope's optional members, and the path
+ * parameters it is limited to.
  */
 export interface RefuseOptions {
   /** The status to refuse with, from 400 to 599 and the catalog's when it names the code. */
@@ -83,6 +93,12 @@ export interface RefuseOptions {
   readonly reason?: string;
   /** The envelope's `fields`. */
   readonly fields?: readonly FieldError[];
+  /** The envelope's `retry_after_ms`, also sent as `Retry-After` in whole seconds; 0 is none. */
+  readonly retryAfterMs?: number;
+  /** The envelope's `upstream`. */
+  readonly upstream?: ErrorEnvelope["upstream"];
+  /** The envelope's `detail`. */
+  readonly detail?: ErrorEnvelope["detail"];
   /** Refuse only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
 }
@@ -102,6 +118,8 @@ export interface FakeServer {
   stream(): FakeStream;
   /** Each request routed to a row, in order. */
   readonly calls: readonly FakeCall[];
+  /** The session's account hint, `""` signed out; set it to sign in or out as another tab would. */
+  account: string;
 }
 
 // The stream row changefeed's Endpoints names.
@@ -116,6 +134,9 @@ const EPOCH = /^[0-9a-f]{32}$/;
 const WIRE = /^[0-9a-f]{16}$/;
 // Statuses the Fetch standard answers with a null body.
 const BODILESS = new Set([204, 205, 304]);
+const ACCOUNT_EXPECT = "Account-Expect";
+const ACCOUNT_HINT = "Account-Hint";
+const ALLOW_METHODS = ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"];
 
 type Params = Readonly<Record<string, string>>;
 type Matcher = (pathname: string) => Record<string, string> | undefined;
@@ -127,7 +148,7 @@ interface Route {
 
 interface Registered {
   readonly params: Params | undefined;
-  readonly respond: (requestId: string) => Response;
+  readonly respond: (requestId: string, hint: string) => Response;
 }
 
 function segment(s: string): string | undefined {
@@ -171,6 +192,26 @@ function compile(path: string): { match: Matcher; literals: number } {
     return got.length === parts.length ? params : undefined;
   };
   return { match, literals };
+}
+
+// The hint Go's binder writes: "" signed out, else 128 bits as unpadded base64url, whose last
+// character carries 2 bits and so is one of A, Q, g or w.
+const HINT = /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/;
+
+function hintText(s: string): string {
+  if (!HINT.test(s)) {
+    throw new Error(`fake server: account hint ${JSON.stringify(s)} is not 128 bits of base64url`);
+  }
+  return s;
+}
+
+function sfString(s: string): string {
+  return `"${s.replace(/[\\"]/g, "\\$&")}"`;
+}
+
+function parseSFString(v: string): string | undefined {
+  const m = /^"((?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\["\\])*)"$/.exec(v);
+  return m?.[1]?.replace(/\\(["\\])/g, "$1");
 }
 
 function holds(want: Params | undefined, got: Params): boolean {
@@ -386,7 +427,6 @@ class Stream implements FakeStream {
       },
     });
     headers.set("Content-Type", "text/event-stream");
-    headers.set("Cache-Control", "no-cache, no-transform");
     return new Response(body, { status: 200, headers });
   }
 }
@@ -413,6 +453,13 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const calls: FakeCall[] = [];
   let requests = 0;
   let stream: Stream | undefined;
+  let session = hintText(o.account ?? "");
+  const credentialRows = new Set(o.setsCredential);
+  for (const name of credentialRows) {
+    if (!Object.hasOwn(o.endpoints, name)) {
+      throw new Error(`fake server: setsCredential names no row ${name}`);
+    }
+  }
 
   const own = (ep: GeneratedEndpoint<unknown>): void => {
     if (o.endpoints[ep.name] !== ep) {
@@ -422,12 +469,60 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const register = (name: string, r: Registered): void => {
     registered.set(name, [r, ...(registered.get(name) ?? [])]);
   };
-  const headers = (requestId: string, extra?: Readonly<Record<string, string>>): Headers => {
-    const h = new Headers({ [WIRE_VERSION_HEADER]: o.wireVersion, [REQUEST_ID_HEADER]: requestId });
+  // httpwire's commitWriter: the hint once the principal is resolved, and no-store on every answer.
+  const headers = (
+    requestId: string,
+    hint: string | undefined,
+    extra?: Readonly<Record<string, string>>,
+  ): Headers => {
+    const h = new Headers({
+      [WIRE_VERSION_HEADER]: o.wireVersion,
+      [REQUEST_ID_HEADER]: requestId,
+      "Cache-Control": "no-store",
+    });
+    if (hint !== undefined) {
+      h.set(ACCOUNT_HINT, sfString(hint));
+    }
     for (const [k, v] of Object.entries(extra ?? {})) {
       h.set(k, v);
     }
     return h;
+  };
+  const envelope = (
+    code: string,
+    status: number,
+    requestId: string,
+    hint: string | undefined,
+    extra?: Readonly<Record<string, string>>,
+  ): Response => {
+    const env: ErrorEnvelope = {
+      code,
+      message: code,
+      remediation: o.errorCodes?.[code]?.remediation ?? "",
+      request_id: requestId,
+    };
+    const h = headers(requestId, hint, { "Content-Type": "application/json", ...extra });
+    return new Response(JSON.stringify(env), { status, headers: h });
+  };
+  // The methods some row answers on the path, a HEAD to a credential-setting GET excluded.
+  const allowed = (pathname: string): string =>
+    ALLOW_METHODS.filter((m) =>
+      routes.some(
+        (r) =>
+          r.ep.method === (m === "HEAD" ? "GET" : m) &&
+          !(m === "HEAD" && credentialRows.has(r.ep.name)) &&
+          r.match(pathname) !== undefined,
+      ),
+    ).join(", ");
+  // httpwire's API.expected: a malformed or unequal Account-Expect, or none on a write by a
+  // session or to a credential-setting row, is account_mismatch.
+  const expected = (req: Request, name: string): boolean => {
+    const v = req.headers.get(ACCOUNT_EXPECT);
+    if (v === null) {
+      const write = req.method !== "GET" && req.method !== "HEAD";
+      return !write || (session === "" && !credentialRows.has(name));
+    }
+    return parseSFString(v) === session;
   };
   const fail = (message: string): Promise<never> => {
     const err = new Error(`fake server: ${message}`);
@@ -435,7 +530,15 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
     return Promise.reject(err);
   };
 
+  // net/http drops every HEAD answer's body (RFC 9110 section 9.3.2), a refusal's included.
   const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const res = await serve(input, init);
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    return method.toUpperCase() === "HEAD"
+      ? new Response(null, { status: res.status, headers: res.headers })
+      : res;
+  };
+  const serve = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const req = new Request(input, init);
     const url = new URL(req.url);
     let route: Route | undefined;
@@ -452,20 +555,25 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       return fail(`${req.method} ${url.pathname} matches no row`);
     }
     const name = route.ep.name;
-    const text = await req.text();
-    calls.push(text === "" ? { name, url: req.url } : { name, url: req.url, body: readBody(text) });
     requests++;
     const requestId = `fake-${String(requests)}`;
+    if (req.method === "HEAD" && credentialRows.has(name)) {
+      return envelope("method_not_allowed", 405, requestId, undefined, {
+        Allow: allowed(url.pathname),
+      });
+    }
+    const text = await req.text();
+    calls.push(text === "" ? { name, url: req.url } : { name, url: req.url, body: readBody(text) });
+    if (!expected(req, name)) {
+      return envelope("account_mismatch", 409, requestId, session);
+    }
     const got = params;
     const hit = registered.get(name)?.find((r) => holds(r.params, got));
     if (hit !== undefined) {
-      const res = hit.respond(requestId);
-      return req.method === "HEAD"
-        ? new Response(null, { status: res.status, headers: res.headers })
-        : res;
+      return hit.respond(requestId, session);
     }
     if (name === STREAM_ROW && stream !== undefined) {
-      return stream.serve(req, headers(requestId));
+      return stream.serve(req, headers(requestId, session));
     }
     return fail(`${name} has no answer for ${req.method} ${url.pathname}`);
   };
@@ -473,8 +581,23 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   return {
     fetch: fakeFetch,
     calls,
+    get account(): string {
+      return session;
+    },
+    set account(hint: string) {
+      session = hintText(hint);
+    },
     answer<T>(ep: GeneratedEndpoint<T>, data: T, a: AnswerOptions = {}): void {
       own(ep);
+      const named = a.accountHint === undefined ? undefined : hintText(a.accountHint);
+      if (named !== undefined && !credentialRows.has(ep.name)) {
+        throw new Error(`fake server: ${ep.name} sets no credential, so names no account hint`);
+      }
+      if (named === undefined && credentialRows.has(ep.name)) {
+        throw new Error(
+          `fake server: ${ep.name} sets a credential, so its answer names accountHint`,
+        );
+      }
       const status = a.status ?? ep.statuses[0];
       if (status === undefined || !ep.statuses.includes(status)) {
         throw new Error(`fake server: ${ep.name} declares no status ${String(status)}`);
@@ -493,8 +616,11 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       }
       register(ep.name, {
         params: a.params,
-        respond: (id) => {
-          const h = headers(id, a.headers);
+        respond: (id, hint) => {
+          if (named !== undefined) {
+            session = named;
+          }
+          const h = headers(id, named ?? hint, a.headers);
           if (text === undefined) {
             return new Response(null, { status, headers: h });
           }
@@ -518,19 +644,45 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (spec !== undefined && spec.status !== status) {
         throw new Error(`fake server: the catalog answers ${code} as ${String(spec.status)}`);
       }
-      const base = { code, message: code, remediation: spec?.remediation ?? "" };
-      const extra = {
+      // Catalog.WriteError writes internal_error with its fixed message and nothing else.
+      const internal = code === "internal_error";
+      const base = {
+        code,
+        message: internal ? "internal error" : code,
+        remediation: spec?.remediation ?? "",
+      };
+      // httpwire's Catalog.WriteError writes a zero wait as none.
+      const wait = r.retryAfterMs === 0 ? undefined : r.retryAfterMs;
+      const upstream =
+        r.upstream === undefined
+          ? undefined
+          : {
+              service: r.upstream.service,
+              ...(r.upstream.status === undefined ? {} : { status: r.upstream.status }),
+              message: singleLine(r.upstream.message, 512),
+            };
+      // A snapshot, so the caller's later edits never reach an answer.
+      const extra = structuredClone({
         ...(r.reason === undefined ? {} : { reason: r.reason }),
         ...(r.fields === undefined ? {} : { fields: r.fields }),
-      };
-      if (decodeEnvelope({ ...base, ...extra, request_id: "fake-0" }) === undefined) {
+        ...(wait === undefined ? {} : { retry_after_ms: wait }),
+        ...(upstream === undefined ? {} : { upstream }),
+        ...(r.detail === undefined ? {} : { detail: r.detail }),
+      });
+      if (internal && Object.keys(extra).length > 0) {
+        throw new Error("fake server: the catalog writes internal_error with no other member");
+      }
+      const probe = JSON.stringify({ ...base, ...extra, request_id: "fake-0" });
+      if (decodeEnvelope(new TextEncoder().encode(probe)) === undefined) {
         throw new Error(`fake server: ${ep.name}'s ${code} refusal is not a valid envelope`);
       }
+      // RFC 9110 section 10.2.3: delay-seconds, rounded up as the Go writer rounds.
+      const retry = wait === undefined ? {} : { "Retry-After": String(Math.ceil(wait / 1000)) };
       register(ep.name, {
         params: r.params,
-        respond: (id) => {
+        respond: (id, hint) => {
           const env: ErrorEnvelope = { ...base, request_id: id, ...extra };
-          const h = headers(id, { "Content-Type": "application/json" });
+          const h = headers(id, hint, { "Content-Type": "application/json", ...retry });
           return new Response(JSON.stringify(env), { status, headers: h });
         },
       });

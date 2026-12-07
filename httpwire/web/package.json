@@ -1,10 +1,13 @@
 {
   "name": "@cplieger/httpwire",
   "version": "0.0.0",
-  "description": "Typed error envelope, cursor pages and idempotency keys for the cplieger web APIs. The TypeScript half of httpwire.",
+  "description": "Typed error envelope and request headers for the cplieger web APIs. The TypeScript half of httpwire.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cplieger/go.git",
@@ -19,7 +22,6 @@
     "api",
     "json",
     "error-envelope",
-    "pagination",
     "idempotency-key",
     "typescript"
   ],
@@ -63,15 +65,18 @@
     "@vitest/browser-playwright": "5.1.2",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
-    "knip": "6.49.0",
-    "playwright": "1.65.1",
-    "prettier": "3.10.1",
+    "knip": "6.51.1",
+    "playwright": "1.65.2",
+    "prettier": "3.10.2",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-eslint": "8.74.0",
     "vitest": "5.1.2"
   },
   "overrides": {
     "qs": "^6.15.2",
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.1",
+    "@typescript-eslint/typescript-estree": {
+      "@typescript/native": "$@typescript/native"
+    }
   }
 }

@@ -1,4 +1,13 @@
 {
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
+      }
+    }
+  },
   "info": {
     "title": "outcome fixture",
     "version": "1"
@@ -14,6 +23,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read the act"
       },
       "post": {
@@ -24,6 +38,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act unkeyed"
       }
     },
@@ -39,6 +58,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -46,10 +73,15 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Act keyed",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
         }
@@ -64,19 +96,12 @@
             "description": "No Content"
           }
         },
-        "summary": "Act plainly"
-      }
-    },
-    "/api/mount/act": {
-      "put": {
-        "description": "Act through the mount.",
-        "operationId": "mount.act",
-        "responses": {
-          "204": {
-            "description": "No Content"
+        "security": [
+          {
+            "session": []
           }
-        },
-        "summary": "Act through the mount"
+        ],
+        "summary": "Act plainly"
       }
     }
   }

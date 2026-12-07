@@ -2,6 +2,7 @@ package envx_test
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -41,34 +42,31 @@ func ExampleRequire() {
 
 func ExampleSource() {
 	// The testable-main shape: main hands run its real environment
-	// (run(os.Args, os.Getenv)), tests hand it a fake. Source adopts the
-	// injected getter without giving that seam up; the zero Source reads the
+	// (run(os.Args, os.LookupEnv)), tests hand it a fake. Source adopts the
+	// injected lookup without giving that seam up; the zero Source reads the
 	// process environment.
-	run := func(getenv func(string) string) (int, time.Duration) {
-		env := envx.Source{Get: getenv}
+	run := func(lookupenv func(string) (string, bool)) (int, time.Duration) {
+		env := envx.Source{Lookup: lookupenv}
 		return env.Int("APP_RETRIES", 3), env.Duration("APP_INTERVAL", 6*time.Hour)
 	}
 
 	fake := map[string]string{"APP_RETRIES": "5"}
-	retries, interval := run(func(name string) string { return fake[name] })
+	retries, interval := run(func(name string) (string, bool) { v, ok := fake[name]; return v, ok })
 	fmt.Println(retries, interval)
 	// Output: 5 6h0m0s
 }
 
-func ExampleIsBlankSecretFilePath() {
-	// The shape compose interpolation of an undefined variable produces: the
-	// pointer is present, but it names no file.
-	os.Setenv("APP_API_KEY_FILE", "")
-	os.Setenv("APP_API_KEY", "inline-key")
-	defer os.Unsetenv("APP_API_KEY_FILE")
-	defer os.Unsetenv("APP_API_KEY")
+func ExampleSource_Secret() {
+	// Compose writes AUTH_TOKEN_FILE="" for an unset ${TOKEN_PATH}. The secret
+	// calls refuse it rather than read AUTH_TOKEN, so a broken mount cannot
+	// start the app on a fallback.
+	fake := map[string]string{"AUTH_TOKEN": "fallback", "AUTH_TOKEN_FILE": ""}
+	env := envx.Source{Lookup: func(name string) (string, bool) { v, ok := fake[name]; return v, ok }}
 
-	// Resolution cannot see it: the inline value wins as if the operator had
-	// never written APP_API_KEY_FILE.
-	_, source, _ := envx.SecretWithSource("APP_API_KEY")
-	fmt.Println("resolved from:", source)
-	fmt.Println("blank secret pointer:", envx.IsBlankSecretFilePath("APP_API_KEY"))
+	_, err := env.Secret("AUTH_TOKEN")
+	fmt.Println(errors.Is(err, envx.ErrBlankSecretFilePath))
+	fmt.Println(err)
 	// Output:
-	// resolved from: env
-	// blank secret pointer: true
+	// true
+	// secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file path is blank
 }

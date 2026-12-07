@@ -40,3 +40,22 @@ func FuzzWriteErrorDecodes(f *testing.F) {
 		}
 	})
 }
+
+// FuzzWriteErrorDetailDecodes holds the detail half of that promise: a
+// written detail is one DecodeEnvelope accepts, its strings already clean.
+func FuzzWriteErrorDetailDecodes(f *testing.F) {
+	f.Add(`{"msg":"a\nb\u0007"}`)
+	f.Add(`{"a\n":1,"a\r":2}`)
+	f.Add(`{"q":"` + strings.Repeat("é", 300) + `"}`)
+	f.Add(`{"a":{"b":[{"c":1e400}]}}`)
+	f.Add(`[1]`)
+	c := detailCatalog(f)
+	f.Fuzz(func(t *testing.T, raw string) {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+		rec := httptest.NewRecorder()
+		c.WriteError(rec, r, &httpwire.Error{Code: "arr_raw", Message: "x", Detail: rawDetail{raw: raw}})
+		if _, err := httpwire.DecodeEnvelope(rec.Body.Bytes()); err != nil {
+			t.Fatalf("DecodeEnvelope(%s) = %v", rec.Body.Bytes(), err)
+		}
+	})
+}

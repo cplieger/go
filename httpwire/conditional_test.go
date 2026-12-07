@@ -58,7 +58,7 @@ func conditionalAPI(t *testing.T, h http.HandlerFunc) (*httpwire.API, *logSink) 
 	t.Helper()
 	sink := &logSink{}
 	api, err := httpwire.New(conditionalTable(), []httpwire.Binding{
-		httpwire.BindRaw("poster.get", h), httpwire.BindRaw("poster.plain", h),
+		bindHandler("poster.get", h), bindHandler("poster.plain", h),
 	}, httpwire.WithSchema(conditionalDoc(t)), httpwire.WithLogger(slog.New(sink)))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -79,12 +79,11 @@ func TestDeriveRefusesContentTypesAndConditional(t *testing.T) {
 		"raw with a type twice": {edit("archive.export", func(e *httpwire.Endpoint) {
 			e.ContentTypes = []string{"application/zip", "image/png", "Application/ZIP"}
 		}), []string{`row "archive.export"`, "twice"}},
-		"raw with an empty set":        {edit("archive.export", func(e *httpwire.Endpoint) { e.ContentTypes = []string{} }), []string{`row "archive.export"`, "ContentTypes"}},
-		"conditional on a JSON row":    {edit("jobs.list", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "jobs.list"`, "Conditional"}},
-		"conditional on a Raw POST":    {edit("archive.export", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "archive.export"`, "Conditional"}},
-		"conditional on a Stream row":  {edit("live.stream", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "live.stream"`, "Conditional"}},
-		"conditional on a Redirect":    {edit("auth.sso", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "auth.sso"`, "Conditional"}},
-		"conditional on a mount write": {edit("auth.keyCreate", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "auth.keyCreate"`, "Conditional"}},
+		"raw with an empty set":       {edit("archive.export", func(e *httpwire.Endpoint) { e.ContentTypes = []string{} }), []string{`row "archive.export"`, "ContentTypes"}},
+		"conditional on a JSON row":   {edit("jobs.list", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "jobs.list"`, "Conditional"}},
+		"conditional on a Raw POST":   {edit("archive.export", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "archive.export"`, "Conditional"}},
+		"conditional on a Stream row": {edit("live.stream", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "live.stream"`, "Conditional"}},
+		"conditional on a Redirect":   {edit("auth.sso", func(e *httpwire.Endpoint) { e.Conditional = true }), []string{`row "auth.sso"`, "Conditional"}},
 	})
 }
 

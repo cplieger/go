@@ -1,0 +1,795 @@
+package jsonx_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/jsonx"
+)
+
+// generous returns bounds no fixture in this file reaches except the one it is
+// testing, so a test about one bound cannot fail on another.
+func generous() jsonx.Limits {
+	return jsonx.Limits{MaxBytes: 1 << 25, MaxElements: 1 << 21, MaxDepth: 512}
+}
+
+// pair is the destination the atomicity and replace tests use: two fields, so
+// a document that mentions one says something about the other.
+type pair struct {
+	A int `json:"a"`
+	B int `json:"b"`
+}
+
+// nest renders n nested arrays, which is nesting depth n and n-1 elements:
+// every array but the outermost is one element of its parent.
+func nest(n int) []byte {
+	return []byte(strings.Repeat("[", n) + strings.Repeat("]", n))
+}
+
+// elements renders an array of n numbers, which is n elements at depth 1.
+func elements(n int) []byte {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i := range n {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte('1')
+	}
+	b.WriteByte(']')
+	return []byte(b.String())
+}
+
+// padded renders `{"a":"xxx"}`, one element at depth 1 whatever its length, so
+// only the byte bound can refuse it.
+func padded(total int) []byte {
+	const frame = `{"a":"` + `"}`
+	return []byte(`{"a":"` + strings.Repeat("x", total-len(frame)) + `"}`)
+}
+
+func limitErr(t *testing.T, err error) *jsonx.LimitError {
+	t.Helper()
+	le, ok := errors.AsType[*jsonx.LimitError](err)
+	if !ok {
+		t.Fatalf("error = %v (%T), want a *jsonx.LimitError", err, err)
+	}
+	if !errors.Is(err, jsonx.ErrLimit) {
+		t.Errorf("errors.Is(%v, ErrLimit) = false, want true for every bound", err)
+	}
+	return le
+}
+
+func TestUnmarshalRefusesABodyOverMaxBytes(t *testing.T) {
+	t.Parallel()
+	const size = 64
+	lim := jsonx.Limits{MaxBytes: size, MaxElements: 1 << 21, MaxDepth: 64}
+
+	var got map[string]string
+	if err := jsonx.Unmarshal(padded(size), &got, lim); err != nil {
+		t.Fatalf("a body of exactly MaxBytes = %v, want nil", err)
+	}
+	le := limitErr(t, jsonx.Unmarshal(padded(size+1), &got, lim))
+	if le.Kind != jsonx.KindBytes {
+		t.Errorf("Kind = %v, want KindBytes", le.Kind)
+	}
+	if le.Limit != size {
+		t.Errorf("Limit = %d, want the configured %d", le.Limit, size)
+	}
+	if le.Offset != 0 {
+		t.Errorf("Offset = %d, want 0: the bound fires before a byte is read", le.Offset)
+	}
+}
+
+// TestUnmarshalRefusesMoreElementsThanMaxElements pins the charge rule against
+// RFC 8259's grammar: an array is a sequence of values, so every element is
+// one charge whatever its kind; an object is a sequence of name/value members,
+// so every member is one charge, taken once.
+func TestUnmarshalRefusesMoreElementsThanMaxElements(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"an empty object is no elements", `{}`, 0},
+		{"an empty array is no elements", `[]`, 0},
+		{"a top-level scalar is no elements", `1`, 0},
+		{"a top-level null is no elements", `null`, 0},
+		{"one object member", `{"a":1}`, 1},
+		{"two object members", `{"a":1,"b":2}`, 2},
+		{"three array scalars", `[1,2,3]`, 3},
+		{"nested arrays charge the containers too", `[[1],[2]]`, 4},
+		{"empty objects in an array are charged", `[{},{}]`, 2},
+		{"a member plus its array's objects", `{"items":[{},{},{}]}`, 4},
+		{"members at every depth", `{"a":{"b":{"c":[1,2]}}}`, 5},
+		{"containers and members interleaved", `[{"a":[{"b":1}]}]`, 4},
+		{"a scalar member beside an array of objects", `{"total":0,"items":[{},{}]}`, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			lim := generous()
+			if tc.want > 0 {
+				lim.MaxElements = tc.want
+				if err := jsonx.Unmarshal([]byte(tc.body), new(any), lim); err != nil {
+					t.Fatalf("Unmarshal(%s) at MaxElements %d = %v, want nil", tc.body, tc.want, err)
+				}
+			}
+			// A bound of 0 is not expressible, since a zero field takes its
+			// default, so the pivot is taken on the shape as two elements of
+			// an array: 2*want for the two copies, plus one each for the
+			// copies themselves.
+			pivot := 2*tc.want + 2
+			both := "[" + tc.body + "," + tc.body + "]"
+			lim.MaxElements = pivot
+			if err := jsonx.Unmarshal([]byte(both), new(any), lim); err != nil {
+				t.Fatalf("Unmarshal(%s) at MaxElements %d = %v, want nil", both, pivot, err)
+			}
+			lim.MaxElements = pivot - 1
+			le := limitErr(t, jsonx.Unmarshal([]byte(both), new(any), lim))
+			if le.Kind != jsonx.KindElements {
+				t.Errorf("Unmarshal(%s) at MaxElements %d: Kind = %v, want KindElements", both, pivot-1, le.Kind)
+			}
+			if le.Limit != pivot-1 {
+				t.Errorf("Limit = %d, want the configured %d", le.Limit, pivot-1)
+			}
+		})
+	}
+}
+
+// TestUnmarshalChargesASubtreeTheDestinationIgnores pins that the charge is on
+// the document, not on the destination type: a struct with one field still
+// pays for the array it never looks at.
+func TestUnmarshalChargesASubtreeTheDestinationIgnores(t *testing.T) {
+	t.Parallel()
+	const body = `{"keep":1,"drop":[1,2,3]}`
+	// Two members plus three array elements.
+	const want = 5
+	lim := generous()
+	lim.MaxElements = want
+	var at struct{ Keep int }
+	if err := jsonx.Unmarshal([]byte(body), &at, lim); err != nil {
+		t.Fatalf("at MaxElements %d = %v, want nil", want, err)
+	}
+	lim.MaxElements = want - 1
+	var over struct{ Keep int }
+	if le := limitErr(t, jsonx.Unmarshal([]byte(body), &over, lim)); le.Kind != jsonx.KindElements {
+		t.Errorf("Kind = %v, want KindElements", le.Kind)
+	}
+}
+
+func TestUnmarshalRefusesNestingOverMaxDepth(t *testing.T) {
+	t.Parallel()
+	for _, depth := range []int{1, 2, 5, 64} {
+		t.Run("depth "+strconv.Itoa(depth), func(t *testing.T) {
+			t.Parallel()
+			lim := generous()
+			lim.MaxDepth = depth
+			var at any
+			if err := jsonx.Unmarshal(nest(depth), &at, lim); err != nil {
+				t.Fatalf("%d nested arrays at MaxDepth %d = %v, want nil", depth, depth, err)
+			}
+			var over any
+			le := limitErr(t, jsonx.Unmarshal(nest(depth+1), &over, lim))
+			if le.Kind != jsonx.KindDepth {
+				t.Errorf("Kind = %v, want KindDepth", le.Kind)
+			}
+			if le.Limit != depth {
+				t.Errorf("Limit = %d, want the configured %d", le.Limit, depth)
+			}
+			if le.Offset <= 0 {
+				t.Errorf("Offset = %d, want the byte offset of the refused opener", le.Offset)
+			}
+		})
+	}
+}
+
+// TestUnmarshalRefusesNestedObjectsOverMaxDepth pins that objects nest on the
+// same counter as arrays: both are containers in RFC 8259's grammar.
+func TestUnmarshalRefusesNestedObjectsOverMaxDepth(t *testing.T) {
+	t.Parallel()
+	lim := generous()
+	lim.MaxDepth = 2
+	var at any
+	if err := jsonx.Unmarshal([]byte(`{"a":{"b":1}}`), &at, lim); err != nil {
+		t.Fatalf("two nested objects at MaxDepth 2 = %v, want nil", err)
+	}
+	var over any
+	if le := limitErr(t, jsonx.Unmarshal([]byte(`{"a":{"b":{"c":1}}}`), &over, lim)); le.Kind != jsonx.KindDepth {
+		t.Errorf("Kind = %v, want KindDepth", le.Kind)
+	}
+	var mixed any
+	if le := limitErr(t, jsonx.Unmarshal([]byte(`{"a":[[1]]}`), &mixed, lim)); le.Kind != jsonx.KindDepth {
+		t.Errorf("an object holding two nested arrays: Kind = %v, want KindDepth", le.Kind)
+	}
+}
+
+// TestUnmarshalRefusesTrailingData pins the whole-input rule json.Unmarshal
+// also keeps: the input is one value, plus the insignificant whitespace
+// RFC 8259 permits around it.
+func TestUnmarshalRefusesTrailingData(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		want error
+	}{
+		{"whitespace after the value is insignificant", "{\"a\":1} \t\r\n", nil},
+		{"a second value of the same kind", `{"a":1} {"b":2}`, jsonx.ErrTrailingData},
+		{"a second value of another kind", `{"a":1}[]`, jsonx.ErrTrailingData},
+		{"a second top-level scalar", `1 2`, jsonx.ErrTrailingData},
+		{"a second value after an array", `[1] [2]`, jsonx.ErrTrailingData},
+		{"garbage after the value", `{"a":1}x`, jsonx.ErrTrailingData},
+		{"garbage after a scalar", `1x`, jsonx.ErrTrailingData},
+		{"an unterminated string after the value", `{} "unterminated`, jsonx.ErrTrailingData},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got any
+			err := jsonx.Unmarshal([]byte(tc.body), &got, generous())
+			if tc.want == nil {
+				if err != nil {
+					t.Fatalf("Unmarshal(%q) = %v, want nil", tc.body, err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Unmarshal(%q) = %v, want %v", tc.body, err, tc.want)
+			}
+			if json.Unmarshal([]byte(tc.body), new(any)) == nil {
+				t.Errorf("json.Unmarshal accepts %q, so the oracle for this case is wrong", tc.body)
+			}
+		})
+	}
+}
+
+// TestUnmarshalRefusesARepeatedKey pins the fold-matched duplicate rule and
+// its boundary: a repeat is per object, so two sibling objects may each carry
+// the same key.
+func TestUnmarshalRefusesARepeatedKey(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		body    string
+		refused bool
+	}{
+		{"an exact repeat", `{"a":1,"a":2}`, true},
+		{"a case-only repeat", `{"id":1,"ID":2}`, true},
+		{"a repeat in a nested object", `{"o":{"a":1,"a":2}}`, true},
+		{"a repeat deeper than the first object", `{"o":{"p":{"a":1,"A":2}}}`, true},
+		{"a repeat inside an array element", `[{"a":1,"A":2}]`, true},
+		{"sibling objects in an array reusing a key", `[{"a":1},{"a":2}]`, false},
+		{"sibling objects in an object reusing a key", `{"x":{"a":1},"y":{"a":2}}`, false},
+		{"a key reused one level down", `{"a":{"a":1}}`, false},
+		{"three siblings reusing a key", `[{"a":1},{"a":2},{"a":3}]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got any
+			err := jsonx.Unmarshal([]byte(tc.body), &got, generous())
+			if refused := errors.Is(err, jsonx.ErrDuplicateKey); refused != tc.refused {
+				t.Fatalf("Unmarshal(%s) duplicate-key refusal = %v (%v), want %v", tc.body, refused, err, tc.refused)
+			}
+			if tc.refused {
+				return
+			}
+			if err != nil {
+				t.Errorf("Unmarshal(%s) = %v, want nil", tc.body, err)
+			}
+		})
+	}
+}
+
+// TestUnmarshalRefusesARepeatedKeyInAnIgnoredSubtree pins that the rule is on
+// the document: a destination that never looks at the subtree is refused too.
+func TestUnmarshalRefusesARepeatedKeyInAnIgnoredSubtree(t *testing.T) {
+	t.Parallel()
+	var got struct{ Keep int }
+	err := jsonx.Unmarshal([]byte(`{"keep":1,"drop":{"a":1,"A":2}}`), &got, generous())
+	if !errors.Is(err, jsonx.ErrDuplicateKey) {
+		t.Errorf("error = %v, want ErrDuplicateKey", err)
+	}
+}
+
+// TestUnmarshalFoldsNamesAsTheDestinationSeesThem pins the fold against
+// encoding/json's own handling of invalid UTF-8: it replaces each bad byte
+// with U+FFFD, so two names differing only in such bytes are one name at the
+// destination. The oracle is asserted here rather than assumed.
+func TestUnmarshalFoldsNamesAsTheDestinationSeesThem(t *testing.T) {
+	t.Parallel()
+	body := []byte("{\"a\xff\":1,\"a\xfe\":2}")
+
+	var oracle map[string]int
+	if err := json.Unmarshal(body, &oracle); err != nil {
+		t.Fatalf("oracle: json.Unmarshal = %v, want nil", err)
+	}
+	if len(oracle) != 1 {
+		t.Fatalf("oracle: json.Unmarshal built %d entries from %q, want 1 folded entry", len(oracle), body)
+	}
+
+	var got map[string]int
+	if err := jsonx.Unmarshal(body, &got, generous()); !errors.Is(err, jsonx.ErrDuplicateKey) {
+		t.Errorf("Unmarshal = %v, want ErrDuplicateKey", err)
+	}
+}
+
+// TestUnmarshalReplacesRatherThanMerges pins the destination contract against
+// json.Unmarshal's, which merges: a field the document omits keeps its prior
+// value there and takes the zero value here.
+func TestUnmarshalReplacesRatherThanMerges(t *testing.T) {
+	t.Parallel()
+	const body = `{"a":1}`
+
+	std := pair{A: 9, B: 9}
+	if err := json.Unmarshal([]byte(body), &std); err != nil {
+		t.Fatalf("oracle: json.Unmarshal = %v, want nil", err)
+	}
+	if std != (pair{A: 1, B: 9}) {
+		t.Fatalf("oracle: json.Unmarshal left %+v, want {A:1 B:9}", std)
+	}
+
+	got := pair{A: 9, B: 9}
+	if err := jsonx.Unmarshal([]byte(body), &got, generous()); err != nil {
+		t.Fatalf("Unmarshal = %v, want nil", err)
+	}
+	if got != (pair{A: 1, B: 0}) {
+		t.Errorf("Unmarshal left %+v, want {A:1 B:0}", got)
+	}
+}
+
+// TestUnmarshalLeavesTheDestinationUnchangedOnEveryError pins the atomicity
+// contract across every refusal class, the decode's own type error included.
+func TestUnmarshalLeavesTheDestinationUnchangedOnEveryError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		lim  jsonx.Limits
+	}{
+		{"the byte bound", `{"a":1}`, jsonx.Limits{MaxBytes: 1}},
+		{"the element bound", `{"a":1,"b":2}`, jsonx.Limits{MaxElements: 1}},
+		{"the depth bound", `{"a":{"b":1}}`, jsonx.Limits{MaxDepth: 1}},
+		{"trailing data", `{"a":1} {}`, jsonx.Limits{}},
+		{"a repeated key", `{"a":1,"A":2}`, jsonx.Limits{}},
+		{"malformed JSON", `{"a":`, jsonx.Limits{}},
+		{"an empty document", ``, jsonx.Limits{}},
+		{"a negative bound", `{"a":1}`, jsonx.Limits{MaxDepth: -1}},
+		{"the decode's own type error", `{"a":"x"}`, jsonx.Limits{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := pair{A: 9, B: 9}
+			if err := jsonx.Unmarshal([]byte(tc.body), &got, tc.lim); err == nil {
+				t.Fatalf("Unmarshal(%q) = nil, want an error", tc.body)
+			}
+			if got != (pair{A: 9, B: 9}) {
+				t.Errorf("destination = %+v, want the untouched {A:9 B:9}", got)
+			}
+		})
+	}
+}
+
+// TestUnmarshalLeavesANilReferenceDestinationUnchanged pins that atomicity
+// covers reference state: the fresh-storage decode never allocates through the
+// caller's own nil map or slice.
+func TestUnmarshalLeavesANilReferenceDestinationUnchanged(t *testing.T) {
+	t.Parallel()
+	var m map[string]int
+	if err := jsonx.Unmarshal([]byte(`{"a":1,"A":2}`), &m, jsonx.Limits{}); err == nil {
+		t.Fatal("Unmarshal = nil, want ErrDuplicateKey")
+	}
+	if m != nil {
+		t.Errorf("destination map = %v, want nil", m)
+	}
+	var s []int
+	if err := jsonx.Unmarshal([]byte(`[1,2]`), &s, jsonx.Limits{MaxElements: 1}); err == nil {
+		t.Fatal("Unmarshal = nil, want the element bound")
+	}
+	if s != nil {
+		t.Errorf("destination slice = %v, want nil", s)
+	}
+}
+
+// TestUnmarshalRefusesANilDestination pins the caller-mistake arm:
+// json.Unmarshal reports this condition as *json.InvalidUnmarshalError, and
+// this package reports its own sentinel without reading a byte.
+func TestUnmarshalRefusesANilDestination(t *testing.T) {
+	t.Parallel()
+	var typedNil *pair
+	for _, tc := range []struct {
+		name string
+		dst  any
+	}{
+		{"a nil any", nil},
+		{"a non-pointer", pair{}},
+		{"a typed nil pointer", typedNil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := jsonx.Unmarshal([]byte(`{"a":1}`), tc.dst, generous()); !errors.Is(err, jsonx.ErrNoDestination) {
+				t.Errorf("Unmarshal = %v, want ErrNoDestination", err)
+			}
+		})
+	}
+}
+
+// TestZeroLimitsTakeTheDefaults pins that no zero field reads as unbounded and
+// that each default is the documented number.
+func TestZeroLimitsTakeTheDefaults(t *testing.T) {
+	t.Parallel()
+	def := jsonx.DefaultLimits()
+	if def != (jsonx.Limits{MaxBytes: 8 << 20, MaxElements: 100_000, MaxDepth: 64}) {
+		t.Fatalf("DefaultLimits() = %+v, want {8 MiB, 100000, 64}", def)
+	}
+
+	t.Run("the element default bounds a zero field", func(t *testing.T) {
+		t.Parallel()
+		var at any
+		if err := jsonx.Unmarshal(elements(def.MaxElements), &at, jsonx.Limits{}); err != nil {
+			t.Fatalf("%d elements under zero Limits = %v, want nil", def.MaxElements, err)
+		}
+		var over any
+		le := limitErr(t, jsonx.Unmarshal(elements(def.MaxElements+1), &over, jsonx.Limits{}))
+		if le.Kind != jsonx.KindElements || le.Limit != def.MaxElements {
+			t.Errorf("error = %+v, want KindElements at %d", le, def.MaxElements)
+		}
+	})
+	t.Run("the depth default bounds a zero field", func(t *testing.T) {
+		t.Parallel()
+		var at any
+		if err := jsonx.Unmarshal(nest(def.MaxDepth), &at, jsonx.Limits{}); err != nil {
+			t.Fatalf("%d nested arrays under zero Limits = %v, want nil", def.MaxDepth, err)
+		}
+		var over any
+		le := limitErr(t, jsonx.Unmarshal(nest(def.MaxDepth+1), &over, jsonx.Limits{}))
+		if le.Kind != jsonx.KindDepth || le.Limit != def.MaxDepth {
+			t.Errorf("error = %+v, want KindDepth at %d", le, def.MaxDepth)
+		}
+	})
+	t.Run("the byte default bounds a zero field", func(t *testing.T) {
+		t.Parallel()
+		var over map[string]string
+		le := limitErr(t, jsonx.Unmarshal(padded(def.MaxBytes+1), &over, jsonx.Limits{}))
+		if le.Kind != jsonx.KindBytes || le.Limit != def.MaxBytes {
+			t.Errorf("error = %+v, want KindBytes at %d", le, def.MaxBytes)
+		}
+	})
+}
+
+func TestNegativeLimitIsAConfigError(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		lim   jsonx.Limits
+		field string
+	}{
+		{"MaxBytes", jsonx.Limits{MaxBytes: -1}, "Limits.MaxBytes"},
+		{"MaxElements", jsonx.Limits{MaxElements: -2}, "Limits.MaxElements"},
+		{"MaxDepth", jsonx.Limits{MaxDepth: -3}, "Limits.MaxDepth"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(`{"a":1}`), new(any), tc.lim)
+			ce, ok := errors.AsType[*jsonx.ConfigError](err)
+			if !ok {
+				t.Fatalf("error = %v (%T), want a *jsonx.ConfigError", err, err)
+			}
+			if ce.Field != tc.field {
+				t.Errorf("Field = %q, want %q", ce.Field, tc.field)
+			}
+			if !errors.Is(err, jsonx.ErrInvalidLimits) {
+				t.Errorf("errors.Is(err, ErrInvalidLimits) = false, want true")
+			}
+			if errors.Is(err, jsonx.ErrLimit) {
+				t.Errorf("a caller mistake must not match ErrLimit, which is the document's class")
+			}
+		})
+	}
+}
+
+// TestUnmarshalKeepsIntegerPrecisionAboveTwoToTheFiftyThree pins UseNumber
+// against IEEE 754: float64 has 53 significand bits, so 2^53+1 is not
+// representable and rounds down to 2^53.
+func TestUnmarshalKeepsIntegerPrecisionAboveTwoToTheFiftyThree(t *testing.T) {
+	t.Parallel()
+	const exact = "9007199254740993"
+	if float64(1<<53)+1 != math.Pow(2, 53) {
+		t.Fatalf("oracle: 2^53+1 is representable in float64, so this test is wrong")
+	}
+
+	var got map[string]any
+	if err := jsonx.Unmarshal([]byte(`{"id":`+exact+`}`), &got, generous()); err != nil {
+		t.Fatalf("Unmarshal = %v, want nil", err)
+	}
+	num, ok := got["id"].(json.Number)
+	if !ok {
+		t.Fatalf("got[\"id\"] = %#v, want a json.Number", got["id"])
+	}
+	if num.String() != exact {
+		t.Errorf("got[\"id\"] = %s, want the exact %s", num, exact)
+	}
+	n, err := num.Int64()
+	if err != nil || n != 9007199254740993 {
+		t.Errorf("Int64() = (%d, %v), want (9007199254740993, nil)", n, err)
+	}
+}
+
+// TestLimitErrorsCarryNoDocumentBytes pins the diagnostic policy: an error
+// built from untrusted bytes is the amplification this package exists to stop,
+// reintroduced through its own message.
+func TestLimitErrorsCarryNoDocumentBytes(t *testing.T) {
+	t.Parallel()
+	const marker = "MARKERabcdefghij"
+	for _, tc := range []struct {
+		name string
+		body string
+		lim  jsonx.Limits
+	}{
+		{"the byte bound", `{"a":"` + marker + `"}`, jsonx.Limits{MaxBytes: 4}},
+		{"the element bound", `{"a":"` + marker + `","b":2}`, jsonx.Limits{MaxElements: 1}},
+		{"the depth bound", `{"a":{"b":"` + marker + `"}}`, jsonx.Limits{MaxDepth: 1}},
+		{"trailing data", `{"a":1} "` + marker + `"`, jsonx.Limits{}},
+		{"malformed JSON", `{"a":"` + marker, jsonx.Limits{}},
+		{"an unexpected token", `{"a":1,` + marker + `}`, jsonx.Limits{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(tc.body), new(any), tc.lim)
+			if err == nil {
+				t.Fatalf("Unmarshal(%q) = nil, want an error", tc.body)
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Errorf("error %q carries document bytes", err)
+			}
+		})
+	}
+}
+
+// TestADuplicateKeyErrorIsBounded pins that the one error quoting a key keeps
+// the bounded snippet the Decoder's duplicate-key error already promises.
+func TestADuplicateKeyErrorIsBounded(t *testing.T) {
+	t.Parallel()
+	key := strings.Repeat("k", 4096)
+	body := `{"` + key + `":1,"` + strings.ToUpper(key) + `":2}`
+	err := jsonx.Unmarshal([]byte(body), new(any), generous())
+	if !errors.Is(err, jsonx.ErrDuplicateKey) {
+		t.Fatalf("Unmarshal = %v, want ErrDuplicateKey", err)
+	}
+	if n := strings.Count(err.Error(), "K"); n > 64 {
+		t.Errorf("error renders %d key bytes, want at most the 64-byte snippet", n)
+	}
+}
+
+func TestLimitErrorMessageNamesTheBound(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  *jsonx.LimitError
+		want string
+	}{
+		{"bytes", &jsonx.LimitError{Kind: jsonx.KindBytes, Limit: 8}, "jsonx: document longer than 8 bytes"},
+		{"elements", &jsonx.LimitError{Kind: jsonx.KindElements, Limit: 5, Offset: 12}, "jsonx: element count over 5 at byte 12"},
+		{"depth", &jsonx.LimitError{Kind: jsonx.KindDepth, Limit: 3, Offset: 4}, "jsonx: nesting depth over 3 at byte 4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.err.Error(); got != tc.want {
+				t.Errorf("Error() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestKindStringNamesTheBound(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind jsonx.Kind
+		want string
+	}{
+		{jsonx.KindBytes, "document"},
+		{jsonx.KindElements, "element count"},
+		{jsonx.KindDepth, "nesting depth"},
+		{jsonx.KindUnknown, "unknown bound"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.kind.String(); got != tc.want {
+				t.Errorf("Kind(%d).String() = %q, want %q", tc.kind, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestUnmarshalAcceptsAWholeTopLevelScalar pins that a document need not be a
+// container: RFC 8259 allows any value at the top level, and json.Unmarshal
+// accepts one.
+func TestUnmarshalAcceptsAWholeTopLevelScalar(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{`1`, `"x"`, `true`, `false`, `null`, `{}`, `[]`} {
+		t.Run(body, func(t *testing.T) {
+			t.Parallel()
+			if json.Unmarshal([]byte(body), new(any)) != nil {
+				t.Fatalf("oracle: json.Unmarshal rejects %s", body)
+			}
+			if err := jsonx.Unmarshal([]byte(body), new(any), jsonx.Limits{MaxDepth: 1, MaxElements: 0}); err != nil {
+				t.Errorf("Unmarshal(%s) = %v, want nil", body, err)
+			}
+		})
+	}
+}
+
+// held is a destination with reference fields beside a scalar the document can
+// get wrong, so one document can touch caller storage and then fail.
+type held struct {
+	M   map[string]int `json:"m"`
+	S   []int          `json:"s"`
+	Bad int            `json:"bad"`
+}
+
+// TestUnmarshalNeverWritesThroughTheCallersReferences pins the replace rule on
+// reference state: json.Unmarshal writes into an existing map and reuses an
+// existing slice's backing array, so a caller holding either sees the write.
+// Here neither alias changes, whether the decode fails or succeeds.
+func TestUnmarshalNeverWritesThroughTheCallersReferences(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		fail bool
+	}{
+		{"a type error after both references were decoded", `{"m":{"new":1},"s":[2],"bad":"x"}`, true},
+		{"a success replacing both references", `{"m":{"new":1},"s":[2],"bad":3}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := held{M: map[string]int{"old": 1}, S: []int{1}}
+			m, s := got.M, got.S
+			err := jsonx.Unmarshal([]byte(tc.body), &got, generous())
+			if tc.fail {
+				if _, ok := errors.AsType[*json.UnmarshalTypeError](err); !ok {
+					t.Fatalf("Unmarshal = %v, want the decode's *json.UnmarshalTypeError", err)
+				}
+				if !maps.Equal(got.M, map[string]int{"old": 1}) || !slices.Equal(got.S, []int{1}) {
+					t.Errorf("destination = %+v, want the untouched {M:map[old:1] S:[1]}", got)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("Unmarshal = %v, want nil", err)
+				}
+				if !maps.Equal(got.M, map[string]int{"new": 1}) || !slices.Equal(got.S, []int{2}) || got.Bad != 3 {
+					t.Errorf("destination = %+v, want {M:map[new:1] S:[2] Bad:3}", got)
+				}
+			}
+			if !maps.Equal(m, map[string]int{"old": 1}) {
+				t.Errorf("the caller's map alias = %v, want map[old:1]", m)
+			}
+			if !slices.Equal(s, []int{1}) {
+				t.Errorf("the caller's slice alias = %v, want [1]", s)
+			}
+		})
+	}
+}
+
+// selfRef is an address-sensitive type: its UnmarshalJSON aims P at its own N.
+type selfRef struct {
+	P *int
+	N int
+}
+
+func (r *selfRef) UnmarshalJSON([]byte) error {
+	r.N = 7
+	r.P = &r.N
+	return nil
+}
+
+// TestUnmarshalIntoAPointerKeepsAnAddressSensitiveValueWhole pins the form
+// the Unmarshal godoc gives such a type: the decoded value is committed by
+// pointer, so the receiver UnmarshalJSON ran on is the value the caller holds.
+func TestUnmarshalIntoAPointerKeepsAnAddressSensitiveValueWhole(t *testing.T) {
+	t.Parallel()
+	var p *selfRef
+	if err := jsonx.Unmarshal([]byte(`{}`), &p, generous()); err != nil {
+		t.Fatalf("Unmarshal = %v, want nil", err)
+	}
+	if p == nil || p.P != &p.N || *p.P != 7 {
+		t.Errorf("Unmarshal into &p left p = %+v, want P aimed at the committed value's own N", p)
+	}
+}
+
+// TestUnmarshalRefusesNestingPastTheTokenizersCeiling pins the class at Go's
+// own limit (encoding/json/jsontext state.go, maxNestingDepth = 10000): above
+// it the tokenizer refuses the opener, so a MaxDepth configured past it yields
+// ErrMalformed, never a *LimitError the caller's bound did not cause.
+func TestUnmarshalRefusesNestingPastTheTokenizersCeiling(t *testing.T) {
+	t.Parallel()
+	lim := generous()
+	lim.MaxDepth = 20_000
+	if err := jsonx.Unmarshal(nest(10_000), new(any), lim); err != nil {
+		t.Fatalf("10000 nested arrays = %v, want nil: the tokenizer's ceiling is 10000", err)
+	}
+	err := jsonx.Unmarshal(nest(10_001), new(any), lim)
+	if !errors.Is(err, jsonx.ErrMalformed) {
+		t.Errorf("10001 nested arrays at MaxDepth 20000 = %v, want ErrMalformed", err)
+	}
+	if errors.Is(err, jsonx.ErrLimit) {
+		t.Errorf("10001 nested arrays at MaxDepth 20000 = %v, want no ErrLimit: the configured bound was not reached", err)
+	}
+}
+
+// TestAMalformedErrorNamesTheEndOfTheLastCompleteToken pins the offset's
+// meaning: a top-level string with a bad escape has no complete token before
+// it, so the offset is 0 though the fault is at byte 4.
+func TestAMalformedErrorNamesTheEndOfTheLastCompleteToken(t *testing.T) {
+	t.Parallel()
+	err := jsonx.Unmarshal([]byte(`"abc\q"`), new(any), generous())
+	if !errors.Is(err, jsonx.ErrMalformed) {
+		t.Fatalf("Unmarshal = %v, want ErrMalformed", err)
+	}
+	if want := "last complete token ends at byte 0"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("Unmarshal = %q, want it to end %q", err, want)
+	}
+}
+
+// TestUnmarshalReplacesInvalidUTF8AsJSONUnmarshalDoes pins U+FFFD for a bad
+// byte in a value and in a lone name, and the encoded byte kept in a raw
+// destination, with json.Unmarshal as the oracle.
+func TestUnmarshalReplacesInvalidUTF8AsJSONUnmarshalDoes(t *testing.T) {
+	t.Parallel()
+	t.Run("a string value", func(t *testing.T) {
+		t.Parallel()
+		body := []byte("\"a\xff\"")
+		var oracle string
+		if err := json.Unmarshal(body, &oracle); err != nil || oracle != "a\uFFFD" {
+			t.Fatalf("oracle: json.Unmarshal = %q, %v, want \"a\\uFFFD\"", oracle, err)
+		}
+		var got string
+		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || got != "a\uFFFD" {
+			t.Errorf("Unmarshal = %q, %v, want \"a\\uFFFD\", nil", got, err)
+		}
+	})
+	t.Run("a single name", func(t *testing.T) {
+		t.Parallel()
+		body := []byte("{\"a\xff\":1}")
+		var oracle map[string]int
+		if err := json.Unmarshal(body, &oracle); err != nil || !maps.Equal(oracle, map[string]int{"a\uFFFD": 1}) {
+			t.Fatalf("oracle: json.Unmarshal = %v, %v, want map[a\\uFFFD:1]", oracle, err)
+		}
+		var got map[string]int
+		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || !maps.Equal(got, map[string]int{"a\uFFFD": 1}) {
+			t.Errorf("Unmarshal = %v, %v, want map[a\\uFFFD:1], nil", got, err)
+		}
+	})
+	// A destination that keeps the encoded bytes is not a decoded string, so
+	// the replacement has not happened yet: the invalid byte stays until
+	// something decodes the raw member into a Go string.
+	t.Run("a raw member", func(t *testing.T) {
+		t.Parallel()
+		body := []byte("{\"data\":\"a\xff\"}")
+		type held struct {
+			Data json.RawMessage `json:"data"`
+		}
+		var oracle held
+		if err := json.Unmarshal(body, &oracle); err != nil || !bytes.Contains(oracle.Data, []byte{0xff}) {
+			t.Fatalf("oracle: json.Unmarshal = %q, %v, want the 0xff byte kept", oracle.Data, err)
+		}
+		var got held
+		if err := jsonx.Unmarshal(body, &got, generous()); err != nil || !bytes.Equal(got.Data, oracle.Data) {
+			t.Errorf("Unmarshal = %q, %v, want %q, nil", got.Data, err, oracle.Data)
+		}
+	})
+}
+
+// TestALimitErrorUnwrapsToErrLimit pins the wrap the ErrLimit doc promises,
+// as errors.Unwrap reads it.
+func TestALimitErrorUnwrapsToErrLimit(t *testing.T) {
+	t.Parallel()
+	if got := errors.Unwrap(&jsonx.LimitError{Kind: jsonx.KindDepth, Limit: 1}); got != jsonx.ErrLimit {
+		t.Errorf("errors.Unwrap(*LimitError) = %v, want ErrLimit", got)
+	}
+}

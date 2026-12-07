@@ -17,10 +17,10 @@ import (
 	"github.com/cplieger/go/sealed"
 )
 
-// TestAClosedKeyFileAnswersInternalError closes the key file under a
-// running API: its Sealer then holds no key, which is the server's fault,
+// TestAClosedKeyFileAnswersSealingKeyUnavailable closes the key file under
+// a running API: its Sealer then holds no key, which is the server's fault,
 // so no answer tells the client to drop its cursor.
-func TestAClosedKeyFileAnswersInternalError(t *testing.T) {
+func TestAClosedKeyFileAnswersSealingKeyUnavailable(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "keys")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -48,9 +48,7 @@ func TestAClosedKeyFileAnswersInternalError(t *testing.T) {
 	t.Run("a cursor", func(t *testing.T) {
 		n := s.ran()
 		rec := s.get(withCursor("/api/items", c, "limit", "3"), sessionA)
-		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
-			t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
-		}
+		wantKeyless(t, rec)
 		if s.ran() != n {
 			t.Error("the handler ran")
 		}
@@ -59,10 +57,7 @@ func TestAClosedKeyFileAnswersInternalError(t *testing.T) {
 		}
 	})
 	t.Run("a first page", func(t *testing.T) {
-		rec := s.get("/api/items?limit=3", sessionA)
-		if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
-			t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
-		}
+		wantKeyless(t, s.get("/api/items?limit=3", sessionA))
 	})
 	t.Run("Seal", func(t *testing.T) {
 		got := sealOn(t, s, "/api/handles", sessionA, func(ctx context.Context) string {
@@ -82,4 +77,37 @@ func TestAClosedKeyFileAnswersInternalError(t *testing.T) {
 			t.Error("Open did not answer sealed.ErrNoKey, apart from ErrSealed")
 		}
 	})
+}
+
+// TestAKeyLostInsideAListHandlerIsAHandlerFailure closes the key file after
+// the binder's check, as a shutdown can: the handler has run, so its
+// SealNext's sealed.ErrNoKey answers internal_error, never a code saying
+// nothing ran.
+func TestAKeyLostInsideAListHandlerIsAHandlerFailure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "keys")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kf, err := sealed.OpenKeyFile(t.Context(), filepath.Join(dir, "cursor.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := kf.Create(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s := newPageStore(t, 10, httpwire.WithSealer(kf.Sealer()))
+	s.answer = func(c listCall) (httpwire.List[entry], error) {
+		if err := kf.Close(); err != nil {
+			t.Error(err)
+		}
+		_, err := c.SealNext([]byte("3"))
+		return httpwire.List[entry]{}, err
+	}
+	rec := s.get("/api/items?limit=3", sessionA)
+	if env := envelopeOf(t, rec); rec.Code != http.StatusInternalServerError || env.Code != "internal_error" {
+		t.Errorf("answered %d %q, want 500 internal_error", rec.Code, env.Code)
+	}
+	if s.ran() != 1 {
+		t.Errorf("the handler ran %d times, want once", s.ran())
+	}
 }

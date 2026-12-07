@@ -2,6 +2,7 @@
   "components": {
     "schemas": {
       "Job": {
+        "additionalProperties": false,
         "properties": {
           "id": {
             "type": "string"
@@ -14,6 +15,7 @@
         "type": "object"
       },
       "JobBody": {
+        "additionalProperties": false,
         "properties": {
           "kind": {
             "type": "string"
@@ -29,6 +31,7 @@
         "type": "object"
       },
       "NoteBody": {
+        "additionalProperties": false,
         "properties": {
           "text": {
             "type": "string"
@@ -38,6 +41,7 @@
         "type": "object"
       },
       "RegisterBody": {
+        "additionalProperties": false,
         "properties": {
           "name": {
             "type": "string",
@@ -48,6 +52,7 @@
         "type": "object"
       },
       "User": {
+        "additionalProperties": false,
         "properties": {
           "created": {
             "type": "boolean"
@@ -58,6 +63,13 @@
         },
         "required": ["name", "created"],
         "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "session": {
+        "in": "cookie",
+        "name": "sid",
+        "type": "apiKey"
       }
     }
   },
@@ -81,6 +93,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read a file"
       }
     },
@@ -103,6 +120,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read the jobs"
       },
       "post": {
@@ -130,14 +152,37 @@
             "description": "Accepted"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Start a job",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600,
           "result": "jobs.read"
-        }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/jobs/quick": {
@@ -166,13 +211,36 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Run a quick job",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
-        }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/jobs/{id}/retry": {
@@ -196,6 +264,22 @@
             "schema": {
               "type": "string",
               "x-max-bytes": 16
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -221,10 +305,15 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Retry a job",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
         }
@@ -238,6 +327,22 @@
           {
             "in": "header",
             "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
             "required": true,
             "schema": {
               "type": "string"
@@ -259,10 +364,15 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Save the note",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600
         }
@@ -277,6 +387,11 @@
             "description": "No Content"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Touch the note"
       }
     },
@@ -299,6 +414,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Read the users"
       },
       "post": {
@@ -336,14 +456,37 @@
             "description": "Created"
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "Register a user",
         "x-idempotency": {
           "concurrent": "join",
-          "kept": "success_and_effectful_refusals",
+          "kept": "success_and_refusals",
           "scope": "credential,operation",
           "window_s": 600,
           "result": "users.read"
-        }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Wire-Version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   }

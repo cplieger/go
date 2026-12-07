@@ -29,6 +29,8 @@ Nothing here imports a cplieger repository outside this one.
 | Module | What it does |
 | --- | --- |
 | [`httpclient`](httpclient) | Makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in. |
+| [`callgate`](callgate) | Sends every call your Go app makes to an upstream service through one gate that refuses calls while a rate limit holds, stops sending a refused credential, caps your writes and tells you whether a failed write may have run. |
+| [`callwire`](callwire) | Answers your API's clients when a callgate gate refused a call, as an httpwire error with its `Retry-After`, and declares the refusal codes for your catalog. |
 | [`httpcache`](httpcache) | Makes your Go client's repeated GET requests cost less: when the server answers `304 Not Modified`, the answer comes from memory. |
 | [`httpserver`](httpserver) | Hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, and serves a single-page app under a strict Content-Security-Policy. |
 | [`httpwire`](httpwire) | Declares your Go app's JSON API once, as a table of rows that binds typed handlers, answers one error envelope and replays idempotent writes, with a matching TypeScript decoder for the browser. |
@@ -39,6 +41,7 @@ Nothing here imports a cplieger repository outside this one.
 
 | Module | What it does |
 | --- | --- |
+| [`errcode`](errcode) | Gives your Go services one machine error-code vocabulary: the grammar a code must match and what a code means to a client, with no HTTP dependency so a worker or a chart reader can hold one too. |
 | [`slogx`](slogx) | Gives every Go service the same `log/slog` setup in one call, with text or JSON output, UTC timestamps, a level you can change at run time and `LOG_LEVEL` parsing. |
 | [`masked`](masked) | Holds passwords, tokens and API keys in memory so that no log line, error message, JSON body or debug dump shows them, with test checks that find a field or printer that would. |
 | [`sealed`](sealed) | Keeps your Go app's key file and seals its cookies, cursors and stored secrets under it with AES-256-GCM, with key rotation that tells you which values to seal again. |

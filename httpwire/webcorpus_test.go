@@ -4,19 +4,17 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
-// The TS half's tests read the same three files, so a code, a tag rule or a
-// key rule changed on one side fails both in one change.
+// The TS half's tests read the same two files, so a code or a tag rule
+// changed on one side fails both in one change.
 const (
 	wireCodesFile = "web/testdata/wire-codes.json"
 	tagsFile      = "web/testdata/tags.json"
-	keysFile      = "web/testdata/idempotency-keys.json"
 )
 
 func readCorpus(t *testing.T, path string, v any) {
@@ -78,40 +76,5 @@ func TestTagsFile(t *testing.T) {
 	}
 	if valid == 0 || valid == len(cases) {
 		t.Fatalf("%s holds %d valid of %d, want both kinds", tagsFile, valid, len(cases))
-	}
-}
-
-type keyCase struct {
-	Key    string  `json:"key"`
-	Header *string `json:"header"`
-}
-
-// naiveQuote is what a client that skips the bound check would send.
-func naiveQuote(key string) string {
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(key) + `"`
-}
-
-func TestIdempotencyKeysFile(t *testing.T) {
-	var cases []keyCase
-	readCorpus(t, keysFile, &cases)
-	if len(cases) < 10 {
-		t.Fatalf("%s holds %d cases, want the full corpus", keysFile, len(cases))
-	}
-	refused := 0
-	for _, c := range cases {
-		if c.Header == nil {
-			refused++
-			if key, ok := httpwire.ParseIdempotencyKey(naiveQuote(c.Key)); ok {
-				t.Errorf("key %q is refused in the corpus, but its quoted form parses as %q", c.Key, key)
-			}
-			continue
-		}
-		key, ok := httpwire.ParseIdempotencyKey(*c.Header)
-		if !ok || key != c.Key {
-			t.Errorf("Idempotency-Key %s parses as %q, %v; want %q", *c.Header, key, ok, c.Key)
-		}
-	}
-	if refused == 0 || refused == len(cases) {
-		t.Fatalf("%s holds %d refused of %d, want both kinds", keysFile, refused, len(cases))
 	}
 }

@@ -59,6 +59,11 @@ func TestDeadsetRefForm(t *testing.T) {
 			if err := os.MkdirAll(tsDir, 0o755); err != nil {
 				t.Skipf("this file system holds no directory %q: %v", tc.dir, err)
 			}
+			// Windows stores names as UTF-16 and turns an invalid UTF-8 byte
+			// into U+FFFD, so the directory must read back under its own name.
+			if !dirHolds(t, filepath.Dir(tsDir), tc.dir) {
+				t.Skipf("this file system stores %q under another name", tc.dir)
+			}
 			r := wireRegistry(pkg, "User")
 			err := r.Generate(t.Context(), wiregen.WithTSDir(tsDir), wiregen.WithDeadsetEdges(root))
 			if err != nil {
@@ -74,6 +79,21 @@ func TestDeadsetRefForm(t *testing.T) {
 			}
 		})
 	}
+}
+
+// dirHolds reports whether parent lists an entry named exactly name.
+func dirHolds(t *testing.T, parent, name string) bool {
+	t.Helper()
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() == name {
+			return true
+		}
+	}
+	return false
 }
 
 // deadset-spec v8.0.0-dev.75 contract/config.schema.json x-max-bytes: deadset

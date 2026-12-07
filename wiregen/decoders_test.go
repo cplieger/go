@@ -345,6 +345,9 @@ func TestMachineIntegerWidth(t *testing.T) {
 		{"amd64", `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`, `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`, ""},
 	} {
 		t.Run(tc.goarch, func(t *testing.T) {
+			// GOOS is pinned because darwin has no 386 port
+			// (https://go.dev/doc/install/source#environment).
+			t.Setenv("GOOS", "linux")
 			t.Setenv("GOARCH", tc.goarch)
 			r := newTestRegistry()
 			r.Types = []wiregen.Type{wiregen.TypeRef[integers.Machine]()}

@@ -19,7 +19,7 @@ Standard IDNA processing rewrites some hosts into others. UTS-46, the Unicode ma
 
 ## Two consequences for your input
 
-Non-ASCII hosts are refused rather than converted. Convert an internationalized name to its `xn--` A-label, its ASCII form, before you validate it. ssrf does not guess, because a validator that converts names differently from your HTTP client is how bypasses happen.
+Non-ASCII hosts are refused rather than converted. Convert an internationalized name to its `xn--` A-label, its ASCII form, before you validate it. ssrf does not guess, because a validator that converts names differently from your HTTP client is how bypasses happen, and converting here would tie the verdict to this package's Unicode tables while your client uses its own. Converting would buy nothing either: measured on go1.27.0, `net.Resolver` refuses `bücher.de` before it emits a packet, while the A-label `xn--bcher-kva.de` resolves normally.
 
 Bracketed authority syntax such as `[::1]` is refused, because these functions take a host. Use `url.Hostname()` or `net.SplitHostPort` first. `ValidateURL` already does.
 

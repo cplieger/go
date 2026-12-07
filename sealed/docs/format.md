@@ -33,7 +33,9 @@ A reader enforces these rules, and refuses a file that breaks one with `ErrKeyFi
 4. A `previous` line's id differs from the `current` line's.
 5. The reader encodes what it read again and compares the result with the file byte for byte, so one key state has one spelling.
 
-The file is written only as a whole, through filesafe's atomic write, so it is never partly written. Its mode is 0600, and an open also accepts 0400. Its owner is the app's effective user, and its directory admits no group or other access.
+The reader also compares the bytes it read with the size the open descriptor reported. A file that was cut short or grew during the read is no ring and no proof of another file, so the read answers `io.ErrUnexpectedEOF`, or an error saying the file changed, instead of `ErrKeyFileFormat`.
+
+The file is written only as a whole, through filesafe's atomic write, so it is never partly written. Its mode is 0600, and an open also accepts any other mode with no bit outside 0600, such as 0400. Its owner is the app's effective user, and its directory admits no group or other access.
 
 Beside it, the lock file `<path>.lock` holds the lease. filesafe creates it at 0600 in the key file's directory, which must exist. It is empty, nothing reads or writes its content, and it is not part of the format. A backup copies the key file alone, and a restored key file without a lock file gets a new one at its first open.
 
@@ -72,7 +74,7 @@ Both kinds are written as base64url, RFC 4648 §5, without the padding of §3.2 
 4. For the current key, then the previous key, derive the GCM key and open N, C and T with A = `0x01`. The first key that authenticates wins, and `current` reports whether it was the current key. In Go this is `aead.Open(nil, nil, raw[1:], []byte{0x01})` on `cipher.NewGCMWithRandomNonce`, which reads N from the front of `raw[1:]` and panics on a non-empty nonce argument.
 5. Refuse the value when no key authenticates it (`ErrInvalid`), and refuse an expiring value whose expiry is at or before now (`ErrExpired`).
 
-Every refusal of steps 1 to 4 is `ErrInvalid`, with no detail and with `current` false. A caller learns only that the value did not authenticate, as libsodium's single `-1` tells its caller.
+Every refusal of steps 1 to 4 is `ErrInvalid`, with no detail and with `current` false. A caller learns only that the value did not authenticate, as libsodium's single `-1` tells its caller. The one other answer comes from a build that cannot make step 4's cipher, which only `GOEXPERIMENT=boringcrypto` gives. Each call there that reaches step 4 answers an error naming that cause, as [the security model](security-model.md#gos-crypto-modes) says, while a value refused in steps 1 to 3 is still `ErrInvalid`.
 
 ## Key derivations
 

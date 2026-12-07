@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,12 @@ func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *h
 	if err := c.SetRemediation("not_found", "Check the row id in the list."); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.Add("arr_queued", httpserver.CodeSpec{Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpwire.SetDetail[queueDetail](c, "arr_queued"); err != nil {
+		t.Fatal(err)
+	}
 	return func(w http.ResponseWriter, r *http.Request) { c.WriteError(w, r, e) }
 }
 
@@ -79,6 +86,15 @@ func writerCases(t *testing.T) []writerCase {
 			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.FieldError{
 				{Path: "retention.days", Code: "range", Message: "Use 1 to 400."},
 				{Path: "items[1].key", Code: "required", Message: "Name the key."},
+			}},
+		},
+		{
+			name: "catalog-field-range", status: 400,
+			write: catalogWrites(t, &httpwire.Error{Code: "bad_body", Message: "Fix the marked fields.", Fields: []httpwire.FieldError{
+				httpwire.OutOfRange("tags", 1, 8, httpwire.RangeItems),
+			}}),
+			want: httpwire.Envelope{Code: "bad_body", Message: "Fix the marked fields.", Remediation: words("bad_body"), RequestID: "req-1", Fields: []httpwire.FieldError{
+				{Path: "tags", Code: "range", Message: "1 to 8 items", Range: &httpwire.FieldRange{Min: new(int64(1)), Max: new(int64(8)), Of: httpwire.RangeItems}},
 			}},
 		},
 		{
@@ -110,6 +126,22 @@ func writerCases(t *testing.T) []writerCase {
 			name: "catalog-upstream-message-control", status: 502,
 			write: catalogWrites(t, &httpwire.Error{Code: "arr_refused", Message: "Sonarr refused the search.", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad\x1b[31m key\nretry\u202e"}}),
 			want:  httpwire.Envelope{Code: "arr_refused", Message: "Sonarr refused the search.", Remediation: sonarr, RequestID: "req-1", Upstream: &httpwire.Upstream{Service: "sonarr", Status: 400, Message: "Bad [31m key retry "}},
+		},
+		{
+			name: "catalog-detail", status: 409,
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_queued", Message: "A search is queued.", Detail: queueDetail{Queue: "sonarr", Position: 3}}),
+			want: httpwire.Envelope{
+				Code: "arr_queued", Message: "A search is queued.", Remediation: "Wait for the queued search to finish, then retry.", RequestID: "req-1",
+				Detail: json.RawMessage(`{"queue":"sonarr","position":3}`),
+			},
+		},
+		{
+			name: "catalog-detail-cleaned", status: 409,
+			write: catalogWrites(t, &httpwire.Error{Code: "arr_queued", Message: "A search is queued.", Detail: queueDetail{Queue: "son\narr\u202e", Position: 3}}),
+			want: httpwire.Envelope{
+				Code: "arr_queued", Message: "A search is queued.", Remediation: "Wait for the queued search to finish, then retry.", RequestID: "req-1",
+				Detail: json.RawMessage(`{"queue":"son arr ","position":3}`),
+			},
 		},
 		{
 			name: "catalog-internal-error", status: 500,
@@ -179,6 +211,11 @@ func fieldsOf(n int) string {
 	return "[" + strings.Join(f, ",") + "]"
 }
 
+// fieldRange is a fields array of one range entry carrying raw as its range.
+func fieldRange(raw string) string {
+	return `[{"path":"n","code":"range","message":"x","range":` + raw + `}]`
+}
+
 func upstreamOf(service, status, message string) string {
 	return envelopeBody(member{"upstream", "{" + strings.Join(slices.DeleteFunc([]string{service, status, message}, func(s string) bool { return s == "" }), ",") + "}"})
 }
@@ -198,55 +235,103 @@ func handCases() map[string]envelopeFixture {
 		"valid-fields-empty":            envelopeBody(member{"fields", `[]`}),
 		"valid-retry-after-zero":        envelopeBody(member{"retry_after_ms", `0`}),
 		"valid-retry-after-exponent":    envelopeBody(member{"retry_after_ms", `1.5e3`}),
+		"valid-retry-after-padded":      envelopeBody(member{"retry_after_ms", "1." + strings.Repeat("0", 401)}),
+		"valid-retry-after-minus-zero":  envelopeBody(member{"retry_after_ms", `-0`}),
+		"valid-retry-after-zero-e400":   envelopeBody(member{"retry_after_ms", `0e400`}),
 		"valid-retry-after-max-safe":    envelopeBody(member{"retry_after_ms", `9007199254740991`}),
 		"valid-upstream-status-100":     upstreamOf(`"service":"github"`, `"status":100`, `"message":"Continue"`),
 		"valid-upstream-status-599":     upstreamOf(`"service":"github"`, `"status":599`, `"message":"x"`),
 		"valid-upstream-status-decimal": upstreamOf(`"service":"github"`, `"status":4.01e2`, `"message":"x"`),
 		"valid-upstream-message-at-cap": upstreamOf(`"service":"github"`, "", `"message":`+quoted(at512)),
+		"valid-detail-object":           envelopeBody(member{"detail", `{"queue":"sonarr","position":3}`}),
+		"valid-detail-empty-object":     envelopeBody(member{"detail", `{}`}),
+		"valid-field-range-both":        envelopeBody(member{"fields", fieldRange(`{"min":1,"max":8,"of":"items"}`)}),
+		"valid-field-range-min-only":    envelopeBody(member{"fields", fieldRange(`{"min":-9007199254740991,"of":"value"}`)}),
+		"valid-field-range-equal":       envelopeBody(member{"fields", fieldRange(`{"min":4,"max":4,"of":"characters"}`)}),
+		"valid-field-range-no-bounds":   envelopeBody(member{"fields", fieldRange(`{"of":"bytes"}`)}),
+		"valid-detail-at-cap":           envelopeBody(member{"detail", detailOfSize(4096)}),
+		"valid-detail-spaced-at-cap":    envelopeBody(member{"detail", strings.ReplaceAll(detailOfSize(4096), ",", " , ")}),
+		"valid-detail-string-at-cap":    envelopeBody(member{"detail", `{"q":` + quoted(at512) + `}`}),
+		"valid-detail-members-at-cap":   envelopeBody(member{"detail", detailMembers(100)}),
+		"valid-detail-items-at-cap":     envelopeBody(member{"detail", detailItems(100)}),
+		"valid-detail-depth-at-cap":     envelopeBody(member{"detail", detailDepth(8)}),
+		"valid-detail-number-rounded":   envelopeBody(member{"detail", `{"n":1.00000000000000001}`}),
 	}
 	refused := map[string]string{
-		"refused-not-json":                    `{"code":`,
-		"refused-not-object":                  `[]`,
-		"refused-null":                        `null`,
-		"refused-legacy-error-key":            `{"error":"No such row.","code":"not_found","request_id":"req-1"}`,
-		"refused-missing-code":                envelopeBody(member{"code", ""}),
-		"refused-missing-message":             envelopeBody(member{"message", ""}),
-		"refused-missing-remediation":         envelopeBody(member{"remediation", ""}),
-		"refused-missing-request-id":          envelopeBody(member{"request_id", ""}),
-		"refused-code-empty":                  envelopeBody(member{"code", `""`}),
-		"refused-code-not-grammar":            envelopeBody(member{"code", `"Not_Found"`}),
-		"refused-code-null":                   envelopeBody(member{"code", `null`}),
-		"refused-message-not-string":          envelopeBody(member{"message", `5`}),
-		"refused-message-null":                envelopeBody(member{"message", `null`}),
-		"refused-string-over-cap":             envelopeBody(member{"message", quoted(at4KiB + "a")}),
-		"refused-request-id-over-cap":         envelopeBody(member{"request_id", quoted(strings.Repeat("r", 4097))}),
-		"refused-reason-null":                 envelopeBody(member{"reason", `null`}),
-		"refused-reason-over-cap":             envelopeBody(member{"reason", quoted(strings.Repeat("a", 65))}),
-		"refused-reason-not-grammar":          envelopeBody(member{"reason", `"row changed"`}),
-		"refused-fields-over-cap":             envelopeBody(member{"fields", fieldsOf(101)}),
-		"refused-fields-not-array":            envelopeBody(member{"fields", `{}`}),
-		"refused-fields-null":                 envelopeBody(member{"fields", `null`}),
-		"refused-field-not-object":            envelopeBody(member{"fields", `["items"]`}),
-		"refused-field-missing-message":       envelopeBody(member{"fields", `[{"path":"a","code":"required"}]`}),
-		"refused-field-code-not-string":       envelopeBody(member{"fields", `[{"path":"a","code":1,"message":"x"}]`}),
-		"refused-field-path-over-cap":         envelopeBody(member{"fields", `[{"path":` + quoted(at4KiB+"a") + `,"code":"required","message":"x"}]`}),
-		"refused-retry-after-negative":        envelopeBody(member{"retry_after_ms", `-1`}),
-		"refused-retry-after-fraction":        envelopeBody(member{"retry_after_ms", `1.5`}),
-		"refused-retry-after-unsafe":          envelopeBody(member{"retry_after_ms", `9007199254740993`}),
-		"refused-retry-after-string":          envelopeBody(member{"retry_after_ms", `"5"`}),
-		"refused-retry-after-null":            envelopeBody(member{"retry_after_ms", `null`}),
-		"refused-upstream-not-object":         envelopeBody(member{"upstream", `"sonarr"`}),
-		"refused-upstream-null":               envelopeBody(member{"upstream", `null`}),
-		"refused-upstream-missing-service":    upstreamOf("", `"status":401`, `"message":"x"`),
-		"refused-upstream-missing-message":    upstreamOf(`"service":"sonarr"`, `"status":401`, ""),
-		"refused-upstream-service-grammar":    upstreamOf(`"service":"Sonarr"`, `"status":401`, `"message":"x"`),
-		"refused-upstream-status-below-range": upstreamOf(`"service":"sonarr"`, `"status":99`, `"message":"x"`),
-		"refused-upstream-status-above-range": upstreamOf(`"service":"sonarr"`, `"status":600`, `"message":"x"`),
-		"refused-upstream-status-zero":        upstreamOf(`"service":"sonarr"`, `"status":0`, `"message":"x"`),
-		"refused-upstream-status-fraction":    upstreamOf(`"service":"sonarr"`, `"status":401.5`, `"message":"x"`),
-		"refused-upstream-status-null":        upstreamOf(`"service":"sonarr"`, `"status":null`, `"message":"x"`),
-		"refused-upstream-status-string":      upstreamOf(`"service":"sonarr"`, `"status":"401"`, `"message":"x"`),
-		"refused-upstream-message-over-cap":   upstreamOf(`"service":"sonarr"`, "", `"message":`+quoted(at512+"a")),
+		"refused-not-json":                        `{"code":`,
+		"refused-not-object":                      `[]`,
+		"refused-null":                            `null`,
+		"refused-legacy-error-key":                `{"error":"No such row.","code":"not_found","request_id":"req-1"}`,
+		"refused-missing-code":                    envelopeBody(member{"code", ""}),
+		"refused-missing-message":                 envelopeBody(member{"message", ""}),
+		"refused-missing-remediation":             envelopeBody(member{"remediation", ""}),
+		"refused-missing-request-id":              envelopeBody(member{"request_id", ""}),
+		"refused-code-empty":                      envelopeBody(member{"code", `""`}),
+		"refused-code-not-grammar":                envelopeBody(member{"code", `"Not_Found"`}),
+		"refused-code-null":                       envelopeBody(member{"code", `null`}),
+		"refused-message-not-string":              envelopeBody(member{"message", `5`}),
+		"refused-message-null":                    envelopeBody(member{"message", `null`}),
+		"refused-message-lone-surrogate":          envelopeBody(member{"message", `"a\ud800"`}),
+		"refused-unknown-member-surrogate":        envelopeBody(member{"extra", `{"\udc00":1}`}),
+		"refused-member-repeated":                 `{"code":"not_found","message":"No such row.","remediation":"Check the id.","request_id":"req-1","code":"conflict"}`,
+		"refused-member-repeated-nested":          envelopeBody(member{"extra", `{"a":1,"\u0061":2}`}),
+		"refused-byte-order-mark":                 "\ufeff" + envelopeBody(),
+		"refused-retry-after-rounded":             envelopeBody(member{"retry_after_ms", `1.00000000000000001`}),
+		"refused-retry-after-unsafe-exponent":     envelopeBody(member{"retry_after_ms", `9007199254740993e0`}),
+		"refused-retry-after-exponent-past-int64": envelopeBody(member{"retry_after_ms", `0e99999999999999999999`}),
+		"refused-string-over-cap":                 envelopeBody(member{"message", quoted(at4KiB + "a")}),
+		"refused-request-id-over-cap":             envelopeBody(member{"request_id", quoted(strings.Repeat("r", 4097))}),
+		"refused-reason-null":                     envelopeBody(member{"reason", `null`}),
+		"refused-reason-over-cap":                 envelopeBody(member{"reason", quoted(strings.Repeat("a", 65))}),
+		"refused-reason-not-grammar":              envelopeBody(member{"reason", `"row changed"`}),
+		"refused-fields-over-cap":                 envelopeBody(member{"fields", fieldsOf(101)}),
+		"refused-fields-not-array":                envelopeBody(member{"fields", `{}`}),
+		"refused-fields-null":                     envelopeBody(member{"fields", `null`}),
+		"refused-field-not-object":                envelopeBody(member{"fields", `["items"]`}),
+		"refused-field-missing-message":           envelopeBody(member{"fields", `[{"path":"a","code":"required"}]`}),
+		"refused-field-code-not-string":           envelopeBody(member{"fields", `[{"path":"a","code":1,"message":"x"}]`}),
+		"refused-field-path-over-cap":             envelopeBody(member{"fields", `[{"path":` + quoted(at4KiB+"a") + `,"code":"required","message":"x"}]`}),
+		"refused-retry-after-negative":            envelopeBody(member{"retry_after_ms", `-1`}),
+		"refused-retry-after-fraction":            envelopeBody(member{"retry_after_ms", `1.5`}),
+		"refused-retry-after-unsafe":              envelopeBody(member{"retry_after_ms", `9007199254740993`}),
+		"refused-retry-after-string":              envelopeBody(member{"retry_after_ms", `"5"`}),
+		"refused-retry-after-null":                envelopeBody(member{"retry_after_ms", `null`}),
+		"refused-upstream-not-object":             envelopeBody(member{"upstream", `"sonarr"`}),
+		"refused-upstream-null":                   envelopeBody(member{"upstream", `null`}),
+		"refused-upstream-missing-service":        upstreamOf("", `"status":401`, `"message":"x"`),
+		"refused-upstream-missing-message":        upstreamOf(`"service":"sonarr"`, `"status":401`, ""),
+		"refused-upstream-service-grammar":        upstreamOf(`"service":"Sonarr"`, `"status":401`, `"message":"x"`),
+		"refused-upstream-status-below-range":     upstreamOf(`"service":"sonarr"`, `"status":99`, `"message":"x"`),
+		"refused-upstream-status-above-range":     upstreamOf(`"service":"sonarr"`, `"status":600`, `"message":"x"`),
+		"refused-upstream-status-zero":            upstreamOf(`"service":"sonarr"`, `"status":0`, `"message":"x"`),
+		"refused-upstream-status-fraction":        upstreamOf(`"service":"sonarr"`, `"status":401.5`, `"message":"x"`),
+		"refused-upstream-status-null":            upstreamOf(`"service":"sonarr"`, `"status":null`, `"message":"x"`),
+		"refused-upstream-status-string":          upstreamOf(`"service":"sonarr"`, `"status":"401"`, `"message":"x"`),
+		"refused-upstream-message-over-cap":       upstreamOf(`"service":"sonarr"`, "", `"message":`+quoted(at512+"a")),
+		"refused-detail-null":                     envelopeBody(member{"detail", `null`}),
+		"refused-detail-array":                    envelopeBody(member{"detail", `[{"queue":"sonarr"}]`}),
+		"refused-detail-string":                   envelopeBody(member{"detail", `"sonarr"`}),
+		"refused-detail-number":                   envelopeBody(member{"detail", `3`}),
+		"refused-detail-over-cap":                 envelopeBody(member{"detail", detailOfSize(4097)}),
+		"refused-detail-multiline":                envelopeBody(member{"detail", `{"q":"a\nb"}`}),
+		"refused-detail-control":                  envelopeBody(member{"detail", `{"q":"a\u0007"}`}),
+		"refused-detail-bidi":                     envelopeBody(member{"detail", `{"q":"a\u202e"}`}),
+		"refused-detail-name-multiline":           envelopeBody(member{"detail", `{"a\r":1}`}),
+		"refused-detail-nested-multiline":         envelopeBody(member{"detail", `{"a":[{"b":"x\ty"}]}`}),
+		"refused-detail-string-over-cap":          envelopeBody(member{"detail", `{"q":` + quoted(at512+"a") + `}`}),
+		"refused-detail-members-over-cap":         envelopeBody(member{"detail", detailMembers(101)}),
+		"refused-detail-items-over-cap":           envelopeBody(member{"detail", detailItems(101)}),
+		"refused-detail-too-deep":                 envelopeBody(member{"detail", detailDepth(9)}),
+		"refused-field-range-min-over-max":        envelopeBody(member{"fields", fieldRange(`{"min":9,"max":8,"of":"items"}`)}),
+		"refused-field-range-unsafe-bound":        envelopeBody(member{"fields", fieldRange(`{"max":9007199254740992,"of":"value"}`)}),
+		"refused-field-range-unknown-unit":        envelopeBody(member{"fields", fieldRange(`{"max":8,"of":"lines"}`)}),
+		"refused-field-range-missing-unit":        envelopeBody(member{"fields", fieldRange(`{"max":8}`)}),
+		"refused-field-range-fraction":            envelopeBody(member{"fields", fieldRange(`{"max":8.5,"of":"value"}`)}),
+		"refused-field-range-bound-string":        envelopeBody(member{"fields", fieldRange(`{"max":"8","of":"value"}`)}),
+		"refused-field-range-bound-null":          envelopeBody(member{"fields", fieldRange(`{"max":null,"of":"value"}`)}),
+		"refused-field-range-null":                envelopeBody(member{"fields", fieldRange(`null`)}),
+		"refused-field-range-not-object":          envelopeBody(member{"fields", fieldRange(`[1,8]`)}),
+		"refused-field-range-on-required":         envelopeBody(member{"fields", `[{"path":"a","code":"required","message":"x","range":{"max":8,"of":"items"}}]`}),
 	}
 	out := make(map[string]envelopeFixture, len(valid)+len(refused))
 	for name, body := range valid {
@@ -382,5 +467,56 @@ func TestEnvelopeFixtures(t *testing.T) {
 				t.Errorf("decoded %+v; want %+v", got, wc.want)
 			}
 		})
+	}
+}
+
+// MaxEnvelopeBytes and nesting bound DecodeEnvelope as they bound the
+// TypeScript decodeEnvelope: the same number, read from envelope.ts, and
+// Go jsontext's 10,000-deep limit, so a deep unknown member gets one answer.
+func TestDecodeEnvelopeBounds(t *testing.T) {
+	src, err := os.ReadFile("web/src/envelope.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`export const MAX_ENVELOPE_BYTES = (\d+);`).FindSubmatch(src)
+	if m == nil || string(m[1]) != strconv.Itoa(httpwire.MaxEnvelopeBytes) {
+		t.Fatalf("envelope.ts MAX_ENVELOPE_BYTES %q, want MaxEnvelopeBytes %d", m, httpwire.MaxEnvelopeBytes)
+	}
+	padded := func(n int) []byte {
+		b := []byte(envelopeBody())
+		return append(b, bytes.Repeat([]byte(" "), n-len(b))...)
+	}
+	nested := func(depth int) []byte {
+		return []byte(envelopeBody(member{"x", strings.Repeat("[", depth-1) + strings.Repeat("]", depth-1)}))
+	}
+	for name, tc := range map[string]struct {
+		body []byte
+		ok   bool
+	}{
+		"at the budget":          {padded(httpwire.MaxEnvelopeBytes), true},
+		"a byte over the budget": {padded(httpwire.MaxEnvelopeBytes + 1), false},
+		"nested 10,000 deep":     {nested(10000), true},
+		"nested 10,001 deep":     {nested(10001), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := httpwire.DecodeEnvelope(tc.body); (err == nil) != tc.ok {
+				t.Errorf("DecodeEnvelope = %v, want ok %v", err, tc.ok)
+			}
+		})
+	}
+}
+
+// WriteError keeps an envelope within MaxEnvelopeBytes, as both decoders
+// refuse a longer one: it cuts the fields to fit.
+func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
+	fields := make([]httpwire.FieldError, 100)
+	for i := range fields {
+		fields[i] = httpwire.FieldError{Path: "p", Code: "required", Message: strings.Repeat("<", 4096)}
+	}
+	rec := httptest.NewRecorder()
+	httpwire.NewCatalog().WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})
+	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
+	if rec.Body.Len() > httpwire.MaxEnvelopeBytes || err != nil || env.Code != "bad_body" || len(env.Fields) == 0 || len(env.Fields) == 100 {
+		t.Errorf("%d bytes, %v, code %q, %d fields; want bad_body within the budget, its fields cut", rec.Body.Len(), err, env.Code, len(env.Fields))
 	}
 }

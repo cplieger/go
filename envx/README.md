@@ -10,10 +10,10 @@ It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise w
 
 envx is built for Go services in containers, configured by compose or Kubernetes through variables and mounted secret files.
 
-- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable.
+- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and quoting the value, capped at 64 bytes, so a short value is logged whole.
 - A key name no variable can have, such as `APP LISTEN`, panics on first read. Otherwise the getter would return its default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
-- `Secret` reads `KEY_FILE` before `KEY`, caps the file at 1 MiB and returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows.
+- `Secret` takes the file `KEY_FILE` names over `KEY` when both are set, refuses a blank `KEY_FILE`, caps the file at 1 MiB and returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Its errors name the variable, never the file path.
 
 Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole config parsed into a tagged struct, with float, slice, map and custom-type parsers.
 
@@ -34,7 +34,7 @@ retries := envx.Int("APP_RETRIES", 3)
 interval := envx.Duration("APP_INTERVAL", 6*time.Hour) // Go duration syntax
 ```
 
-Fail at startup on a missing variable, and read a Docker secret from `APP_API_KEY_FILE` when it is set, else from `APP_API_KEY`:
+Fail at startup on a missing variable, and read a Docker secret from `APP_API_KEY_FILE` when it is present, else from `APP_API_KEY`:
 
 ```go
 token, err := envx.Require("APP_TOKEN") // *envx.MissingError when unset or empty
@@ -43,30 +43,25 @@ if err != nil {
 	os.Exit(1)
 }
 
-// An empty APP_API_KEY_FILE names no file, so Secret would read APP_API_KEY
-// instead. Stop here when a broken secret mount must not fall back:
-if envx.IsBlankSecretFilePath("APP_API_KEY") {
-	slog.Error("startup", "error", "APP_API_KEY_FILE is set but empty")
-	os.Exit(1)
-}
-
+// A blank APP_API_KEY_FILE fails with envx.ErrBlankSecretFilePath rather
+// than fall back to APP_API_KEY.
 apiKey, err := envx.Secret("APP_API_KEY") // a masked.Secret
 if err != nil {
-	slog.Error("startup", "error", err)
+	slog.Error("startup", "error", err) // names APP_API_KEY_FILE, never its path
 	os.Exit(1)
 }
 req.Header.Set("X-Api-Key", apiKey.Reveal()) // reveal it only where it is sent
 ```
 
-Keep a `run(os.Args, os.Getenv)` test seam and still get the typed getters:
+Keep a `run(os.Args, os.LookupEnv)` test seam and still get the typed getters and secrets:
 
 ```go
-func main() { os.Exit(run(os.Args, os.Getenv)) }
+func main() { os.Exit(run(os.Args, os.LookupEnv)) }
 
-func run(args []string, getenv func(string) string) int {
-	env := envx.Source{Get: getenv}
+func run(args []string, lookupenv func(string) (string, bool)) int {
+	env := envx.Source{Lookup: lookupenv}
 	timeout := env.Duration("DUMP_TIMEOUT", 5*time.Minute)
-	workers := env.Int("DUMP_CONCURRENCY", 2)
+	token, err := env.Secret("AUTH_TOKEN") // AUTH_TOKEN_FILE is read through the same lookup
 	// ...
 }
 ```
@@ -77,18 +72,19 @@ The runnable examples on pkg.go.dev show more cases, and `go test` keeps them tr
 
 - Getters: `String`, `Bool`, `Int` and `Duration`, which take the variable name as a `Key`.
 - Strict getters that return a malformed value as an error and never log: `BoolStrict`, `IntStrict`, `DurationStrict` and `ParseError`.
-- Required values and secrets: `Require`, `Secret` and `SecretWithSource` (which return a `masked.Secret`), `IsBlankSecretFilePath`, `MissingError` and one error value for each way a secret file can fail.
-- An injected environment: `Source`, which carries the getters, the strict getters and `Require` as methods.
+- Required values and secrets: `Require`, `Secret` and `SecretWithSource` (which return a `masked.Secret`), `SecretFilePath` for an app that reads the file itself, `MissingError` and one error value for each way a secret file can fail.
+- An injected environment: `Source`, which carries every getter and secret call as a method over an injected lookup and file opener.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v2).
 
 ## Behavior contract
 
-- Every getter treats an empty variable as unset. Use `os.LookupEnv` when the difference matters.
-- A value never causes a panic or an exit. The one panic is a malformed key name, which comes from the code.
+- Every getter treats an empty variable as unset. Use `os.LookupEnv` when the difference matters. The one exception is `KEY_FILE`: present but blank, it fails rather than fall through to `KEY`.
+- A value never causes a panic or an exit. The one panic of its own is a malformed key name, which comes from the code. An injected `Source` adds one: a `Lookup` that answers a value with `ok` false panics, and envx recovers no panic from `Lookup` or `Open`.
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.
-- `Secret` returns `KEY` as set, and a file's content with at most one trailing line ending removed.
+- `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file, and a present `KEY_FILE` wins. It returns `KEY` as set, and a file's content with at most one trailing line ending removed.
+- A secret error names the variable, never the file path or the value.
 - envx keeps no state, starts no goroutines and reads the environment only when a getter is called.
 
 [Behavior contract](docs/behavior.md) has every rule, including the secret-file checks and the error values.
@@ -106,12 +102,9 @@ These are deliberate non-goals:
 
 [Non-goals](docs/non-goals.md) gives the reason for each.
 
-## Moving from v1
+## Upgrading
 
-- Change every import of `github.com/cplieger/go/envx` to `github.com/cplieger/go/envx/v2`.
-- `Secret` and `SecretWithSource` return a `masked.Secret` from [masked](https://github.com/cplieger/go/tree/main/masked) where they returned a `string`. Hold the `masked.Secret` in your config and call `Reveal()` where the value is sent, such as in a header or a hash. Test for an absent secret with `IsZero()`, and compare two with `Equal`, since `==` on a `masked.Secret` does not compile.
-
-Everything else carries over from v1.1.0 unchanged.
+[Upgrading](docs/migrating.md) lists, newest first, what each v2 release changed and the edits an app makes, including the move from v1.
 
 ## Documentation
 

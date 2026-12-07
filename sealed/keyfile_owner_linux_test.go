@@ -3,6 +3,7 @@ package sealed
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -16,11 +17,9 @@ import (
 	"github.com/cplieger/go/filesafe"
 )
 
-// Root passes every permission check, so a root suite runs
-// TestForeignKeyDir again in a copy of the test binary as nobody, with
-// nobodyChild set, in the tree it built as the working directory. Linux
-// only: an unprivileged suite uses /root, another uid's directory it
-// cannot enter.
+// Root passes every permission check, so a root suite runs each test here
+// again in a copy of the test binary as nobody, with nobodyChild set, in
+// the tree it built as the working directory (runAsNobody). Linux only.
 const (
 	nobodyUID   = 65534
 	nobodyChild = "SEALED_TEST_NOBODY_CHILD"
@@ -37,10 +36,20 @@ const (
 func TestForeignKeyDir(t *testing.T) {
 	child := os.Getenv(nobodyChild) != ""
 	if !child && os.Geteuid() == 0 {
-		runAsNobody(t)
+		runAsNobody(t, "TestForeignKeyDir", func(t *testing.T, base string) {
+			if err := os.Mkdir(filepath.Join(base, "closed"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeKeyFile(t, filepath.Join(base, "closed"), "sealed-key/v1\n", 0o600)
+		}, func(t *testing.T, base string) {
+			if err := os.Mkdir(filepath.Join(base, "later"), 0o700); err != nil {
+				t.Errorf("mkdir later: %v", err)
+			}
+		})
 		return
 	}
-	// The tree is the working directory: gosec's G703 taint analysis follows
+	// An unprivileged suite uses /root, another uid's directory it cannot
+	// enter. The tree is the working directory: gosec's G703 taint analysis follows
 	// a path read from the environment into the package's own os.Lstat.
 	base, closed := "", "/root"
 	if child {
@@ -69,11 +78,11 @@ func TestForeignKeyDir(t *testing.T) {
 			// OpenKeyFile, so this is the keyless KeyFile it answers where
 			// nothing is at the path.
 			dir = closed
-			f = &KeyFile{path: filepath.Join(dir, "sealing.key"), src: &keySource{}, closing: make(chan struct{})}
+			f = &KeyFile{path: filepath.Join(dir, "sealing.key"), st: &fileState{src: &keySource{}, closing: make(chan struct{})}}
 			t.Cleanup(func() { _ = f.Close() })
 		}
 		checkErr(t, f.Create(t.Context()), dir, refused, []error{ErrKeyExists})
-		if f.src.lease != nil {
+		if f.st.src.lease != nil {
 			t.Error("the KeyFile holds the lease")
 		}
 		checkNoKey(t, f.Sealer())
@@ -112,12 +121,12 @@ func checkForeignClosed(t *testing.T, dir string) {
 	}
 }
 
-// runAsNobody builds the tree in a root-owned 0755 directory under /tmp,
-// not the suite's TMPDIR, which may be closed to other users: closed, a
-// root-owned 0700 directory holding a key file, and, once the child is
-// ready, later, made the same way. It fails unless the child, run as nobody,
+// runAsNobody runs the test name again as nobody in base, a root-owned
+// 0755 directory under /tmp, not the suite's TMPDIR, which may be closed to
+// other users: build makes the tree in base first, and ready changes it
+// when the child says it is ready (awaitParent). It fails unless the child
 // reports the test passed, so a -test.run matching nothing cannot pass.
-func runAsNobody(t *testing.T) {
+func runAsNobody(t *testing.T, name string, build, ready func(t *testing.T, base string)) {
 	t.Helper()
 	base, err := os.MkdirTemp("/tmp", "sealed-nobody-")
 	if err != nil {
@@ -127,13 +136,10 @@ func runAsNobody(t *testing.T) {
 	if err := os.Chmod(base, 0o755); err != nil {
 		t.Fatalf("chmod %s: %v", base, err)
 	}
-	if err := os.Mkdir(filepath.Join(base, "closed"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeKeyFile(t, filepath.Join(base, "closed"), "sealed-key/v1\n", 0o600)
+	build(t, base)
 	bin := filepath.Join(base, "sealed.test")
 	copyTestBinary(t, bin)
-	cmd := exec.CommandContext(t.Context(), bin, "-test.v", "-test.count=1", "-test.run=^TestForeignKeyDir$")
+	cmd := exec.CommandContext(t.Context(), bin, "-test.v", "-test.count=1", "-test.run=^"+name+"$")
 	cmd.Dir = base
 	cmd.Env = append(os.Environ(), nobodyChild+"=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: nobodyUID, Gid: nobodyUID}}
@@ -155,15 +161,231 @@ func runAsNobody(t *testing.T) {
 	for lines.Scan() {
 		out.WriteString(lines.Text() + "\n")
 		if lines.Text() == nobodyReady {
-			if err := os.Mkdir(filepath.Join(base, "later"), 0o700); err != nil {
-				t.Errorf("mkdir later: %v", err)
-			}
+			ready(t, base)
 			_, _ = io.WriteString(stdin, "\n")
 		}
 	}
 	_ = stdin.Close()
-	if err := cmd.Wait(); err != nil || !strings.Contains(out.String(), "--- PASS: TestForeignKeyDir ") {
+	if err := cmd.Wait(); err != nil || !strings.Contains(out.String(), "--- PASS: "+name+" ") {
 		t.Errorf("the child as nobody = %v, output:\n%s%s", err, out.String(), stderr.String())
+	}
+}
+
+// TestForeignKeyFile checks the refusal of a key file another user owns at
+// 0600, which this user cannot open (open(2): EACCES), in a key directory
+// this user owns: a keyless KeyFile's Create, once the file is at the
+// path, and OpenKeyFile answer ErrUnsafeKeyFile matching fs.ErrPermission
+// and naming the file's owner, as for another user's file this user can
+// open; Create leaves the file, and neither holds the lease. Only root
+// makes such a file, so an unprivileged suite has TestUnsafeKeyFile's
+// stubbed open alone.
+func TestForeignKeyFile(t *testing.T) {
+	if os.Getenv(nobodyChild) == "" {
+		if os.Geteuid() != 0 {
+			t.Skip("only root makes another user's file; TestUnsafeKeyFile stubs the open")
+		}
+		// No privileged write goes through a name nobody controls: the file
+		// is made in a directory only root enters, on the same filesystem,
+		// and linked in, which fails on any entry at the name (link(2) EEXIST).
+		runAsNobody(t, "TestForeignKeyFile", func(t *testing.T, base string) {
+			dir := filepath.Join(base, "foreign")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chown(dir, nobodyUID, nobodyUID); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(base, "fixtures"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeKeyFile(t, filepath.Join(base, "fixtures"), "sealed-key/v1\n", 0o600)
+		}, func(t *testing.T, base string) {
+			if err := linkFixture(filepath.Join(base, "fixtures", "sealing.key"), filepath.Join(base, "foreign", "sealing.key")); err != nil {
+				t.Errorf("link the key file in: %v", err)
+			}
+		})
+		return
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	path := filepath.Join(wd, "foreign", "sealing.key")
+	refused := []error{ErrUnsafeKeyFile, fs.ErrPermission}
+	const owned = "owned by uid 0"
+	t.Run("Create", func(t *testing.T) {
+		f := openKeyless(t, path)
+		awaitParent(t)
+		before, err := os.Lstat(path)
+		if err != nil {
+			t.Fatalf("Lstat: %v", err)
+		}
+		err = f.Create(t.Context())
+		checkErr(t, err, path, append(refused, ErrKeyExists), nil)
+		if !strings.Contains(err.Error(), owned) {
+			t.Errorf("%q does not say %q", err, owned)
+		}
+		if after, lerr := os.Lstat(path); lerr != nil || !os.SameFile(before, after) {
+			t.Errorf("Lstat after Create = %v; want root's file left", lerr)
+		}
+		if f.st.src.lease != nil {
+			t.Error("the KeyFile holds the lease")
+		}
+		checkNoLease(t, path)
+	})
+	t.Run("OpenKeyFile", func(t *testing.T) {
+		f, err := OpenKeyFile(t.Context(), path)
+		checkRefusal(t, f, err, path, refused, []error{ErrKeyFileFormat})
+		if !strings.Contains(err.Error(), owned) {
+			t.Errorf("%q does not say %q", err, owned)
+		}
+		checkNoLease(t, path)
+	})
+}
+
+// linkFixture puts the root-made fixture src at dst, a name in a directory
+// another user controls, without writing through that name.
+func linkFixture(src, dst string) error { return os.Link(src, dst) }
+
+// TestLinkFixture checks that linkFixture never writes over what another
+// user put at its name: link(2) fails with EEXIST when the new name exists,
+// so a canary there keeps its inode and bytes.
+func TestLinkFixture(t *testing.T) {
+	src := writeKeyFile(t, privateDir(t), "sealed-key/v1\n", 0o600)
+	dst := filepath.Join(privateDir(t), "sealing.key")
+	if err := os.WriteFile(dst, []byte("canary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Lstat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := linkFixture(src, dst); !errors.Is(err, syscall.EEXIST) {
+		t.Errorf("linkFixture over the canary = %v, want EEXIST", err)
+	}
+	after, err := os.Lstat(dst)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("Lstat(the canary) = %v; want the same file", err)
+	}
+	if data, err := os.ReadFile(dst); err != nil || string(data) != "canary\n" {
+		t.Errorf("the canary holds %q, %v; want it unchanged", data, err)
+	}
+}
+
+// TestReadOnlyKeyDir checks a key directory the app's user cannot write
+// (open(2) EACCES on a new name in it) holding a key file and its lock
+// file: OpenKeyFile cannot write the key file again, so it answers
+// ErrNotDurable matching fs.ErrPermission, with no key and no lease, and
+// the key file is left as it was. Root writes there whatever the mode, so a
+// root suite runs it as nobody (runAsNobody).
+func TestReadOnlyKeyDir(t *testing.T) {
+	child := os.Getenv(nobodyChild) != ""
+	if !child && os.Geteuid() == 0 {
+		runAsNobody(t, "TestReadOnlyKeyDir", func(t *testing.T, base string) {
+			dir := filepath.Join(base, "ro")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
+			if err := os.WriteFile(path+lockSuffix, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{dir, path, path + lockSuffix} {
+				if err := os.Chown(name, nobodyUID, nobodyUID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+		}, func(*testing.T, string) {})
+		return
+	}
+	var dir string
+	if child {
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("Getwd: %v", err)
+		}
+		dir = filepath.Join(wd, "ro")
+	} else {
+		dir = privateDir(t)
+		path := writeKeyFile(t, dir, keyFileText(t, "one key"), 0o600)
+		if err := os.WriteFile(path+lockSuffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	}
+	path := filepath.Join(dir, "sealing.key")
+	before, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenKeyFile(t.Context(), path)
+	checkRefusal(t, f, err, path, []error{ErrNotDurable, fs.ErrPermission}, []error{ErrUnsafeKeyFile})
+	checkNoLease(t, path)
+	if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) {
+		t.Errorf("Lstat(the key file) = %v; want the same file", err)
+	}
+}
+
+// TestForeignKeyDirTaken checks a key directory another user took at 0700
+// after Create, which this user can no longer search (path_resolution(7):
+// EACCES): the lease check's refused lookup of the lock file is the
+// directory's refusal, ErrUnsafeKeyFile matching filesafe.ErrNotOwned and
+// fs.ErrPermission and naming it, from Rotate and Retire, keeping the keys;
+// once the directory is this user's again, Rotate writes. Only root takes a
+// directory from another user, so an unprivileged suite has TestNotDurable's
+// stubbed lookup alone.
+func TestForeignKeyDirTaken(t *testing.T) {
+	if os.Getenv(nobodyChild) == "" {
+		if os.Geteuid() != 0 {
+			t.Skip("only root takes another user's directory; TestNotDurable stubs the lookup")
+		}
+		taken := false
+		runAsNobody(t, "TestForeignKeyDirTaken", func(t *testing.T, base string) {
+			dir := filepath.Join(base, "taken")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chown(dir, nobodyUID, nobodyUID); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, base string) {
+			owner := 0
+			if taken {
+				owner = nobodyUID
+			}
+			taken = !taken
+			if err := os.Lchown(filepath.Join(base, "taken"), owner, owner); err != nil {
+				t.Errorf("chown the key directory: %v", err)
+			}
+		})
+		return
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	dir := filepath.Join(wd, "taken")
+	f := createKeyFile(t, filepath.Join(dir, "sealing.key"))
+	ids := f.Sealer().KeyIDs()
+	awaitParent(t)
+	for _, w := range []struct {
+		name  string
+		write func(context.Context) error
+	}{{"Rotate", f.Rotate}, {"Retire", f.Retire}} {
+		t.Run(w.name, func(t *testing.T) {
+			checkErr(t, w.write(t.Context()), dir, []error{ErrUnsafeKeyFile, filesafe.ErrNotOwned, fs.ErrPermission}, []error{ErrKeyFileChanged})
+		})
+	}
+	checkSeals(t, f.Sealer(), ids)
+	awaitParent(t)
+	if err := f.Rotate(t.Context()); err != nil {
+		t.Fatalf("Rotate with the directory given back: %v", err)
 	}
 }
 

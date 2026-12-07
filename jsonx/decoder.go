@@ -31,20 +31,21 @@ var (
 	ErrDuplicateKey = errors.New("jsonx: duplicate object key")
 )
 
-// Nesting depth is encoding/json's to bound, not this package's: since Go
-// 1.27 its jsontext Decoder refuses to read the token that would open
-// container 10001 and surfaces that as *json.SyntaxError, which this package
-// does not translate, because jsontext's own depth error is unexported and
-// its documented contents are subject to change. The package holds no depth
-// constant, since the value is the standard library's and a later Go may move
-// it; it promises only that its walks accept exactly the depth json.Unmarshal
-// does, which TestPreflightDepthMatchesUnmarshal pins.
+// Decoder and Preflight leave nesting depth to encoding/json: since Go 1.27
+// its jsontext Decoder refuses to read the token that would open container
+// 10001 and surfaces that as *json.SyntaxError, which they do not translate,
+// because jsontext's own depth error is unexported and its documented
+// contents are subject to change. They hold no depth constant, since the
+// value is the standard library's and a later Go may move it; they promise
+// only that their walks accept exactly the depth json.Unmarshal does, which
+// TestPreflightDepthMatchesUnmarshal pins.
 
 // maxKeySnippet bounds the untrusted key text a duplicate-key error renders,
 // so an oversized upstream key cannot balloon an error string or a log line.
 // The key is rendered with %q, which escapes controls and newlines, so the
-// message stays single-line and safe to log as-is; a caller with a stricter
-// text policy applies it to its own wrapping message.
+// message stays single-line; it is still document text, so a caller whose
+// member names can carry a secret logs the bare sentinel instead
+// (docs/capped-decoding.md "Errors").
 const maxKeySnippet = 64
 
 // Decoder walks one JSON value as a token stream, charging every decoded
@@ -94,7 +95,9 @@ func (d *Decoder) More() bool { return d.dec.More() }
 // Decode decodes the next value via json.Decoder.Decode, giving
 // stdlib-identical handling for scalar and leaf values, except that a number
 // decoded into an untyped any is a json.Number rather than a float64: the
-// Decoder calls UseNumber, so a large id is never rounded.
+// Decoder calls UseNumber, so a large id is never rounded. It is not charged
+// against the aggregate budget; a caller wanting one bounded whole-value
+// decode uses [Unmarshal].
 func (d *Decoder) Decode(v any) error { return d.dec.Decode(v) }
 
 // count charges one decoded array element or map entry against the aggregate

@@ -1,0 +1,11 @@
+{
+  "description": "Adjudications for github.com/cplieger/go/callgate.",
+  "ignore": [
+    {
+      "code": "DS1102",
+      "symbol": "go://github.com/cplieger/go/callgate/internal/coalesce#PanicError.Error",
+      "path": "internal/coalesce/coalesce.go",
+      "reason": "deadset false positive: the runtime panic printer calls Error on the *PanicError that Do re-panics with; remove this entry once the deadset release CI pins reports a call of Error made by the runtime on a panic value."
+    }
+  ]
+}

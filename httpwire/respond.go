@@ -6,16 +6,34 @@ import (
 	"maps"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 const (
-	headerWireVersion  = "Wire-Version"
-	headerFeedPosition = "Feed-Position"
+	headerWireVersion   = "Wire-Version"
+	headerFeedPosition  = "Feed-Position"
+	headerAccountExpect = "Account-Expect"
+	headerAccountHint   = "Account-Hint"
 )
+
+// rowWriter answers the row's answerWriter w is or unwraps to, else nil.
+func rowWriter(w http.ResponseWriter) *answerWriter {
+	for w != nil {
+		if aw, ok := w.(*answerWriter); ok {
+			return aw
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil
+		}
+		w = u.Unwrap()
+	}
+	return nil
+}
 
 // answerWriter carries a row's answer: it adds Feed-Position to a 2xx,
 // logs a success status a Raw, Stream or Redirect handler writes that its
-// row does not declare, and answers body_too_large in place of a handler's
+// row does not declare, and answers upload_over_cap in place of a handler's
 // answer once the handler read past the row's body cap.
 type answerWriter struct {
 	http.ResponseWriter
@@ -78,7 +96,18 @@ func (w *answerWriter) FlushError() error {
 
 func (w *answerWriter) Flush() { _ = w.FlushError() }
 
-func (w *answerWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+// The deadlines pass through to the connection; nothing unwraps to it.
+func (w *answerWriter) SetReadDeadline(t time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(t)
+}
+
+func (w *answerWriter) SetWriteDeadline(t time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(t)
+}
+
+func (w *answerWriter) EnableFullDuplex() error {
+	return http.NewResponseController(w.ResponseWriter).EnableFullDuplex()
+}
 
 // finish answers for a handler that returned having written nothing: the
 // cap's refusal, else the 200 net/http would send, through the status check.
@@ -128,16 +157,18 @@ func (w *answerWriter) undeclared(code int) bool {
 func (w *answerWriter) refuseBody() {
 	w.restoreHeader()
 	w.wrote, w.dropped = true, true
-	w.a.table.Catalog.WriteError(w.ResponseWriter, w.r, tooLarge(w.body.limit))
+	w.a.table.Catalog.WriteError(w.ResponseWriter, w.r, overCap(w.body.limit))
 }
 
 // restoreHeader puts back the header the row started with, the binder's
 // and the app's middleware's, before a refusal replaces a handler's
-// answer: what the handler set or overwrote is undone.
+// answer: what the handler set or overwrote is undone, a hint it named
+// through SetAccountHint included.
 func (w *answerWriter) restoreHeader() {
 	h := w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
+	hintOf(w.r).unname()
 }
 
 // cappedBody notes when its reader hits the cap http.MaxBytesReader holds
@@ -157,5 +188,11 @@ func (b *cappedBody) Read(p []byte) (int, error) {
 }
 
 func tooLarge(limit int) *Error {
-	return &Error{Code: "body_too_large", Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
+	return &Error{Code: codeBodyTooLarge, Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
+}
+
+// overCap is the refusal of a body that passed its cap once the handler
+// read it: the handler ran, so it is never NoEffect.
+func overCap(limit int) *Error {
+	return &Error{Code: codeUploadOverCap, Message: "the body went over " + strconv.Itoa(limit) + " bytes while the request ran"}
 }

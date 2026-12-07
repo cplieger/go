@@ -68,25 +68,27 @@ Schemes are a `URLPolicy` setting and never a transport option. Use one `URLPoli
 
 ## Logging
 
-The validation functions do not log. `ValidateURL`, `URLPolicy.Validate` and `IsPublicHost` return their verdict and nothing else. The returned `*Error` carries `Kind`, `Host`, `Msg` and `Err`, so you already hold everything a log line could say, and you decide whether to record it, at your level, through your logger.
+The validation functions do not log. `ValidateURL`, `URLPolicy.Validate` and `IsPublicHost` return their verdict and nothing else. The returned `*Error` carries `Kind` and `Msg`, with the refused host, the refused value and the cause behind `Host()`, `Value()` and `Unwrap()`, so you already hold everything a log line could say, and you decide whether to record it, at your level, through your logger.
 
-The transport logs, because you cannot see its refusals otherwise. The dial path, the `Control` hook and the redirect policies run inside `net/http`, where a refusal can be retried or wrapped before it reaches you. Each refusal emits one `Warn` line, `ssrf dial blocked`, `ssrf control blocked` or `ssrf redirect blocked`. A dial that fails without a refusal, such as a failed DNS lookup or every address being unreachable, is not a block: it logs a `Debug` line, `ssrf dial failed`, and its error carries no `SSRF` prefix, since you receive it unchanged. Each line has a bounded snake_case `reason` attribute such as `non_public_ip`, `bad_port` or `too_many_redirects`, which you can count on a dashboard.
+The transport logs, because you cannot see its refusals otherwise. The dial path, the `Control` hook and the redirect policies run inside `net/http`, where a refusal can be retried or wrapped before it reaches you. Each refusal emits one `Warn` line, `ssrf dial blocked`, `ssrf control blocked` or `ssrf redirect blocked`. A dial that fails without a refusal, such as a failed DNS lookup or every address being unreachable, is not a block. It logs a `Debug` line, `ssrf dial failed`, and its error carries no `SSRF` prefix, since you receive it unchanged.
 
-The dial and `Control` lines go to the logger you pass with `WithLogger`, so a program running one transport per peer can add the peer's name to every line. Without it they go to `log/slog`'s default logger at the time each line is written. A `URLPolicy`'s redirect lines go to the logger you give it with `URLPolicy.WithLogger`, and otherwise to the default logger; `SafeRedirectPolicy` always uses the default. Both `WithLogger` forms ignore a nil logger and keep the one set before.
+Each line has a bounded snake_case `reason` attribute such as `non_public_ip`, `bad_port` or `too_many_redirects`, which you can count on a dashboard.
 
-Every untrusted value in those lines is sanitized and length-bounded first. A host, address, URL or port is attacker-influenced by definition, and `slog`'s `JSONHandler` escapes only what JSON requires. C1 control characters, Unicode bidirectional controls and U+2028 and U+2029 would otherwise reach your log pipeline intact. Each value is capped at the longest legal length for its kind, 253 bytes for a host, so a real host is never cut. The cap also stops one refusal from writing an attacker-sized record.
+The dial and `Control` lines go to the logger you pass with `WithLogger`, so a program running one transport per peer can add the peer's name to every line. Without it they go to `log/slog`'s default logger at the time each line is written. A `URLPolicy`'s redirect lines go to the logger you give it with `URLPolicy.WithLogger`, and otherwise to the default logger. `SafeRedirectPolicy` always uses the default. Both `WithLogger` forms ignore a nil logger and keep the one set before.
 
-To log a refused host yourself, take it from the error rather than from the transport's line:
+Every untrusted value in those lines is sanitized and length-bounded first. A host, address or port is attacker-influenced by definition, and `slog`'s `JSONHandler` escapes what JSON requires and U+2028 and U+2029, nothing more. C1 control characters and Unicode bidirectional controls would otherwise reach your log pipeline intact. Each value is capped at the longest legal length for its kind, 253 bytes for a host with the `...` marking a cut counted inside, so a real host is never cut. The cap also stops one refusal from writing an attacker-sized record.
+
+The lines leave out every operand, not only the ones a bound cannot make safe. A refused redirect's line carries its reason alone, not its URL and not its host: the peer chose that target, and a token in the path or query would survive `URL.Redacted`, which masks only a password. A refused address, an unparseable port's text and a dial cause's rendered text are all absent too. What a line does carry is the reason, the counts (`hops`, `resolved`, `dialing`, `ips_tried`), a refused port that parsed, the network, and a resolved address without its IPv6 zone. The refused host and value travel on the returned `*ssrf.Error`, behind `Host()` and `Value()`, for a caller that decides to look.
+
+To record a refusal yourself, take its classification from the error. `Kind` is the package's own value and carries nothing a caller wrote, so it is safe in any sink:
 
 ```go
 if err := ssrf.ValidateURL(raw); err != nil {
     var serr *ssrf.Error
     if errors.As(err, &serr) {
-        // serr.Host can contain untrusted input. Sanitize it before it
-        // reaches a log sink or a rendered page, here with textsafe.
-        slog.Warn("refused an outbound URL",
-            "host", textsafe.SanitizeSingleLineBounded(serr.Host, 253),
-            "kind", serr.Kind)
+        slog.Warn("refused an outbound URL", "kind", serr.Kind)
     }
 }
 ```
+
+`serr.Host()` hands back the host under the same sanitize-and-bound policy the transport's own lines use, but it is the host your caller asked for: put it in a message that caller reads, and add it to a log record only where you know the value is not a secret.

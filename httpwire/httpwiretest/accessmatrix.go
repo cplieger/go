@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -48,15 +49,18 @@ const (
 	codeRecentRequired  httpserver.ErrorCode = "auth_recent_auth_required"
 	codePersonRequired  httpserver.ErrorCode = "person_required"
 	codeForbidden       httpserver.ErrorCode = "auth_forbidden"
+	codeNotRun          httpserver.ErrorCode = "internal_not_run"
+	codeAccountMismatch httpserver.ErrorCode = "account_mismatch"
 )
 
 // AccessMatrix builds an API of table with guard and opts, every row of
 // table.Endpoints bound to a stub, and serves each row once per credential
 // over HTTPS. It fails t, naming the row and the credential, wherever the
 // answer is not the code the row's Access gives (docs/testing.md lists
-// them) or the row does not run as the credential's principal where
-// Access admits it; a row the guard answers without running it fails as
-// not served. A table New refuses fails t at once.
+// them), or the guard does not admit the request as the credential's
+// principal where Access admits it, or the binder then refuses that
+// principal; a row the guard answers without admitting it fails as not
+// served. A table New refuses fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, opts ...httpwire.Option) {
 	t.Helper()
 	switch {
@@ -84,7 +88,7 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
 		return
 	}
-	m.api, m.catalog, m.prefix = api, table.Catalog, table.Prefix
+	m.api, m.catalog, m.prefix, m.guard = api, table.Catalog, table.Prefix, guard
 	tb := api.Table()
 	for i := range tb.Endpoints {
 		for _, c := range creds {
@@ -97,6 +101,7 @@ type matrix struct {
 	t       testing.TB
 	api     *httpwire.API
 	catalog *httpwire.Catalog
+	guard   httpwire.Guard
 	ran     *ranRow // set by the stub under the guard, reset before each request
 	prefix  string
 }
@@ -106,17 +111,19 @@ type ranRow struct {
 	shape httpwire.Shape
 }
 
-// markGuard puts the matrix's stub directly under the app's guard, so a
-// row counts as run the moment its guard admits it, before any decoding.
+// markGuard records each request the app's guard admits, then hands it
+// to the binder's own admission, so a request the guard admits by a
+// scheme the row does not accept is refused as in production.
 type markGuard struct {
 	httpwire.Guard
 	m *matrix
 }
 
-func (g markGuard) Wrap(ep *httpwire.Endpoint, _ http.Handler) http.Handler {
+func (g markGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
+	name := ep.Name
 	return g.Guard.Wrap(ep, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.m.ran = &ranRow{row: ep.Name, shape: g.Shape(r)}
-		w.WriteHeader(http.StatusNoContent)
+		g.m.ran = &ranRow{row: name, shape: g.Shape(r)}
+		next.ServeHTTP(w, r)
 	}))
 }
 
@@ -127,6 +134,10 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
 	path := wildcard.ReplaceAllString(m.prefix+ep.Path, "x")
 	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
+	if hint, session := m.guard.AccountHint(r); session && r.Header.Get("Account-Expect") == "" {
+		// A client sends the account its write was built for.
+		r.Header.Set("Account-Expect", strconv.Quote(hint))
+	}
 	m.ran = nil
 	rec := httptest.NewRecorder()
 	m.api.ServeHTTP(rec, r)
@@ -167,6 +178,12 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 		m.t.Errorf("%s answered %d %s, want the row to run", at, rec.Code, answerCode(nil, rec))
 	case m.ran == nil || m.ran.row != ep.Name:
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
+	case answerCode(nil, rec) == codeNotRun:
+		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted, by a scheme the row does not accept or a code off Guard.Codes", at)
+	case answerCode(nil, rec) == codeAccountMismatch:
+		// The binder refused the admitted principal; a refusal of the
+		// matrix's own bodiless request is not the guard's.
+		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(nil, rec))
 	case !sameShape(m.ran.shape, c):
 		m.t.Errorf("%s ran the row as principal %s %q, want the credential's", at, shapeNames[m.ran.shape.Principal], m.ran.shape.Scopes)
 	}
