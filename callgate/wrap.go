@@ -10,12 +10,13 @@ import (
 
 // Wrap returns the per-attempt round tripper over next: Admit for an
 // *http.Request, its pool from Config.PoolOf, its write fact from
-// Config.WriteOf and its write-cap count from WriteCap.Mutates. It first
-// refuses a redirect that changes a write's method and an attempt outside
-// Config.Destinations, then sends nowhere what Admit refuses (docs/write-cap.md
-// orders the rules). A sent attempt's time counts at its body's end or its
-// transport error. next and the client over it must not retry: the gate's
-// hold is the retry policy.
+// Config.WriteOf and its write-cap count from WriteCap.Mutates, after
+// refusing a write's method-changing redirect and an attempt outside
+// Config.Destinations (docs/write-cap.md). A sent attempt's time counts at its
+// body's end or its transport error. next and the client over it must not
+// retry, since the gate's hold is the retry policy. [http.Transport]'s replay
+// of an idempotent request on a failed reused connection is such a retry, so
+// next runs with keep-alives disabled.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }

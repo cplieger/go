@@ -12,7 +12,7 @@ Admission and the waits before the send (a trial read, the spacing, a slot) foll
 
 `Act` sees only the attempts that pass this gate's `Wrap` or `Admit`, so every attempt `fn` sends must go through one of them: a write sent on another client is one `Act` never saw. `fn` must not call its own gate, under `Act` or `Call`: a nested call takes a second slot, and its attempts are not the outer call's.
 
-No retry runs below a gate. A client under a gate runs with the retry of [httpclient](https://github.com/cplieger/go/tree/main/httpclient) off, for reads and writes alike, and `fn` stops at its first error, so the call learns a refusal before any further attempt, and a limit holds from the attempt that meets it. The gate's hold is the retry policy, and callgate adds no retry loop of its own: a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes.
+No retry runs below a gate. A client under a gate runs with the retry of [httpclient](https://github.com/cplieger/go/tree/main/httpclient) off, for reads and writes alike, and `fn` stops at its first error, so the call learns a refusal before any further attempt, and a limit holds from the attempt that meets it. The gate's hold is the retry policy, and callgate adds no retry loop of its own: a second send of a write the upstream cannot recognise as a repeat is a duplicate nothing undoes. Go's `http.Transport` also resends an idempotent request on its own when a reused connection fails, inside the one attempt the gate admitted, so the transport under a gate runs with `DisableKeepAlives` set.
 
 ### How Act decides what is a write
 
