@@ -19,17 +19,18 @@ const licensesDir = "licenses/"
 
 // noticeFamilies are the names cplieger/ci configs/collect-licenses.sh
 // copies for a Go module (copy_files, and the main module's
-// THIRD_PARTY_NOTICES.md). A notice-named file of a type the bundle reads
-// (notice.ts, NOTICE.css) is code, not a notice: the script's .go exclusion
-// widened to every extension esbuild loads here.
+// THIRD_PARTY_NOTICES.md). A notice-named file of a source type is code,
+// not a notice: the script's .go exclusion, widened to every extension
+// esbuild loads here (notice.ts, NOTICE.css). A .go file under licenses/
+// would also make the next build refuse Out.
 var (
 	noticeFamilies = []string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "THIRD_PARTY_NOTICES"}
-	bundledExts    = bundledExtensions()
+	codeExts       = codeExtensions()
 )
 
-func bundledExtensions() map[string]bool {
+func codeExtensions() map[string]bool {
 	exts := map[string]bool{}
-	for _, e := range []string{".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".css", ".json", ".map"} {
+	for _, e := range []string{".go", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".css", ".json", ".map"} {
 		exts[strings.ToUpper(e)] = true
 	}
 	for e := range fileLoaders() {
@@ -41,7 +42,7 @@ func bundledExtensions() map[string]bool {
 func isNotice(name string) bool {
 	upper := strings.ToUpper(name)
 	hasPrefix := func(p string) bool { return strings.HasPrefix(upper, p) }
-	return slices.ContainsFunc(noticeFamilies, hasPrefix) && !bundledExts[path.Ext(upper)]
+	return slices.ContainsFunc(noticeFamilies, hasPrefix) && !codeExts[path.Ext(upper)]
 }
 
 // notice is one notice file of a package.
@@ -87,14 +88,14 @@ func writeNotices(t *tree, src string, pkgs packageRoots, own map[string]bool) e
 		if _, ok := written[p]; ok {
 			return fmt.Errorf("webbundle: notice %s under Src and a bundled package's notice are both %s", n.name, p)
 		}
-		if err := t.write(p, n.body, 0o644); err != nil {
+		if err := t.write(p, n.body); err != nil {
 			return err
 		}
 		index = append(index, "./"+n.name)
 	}
 	slices.Sort(index)
 	index = slices.Compact(index)
-	return t.write(licensesDir+"index.txt", []byte(strings.Join(index, "\n")+"\n"), 0o644)
+	return t.write(licensesDir+"index.txt", []byte(strings.Join(index, "\n")+"\n"))
 }
 
 // writePackageNotices writes every package version's notices and returns
@@ -185,7 +186,7 @@ func writeVersionNotices(t *tree, dir string, notices []notice, written map[stri
 			continue
 		}
 		written[p] = n.body
-		if err := t.write(p, n.body, 0o644); err != nil {
+		if err := t.write(p, n.body); err != nil {
 			return err
 		}
 	}

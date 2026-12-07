@@ -247,7 +247,17 @@ func symlink(t testing.TB, root, target, link string) {
 	}
 }
 
-// outMissing fails t when out exists: a refused first build writes no tree.
+// unbuilt fails t when out holds bundle.json: a build that failed while
+// writing leaves none.
+func unbuilt(t testing.TB, out string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(out, httpserver.BundlePath)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a failed build left %s in %s (Lstat: %v)", httpserver.BundlePath, out, err)
+	}
+}
+
+// outMissing fails t when out exists: a build refused before it writes
+// leaves no Out.
 func outMissing(t testing.TB, out string) {
 	t.Helper()
 	if _, err := os.Lstat(out); !errors.Is(err, fs.ErrNotExist) {

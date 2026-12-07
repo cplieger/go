@@ -3,7 +3,7 @@ package callgate
 import (
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // Kind is what an error from a call says about the service and its

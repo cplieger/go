@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // The results Observer.Call reports beside a refusal's code.
@@ -92,7 +92,7 @@ func (n *attempts) answered(write bool, pool string, resp *http.Response, err er
 		case !failed:
 			a.outcome = OutcomeUnknown
 		case errors.Is(se, httpclient.ErrRateLimited):
-			a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter, Pool: pool}
+			a.lesson = Answer{Kind: Limited, Status: se.Code, RetryAfter: se.RetryAfter(), Pool: pool}
 		case se.IsTransient():
 			a.outcome = OutcomeUnknown
 			a.lesson = Answer{Kind: Transient, Status: se.Code}
