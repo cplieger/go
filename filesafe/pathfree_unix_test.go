@@ -381,3 +381,15 @@ func TestPathFree_CleanupLateExitsNameTheCallersDirectory(t *testing.T) {
 		assertNamedCause(t, "the flat sweep's late exit", nameOSErr(dir, sweepDetail, err), dir, err)
 	})
 }
+
+// A descriptor that is already closed reaches fs.ErrClosed here, because the
+// unix File.Stat refuses on the standard library's own validity check.
+// Windows surfaces the operating system's invalid-handle error instead, so
+// pathfree_test.go asserts only the name and the path-free message.
+func TestPathFree_ReadBoundedFileClosedFileIsClosed(t *testing.T) {
+	t.Parallel()
+	_, err := readBoundedClosedFile(t)
+	if !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("ReadBoundedFile(closed) = %v, want it to match %v", err, fs.ErrClosed)
+	}
+}

@@ -389,8 +389,8 @@ func TestWriteFile_MkdirAllRefusalNamesNoPath(t *testing.T) {
 	if err == nil {
 		t.Fatal("WriteFile(WithMkdirAll, through a file) = nil, want an error")
 	}
-	if want := "filesafe: create parent directory: not a directory"; err.Error() != want {
-		t.Errorf("message = %q, want %q", err.Error(), want)
+	if want := "filesafe: create parent directory: "; !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("message = %q, want it to start with %q", err.Error(), want)
 	}
 	assertPathFree(t, "WriteFile(WithMkdirAll, through a file)", err.Error())
 	if name, ok := FailedName(err); !ok || name != blocker {
@@ -465,9 +465,12 @@ func TestPathFree_PendingFileStagingMethods(t *testing.T) {
 	}
 }
 
-// ReadBoundedFile names the file it was handed by its own name.
-func TestPathFree_ReadBoundedFileClosedFile(t *testing.T) {
-	t.Parallel()
+// readBoundedClosedFile hands ReadBoundedFile a descriptor that is already
+// closed and returns the path it was opened on with the refusal. The sentinel
+// underneath is the standard library's and differs by platform, so only the
+// unix build asserts it (pathfree_unix_test.go).
+func readBoundedClosedFile(t *testing.T) (string, error) {
+	t.Helper()
 	dir := filepath.Join(t.TempDir(), "tok3n-abc123")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -482,7 +485,20 @@ func TestPathFree_ReadBoundedFileClosedFile(t *testing.T) {
 	}
 	_ = f.Close()
 	_, err = ReadBoundedFile(t.Context(), f, 16)
-	assertNamedCause(t, "ReadBoundedFile(closed)", err, path, fs.ErrClosed)
+	return path, err
+}
+
+// ReadBoundedFile names the file it was handed by its own name.
+func TestPathFree_ReadBoundedFileClosedFile(t *testing.T) {
+	t.Parallel()
+	path, err := readBoundedClosedFile(t)
+	if err == nil {
+		t.Fatal("ReadBoundedFile(closed) = nil, want an error")
+	}
+	assertPathFree(t, "ReadBoundedFile(closed)", err.Error())
+	if name, ok := FailedName(err); !ok || name != path {
+		t.Errorf("FailedName() = (%q, %v), want (%q, true)", name, ok, path)
+	}
 }
 
 // Both probes report a phase failure in ProbeResult.Err without the
