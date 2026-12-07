@@ -31,11 +31,19 @@ function decodeJob(v: unknown): Job {
   return { id: v["id"], name: v["name"] };
 }
 
+function decodeBlob(v: unknown): Blob {
+  if (!(v instanceof Blob)) {
+    throw new TypeError("not a Blob");
+  }
+  return v;
+}
+
 const jobsGet = row("jobs.get", "GET", "/api/jobs/{id}", decodeJob, [200], ["job_missing"]);
 const jobsNew = row("jobs.new", "GET", "/api/jobs/new", decodeJob, [200]);
 const jobsSave = row("jobs.save", "POST", "/api/jobs", decodeJob, [200], ["stale_version"]);
 const jobsEdit = row("jobs.edit", "PUT", "/api/jobs/{id}", decodeJob, [200], ["bad_body"]);
 const filesGet = row("files.get", "GET", "/api/files/{rest...}", (v) => v, [200]);
+const coversGet = row("covers.get", "GET", "/api/covers/{id}", decodeBlob, [200]);
 const home = row("home.read", "GET", "/api/{$}", (v) => v, [200]);
 const wait = row(
   "events.wait",
@@ -64,6 +72,7 @@ const endpoints = {
   "jobs.save": jobsSave,
   "jobs.edit": jobsEdit,
   "files.get": filesGet,
+  "covers.get": coversGet,
   "home.read": home,
   "events.wait": wait,
   "users.register": register,
@@ -164,6 +173,28 @@ describe("answer", () => {
     expect(none.body).toBeNull();
     expect(none.headers.get("Content-Type")).toBeNull();
     expect(none.headers.get("Wire-Version")).toBe(WIRE);
+  });
+
+  it.each([
+    {
+      name: "a typed Blob",
+      blob: new Blob([new Uint8Array([0xff, 0xd8, 0x00])], { type: "image/jpeg" }),
+      type: "image/jpeg",
+    },
+    {
+      name: "an untyped Blob",
+      blob: new Blob([new Uint8Array([1, 2])]),
+      type: "application/octet-stream",
+    },
+  ])("answers a bytes row with $name's bytes and media type", async ({ blob, type }) => {
+    const f = fake();
+    f.answer(coversGet, blob);
+    const res = await f.fetch("https://x.invalid/api/covers/a");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe(type);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(
+      new Uint8Array(await blob.arrayBuffer()),
+    );
   });
 
   it("refuses a body on a bodiless status", () => {

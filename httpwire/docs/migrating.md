@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, and builds the catalog in one `NewCatalog` call.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call, and holds a row's declared headers to what a browser can send.
 
 ### Source
 
@@ -10,9 +10,13 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 2. Let an unkeyed write answer `outcome_unknown` where its store cannot tell whether a commit landed: list the store's owner with that mapping in the row's `Owners`, and drop any `outcome_unknown` you listed in `Codes` only to pass `httpwiretest.Contract`, which no longer fails an unkeyed write whose union holds it. A row's union holds the code only when the row is `Keyed` or one of its owners maps an error to it. Regenerate the document and the generated client.
 3. Build the catalog in one call: `NewCatalog(specs map[httpserver.ErrorCode]httpwire.Spec) (*Catalog, error)`. `Add`, `AddOwned`, `SetRemediation`, `SetPreLookup` and `SetDetail` are removed, and a catalog never changes after `NewCatalog`. Put each code you added in `specs` as an `httpwire.Spec` with its `Status`, `Remediation` and `NoEffect`. Set `PreLookup: true` where you called `SetPreLookup`, and `Detail: reflect.TypeFor[YourDetail]()` where you called `SetDetail[YourDetail]`. For a code httpwire or httpserver defines, where you called `SetRemediation` or `SetDetail`, give an entry with the built-in status, `NoEffect` and `PreLookup` and your words or detail type; `NewCatalog` refuses any other status or flag. A library's code set, such as callwire's `CodeSpecs()` or toolbelt's route codes you passed to `AddOwned`, becomes entries you copy into the same map; a code given twice is your map's own duplicate key. `NewCatalog` answers every refusal in one error, where each setter answered its own; a catalog built from program data can panic on it at start, as the setters' callers did.
 
+4. Rename a row `Headers` field naming a header a browser's Fetch forbids a script to set: the Fetch standard's forbidden request-header names (`Accept-Charset`, `Accept-Encoding`, `Access-Control-Request-Headers`, `Access-Control-Request-Method`, `Cookie2`, `Date`, `DNT`, `Expect`, `Origin`, `Referer`, `Set-Cookie`, `Via`) and any `Proxy-` or `Sec-` name. `Derive` and `CheckHeaders` now refuse each.
+5. A `createFakeServer` `answer` for a bytes row takes the `Blob` your generated decoder returns, and the fake answers its bytes and media type, where it answered the Blob as `{}`.
+
 ### Wire
 
-1. `outcome_unknown`'s remediation is "The request may have run. Read its result before you send it again." in place of the advice to resend with the same `Idempotency-Key`. A client that shows the remediation shows the new words; one that pins the text in a test updates it.
+1. A declared header value holding a byte outside visible ASCII and spaces (`%x20-7E`: a tab, a control byte, any UTF-8 beyond ASCII, invalid UTF-8) answers `bad_header` with field code `pattern`. Invalid UTF-8 in a header answered field code `malformed` before. Each text header parameter in the document carries `"pattern": PatternHeader`; regenerate the document and the generated client.
+2. `outcome_unknown`'s remediation is "The request may have run. Read its result before you send it again." in place of the advice to resend with the same `Idempotency-Key`. A client that shows the remediation shows the new words; one that pins the text in a test updates it.
 
 ### Stored state
 

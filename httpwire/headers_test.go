@@ -288,7 +288,10 @@ func TestHeadersDecode(t *testing.T) {
 		"a header given twice":                    {[]string{"Grelot-Session", "abc", "Grelot-Session", "abd"}, []string{"Grelot-Session=malformed"}},
 		"a string over MaxBytes":                  {[]string{"Grelot-Session", strings.Repeat("s", 9)}, []string{"Grelot-Session=range"}},
 		"a string under the document's minLength": {[]string{"Grelot-Session", "ab"}, []string{"Grelot-Session=range"}},
-		"invalid UTF-8":                           {[]string{"Grelot-Session", "ab\xff"}, []string{"Grelot-Session=malformed"}},
+		"invalid UTF-8":                           {[]string{"Grelot-Session", "ab\xff"}, []string{"Grelot-Session=pattern"}},
+		"UTF-8 text past visible ASCII":           {[]string{"Grelot-Session", "a\u674e"}, []string{"Grelot-Session=pattern"}},
+		"a tab inside the value":                  {[]string{"Grelot-Session", "a\tbc"}, []string{"Grelot-Session=pattern"}},
+		"a DEL byte":                              {[]string{"Grelot-Session", "ab\x7f"}, []string{"Grelot-Session=pattern"}},
 		"a field whose tag is not canonical":      {[]string{"Grelot-Session", "abc", "Grelot-As", "robot"}, []string{"Grelot-As=range"}},
 		"a value outside the document's enum":     {[]string{"Grelot-Session", "abc", "Grelot-Self", "2"}, []string{"Grelot-Self=enum"}},
 		"an integer below Range":                  {[]string{"Grelot-Session", "abc", "X-Slot", "0"}, []string{"X-Slot=range"}},
@@ -714,6 +717,19 @@ func TestCheckHeaders(t *testing.T) {
 		"a list":                             {oneHeader(reflect.TypeFor[heldPaths](), `header:"X-Thing"`), []string{`Headers field "X-Thing" is a list; a header takes one value`}},
 		"a Refusal outside the code grammar": {oneHeader(reflect.TypeFor[badRefusal](), `header:"X-Thing"`), []string{`Refusal "Not-A-Code"`}},
 		"not a struct":                       {reflect.TypeFor[string](), []string{`Headers string is not a struct`}},
+		// https://fetch.spec.whatwg.org/#forbidden-request-header
+		"a name Fetch forbids, in any case": {
+			oneHeader(text, `header:"accept-encoding"`),
+			[]string{`Headers field "Accept-Encoding" names a header a browser's Fetch forbids a script to set`},
+		},
+		"a Sec- name": {
+			oneHeader(text, `header:"sec-fetch-mode"`),
+			[]string{`Headers field "Sec-Fetch-Mode" names a header a browser's Fetch forbids a script to set`},
+		},
+		"a Proxy- name": {
+			oneHeader(text, `header:"Proxy-Trace"`),
+			[]string{`Headers field "Proxy-Trace" names a header a browser's Fetch forbids a script to set`},
+		},
 		"two reasons": {reflect.TypeFor[struct {
 			A sessionToken `header:"Host"`
 			B float64      `header:"X-B"`
@@ -741,6 +757,17 @@ func TestCheckHeaders(t *testing.T) {
 			}
 		})
 	}
+	t.Run("refuses every name of Fetch's forbidden list", func(t *testing.T) {
+		for _, name := range []string{
+			"Accept-Charset", "Accept-Encoding", "Access-Control-Request-Headers", "Access-Control-Request-Method",
+			"Connection", "Content-Length", "Cookie", "Cookie2", "Date", "DNT", "Expect", "Host", "Keep-Alive",
+			"Origin", "Referer", "Set-Cookie", "TE", "Trailer", "Transfer-Encoding", "Upgrade", "Via",
+		} {
+			if err := httpwire.CheckHeaders(oneHeader(text, `header:"`+name+`"`), ""); err == nil {
+				t.Errorf("CheckHeaders accepts %s", name)
+			}
+		}
+	})
 	t.Run("refuses a nil type", func(t *testing.T) {
 		if err := httpwire.CheckHeaders(nil, ""); err == nil {
 			t.Error("CheckHeaders(nil) = nil, want an error")
@@ -749,22 +776,27 @@ func TestCheckHeaders(t *testing.T) {
 }
 
 // TestHeaderFields: one description per Headers field, its schema read
-// from the value type's own bound methods (testdata/openapi/headers.json
-// writes the same keywords), and CheckHeaders's refusals.
+// from the value type's own bound methods, a text value held to
+// PatternHeader (RFC 9110 section 5.5), and CheckHeaders's refusals.
 func TestHeaderFields(t *testing.T) {
 	got, err := httpwire.HeaderFields(reflect.TypeFor[agentHeaders](), "Fixture-Version")
 	if err != nil {
 		t.Fatalf("HeaderFields: %v", err)
 	}
+	quoted, err := json.Marshal(httpwire.PatternHeader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := string(quoted)
 	want := []struct {
 		name     string
 		required bool
 		schema   string
 	}{
-		{"Grelot-As", false, `{"type":"string","x-max-bytes":4}`},
-		{"Grelot-Session", true, `{"type":"string","x-max-bytes":8}`},
-		{"Grelot-Self", false, `{"type":"string","x-max-bytes":1}`},
-		{"X-Env", false, `{"type":"string","x-max-bytes":4}`},
+		{"Grelot-As", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
+		{"Grelot-Session", true, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":8}`},
+		{"Grelot-Self", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":1}`},
+		{"X-Env", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
 		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},
 		{"X-Count", false, `{"maximum":18446744073709551615,"minimum":0,"type":"integer"}`},
 		{"X-Fast", false, `{"type":"boolean"}`},

@@ -110,7 +110,11 @@ export interface RefuseOptions {
 export interface FakeServer {
   /** The `fetch` to hand the generated client. */
   readonly fetch: typeof fetch;
-  /** Registers `data` as `ep`'s answer, throwing when the row declares no such status or its decoder refuses the data. */
+  /**
+   * Registers `data` as `ep`'s answer, throwing when the row declares no such status or its decoder
+   * refuses the data. A `Blob` is answered as its bytes and media type (`application/octet-stream`
+   * when it has none), and the decoder gets the `Blob` itself.
+   */
   answer<T>(ep: GeneratedEndpoint<T>, data: T, o?: AnswerOptions): void;
   /** Registers a refusal of `ep` with `code`, throwing when the code is outside the row's union or its status is off the catalog. */
   refuse(ep: GeneratedEndpoint<unknown>, code: string, o?: RefuseOptions): void;
@@ -606,9 +610,11 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       if (bodiless && data !== undefined) {
         throw new Error(`fake server: ${ep.name} answers ${String(status)} with no body`);
       }
-      const text = bodiless ? undefined : (JSON.stringify(data) as string | undefined);
+      const blob = data instanceof Blob ? data : undefined;
+      const text =
+        bodiless || blob !== undefined ? undefined : (JSON.stringify(data) as string | undefined);
       try {
-        ep.decode(text === undefined ? undefined : JSON.parse(text), status);
+        ep.decode(blob ?? (text === undefined ? undefined : JSON.parse(text)), status);
       } catch (err) {
         throw new Error(`fake server: ${ep.name} cannot answer this data at ${String(status)}`, {
           cause: err,
@@ -621,6 +627,12 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
             session = named;
           }
           const h = headers(id, named ?? hint, a.headers);
+          if (blob !== undefined) {
+            if (!h.has("Content-Type")) {
+              h.set("Content-Type", blob.type === "" ? "application/octet-stream" : blob.type);
+            }
+            return new Response(blob, { status, headers: h });
+          }
           if (text === undefined) {
             return new Response(null, { status, headers: h });
           }

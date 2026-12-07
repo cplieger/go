@@ -183,6 +183,8 @@ func (a *API) textValue(v reflect.Value, ep *Endpoint, in string, f *textField, 
 		return &FieldError{Code: FieldCodeRequired, Message: "required"}
 	case len(given) > 1:
 		return &FieldError{Code: FieldCodeMalformed, Message: "given more than once"}
+	case in == inHeader && !isHeaderText(given[0]):
+		return &FieldError{Code: FieldCodePattern, Message: "not visible ASCII text and spaces"}
 	}
 	fv := v.FieldByIndex(f.index)
 	if f.cursor {

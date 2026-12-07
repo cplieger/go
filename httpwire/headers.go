@@ -23,6 +23,34 @@ var ownedHeaders = []string{
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
 }
 
+// fetchForbidden are the Fetch standard's forbidden request-header names
+// (https://fetch.spec.whatwg.org/#forbidden-request-header) not already in
+// ownedHeaders, in canonical form: a browser sets each itself or drops it,
+// so a browser caller cannot send the value the row reads.
+var fetchForbidden = []string{
+	"Accept-Charset", "Accept-Encoding", "Access-Control-Request-Headers", "Access-Control-Request-Method",
+	"Cookie2", "Date", "Dnt", "Expect", "Origin", "Referer", "Set-Cookie", "Via",
+}
+
+// fetchForbids reports whether canonical is a header a browser's fetch
+// cannot set: one of fetchForbidden, or a Proxy- or Sec- name.
+func fetchForbids(canonical string) bool {
+	lower := strings.ToLower(canonical)
+	return slices.Contains(fetchForbidden, canonical) || strings.HasPrefix(lower, "proxy-") || strings.HasPrefix(lower, "sec-")
+}
+
+// isHeaderText reports whether a header value matches PatternHeader:
+// visible ASCII and spaces (RFC 9110 section 5.5), the bytes a browser's
+// Headers sends as they are.
+func isHeaderText(v string) bool {
+	for i := range len(v) {
+		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // CheckHeaders answers every reason Derive refuses t as a table row's
 // Headers under a table whose ClientHeader is clientHeader, joined with
 // errors.Join, or nil.
@@ -86,6 +114,8 @@ func headerFieldOf(f *reflect.StructField, clientHeader string) (tf *textField, 
 		return nil, fmt.Sprintf("Headers field %q names a header httpwire or the platform owns", canonical)
 	case clientHeader != "" && canonical == textproto.CanonicalMIMEHeaderKey(clientHeader):
 		return nil, fmt.Sprintf("Headers field %q names the table's ClientHeader", canonical)
+	case fetchForbids(canonical):
+		return nil, fmt.Sprintf("Headers field %q names a header a browser's Fetch forbids a script to set", canonical)
 	}
 	tf = &textField{name: canonical, index: f.Index, typ: f.Type}
 	if tf.typ.Kind() == reflect.Pointer {
@@ -160,13 +190,13 @@ func HeaderFields(t reflect.Type, clientHeader string) ([]HeaderField, error) {
 	return out, nil
 }
 
-// textSchema is the JSON Schema of a value of t, one of inBinderSet's
-// types, holding the bounds parseText checks.
+// textSchema is the JSON Schema of a header value of t, one of
+// inBinderSet's types, holding the bounds the decoder checks.
 func textSchema(t reflect.Type) map[string]any {
 	s := map[string]any{}
 	switch {
 	case isTextType(t) || t.Kind() == reflect.String:
-		s["type"] = typeNameString
+		s["type"], s["pattern"] = typeNameString, PatternHeader
 	case t.Kind() == reflect.Bool:
 		s["type"] = typeNameBoolean
 	case t.Kind() == reflect.Uint64:
