@@ -19,7 +19,7 @@ func TestFixtureOneRowPerKind(t *testing.T) {
 		"users.register": {httpwire.JSON, httpwire.Public},
 		"notes.read":     {httpwire.JSON, httpwire.Session},
 		"jobs.start":     {httpwire.JSON, httpwire.Scoped},
-		"covers.get":     {httpwire.Raw, httpwire.Session},
+		"covers.get":     {httpwire.Raw, httpwire.Public},
 		"files.get":      {httpwire.Raw, httpwire.Key},
 		"auth.sso":       {httpwire.Redirect, httpwire.Public},
 		"events.stream":  {httpwire.Stream, httpwire.Session},

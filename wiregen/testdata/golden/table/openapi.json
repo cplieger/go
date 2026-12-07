@@ -480,24 +480,6 @@
               }
             }
           },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope"
-                }
-              }
-            },
-            "description": "Unauthorized: auth_required",
-            "x-error-codes": {
-              "auth_required": {
-                "no_effect": true,
-                "pre_lookup": true,
-                "remediation": "Sign in, then retry.",
-                "status": 401
-              }
-            }
-          },
           "403": {
             "content": {
               "application/json": {
@@ -626,14 +608,10 @@
             }
           }
         },
-        "security": [
-          {
-            "session": []
-          }
-        ],
+        "security": [],
         "summary": "Read a cover",
         "x-access": {
-          "class": "session"
+          "class": "public"
         }
       }
     },

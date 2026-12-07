@@ -118,6 +118,10 @@ type endpoint struct {
 	Kind        endpointKind
 	ifMatch     bool
 	conditional bool
+	// validator is a Public conditional GET's: only it takes ifNoneMatch
+	// and answers NotModified, since every authenticated answer is
+	// no-store and so has no copy to revalidate.
+	validator bool
 	// setsAccount is the row's SetsCredential: its answer can set or clear
 	// the session, which its spec tells the transport.
 	setsAccount bool
@@ -221,8 +225,8 @@ func (e *endpoint) tsName() string {
 // TS name is fn.
 func descriptorName(fn string) string { return fn + "Endpoint" }
 
-// requestName is the module-private request function of the conditional
-// endpoint whose TS name is fn, which its descriptor holds as request.
+// requestName is the module-private request function of the endpoint
+// taking a validator whose TS name is fn, which its descriptor holds as request.
 func requestName(fn string) string { return fn + "Request" }
 
 // codesName is the module-private constant holding the codes of the
@@ -313,7 +317,7 @@ func (e *endpoint) claimIdents(taken map[string]string) error {
 	if e.hasFunction() {
 		ids = append(ids, fn)
 	}
-	if e.conditional {
+	if e.validator {
 		ids = append(ids, requestName(fn))
 	}
 	for _, id := range ids {
@@ -903,7 +907,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		param = argsName + ": " + argsType
 	}
 	doc := jsDoc(e.Summary, e.Description)
-	if e.conditional {
+	if e.validator {
 		emitConditionalRequest(w, e, codes, args, argsType, st)
 	}
 	w.WriteString(doc)
@@ -920,7 +924,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 	if args.mayRefuse() {
 		refused = " | undefined"
 	}
-	if e.conditional {
+	if e.validator {
 		st.conditional = true
 		w.WriteString("  request: " + requestName(fn) + ",\n")
 	} else {
@@ -955,7 +959,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 		sig = argsName + ": " + argsType + " = {}"
 	}
 	slots := conditionalSlots(args, argsType)
-	if e.conditional {
+	if e.validator {
 		sig = joinParams(slots.impl, argIfNoneMatch+"?: string")
 		call = joinParams(slots.call, argIfNoneMatch)
 	}
@@ -963,7 +967,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	typeArgs := result + ", " + errType + ", " + answerStatuses(e)
 	plain := tsClientResult + "<" + typeArgs + ">"
 	returns := plain
-	if e.conditional {
+	if e.validator {
 		returns += " | " + tsNotModified
 		emitConditionalOverloads(w, fn, slots, plain, returns)
 	}
@@ -1164,7 +1168,7 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	if e.setsAccount {
 		w.WriteString("      setsAccount: true,\n")
 	}
-	if e.conditional {
+	if e.validator {
 		// The member is absent, not undefined, when the page holds no copy.
 		w.WriteString("      ...(" + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + " }),\n")
 	}

@@ -63,7 +63,7 @@ export interface CoversGetArgs {
   readonly id: string;
 }
 
-const coversGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const coversGetCodes = ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type CoversGetError = (typeof coversGetCodes)[number];
 
@@ -83,8 +83,8 @@ function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): Conditiona
     answers: { 200: { body: "bytes", types: ["image/jpeg", "image/png"] } },
     ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
     codes: coversGetCodes,
-    noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
-    preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+    noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+    preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
   };
 }
 
@@ -386,8 +386,8 @@ export const ERROR_CODES = {
   "method_not_allowed": { status: 405, remediation: "Resend with a method the Allow header lists." },
   "account_mismatch": { status: 409, remediation: "Another account is signed in on this server now; reload, then act again as that account or sign in again." },
   "invalid_path": { status: 404, remediation: "Check the path's values; nothing is served at them." },
-  "auth_required": { status: 401, remediation: "Sign in, then retry." },
   "held_limit": { status: 429, remediation: "Wait for an open request or stream to end, then retry." },
+  "auth_required": { status: 401, remediation: "Sign in, then retry." },
   "rate_limited": { status: 429, remediation: "Wait for the Retry-After delay, then retry." },
   "auth_forbidden": { status: 403, remediation: "Use a key with the scope this needs." },
   "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again." },
@@ -423,7 +423,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "09b57d2e8dd9ac2e";
+export const WIRE_VERSION = "a90478f98161d882";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

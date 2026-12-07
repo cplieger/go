@@ -214,6 +214,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,
+		validator:   row.Conditional && row.Access.Class == httpwire.Public,
 		setsAccount: row.SetsCredential,
 	}
 	if row.Feed {
