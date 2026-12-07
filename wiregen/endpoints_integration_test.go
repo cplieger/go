@@ -975,3 +975,21 @@ const r = await`, 1)
 		}
 	})
 }
+
+// A reasons interface keys each code as a quoted member where the code is no
+// TS identifier, so a row listing reasons for 2fa_required type-checks and
+// its reasons read by that key.
+func TestDigitLedCodeReasons(t *testing.T) {
+	e := get("login", "/api/login")
+	e.Errors = []httpserver.ErrorCode{"2fa_required"}
+	e.Reasons = map[httpserver.ErrorCode]httpwire.ReasonSet{"2fa_required": {Listed: []string{"otp", "webauthn"}}}
+	main := `import type { LoginError, LoginReasons } from "./client.gen.js";
+const code: LoginError = "2fa_required";
+const reason: LoginReasons["2fa_required"] = "webauthn";
+console.log(code + " " + reason);
+`
+	r := newEndpointRegistry(t, e)
+	if out := runHTTPWireTS(t, r, map[string]string{"api-client.ts": transportTS(t), "main.ts": main}); out != "2fa_required webauthn\n" {
+		t.Errorf("node output = %q", out)
+	}
+}

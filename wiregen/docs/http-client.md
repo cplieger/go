@@ -135,7 +135,7 @@ The table is validated before any file is written, and each failure is a named e
 - a `Request` on a GET, `ContentTypes` anywhere but a `Raw` row or none on one, a content type that is no media type, carries parameters or is listed twice, or a `Stream` or `Redirect` row that is not a GET.
 - a success after the first with no status, a status listed twice, a status that does not fit the kind or its place (an event stream's first success other than 200), or a body its status or kind cannot carry or none where its status needs one. Each error names the row, the status and the fix.
 - a `Table` beside `Events`, without `WithOpenAPIFiles`, underived (a row with no `Errors`, or no `Catalog`), with a code its catalog lacks, with an event name of two data types, with a scheme whose name holds a character outside ASCII letters, digits, `.`, `-` and `_` or whose `Kind` httpwire does not define, or with a `ClientHeader` naming `Idempotency-Key`, `If-Match`, `If-None-Match` or `Wire-Version`, or with a row declaring `Headers`, whose header parameters wiregen does not write yet.
-- an error code that is not lower snake case or is listed twice on one row.
+- an error code listed twice on one row. A code is any token httpwire's catalog takes (one or more of `a-z`, `0-9` and `_`, `2fa_required` included); a code outside that grammar cannot enter the catalog, and a row's code must be in it.
 
 ## Transport module
 

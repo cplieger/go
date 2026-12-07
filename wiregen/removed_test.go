@@ -91,6 +91,7 @@ func TestRemoved(t *testing.T) {
 		"WithTypesFile", "WithDecodersFile", "WithEventsFile", "WithConstantsFile", "WithTypesImport", "WithHeaderComment",
 		"options.resolve", "defaultHeaderComment", "moduleSpecifier",
 		"tsExpect", "tsKeyedResult", "tsActionState", "tsPrepared",
+		"isErrorCode",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {

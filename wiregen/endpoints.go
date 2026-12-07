@@ -478,34 +478,18 @@ func validateSuccessBody(e *endpoint, s *success, primary bool) error {
 	return nil
 }
 
-// validateEndpointErrors refuses a code that is not lower snake case or is
-// listed twice; the catalog gives each code its one status.
+// validateEndpointErrors refuses a code listed twice. Each code's grammar
+// is httpwire's catalog's to check: a row's code must be in the catalog,
+// which refuses one outside errcode's grammar.
 func validateEndpointErrors(e *endpoint) error {
 	seen := map[string]bool{}
 	for _, er := range e.Errors {
-		if !isErrorCode(er.Code) {
-			return fmt.Errorf("wiregen: endpoint %s has error code %q, which must be lower snake case ([a-z][a-z0-9_]*)", e.Name, er.Code)
-		}
 		if seen[er.Code] {
 			return fmt.Errorf("wiregen: endpoint %s lists error %s twice", e.Name, er.Code)
 		}
 		seen[er.Code] = true
 	}
 	return nil
-}
-
-// isErrorCode reports whether code is lower snake case.
-func isErrorCode(code string) bool {
-	if code == "" || code[0] < 'a' || code[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(code); i++ {
-		c := code[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 func isAlnum(c byte) bool {

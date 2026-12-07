@@ -1,6 +1,7 @@
 package wiregen_test
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,8 +88,8 @@ func TestEndpoints_Validation(t *testing.T) {
 	}
 }
 
-// TestEndpointErrorsValidated: a code is lower snake case and listed once
-// per row; the union lists the row's codes in order.
+// TestEndpointErrorsValidated: a code is listed once per row; the union
+// lists the row's codes in order.
 func TestEndpointErrorsValidated(t *testing.T) {
 	withErrors := func(codes ...httpserver.ErrorCode) httpwire.Endpoint {
 		e := get("a", "/api/a")
@@ -111,6 +112,31 @@ func TestEndpointErrorsValidated(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestErrorCodeGrammar: a row's code is any code the shared grammar takes
+// (errcode's Valid: one or more of a-z, 0-9 and _, in any position), so
+// 2fa_required generates; a code outside it never reaches Generate, since
+// httpwire's catalog refuses it and a row's code must be in the catalog.
+func TestErrorCodeGrammar(t *testing.T) {
+	t.Run("a code led by a digit generates", func(t *testing.T) {
+		e := get("login", "/api/login")
+		e.Errors = []httpserver.ErrorCode{"2fa_required"}
+		out := mustGen(t, newEndpointRegistry(t, e).clientFile)
+		if want := `const loginCodes = ["2fa_required"] as const;`; !strings.Contains(out, want) {
+			t.Errorf("client missing %q:\n%s", want, out)
+		}
+	})
+	for _, code := range []httpserver.ErrorCode{"Bad_code", "bad-code"} {
+		t.Run(string(code), func(t *testing.T) {
+			if err := httpwire.NewCatalog().Add(code, httpserver.CodeSpec{Status: http.StatusBadRequest, Remediation: "Fix it."}); err == nil {
+				t.Fatalf("httpwire's catalog took %q", code)
+			}
+			e := get("login", "/api/login")
+			e.Errors = []httpserver.ErrorCode{code}
+			requireGenerateError(t, newEndpointRegistry(t, e), "login", `"`+string(code)+`"`)
+		})
+	}
 }
 
 // TestQueryTypeArgument: Params and Query structs become the members of one
