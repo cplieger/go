@@ -76,6 +76,7 @@ The examples for `ParseLevel`, `ParseFormat` and `capture.New` on pkg.go.dev run
 - `Format` is `Text`, the logfmt default, or `JSON`. Any other value makes `NewHandler` and `Setup` panic, and `ParseFormat` returns only those two.
 - `ParseLevel(raw, def)` and `ParseFormat(raw, def)` trim the input and ignore case. An empty string returns `(def, true)` and an unrecognized value `(def, false)`. `ParseLevel` maps `warning` to `warn`, so `warning+1` parses like `warn+1`.
 - `UTCTime(groups, attr)` is the `ReplaceAttr` that renders a record's time in UTC. It rewrites every top-level `time` attribute holding a `time.Time`, yours included, and a `time` attribute inside a group keeps its own time zone.
+- `PanicAttrs(v)` returns the two attributes to log about a recovered value. `panic_type` is its Go type. `stack` holds the frames from your caller outwards, each a function name and a file position. It never renders the value, and the stack carries none of the argument words `debug.Stack` prints. Call it directly from the deferred function that recovered.
 - The `capture` types are covered below.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/slogx). Releases follow semantic versioning.

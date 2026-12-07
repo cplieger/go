@@ -13,6 +13,9 @@
 //     "json") to a Format under the same trim/lower/empty/ok contract.
 //   - UTCTime is the exported ReplaceAttr that renders timestamps in UTC, for
 //     consumers that build their own slog.HandlerOptions.
+//   - PanicAttrs returns what a recovery logs about a recovered value: its Go
+//     type and the stack from the caller outwards, never the value itself and
+//     none of the argument words debug.Stack prints.
 //
 // The capture subpackage is the matching test-support recorder: a slog.Handler
 // that records emitted log records so tests can assert on them.
