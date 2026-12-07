@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // TestNewRefusesBadDestination holds New, Set.Add and Reconfigure to
