@@ -297,43 +297,47 @@ func TestLimitSurvivesCancel(t *testing.T) {
 		go func() { <-headers; cancel() }()
 		return ctx
 	}
-	cases := map[string]func(t *testing.T, g *callgate.Gate, b *callgate.Binding, client *http.Client, headers <-chan struct{}) error{
-		"caller_cancels": func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, client *http.Client, headers <-chan struct{}) error {
+	type run = func(t *testing.T, g *callgate.Gate, b *callgate.Binding, client *http.Client, headers <-chan struct{}) error
+	cases := map[string]struct {
+		want error
+		run  run
+	}{
+		"caller_cancels": {context.Canceled, func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, client *http.Client, headers <-chan struct{}) error {
 			return b.Call(cancelAt(t, headers), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/limited") })
-		},
-		"caller_deadline": func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, client *http.Client, _ <-chan struct{}) error {
+		}},
+		"caller_deadline": {context.DeadlineExceeded, func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, client *http.Client, _ <-chan struct{}) error {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
 			return b.Call(ctx, callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/limited") })
-		},
-		"fn_deadline": func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, client *http.Client, _ <-chan struct{}) error {
+		}},
+		"fn_deadline": {context.DeadlineExceeded, func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, client *http.Client, _ <-chan struct{}) error {
 			return b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 				ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 				defer cancel()
 				return fetch(ctx, client, "/limited")
 			})
-		},
-		"probe_caller_cancels": func(t *testing.T, g *callgate.Gate, _ *callgate.Binding, client *http.Client, headers <-chan struct{}) error {
+		}},
+		"probe_caller_cancels": {context.Canceled, func(t *testing.T, g *callgate.Gate, _ *callgate.Binding, client *http.Client, headers <-chan struct{}) error {
 			_, err := g.Probe(cancelAt(t, headers), secret("key-a"), func(ctx context.Context) error { return fetch(ctx, client, "/limited") })
 			return err
-		},
-		"fn_limit_after_cancel": func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, _ *http.Client, _ <-chan struct{}) error {
+		}},
+		"fn_limit_after_cancel": {context.Canceled, func(t *testing.T, _ *callgate.Gate, b *callgate.Binding, _ *http.Client, _ <-chan struct{}) error {
 			ctx, cancel := context.WithCancel(t.Context())
 			return b.Call(ctx, callgate.Person, func(context.Context) error {
 				cancel()
 				return limited(callgate.Answer{RetryAfter: time.Minute})
 			})
-		},
-		"probe_fn_limit_after_cancel": func(t *testing.T, g *callgate.Gate, _ *callgate.Binding, _ *http.Client, _ <-chan struct{}) error {
+		}},
+		"probe_fn_limit_after_cancel": {context.Canceled, func(t *testing.T, g *callgate.Gate, _ *callgate.Binding, _ *http.Client, _ <-chan struct{}) error {
 			ctx, cancel := context.WithCancel(t.Context())
 			_, err := g.Probe(ctx, secret("key-a"), func(context.Context) error {
 				cancel()
 				return limited(callgate.Answer{RetryAfter: time.Minute})
 			})
 			return err
-		},
+		}},
 	}
-	for name, run := range cases {
+	for name, tc := range cases {
 		inBubble(t, name, func(t *testing.T) {
 			headers := make(chan struct{})
 			var once sync.Once
@@ -346,8 +350,8 @@ func TestLimitSurvivesCancel(t *testing.T) {
 			}}
 			g, b, client := limitGate(t, up)
 			start := time.Now()
-			if err := run(t, g, b, client, headers); !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("the 429 call answered %v, want its context's error", err)
+			if err := tc.run(t, g, b, client, headers); !errors.Is(err, tc.want) {
+				t.Errorf("the 429 call answered %v, want %v", err, tc.want)
 			}
 			err := b.Call(t.Context(), callgate.Background, func(ctx context.Context) error { return fetch(ctx, client, "/next") })
 			refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Minute))
@@ -361,8 +365,11 @@ func TestLimitSurvivesCancel(t *testing.T) {
 func TestHoldOutlivesRebuiltClient(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		robots := func(r *http.Request) string {
-			if r.URL.Path == "/robots.txt" {
+			switch r.URL.Path {
+			case "/robots.txt":
 				return "robots:" + r.URL.Host
+			case "/api":
+				return "api"
 			}
 			return ""
 		}
@@ -393,8 +400,18 @@ func TestHoldOutlivesRebuiltClient(t *testing.T) {
 		refusedUntil(t, err, callgate.CodeHeld, until)
 		err = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/content") })
 		refusedUntil(t, err, callgate.CodeHeld, until)
-		if got := fresh.sends(); len(got) != 0 {
-			t.Errorf("the fresh client sent %v during the hold", got)
+		if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/api") }); err != nil {
+			t.Errorf("a call on another pool during the robots hold: %v, want it sent", err)
+		}
+		if got := fresh.sends(); !slices.Equal(got, []string{"/api"}) {
+			t.Errorf("the fresh client sent %v during the hold, want only /api", got)
+		}
+		i := slices.IndexFunc(g.State().Pools, func(p callgate.PoolState) bool { return p.Name == "robots:upstream.test" })
+		if i < 0 {
+			t.Fatalf("State().Pools = %+v, want a robots:upstream.test row", g.State().Pools)
+		}
+		if p := g.State().Pools[i]; p.Code != callgate.StateHeld || !p.Until.Equal(until) {
+			t.Errorf("the robots pool reads %s until %v, want %s until %v", p.Code, p.Until, callgate.StateHeld, until)
 		}
 	})
 }

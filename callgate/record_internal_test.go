@@ -26,7 +26,7 @@ func TestUncheckedCredentialNeverAdmitted(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	b := g.Bind(masked.NewSecret("key-a"))
-	_, wait, _, err := b.admitOnce(Person, false)
+	_, wait, _, err := b.admitOnce(Person, false, nil)
 	if wait == nil || err != nil {
 		t.Errorf("admitOnce of an unchecked credential = wait %v, err %v; want a wait to check its record", wait, err)
 	}

@@ -334,6 +334,8 @@ func TestAdmittedDoneStatusTeaches(t *testing.T) {
 		for range 5 {
 			admitted(t, t.Context(), g, read).Done(true, http.StatusServiceUnavailable)
 		}
-		admitted(t, t.Context(), g, read).Done(true, http.StatusOK)
+		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Background); !called || err != nil {
+			t.Fatalf("Background after five standalone 503s: ran %v, err %v", called, err)
+		}
 	})
 }

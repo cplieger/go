@@ -155,23 +155,20 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	if c < Person || c > Held {
 		return callEnd{result: resultError}, errClass
 	}
-	if _, _, err := b.admit(ctx, c, false); err != nil {
+	if _, _, err := b.admit(ctx, c, false, nil); err != nil {
 		return callEnd{result: refusalResult(err)}, err
 	}
-	var paced start
-	if c != Held {
-		var err error
-		if paced, err = b.g.takeSlot(ctx, c, c == Person || ctx.Value(priorityKey) != nil); err != nil {
-			err = b.g.stopped(err)
-			return callEnd{result: refusalResult(err)}, err
-		}
-		defer b.g.slots.release()
+	var paced *starter
+	if c == Background {
+		paced = b.g.queueStart(ctx.Value(priorityKey) != nil)
+		defer b.g.leaveStart(paced)
 	}
-	// The waits may have outlived a hold or a release made meanwhile.
-	cfg, run, err := b.admit(ctx, c, true)
+	cfg, run, err := b.admitSlot(ctx, c, paced)
 	if err != nil {
-		b.g.giveBack(paced)
 		return callEnd{result: refusalResult(err)}, err
+	}
+	if c != Held {
+		defer b.g.slots.release()
 	}
 	var end callEnd
 	// Deferred, so a fn that panics still hands its trial on.
@@ -194,15 +191,49 @@ func (b *Binding) run(ctx context.Context, c Class, act bool, fn func(context.Co
 	return end, err
 }
 
+// errRepace is a final admission that found its Background start not due:
+// the call gives its slot back and paces again.
+var errRepace = errors.New("callgate: the start is not due")
+
+// admitSlot takes a slot, but for a Held call, and admits the call again,
+// since the waits may have outlived a hold or a release made meanwhile.
+func (b *Binding) admitSlot(ctx context.Context, c Class, paced *starter) (Config, bool, error) {
+	for {
+		if c != Held {
+			if err := b.g.takeSlot(ctx, c, paced); err != nil {
+				return Config{}, false, b.g.stopped(err)
+			}
+		}
+		cfg, run, err := b.admit(ctx, c, true, paced)
+		if err == nil {
+			return cfg, run, nil
+		}
+		if c != Held {
+			b.g.slots.release()
+		}
+		if !errors.Is(err, errRepace) {
+			return Config{}, false, err
+		}
+	}
+}
+
 // admit is the admission rules, the first-call record check included,
 // waiting while another call's trial runs. It returns the Config the call
-// runs under and, when take is set, whether it runs the trial.
-func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, bool, error) {
+// runs under and, when take is set, whether it runs the trial; then a
+// Background call's paced start is taken too, or errRepace when not due.
+func (b *Binding) admit(ctx context.Context, c Class, take bool, paced *starter) (Config, bool, error) {
 	for {
 		if err := b.checkRecord(ctx); err != nil {
 			return Config{}, false, err
 		}
-		cfg, wait, run, err := b.admitOnce(c, take)
+		if paced != nil {
+			// A start taken for a caller already gone would space the next
+			// call from a send that never happens.
+			if err := ctx.Err(); err != nil {
+				return Config{}, false, err
+			}
+		}
+		cfg, wait, run, err := b.admitOnce(c, take, paced)
 		if err != nil || wait == nil {
 			return cfg, run, err
 		}
@@ -212,7 +243,7 @@ func (b *Binding) admit(ctx context.Context, c Class, take bool) (Config, bool, 
 	}
 }
 
-func (b *Binding) admitOnce(c Class, take bool) (cfg Config, wait <-chan struct{}, run bool, err error) {
+func (b *Binding) admitOnce(c Class, take bool, paced *starter) (cfg Config, wait <-chan struct{}, run bool, err error) {
 	g := b.g
 	g.mu.Lock()
 	defer g.unlock()
@@ -239,8 +270,14 @@ func (b *Binding) admitOnce(c Class, take bool) (cfg Config, wait <-chan struct{
 			return Config{}, nil, false, g.refuse(CodePaced, until)
 		}
 	}
+	if paced != nil && !g.startDue(paced) {
+		return Config{}, nil, false, errRepace
+	}
 	if wait, run = g.gateTrials(now, take); wait != nil {
 		return Config{}, wait, false, nil
+	}
+	if paced != nil {
+		g.begin(paced, now)
 	}
 	return g.cfg, nil, run, nil
 }
@@ -327,12 +364,14 @@ func (c *Config) lesson(err error, last sent) (Answer, bool) {
 }
 
 // answer classifies err. An error past fn's own deadline under a live caller
-// is Transient, whatever the classifier reads.
+// is Transient unless the classifier reads a limit in it, as in a decoded
+// quota error joined with the deadline.
 func (c *Config) answer(err error) Answer {
-	if errors.Is(err, context.DeadlineExceeded) {
+	a := c.Classify(err)
+	if a.Kind != Limited && errors.Is(err, context.DeadlineExceeded) {
 		return Answer{Kind: Transient, Cause: httpclient.CauseTimeout}
 	}
-	return c.Classify(err)
+	return a
 }
 
 // reserveEnd is the end Budget gives pool, zero when it names none.

@@ -74,59 +74,100 @@ func (s *slots) release() {
 	s.free++
 }
 
-// start is a Background call's place in the spacing: at is the start it
-// took, prev the one before it, and the zero start is no place.
-type start struct{ at, prev time.Time }
+// starter is a Background call waiting for its start in g.starts; at is
+// the start it took and prev the one before it, both zero until it starts.
+type starter struct {
+	at, prev time.Time
+	first    bool // WithPriority: queued ahead of every call without it
+}
 
-// takeSlot waits for one of the service's slots and, for a Background call,
-// for its start, which it returns. A Background call without priority waits
-// for the turn first and holds it until it returns.
-func (g *Gate) takeSlot(ctx context.Context, c Class, first bool) (start, error) {
-	if c != Background {
-		return start{}, g.slots.acquire(ctx, first)
+// queueStart puts a Background call in the start queue, behind every call
+// with priority and, without first, behind every call.
+func (g *Gate) queueStart(first bool) *starter {
+	s := &starter{first: first}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	i := len(g.starts)
+	if first {
+		i = slices.IndexFunc(g.starts, func(o *starter) bool { return !o.first })
+		if i < 0 {
+			i = len(g.starts)
+		}
 	}
-	if !first {
-		if err := g.turn.acquire(ctx, false); err != nil {
-			return start{}, err
-		}
-		defer g.turn.release()
+	g.starts = slices.Insert(g.starts, i, s)
+	if i == 0 {
+		g.repace()
 	}
-	for {
-		if err := g.pace(ctx); err != nil {
-			return start{}, err
-		}
-		if err := g.slots.acquire(ctx, first); err != nil {
-			return start{}, err
-		}
-		if s, ok := g.begin(); ok {
-			return s, nil
-		}
-		// Another Background call started, or Spacing rose, during the slot wait.
-		g.slots.release()
+	return s
+}
+
+// leaveStart takes s out of the start queue when it is still there.
+func (g *Gate) leaveStart(s *starter) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.dropStart(s)
+}
+
+// dropStart takes s out of the start queue, waking the calls paced behind it
+// when it was first; g.mu is held.
+func (g *Gate) dropStart(s *starter) {
+	i := slices.Index(g.starts, s)
+	if i < 0 {
+		return
+	}
+	g.starts = slices.Delete(g.starts, i, i+1)
+	if i == 0 {
+		g.repace()
 	}
 }
 
-// pace waits until Spacing has passed since the last Background start,
-// reading both again when its timer fires or Reconfigure runs.
-func (g *Gate) pace(ctx context.Context) error {
+// repace wakes every paced wait to read its start again; g.mu is held.
+func (g *Gate) repace() {
+	close(g.respaced)
+	g.respaced = make(chan struct{})
+}
+
+// takeSlot waits for one of the service's slots, a Background call first
+// for its paced turn: s first in the start queue with Spacing passed.
+func (g *Gate) takeSlot(ctx context.Context, c Class, s *starter) error {
+	if s == nil {
+		return g.slots.acquire(ctx, c == Person)
+	}
+	if err := g.pace(ctx, s); err != nil {
+		return err
+	}
+	return g.slots.acquire(ctx, s.first)
+}
+
+// pace waits until s is first in the start queue and Spacing has passed
+// since the last Background start, reading all three again when its timer
+// fires or repace runs.
+func (g *Gate) pace(ctx context.Context, s *starter) error {
 	for {
 		g.mu.Lock()
-		d, respaced := g.untilStart(), g.respaced
+		d, first, respaced := g.untilStart(), len(g.starts) > 0 && g.starts[0] == s, g.respaced
 		g.mu.Unlock()
-		if d <= 0 {
+		if first && d <= 0 {
 			return nil
 		}
-		t := time.NewTimer(d)
+		var t *time.Timer
+		var fired <-chan time.Time
+		if first {
+			t = time.NewTimer(d)
+			fired = t.C
+		}
 		var err error
 		select {
-		case <-t.C:
+		case <-fired:
 		case <-respaced:
 		case <-ctx.Done():
 			err = ctx.Err()
 		case <-g.stop:
 			err = errLeft
 		}
-		t.Stop()
+		if t != nil {
+			t.Stop()
+		}
 		if err != nil {
 			return err
 		}
@@ -141,28 +182,29 @@ func (g *Gate) untilStart() time.Duration {
 	return time.Until(g.lastStart.Add(g.cfg.Spacing))
 }
 
-// begin takes a Background call's start now, once it holds its slot, or is
-// false when the Spacing current now has not passed since the last start.
-func (g *Gate) begin() (start, bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.untilStart() > 0 {
-		return start{}, false
-	}
-	s := start{at: time.Now(), prev: g.lastStart}
-	g.lastStart = s.at
-	return s, true
+// startDue reports s first in the start queue with the Spacing current now
+// passed; g.mu is held.
+func (g *Gate) startDue(s *starter) bool {
+	return len(g.starts) > 0 && g.starts[0] == s && g.untilStart() <= 0
 }
 
-// giveBack returns s, taken by a call whose fn never ran, when no later
-// start was taken.
-func (g *Gate) giveBack(s start) {
-	if s.at.IsZero() {
+// begin takes s's start now and hands the queue on; g.mu is held.
+func (g *Gate) begin(s *starter, now time.Time) {
+	s.at, s.prev = now, g.lastStart
+	g.lastStart = now
+	g.dropStart(s)
+}
+
+// giveBack returns the start s took for a call whose fn never ran, when no
+// later start was taken.
+func (g *Gate) giveBack(s *starter) {
+	if s == nil || s.at.IsZero() {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.lastStart.Equal(s.at) {
 		g.lastStart = s.prev
+		g.repace()
 	}
 }

@@ -380,6 +380,105 @@ func TestPaceFromRealStart(t *testing.T) {
 	}
 }
 
+// TestStartTakenWhenFnRuns: a Background call's start is the moment its fn
+// runs, after a wait for another call's trial, and a start never taken
+// wakes the call paced behind it.
+func TestStartTakenWhenFnRuns(t *testing.T) {
+	inBubble(t, "after_a_trial_wait", func(t *testing.T) {
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 65 * time.Second }).Bind(secret("key-a"))
+		curveHeld(t, b)
+		start := time.Now()
+		var mu sync.Mutex
+		at := map[string]time.Duration{}
+		mark := func(name string) func(context.Context) error {
+			return func(context.Context) error {
+				mu.Lock()
+				at[name] = time.Since(start)
+				mu.Unlock()
+				return nil
+			}
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() { _ = b.Call(t.Context(), callgate.Background, mark("first")) })
+		time.Sleep(time.Second)
+		wg.Go(func() {
+			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { time.Sleep(9 * time.Second); return nil })
+		})
+		time.Sleep(time.Second)
+		wg.Go(func() { _ = b.Call(t.Context(), callgate.Background, mark("next")) })
+		wg.Wait()
+		if at["first"] != 10*time.Second || at["next"] != 75*time.Second {
+			t.Errorf("Background starts at %v then %v, want 10s (after the trial) then 75s (Spacing from it)", at["first"], at["next"])
+		}
+	})
+	inBubble(t, "released_binding_ahead", func(t *testing.T) {
+		g := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 65 * time.Second })
+		ahead, b := g.Bind(secret("key-a")), g.Bind(secret("key-b"))
+		curveHeld(t, b)
+		start := time.Now()
+		var wg sync.WaitGroup
+		var refused error
+		wg.Go(func() { refused = ahead.Call(t.Context(), callgate.Background, returns(nil)) })
+		time.Sleep(time.Second)
+		wg.Go(func() {
+			_ = b.Call(t.Context(), callgate.Person, func(context.Context) error { time.Sleep(9 * time.Second); return nil })
+		})
+		time.Sleep(time.Second)
+		var at time.Duration
+		wg.Go(func() {
+			_ = b.Call(t.Context(), callgate.Background, func(context.Context) error { at = time.Since(start); return nil })
+		})
+		time.Sleep(4 * time.Second)
+		ahead.Release()
+		wg.Wait()
+		refusal(t, refused, callgate.CodeBindingReleased)
+		if at != 10*time.Second {
+			t.Errorf("the call behind a released one started at %v, want 10s (when the trial ended)", at)
+		}
+	})
+}
+
+// TestPriorityStartsFirst: WithPriority Background calls start ahead of an
+// ordinary one paced for the same start, in their arrival order, across a
+// Reconfigure.
+func TestPriorityStartsFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newStore()
+		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = 10 * time.Second })
+		b := g.Bind(secret("key-a"))
+		start := time.Now()
+		_ = b.Call(t.Context(), callgate.Background, returns(nil))
+		var mu sync.Mutex
+		var order []string
+		var at []time.Duration
+		call := func(ctx context.Context, name string) {
+			_ = b.Call(ctx, callgate.Background, func(context.Context) error {
+				mu.Lock()
+				order, at = append(order, name), append(at, time.Since(start))
+				mu.Unlock()
+				return nil
+			})
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() { call(t.Context(), "scan") })
+		time.Sleep(time.Second)
+		wg.Go(func() { call(callgate.WithPriority(t.Context()), "refresh1") })
+		time.Sleep(time.Second)
+		wg.Go(func() { call(callgate.WithPriority(t.Context()), "refresh2") })
+		time.Sleep(time.Second)
+		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Spacing = 20 * time.Second })); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+		if want := []string{"refresh1", "refresh2", "scan"}; !slices.Equal(order, want) {
+			t.Errorf("Background calls started in order %v, want %v", order, want)
+		}
+		if want := []time.Duration{20 * time.Second, 40 * time.Second, 60 * time.Second}; !slices.Equal(at, want) {
+			t.Errorf("Background starts = %v, want %v", at, want)
+		}
+	})
+}
+
 func TestTimeCap(t *testing.T) {
 	timeCap := func(c *callgate.Config) {
 		c.PoolOf = poolOf

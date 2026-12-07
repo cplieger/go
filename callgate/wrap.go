@@ -13,9 +13,9 @@ import (
 // Config.WriteOf and its write-cap count from WriteCap.Mutates, after
 // refusing a write's method-changing redirect and an attempt outside
 // Config.Destinations (docs/write-cap.md). A sent attempt's time counts at its
-// body's end or its transport error. next and the client over it must not
-// retry: the gate's hold is the retry policy, and [http.Transport] retries an
-// idempotent request on a failed reused connection, so disable its keep-alives.
+// body's end or its transport error. next and its client must not retry, the
+// gate's hold being the retry policy: [http.Transport] resends on a failed
+// reused HTTP/1 connection and retries HTTP/2 streams (docs/actions.md).
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
@@ -47,7 +47,15 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	resp, err := t.next.RoundTrip(r)
+	// A Classify that panics in answered leaves resp to no caller.
+	handed := false
+	defer func() {
+		if !handed && resp != nil {
+			_ = resp.Body.Close()
+		}
+	}()
 	a.answered(resp, err)
+	handed = true
 	if err != nil {
 		a.count()
 		return nil, err
