@@ -677,6 +677,33 @@ func TestConditionalRow(t *testing.T) {
 	}
 }
 
+// A Conditional row's handler must set an ETag on each 200 (httpwire's
+// conditionalProblem, RFC 9110 section 13.1.2), so the document declares it
+// required there and on no other row's response.
+func TestConditionalETag(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	want := map[string]any{"required": true, "schema": map[string]any{"type": "string"}}
+	conditional := 0
+	for _, ep := range tableRows(d) {
+		for status, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			etag, has := obj(obj(resp)["headers"])["ETag"]
+			switch {
+			case ep.Conditional && status == "200":
+				conditional++
+				if !reflect.DeepEqual(etag, want) {
+					t.Errorf("%s 200 ETag = %v, want %v", ep.Name, etag, want)
+				}
+			case has:
+				t.Errorf("%s %s declares ETag %v, but only a Conditional row's 200 carries one", ep.Name, status, etag)
+			}
+		}
+	}
+	if conditional == 0 {
+		t.Fatal("the fixture table has no Conditional row with a 200")
+	}
+}
+
 // snapshotRows copies every slice and map a row holds, so a write through
 // the generator's copy shows as a difference.
 func snapshotRows(rows []httpwire.Endpoint) []httpwire.Endpoint {

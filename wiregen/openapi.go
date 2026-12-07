@@ -496,6 +496,9 @@ func (b *docBuilder) successResponse(e *endpoint, s success, primary bool) map[s
 			content[ct] = map[string]any{}
 		}
 		resp[kwContent] = content
+		if e.conditional {
+			resp["headers"] = etagHeader()
+		}
 	case e.Kind == endpointEventStream && primary:
 		media := map[string]any{kwSchema: map[string]any{kwType: schemaString}}
 		if evs := b.g.eventsOf(e); len(evs) > 0 {
@@ -533,6 +536,12 @@ func (b *docBuilder) addJSONBody(resp map[string]any, s success) {
 // locationHeader renders a redirect response's required Location header.
 func locationHeader() map[string]any {
 	return map[string]any{"Location": map[string]any{kwRequired: true, kwSchema: map[string]any{kwType: schemaString, "format": "uri-reference"}}}
+}
+
+// etagHeader is a Conditional row's 200 header: httpwire logs a 200 without
+// one as breaking the row's conditional rule (RFC 9110 section 13.1.2).
+func etagHeader() map[string]any {
+	return map[string]any{"ETag": map[string]any{kwRequired: true, kwSchema: map[string]any{kwType: schemaString}}}
 }
 
 // errorResponses renders e's errors grouped by status, each code's

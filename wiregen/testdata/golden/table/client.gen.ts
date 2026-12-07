@@ -416,7 +416,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "f2e45e449ab7321f";
+export const WIRE_VERSION = "09b57d2e8dd9ac2e";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;
