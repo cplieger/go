@@ -14,9 +14,8 @@ import (
 // refusing a write's method-changing redirect and an attempt outside
 // Config.Destinations (docs/write-cap.md). A sent attempt's time counts at its
 // body's end or its transport error. next and the client over it must not
-// retry, since the gate's hold is the retry policy. [http.Transport]'s replay
-// of an idempotent request on a failed reused connection is such a retry, so
-// next runs with keep-alives disabled.
+// retry: the gate's hold is the retry policy, and [http.Transport] retries an
+// idempotent request on a failed reused connection, so disable its keep-alives.
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
