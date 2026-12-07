@@ -194,7 +194,7 @@ var client = &http.Client{Timeout: 5 * time.Minute}
 
 // get reads url's body, failing past limit bytes. accept marks a GitHub API
 // call.
-func (g github) get(ctx context.Context, url, accept string, limit int64) ([]byte, error) {
+func (github) get(ctx context.Context, url, accept string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return nil, err
