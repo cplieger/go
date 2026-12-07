@@ -24,6 +24,8 @@ export interface EndpointSpec<S extends number = number, M extends HttpMethod = 
   readonly method: M;
   readonly path: string;
   readonly operation: string;
+  // The operation's method and path pattern as the document lists it.
+  readonly route: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: { readonly kind: "json"; readonly value: unknown };
   readonly answers: Readonly<Record<S, AnswerShape>>;
@@ -101,12 +103,40 @@ function sfString(v: string): string | undefined {
   return /^[\x20-\x7e]*$/.test(v) ? `"${v.replace(/[\\"]/g, "\\$&")}"` : undefined;
 }
 
+// The page's origin, which every spec's path resolves against.
+const ORIGIN = "http://fixture.test";
+
+const ROUTE = /^([A-Z]+) (\/\S*)$/;
+
+// Whether spec's method and path, as URL parsing resolves it (dot segments
+// included, WHATWG URL's path state), match its route: a HEAD its GET row's,
+// each {name} one non-empty segment, a path on the page's origin without
+// userinfo (client-contract rule 1).
+function onRoute(spec: StorableSpec): boolean {
+  const route = typeof spec.route === "string" ? ROUTE.exec(spec.route) : null;
+  if (route === null || (spec.method !== route[1] && !(spec.method === "HEAD" && route[1] === "GET"))) {
+    return false;
+  }
+  let url: URL;
+  try {
+    url = new URL(spec.path, ORIGIN);
+  } catch {
+    return false;
+  }
+  if (url.origin !== ORIGIN || url.username !== "" || url.password !== "") {
+    return false;
+  }
+  const got = url.pathname.split("/");
+  const want = route[2]!.split("/");
+  return got.length === want.length && want.every((w, i) => (/^\{[^/{}]+\}$/.test(w) ? got[i] !== "" : got[i] === w));
+}
+
 // What a call sends from the live spec and its options, or undefined for
-// one rule 1 makes invalid: a body that does not serialize, a Keyed spec
-// without a well-formed key, a key on any other spec, setsAccount beside
-// replay, an expect no sf-string holds.
+// one rule 1 makes invalid: a method and path off the spec's route, a body
+// that does not serialize, a Keyed spec without a well-formed key, a key on
+// any other spec, setsAccount beside replay, an expect no sf-string holds.
 function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined): Sent | undefined {
-  if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined)) {
+  if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined) || !onRoute(spec)) {
     return undefined;
   }
   if (spec.setsAccount !== undefined && spec.replay !== undefined) {
@@ -231,7 +261,7 @@ async function exchange<T, E extends string>(
   }
   let res: Response;
   try {
-    res = await send(new URL(req.path, "http://fixture.test"), init);
+    res = await send(new URL(req.path, ORIGIN), init);
   } catch {
     return { ok: false, failure: "network", status: 0 };
   }

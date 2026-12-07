@@ -1153,6 +1153,7 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 	w.WriteString("      method: \"" + e.Method + "\",\n")
 	w.WriteString("      path: " + pathExpr(e.Path, args, st) + ",\n")
 	w.WriteString("      operation: \"" + tsStringLiteral(e.Name) + "\",\n")
+	w.WriteString("      route: \"" + tsStringLiteral(e.Method+" "+e.Path) + "\",\n")
 	if sendsHeaders {
 		w.WriteString("      headers,\n")
 	}
