@@ -300,12 +300,11 @@ func (m *appManifest) write(t *tree, src string, icons []any) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("webbundle: manifest src %s: %w", s.file, err)
 		}
-		ext := path.Ext(s.file)
-		hashed, err := t.writeHashed(strings.TrimSuffix(path.Base(s.file), ext), ext, body)
+		hashed, err := writeHashedFile(t, s.file, body)
 		if err != nil {
 			return "", err
 		}
-		s.in[srcMember] = "/" + hashed
+		s.in[srcMember] = servedURL(hashed)
 	}
 	m.doc["icons"] = icons
 	var body bytes.Buffer

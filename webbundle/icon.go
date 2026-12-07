@@ -1,10 +1,11 @@
 package webbundle
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image/png"
-	"maps"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -71,8 +72,15 @@ func (b *build) checkIcons(c *Config) error {
 	return err
 }
 
+// iconPNG is one committed PNG: its slash path under Src, as IconPNGs
+// names it until checkIconPNGs resolves it, and the bytes it checked.
+type iconPNG struct {
+	path string
+	body []byte
+}
+
 // checkIcon checks the SVG Icon names and each committed PNG.
-func (b *build) checkIcon(icon string, committed map[IconPurpose]map[int]string) error {
+func (b *build) checkIcon(icon string, committed map[IconPurpose]map[int]iconPNG) error {
 	p, err := b.srcFile("Icon", icon)
 	if err != nil {
 		return err
@@ -80,19 +88,19 @@ func (b *build) checkIcon(icon string, committed map[IconPurpose]map[int]string)
 	if path.Ext(p) != ".svg" {
 		return fmt.Errorf("webbundle: Icon %s is not an .svg file", icon)
 	}
-	b.icon, b.pngs = p, map[IconPurpose]map[int]string{}
-	for purpose, pngs := range committed {
-		if b.pngs[purpose], err = b.checkIconPNGs(pngs); err != nil {
+	for _, pngs := range committed {
+		if err := b.checkIconPNGs(pngs); err != nil {
 			return err
 		}
 	}
+	b.icon, b.pngs = p, committed
 	return nil
 }
 
 // splitIconPNGs sorts IconPNGs by purpose, refusing a purpose or size Build
 // writes no PNG for and a purpose missing one of its sizes.
-func splitIconPNGs(pngs map[IconPNG]string) (map[IconPurpose]map[int]string, error) {
-	out := map[IconPurpose]map[int]string{}
+func splitIconPNGs(pngs map[IconPNG]string) (map[IconPurpose]map[int]iconPNG, error) {
+	out := map[IconPurpose]map[int]iconPNG{}
 	for k, name := range pngs {
 		sizes, ok := pngSizes[k.Purpose]
 		switch {
@@ -101,9 +109,9 @@ func splitIconPNGs(pngs map[IconPNG]string) (map[IconPurpose]map[int]string, err
 		case !slices.Contains(sizes, k.Size):
 			return nil, fmt.Errorf("webbundle: Config.IconPNGs holds a %d px %s PNG; the %s sizes are %v", k.Size, purposeName(k.Purpose), purposeName(k.Purpose), sizes)
 		case out[k.Purpose] == nil:
-			out[k.Purpose] = map[int]string{}
+			out[k.Purpose] = map[int]iconPNG{}
 		}
-		out[k.Purpose][k.Size] = name
+		out[k.Purpose][k.Size] = iconPNG{path: name}
 	}
 	for _, p := range purposes {
 		for _, size := range pngSizes[p] {
@@ -116,29 +124,31 @@ func splitIconPNGs(pngs map[IconPNG]string) (map[IconPurpose]map[int]string, err
 }
 
 // checkIconPNGs checks that each committed PNG is a PNG file of its size
-// and returns their resolved paths by size.
-func (b *build) checkIconPNGs(committed map[int]string) (map[int]string, error) {
-	pngs := make(map[int]string, len(committed))
-	for size, name := range committed {
-		p, err := b.srcFile("icon PNG", name)
+// that decodes whole, and resolves its path and keeps its bytes in place,
+// so the bytes checked are the bytes written.
+func (b *build) checkIconPNGs(pngs map[int]iconPNG) error {
+	for size, f := range pngs {
+		p, err := b.srcFile("icon PNG", f.path)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		f, err := os.Open(filepath.Join(b.src, filepath.FromSlash(p)))
+		body, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(p)))
 		if err != nil {
-			return nil, fmt.Errorf("webbundle: icon PNG %s: %w", p, err)
+			return fmt.Errorf("webbundle: icon PNG %s: %w", p, err)
 		}
-		cfg, err := png.DecodeConfig(f)
-		f.Close()
+		cfg, err := png.DecodeConfig(bytes.NewReader(body))
 		switch {
 		case err != nil:
-			return nil, fmt.Errorf("webbundle: icon PNG %s is no PNG: %w", p, err)
+			return fmt.Errorf("webbundle: icon PNG %s is no PNG: %w", p, err)
 		case cfg.Width != size || cfg.Height != size:
-			return nil, fmt.Errorf("webbundle: icon PNG %s is %dx%d, not %d px square", p, cfg.Width, cfg.Height, size)
+			return fmt.Errorf("webbundle: icon PNG %s is %dx%d, not %d px square", p, cfg.Width, cfg.Height, size)
 		}
-		pngs[size] = p
+		if _, err := png.Decode(bytes.NewReader(body)); err != nil {
+			return fmt.Errorf("webbundle: icon PNG %s does not decode: %w", p, err)
+		}
+		pngs[size] = iconPNG{path: p, body: body}
 	}
-	return pngs, nil
+	return nil
 }
 
 // writeIcons writes the icon, its PNGs and the manifest into t as hashed
@@ -148,15 +158,19 @@ func (b *build) writeIcons(t *tree) ([][]html.Attribute, error) {
 	if b.icon == "" {
 		return nil, nil
 	}
-	svgPath, err := b.copyHashed(t, b.icon, ".svg")
+	svg, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(b.icon)))
+	if err != nil {
+		return nil, fmt.Errorf("webbundle: icon %s: %w", b.icon, err)
+	}
+	svgPath, err := writeHashedFile(t, b.icon, svg)
 	if err != nil {
 		return nil, err
 	}
 	written := map[IconPurpose]map[int]string{}
 	for purpose, pngs := range b.pngs {
 		written[purpose] = make(map[int]string, len(pngs))
-		for size, p := range pngs {
-			if written[purpose][size], err = b.copyHashed(t, p, ".png"); err != nil {
+		for size, f := range pngs {
+			if written[purpose][size], err = writeHashedFile(t, f.path, f.body); err != nil {
 				return nil, err
 			}
 		}
@@ -164,9 +178,9 @@ func (b *build) writeIcons(t *tree) ([][]html.Attribute, error) {
 	shown := written[PurposeAny]
 	links := make([][]html.Attribute, 0, len(iconRels)+1)
 	links = append(links,
-		[]html.Attribute{{Key: relAttr, Val: relIcon}, {Key: hrefAttr, Val: "/" + svgPath}, {Key: typeAttr, Val: "image/svg+xml"}},
-		[]html.Attribute{{Key: relAttr, Val: relIcon}, {Key: hrefAttr, Val: "/" + shown[tabIcon]}, {Key: "sizes", Val: fmt.Sprintf("%[1]dx%[1]d", tabIcon)}, {Key: typeAttr, Val: "image/png"}},
-		[]html.Attribute{{Key: relAttr, Val: relTouchIcon}, {Key: hrefAttr, Val: "/" + shown[touchIcon]}},
+		[]html.Attribute{{Key: relAttr, Val: relIcon}, {Key: hrefAttr, Val: servedURL(svgPath)}, {Key: typeAttr, Val: "image/svg+xml"}},
+		[]html.Attribute{{Key: relAttr, Val: relIcon}, {Key: hrefAttr, Val: servedURL(shown[tabIcon])}, {Key: "sizes", Val: fmt.Sprintf("%[1]dx%[1]d", tabIcon)}, {Key: typeAttr, Val: "image/png"}},
+		[]html.Attribute{{Key: relAttr, Val: relTouchIcon}, {Key: hrefAttr, Val: servedURL(shown[touchIcon])}},
 	)
 	if b.manifest == nil {
 		return links, nil
@@ -181,17 +195,26 @@ func (b *build) writeIcons(t *tree) ([][]html.Attribute, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(links, []html.Attribute{{Key: relAttr, Val: relManifest}, {Key: hrefAttr, Val: "/" + p}}), nil
+	return append(links, []html.Attribute{{Key: relAttr, Val: relManifest}, {Key: hrefAttr, Val: servedURL(p)}}), nil
 }
 
-// copyHashed writes the file at p, a slash path under Src, into t as a
-// hashed asset named after it.
-func (b *build) copyHashed(t *tree, p, ext string) (string, error) {
-	body, err := os.ReadFile(filepath.Join(b.src, filepath.FromSlash(p)))
-	if err != nil {
-		return "", fmt.Errorf("webbundle: icon %s: %w", p, err)
-	}
+// writeHashedFile writes body, the bytes of the file at p under Src, into t
+// as a hashed asset named after it.
+func writeHashedFile(t *tree, p string, body []byte) (string, error) {
+	ext := path.Ext(p)
 	return t.writeHashed(strings.TrimSuffix(path.Base(p), ext), ext, body)
+}
+
+// servedURL is the root URL a browser requests the file at p, a slash path
+// in the tree, by: each segment escaped, so a '#', '?' or '%' in a
+// committed file's name is part of the path, not a fragment, a query or an
+// escape (https://url.spec.whatwg.org/#path-state).
+func servedURL(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return "/" + strings.Join(segs, "/")
 }
 
 // iconFiles lists every file under Src writeIcons copies into the tree: the
@@ -202,7 +225,9 @@ func (b *build) iconFiles() []string {
 		files = append(files, b.icon)
 	}
 	for _, pngs := range b.pngs {
-		files = append(files, slices.Collect(maps.Values(pngs))...)
+		for _, f := range pngs {
+			files = append(files, f.path)
+		}
 	}
 	if b.manifest != nil {
 		files = append(files, b.manifest.path)
@@ -220,7 +245,7 @@ func (b *build) iconFiles() []string {
 func manifestIcons(pngs map[int]string, purpose IconPurpose) []any {
 	icons := make([]any, 0, 2)
 	for _, size := range []int{smallIcon, largeIcon} {
-		icon := map[string]any{srcMember: "/" + pngs[size], "sizes": fmt.Sprintf("%[1]dx%[1]d", size), "type": "image/png"}
+		icon := map[string]any{srcMember: servedURL(pngs[size]), "sizes": fmt.Sprintf("%[1]dx%[1]d", size), "type": "image/png"}
 		if purpose != PurposeAny {
 			icon["purpose"] = string(purpose)
 		}

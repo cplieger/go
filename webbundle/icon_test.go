@@ -7,6 +7,9 @@ import (
 	"image"
 	"image/png"
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path"
 	"reflect"
@@ -363,6 +366,19 @@ func TestIconPNGsRefused(t *testing.T) {
 			outMissing(t, c.Out)
 		})
 	}
+	// An interrupted export leaves a header DecodeConfig reads and pixel data
+	// cut short.
+	t.Run("Truncated", func(t *testing.T) {
+		t.Parallel()
+		tree := files{}
+		names := iconSet(t, tree)
+		name := names[webbundle.IconPNG{Size: 512}]
+		tree[name] = tree[name][:len(tree[name])/2]
+		c := newFixture(t, tree)
+		c.Icon, c.IconPNGs = "icon.svg", names
+		buildRefused(t, c, name, "does not decode")
+		outMissing(t, c.Out)
+	})
 	t.Run("NotPNG", func(t *testing.T) {
 		t.Parallel()
 		tree := files{}
@@ -373,4 +389,80 @@ func TestIconPNGsRefused(t *testing.T) {
 		buildRefused(t, c, names[webbundle.IconPNG{Size: 180}])
 		outMissing(t, c.Out)
 	})
+}
+
+// A committed file's name may hold a character a URL reads otherwise: '#'
+// starts a fragment and '%' an escape. Each emitted URL, parsed as a
+// browser parses it, requests the file written.
+func TestIconURLsEscapeTheFileName(t *testing.T) {
+	t.Parallel()
+	tree := files{
+		"brand/mark#1.svg":    fixtureMark,
+		"icons/short#cut.png": solidPNG(t, 96, 0x10),
+		"manifest.json":       `{"name": "Fixture App", "shortcuts": [{"name": "Library", "url": "/library", "icons": [{"src": "icons/short%23cut.png", "sizes": "96x96"}]}]}`,
+	}
+	names := map[webbundle.IconPNG]string{}
+	for k, size := range anyPNGs {
+		names[k] = "icons/mark#dark 100%-" + strconv.Itoa(size) + ".png"
+		tree[names[k]] = solidPNG(t, size, purposeFill[k.Purpose])
+	}
+	c := newFixture(t, tree)
+	c.Icon, c.IconPNGs, c.Manifest = "brand/mark#1.svg", names, "manifest.json"
+	mustBuild(t, c)
+	b := readBundle(t, c.Out)
+
+	head, _, _ := strings.Cut(string(readFile(t, c.Out, "index.html")), "</head>")
+	var urls []string
+	for _, tag := range linkTag.FindAllString(head, -1) {
+		if rel := attr(tag, "rel"); rel == "icon" || rel == "apple-touch-icon" || rel == "manifest" {
+			urls = append(urls, attr(tag, "href"))
+		}
+	}
+	manifests := listed(b, regexp.MustCompile(`^assets/[^/]+\.webmanifest$`))
+	if len(manifests) != 1 {
+		t.Fatalf("listed manifests %q, want one", manifests)
+	}
+	var m struct {
+		Icons     []struct{ Src string } `json:"icons"`
+		Shortcuts []struct {
+			Icons []struct{ Src string } `json:"icons"`
+		} `json:"shortcuts"`
+	}
+	if err := json.Unmarshal(readFile(t, c.Out, manifests[0]), &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range m.Icons {
+		urls = append(urls, i.Src)
+	}
+	for _, s := range m.Shortcuts {
+		for _, i := range s.Icons {
+			urls = append(urls, i.Src)
+		}
+	}
+	if len(urls) != 7 {
+		t.Fatalf("the shell and manifest name %d icon URLs %q, want 7", len(urls), urls)
+	}
+
+	cfg := httpserver.SPAConfig{Assets: os.DirFS(c.Out), Pages: c.Pages, APIPrefix: c.APIPrefix}
+	h, err := httpserver.SPA(cfg)
+	if err != nil {
+		t.Fatalf("httpserver.SPA refuses the built tree: %v", err)
+	}
+	for _, raw := range urls {
+		u, err := url.Parse(raw)
+		if err != nil || u.Fragment != "" || u.RawQuery != "" {
+			t.Errorf("icon URL %q parses as %+v (%v); want a path alone", raw, u, err)
+			continue
+		}
+		file := strings.TrimPrefix(u.Path, "/")
+		if _, ok := b.Files[file]; !ok {
+			t.Errorf("icon URL %q requests %q, which %s does not list", raw, u.Path, httpserver.BundlePath)
+			continue
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, raw, http.NoBody))
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), readFile(t, c.Out, file)) {
+			t.Errorf("GET %s answers %d, not %s's bytes", raw, rec.Code, file)
+		}
+	}
 }

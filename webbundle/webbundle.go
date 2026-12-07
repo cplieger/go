@@ -21,6 +21,10 @@ import (
 // path from the manifest's folder, written as a hashed asset and named by
 // its served URL. Its id, start_url, scope, shortcut urls and
 // share_target.action are root-relative, and all but id lie inside scope.
+//
+// Build clears Out and writes it in place, so one build writes an Out at a
+// time, Out holds no mount point, and Out and its parent are writable only
+// by the user running the build, as with any build output.
 type Config struct {
 	Define         map[string]string  // esbuild defines, each value JSON
 	IconPNGs       map[IconPNG]string // Icon's committed PNGs under Src, each at its key's purpose and size
@@ -95,7 +99,7 @@ type Entry struct {
 type Result struct {
 	Outputs map[string]Output // every script in the tree (entries and chunks), by its path under Out; bundle.json does not record it
 	Files   []string          // every written path under Out, sorted
-	Notices []string          // every npm package whose code the bundle ships, sorted; licenses/index.txt also lists the notices under Src
+	Notices []string          // every npm package the bundle ships code or a file of, sorted; licenses/index.txt also lists the notices under Src
 }
 
 // Output is what one script of the tree holds: an app can tell a chunk
@@ -196,7 +200,11 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 		return Result{}, werr
 	}
 	for _, f := range b.iconFiles() {
-		eb.own[f] = true
+		if pkg, root := packageOf(f); pkg != "" {
+			eb.pkgs.add(pkg, root, f)
+		} else {
+			eb.own[f] = true
+		}
 	}
 	if nerr := writeNotices(t, b.src, eb.pkgs, eb.own); nerr != nil {
 		return Result{}, nerr

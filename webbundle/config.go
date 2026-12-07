@@ -36,9 +36,9 @@ var defaultPackages = []string{"@cplieger/*"}
 // each entry's path in the slash form esbuild's metafile names it by.
 type build struct {
 	define     map[string]string
-	pngs       map[IconPurpose]map[int]string // IconPNGs' slash paths under Src, by purpose and size
-	manifest   *appManifest                   // nil writes none
-	icon       string                         // Icon's slash path under Src; "" is no icon
+	pngs       map[IconPurpose]map[int]iconPNG // IconPNGs by purpose and size
+	manifest   *appManifest                    // nil writes none
+	icon       string                          // Icon's slash path under Src; "" is no icon
 	src        string
 	out        string
 	apiPrefix  string
@@ -72,7 +72,10 @@ func newBuild(c *Config) (*build, error) {
 	if out, err = resolveExisting(out); err != nil {
 		return nil, fmt.Errorf("webbundle: Config.Out: %w", err)
 	}
-	if within(src, out) || within(out, src) {
+	if filepath.Dir(out) == out {
+		return nil, fmt.Errorf("webbundle: Config.Out %q is the root of its volume; Build clears Out, so it is a directory of its own", c.Out)
+	}
+	if overlap(src, out) {
 		return nil, fmt.Errorf("webbundle: Config.Out %q and Config.Src %q overlap; Build clears Out, so it sits beside Src", c.Out, c.Src)
 	}
 	b := &build{
@@ -141,6 +144,31 @@ func resolveExisting(p string) (string, error) {
 func within(dir, p string) bool {
 	rel, err := filepath.Rel(dir, p)
 	return err == nil && (rel == "." || filepath.IsLocal(rel))
+}
+
+// overlap reports whether a and b are one directory or one holds the other.
+// Paths alone miss an alias, such as Web for web on a case-insensitive
+// volume or a bind mount, so each is also compared by file identity with
+// the other and its existing ancestors.
+func overlap(a, b string) bool {
+	return within(a, b) || within(b, a) || ancestorOf(a, b) || ancestorOf(b, a)
+}
+
+// ancestorOf reports whether dir exists and is p or one of p's existing
+// ancestors, compared by os.SameFile.
+func ancestorOf(dir, p string) bool {
+	di, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for d := p; ; d = filepath.Dir(d) {
+		if info, err := os.Stat(d); err == nil && os.SameFile(di, info) {
+			return true
+		}
+		if filepath.Dir(d) == d {
+			return false
+		}
+	}
 }
 
 func orDefault(v, def []string) []string {

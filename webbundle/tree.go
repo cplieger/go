@@ -24,28 +24,34 @@ const gitignore = ".gitignore"
 type tree struct {
 	root *os.Root
 	dir  string
+	keep string // the name of Out's entry that is Out/.gitignore; "" is none
 }
 
 // newTree clears Out but its .gitignore, making Out when it is missing, and
-// opens it. An Out holding a .go file is refused before anything is removed:
-// it is a package's source directory, not a tree of its own. bundle.json goes
-// first, so a clear that fails part way leaves none listing removed files.
+// opens it. An Out holding a .go file, a Git checkout or a mount point is
+// refused before anything is removed: it is not a tree of its own.
+// bundle.json goes first, so a clear that fails part way leaves none
+// listing removed files.
 func newTree(out string) (*tree, error) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return nil, fmt.Errorf("webbundle: %w", err)
-	}
-	if err := checkClearable(out); err != nil {
-		return nil, err
-	}
-	if err := os.Remove(filepath.Join(out, httpserver.BundlePath)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("webbundle: clear Config.Out: %w", err)
 	}
 	entries, err := os.ReadDir(out)
 	if err != nil {
 		return nil, fmt.Errorf("webbundle: %w", err)
 	}
+	keep, err := keepFile(out, entries)
+	if err != nil {
+		return nil, err
+	}
+	if cerr := checkClearable(out); cerr != nil {
+		return nil, cerr
+	}
+	if rerr := os.RemoveAll(filepath.Join(out, httpserver.BundlePath)); rerr != nil {
+		return nil, fmt.Errorf("webbundle: clear Config.Out: %w", rerr)
+	}
 	for _, e := range entries {
-		if e.Name() == gitignore {
+		if e.Name() == keep {
 			continue
 		}
 		if rerr := os.RemoveAll(filepath.Join(out, e.Name())); rerr != nil {
@@ -56,22 +62,64 @@ func newTree(out string) (*tree, error) {
 	if err != nil {
 		return nil, fmt.Errorf("webbundle: %w", err)
 	}
-	return &tree{root: root, dir: out}, nil
+	return &tree{root: root, dir: out, keep: keep}, nil
 }
 
-// checkClearable refuses an Out holding a .go file at any depth, or a
-// .gitignore that is not a regular file.
+// keepFile returns the name of the entry of Out that Out/.gitignore opens,
+// refusing one that is not a regular file: the exact name, else, on a
+// case-insensitive volume, the entry of another case that is the same file,
+// so the clear and bundle.json skip the file the check passed.
+func keepFile(out string, entries []fs.DirEntry) (string, error) {
+	p := filepath.Join(out, gitignore)
+	info, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("webbundle: %w", err)
+	case !info.Mode().IsRegular():
+		return "", fmt.Errorf("webbundle: %s is not a regular file", p)
+	case slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == gitignore }):
+		return gitignore, nil
+	}
+	for _, e := range entries {
+		if !strings.EqualFold(e.Name(), gitignore) {
+			continue
+		}
+		if alias, lerr := os.Lstat(filepath.Join(out, e.Name())); lerr == nil && os.SameFile(info, alias) {
+			return e.Name(), nil
+		}
+	}
+	return gitignore, nil
+}
+
+// checkClearable refuses an Out holding, at any depth, a .go file, a .git
+// directory or gitfile, or a directory on another device than Out's.
 func checkClearable(out string) error {
-	if info, err := os.Lstat(filepath.Join(out, gitignore)); err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("webbundle: %s is not a regular file", filepath.Join(out, gitignore))
+	top, err := os.Stat(out)
+	if err != nil {
+		return fmt.Errorf("webbundle: %w", err)
 	}
 	return filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("webbundle: %w", err)
 		}
-		if !d.IsDir() && strings.EqualFold(filepath.Ext(p), ".go") {
-			rel, _ := filepath.Rel(out, p)
-			return fmt.Errorf("webbundle: Config.Out %s holds %s, a .go file; Build clears Out, so it is a directory of its own", out, filepath.ToSlash(rel))
+		rel, _ := filepath.Rel(out, p)
+		var info fs.FileInfo
+		switch {
+		case p != out && strings.EqualFold(d.Name(), ".git"):
+			return fmt.Errorf("webbundle: Config.Out %s holds %s, a Git checkout; Build clears Out, so it is a directory of its own", out, filepath.ToSlash(rel))
+		case !d.IsDir():
+			if strings.EqualFold(filepath.Ext(p), ".go") {
+				return fmt.Errorf("webbundle: Config.Out %s holds %s, a .go file; Build clears Out, so it is a directory of its own", out, filepath.ToSlash(rel))
+			}
+		default:
+			if info, err = d.Info(); err != nil {
+				return fmt.Errorf("webbundle: %w", err)
+			}
+			if !sameDevice(top, info) {
+				return fmt.Errorf("webbundle: Config.Out %s holds %s, a mount point; Build clears Out, so it holds none", out, filepath.ToSlash(rel))
+			}
 		}
 		return nil
 	})
@@ -117,7 +165,7 @@ func (t *tree) manifest(entries []httpserver.BundleEntry) ([]string, error) {
 	var total int64
 	types := httpserver.ContentTypes()
 	err := fs.WalkDir(t.root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || name == gitignore {
+		if err != nil || d.IsDir() || name == t.keep {
 			return err
 		}
 		if !strings.HasPrefix(name, licensesDir) && types[path.Ext(name)] == "" {

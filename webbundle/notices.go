@@ -19,9 +19,10 @@ const licensesDir = "licenses/"
 
 // noticeFamilies are the names cplieger/ci configs/collect-licenses.sh
 // copies for a Go module (copy_files, and the main module's
-// THIRD_PARTY_NOTICES.md). A notice-named file of a type the bundle reads
-// (notice.ts, NOTICE.css) is code, not a notice: the script's .go exclusion
-// widened to every extension esbuild loads here.
+// THIRD_PARTY_NOTICES.md). A notice-named file of a source type is code,
+// not a notice: the script's .go exclusion, widened to every extension
+// esbuild loads here (notice.ts, NOTICE.css). A .go file under licenses/
+// would also make the next build refuse Out.
 var (
 	noticeFamilies = []string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "THIRD_PARTY_NOTICES"}
 	bundledExts    = bundledExtensions()
@@ -29,7 +30,7 @@ var (
 
 func bundledExtensions() map[string]bool {
 	exts := map[string]bool{}
-	for _, e := range []string{".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".css", ".json", ".map"} {
+	for _, e := range []string{".go", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".css", ".json", ".map"} {
 		exts[strings.ToUpper(e)] = true
 	}
 	for e := range fileLoaders() {

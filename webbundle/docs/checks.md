@@ -6,7 +6,7 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 
 `Build` checks these before it bundles anything:
 
-- an empty `Src` or `Out`, a `Src` that is not a folder, an `Out` that exists and is not a folder, an `Out` and a `Src` that overlap, an `Out` holding a `.go` file at any depth, or an `Out/.gitignore` that is not a regular file
+- an empty `Src` or `Out`, a `Src` that is not a folder, an `Out` that exists and is not a folder, an `Out` that is the root of a volume, an `Out` and a `Src` that overlap, by path or as one folder under two names, an `Out` holding at any depth a `.go` file, a `.git` folder or gitfile, or a mount point, or an `Out/.gitignore` that is not a regular file
 - more than 32 entries, or two entries with one logical path, such as two module entries named `app`
 - an entry with no name, or a name that is not a lower-case letter followed by lower-case letters, digits and `_`, the identifier form `BUNDLE_URLS.<name>` reads
 - an entry whose file is not a regular file under `Src`, or is a symbolic link to a file outside `Src`, a style entry that is not a `.css` file, a module or classic entry that is, or an unknown kind
@@ -66,7 +66,7 @@ It also refuses:
 ## Licence notices
 
 - a bundled package whose `package.json` is missing, does not parse, has no version, or has a version that is not semver
-- a bundled package whose root holds no notice file
+- a bundled package whose root holds no notice file; a `LICENSE.go` is code, not a notice
 - two installed copies of one package version whose notice files differ
 - a bundled font under `Src` with no notice file in its folder or a folder above it up to `Src`
 - a notice under `Src` whose path under `licenses/` is also a package's notice, such as one in a folder named `@scope/name@1.0.0`
@@ -75,6 +75,6 @@ It also refuses:
 
 ## Icons
 
-- an `IconPNGs` map that holds a purpose other than `PurposeAny`, `PurposeMaskable` and `PurposeMonochrome`, lacks one of a purpose's sizes (32, 180, 192 and 512 for `PurposeAny`, 192 and 512 for the other two), holds another size, or names a file that is not a regular file under `Src` or not a PNG of its size
+- an `IconPNGs` map that holds a purpose other than `PurposeAny`, `PurposeMaskable` and `PurposeMonochrome`, lacks one of a purpose's sizes (32, 180, 192 and 512 for `PurposeAny`, 192 and 512 for the other two), holds another size, or names a file that is not a regular file under `Src`, not a PNG of its size, or a PNG that does not decode whole, such as one whose export was cut short
 
 [Icons](icons.md) lists the PNGs each purpose needs.

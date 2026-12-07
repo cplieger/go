@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -462,6 +463,7 @@ func TestBuildRefusesConfig(t *testing.T) {
 		{name: "OutHoldsSrc", edit: func(c *webbundle.Config) { c.Out = filepath.Dir(c.Src) }, want: []string{"Out"}},
 		{name: "OutInsideSrc", edit: func(c *webbundle.Config) { c.Out = filepath.Join(c.Src, "static") }, want: []string{"Out"}},
 		{name: "OutIsFile", edit: func(c *webbundle.Config) { c.Out = filepath.Join(c.Src, "index.html") }, want: []string{"Out"}},
+		{name: "OutIsVolumeRoot", edit: func(c *webbundle.Config) { c.Out = filepath.VolumeName(c.Src) + string(filepath.Separator) }, want: []string{"Out", "root of its volume"}},
 		{name: "TooManyEntries", edit: func(c *webbundle.Config) { c.Entries = many }, want: []string{"32"}},
 		{name: "EntryOutsideSrc", edit: func(c *webbundle.Config) { c.Entries[0].Path = "../app.ts" }, want: []string{"../app.ts"}},
 		{name: "EntryMissing", edit: func(c *webbundle.Config) { c.Entries[0].Path = "src/gone.ts" }, want: []string{"src/gone.ts"}},
@@ -586,6 +588,9 @@ func TestBuildFailureWhileWritingLeavesNoBundle(t *testing.T) {
 // not leave the last build's bundle.json listing files it removed.
 func TestBuildFailureWhileClearingLeavesNoBundle(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory does not stop its children being removed on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root removes files under a read-only directory")
 	}
@@ -621,6 +626,38 @@ func TestBuildRefusesOutHoldingGoSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Build clears Out in place, so an Out holding a Git checkout's .git, a
+// directory or a worktree's gitfile, is refused before anything is removed.
+func TestBuildRefusesOutHoldingAGitCheckout(t *testing.T) {
+	t.Parallel()
+	for name, tree := range map[string]files{
+		"Directory": {".git/HEAD": "ref: refs/heads/main\n"},
+		"Gitfile":   {".git": "gitdir: ../repo/.git/worktrees/web\n"},
+		"Nested":    {"vendor/ui/.git": "gitdir: ../../.git/modules/ui\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newFixture(t, nil)
+			tree["keep.txt"] = "kept\n"
+			writeFiles(t, c.Out, tree)
+			buildRefused(t, c, "Config.Out", "Git checkout")
+			if got := readTree(t, c.Out); !maps.EqualFunc(got, tree, func(b []byte, s string) bool { return string(b) == s }) {
+				t.Errorf("a refused build left Out holding %q, want %q", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(tree)))
+			}
+		})
+	}
+}
+
+// A bundle.json that is a directory, left by hand or another tool, is
+// cleared like any other entry.
+func TestBuildClearsABundleDirectory(t *testing.T) {
+	t.Parallel()
+	c := newFixture(t, nil)
+	writeFiles(t, c.Out, files{httpserver.BundlePath + "/old/stale.txt": "stale\n"})
+	mustBuild(t, c)
+	readBundle(t, c.Out)
 }
 
 func TestBuildKeepsOutputGitignore(t *testing.T) {
@@ -661,6 +698,30 @@ func TestBuildKeepsOutputGitignore(t *testing.T) {
 		}
 		if info, err := os.Lstat(filepath.Join(c.Out, ".gitignore")); err != nil || info.Mode()&fs.ModeSymlink == 0 {
 			t.Errorf("a refused build changed the Out/.gitignore link (Lstat: %v, %v)", info, err)
+		}
+	})
+	// The keep file is Out/.gitignore as the volume opens it: on a
+	// case-insensitive volume a .GITIGNORE is that file and is kept, and on a
+	// case-sensitive one it is another file and is cleared.
+	t.Run("OtherCase", func(t *testing.T) {
+		t.Parallel()
+		const ignore = "*\n"
+		c := newFixture(t, nil)
+		writeFiles(t, c.Out, files{".GITIGNORE": ignore})
+		_, err := os.Lstat(filepath.Join(c.Out, ".gitignore"))
+		insensitive := err == nil
+		mustBuild(t, c)
+		body, err := os.ReadFile(filepath.Join(c.Out, ".GITIGNORE"))
+		switch {
+		case insensitive && string(body) != ignore:
+			t.Errorf("on a case-insensitive volume a build left Out/.GITIGNORE = %q (%v), want %q", body, err, ignore)
+		case !insensitive && !errors.Is(err, fs.ErrNotExist):
+			t.Errorf("on a case-sensitive volume a build kept Out/.GITIGNORE (%v)", err)
+		}
+		for name := range readBundle(t, c.Out).Files {
+			if strings.EqualFold(name, ".gitignore") {
+				t.Errorf("%s lists %s", httpserver.BundlePath, name)
+			}
 		}
 	})
 	t.Run("NoneWritten", func(t *testing.T) {
@@ -707,4 +768,21 @@ func TestBuildRefusesOutInsideSrcThroughALink(t *testing.T) {
 	c.Out = filepath.Join(link, "static")
 	buildRefused(t, c, "overlap")
 	outMissing(t, filepath.Join(c.Src, "static"))
+}
+
+// On a case-insensitive volume Out "Web" is Src "web": the paths differ,
+// the directory does not. A case-sensitive volume has no such alias, and
+// TestOverlapComparesFileIdentity covers the identity check there.
+func TestBuildRefusesOutAliasingSrcByCase(t *testing.T) {
+	t.Parallel()
+	c := newFixture(t, nil)
+	alias := filepath.Join(filepath.Dir(c.Src), strings.ToUpper(filepath.Base(c.Src)))
+	if _, err := os.Stat(alias); err != nil {
+		t.Skip("the volume is case-sensitive")
+	}
+	c.Out = alias
+	buildRefused(t, c, "overlap")
+	if _, err := os.Stat(filepath.Join(c.Src, "index.html")); err != nil {
+		t.Errorf("a refused build removed Src's index.html: %v", err)
+	}
 }

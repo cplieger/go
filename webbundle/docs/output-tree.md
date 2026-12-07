@@ -54,18 +54,20 @@ The hashes above are cut short, and the file holds all 64 digits. Its Go types a
 
 ## Licence notices
 
-For each npm package version whose code the bundle ships, `Build` copies its notice files to `licenses/<package>@<version>/` and writes one `<package> <version>` line per directory to `licenses/index.txt`, sorted:
+For each npm package version whose code or files the bundle ships, `Build` copies its notice files to `licenses/<package>@<version>/` and writes one `<package> <version>` line per directory to `licenses/index.txt`, sorted:
 
 ```text
 @cplieger/reactive 1.4.0
 @cplieger/ui 1.3.0
 ```
 
-A notice file is a regular file whose name, upper-cased, starts with `LICENSE`, `LICENCE`, `COPYING`, `NOTICE` or `THIRD_PARTY_NOTICES`. A file of a type the bundle reads, such as `license.js`, `NOTICE.css` or `license.json`, is code and is left out. So `LICENSE.md`, `NOTICE`, `COPYING.LESSER` and `LICENSE-OFL-1.1` are copied, and `README.md` is not.
+A notice file is a regular file whose name, upper-cased, starts with `LICENSE`, `LICENCE`, `COPYING`, `NOTICE` or `THIRD_PARTY_NOTICES`. A file of a type the bundle reads, such as `license.js`, `NOTICE.css` or `license.json`, and a Go file such as `LICENSE.go`, is code and is left out. So `LICENSE.md`, `NOTICE`, `COPYING.LESSER` and `LICENSE-OFL-1.1` are copied, and `README.md` is not.
 
 `Build` reads the package root and every folder between the root and a file whose code it ships. A package or file an entry imports but whose code esbuild drops as unused ships nothing, so its notices are not copied. A notice in such a folder covers the files beside it, so it keeps its path inside the package, such as `licenses/@cplieger/ui@1.3.0/fonts/LICENSE-atkinson-hyperlegible-next`. Only the root must hold one, and a package whose root holds none fails the build.
 
 The version comes from the package's `package.json`. A package with no version, or a version that is not semver, fails the build. A package bundled at two versions gets two directories. Two installed copies of one version, such as pnpm's copies for two sets of peers, share a directory, and fail the build when their notices differ.
+
+A file the manifest names from an npm package, such as a shortcut icon under `node_modules`, counts as a file of that package, so the package's notices ship with it and a package whose root holds none fails the build.
 
 Your own files under `Src`, outside `node_modules`, follow the same folder rule. For each file whose code the bundle ships, including the icon, its committed PNGs, the manifest and the files the manifest names, `Build` copies the notice files in its folder and in every folder above it up to `Src` to `licenses/<path under Src>`. Each gets one `./<path under Src>` line in `licenses/index.txt`, sorted with the package lines:
 
@@ -84,4 +86,14 @@ COPY --from=build /src/internal/webui/dist/licenses/ /usr/share/licenses/example
 
 ## How a build writes the tree
 
-`Build` checks the configuration and reads every shell first, and a refusal there leaves `Out` as it was. It then removes everything in `Out` but `Out/.gitignore`, which it leaves untouched, and writes the new tree into `Out`, `bundle.json` last. A build that fails after that point leaves `Out` partly written and without `bundle.json`, so `httpserver.SPA` serves none of it until a build succeeds. `Build` refuses an `Out` holding a `.go` file at any depth before it removes anything, since that folder is a Go package's source, not a tree of its own. The tree holds at most 64 MiB.
+`Build` checks the configuration and the icons and reads every shell first. It then removes everything in `Out` but `Out/.gitignore`, which it leaves untouched, `bundle.json` first, and writes the new tree into `Out`, `bundle.json` last. A build can end three ways short of success:
+
+- A refusal before the clear leaves `Out` as it was, the last build's `bundle.json` included.
+- A failure `Build` returns once it has cleared `Out` leaves `Out` partly written and without `bundle.json`.
+- A build that is killed, or cut short by a power loss, can leave `Out` partly written, with no `bundle.json` or a partly written one.
+
+`httpserver.SPA` reads `bundle.json` once, when it starts. Started on an `Out` without one, it answers every page `ui_unbuilt`, and started on a partly written one, it refuses to start. A server already running keeps serving the files it loaded at start. Run the build again to recover from each case.
+
+Before it removes anything, `Build` refuses an `Out` that is the root of a volume, that overlaps `Src`, or that holds at any depth a `.go` file, a `.git` folder or gitfile, or, on Linux and macOS, a folder on another device, a mount point. Such a folder is not a tree of its own. `Out` and `Src` are compared by path and by file identity, so `Web` for `web` on a case-insensitive volume overlaps. A bind mount from the same device looks like any folder, so `Out` must hold no mount point. `Out/.gitignore` is the file the volume opens by that name: on a case-insensitive volume a `.GITIGNORE` is kept.
+
+`Build` writes `Out` by path, as any build tool does, so `Out` and its parent must be writable only by the user running the build. Run one build per `Out` at a time: two builds into one `Out` clear and write over each other, and running the build again repairs the tree. The tree holds at most 64 MiB.

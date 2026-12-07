@@ -34,6 +34,8 @@ webbundle.Config{
 - each PNG, as it is in `Src`, named after its file, such as `assets/icon-32-17bfe12faa092c13.png`
 - with `Config.Manifest`, `manifest.webmanifest`, and the files its `src` members name
 
+A file name may hold any character a URL reads otherwise, such as `#` or `%`: each URL `Build` writes escapes it, so `brand/mark#dark-32.png` is linked as `/assets/mark%23dark-32-<hash>.png`.
+
 It then appends these elements to each shell's head element, so they are written right before `</head>`:
 
 ```html
@@ -96,6 +98,6 @@ The members come out sorted by name, indented one per line. `Build` checks the m
 
 ## Maskable and monochrome icons
 
-An installed app's launcher may crop its icon to a circle or another shape. Commit `PurposeMaskable` PNGs drawn for that mask, with the art inside the central circle the [manifest spec](https://www.w3.org/TR/appmanifest/#icon-masks) calls the safe zone. A platform that tints app icons to its theme, such as Android's themed icons, reads a `monochrome` icon: commit `PurposeMonochrome` PNGs drawn in one colour on transparency, since the platform keeps only their alpha ([purpose member](https://www.w3.org/TR/appmanifest/#purpose-member)).
+An installed app's launcher may crop its icon to a circle or another shape. Commit `PurposeMaskable` PNGs drawn for that mask, with the art inside the central circle the [manifest spec](https://www.w3.org/TR/appmanifest/#icon-masks) calls the safe zone. A platform that consumes `monochrome` icons fills each one with a single colour of its choosing and keeps only its alpha ([purpose member](https://www.w3.org/TR/appmanifest/#purpose-member)): commit `PurposeMonochrome` PNGs drawn in one colour on transparency. A fully opaque full-colour icon renders there as a solid block of that colour.
 
 The manifest lists the `PurposeAny` icons with no purpose, then the maskable ones, then the monochrome ones. It never lists one icon with two purposes, such as `"any maskable"`: art drawn for the safe zone looks small unmasked, and art drawn to the edge loses its edges under a mask. Without a purpose's PNGs, the manifest lists no icon of that purpose. The shells never link a maskable or monochrome icon.

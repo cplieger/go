@@ -2,11 +2,14 @@ package webbundle_test
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/webbundle"
 )
 
 // The families cplieger/ci configs/collect-licenses.sh copies for a Go module
@@ -399,5 +402,80 @@ func TestNoticesOfFilesUnderSrc(t *testing.T) {
 			dir + "LICENSE.md": "not fixture-a's licence\n",
 		})
 		buildRefused(t, c, "licenses/@cplieger/fixture-a@1.2.3/LICENSE.md")
+	})
+}
+
+// cplieger/ci configs/collect-licenses.sh copies no .go file: a LICENSE.go
+// is code, and under licenses/ it would make the next build refuse Out.
+func TestNoticesLeaveOutGoFiles(t *testing.T) {
+	t.Parallel()
+	const pkg = "node_modules/@cplieger/fixture-a/"
+	t.Run("BesideALicence", func(t *testing.T) {
+		t.Parallel()
+		c := newFixture(t, files{pkg + "LICENSE.go": "package license\n"})
+		mustBuild(t, c)
+		mustBuild(t, c)
+		tree := readTree(t, c.Out)
+		if _, ok := tree["licenses/@cplieger/fixture-a@1.2.3/LICENSE.go"]; ok {
+			t.Error("licenses/ holds the package's LICENSE.go")
+		}
+		if _, ok := tree["licenses/@cplieger/fixture-a@1.2.3/LICENSE.md"]; !ok {
+			t.Errorf("licenses/ lacks the package's LICENSE.md: %q", slices.Sorted(maps.Keys(tree)))
+		}
+	})
+	t.Run("Alone", func(t *testing.T) {
+		t.Parallel()
+		c := newFixture(t, files{pkg + "LICENSE.go": "package license\n"})
+		if err := os.Remove(filepath.Join(c.Src, pkg+"LICENSE.md")); err != nil {
+			t.Fatal(err)
+		}
+		buildRefused(t, c, "@cplieger/fixture-a", "ships no LICENSE")
+	})
+}
+
+// A package whose only bundled file is an image the manifest names, its
+// code never imported, ships that file and so its notice, as a package
+// does.
+func TestNoticesOfAnImageOnlyPackage(t *testing.T) {
+	t.Parallel()
+	const pkg = "node_modules/@cplieger/fixture-img/"
+	build := func(t *testing.T, licence bool) webbundle.Config {
+		t.Helper()
+		tree := files{
+			"manifest.json":      `{"name": "Fixture App", "shortcuts": [{"name": "Library", "url": "/library", "icons": [{"src": "` + pkg + `mark.png", "sizes": "96x96"}]}]}`,
+			pkg + "package.json": `{"name": "@cplieger/fixture-img", "version": "2.0.0"}`,
+			pkg + "mark.png":     solidPNG(t, 96, 0x10),
+		}
+		if licence {
+			tree[pkg+"LICENSE"] = "fixture-img licence\n"
+		}
+		names := iconSet(t, tree)
+		c := newFixture(t, tree)
+		c.Icon, c.IconPNGs, c.Manifest = "icon.svg", names, "manifest.json"
+		return c
+	}
+	t.Run("WithItsLicence", func(t *testing.T) {
+		t.Parallel()
+		c := build(t, true)
+		r := mustBuild(t, c)
+		tree := readTree(t, c.Out)
+		if got := string(tree["licenses/@cplieger/fixture-img@2.0.0/LICENSE"]); got != "fixture-img licence\n" {
+			t.Errorf("licenses/@cplieger/fixture-img@2.0.0/LICENSE = %q; licenses/ holds %q", got, slices.Sorted(maps.Keys(tree)))
+		}
+		for name := range tree {
+			if strings.HasPrefix(name, "licenses/node_modules/") {
+				t.Errorf("the package's notice is at %s, as a file under Src", name)
+			}
+		}
+		if got, want := string(tree["licenses/index.txt"]), "@cplieger/fixture-a 1.2.3\n@cplieger/fixture-img 2.0.0\n"; got != want {
+			t.Errorf("licenses/index.txt = %q, want %q", got, want)
+		}
+		if want := []string{"@cplieger/fixture-a", "@cplieger/fixture-img"}; !slices.Equal(r.Notices, want) {
+			t.Errorf("Result.Notices = %q, want %q", r.Notices, want)
+		}
+	})
+	t.Run("WithNone", func(t *testing.T) {
+		t.Parallel()
+		buildRefused(t, build(t, false), "@cplieger/fixture-img", "ships no LICENSE")
 	})
 }

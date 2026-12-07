@@ -16,7 +16,7 @@ webbundle is built for a Go server that serves a TypeScript front end through `h
 - An import of a package you did not allow fails the build with the chain of imports that reached it.
 - Each bundled package's licence files, and those beside your own vendored files, ship in the tree; a package or a vendored font with none fails the build.
 - Your committed icon SVG and PNGs give the favicon, touch icon and manifest icons, including maskable and monochrome ones.
-- A build that fails leaves no `bundle.json`, so `SPA` never serves a half-written tree.
+- A refused build leaves `Out` as it was, and one that fails after clearing it leaves no `bundle.json`, so `SPA` started on that tree serves none of it.
 
 Consider [Vite](https://vite.dev) if you want a dev server with hot module replacement, which webbundle does not have.
 
@@ -100,7 +100,7 @@ Run both steps from `go generate` and commit the two page files. `Build` refuses
 //go:generate go run ./cmd/bundle
 ```
 
-Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:embed` compiles in a clean clone. `Build` clears `Out` but leaves that file untouched, and refuses an `Out` that holds a `.go` file, so point `Out` at a folder of its own, not at your UI package.
+Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:embed` compiles in a clean clone. `Build` clears `Out` but leaves that file untouched, and refuses an `Out` that holds a `.go` file, a `.git` folder or a mount point, so point `Out` at a folder of its own, not at your UI package. Run one build per `Out` at a time, and keep `Out` and its parent writable only by you, as with any build output.
 
 ## API
 
