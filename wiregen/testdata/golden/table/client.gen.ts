@@ -47,6 +47,7 @@ export const authSsoEndpoint = {
       answers: {},
       codes: authSsoCodes,
       noEffect: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -81,6 +82,7 @@ function coversGetRequest(args: CoversGetArgs, ifNoneMatch?: string): Conditiona
     ...(ifNoneMatch === undefined ? {} : { ifNoneMatch }),
     codes: coversGetCodes,
     noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+    preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
   };
 }
 
@@ -138,6 +140,7 @@ export const eventsStreamEndpoint = {
       answers: { 200: { body: "bytes", types: ["text/event-stream"] } },
       codes: eventsStreamCodes,
       noEffect: ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (_v: unknown, status: number): undefined => {
@@ -179,6 +182,7 @@ export const filesGetEndpoint = {
       answers: { 200: { body: "bytes", types: ["application/octet-stream"] } },
       codes: filesGetCodes,
       noEffect: ["invalid_path", "idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "rate_limited", "upgrade_required", "store_unavailable", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): globalThis.Blob => {
@@ -226,6 +230,7 @@ export const jobsStartEndpoint = {
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
       noEffect: ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_store_full", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
       replay: { windowMs: 600000 },
     };
   },
@@ -277,6 +282,7 @@ export const notesReadEndpoint = {
       answers: { 200: { body: "json" } },
       codes: notesReadCodes,
       noEffect: ["invalid_path", "idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      preLookup: ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): Note => {
@@ -324,6 +330,7 @@ export const usersRegisterEndpoint = {
       answers: { 201: { body: "json" }, 200: { body: "json" } },
       codes: usersRegisterCodes,
       noEffect: ["unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
     };
   },
   decode: (v: unknown, status: number): User => {

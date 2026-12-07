@@ -67,7 +67,7 @@ respondWith(() => ({ status: 304, headers: [["Wire-Version", WIRE_VERSION]] }));
 const held = await coversGet({ id: "a" }, "\"v1\"");
 log("given", held);
 log("given.spec", owned(last()));
-log("given.added", owned({ ...last(), route: "GET /api/covers/{id}", preLookup: [] }));
+log("given.added", owned({ ...last(), route: "GET /api/covers/{id}" }));
 if (held.ok && "notModified" in held) {
   const status: 304 = held.status;
   log("given.narrowed", status);
@@ -82,29 +82,33 @@ respondWith(() => marked({ status: 200, body: "jpeg", headers: [["Content-Type",
 const fresh = await coversGet({ id: "a" }, "\"v1\"");
 log("fresh", fresh.ok && !("notModified" in fresh) ? fresh.data instanceof Blob : fresh);
 `
-	var codes, noEffect []byte
+	var codes, noEffect, preLookup []byte
 	d := derivedTable(t)
 	for _, ep := range tableRows(d) {
 		if ep.Name != "covers.get" {
 			continue
 		}
 		codes, _ = json.Marshal(ep.Errors)
-		var flagged []string
+		flagged, pre := []string{}, []string{}
 		for _, c := range ep.Errors {
 			if s, ok := d.Catalog.Lookup(c); ok && s.NoEffect {
 				flagged = append(flagged, string(c))
 			}
+			if d.Catalog.PreLookup(c) {
+				pre = append(pre, string(c))
+			}
 		}
 		noEffect, _ = json.Marshal(flagged)
+		preLookup, _ = json.Marshal(pre)
 	}
 	out := runHTTPWireTS(t, newReg(), map[string]string{"api-client.ts": transportTS(t), "main.ts": main})
 	want := strings.Join([]string{
 		`given {"ok":true,"status":304,"notModified":true,"headers":{}}`,
-		`given.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
-		`given.added {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
+		`given.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `,"preLookup":` + string(preLookup) + `}`,
+		`given.added {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"ifNoneMatch":"\"v1\"","codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `,"preLookup":` + string(preLookup) + `}`,
 		`given.narrowed 304`,
 		`omitted {"ok":false,"failure":"decode","status":304,"headers":{}}`,
-		`omitted.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `}`,
+		`omitted.spec {"method":"GET","path":"/api/covers/a","operation":"covers.get","answers":{"200":{"body":"bytes","types":["image/jpeg","image/png"]}},"codes":` + string(codes) + `,"noEffect":` + string(noEffect) + `,"preLookup":` + string(preLookup) + `}`,
 		`headerless {"ok":false,"failure":"unexpected","status":304,"headers":{}}`,
 		`unmarked {"ok":false,"failure":"unexpected","status":304,"headers":{}}`,
 		`fresh true`,

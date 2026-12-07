@@ -62,7 +62,7 @@ respondWith((spec) => marked(json(spec.path.startsWith("/api/items/") && spec.me
   : { status: 200, body: [{ id: "1", name: "x" }] })));
 log("getItem", await getItem({ id: "a/b" }, { timeoutMs: 5000 }));
 log("getItem.spec", owned(last()));
-log("getItem.added", owned({ ...last(), route: "GET /api/items/{id}", preLookup: [] }));
+log("getItem.added", owned({ ...last(), route: "GET /api/items/{id}" }));
 log("getItem.removed", owned({ ...last(), raw: true }));
 log("getItem.opts", recordedOpts[recordedOpts.length - 1]);
 log("listItems", await listItems({ kind: "movie", limit: 5 }));
@@ -187,28 +187,28 @@ func TestClientAgainstTransport(t *testing.T) {
 	out := runHTTPWireTS(t, clientRegistry(t), map[string]string{"api-client.ts": transportTS(t), "main.ts": clientMain})
 	want := strings.Join([]string{
 		`getItem {"ok":true,"status":200,"data":{"id":"a/b","name":"n"},"headers":{}}`,
-		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[]}`,
-		`getItem.added {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[]}`,
-		`getItem.removed {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"raw":true}`,
+		`getItem.spec {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"preLookup":[]}`,
+		`getItem.added {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"preLookup":[]}`,
+		`getItem.removed {"method":"GET","path":"/api/items/a%2Fb","operation":"getItem","answers":{"200":{"body":"json"}},"codes":["item_unknown","internal_error"],"noEffect":[],"preLookup":[],"raw":true}`,
 		`getItem.opts {"timeoutMs":5000}`,
 		`listItems {"ok":true,"status":200,"data":[{"id":"1","name":"x"}],"headers":{}}`,
-		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"listItems","answers":{"200":{"body":"json"}},"codes":["internal_error"],"noEffect":[]}`,
+		`listItems.spec {"method":"GET","path":"/api/items?kind=movie&limit=5","operation":"listItems","answers":{"200":{"body":"json"}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
 		`listItems.bare "/api/items"`,
 		`listItems.null {"ok":true,"status":200,"data":[],"headers":{}}`,
 		`listHolders.spec "/api/holders?path=a%2Fb&path=c&kind=movie&kind=series"`,
 		`startJob {"ok":true,"status":202,"data":{"id":"job-1"},"headers":{}}`,
-		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"startJob","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"],"noEffect":["job_capacity"]}`,
+		`startJob.spec {"method":"POST","path":"/api/jobs","operation":"startJob","body":{"kind":"json","value":{"item":"a"}},"answers":{"202":{"body":"json"}},"codes":["job_capacity","internal_error"],"noEffect":["job_capacity"],"preLookup":[]}`,
 		`startJob.codes ["job_capacity","internal_error"]`,
 		`startJob.429 {"ok":false,"failure":"http","status":429,"code":"job_capacity","envelope":{"code":"job_capacity","message":"busy","remediation":"Wait for a job to finish.","request_id":"req-1"},"headers":{}}`,
 		`startJob.429.code "job_capacity"`,
 		`startJob.409 {"ok":false,"failure":"refused","status":409,"code":"not_listed","envelope":{"code":"not_listed","message":"no","remediation":"Ask an admin.","request_id":"req-2"},"headers":{}}`,
 		`startJob.429.malformed {"ok":false,"failure":"unexpected","status":429,"headers":{}}`,
 		`deleteItem {"ok":true,"status":204,"headers":{}}`,
-		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"deleteItem","answers":{"204":{"body":"none"}},"codes":["internal_error"],"noEffect":[]}`,
+		`deleteItem.spec {"method":"DELETE","path":"/api/items/x","operation":"deleteItem","answers":{"204":{"body":"none"}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
 		`deleteItem.body {"ok":false,"failure":"decode","status":204,"headers":{}}`,
 		`adminUsers.spec "/api/users?key=7"`,
 		`poster ["image/jpeg","jpeg"]`,
-		`poster.spec {"method":"GET","path":"/api/items/r1/poster","operation":"poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}},"codes":["internal_error"],"noEffect":[]}`,
+		`poster.spec {"method":"GET","path":"/api/items/r1/poster","operation":"poster","answers":{"200":{"body":"bytes","types":["image/jpeg"]}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
 		`register.201 {"ok":true,"status":201,"data":{"id":"j1"},"headers":{}}`,
 		`register.200 {"ok":true,"status":200,"data":{"id":"j1"},"headers":{}}`,
 		`register.202 {"ok":false,"failure":"decode","status":202,"headers":{}}`,
@@ -218,8 +218,8 @@ func TestClientAgainstTransport(t *testing.T) {
 		`thumbnail.204 {"ok":true,"status":204,"headers":{}}`,
 		`thumbnail.200 "png"`,
 		`getItem.201 {"ok":false,"failure":"decode","status":201,"headers":{}}`,
-		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":["internal_error"],"noEffect":[]}`,
-		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidcCallback","answers":{},"codes":["internal_error"],"noEffect":[]}`,
+		`events.spec {"method":"GET","path":"/api/events","operation":"events.stream","answers":{"200":{"body":"bytes","types":["text/event-stream"]}},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
+		`oidc.spec {"method":"GET","path":"/api/oidc/callback","operation":"oidcCallback","answers":{},"codes":["internal_error"],"noEffect":[],"preLookup":[]}`,
 		`rows [["adminUsers",[200]],["deleteItem",[204]],["events.stream",[200]],["getItem",[200]],["listHolders",[200]],["listItems",[200]],` +
 			`["oidcCallback",[302]],["poster",[200]],["startJob",[202]],["thumbnail",[200,204]],["users.register",[201,200]],["waitEvents",[200,204]]]`,
 		`frame {"event":"position","data":{"rev":3}}`,
@@ -379,8 +379,8 @@ console.log(JSON.stringify({
 // contract's EndpointSpec, member by member: method, path, operation, headers,
 // a body only on a JSON-request row, answers per declared 2xx status (none on
 // a redirect row: rule 1 refuses one outside 2xx), ifNoneMatch only from the
-// validator argument, codes, noEffect as the catalog's NoEffect codes, and
-// replay as a Keyed row's PolicyOf window in milliseconds. Only owned and
+// validator argument, codes, noEffect and preLookup as the codes the
+// catalog flags NoEffect and PreLookup, each in union order, and replay as a Keyed row's PolicyOf window in milliseconds. Only owned and
 // removed members are checked, so a member a later contract adds fails none.
 func TestEndpointSpecShape(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "archive.export", "keys.rotate"))
@@ -392,16 +392,20 @@ func TestEndpointSpecShape(t *testing.T) {
 	}
 	codes := map[string][]any{}
 	noEffect := map[string][]any{}
+	preLookup := map[string][]any{}
 	replay := map[string]any{}
 	for _, ep := range tableRows(d) {
 		if p, ok := httpwire.PolicyOf(&ep); ok {
 			replay[ep.Name] = map[string]any{"windowMs": float64(p.WindowS * 1000)}
 		}
-		codes[ep.Name], noEffect[ep.Name] = []any{}, []any{}
+		codes[ep.Name], noEffect[ep.Name], preLookup[ep.Name] = []any{}, []any{}, []any{}
 		for _, c := range ep.Errors {
 			codes[ep.Name] = append(codes[ep.Name], string(c))
 			if s, ok := d.Catalog.Lookup(c); ok && s.NoEffect {
 				noEffect[ep.Name] = append(noEffect[ep.Name], string(c))
+			}
+			if d.Catalog.PreLookup(c) {
+				preLookup[ep.Name] = append(preLookup[ep.Name], string(c))
 			}
 		}
 	}
@@ -431,7 +435,7 @@ func TestEndpointSpecShape(t *testing.T) {
 				t.Fatal(err)
 			}
 			name, _, _ := strings.Cut(key, " ")
-			w["operation"], w["codes"], w["noEffect"] = name, codes[name], noEffect[name]
+			w["operation"], w["codes"], w["noEffect"], w["preLookup"] = name, codes[name], noEffect[name], preLookup[name]
 			if r, ok := replay[name]; ok {
 				w["replay"] = r
 			}
@@ -448,7 +452,7 @@ func TestEndpointSpecShape(t *testing.T) {
 		if err := json.Unmarshal([]byte(want["notes.remove"]), &w); err != nil {
 			t.Fatal(err)
 		}
-		w["operation"], w["codes"], w["noEffect"] = "notes.remove", codes["notes.remove"], noEffect["notes.remove"]
+		w["operation"], w["codes"], w["noEffect"], w["preLookup"] = "notes.remove", codes["notes.remove"], noEffect["notes.remove"], preLookup["notes.remove"]
 		checkSpecMembers(&rec, spec, w)
 		if len(rec.errs) > 0 {
 			t.Errorf("an added member failed the projection: %v", rec.errs)
@@ -470,7 +474,7 @@ func TestEndpointSpecShape(t *testing.T) {
 
 // specOwned are the EndpointSpec members a descriptor writes today: each
 // is compared with the case's want, and absent when the want has none.
-var specOwned = []string{"method", "path", "operation", "headers", "body", "answers", "ifNoneMatch", "codes", "noEffect", "replay"}
+var specOwned = []string{"method", "path", "operation", "headers", "body", "answers", "ifNoneMatch", "codes", "noEffect", "preLookup", "replay"}
 
 // specRemoved are members earlier clients wrote that the contract dropped;
 // none may come back.

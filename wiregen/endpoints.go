@@ -1158,19 +1158,20 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		w.WriteString("      ...(" + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + " }),\n")
 	}
 	w.WriteString("      codes: " + codes + ",\n")
-	w.WriteString("      noEffect: " + noEffectList(e) + ",\n")
+	w.WriteString("      noEffect: " + flaggedList(e, "no_effect") + ",\n")
+	w.WriteString("      preLookup: " + flaggedList(e, "pre_lookup") + ",\n")
 	if e.windowMs > 0 {
 		w.WriteString("      replay: { windowMs: " + strconv.FormatInt(e.windowMs, 10) + " },\n")
 	}
 	w.WriteString("    };\n")
 }
 
-// noEffectList renders the codes of e's union whose catalog entry is
-// no_effect, in the union's order, as a TS array literal.
-func noEffectList(e *endpoint) string {
+// flaggedList renders the codes of e's union whose x-error-codes entry
+// carries flag as true, in the union's order, as a TS array literal.
+func flaggedList(e *endpoint, flag string) string {
 	var codes []string
 	for _, er := range e.Errors {
-		if ne, _ := er.entry["no_effect"].(bool); ne {
+		if on, _ := er.entry[flag].(bool); on {
 			codes = append(codes, "\""+tsStringLiteral(er.Code)+"\"")
 		}
 	}
