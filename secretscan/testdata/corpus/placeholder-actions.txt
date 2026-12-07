@@ -1,0 +1,1 @@
+secret: ${{ secrets.DEPLOY_TOKEN }}
