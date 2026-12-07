@@ -103,7 +103,6 @@ type transportCase struct {
 			Kind  string          `json:"kind"`
 			Value json.RawMessage `json:"value"`
 		} `json:"body"`
-		Replay    *struct{}                 `json:"replay"`
 		Answers   map[string]transportShape `json:"answers"`
 		Method    string                    `json:"method"`
 		Operation string                    `json:"operation"`
