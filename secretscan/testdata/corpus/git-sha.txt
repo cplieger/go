@@ -1,0 +1,2 @@
+Merged in commit 9c1f4e2b7d8a3c6f5e0b1a2d4c7e9f8a6b3d5c1e, which moves the
+retry loop behind the client.
