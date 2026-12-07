@@ -8,7 +8,7 @@ require (
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16
 	github.com/cplieger/go/httpwire v1.0.0-dev.19
 	github.com/cplieger/go/sealed v1.0.0-dev.6
-	github.com/cplieger/go/sse/v2 v2.3.0-dev.26
+	github.com/cplieger/go/sse/v2 v2.3.0-dev.28
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/tools v0.53.0
 )
