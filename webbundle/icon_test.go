@@ -329,8 +329,6 @@ func TestIconPNGsRefused(t *testing.T) {
 		name  string
 		want  []string
 	}{
-		// An app that set only Icon once had its PNGs drawn from the SVG; it
-		// now commits them.
 		{name: "IconAlone", want: []string{"Config.Icon", "icon.svg", "Config.IconPNGs", "PurposeAny", "32, 180, 192 and 512 px"}},
 		{name: "IconWithoutAnyPNG", sizes: maskablePNGs, want: []string{"icon.svg", "PurposeAny", "32, 180, 192 and 512 px"}},
 		{name: "WrongSize", sizes: with(func(m map[webbundle.IconPNG]int) { m[webbundle.IconPNG{Size: 32}] = 16 }, anyPNGs), want: []string{"icons/any-32.png", "32"}},

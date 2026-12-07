@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -24,7 +25,7 @@ type Config struct {
 	Define         map[string]string  // esbuild defines, each value JSON
 	IconPNGs       map[IconPNG]string // Icon's committed PNGs under Src, each at its key's purpose and size
 	Src            string             // the static-src root, holding package.json and node_modules
-	Out            string             // the output tree the UI package embeds, replaced whole
+	Out            string             // the output tree the UI package embeds, cleared but its .gitignore
 	PagesFile      string             // the TypeScript page table under Src; "" is "pages.gen.ts"
 	APIPrefix      string             // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
 	PageCorpusFile string             // the page corpus under Src; "" is "pages.corpus.gen.json"
@@ -130,6 +131,13 @@ func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once
 		return Result{}, err
 	}
 	r, err := b.write(t, shells, named)
+	if err != nil {
+		// The read-back of a written bundle.json can fail, and SPA must not
+		// serve a tree that failed.
+		if rerr := t.root.Remove(httpserver.BundlePath); !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
 	if err = errors.Join(err, t.root.Close()); err != nil {
 		return Result{}, err
 	}

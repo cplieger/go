@@ -1,15 +1,38 @@
 # Icons
 
-This page covers the icon files and the web app manifest `Build` writes from one SVG, for a developer giving an app its favicon and home screen icon.
+This page covers the icon files and the web app manifest `Build` writes from your committed icon SVG and PNGs, for a developer giving an app its favicon and home screen icon.
 
 ## What Build writes
 
-With `Config.Icon` set to an `.svg` file under `Src`, `Build` writes these files under `assets/`, each with a content hash in its name and listed in `bundle.json`:
+Set `Config.Icon` to the app's icon, an `.svg` file under `Src`, and `Config.IconPNGs` to the PNGs you export from it and commit under `Src`. `IconPNGs` is keyed by `IconPNG{Purpose, Size}`, and `Build` needs these PNGs, each a square of its size:
+
+| Purpose | Sizes | Where it goes |
+| --- | --- | --- |
+| `PurposeAny` | 32, 180, 192 and 512 px | 32 px for the browser tab, 180 px for `apple-touch-icon`, 192 and 512 px for the manifest. Required with `Icon` |
+| `PurposeMaskable` | 192 and 512 px | The manifest only, listed as `maskable`. Optional; it needs `Manifest` |
+| `PurposeMonochrome` | 192 and 512 px | The manifest only, listed as `monochrome`. Optional; it needs `Manifest` |
+
+```go
+webbundle.Config{
+	// ...
+	Icon: "brand/icon.svg",
+	IconPNGs: map[webbundle.IconPNG]string{
+		{Purpose: webbundle.PurposeAny, Size: 32}:       "brand/icon-32.png",
+		{Purpose: webbundle.PurposeAny, Size: 180}:      "brand/icon-180.png",
+		{Purpose: webbundle.PurposeAny, Size: 192}:      "brand/icon-192.png",
+		{Purpose: webbundle.PurposeAny, Size: 512}:      "brand/icon-512.png",
+		{Purpose: webbundle.PurposeMaskable, Size: 192}: "brand/maskable-192.png",
+		{Purpose: webbundle.PurposeMaskable, Size: 512}: "brand/maskable-512.png",
+	},
+	Manifest: "manifest.json",
+}
+```
+
+`Build` writes these files under `assets/`, each with a content hash in its name and listed in `bundle.json`:
 
 - the SVG itself, as it is in `Src`
-- PNGs of 32 px for the browser tab, 180 px for `apple-touch-icon`, and 192 and 512 px for the manifest
+- each PNG, as it is in `Src`, named after its file, such as `assets/icon-32-17bfe12faa092c13.png`
 - with `Config.Manifest`, `manifest.webmanifest`, and the files its `src` members name
-- with `Config.MaskableIcon`, PNGs of it at 192 and 512 px for the manifest
 
 It then appends these elements to each shell's head element, so they are written right before `</head>`:
 
@@ -41,7 +64,7 @@ A shell that already carries an `icon`, `apple-touch-icon` or `manifest` link fa
 }
 ```
 
-`Build` passes every member through, so a new member needs no new webbundle release. It writes `icons` itself, and replaces each `src` member, at any depth, with the served URL of that file written as a hashed asset. A `src` is the path of an image file under `Src` from the manifest's folder, as a browser resolves it from the manifest's URL. The manifest above, with `Icon` and `MaskableIcon` set, is written as:
+`Build` passes every member through, so a new member needs no new webbundle release. It writes `icons` itself, and replaces each `src` member, at any depth, with the served URL of that file written as a hashed asset. A `src` is the path of an image file under `Src` from the manifest's folder, as a browser resolves it from the manifest's URL. The manifest above, with the `IconPNGs` of the example above, is written as:
 
 ```json
 {
@@ -71,25 +94,8 @@ The members come out sorted by name, indented one per line. `Build` checks the m
 - `id`, `start_url`, `scope`, each shortcut's `url` and `share_target.action` are root-relative URLs, such as `/library?view=grid`, with no dot segment.
 - All of them but `id` lie inside the scope, as the [manifest spec](https://www.w3.org/TR/appmanifest/#dfn-within-scope) defines it: the scope's path is a prefix of theirs. The scope is the `scope` member or, with none, the folder of `start_url`. With neither, the scope is the folder of the page the app is installed from, and `Build` checks only that each URL is root-relative.
 
-## Maskable icons
+## Maskable and monochrome icons
 
-An installed app's launcher may crop its icon to a circle or another shape. Set `Config.MaskableIcon` to an SVG drawn for that mask, with its art inside the central circle the [manifest spec](https://www.w3.org/TR/appmanifest/#icon-masks) calls the safe zone. `Build` lists its 192 and 512 px PNGs with `"purpose": "maskable"` and `Icon`'s with no purpose. It never lists one icon as `"any maskable"`: art drawn for the safe zone looks small unmasked, and art drawn to the edge loses its edges under a mask. Without `MaskableIcon`, the manifest lists no maskable icon. The shells never link a maskable icon.
+An installed app's launcher may crop its icon to a circle or another shape. Commit `PurposeMaskable` PNGs drawn for that mask, with the art inside the central circle the [manifest spec](https://www.w3.org/TR/appmanifest/#icon-masks) calls the safe zone. A platform that tints app icons to its theme, such as Android's themed icons, reads a `monochrome` icon: commit `PurposeMonochrome` PNGs drawn in one colour on transparency, since the platform keeps only their alpha ([purpose member](https://www.w3.org/TR/appmanifest/#purpose-member)).
 
-## Which SVGs render
-
-The PNGs are rendered in Go by [oksvg](https://github.com/srwiley/oksvg) and [rasterx](https://github.com/srwiley/rasterx), which draw part of SVG 2. `Build` accepts an icon only when they draw it as a browser does:
-
-- The root is `<svg>` with a square `viewBox`.
-- The elements are `g`, `defs`, `use`, `title`, `desc`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `linearGradient`, `radialGradient` and `stop`.
-- Paint is set by fills, strokes with their caps, joins, miter limits and dashes, and opacity on a shape, as attributes or in a `style` attribute.
-- Fills use the `nonzero` rule.
-- A `transform` attribute on `g`, `use` or a shape holds `matrix`, `translate`, `scale`, `rotate`, `skewX` and `skewY` functions. Stroke widths and dashes scale with it, as SVG's do. A stroke under a skew, or under a scale that differs in x and y, has no single width, so it fails the build; a fill under one draws.
-- A gradient's `gradientUnits` is `objectBoundingBox`, the default.
-
-So `<text>`, a filter, a mask, a clip path, an embedded image, a `transform` on `<svg>` or a gradient or in a `style` attribute, a singular transform, a `class` attribute, the `evenodd` rule, a `userSpaceOnUse` gradient and `opacity` on a group each fail the build, naming the element or attribute. Where oksvg's defaults differ from SVG's, `Build` applies SVG's stroke width of 1 and miter join, gives a `rect` with only `rx` or `ry` the other at the same value and clamps both to half its sides, and draws a rounded `rect`'s corners as arcs, since rasterx's own rounded rectangle is off by up to 73 of 255 at its corners.
-
-webbundle's tests render four icons at 512 px: two drawn with a filled rectangle, arcs and round-capped strokes, marotte's favicon (a rounded rectangle and a translated, scaled group) and one using each transform function on groups, shapes and `use`. Each matches its reference render within 8 of 255 on each channel, compared premultiplied by alpha, for at least 99.5% of pixels, and no channel is off by more than 64. The first two references come from cairosvg and the other two from resvg, since cairosvg bends two corners of a rounded rectangle. The renderer is less exact on a wide stroked circle and a diagonal round-capped dash: up to 87 of 255 on under 20 edge pixels at 512 px, with or without a transform.
-
-## Committed PNGs
-
-For an icon the renderer cannot draw, render the PNGs with another tool and commit them. Set `Config.IconPNGs` to their paths under `Src`, keyed by `IconPNG{Purpose, Size}`: one each for 32, 180, 192 and 512 px with `PurposeAny` for `Icon`, and for 192 and 512 px with `PurposeMaskable` for `MaskableIcon`. A purpose's PNGs are committed all together or not at all, so `Icon` can render while `MaskableIcon` is committed. `Build` checks that each file is a PNG of its size and copies it, hashed, instead of rendering. `Icon`'s SVG is still copied and linked.
+The manifest lists the `PurposeAny` icons with no purpose, then the maskable ones, then the monochrome ones. It never lists one icon with two purposes, such as `"any maskable"`: art drawn for the safe zone looks small unmasked, and art drawn to the edge loses its edges under a mask. Without a purpose's PNGs, the manifest lists no icon of that purpose. The shells never link a maskable or monochrome icon.

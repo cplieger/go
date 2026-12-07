@@ -73,7 +73,7 @@ func newBuild(c *Config) (*build, error) {
 		return nil, fmt.Errorf("webbundle: Config.Out: %w", err)
 	}
 	if within(src, out) || within(out, src) {
-		return nil, fmt.Errorf("webbundle: Config.Out %q and Config.Src %q overlap; Out is replaced whole, so it sits beside Src", c.Out, c.Src)
+		return nil, fmt.Errorf("webbundle: Config.Out %q and Config.Src %q overlap; Build clears Out, so it sits beside Src", c.Out, c.Src)
 	}
 	b := &build{
 		src:        src,

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -107,8 +106,7 @@ func (t *tree) writeHashed(stem, ext string, body []byte) (string, error) {
 // .gitignore with its SHA-256, and returns every file's path, sorted. It
 // refuses a tree over maxOutput, a file outside licenses/ whose extension
 // httpserver does not serve (SPA serves every notice as text), and a tree
-// httpserver.ReadBundle refuses, whose bundle.json it removes so SPA serves
-// no part of it.
+// httpserver.ReadBundle refuses.
 func (t *tree) manifest(entries []httpserver.BundleEntry) ([]string, error) {
 	files := map[string]string{}
 	var total int64
@@ -145,7 +143,7 @@ func (t *tree) manifest(entries []httpserver.BundleEntry) ([]string, error) {
 		return nil, err
 	}
 	if _, _, err := httpserver.ReadBundle(t.root.FS()); err != nil {
-		return nil, errors.Join(fmt.Errorf("webbundle: httpserver.SPA would refuse the built tree: %w", err), t.root.Remove(httpserver.BundlePath))
+		return nil, fmt.Errorf("webbundle: httpserver.SPA would refuse the built tree: %w", err)
 	}
 	names := append(slices.Collect(maps.Keys(files)), httpserver.BundlePath)
 	slices.Sort(names)

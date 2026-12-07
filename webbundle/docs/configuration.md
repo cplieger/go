@@ -7,7 +7,7 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | Field | Default | Description |
 | --- | --- | --- |
 | `Src` | required | The source folder: the shells, `package.json` and `node_modules` |
-| `Out` | required | The output folder your UI package embeds. It is replaced whole, so it sits beside `Src`, never inside it |
+| `Out` | required | The output folder your UI package embeds. `Build` clears it but its `.gitignore`, so it sits beside `Src`, never inside it, and holds no `.go` file |
 | `Shells` | `["index.html"]` | The shell files at the root of `Src`. The list must hold `index.html` |
 | `Entries` | none | The entries to build, 32 at most |
 | `Pages` | none | Your UI package's `[]httpserver.Page`, the same table you pass to `SPA` |
@@ -16,9 +16,8 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus |
 | `Packages` | `["@cplieger/*"]` | The npm packages a bundle may include, as `path.Match` patterns |
 | `Define` | none | esbuild defines, each value a JSON value. `BUNDLE_URLS` is reserved |
-| `Icon` | none | The app's icon, an `.svg` file. See [Icons](icons.md) |
-| `MaskableIcon` | none | An `.svg` file drawn for a mask, listed in the manifest as `maskable`. It needs `Manifest` |
-| `IconPNGs` | none | Committed PNGs by size and purpose, used instead of rendering `Icon` or `MaskableIcon` |
+| `Icon` | none | The app's icon, an `.svg` file linked as the tab icon. It needs `IconPNGs`. See [Icons](icons.md) |
+| `IconPNGs` | none | The icon's committed PNGs, keyed by purpose and size: `PurposeAny` at 32, 180, 192 and 512 px, and optionally `PurposeMaskable` and `PurposeMonochrome` at 192 and 512 px, which need `Manifest` |
 | `Manifest` | none | The web app manifest, a JSON file. It needs `Icon`. See [The manifest](icons.md#the-manifest) |
 
 `Src` and `Out` may be relative to the working directory. Symbolic links in them are resolved before `Build` checks that `Out` sits beside `Src`. An entry's path may run through a symbolic link, such as a pnpm package folder, as long as its target is under `Src`. `Build` runs `httpserver.NewPageMatcher` over `Pages` and `APIPrefix`, so an empty prefix or a page at or under it fails the build.

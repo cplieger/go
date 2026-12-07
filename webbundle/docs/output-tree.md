@@ -82,8 +82,6 @@ The runtime stage of your Dockerfile copies the folder beside the notices of you
 COPY --from=build /src/internal/webui/dist/licenses/ /usr/share/licenses/example-web/
 ```
 
-## How a build replaces the tree
+## How a build writes the tree
 
-`Build` writes the new tree into a temporary folder beside `Out`, named `.<Out>.webbundle-<random>`. Once the tree is whole, it renames `Out` aside, renames the new tree to `Out` and removes the old one. A build that fails before that point removes its temporary folder and leaves `Out` as it was. A build that was killed leaves its temporary folder behind, and the next build removes it.
-
-`Build` reads `Out/.gitignore` before it starts and writes it into the new tree byte for byte, with its file mode. With no `Out/.gitignore`, none is written. The tree holds at most 64 MiB.
+`Build` checks the configuration and reads every shell first, and a refusal there leaves `Out` as it was. It then removes everything in `Out` but `Out/.gitignore`, which it leaves untouched, and writes the new tree into `Out`, `bundle.json` last. A build that fails after that point leaves `Out` partly written and without `bundle.json`, so `httpserver.SPA` serves none of it until a build succeeds. `Build` refuses an `Out` holding a `.go` file at any depth before it removes anything, since that folder is a Go package's source, not a tree of its own. The tree holds at most 64 MiB.

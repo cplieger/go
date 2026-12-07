@@ -4,7 +4,7 @@
 
 webbundle builds your single-page app's web bundle with esbuild at build time. It writes content-hashed scripts and stylesheets, the shells that name them, icons, licence notices and the manifest this repository's `httpserver.SPA` serves.
 
-It replaces the bundle program each app writes around esbuild's Go API. It runs from your Dockerfile's builder stage and from `go generate`, never in your app binary, and needs no Node process once your npm packages are installed. It depends on esbuild, `go/httpserver`, `golang.org/x/net` (its HTML parser reads the shells) and the oksvg and rasterx SVG renderers, and is licensed under Apache-2.0.
+It replaces the bundle program each app writes around esbuild's Go API. It runs from your Dockerfile's builder stage and from `go generate`, never in your app binary, and needs no Node process once your npm packages are installed. It depends on esbuild, `go/httpserver`, and `golang.org/x/net` (its HTML parser reads the shells), and is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -15,8 +15,8 @@ webbundle is built for a Go server that serves a TypeScript front end through `h
 - A shell with an inline script, an inline style or an event handler fails the build, so the strict Content-Security-Policy of `SPA` never blocks your page.
 - An import of a package you did not allow fails the build with the chain of imports that reached it.
 - Each bundled package's licence files, and those beside your own vendored files, ship in the tree; a package or a vendored font with none fails the build.
-- One SVG gives the favicon, touch icon and manifest icons.
-- A failed build leaves the last good tree in place.
+- Your committed icon SVG and PNGs give the favicon, touch icon and manifest icons, including maskable and monochrome ones.
+- A build that fails leaves no `bundle.json`, so `SPA` never serves a half-written tree.
 
 Consider [Vite](https://vite.dev) if you want a dev server with hot module replacement, which webbundle does not have.
 
@@ -62,7 +62,13 @@ func main() {
 			{Name: "app", Path: "src/main.ts", Kind: webbundle.Module},
 			{Name: "app", Path: "src/app.css", Kind: webbundle.Style},
 		},
-		Icon:     "icon.svg",
+		Icon: "brand/icon.svg",
+		IconPNGs: map[webbundle.IconPNG]string{
+			{Purpose: webbundle.PurposeAny, Size: 32}:  "brand/icon-32.png",
+			{Purpose: webbundle.PurposeAny, Size: 180}: "brand/icon-180.png",
+			{Purpose: webbundle.PurposeAny, Size: 192}: "brand/icon-192.png",
+			{Purpose: webbundle.PurposeAny, Size: 512}: "brand/icon-512.png",
+		},
 		Manifest: "manifest.json",
 	})
 	if err != nil {
@@ -94,11 +100,11 @@ Run both steps from `go generate` and commit the two page files. `Build` refuses
 //go:generate go run ./cmd/bundle
 ```
 
-Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:embed` compiles in a clean clone. `Build` keeps that file byte for byte.
+Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:embed` compiles in a clean clone. `Build` clears `Out` but leaves that file untouched, and refuses an `Out` that holds a `.go` file, so point `Out` at a folder of its own, not at your UI package.
 
 ## API
 
-- Building: `Build` with `Config`, `Entry`, `EntryKind` (`Module`, `Classic`, `Style`), `IconPNG` (`IconPurpose`: `PurposeAny`, `PurposeMaskable`) and `Result` (with `Output`, what each built script holds), and `Engines` (`Engine`) for the pinned browser versions.
+- Building: `Build` with `Config`, `Entry`, `EntryKind` (`Module`, `Classic`, `Style`), `IconPNG` (`IconPurpose`: `PurposeAny`, `PurposeMaskable`, `PurposeMonochrome`) and `Result` (with `Output`, what each built script holds), and `Engines` (`Engine`) for the pinned browser versions.
 - Page files: `RenderPages` and `RenderPageCorpus`.
 - One stylesheet: `BuildStyle` (`Stylesheet`) and the `cmd/style` command.
 
@@ -116,12 +122,12 @@ A bundled package whose root folder holds no `LICENSE`, `LICENCE`, `COPYING`, `N
 
 ## What a build refuses
 
-`Build` checks the whole configuration before it writes anything, and each error names the entry, file or package at fault. It refuses a shell `SPA` would refuse, an import outside the allowed packages, a file type `SPA` does not serve, a stale page file and an icon the renderer cannot draw faithfully. [What a build refuses](docs/checks.md) lists every case.
+`Build` checks the configuration, the page files, the icons and the shells before it clears `Out`, and each error names the entry, file or package at fault. It refuses a shell `SPA` would refuse, an import outside the allowed packages, a file type `SPA` does not serve, a stale page file and an icon PNG missing or of the wrong size. [What a build refuses](docs/checks.md) lists every case.
 
 ## Documentation
 
 - [Configuration](docs/configuration.md) lists every field with its default.
-- [The output tree](docs/output-tree.md) covers file names, `bundle.json`, the notices and how a build replaces the tree.
+- [The output tree](docs/output-tree.md) covers file names, `bundle.json`, the notices and how a build writes the tree.
 - [Pages](docs/pages.md) covers the page table and the page corpus.
 - [Icons](docs/icons.md) covers the icon files and the web app manifest.
 - [Stylesheets](docs/stylesheets.md) covers style entries, their fonts and images, and `cmd/style`.

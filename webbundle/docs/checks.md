@@ -1,12 +1,12 @@
 # What a build refuses
 
-This page lists every case `Build` refuses, for a developer reading one of its errors. Each error starts with `webbundle:` and names the field, entry, shell, file or package at fault. A refused build leaves `Out` as it was.
+This page lists every case `Build` refuses, for a developer reading one of its errors. Each error starts with `webbundle:` and names the field, entry, shell, file or package at fault. A refusal under [The configuration](#the-configuration), [Pages](#pages) or [Icons](#icons), or of a shell as it is read, leaves `Out` as it was. `Build` then clears `Out` and writes into it, so a later refusal leaves `Out` partly written and without `bundle.json`, which `httpserver.SPA` needs: fix the cause and build again.
 
 ## The configuration
 
 `Build` checks these before it bundles anything:
 
-- an empty `Src` or `Out`, a `Src` that is not a folder, an `Out` that exists and is not a folder, or an `Out` and a `Src` that overlap
+- an empty `Src` or `Out`, a `Src` that is not a folder, an `Out` that exists and is not a folder, an `Out` and a `Src` that overlap, an `Out` holding a `.go` file at any depth, or an `Out/.gitignore` that is not a regular file
 - more than 32 entries, or two entries with one logical path, such as two module entries named `app`
 - an entry with no name, or a name that is not a lower-case letter followed by lower-case letters, digits and `_`, the identifier form `BUNDLE_URLS.<name>` reads
 - an entry whose file is not a regular file under `Src`, or is a symbolic link to a file outside `Src`, a style entry that is not a `.css` file, a module or classic entry that is, or an unknown kind
@@ -15,7 +15,7 @@ This page lists every case `Build` refuses, for a developer reading one of its e
 - a `Define` value that is not JSON, or a `Define` of `BUNDLE_URLS` or under it
 - `Shells` without `index.html`, a shell that is not an `.html` file at the root of `Src`, a shell listed twice, or a page whose `Shell` is not in `Shells`
 - a `PagesFile` or `PageCorpusFile` outside `Src`, or a `Packages` pattern `path.Match` rejects
-- an `Icon` or `MaskableIcon` that is not an `.svg` file, a `Manifest` without an `Icon`, a `MaskableIcon` without a `Manifest`, or `IconPNGs` naming PNGs of an icon that is not set
+- an `Icon` that is not an `.svg` file, an `Icon` without `PurposeAny` PNGs in `IconPNGs`, `IconPNGs` without an `Icon`, a `Manifest` without an `Icon`, or maskable or monochrome PNGs without a `Manifest`
 - a manifest that is not one JSON object, has no `name`, holds `icons`, or has a `theme_color` or `background_color` that is not `#rrggbb`
 - a manifest `id`, `start_url`, `scope`, shortcut `url` or `share_target.action` that is not a root-relative URL or holds a dot segment, or, but for `id`, lies outside the scope
 - a manifest `src` that is not a path from the manifest's folder to an image file under `Src` that `httpserver` serves
@@ -75,9 +75,6 @@ It also refuses:
 
 ## Icons
 
-- an SVG the renderer cannot draw as a browser does, naming the element or attribute, such as `<text>`
-- a root that is not `<svg>`, or a `viewBox` that is not square
-- a `transform` the SVG grammar does not read, a singular one, two on one element, or a stroke under a skew or a scale unequal in x and y
-- an `IconPNGs` map that holds a purpose other than `PurposeAny` and `PurposeMaskable`, lacks one of a purpose's sizes (32, 180, 192 and 512 for `PurposeAny`, 192 and 512 for `PurposeMaskable`), holds another size, or names a file that is not a PNG of its size
+- an `IconPNGs` map that holds a purpose other than `PurposeAny`, `PurposeMaskable` and `PurposeMonochrome`, lacks one of a purpose's sizes (32, 180, 192 and 512 for `PurposeAny`, 192 and 512 for the other two), holds another size, or names a file that is not a regular file under `Src` or not a PNG of its size
 
-[Icons](icons.md) lists what the renderer draws.
+[Icons](icons.md) lists the PNGs each purpose needs.
