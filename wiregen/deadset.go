@@ -475,8 +475,8 @@ func (g *generator) enumEdges(engine *astEngine, s edgeSet, typesMod string) {
 		alias := typesMod + name
 		s.add(edgeSegment(name), def.pkgPath, name, alias)
 		member := alias
-		if g.emitsEnumConst(used, name) {
-			member = decoders + g.enumConstName(name)
+		if emitsEnumConst(used, name) {
+			member = decoders + enumConstName(name)
 		}
 		for _, c := range def.consts {
 			s.add(edgeSegment(name)+"/"+edgeSegment(c), def.pkgPath, c, member)

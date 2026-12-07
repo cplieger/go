@@ -477,7 +477,7 @@ func isComponentNamePart(s string) bool {
 // in prettier's layout. tsc and typedoc attach no JSDoc written inside a
 // one-line object type, and a case that is multi-line whether documented or
 // not changes only its doc lines when a field gains a doc.
-func (g *generator) emitUnionType(w *strings.Builder, ti *typeInfo) {
+func emitUnionType(w *strings.Builder, ti *typeInfo) {
 	w.WriteString(ti.Doc)
 	w.WriteString("export type " + ti.Name + " =")
 	for i := range ti.Union.cases {
@@ -497,7 +497,7 @@ func (g *generator) emitUnionType(w *strings.Builder, ti *typeInfo) {
 
 func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
 	tn := ti.Name
-	path := "$." + g.pathName(tn)
+	path := "$." + pathName(tn)
 	used.helper("asObject")
 	used.helper("reqOneOf")
 	used.typeRef(tn)
@@ -506,7 +506,7 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 	for _, uc := range ti.Union.cases {
 		values = append(values, "\""+tsStringLiteral(uc.value)+"\"")
 	}
-	w.WriteString("export const " + g.decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => {\n")
+	w.WriteString("export const " + decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => {\n")
 	w.WriteString("  const o = asObject(v, \"" + path + "\");\n")
 	w.WriteString("  const tag = reqOneOf(o, " + tagLit + ", [" + strings.Join(values, ", ") + "] as const, \"" + path + "\");\n")
 	w.WriteString("  switch (tag) {\n")

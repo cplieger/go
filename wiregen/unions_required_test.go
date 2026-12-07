@@ -345,8 +345,6 @@ func TestGolden_UnionRequired(t *testing.T) {
 	goldenCompare(t, "testdata/golden/union-required.openapi.json", mustGen(t, r.openapiFile))
 }
 
-const unionsPkg = "github.com/cplieger/go/wiregen/v3/testdata/unions"
-
 // parcelReg registers the Parcel union: full requires each nullable or
 // omittable field, empty leaves them to their own rule.
 func parcelReg() *testRegistry {

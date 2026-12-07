@@ -1458,7 +1458,7 @@ func (g *generator) jsonBody(s success, st *clientState) successBody {
 		return successBody{tsType: tsUndefined, call: tsUndefined}
 	}
 	tn := t.Name
-	dec := g.decoderName(t.Name)
+	dec := decoderName(t.Name)
 	st.used.typeRef(tn)
 	st.used.decoderRef(dec)
 	if s.Array {

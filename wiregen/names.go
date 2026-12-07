@@ -9,13 +9,13 @@ import (
 	"strings"
 )
 
-func (g *generator) decoderName(typeName string) string {
+func decoderName(typeName string) string {
 	return "decode" + typeName
 }
 
 // pathName returns a decoder's error-path name for a registered type: its TS
 // name in snake_case.
-func (g *generator) pathName(typeName string) string {
+func pathName(typeName string) string {
 	var b strings.Builder
 	runes := []rune(typeName)
 	for i, ru := range runes {
@@ -46,7 +46,7 @@ func needsWordBreak(runes []rune, i int) bool {
 	return prev >= 'A' && prev <= 'Z' && i+1 < len(runes) && runes[i+1] >= 'a' && runes[i+1] <= 'z'
 }
 
-func (g *generator) enumConstName(goTypeName string) string {
+func enumConstName(goTypeName string) string {
 	name := goTypeName
 	var b strings.Builder
 	runes := []rune(name)
@@ -279,14 +279,14 @@ func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) 
 	arbs := g.o.arbitraries
 	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
 		label := g.typeLabel(ti.Name)
-		c.claim(label, ti.Name, g.decoderName(ti.Name))
+		c.claim(label, ti.Name, decoderName(ti.Name))
 		if arbs {
 			c.claim("the arbitrary of "+label, arbName(ti.Name))
 		}
 	}
 	for _, name := range enumNamesSlice(g.enums) {
 		label := g.enumLabel(name)
-		c.claim(label, name, g.enumConstName(name))
+		c.claim(label, name, enumConstName(name))
 		if arbs {
 			c.claim("the arbitrary of "+label, arbName(name))
 		}

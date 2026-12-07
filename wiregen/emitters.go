@@ -30,7 +30,7 @@ func (g *generator) generateTypes(w *strings.Builder, engine *astEngine) {
 	w.WriteString(headerComment)
 	g.emitEnumTypes(w)
 	g.emitUnionTypes(w, engine)
-	g.emitStructInterfaces(w, engine)
+	emitStructInterfaces(w, engine)
 }
 
 // emitEnumTypes writes the `export type X = "a" | "b";` string-union aliases,
@@ -68,12 +68,12 @@ func writeQuoted(w *strings.Builder, values []string, sep string) {
 func (g *generator) emitUnionTypes(w *strings.Builder, engine *astEngine) {
 	for _, ti := range engine.types {
 		if ti.Union != nil {
-			g.emitUnionType(w, ti)
+			emitUnionType(w, ti)
 		}
 	}
 }
 
-func (g *generator) emitStructInterfaces(w *strings.Builder, engine *astEngine) {
+func emitStructInterfaces(w *strings.Builder, engine *astEngine) {
 	for _, ti := range engine.types {
 		if ti.Union != nil {
 			continue
@@ -142,7 +142,7 @@ func (g *generator) generateDecoders(w *strings.Builder, engine *astEngine) {
 	body, used := g.decoderBodies(engine)
 
 	w.WriteString(headerComment)
-	g.emitHelperImports(w, used, len(engine.types) > 0)
+	emitHelperImports(w, used, len(engine.types) > 0)
 	g.emitTypeImports(w, used, engine)
 	g.emitEnumConsts(w, used)
 	w.WriteString(body)
@@ -170,7 +170,7 @@ func (g *generator) decoderBodies(engine *astEngine) (string, *usedIdents) {
 // contract's canonical order) only the helpers the emitted decoders call,
 // and the Decoder type only when a decoder is declared with it: a consumer's
 // noUnusedLocals refuses an unread import.
-func (g *generator) emitHelperImports(w *strings.Builder, used *usedIdents, decoders bool) {
+func emitHelperImports(w *strings.Builder, used *usedIdents, decoders bool) {
 	var names []string
 	for _, h := range validatorsExports[1:] {
 		if used.helpers[h] {
@@ -215,8 +215,8 @@ func (g *generator) emitTypeImports(w *strings.Builder, used *usedIdents, engine
 func (g *generator) emitEnumConsts(w *strings.Builder, used *usedIdents) {
 	emitted := map[string]bool{}
 	for _, name := range enumNamesSlice(g.enums) {
-		constN := g.enumConstName(name)
-		if emitted[constN] || !g.emitsEnumConst(used, name) {
+		constN := enumConstName(name)
+		if emitted[constN] || !emitsEnumConst(used, name) {
 			continue
 		}
 		emitted[constN] = true
@@ -232,20 +232,20 @@ func (g *generator) emitEnumConsts(w *strings.Builder, used *usedIdents) {
 
 // emitsEnumConst reports whether the decoders module declares enum name's
 // value array, which it does only where a decoder reads it.
-func (g *generator) emitsEnumConst(used *usedIdents, name string) bool {
+func emitsEnumConst(used *usedIdents, name string) bool {
 	return used.enums[name]
 }
 
 func (g *generator) emitDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
 	tn := ti.Name
-	path := "$." + g.pathName(tn)
+	path := "$." + pathName(tn)
 	if ti.Map != nil {
 		g.emitMapDecoder(w, ti, tn, path, used)
 		return
 	}
 	used.helper("asObject")
 	used.typeRef(tn)
-	w.WriteString("export const " + g.decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => {\n")
+	w.WriteString("export const " + decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => {\n")
 	if len(ti.Fields) == 0 {
 		// No field reads o, so bind none: a consumer's noUnusedLocals refuses
 		// an unread local.
@@ -271,7 +271,7 @@ func (g *generator) emitMapDecoder(w *strings.Builder, ti *typeInfo, tn, path st
 	// nested path names the body as a field's
 	// value would.
 	decode := helperDecodeRecord + "(v, " + g.elemDecoderExpr(ti.Map.Elem, strings.TrimPrefix(path, "$."), "$", used) + ", \"" + path + "\")"
-	w.WriteString("export const " + g.decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => v === null ? {} : " + decode + ";\n\n")
+	w.WriteString("export const " + decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => v === null ? {} : " + decode + ";\n\n")
 }
 
 // emitFieldDecodes writes the statements that decode fields from o into an
@@ -346,9 +346,9 @@ func (g *generator) reqDecode(f *fieldInfo, path string, used *usedIdents) strin
 	case kindEnum:
 		used.helper("reqOneOf")
 		used.enumUse(f.GoTypeName)
-		return "reqOneOf(o, \"" + wn + "\", " + g.enumConstName(f.GoTypeName) + at
+		return "reqOneOf(o, \"" + wn + "\", " + enumConstName(f.GoTypeName) + at
 	case kindStruct:
-		return g.decoderName(f.GoTypeName) + "(" + wholeRead(f, wn, path, used) + ")"
+		return decoderName(f.GoTypeName) + "(" + wholeRead(f, wn, path, used) + ")"
 	}
 	helper := primHelpers[f.Kind]
 	used.helper(helper)
@@ -376,10 +376,10 @@ func (g *generator) collectionDecode(f *fieldInfo, wn, path string, used *usedId
 	if f.mapRef() {
 		if f.refusesNull() || f.nullable() {
 			used.helper("asObject")
-			return g.decoderName(f.GoTypeName) + "(asObject(" + ownRead(wn, used) + ", \"" + path + "." + wn + "\"))"
+			return decoderName(f.GoTypeName) + "(asObject(" + ownRead(wn, used) + ", \"" + path + "." + wn + "\"))"
 		}
 		// The named map's own decoder reads null as empty.
-		return g.decoderName(f.GoTypeName) + "(" + wholeRead(f, wn, path, used) + ")"
+		return decoderName(f.GoTypeName) + "(" + wholeRead(f, wn, path, used) + ")"
 	}
 	read := ownRead(wn, used)
 	helper, empty := helperDecodeArray, "[]"
@@ -435,7 +435,7 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 	switch elem.Kind {
 	case kindSlice, kindMap:
 		if elem.mapRef() {
-			return g.decoderName(elem.GoTypeName)
+			return decoderName(elem.GoTypeName)
 		}
 		helper, empty := helperDecodeArray, "[]"
 		if elem.Kind == kindMap {
@@ -448,9 +448,9 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		}
 		return "(v) => v === null ? " + empty + " : " + decode
 	case kindStruct:
-		return g.decoderName(elem.GoTypeName)
+		return decoderName(elem.GoTypeName)
 	case kindEnum:
-		constName := g.enumConstName(elem.GoTypeName)
+		constName := enumConstName(elem.GoTypeName)
 		used.enumUse(elem.GoTypeName)
 		used.typeRef(elem.GoTypeName)
 		return "(v) => { const s = v as string; if (!" + constName + ".includes(s as never)) throw new globalThis.TypeError(\"invalid enum value: \" + s); return s as " + elem.GoTypeName + "; }"
@@ -872,7 +872,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	decoders := map[string]bool{}
 	types := map[string]bool{}
 	for _, ev := range events {
-		decoders[g.decoderName(ev.Data.Name)] = true
+		decoders[decoderName(ev.Data.Name)] = true
 		types[ev.Data.Name] = true
 	}
 	w.WriteString("import { " + strings.Join(slices.Sorted(maps.Keys(decoders)), ", ") + " } from \"" + moduleImport(decodersFile) + "\";\n")
@@ -888,7 +888,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 
 	w.WriteString("export const EVENT_DECODERS: { readonly [K in EventName]: Decoder<globalThis.Extract<EventFrame, { readonly event: K }>[\"data\"]> } = {\n")
 	for _, ev := range events {
-		w.WriteString("  " + tsLiteralKey(ev.Name) + ": " + g.decoderName(ev.Data.Name) + ",\n")
+		w.WriteString("  " + tsLiteralKey(ev.Name) + ": " + decoderName(ev.Data.Name) + ",\n")
 	}
 	w.WriteString("};\n\n")
 
@@ -896,7 +896,7 @@ func (g *generator) generateEvents(w *strings.Builder) {
 	w.WriteString("  switch (event) {\n")
 	for _, ev := range events {
 		lit := "\"" + tsStringLiteral(ev.Name) + "\""
-		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + g.decoderName(ev.Data.Name) + "(data) };\n")
+		w.WriteString("    case " + lit + ":\n      return { event: " + lit + ", data: " + decoderName(ev.Data.Name) + "(data) };\n")
 	}
 	w.WriteString("    default:\n      throw new globalThis.TypeError(`unknown event ${globalThis.JSON.stringify(event)}`);\n")
 	w.WriteString("  }\n")
@@ -919,7 +919,7 @@ func (g *generator) generateConstants(w *strings.Builder) {
 // generateValidators writes the validators module: the runtime helpers and
 // the Decoder<T> alias the generated decoders import. Its content does not
 // depend on the registry.
-func (g *generator) generateValidators(w *strings.Builder) {
+func generateValidators(w *strings.Builder) {
 	w.WriteString(headerComment)
 	w.WriteString(validatorsBody)
 }

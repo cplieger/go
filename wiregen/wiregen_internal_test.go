@@ -41,12 +41,11 @@ func checkNotContains(t *testing.T, label, out, bad string) {
 // nil-reflect.TypeOf fallback path.
 type markerIface interface{ marker() }
 
-// TestPathName_snakeCase pins (*generator).pathName's CamelCase/acronym →
+// TestPathName_snakeCase pins pathName's CamelCase/acronym →
 // snake_case conversion used for decoder path segments. Each row isolates one
 // case-boundary or acronym-boundary decision so the exact snake-casing is
 // observable.
 func TestPathName_snakeCase(t *testing.T) {
-	r := mustGenerator(t, &Registry{})
 	cases := []struct{ in, want string }{
 		{"Z", "z"},                    // lone uppercase is lowercased
 		{"aB", "a_b"},                 // lower→upper inserts underscore
@@ -63,17 +62,16 @@ func TestPathName_snakeCase(t *testing.T) {
 		{"fooBar", "foo_bar"},         // plain camelCase boundary
 	}
 	for _, c := range cases {
-		if got := r.pathName(c.in); got != c.want {
+		if got := pathName(c.in); got != c.want {
 			t.Errorf("pathName(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }
 
-// TestEnumConstName_screamingSnake pins (*generator).enumConstName, which
+// TestEnumConstName_screamingSnake pins enumConstName, which
 // converts a Go enum type name into the SCREAMING_SNAKE const identifier (with
 // a trailing "S") used for the runtime values array.
 func TestEnumConstName_screamingSnake(t *testing.T) {
-	r := mustGenerator(t, &Registry{})
 	cases := []struct{ in, want string }{
 		{"Ab", "ABS"},
 		{"Zb", "ZBS"},
@@ -84,7 +82,7 @@ func TestEnumConstName_screamingSnake(t *testing.T) {
 		{"aZb", "A_ZBS"}, // word break before 'Z', the upper bound
 	}
 	for _, c := range cases {
-		if got := r.enumConstName(c.in); got != c.want {
+		if got := enumConstName(c.in); got != c.want {
 			t.Errorf("enumConstName(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}

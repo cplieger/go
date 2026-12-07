@@ -1199,7 +1199,7 @@ func (e *astEngine) resolveNamedType(ut *types.Named, fi *fieldInfo) {
 		key, fullName, registered = e.gen.namedRef(ut)
 	}
 	if registered {
-		e.referenceRegistered(ut, key, fullName, codec, fi)
+		referenceRegistered(ut, key, fullName, codec, fi)
 		return
 	}
 	switch codec {
@@ -1276,7 +1276,7 @@ func (e *astEngine) resolveInline(ut *types.Named, fullName string, fi *fieldInf
 // A registered named map is referenced by name, as a registered struct is,
 // and keeps a map's null rules: Elem stays nil and the value's plan lives on
 // the registered type.
-func (e *astEngine) referenceRegistered(ut *types.Named, name, fullName string, codec codec, fi *fieldInfo) {
+func referenceRegistered(ut *types.Named, name, fullName string, codec codec, fi *fieldInfo) {
 	switch _, isMap := ut.Underlying().(*types.Map); {
 	case codec != codecPlain:
 		fi.refuse(fullName + " is registered, but " + codec.why())
@@ -1674,22 +1674,6 @@ func linesToJSDoc(lines []string) string {
 	}
 	b.WriteString(" */\n")
 	return b.String()
-}
-
-func typeKey(t types.Type) string {
-	switch ut := t.(type) {
-	case *types.Alias:
-		return typeKey(types.Unalias(ut))
-	case *types.Named:
-		if ut.Obj().Pkg() != nil {
-			return ut.Obj().Pkg().Path() + "." + ut.Obj().Name()
-		}
-		return ut.Obj().Name()
-	case *types.Basic:
-		return ut.Name()
-	default:
-		return t.String()
-	}
 }
 
 func basicKind(b *types.Basic) (kind wireKind, ts string) {

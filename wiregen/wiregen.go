@@ -503,7 +503,7 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 	render := map[string]func(*strings.Builder){
 		"types":       func(b *strings.Builder) { g.generateTypes(b, engine) },
 		"decoders":    func(b *strings.Builder) { g.generateDecoders(b, engine) },
-		"validators":  g.generateValidators,
+		"validators":  generateValidators,
 		"events":      g.generateEvents,
 		"constants":   g.generateConstants,
 		"client":      func(b *strings.Builder) { g.generateClient(b, args) },
