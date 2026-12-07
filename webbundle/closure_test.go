@@ -175,7 +175,7 @@ func TestBuildRefusesInputOutsideSrc(t *testing.T) {
 				symlink(t, c.Src, tc.link[0], tc.link[1])
 			}
 			buildRefused(t, c, tc.want...)
-			outMissing(t, c.Out)
+			unbuilt(t, c.Out)
 		})
 	}
 }
@@ -377,7 +377,7 @@ func TestBuildAllowHoldsTheClosure(t *testing.T) {
 			c.Entries[2].Allow = tc.allow
 			if tc.want != nil {
 				buildRefused(t, c, tc.want...)
-				outMissing(t, c.Out)
+				unbuilt(t, c.Out)
 				return
 			}
 			mustBuild(t, c)
@@ -655,7 +655,7 @@ func TestBuildJudgesOnlyTheFilesThatShip(t *testing.T) {
 			c.Entries[2].Allow, c.Entries[2].Forbid = tc.allow, tc.forbid
 			if tc.want != nil {
 				buildRefused(t, c, tc.want...)
-				outMissing(t, c.Out)
+				unbuilt(t, c.Out)
 				return
 			}
 			r := mustBuild(t, c)

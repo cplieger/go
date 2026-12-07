@@ -276,7 +276,7 @@ func TestBuildRefusesShellRenderDoesNotWriteBack(t *testing.T) {
 	}
 	c := newFixture(t, files{"index.html": shell})
 	buildRefused(t, c, "index.html", "read back")
-	outMissing(t, c.Out)
+	unbuilt(t, c.Out)
 }
 
 // parsedLinks counts the HTML link elements html.Parse builds from shell

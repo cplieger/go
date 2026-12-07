@@ -108,10 +108,11 @@ type Output struct {
 // Build builds c's tree into c.Out: the classic entries first, then the
 // module entries (which read the classic entries' served URLs through the
 // BUNDLE_URLS define), then the style entries, the shells with their logical
-// paths replaced, and bundle.json. The tree is built beside Out and swapped
-// in whole, so a refused or failed build leaves Out as it was; Out/.gitignore
-// is carried through byte for byte. Two builds of the same inputs write the
-// same bytes.
+// paths replaced, and bundle.json, written last. Build checks the config and
+// reads the shells, then clears Out but Out/.gitignore and writes into it: a
+// refusal before that leaves Out as it was, and a failure after it leaves
+// Out without bundle.json. Two builds of the same inputs write the same
+// bytes.
 func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once per build, and a value keeps the caller's config unshared
 	b, err := newBuild(&c)
 	if err != nil {
@@ -129,10 +130,7 @@ func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once
 		return Result{}, err
 	}
 	r, err := b.write(t, shells, named)
-	if err != nil {
-		return Result{}, errors.Join(err, t.discard())
-	}
-	if err := t.swap(); err != nil {
+	if err = errors.Join(err, t.root.Close()); err != nil {
 		return Result{}, err
 	}
 	return r, nil
@@ -173,9 +171,6 @@ type entriesBuilt struct {
 
 // write builds every entry into t and writes the shells and bundle.json.
 func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
-	if err := t.keepGitignore(); err != nil {
-		return Result{}, err
-	}
 	eb, err := b.buildEntries(t.dir)
 	if err != nil {
 		return Result{}, err

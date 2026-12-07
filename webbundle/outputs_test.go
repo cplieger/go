@@ -34,7 +34,7 @@ func TestBuildRefusesEmptyOutput(t *testing.T) {
 			t.Parallel()
 			c := newFixture(t, files{tc.path: tc.body})
 			buildRefused(t, c, string(tc.kind)+` entry "`+tc.entry+`"`, tc.path, "empty")
-			outMissing(t, c.Out)
+			unbuilt(t, c.Out)
 		})
 	}
 }

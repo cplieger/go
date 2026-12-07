@@ -2,6 +2,8 @@ package webbundle_test
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -198,7 +200,7 @@ func TestBuildRefusesBundleURLsReadOtherThanByName(t *testing.T) {
 			c := newFixture(t, fs)
 			c.Entries = append(c.Entries, webbundle.Entry{Name: "worker", Path: "src/worker.js", Kind: webbundle.Classic})
 			buildRefused(t, c, `"app"`, "BUNDLE_URLS.worker")
-			outMissing(t, c.Out)
+			unbuilt(t, c.Out)
 		})
 	}
 	for _, tc := range []struct{ name, read string }{
@@ -228,7 +230,7 @@ func TestBuildRefusesBundleURLsReadOtherThanByName(t *testing.T) {
 		})
 		c.Entries = append(c.Entries, webbundle.Entry{Name: "worker", Path: "src/worker.js", Kind: webbundle.Classic})
 		buildRefused(t, c, `"worker"`, "BUNDLE_URLS")
-		outMissing(t, c.Out)
+		unbuilt(t, c.Out)
 	})
 	t.Run("AStringOfTheName", func(t *testing.T) {
 		t.Parallel()
@@ -516,7 +518,9 @@ func TestBuildRefusesOutputOverLimit(t *testing.T) {
 	buildRefused(t, c, "64 MiB")
 }
 
-func TestBuildFailureKeepsLastTree(t *testing.T) {
+// Build checks the config and reads every shell before it clears Out, so a
+// refusal there leaves Out as the last build wrote it.
+func TestBuildRefusalBeforeWritingKeepsOut(t *testing.T) {
 	t.Parallel()
 	c := newFixture(t, nil)
 	mustBuild(t, c)
@@ -525,7 +529,7 @@ func TestBuildFailureKeepsLastTree(t *testing.T) {
 	writeFiles(t, c.Src, files{"index.html": strings.Replace(fixtureShell, "</body>", "<script>alert(1)</script></body>", 1)})
 	buildRefused(t, c, "index.html")
 	if after := readTree(t, c.Out); !maps.EqualFunc(good, after, bytes.Equal) {
-		t.Errorf("a failed build changed Out: %q, want %q", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(good)))
+		t.Errorf("a refused build changed Out: %q, want %q", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(good)))
 	}
 	entries, err := os.ReadDir(filepath.Dir(c.Out))
 	if err != nil {
@@ -536,7 +540,64 @@ func TestBuildFailureKeepsLastTree(t *testing.T) {
 		names = append(names, e.Name())
 	}
 	if want := []string{"static", "static-src"}; !slices.Equal(names, want) {
-		t.Errorf("Out's directory holds %q after a build and a failed build, want %q", names, want)
+		t.Errorf("Out's directory holds %q after a build and a refused build, want %q", names, want)
+	}
+}
+
+// A build that fails once it has cleared Out leaves no bundle.json, so
+// httpserver.SPA serves no part of the tree, and keeps Out/.gitignore.
+func TestBuildFailureWhileWritingLeavesNoBundle(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]func(t testing.TB, c *webbundle.Config){
+		"NoticeMissing": func(t testing.TB, c *webbundle.Config) {
+			if err := os.Remove(filepath.Join(c.Src, "node_modules/@cplieger/fixture-a/LICENSE.md")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		// bundle.json is written, then read back as SPA reads it.
+		"TreeSPARefuses": func(t testing.TB, c *webbundle.Config) {
+			writeFiles(t, c.Src, files{
+				"node_modules/@cplieger/fixture-a/package.json":   `{"name": "@cplieger/fixture-a", "version": "1.2.3", "type": "module", "main": ".dist/index.js"}`,
+				"node_modules/@cplieger/fixture-a/.dist/index.js": "export function greet(to) { console.log(\"hello\", to); }\n",
+				"node_modules/@cplieger/fixture-a/.dist/LICENSE":  "fixture-a dist licence\n",
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const ignore = "*\n!.gitignore\n"
+			c := newFixture(t, nil)
+			writeFiles(t, c.Out, files{".gitignore": ignore})
+			mustBuild(t, c)
+
+			edit(t, &c)
+			if _, err := webbundle.Build(c); err == nil {
+				t.Fatal("Build succeeded, want it to fail while writing")
+			}
+			unbuilt(t, c.Out)
+			if got := string(readFile(t, c.Out, ".gitignore")); got != ignore {
+				t.Errorf("after a failed build Out/.gitignore = %q, want %q", got, ignore)
+			}
+		})
+	}
+}
+
+// Build clears Out in place, so an Out naming a directory of Go source (the
+// package that embeds the tree, say) is refused before anything is removed.
+func TestBuildRefusesOutHoldingGoSource(t *testing.T) {
+	t.Parallel()
+	for name, file := range map[string]string{"AtTheRoot": "embed.go", "Nested": "internal/webui/webui.go"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := newFixture(t, nil)
+			writeFiles(t, c.Out, files{file: "package webui\n", "keep.txt": "kept\n"})
+			buildRefused(t, c, "Config.Out", file, ".go")
+			for name, want := range map[string]string{file: "package webui\n", "keep.txt": "kept\n"} {
+				if got := string(readFile(t, c.Out, name)); got != want {
+					t.Errorf("a refused build left Out/%s = %q, want %q", name, got, want)
+				}
+			}
+		})
 	}
 }
 
@@ -554,10 +615,15 @@ func TestBuildKeepsOutputGitignore(t *testing.T) {
 		}
 		readBundle(t, c.Out)
 
-		writeFiles(t, c.Src, files{"index.html": strings.Replace(fixtureShell, "<body>", `<body style="color: red">`, 1)})
-		buildRefused(t, c, "index.html")
+		writeFiles(t, c.Out, files{"assets/stale.js": "stale", "notes/old.txt": "old"})
+		mustBuild(t, c)
 		if got := string(readFile(t, c.Out, ".gitignore")); got != ignore {
-			t.Errorf("after a failed build Out/.gitignore = %q, want %q", got, ignore)
+			t.Errorf("after a rebuild Out/.gitignore = %q, want %q", got, ignore)
+		}
+		for _, stale := range []string{"assets/stale.js", "notes"} {
+			if _, err := os.Lstat(filepath.Join(c.Out, stale)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a rebuild left Out/%s (Lstat: %v)", stale, err)
+			}
 		}
 	})
 	t.Run("NotRegular", func(t *testing.T) {
@@ -579,17 +645,6 @@ func TestBuildKeepsOutputGitignore(t *testing.T) {
 	})
 }
 
-func TestBuildRemovesInterruptedTemporaryTree(t *testing.T) {
-	t.Parallel()
-	c := newFixture(t, nil)
-	left := filepath.Join(filepath.Dir(c.Out), ".static.webbundle-1234")
-	writeFiles(t, left, files{"assets/app-OLD.js": "stale"})
-	mustBuild(t, c)
-	if _, err := os.Lstat(left); !os.IsNotExist(err) {
-		t.Errorf("an interrupted build's temporary tree is still beside Out: %v", err)
-	}
-}
-
 func prefixed(prefix string, tree map[string][]byte) map[string][]byte {
 	out := make(map[string][]byte, len(tree))
 	for name, body := range tree {
@@ -598,7 +653,7 @@ func prefixed(prefix string, tree map[string][]byte) map[string][]byte {
 	return out
 }
 
-// Build reads its tree as httpserver.SPA will before swapping it in: a
+// Build reads its tree back as httpserver.SPA will: a
 // package's notice under a dot-directory would be listed at a path SPA
 // never serves.
 func TestBuildRefusesTreeSPACannotRead(t *testing.T) {
@@ -610,7 +665,7 @@ func TestBuildRefusesTreeSPACannotRead(t *testing.T) {
 		pkg + ".dist/LICENSE":  "fixture-a dist licence\n",
 	})
 	buildRefused(t, c, ".dist/LICENSE", "httpserver")
-	outMissing(t, c.Out)
+	unbuilt(t, c.Out)
 }
 
 // Out named through a symlink into Src would replace a directory of Src.
