@@ -109,31 +109,66 @@ func fakeModule(t *testing.T) string {
 	return dir
 }
 
-// fakeGo re-records golden.json on the UPDATE_GOLDEN run and calls onParity on
-// the other.
-func fakeGo(onParity func(stage string) error) goFunc {
-	return func(_ context.Context, dir string, env []string, _ ...string) error {
+// fakeGo re-records golden.json on the UPDATE_GOLDEN run and returns what
+// onParity returns on the other.
+func fakeGo(onParity func(stage string, env []string) ([]byte, error)) goFunc {
+	return func(_ context.Context, dir string, env []string, _ ...string) ([]byte, error) {
 		if slices.Contains(env, "UPDATE_GOLDEN=1") {
-			return os.WriteFile(filepath.Join(dir, filepath.FromSlash(goldenFile)), []byte(`{"a":"x"}`), 0o600)
+			return nil, os.WriteFile(filepath.Join(dir, filepath.FromSlash(goldenFile)), []byte(`{"a":"x"}`), 0o600)
 		}
-		return onParity(dir)
+		return onParity(dir, env)
 	}
 }
 
+// passed is go test -v output in which TestParity ran and passed.
+const passed = "=== RUN   TestParity\n--- PASS: TestParity (0.20s)\n    --- PASS: TestParity/true/a (0.01s)\nPASS\nok  \tgithub.com/cplieger/go/secretscan\t0.3s\n"
+
 func TestRegolden(t *testing.T) {
 	files := map[string][]byte{rulesFile: []byte("new rules"), pinnedFile: []byte("new pin")}
+	cli := gitleaks{path: filepath.Join(t.TempDir(), "gitleaks"), tag: "v8.30.1"}
+	pass := func(string, []string) ([]byte, error) { return []byte(passed), nil }
 	t.Run("untouched", func(t *testing.T) {
-		got, err := regolden(t.Context(), fakeModule(t), files, t.TempDir(), fakeGo(func(string) error { return nil }))
+		got, err := regolden(t.Context(), fakeModule(t), files, cli, fakeGo(pass))
 		if err != nil || string(got) != `{"a":"x"}` {
 			t.Errorf("regolden = %q, %v", got, err)
 		}
 	})
+	t.Run("names the binary and its tag", func(t *testing.T) {
+		var got []string
+		record := func(_ string, env []string) ([]byte, error) {
+			got = env
+			return []byte(passed), nil
+		}
+		if _, err := regolden(t.Context(), fakeModule(t), files, cli, fakeGo(record)); err != nil {
+			t.Fatal(err)
+		}
+		for _, kv := range []string{"SECRETSCAN_GITLEAKS=" + cli.path, "SECRETSCAN_GITLEAKS_VERSION=v8.30.1"} {
+			if !slices.Contains(got, kv) {
+				t.Errorf("the parity run's environment %q holds no %s", got, kv)
+			}
+		}
+	})
+	t.Run("asks for text output", func(t *testing.T) {
+		var got []string
+		record := func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+			if !slices.Contains(env, "UPDATE_GOLDEN=1") {
+				got = args
+			}
+			return fakeGo(pass)(ctx, dir, env, args...)
+		}
+		if _, err := regolden(t.Context(), fakeModule(t), files, cli, record); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(got, "-json=false") {
+			t.Errorf("the parity run's arguments %q hold no -json=false, so a GOFLAGS=-json hides its PASS line", got)
+		}
+	})
 	for _, path := range generated {
 		t.Run("tampered "+strings.ReplaceAll(path, "/", " "), func(t *testing.T) {
-			tamper := func(stage string) error {
-				return os.WriteFile(filepath.Join(stage, filepath.FromSlash(path)), []byte("tampered"), 0o600)
+			tamper := func(stage string, _ []string) ([]byte, error) {
+				return []byte(passed), os.WriteFile(filepath.Join(stage, filepath.FromSlash(path)), []byte("tampered"), 0o600)
 			}
-			_, err := regolden(t.Context(), fakeModule(t), files, t.TempDir(), fakeGo(tamper))
+			_, err := regolden(t.Context(), fakeModule(t), files, cli, fakeGo(tamper))
 			if err == nil || !strings.Contains(err.Error(), path+" changed") {
 				t.Errorf("regolden = %v, want a refusal naming %s", err, path)
 			}
@@ -141,11 +176,24 @@ func TestRegolden(t *testing.T) {
 	}
 	t.Run("parity disagrees", func(t *testing.T) {
 		disagree := errors.New("disagree")
-		_, err := regolden(t.Context(), fakeModule(t), files, t.TempDir(), fakeGo(func(string) error { return disagree }))
+		_, err := regolden(t.Context(), fakeModule(t), files, cli, fakeGo(func(string, []string) ([]byte, error) { return nil, disagree }))
 		if !errors.Is(err, disagree) {
 			t.Errorf("regolden = %v, want the parity error", err)
 		}
 	})
+	for _, tc := range []struct{ name, out string }{
+		{"parity skipped", "=== RUN   TestParity\n    secretscan_test.go:1: gitleaks is not on PATH\n--- SKIP: TestParity (0.00s)\nPASS\nok  \tgithub.com/cplieger/go/secretscan\t0.1s\n"},
+		{"no parity test", "testing: warning: no tests to run\nPASS\nok  \tgithub.com/cplieger/go/secretscan\t0.1s [no tests to run]\n"},
+		{"only a subtest passed", "    --- PASS: TestParity/true/a (0.01s)\nPASS\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := func(string, []string) ([]byte, error) { return []byte(tc.out), nil }
+			_, err := regolden(t.Context(), fakeModule(t), files, cli, fakeGo(out))
+			if err == nil || !strings.Contains(err.Error(), "TestParity did not pass") {
+				t.Errorf("regolden = %v, want a refusal saying TestParity did not pass", err)
+			}
+		})
+	}
 }
 
 // TestPropose checks that a move refuses a proposal whose files a provider
@@ -221,7 +269,7 @@ func TestGoCommand(t *testing.T) {
 		t.Skip("the stand-in is a shell script")
 	}
 	bin := t.TempDir()
-	script := "#!/bin/sh\nenv > env.out\n"
+	script := "#!/bin/sh\nenv > env.out\necho stdout\n"
 	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -230,8 +278,12 @@ func TestGoCommand(t *testing.T) {
 	t.Setenv("GH_TOKEN", "go-command-test-token")
 	t.Setenv("CI", "true")
 	dir := t.TempDir()
-	if err := goCommand(t.Context(), dir, []string{"GOWORK=off"}, "test"); err != nil {
+	stdout, err := goCommand(t.Context(), dir, []string{"GOWORK=off"}, "test")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if string(stdout) != "stdout\n" {
+		t.Errorf("goCommand returned %q, want go's standard output", stdout)
 	}
 	out, err := os.ReadFile(filepath.Join(dir, "env.out"))
 	if err != nil {
