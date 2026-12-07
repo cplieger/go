@@ -1,6 +1,6 @@
 # ssrf
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/ssrf.svg)](https://pkg.go.dev/github.com/cplieger/go/ssrf) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=ssrf%2Fgo.mod)](https://github.com/cplieger/go/blob/main/ssrf/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/ssrf/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/ssrf/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=ssrf%2Fgo.mod)](https://github.com/cplieger/go/blob/main/ssrf/go.mod)
 
 ssrf keeps your Go service's outbound requests off private networks and cloud metadata endpoints, by checking URLs before you fetch and every address at connect time.
 
@@ -21,7 +21,7 @@ Consider [Smokescreen](https://github.com/stripe/smokescreen) if you want a sepa
 ## Install
 
 ```sh
-go get github.com/cplieger/go/ssrf@latest
+go get github.com/cplieger/go/ssrf/v2@latest
 ```
 
 ## Usage
@@ -29,7 +29,7 @@ go get github.com/cplieger/go/ssrf@latest
 Check a URL, then fetch it through a client that checks every address and every redirect:
 
 ```go
-import "github.com/cplieger/go/ssrf"
+import "github.com/cplieger/go/ssrf/v2"
 
 if err := ssrf.ValidateURL("https://example.com/data.json"); err != nil {
     return err
@@ -70,9 +70,9 @@ if ssrf.IsPublicAddr(netip.MustParseAddr("8.8.8.8")) {
 - Validation: `ValidateURL`, `IsPublicHost`, `IsPublicAddr`, and `URLPolicy` with `NewURLPolicy` and its `Validate` and `WithLogger` methods.
 - Transport: `SafeTransport` with the options `WithAllowedPorts`, `WithAddressPolicy`, `WithResolver`, `WithDialer` and `WithLogger`, and the `TransportOption`, `AddressPolicy` and `Resolver` types.
 - Redirects: `SafeRedirectPolicy` and `URLPolicy.RedirectPolicy`, which check every hop and stop after 10.
-- Errors: `Error`, with its `Kind`, `Host`, `Msg` and `Err` fields, and the `ErrorKind` constants, whose `String` is the `reason` label the redirect and address-policy log lines carry. The transport's structural refusals and its disallowed-port refusal log finer labels of their own.
+- Errors: `Error`, with its `Kind` and `Msg` fields, its `Host()`, `Value()` and `Unwrap()` accessors and the `NewError` constructor for a caller's own typed refusal, the three operands behind the accessors so no default rendering of the error carries them, and the `ErrorKind` constants, whose `String` is the `reason` label the redirect and address-policy log lines carry. The transport's structural refusals and its disallowed-port refusal log finer labels of their own.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/ssrf).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/ssrf/v2).
 
 ## Validation reads the name, the transport checks the address
 
@@ -90,7 +90,7 @@ ssrf refuses a non-ASCII host instead of converting it, so convert an internatio
 
 The redirect policies refuse a hop with the hop's own `Kind`, such as `KindBadScheme`. The transport sets no proxy, so it ignores `HTTP_PROXY` and `HTTPS_PROXY` and connects to the destination itself.
 
-The validation functions log nothing. Each transport or redirect refusal logs one `Warn` line, with a bounded `reason` attribute and its untrusted values sanitized. Transport lines go to the logger you pass with `WithLogger`, and redirect lines to the one you pass with `URLPolicy.WithLogger`, or each to `slog`'s default logger. [The transport](docs/transport.md) covers the options, defaults and log lines.
+The validation functions log nothing. Each transport or redirect refusal logs one `Warn` line carrying a bounded `reason` attribute and counts, and no text the caller or the peer supplied. Transport lines go to the logger you pass with `WithLogger`, and redirect lines to the one you pass with `URLPolicy.WithLogger`, or each to `slog`'s default logger. [The transport](docs/transport.md) covers the options, defaults and log lines.
 
 ## Unsupported by design
 
@@ -107,6 +107,7 @@ The socket-time check uses a `net.Dialer` `Control` hook the way [safedialer](ht
 - [Error kinds](docs/errors.md) lists every `Kind` and the remedy each one asks for.
 - [Blocked address ranges](docs/blocked-ranges.md) lists every refused IPv4 and IPv6 range.
 - [Unsupported by design](docs/non-goals.md) lists the features left out on purpose, with the reasons.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Contributing
 

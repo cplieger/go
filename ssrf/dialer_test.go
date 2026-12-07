@@ -88,11 +88,11 @@ func TestADialFailureSaysWhatHappened(t *testing.T) {
 		wantInText string
 	}{
 		{"a non-public address is a refusal", &mockResolver{ips: []netip.Addr{netip.MustParseAddr("10.0.0.1")}}, isPublicAddr, "internal.example:443", true, "is not public"},
-		{"a disallowed port is a refusal", &mockResolver{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}}, isPublicAddr, "public.example:80", true, "port 80 is not allowed"},
+		{"a disallowed port is a refusal", &mockResolver{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}}, isPublicAddr, "public.example:80", true, "port is not allowed"},
 		{"an invalid address is a refusal", &mockResolver{}, isPublicAddr, "no-port", true, "invalid address"},
-		{"a failed lookup is not a refusal", &mockResolver{err: errors.New("server misbehaving")}, isPublicAddr, "gone.example:443", false, `DNS lookup failed for "gone.example": server misbehaving`},
-		{"an empty answer is not a refusal", &mockResolver{}, isPublicAddr, "empty.example:443", false, `no IPs resolved for "empty.example"`},
-		{"every address failing is not a refusal", &mockResolver{ips: loopbackIPs(1)}, allowAll, "down.example:1", false, `dial "down.example": all 1 addresses failed`},
+		{"a failed lookup is not a refusal", &mockResolver{err: errors.New("server misbehaving")}, isPublicAddr, "gone.example:443", false, "dial: DNS lookup failed"},
+		{"an empty answer is not a refusal", &mockResolver{}, isPublicAddr, "empty.example:443", false, "dial: no IPs resolved"},
+		{"every address failing is not a refusal", &mockResolver{ips: loopbackIPs(1)}, allowAll, "down.example:1", false, "dial: all 1 addresses failed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,8 +111,24 @@ func TestADialFailureSaysWhatHappened(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.wantInText) {
 				t.Errorf("dial(%s) = %q, want it to contain %q", tc.addr, err, tc.wantInText)
 			}
+			if host, _, splitErr := net.SplitHostPort(tc.addr); splitErr == nil && strings.Contains(err.Error(), host) {
+				t.Errorf("dial(%s) = %q, names the host", tc.addr, err)
+			}
 		})
 	}
+	t.Run("every address failing keeps the dial error reachable", func(t *testing.T) {
+		dial := safeDialContext(&net.Dialer{Timeout: time.Second}, allowAll, &mockResolver{ips: loopbackIPs(1)}, ports, nil)
+		_, err := dial(t.Context(), "tcp", "down.example:1")
+		if err == nil {
+			t.Fatal("dial(down.example:1) = nil error, want a failure")
+		}
+		if _, ok := errors.AsType[*net.OpError](err); !ok {
+			t.Errorf("dial(down.example:1) = %v, want the *net.OpError reachable through Unwrap", err)
+		}
+		if strings.Contains(err.Error(), "127.0.0.1") {
+			t.Errorf("dial(down.example:1) = %q, names the address", err)
+		}
+	})
 	t.Run("a failed lookup logs at Debug, not as a block", func(t *testing.T) {
 		var buf bytes.Buffer
 		swapDefaultLogger(t, slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
