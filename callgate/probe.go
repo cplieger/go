@@ -35,26 +35,30 @@ func (g *Gate) Probe(ctx context.Context, credential masked.Secret, fn func(cont
 		return false, err
 	}
 	cfg := g.config()
+	seen := callOf(g, nil, &cfg, false)
 	start := time.Now()
-	err = fn(context.WithValue(ctx, classKey, Person))
+	err = fn(context.WithValue(context.WithValue(ctx, classKey, Person), sentKey, seen))
 	took = time.Since(start)
-	switch {
-	case err == nil:
+	if err == nil {
 		result = resultOK
 		return g.clearRecord(ctx, &cfg, credential)
+	}
+	re, refused := errors.AsType[*RefusedError](err)
+	var a Answer
+	if !refused {
+		a = cfg.answer(err)
+	}
+	if a.Kind == Limited {
+		tr := seen.trail()
+		g.limit(a, &tr.last)
+	}
+	switch {
 	case ctx.Err() != nil:
 		result = resultCanceled
 		return false, ctx.Err()
-	}
-	if re, ok := errors.AsType[*RefusedError](err); ok {
+	case refused:
 		result = string(re.Code)
 		return false, err
-	}
-	a := cfg.answer(err)
-	if a.Kind == Limited {
-		g.mu.Lock()
-		g.hold(a)
-		g.unlock()
 	}
 	result = kindResult(a.Kind)
 	return false, err

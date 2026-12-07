@@ -2,6 +2,7 @@ package callgate_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -520,6 +521,60 @@ func TestHeldReadAfterAnsweredRead(t *testing.T) {
 		}
 		if called, err := ran(t, b, callgate.Background); !called {
 			t.Errorf("Background after five Calls refused upstream_held on their second read: err %v; want it run", err)
+		}
+	})
+}
+
+// TestLimitJoinedWithDeadline: a decoded limit joined with fn's own deadline
+// holds, through Call and Probe, and the caller still gets both errors.
+func TestLimitJoinedWithDeadline(t *testing.T) {
+	joined := func() error {
+		return errors.Join(limited(callgate.Answer{RetryAfter: time.Hour}), context.DeadlineExceeded)
+	}
+	for name, run := range map[string]func(*testing.T, *callgate.Gate, *callgate.Binding) error{
+		"call": func(t *testing.T, _ *callgate.Gate, b *callgate.Binding) error {
+			return b.Call(t.Context(), callgate.Person, returns(joined()))
+		},
+		"probe": func(t *testing.T, g *callgate.Gate, _ *callgate.Binding) error {
+			_, err := g.Probe(t.Context(), secret("key-a"), returns(joined()))
+			return err
+		},
+	} {
+		inBubble(t, name, func(t *testing.T) {
+			g := newGate(t, newStore())
+			b := g.Bind(secret("key-a"))
+			start := time.Now()
+			err := run(t, g, b)
+			if _, limit := errors.AsType[*upErr](err); !limit || !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("the joined call answered %v, want the limit and the deadline", err)
+			}
+			_, err = ran(t, b, callgate.Person)
+			refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Hour))
+		})
+	}
+}
+
+// TestClassifyPanicClosesBody: a Classify that panics on an attempt's status
+// still leaves the response body closed.
+func TestClassifyPanicClosesBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		unchecked := func(err error) callgate.Answer {
+			return err.(*upErr).a //nolint:errorlint,forcetypeassert // the unchecked assertion under test
+		}
+		g := newGate(t, newStore(), func(c *callgate.Config) { c.Classify = unchecked })
+		body := &closeBody{}
+		up := &scripted{answer: func(r *http.Request) *http.Response { return reply(r, http.StatusNotFound, nil, body) }}
+		client := &http.Client{Transport: g.Wrap(up)}
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("the classifier's panic did not reach the caller")
+				}
+			}()
+			_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/missing") })
+		}()
+		if !body.closed {
+			t.Error("the response body was left open after the classifier panicked")
 		}
 	})
 }

@@ -153,20 +153,6 @@ func TestProbeLearnsOnlyLimited(t *testing.T) {
 		_, err := ran(t, g.Bind(secret("key-a")), callgate.Person)
 		refusedUntil(t, err, "upstream_held", start.Add(10*time.Minute))
 	})
-	inBubble(t, "caller_left", func(t *testing.T) {
-		g := newGate(t, newStore())
-		ctx, cancel := context.WithCancel(t.Context())
-		_, err := g.Probe(ctx, secret("key-a"), func(context.Context) error {
-			cancel()
-			return limited(callgate.Answer{RetryAfter: time.Hour})
-		})
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("Probe whose caller left returned %v", err)
-		}
-		if called, _, err := probe(t, g, "key-a", nil); !called || err != nil {
-			t.Errorf("after a left Probe: ran %v, err %v; want no hold", called, err)
-		}
-	})
 }
 
 func TestProbePassEndsCooldown(t *testing.T) {

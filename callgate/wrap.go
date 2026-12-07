@@ -10,12 +10,12 @@ import (
 
 // Wrap returns the per-attempt round tripper over next: Admit for an
 // *http.Request, its pool from Config.PoolOf, its write fact from
-// Config.WriteOf and its write-cap count from WriteCap.Mutates. It first
-// refuses a redirect that changes a write's method and an attempt outside
-// Config.Destinations, then sends nowhere what Admit refuses (docs/write-cap.md
-// orders the rules). A sent attempt's time counts at its body's end or its
-// transport error. next and the client over it must not retry: the gate's
-// hold is the retry policy.
+// Config.WriteOf and its write-cap count from WriteCap.Mutates, after
+// refusing a write's method-changing redirect and an attempt outside
+// Config.Destinations (docs/write-cap.md). A sent attempt's time counts at its
+// body's end or its transport error. next and its client must not retry, the
+// gate's hold being the retry policy: [http.Transport] resends on a failed
+// reused HTTP/1 connection and retries HTTP/2 streams (docs/actions.md).
 func (g *Gate) Wrap(next http.RoundTripper) http.RoundTripper {
 	return &gateTransport{g: g, next: next}
 }
@@ -28,12 +28,16 @@ type gateTransport struct {
 func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	g := t.g
 	cfg := g.config()
+	seen := g.attemptsOf(r.Context())
+	poolOf := cfg.PoolOf
+	if seen != nil {
+		poolOf = seen.poolOf
+	}
 	var at Attempt
-	if cfg.PoolOf != nil {
-		at.Pool = cfg.PoolOf(r)
+	if poolOf != nil {
+		at.Pool = poolOf(r)
 	}
 	at.Write, at.Known = cfg.writeOf(r)
-	seen := g.attemptsOf(r.Context())
 	// net/http sets r.Response only on a redirect it follows.
 	rewritten := r.Response != nil && r.Response.Request != nil && r.Method != r.Response.Request.Method
 	if seen != nil {
@@ -47,7 +51,15 @@ func (t *gateTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	resp, err := t.next.RoundTrip(r)
+	// A Classify that panics in answered leaves resp to no caller.
+	handed := false
+	defer func() {
+		if !handed && resp != nil {
+			_ = resp.Body.Close()
+		}
+	}()
 	a.answered(resp, err)
+	handed = true
 	if err != nil {
 		a.count()
 		return nil, err
