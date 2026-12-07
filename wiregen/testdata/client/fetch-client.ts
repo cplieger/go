@@ -27,6 +27,7 @@ export interface EndpointSpec<S extends number = number, M extends HttpMethod = 
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: { readonly kind: "json"; readonly value: unknown };
   readonly answers: Readonly<Record<S, AnswerShape>>;
+  readonly setsAccount?: true;
   readonly ifNoneMatch?: undefined;
   readonly codes: readonly string[];
   readonly noEffect: readonly string[];
@@ -102,10 +103,13 @@ function sfString(v: string): string | undefined {
 
 // What a call sends from the live spec and its options, or undefined for
 // one rule 1 makes invalid: a body that does not serialize, a Keyed spec
-// without a well-formed key, a key on any other spec, an expect no
-// sf-string holds.
+// without a well-formed key, a key on any other spec, setsAccount beside
+// replay, an expect no sf-string holds.
 function requestOf(spec: StorableSpec | undefined, opts: RequestOpts | undefined): Sent | undefined {
   if (spec === undefined || (spec.replay === undefined) !== (opts?.key === undefined)) {
+    return undefined;
+  }
+  if (spec.setsAccount !== undefined && spec.replay !== undefined) {
     return undefined;
   }
   const headers: Record<string, string> = { ...spec.headers };

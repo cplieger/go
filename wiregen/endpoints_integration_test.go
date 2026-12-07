@@ -376,12 +376,12 @@ console.log(JSON.stringify({
 `
 
 // TestEndpointSpecShape holds each fixture row's request() to the client
-// contract's EndpointSpec, member by member: method, path, operation, headers,
-// a body only on a JSON-request row, answers per declared 2xx status (none on
-// a redirect row: rule 1 refuses one outside 2xx), ifNoneMatch only from the
-// validator argument, codes, noEffect and preLookup as the codes the
-// catalog flags NoEffect and PreLookup, each in union order, and replay as a Keyed row's PolicyOf window in milliseconds. Only owned and
-// removed members are checked, so a member a later contract adds fails none.
+// contract's EndpointSpec, member by member: answers per 2xx status (none on
+// a redirect row, rule 1), ifNoneMatch only from the validator argument,
+// noEffect and preLookup as the catalog's flags in union order, replay as a
+// Keyed row's PolicyOf window in milliseconds, and no setsAccount, since no
+// row here is SetsCredential. Only owned and removed members are checked,
+// so a member a later contract adds fails none.
 func TestEndpointSpecShape(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("notes.list", "notes.save", "notes.remove", "notes.recent", "archive.export", "keys.rotate"))
 	r := tableRegistry(t, d)
@@ -474,7 +474,7 @@ func TestEndpointSpecShape(t *testing.T) {
 
 // specOwned are the EndpointSpec members a descriptor writes today: each
 // is compared with the case's want, and absent when the want has none.
-var specOwned = []string{"method", "path", "operation", "headers", "body", "answers", "ifNoneMatch", "codes", "noEffect", "preLookup", "replay"}
+var specOwned = []string{"method", "path", "operation", "headers", "body", "answers", "ifNoneMatch", "codes", "noEffect", "preLookup", "replay", "setsAccount"}
 
 // specRemoved are members earlier clients wrote that the contract dropped;
 // none may come back.

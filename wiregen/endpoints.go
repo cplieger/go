@@ -118,6 +118,9 @@ type endpoint struct {
 	Kind        endpointKind
 	ifMatch     bool
 	conditional bool
+	// setsAccount is the row's SetsCredential: its answer can set or clear
+	// the session, which its spec tells the transport.
+	setsAccount bool
 }
 
 // securityRequirement is one OpenAPI Security Requirement Object
@@ -322,8 +325,12 @@ func (e *endpoint) claimIdents(taken map[string]string) error {
 	return nil
 }
 
-// hasFunction reports whether the client emits a function for e.
-func (e *endpoint) hasFunction() bool { return e.Kind == endpointJSON || e.Kind == endpointRaw }
+// hasFunction reports whether the client emits a function for e. A
+// SetsCredential GET, an OIDC callback, is reached only by a navigation.
+func (e *endpoint) hasFunction() bool {
+	navigated := e.setsAccount && e.Method == http.MethodGet
+	return (e.Kind == endpointJSON || e.Kind == endpointRaw) && !navigated
+}
 
 // validateEndpoint checks one endpoint's own fields.
 func validateEndpoint(e *endpoint) error {
@@ -1153,6 +1160,9 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		w.WriteString("      body: { kind: \"json\", value: args.body },\n")
 	}
 	w.WriteString("      answers: " + answersLiteral(e) + ",\n")
+	if e.setsAccount {
+		w.WriteString("      setsAccount: true,\n")
+	}
 	if e.conditional {
 		// The member is absent, not undefined, when the page holds no copy.
 		w.WriteString("      ...(" + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + " }),\n")

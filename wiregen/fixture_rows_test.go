@@ -58,6 +58,19 @@ func extraRows() []httpwire.Endpoint {
 			Response: reflect.TypeFor[table.KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
 			Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}, PersonOnly: true, RecentAuth: true},
 		},
+		{
+			Name: "session.signIn", Method: http.MethodPost, Path: "/session", Summary: "Sign in", Description: "Signs in and sets the session cookie.",
+			Request: reflect.TypeFor[table.Registration](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"},
+			Access: httpwire.Access{Class: httpwire.Public}, SetsCredential: true,
+		},
+		{
+			Name: "session.callback", Method: http.MethodGet, Path: "/session/callback", Summary: "Finish signing in", Description: "Sets the session cookie and redirects home.",
+			Kind: httpwire.Redirect, Status: http.StatusSeeOther, Access: httpwire.Access{Class: httpwire.Public}, SetsCredential: true,
+		},
+		{
+			Name: "session.ticket", Method: http.MethodGet, Path: "/session/ticket", Summary: "Redeem a ticket", Description: "Sets the session cookie a mailed link carries.",
+			Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: httpwire.Access{Class: httpwire.Public}, SetsCredential: true,
+		},
 	}
 }
 

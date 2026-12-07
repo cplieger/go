@@ -214,6 +214,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		windowMs:    windowMs(row),
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,
+		setsAccount: row.SetsCredential,
 	}
 	if row.Feed {
 		e.Extensions["x-feed"] = map[string]any{"version": feedwire.Version}

@@ -51,7 +51,7 @@ func transportClient(t *testing.T, r *testRegistry, transport, main string, opts
 // keyMain calls Keyed and unkeyed rows with and without a key, after a
 // prelude that defines sends() and lastHeaders() over one transport, and
 // prints each result and the headers that went out.
-const keyMain = `import { jobsStart, notesRead, notesSave } from "./client.gen.ts";
+const keyMain = `import { jobsStart, jobsStartEndpoint, notesRead, notesSave } from "./client.gen.ts";
 const show = (r: { ok: boolean; status: number; failure?: string }): string => JSON.stringify({ ok: r.ok, status: r.status, failure: r.failure });
 const K = "00000000-0000-4000-8000-000000000000";
 const args = { body: { kind: "x" } };
@@ -75,6 +75,7 @@ const refused = [
   ["a key on an unkeyed write", () => notesSave(save, { key: K })],
   ["a key on a read", () => notesRead({ id: "n1" }, { key: K })],
   ["an expect no sf-string holds", () => jobsStart(args, { key: K, expect: "a\u0001" })],
+  ["setsAccount with replay", () => clientRequest({ ...jobsStartEndpoint.request(args)!, setsAccount: true }, jobsStartEndpoint.decode, { key: K })],
 ];
 for (const [name, call] of refused) {
   console.log(name, show(await call()));
@@ -85,12 +86,12 @@ console.log(sends() - before);
 // keyPreludes set up each testdata transport for keyMain: the recording
 // one answers from its responder, the fetch one through a stub fetch.
 var keyPreludes = map[string]string{
-	"api-client.ts": `import { json, marked, recorded, respondWith, sentHeaders } from "./api-client.ts";
+	"api-client.ts": `import { clientRequest, json, marked, recorded, respondWith, sentHeaders } from "./api-client.ts";
 respondWith(() => marked(json({ status: 202, body: { id: "j1" } })));
 const sends = (): number => recorded.length;
 const lastHeaders = (): Headers | undefined => sentHeaders.at(-1);
 `,
-	"fetch-client.ts": `import { useFetch } from "./fetch-client.ts";
+	"fetch-client.ts": `import { clientRequest, useFetch } from "./fetch-client.ts";
 const WIRE = "0123456789abcdef";
 const sent: Headers[] = [];
 useFetch(async (_url, init) => {
@@ -105,8 +106,9 @@ const lastHeaders = (): Headers | undefined => sent.at(-1);
 // TestKeyedRowSendsKey: a Keyed row's function sends opts.key as an
 // sf-string Idempotency-Key and opts.expect as Account-Expect; a Keyed call
 // without a well-formed key (22 to 255 base64url characters), an unkeyed
-// call with one and an expect no sf-string holds are invalid with nothing
-// sent (client-contract rule 1, "The expected account"; RFC 9651 3.3.3).
+// call with one, an expect no sf-string holds and a spec with both
+// setsAccount and replay are invalid with nothing sent (client-contract
+// rule 1, "The expected account"; RFC 9651 3.3.3).
 func TestKeyedRowSendsKey(t *testing.T) {
 	invalid := ` {"ok":false,"status":0,"failure":"invalid"}`
 	want := []string{
@@ -124,6 +126,7 @@ func TestKeyedRowSendsKey(t *testing.T) {
 		"a key on an unkeyed write" + invalid,
 		"a key on a read" + invalid,
 		"an expect no sf-string holds" + invalid,
+		"setsAccount with replay" + invalid,
 		"0",
 	}
 	for _, transport := range transportFiles {
