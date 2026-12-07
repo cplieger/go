@@ -215,7 +215,11 @@ export function exactSafeInteger(token: string): number | undefined {
   if (digits === "") {
     return 0;
   }
-  const trimmed = digits.replace(/0+$/, "");
+  let end = digits.length;
+  while (digits.charCodeAt(end - 1) === 48) {
+    end--;
+  }
+  const trimmed = digits.slice(0, end);
   const sign = m[4] === "-" ? -1 : 1;
   const exp = sign * Number(expDigits) - frac.length + (digits.length - trimmed.length);
   if (exp < 0 || exp > MAX_EXPONENT || trimmed.length + exp > 16) {
