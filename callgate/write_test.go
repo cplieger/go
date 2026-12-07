@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // githubWrites is forge-scout's write cap: 400 an hour and 60 a minute.
