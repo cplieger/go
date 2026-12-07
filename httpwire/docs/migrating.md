@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, and makes every bound method state both ends.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, makes every bound method state both ends, and hashes the document's bytes as they are into `Wire-Version`.
 
 ### Source
 
@@ -31,6 +31,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 6. A `Stream` row no longer publishes `held_limit`; only a `Held` row does. `held_limit`'s remediation is "Wait for an open request to end, then retry.". Regenerate the document and the generated client.
 7. A string value shorter than its type's `Bytes` lower end answers its part's refusal code with field code `range` and a `range` of `of: "bytes"` naming both ends; a too-long one names both ends too, where its `min` was 0. A query list with fewer values than its `Count` lower end answers `bad_query` with one `range` entry for the list, `of: "items"`; its document parameter now states `minItems`. A string's schema states `x-min-bytes` when its lower end is above zero. Regenerate the document and the generated client.
 8. A `,string` integer member whose text is not one decimal spelling, and an integer map key that is not one, answer field code `malformed`, where they answered `pattern`. A body value or member the document allows but the row's Go type refuses now answers `invalid_body`, and one the document refused but the Go type takes reaches the handler; every other refusal keeps its code.
+9. `Wire-Version` is the first 16 hex characters of the SHA-256 of the committed document's bytes, with no normal form: a release that changes only a description, the `info` object, a remediation or the layout now changes it, and an open client reloads once on `wire_mismatch`. A Go caller sending a `Wire-Version` it computed from a document rebuilds against the new one.
 
 ### Stored state
 

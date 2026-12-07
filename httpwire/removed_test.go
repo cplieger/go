@@ -268,3 +268,24 @@ func TestSchemaInterpreterIsGone(t *testing.T) {
 		}
 	}
 }
+
+// Wire-Version hashes the committed bytes, so nothing normalizes a document
+// first.
+func TestWireVersionNormalFormIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"normalizer", "dropDocs", "member", "eachMember", "eachItem", "normDocument", "normComponents",
+		"normServer", "normPathItem", "normOperation", "normCallback", "normParameter", "normRequestBody",
+		"normResponse", "normHeader", "normMedia", "normEncoding", "normSchema",
+		"subschemaKeywords", "subschemaListKeywords", "subschemaMapKeywords",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	for _, file := range []string{"wireversion_fuzz_test.go", "testdata/openapi/wireversion.json"} {
+		if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still exists", file)
+		}
+	}
+}
