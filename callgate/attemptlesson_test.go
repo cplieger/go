@@ -47,7 +47,8 @@ func poolHeld(t *testing.T, g *callgate.Gate, pool string, until time.Time) {
 
 // TestHoldCheckedAtGrant: an attempt that passed the hold check before
 // another call's 429 was read, while its write commits or while that 429's
-// classifier runs, is refused at its grant and never sent.
+// classifier runs, is refused at its grant and never sent. A write refused
+// there stays counted in the write cap's window until the window passes.
 func TestHoldCheckedAtGrant(t *testing.T) {
 	up := func() *scripted {
 		return &scripted{answer: func(r *http.Request) *http.Response {
@@ -81,6 +82,18 @@ func TestHoldCheckedAtGrant(t *testing.T) {
 		refusedUntil(t, <-got, callgate.CodeHeld, start.Add(time.Minute))
 		if sent := u.sends(); !slices.Equal(sent, []string{"/read"}) {
 			t.Errorf("upstream received %v, want only /read: the write committed during the hold was sent", sent)
+		}
+		if n := len(bs.writes()); n != 1 {
+			t.Errorf("the store holds %d writes after the refused grant, want 1: the committed unit stays counted", n)
+		}
+		time.Sleep(time.Hour + time.Second)
+		if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return send(ctx, rt, http.MethodPost, "", nil)
+		}); err != nil {
+			t.Fatalf("a write once the window passed = %v, want it sent", err)
+		}
+		if n := len(bs.writes()); n != 1 {
+			t.Errorf("the store holds %d writes once the window passed, want 1: the refused unit outlived its window", n)
 		}
 	})
 	inBubble(t, "classification_running", func(t *testing.T) {
