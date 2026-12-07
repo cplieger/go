@@ -83,9 +83,12 @@ func (a *Admitted) answered(resp *http.Response, err error) {
 	if se == nil {
 		return
 	}
-	if l := a.classify(se); l.Kind == Limited {
+	switch l := a.classify(se); {
+	case l.Kind == Limited:
 		a.g.holdNow(l)
-	} else if s.lesson.Kind == Limited {
+	case s.lesson.Kind == Limited && s.lesson.Pool != "" && s.lesson.RetryAfter == 0:
+		a.g.holdPool(s.lesson.Pool)
+	case s.lesson.Kind == Limited:
 		a.g.holdNow(s.lesson)
 	}
 }

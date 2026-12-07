@@ -20,6 +20,9 @@ type Gate struct {
 	moved groupHold
 	// lastStart is the latest Background start, which Spacing counts from.
 	lastStart time.Time
+	// turn is held by the one Background call without priority that paces
+	// and waits for its slot, so those calls start in arrival order.
+	turn slots
 	// respaced closes at each Reconfigure, so a paced wait reads the new
 	// Spacing; Reconfigure replaces it.
 	respaced chan struct{}
@@ -166,7 +169,7 @@ func New(cfg Config) (*Gate, error) { //nolint:gocritic // hugeParam: read once 
 // storeName, in grp when not nil.
 func build(cfg *Config, name, storeName string, grp *group) *Gate {
 	stop := make(chan struct{})
-	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, name: name, storeName: storeName, group: grp, stop: stop, records: make(chan struct{}, 1), respaced: make(chan struct{}), unstored: map[[32]byte]*disableSave{}}
+	g := &Gate{holds: map[string]time.Time{}, slots: slots{free: maxInFlight, stop: stop}, turn: slots{free: 1, stop: stop}, name: name, storeName: storeName, group: grp, stop: stop, records: make(chan struct{}, 1), respaced: make(chan struct{}), unstored: map[[32]byte]*disableSave{}}
 	g.set(cfg)
 	if cfg.WriteCap != nil {
 		g.writeStore = cfg.WriteCap.Store

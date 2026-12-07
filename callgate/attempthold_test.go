@@ -203,6 +203,34 @@ func TestLimitHoldsAtHeaders(t *testing.T) {
 		refusal(t, err, callgate.CodeHeld)
 		notSent(t, up, "/other")
 	})
+	inBubble(t, "classify_limited_while_body_drains", func(t *testing.T) {
+		release := make(chan struct{})
+		up := &scripted{answer: func(r *http.Request) *http.Response {
+			if r.URL.Path == "/unavailable" {
+				pr, pw := io.Pipe()
+				go func() { <-release; _ = pw.Close() }()
+				return reply(r, http.StatusServiceUnavailable, nil, pr)
+			}
+			return reply(r, http.StatusOK, nil, nil)
+		}}
+		unavailable := func(err error) callgate.Answer {
+			if se, ok := errors.AsType[*httpclient.StatusError](err); ok && se.Code == http.StatusServiceUnavailable {
+				return callgate.Answer{Kind: callgate.Limited, Status: se.Code, RetryAfter: time.Minute}
+			}
+			return classify(err)
+		}
+		g := newGate(t, newStore(), func(c *callgate.Config) { c.Classify = unavailable })
+		b, client := g.Bind(secret("key-a")), &http.Client{Transport: g.Wrap(up)}
+		start := time.Now()
+		go func() {
+			_ = b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/unavailable") })
+		}()
+		synctest.Wait()
+		err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/other") })
+		close(release)
+		refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Minute))
+		notSent(t, up, "/other")
+	})
 	inBubble(t, "same_call_after_its_429", func(t *testing.T) {
 		up := &scripted{answer: func(r *http.Request) *http.Response {
 			if r.URL.Path == "/robots.txt" {
@@ -239,6 +267,18 @@ func TestLimitHoldsAtHeaders(t *testing.T) {
 		admitted(t, t.Context(), g, read).Done(true, http.StatusTooManyRequests)
 		_, err := g.Admit(t.Context(), read)
 		refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Minute))
+	})
+	inBubble(t, "admitted_done_holds_its_pool_alone", func(t *testing.T) {
+		g := newGate(t, newStore(), hookFed)
+		core, search := callgate.Attempt{Known: true, Pool: "core"}, callgate.Attempt{Known: true, Pool: "search"}
+		start := time.Now()
+		admitted(t, t.Context(), g, core).Done(true, http.StatusTooManyRequests)
+		_, err := g.Admit(t.Context(), core)
+		refusedUntil(t, err, callgate.CodeHeld, start.Add(time.Minute))
+		admitted(t, t.Context(), g, search).Done(true, http.StatusOK)
+		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Person); !called || err != nil {
+			t.Errorf("a call during core's hold: ran %v, err %v, want it run", called, err)
+		}
 	})
 }
 

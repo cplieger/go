@@ -21,8 +21,9 @@ type Config struct {
 	// Classify reads every error a call function returns; a nil error is
 	// never passed. It also reads each attempt's non-2xx status as an
 	// *httpclient.StatusError once its headers arrive, and only a Limited
-	// answer there is acted on, at once; a 429 it answers otherwise is
-	// held for its Retry-After on the attempt's pool. Required.
+	// answer there is acted on, at once. A 429 it answers otherwise holds
+	// the attempt's pool for its Retry-After, or with none for the curve's
+	// current step; with no pool it holds the whole service. Required.
 	Classify func(err error) Answer
 	// Disables holds the refused-credential record across restarts.
 	// Required. Reconfigure tells it from another store with ==, so it is a

@@ -116,6 +116,20 @@ func (g *Gate) holdNow(a Answer) {
 	g.unlock()
 }
 
+// holdPool holds pool alone for the curve's current step, neither stepping
+// the curve nor owing a trial: an attempt's limit with no stated end, which
+// the call's own answer may still widen when it returns.
+func (g *Gate) holdPool(pool string) {
+	g.mu.Lock()
+	now := time.Now()
+	maps.DeleteFunc(g.holds, func(_ string, u time.Time) bool { return !u.After(now) })
+	if end := now.Add(curve(g.holdStep)); end.After(g.holds[pool]) {
+		g.holds[pool] = end
+	}
+	g.publish(now)
+	g.unlock()
+}
+
 // holdEnd is the pool a holds and the hold's end. One with no stated end
 // holds the whole service on the curve and owes a trial, or, meeting a
 // running whole-service hold, owes the trial at that hold's end; a

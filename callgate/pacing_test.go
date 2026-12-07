@@ -312,6 +312,32 @@ func TestPaceFromRealStart(t *testing.T) {
 			t.Errorf("Background starts = %v, want %v (slots free at 12s, Spacing 10s)", starts, want)
 		}
 	})
+	inBubble(t, "queued_in_order", func(t *testing.T) {
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = 10 * time.Second }).Bind(secret("key-a"))
+		start := time.Now()
+		var mu sync.Mutex
+		var order []int
+		var at []time.Duration
+		var wg sync.WaitGroup
+		for i := range 6 {
+			wg.Go(func() {
+				_ = b.Call(t.Context(), callgate.Background, func(context.Context) error {
+					mu.Lock()
+					order, at = append(order, i), append(at, time.Since(start))
+					mu.Unlock()
+					return nil
+				})
+			})
+			time.Sleep(time.Second)
+		}
+		wg.Wait()
+		if want := []int{0, 1, 2, 3, 4, 5}; !slices.Equal(order, want) {
+			t.Errorf("Background calls started in order %v, want %v (arrival order)", order, want)
+		}
+		if want := []time.Duration{0, 10 * time.Second, 20 * time.Second, 30 * time.Second, 40 * time.Second, 50 * time.Second}; !slices.Equal(at, want) {
+			t.Errorf("Background starts = %v, want %v", at, want)
+		}
+	})
 	respaced := func(t *testing.T, from, to time.Duration, waiter bool) time.Duration {
 		st := newStore()
 		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = from })

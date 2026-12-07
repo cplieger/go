@@ -79,19 +79,24 @@ func (s *slots) release() {
 type start struct{ at, prev time.Time }
 
 // takeSlot waits for one of the service's slots and, for a Background call,
-// for its start, which it returns.
+// for its start, which it returns. A Background call without priority waits
+// for the turn first and holds it until it returns.
 func (g *Gate) takeSlot(ctx context.Context, c Class, first bool) (start, error) {
+	if c != Background {
+		return start{}, g.slots.acquire(ctx, first)
+	}
+	if !first {
+		if err := g.turn.acquire(ctx, false); err != nil {
+			return start{}, err
+		}
+		defer g.turn.release()
+	}
 	for {
-		if c == Background {
-			if err := g.pace(ctx); err != nil {
-				return start{}, err
-			}
+		if err := g.pace(ctx); err != nil {
+			return start{}, err
 		}
 		if err := g.slots.acquire(ctx, first); err != nil {
 			return start{}, err
-		}
-		if c != Background {
-			return start{}, nil
 		}
 		if s, ok := g.begin(); ok {
 			return s, nil
