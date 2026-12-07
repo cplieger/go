@@ -165,7 +165,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		if answerOf(r.Context()) == "panic" {
 			panic("archive failed")
 		}
-		if err := httpwire.RequirePerson(r.Context(), httpwire.PersonAccountsArchive); err != nil {
+		if err := httpwire.RequirePerson(r.Context(), "accounts_archive"); err != nil {
 			e, _ := err.(*httpwire.Error)
 			f.catalog.WriteError(w, r, e)
 			return

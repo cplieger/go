@@ -113,7 +113,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 		"a guard's Person error": {func(t *testing.T) []string {
 			sink := &logSink{}
 			pc := newPersonCase(t, httpwire.WithLogger(slog.New(sink)))
-			pc.action = httpwire.PersonSecretRetarget
+			pc.action = "secret_retarget"
 			answer(pc.api, request(http.MethodPost, "/api/settings", "", "Principal", "nobody"))
 			return sink.all()
 		}, []string{"ERROR", "row=settings.save", "error_type=*errors.errorString"}},

@@ -124,3 +124,18 @@ func TestOpenCheckIsGone(t *testing.T) {
 		}
 	}
 }
+
+// A person action is named by the row that lists it, so httpwire holds no
+// set of names.
+func TestPersonActionConstantsAreGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"PersonSignInMethods", "PersonTrustedProxies", "PersonKeyRotate",
+		"PersonAdminAccount", "PersonSecretRetarget", "PersonAccountsArchive",
+		"wholeRowActions", "inRowActions", "isInRowAction",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}

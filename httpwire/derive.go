@@ -38,11 +38,6 @@ var (
 	everyRowUnion = []httpserver.ErrorCode{codeAccounts, codeMaintenance, "host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod, codeAccountMismatch}
 )
 
-var (
-	wholeRowActions = []string{PersonSignInMethods, PersonTrustedProxies, PersonKeyRotate}
-	inRowActions    = []string{PersonAdminAccount, PersonSecretRetarget, PersonAccountsArchive}
-)
-
 // Derive runs every table check that needs no binding and returns a copy of
 // t with each row's Errors filled and MaxBody defaulted. Its error lists
 // every refusal at once, each naming its row, owner, source or kind.
@@ -141,7 +136,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	u.addIf(write, writeUnion...)
 	if len(ep.PersonActions) > 0 {
 		u.add(codePerson)
-		if guardCodes != nil && slices.ContainsFunc(ep.PersonActions, isInRowAction) {
+		if guardCodes != nil && !ep.Access.PersonOnly {
 			u.add(guardCodes(Access{Class: Session, RecentAuth: true})...)
 		}
 	}
@@ -155,8 +150,6 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	u.add(everyRowUnion...)
 	return u.list
 }
-
-func isInRowAction(a string) bool { return slices.Contains(inRowActions, a) }
 
 func cloneTable(t *Table) *Table {
 	d := *t
@@ -816,12 +809,8 @@ func (c *tableChecker) personActions(ep *Endpoint, at string) {
 		switch {
 		case seen[a]:
 			c.fail("%s: PersonActions lists %q twice", at, a)
-		case slices.Contains(wholeRowActions, a):
-			if !ep.Access.PersonOnly {
-				c.fail("%s: action %s is the whole row's purpose, so the row is PersonOnly", at, a)
-			}
-		case !isInRowAction(a):
-			c.fail("%s: PersonActions lists %q, which is not a person-only action", at, a)
+		case !isCode(a) || len(a) > maxReason:
+			c.fail("%s: person action %q is not in the code grammar of at most %d bytes", at, a, maxReason)
 		}
 		seen[a] = true
 	}

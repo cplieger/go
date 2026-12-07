@@ -53,7 +53,9 @@ type Endpoint struct {
 	Changes []string
 	// Events are a Stream row's events.
 	Events []Event
-	// PersonActions are the person-only actions decided inside the row.
+	// PersonActions names the row's person-only actions, each in the code
+	// grammar and at most 64 bytes: the whole row's on a PersonOnly row, else
+	// each decided inside the row through RequirePerson.
 	PersonActions []string
 	// Errors is the row's error union, filled by Derive; a value set by hand
 	// is replaced.
@@ -240,19 +242,6 @@ type FeedKind struct {
 	Name   string
 	Source string
 }
-
-// The person-only actions: reachable by no API key, only by a person's
-// session or the admin-socket principal. The first three are a whole row's
-// purpose, so their row is PersonOnly; the last three are decided inside a
-// row through RequirePerson.
-const (
-	PersonSignInMethods   = "sign_in_methods"
-	PersonTrustedProxies  = "trusted_proxies"
-	PersonKeyRotate       = "key_rotate"
-	PersonAdminAccount    = "admin_account"
-	PersonSecretRetarget  = "secret_retarget"
-	PersonAccountsArchive = "accounts_archive"
-)
 
 // PersonOnlyDescription is the reach of every person-only action, one
 // sentence a generated document writes beside each.

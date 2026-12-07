@@ -128,7 +128,7 @@ func TestPersonOnlyExtension(t *testing.T) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			httpwire.Endpoint{
 				Name: "secrets.retarget", Method: http.MethodPost, Path: "/secrets/retarget", Summary: "S", Description: "D.",
-				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, PersonActions: []string{httpwire.PersonSecretRetarget},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, PersonActions: []string{"secret_retarget"},
 			},
 			jobRow("flags.person", "/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true, Schemes: []string{"session"}}))
 	})

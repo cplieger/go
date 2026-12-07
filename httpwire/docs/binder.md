@@ -71,7 +71,7 @@ A panic while a row decodes or runs is logged at ERROR with its stack and keeps 
 
 ## Person-only actions
 
-A `PersonOnly` row refuses every API key whatever its scopes. `PersonOnlyDescription` is one sentence a generated document writes beside each person-only action. An action decided inside a row, such as archiving an account, is checked by the code that knows the stored value: it calls `RequirePerson(ctx, action)` with an action the row lists in `PersonActions`. A key then gets `person_required`, with the action as its reason, and a session that did not authenticate recently gets the guard's step-up refusal. `Derive` refuses `PersonActions` on a GET row, which decides no person-only action.
+A row names its own person-only actions in `PersonActions`, each in the code grammar and at most 64 bytes, since the name travels as `person_required`'s reason. `Derive` refuses a name listed twice on one row, and any `PersonActions` on a `Public` row or a GET row, which decides no person-only action. A `PersonOnly` row refuses every API key whatever its scopes, and every name it lists is the whole row's. On any other row an action, such as archiving an account, is checked by the code that knows the stored value: it calls `RequirePerson(ctx, action)` with a name the row lists. A key then gets `person_required`, with the action as its reason, and a session that did not authenticate recently gets the guard's step-up refusal; a name the row does not list answers `internal_error`, logged. Such a row's union holds `person_required` and the guard's recent-auth codes. `PersonOnlyDescription` is one sentence a generated document writes beside each person-only action.
 
 ## Idempotency
 

@@ -163,11 +163,11 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			{
 				Name: "settings.save", Method: http.MethodPatch, Path: "/settings", Summary: "Save sign-in", Description: "Saves the sign-in methods.",
 				Request: reflect.TypeFor[otherBody](), Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true},
-				PersonActions: []string{httpwire.PersonSignInMethods}, IfMatch: true,
+				PersonActions: []string{"sign_in_methods"}, IfMatch: true,
 			},
 			{
 				Name: "archive.export", Method: http.MethodPost, Path: "/archive", Summary: "Export", Description: "Exports an archive.",
-				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: session, PersonActions: []string{httpwire.PersonAccountsArchive},
+				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: session, PersonActions: []string{"accounts_archive"},
 			},
 			{
 				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a nudge.",
@@ -734,36 +734,99 @@ func TestDeriveRefusesChangesAndEvents(t *testing.T) {
 	})
 }
 
-func TestDeriveRefusesPersonActions(t *testing.T) {
-	runRefusals(t, map[string]refusal{
-		"unknown action": {edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"wipe_disk"} }), []string{`row "archive.export"`, `"wipe_disk"`}},
-		"action on public": {
-			edit("auth.sso", func(e *httpwire.Endpoint) { e.PersonActions = []string{httpwire.PersonAdminAccount} }), []string{`row "auth.sso"`, "Public"},
+// TestPersonActionNames pins Derive's rules for a row's PersonActions: a
+// name is the row's own, held to the code grammar and the 64-byte bound of
+// the envelope's reason, which carries it (al8-feed-outage-modes.md,
+// "Person-only actions, listed per row").
+func TestPersonActionNames(t *testing.T) {
+	name64 := strings.Repeat("a", 64)
+	recentAuth := httpserver.ErrorCode("auth_recent_auth_required")
+	personOnlyWrite := httpwire.Endpoint{
+		Name: "person.save", Method: http.MethodPost, Path: "/person", Request: reflect.TypeFor[otherBody](),
+		Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true},
+	}
+	for name, tc := range map[string]struct {
+		row     string
+		mutate  func(*httpwire.Table)
+		refused []string
+		has     []httpserver.ErrorCode
+		lacks   []httpserver.ErrorCode
+	}{
+		"a row's own name decided inside": {
+			row: "archive.export", mutate: edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
+			has: []httpserver.ErrorCode{"person_required", recentAuth},
 		},
-		"action twice": {
-			edit("archive.export", func(e *httpwire.Endpoint) {
-				e.PersonActions = []string{httpwire.PersonAccountsArchive, httpwire.PersonAccountsArchive}
-			}),
-			[]string{`row "archive.export"`, "twice"},
-		},
-	})
-	for _, action := range []string{httpwire.PersonSignInMethods, httpwire.PersonTrustedProxies, httpwire.PersonKeyRotate} {
-		runRefusals(t, map[string]refusal{
-			"whole-row " + action + " not person only": {
-				edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{action} }), []string{`row "archive.export"`, action, "PersonOnly"},
+		"a PersonOnly row's name": {
+			row: "person.save", mutate: func(tb *httpwire.Table) {
+				ep := personOnlyWrite
+				ep.PersonActions = []string{"person_setting"}
+				addRow(ep)(tb)
 			},
+			has: []httpserver.ErrorCode{"person_required"}, lacks: []httpserver.ErrorCode{recentAuth},
+		},
+		"a 64-byte name": {
+			row: "archive.export", mutate: edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{name64} }),
+			has: []httpserver.ErrorCode{"person_required"},
+		},
+		"a 65-byte name": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{name64 + "a"} }),
+			refused: []string{`row "archive.export"`, "grammar", "64 bytes"},
+		},
+		"an upper-case name": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"Person_Setting"} }),
+			refused: []string{`row "archive.export"`, `"Person_Setting"`, "grammar"},
+		},
+		"a hyphen": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person-setting"} }),
+			refused: []string{`row "archive.export"`, `"person-setting"`, "grammar"},
+		},
+		"an empty name": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{""} }),
+			refused: []string{`row "archive.export"`, `""`, "grammar"},
+		},
+		"a name twice": {
+			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting", "person_setting"} }),
+			refused: []string{`row "archive.export"`, `"person_setting"`, "twice"},
+		},
+		"a Public row": {
+			mutate:  edit("auth.sso", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
+			refused: []string{`row "auth.sso"`, "Public"},
+		},
+		"a GET row": {
+			mutate:  edit("jobs.list", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
+			refused: []string{`row "jobs.list"`, "GET"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := fixtureTable(t)
+			tc.mutate(tb)
+			got, err := httpwire.Derive(tb, guardCodes)
+			if tc.refused != nil {
+				if err == nil {
+					t.Fatal("Derive accepted the table")
+				}
+				for _, w := range tc.refused {
+					if !strings.Contains(err.Error(), w) {
+						t.Errorf("error %q does not hold %q", err, w)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Derive: %v", err)
+			}
+			union := row(got, tc.row).Errors
+			for _, c := range tc.has {
+				if !slices.Contains(union, c) {
+					t.Errorf("union %v lacks %s", union, c)
+				}
+			}
+			for _, c := range tc.lacks {
+				if slices.Contains(union, c) {
+					t.Errorf("union %v holds %s", union, c)
+				}
+			}
 		})
-	}
-}
-
-func TestPersonActionSpellings(t *testing.T) {
-	got := []string{
-		httpwire.PersonSignInMethods, httpwire.PersonTrustedProxies, httpwire.PersonKeyRotate,
-		httpwire.PersonAdminAccount, httpwire.PersonSecretRetarget, httpwire.PersonAccountsArchive,
-	}
-	want := []string{"sign_in_methods", "trusted_proxies", "key_rotate", "admin_account", "secret_retarget", "accounts_archive"}
-	if !slices.Equal(got, want) {
-		t.Errorf("person actions = %v, want %v", got, want)
 	}
 }
 

@@ -57,16 +57,6 @@ func TestDeriveRefusesOverlapThroughEscapes(t *testing.T) {
 	}
 }
 
-// Derive refuses a person-only action on a GET, which is safe and never
-// decides one.
-func TestDeriveRefusesPersonActionsOnARead(t *testing.T) {
-	tb := fixtureTable(t)
-	row(tb, "jobs.list").PersonActions = []string{httpwire.PersonSecretRetarget}
-	if _, err := httpwire.Derive(tb, guardCodes); err == nil || !strings.Contains(err.Error(), `row "jobs.list"`) || !strings.Contains(err.Error(), "GET") {
-		t.Errorf("Derive = %v, want PersonActions refused on a GET row", err)
-	}
-}
-
 // The binder reads the client header, Account-Expect and Wire-Version
 // in any case, so a map key a middleware set in lower case is held to the
 // same rules as the wire's.

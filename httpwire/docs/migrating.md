@@ -2,6 +2,22 @@
 
 ## Upgrading to the next dev tag
 
+This dev tag lets each row name its own person-only actions: httpwire's six action constants are removed.
+
+### Source
+
+1. Write each person-only action's name as a string where you wrote one of httpwire's constants, which are removed: `PersonSignInMethods` is `"sign_in_methods"`, `PersonTrustedProxies` `"trusted_proxies"`, `PersonKeyRotate` `"key_rotate"`, `PersonAdminAccount` `"admin_account"`, `PersonSecretRetarget` `"secret_retarget"` and `PersonAccountsArchive` `"accounts_archive"`. `Derive` now accepts any name in the code grammar of at most 64 bytes, listed once per row. On a `PersonOnly` row every listed name is the whole row's; on any other row each is decided inside the row through `RequirePerson`, which answers `internal_error` for a name its row does not list. A row without `PersonOnly` that lists any name now publishes its guard's recent-auth codes, whichever names it lists.
+
+### Wire
+
+None.
+
+### Stored state
+
+None.
+
+## Upgrading to v1.0.0-dev.20
+
 This dev tag removes the client pieces the TypeScript package carried for one consumer each, gives the transport fixture one hand-written source and one account rule, and answers a list read under a sealer that holds no key with a retryable code:
 
 - `formErrors`, `checkListAnswer`, `pages`, `newIdempotencyKey`, `idempotencyKeyHeader` and the open check types (`Checked`, `SourceCheck` and their answers) are removed from both halves where they existed.

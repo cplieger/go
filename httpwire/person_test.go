@@ -16,6 +16,9 @@ import (
 
 type principalKey struct{}
 
+// personName64 is a name at the 64-byte bound of the reason that carries it.
+var personName64 = strings.Repeat("p", 64)
+
 // personGuard admits every request, keeping its Principal header for
 // Person: a fresh session and the socket are persons, a stale session
 // needs a step-up, and a key never is.
@@ -51,15 +54,15 @@ func personTable(t *testing.T) *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "archive.export", Method: http.MethodPost, Path: "/archive", Summary: "Export an archive", Description: "Export an archive.",
-				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: session, PersonActions: []string{httpwire.PersonAccountsArchive},
+				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: session, PersonActions: []string{"accounts_archive"},
 			},
 			{
 				Name: "settings.save", Method: http.MethodPost, Path: "/settings", Summary: "Save settings", Description: "Save settings.",
-				Access: session, PersonActions: []string{httpwire.PersonSecretRetarget},
+				Access: session, PersonActions: []string{"secret_retarget", "person_setting", personName64},
 			},
 			{
 				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate a key", Description: "Rotate a key.",
-				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true}, PersonActions: []string{httpwire.PersonKeyRotate},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true, RecentAuth: true}, PersonActions: []string{"key_rotate"},
 			},
 		},
 	}
@@ -116,17 +119,20 @@ func TestRequirePersonRefusals(t *testing.T) {
 		reason                  string
 		logged                  bool
 	}{
-		"a key":                         {"key", "/api/settings", httpwire.PersonSecretRetarget, 403, "person_required", "secret_retarget", false},
-		"a key on a Raw row":            {"key", "/api/archive", httpwire.PersonAccountsArchive, 403, "person_required", "accounts_archive", false},
-		"a session past the window":     {"stale session", "/api/settings", httpwire.PersonSecretRetarget, 403, "auth_recent_auth_required", "", false},
-		"a stepped-up session":          {"fresh session", "/api/settings", httpwire.PersonSecretRetarget, 204, "", "", false},
-		"the admin socket's peer":       {"socket", "/api/settings", httpwire.PersonSecretRetarget, 204, "", "", false},
-		"a stepped-up session, Raw row": {"fresh session", "/api/archive", httpwire.PersonAccountsArchive, 200, "", "", false},
-		"an action the row lacks":       {"fresh session", "/api/settings", httpwire.PersonAdminAccount, 500, "internal_error", "", true},
-		"a whole-row action":            {"fresh session", "/api/keys/rotate", httpwire.PersonKeyRotate, 500, "internal_error", "", true},
-		"no action of the six":          {"fresh session", "/api/settings", "secret", 500, "internal_error", "", true},
-		"a guard error":                 {"nobody", "/api/settings", httpwire.PersonSecretRetarget, 500, "internal_error", "", true},
-		"a guard code off the union":    {"stray code", "/api/settings", httpwire.PersonSecretRetarget, 500, "internal_error", "", true},
+		"a key":                         {"key", "/api/settings", "secret_retarget", 403, "person_required", "secret_retarget", false},
+		"a key, the row's own name":     {"key", "/api/settings", "person_setting", 403, "person_required", "person_setting", false},
+		"a key, a 64-byte name":         {"key", "/api/settings", personName64, 403, "person_required", personName64, false},
+		"a key on a Raw row":            {"key", "/api/archive", "accounts_archive", 403, "person_required", "accounts_archive", false},
+		"a session past the window":     {"stale session", "/api/settings", "secret_retarget", 403, "auth_recent_auth_required", "", false},
+		"a stepped-up session":          {"fresh session", "/api/settings", "secret_retarget", 204, "", "", false},
+		"the admin socket's peer":       {"socket", "/api/settings", "secret_retarget", 204, "", "", false},
+		"a stepped-up session, Raw row": {"fresh session", "/api/archive", "accounts_archive", 200, "", "", false},
+		"an action the row lacks":       {"fresh session", "/api/settings", "admin_account", 500, "internal_error", "", true},
+		"PersonOnly row, recent":        {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", false},
+		"PersonOnly row, past window":   {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", false},
+		"PersonOnly row, a key":         {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "key_rotate", false},
+		"a guard error":                 {"nobody", "/api/settings", "secret_retarget", 500, "internal_error", "", true},
+		"a guard code off the union":    {"stray code", "/api/settings", "secret_retarget", 500, "internal_error", "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sink := &logSink{}
@@ -159,7 +165,7 @@ func TestRequirePersonOutsideARequestIsInternalError(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(sink))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	err := httpwire.RequirePerson(t.Context(), httpwire.PersonSecretRetarget)
+	err := httpwire.RequirePerson(t.Context(), "secret_retarget")
 	if e, ok := errors.AsType[*httpwire.Error](err); !ok || e.Code != "internal_error" {
 		t.Errorf("RequirePerson = %v, want internal_error", err)
 	}

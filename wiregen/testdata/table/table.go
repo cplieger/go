@@ -238,7 +238,7 @@ func Table() *httpwire.Table {
 			},
 			{
 				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
-				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
+				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{"key_rotate"},
 				Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true, Schemes: []string{"session"}},
 			},
 			{
