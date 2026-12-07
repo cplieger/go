@@ -191,7 +191,7 @@ func Table() *httpwire.Table {
 			},
 			{
 				Name: "events.stream", Method: http.MethodGet, Path: "/events", Summary: "Events", Description: "Streams the note events.",
-				Kind: httpwire.Stream, Access: session,
+				Kind: httpwire.Stream, Access: session, Feed: true,
 				Events: []httpwire.Event{
 					{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: httpwire.Access{Class: httpwire.Session}},
 					{Name: "job_done", Data: reflect.TypeFor[Job](), Readers: httpwire.Access{Class: httpwire.Key, Scope: "read"}},

@@ -153,13 +153,19 @@ func TestFeedVersionConstant(t *testing.T) {
 	if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
 		t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
 	}
-	t.Run("no events.stream row", func(t *testing.T) {
-		got, _, _ := tableExports(t, derivedTable(t, dropRow("events.stream")))
+	t.Run("a Feed row of another name", func(t *testing.T) {
+		got, _, _ := tableExports(t, derivedTable(t, renameRow("events.stream", "changes.watch")))
+		if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
+			t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
+		}
+	})
+	t.Run("an unmarked events.stream", func(t *testing.T) {
+		got, _, _ := tableExports(t, derivedTable(t, unmarkFeed))
 		if slices.Contains(got.Names, "FEED_VERSION") {
-			t.Errorf("a table with no events.stream row exports FEED_VERSION %d", got.FeedVersion)
+			t.Errorf("a table with no Feed row exports FEED_VERSION %d", got.FeedVersion)
 		}
 		if !slices.Contains(got.Names, "WIRE_VERSION") {
-			t.Error("a table with no events.stream row exports no WIRE_VERSION")
+			t.Error("a table with no Feed row exports no WIRE_VERSION")
 		}
 	})
 }

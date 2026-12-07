@@ -253,9 +253,6 @@ func TestAccessExtension(t *testing.T) {
 	}
 }
 
-// personOnlyText is the reach DESIGN gives a person-only action.
-const personOnlyText = "Reachable only by a person's session, stepped up where the row asks for recent authentication or the action steps up, or by the owner over the app's admin socket; never by an API key."
-
 func TestPersonOnlyExtension(t *testing.T) {
 	d := derivedTable(t, withRowsNamed("keys.rotate"), func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
@@ -272,7 +269,7 @@ func TestPersonOnlyExtension(t *testing.T) {
 		"flags.person":     `[]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := `{"actions":` + actions + `,"description":` + jsonOf(t, personOnlyText) + `}`
+			want := `{"actions":` + actions + `,"description":` + jsonOf(t, httpwire.PersonOnlyDescription) + `}`
 			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["x-person-only"]); got != want {
 				t.Errorf("x-person-only = %s, want %s", got, want)
 			}
@@ -432,11 +429,13 @@ func TestIfMatchHeaderRequired(t *testing.T) {
 	}
 }
 
-// The Idempotency-Key value is an RFC 9651 String around a 1 to 255
-// character key (httpwire's idempotencyKeyOf): two quotes, and each key
-// character one byte or, a quote or backslash, two.
+// The Idempotency-Key value is an RFC 9651 String around a key of
+// httpwire's IdempotencyKeyMin to IdempotencyKeyMax base64url characters,
+// which need no escape: the key and two quotes.
 func TestIdempotencyKeyHeaderRequired(t *testing.T) {
-	want := jsonOf(t, map[string]any{"type": "string", "minLength": 1 + 2, "maxLength": 255*2 + 2, "pattern": httpwire.PatternHeader})
+	want := jsonOf(t, map[string]any{
+		"type": "string", "minLength": httpwire.IdempotencyKeyMin + 2, "maxLength": httpwire.IdempotencyKeyMax + 2, "pattern": httpwire.PatternHeader,
+	})
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {

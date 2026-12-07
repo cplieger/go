@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/cplieger/go/httpserver/v2"
@@ -23,12 +21,6 @@ import (
 // The expected values here come from the fixture table, its catalog's
 // Lookup, httpwire.WireVersion and feedwire.Version, never from wiregen's
 // output.
-
-func dropRow(name string) func(*httpwire.Table) {
-	return func(tbl *httpwire.Table) {
-		tbl.Endpoints = slices.DeleteFunc(tbl.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == name })
-	}
-}
 
 // docTable is a one-row table answering resp, its row's code carrying
 // remediation.
@@ -119,10 +111,10 @@ func TestFeedExtension(t *testing.T) {
 		t.Run(ep.Name, func(t *testing.T) {
 			feed, has := operationOf(doc, &ep)["x-feed"]
 			switch {
-			case ep.Name == "events.stream" && jsonOf(t, feed) != jsonOf(t, map[string]any{"version": feedwire.Version}):
+			case ep.Feed && jsonOf(t, feed) != jsonOf(t, map[string]any{"version": feedwire.Version}):
 				t.Errorf("x-feed = %v, want {version: %d}", feed, feedwire.Version)
-			case ep.Name != "events.stream" && has:
-				t.Errorf("a row other than events.stream has x-feed %v", feed)
+			case !ep.Feed && has:
+				t.Errorf("a row without the Feed mark has x-feed %v", feed)
 			}
 		})
 	}
@@ -140,22 +132,6 @@ func TestFeedExtension(t *testing.T) {
 		}
 		if httpwire.WireVersion(rewritten) == httpwire.WireVersion([]byte(raw)) {
 			t.Error("rewriting x-feed.version alone left the wire version unchanged")
-		}
-	})
-	t.Run("no events.stream row", func(t *testing.T) {
-		if raw := mustGen(t, tableRegistry(t, derivedTable(t, dropRow("events.stream"))).openapiFile); strings.Contains(raw, "x-feed") {
-			t.Error("a table with no events.stream row writes x-feed")
-		}
-	})
-	t.Run("no feed sources", func(t *testing.T) {
-		d := derivedTable(t, func(tbl *httpwire.Table) {
-			tbl.Sources, tbl.Kinds = nil, nil
-			for i := range tbl.Endpoints {
-				tbl.Endpoints[i].Changes = nil
-			}
-		})
-		if raw := mustGen(t, tableRegistry(t, d).openapiFile); strings.Contains(raw, "x-feed") {
-			t.Error("a table with no feed sources writes x-feed")
 		}
 	})
 }

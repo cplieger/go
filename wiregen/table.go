@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,10 +78,25 @@ func (g *generator) checkTableRegistry() (map[string]httpwire.Scheme, error) {
 		return nil, errors.New("wiregen: a Table needs WithOpenAPIFiles: the binder starts from the table's document")
 	case g.Table.Catalog == nil:
 		return nil, errors.New("wiregen: the Table has no Catalog; pass the table through httpwire.Derive")
-	case slices.ContainsFunc(ownHeaders, func(h string) bool { return strings.EqualFold(h, g.Table.ClientHeader) }):
-		return nil, fmt.Errorf("wiregen: the Table's ClientHeader %q names a header the binder or the transport sends itself", g.Table.ClientHeader)
+	}
+	if err := checkClientHeader(g.Table.ClientHeader); err != nil {
+		return nil, err
 	}
 	return indexSchemes(g.Table.Schemes)
+}
+
+// checkClientHeader refuses a ClientHeader httpwire owns, the one list
+// Derive and a row's Headers are held to, which CheckHeaders reads only
+// through a struct field naming the header.
+func checkClientHeader(name string) error {
+	if name == "" {
+		return nil
+	}
+	probe := reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: reflect.StructTag("header:" + strconv.Quote(name))}})
+	if err := httpwire.CheckHeaders(probe, ""); err != nil {
+		return fmt.Errorf("wiregen: the Table's ClientHeader %q: %w", name, err)
+	}
+	return nil
 }
 
 // indexSchemes answers schemes by name, refusing one the document cannot
@@ -199,7 +215,7 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		ifMatch:     row.IfMatch,
 		conditional: row.Conditional,
 	}
-	if row.Name == feedRow && len(t.Sources) > 0 {
+	if row.Feed {
 		e.Extensions["x-feed"] = map[string]any{"version": feedwire.Version}
 	}
 	for _, s := range row.Successes {
@@ -240,15 +256,10 @@ func rowReasons(row *httpwire.Endpoint) map[string]httpwire.ReasonSet {
 	return out
 }
 
-// feedRow is the change feed's stream row, the name changefeed gives it: the
-// row whose x-feed names the frame format a page's feed parser must read.
-const feedRow = "events.stream"
-
 // hasFeed reports whether g's table serves a change feed its client reads,
 // so the client exports FEED_VERSION.
 func (g *generator) hasFeed() bool {
-	return g.Table != nil && len(g.Table.Sources) > 0 &&
-		slices.ContainsFunc(g.endpoints, func(e endpoint) bool { return e.Name == feedRow })
+	return g.Table != nil && slices.ContainsFunc(g.Table.Endpoints, func(e httpwire.Endpoint) bool { return e.Feed })
 }
 
 // tableSuccess is one success of a row: a slice body is an array of its
@@ -317,14 +328,11 @@ func accessValue(a httpwire.Access) map[string]any {
 	return m
 }
 
-// personOnlyText is the reach of every person-only action.
-const personOnlyText = "Reachable only by a person's session, stepped up where the row asks for recent authentication or the action steps up, or by the owner over the app's admin socket; never by an API key."
-
 // rowExtensions are the operation's x- members a row's fields give it.
 func rowExtensions(row *httpwire.Endpoint) map[string]any {
 	ext := map[string]any{"x-access": accessValue(row.Access)}
 	if row.Access.PersonOnly || len(row.PersonActions) > 0 {
-		ext["x-person-only"] = map[string]any{"actions": append([]string{}, row.PersonActions...), kwDescription: personOnlyText}
+		ext["x-person-only"] = map[string]any{"actions": append([]string{}, row.PersonActions...), kwDescription: httpwire.PersonOnlyDescription}
 	}
 	if row.ShownOnce {
 		ext["x-shown-once"] = true
@@ -359,19 +367,11 @@ func policyValue(p *httpwire.IdempotencyPolicy) map[string]any {
 	return v
 }
 
-// ownHeaders are the request headers the binder reads or the transport
-// sends itself.
-var ownHeaders = []string{headerIdempotencyKey, headerIfMatch, headerIfNoneMatch, headerWireVersion}
-
 const (
 	headerIdempotencyKey = "Idempotency-Key"
 	headerIfMatch        = "If-Match"
 	headerIfNoneMatch    = "If-None-Match"
 	headerWireVersion    = "Wire-Version"
-	// maxIdempotencyKey is the longest key httpwire takes (its
-	// idempotencyKeyOf): the header holds it as an RFC 9651 String, two
-	// quotes around it and each quote or backslash escaped.
-	maxIdempotencyKey = 255
 )
 
 // wireVersionLen is the length of every Wire-Version, the hash's.
@@ -395,7 +395,9 @@ func rowHeaders(t *httpwire.Table, row *httpwire.Endpoint) []wireHeader {
 	}
 	var hs []wireHeader
 	if row.Keyed {
-		hs = append(hs, wireHeader{name: headerIdempotencyKey, required: true, schema: printable(1+2, 2*maxIdempotencyKey+2)})
+		// The header holds the key as an RFC 9651 String, and a base64url
+		// key needs no escape: the key and two quotes.
+		hs = append(hs, wireHeader{name: headerIdempotencyKey, required: true, schema: printable(httpwire.IdempotencyKeyMin+2, httpwire.IdempotencyKeyMax+2)})
 	}
 	if row.IfMatch {
 		hs = append(hs, wireHeader{name: headerIfMatch, required: true, schema: map[string]any{kwType: schemaString}})

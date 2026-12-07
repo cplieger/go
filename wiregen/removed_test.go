@@ -92,6 +92,7 @@ func TestRemoved(t *testing.T) {
 		"options.resolve", "defaultHeaderComment", "moduleSpecifier",
 		"tsExpect", "tsKeyedResult", "tsActionState", "tsPrepared",
 		"isErrorCode",
+		"feedRow", "personOnlyText", "ownHeaders", "maxIdempotencyKey",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if names[name] {
