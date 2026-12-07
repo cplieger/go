@@ -24,9 +24,9 @@
             "name": "Grelot-Session",
             "required": true,
             "schema": {
-              "minLength": 3,
               "type": "string",
-              "x-max-bytes": 8
+              "x-max-bytes": 8,
+              "x-min-bytes": 3
             }
           },
           {
@@ -111,9 +111,9 @@
             "name": "Grelot-Session",
             "required": true,
             "schema": {
-              "minLength": 3,
               "type": "string",
-              "x-max-bytes": 8
+              "x-max-bytes": 8,
+              "x-min-bytes": 3
             }
           },
           {
@@ -241,9 +241,9 @@
             "name": "Grelot-Session",
             "required": true,
             "schema": {
-              "minLength": 3,
               "type": "string",
-              "x-max-bytes": 8
+              "x-max-bytes": 8,
+              "x-min-bytes": 3
             }
           },
           {
@@ -325,9 +325,9 @@
             "name": "Grelot-Session",
             "required": true,
             "schema": {
-              "minLength": 3,
               "type": "string",
-              "x-max-bytes": 8
+              "x-max-bytes": 8,
+              "x-min-bytes": 3
             }
           },
           {
@@ -443,9 +443,9 @@
             "name": "Grelot-Session",
             "required": true,
             "schema": {
-              "minLength": 3,
               "type": "string",
-              "x-max-bytes": 8
+              "x-max-bytes": 8,
+              "x-min-bytes": 3
             }
           },
           {

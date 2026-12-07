@@ -206,6 +206,16 @@ func TestOutageGateIsGone(t *testing.T) {
 	}
 }
 
+// Every bound states both ends: Bytes for a string, Count for every list.
+func TestOneEndedBoundsAreGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"maxBytes", "listed", "Cursor.MaxBytes"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}
+
 func TestHTTPSFlagIsGone(t *testing.T) {
 	if _, ok := reflect.TypeFor[httpwire.Access]().FieldByName("HTTPS"); ok {
 		t.Error("Access still has HTTPS")

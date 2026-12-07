@@ -22,9 +22,13 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
+func (userName) Bytes() (lo, hi int) { return 0, 32 }
+
 type (
-	regBody struct {
-		Name string `json:"name"`
+	// userName is the register body's name, as keyed.json bounds it.
+	userName string
+	regBody  struct {
+		Name userName `json:"name"`
 	}
 	account struct {
 		Name    string `json:"name"`
@@ -215,13 +219,14 @@ func (kf *keyedFixture) bindings() []httpwire.Binding {
 		httpwire.Bind("users.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]account, error) { return nil, nil }),
 		httpwire.Bind("users.register", func(ctx context.Context, c httpwire.Call[noP, noQ, regBody, noH]) (httpwire.Status[account], error) {
 			kf.ran("users.register")
+			name := string(c.Body.Name)
 			kf.mu.Lock()
 			defer kf.mu.Unlock()
-			if kf.users[c.Body.Name] {
-				return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusOK, account{Name: c.Body.Name}), nil)
+			if kf.users[name] {
+				return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusOK, account{Name: name}), nil)
 			}
-			kf.users[c.Body.Name] = true
-			return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusCreated, account{Name: c.Body.Name, Created: true}), nil)
+			kf.users[name] = true
+			return keepJSON(ctx, kf.commit, httpwire.Answer(http.StatusCreated, account{Name: name, Created: true}), nil)
 		}),
 		httpwire.Bind("jobs.read", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) ([]jobAnswer, error) { return nil, nil }),
 		kf.jobs("jobs.start"),

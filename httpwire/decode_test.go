@@ -28,14 +28,17 @@ type (
 	keyList string
 	// parity is an even integer, held by its own UnmarshalJSON.
 	parity int64
+	// shortCode is two to four bytes.
+	shortCode string
 )
 
-func (itemKind) MaxBytes() int        { return 16 }
+func (itemKind) Bytes() (lo, hi int)  { return 0, 16 }
+func (shortCode) Bytes() (lo, hi int) { return 2, 4 }
 func (itemNum) Range() (lo, hi int64) { return 1, 100 }
 func (bigNum) Range() (lo, hi int64)  { return 0, 1 << 53 }
-func (label) MaxBytes() int           { return 8 }
+func (label) Bytes() (lo, hi int)     { return 0, 8 }
 func (tags) Count() (lo, hi int)      { return 1, 3 }
-func (keyList) MaxBytes() int         { return 32 }
+func (keyList) Bytes() (lo, hi int)   { return 0, 32 }
 func (keyList) Refusal() string       { return "key_list" }
 func (k *keyList) UnmarshalText(b []byte) error {
 	for w := range strings.SplitSeq(string(b), ",") {
@@ -92,6 +95,7 @@ type (
 		Size   bigNum           `json:"size"`
 		Even   parity           `json:"even,omitempty"`
 		Small  int8             `json:"small,omitempty"`
+		Code   shortCode        `json:"code,omitempty"`
 	}
 )
 
@@ -218,7 +222,7 @@ func TestDecodePathFields(t *testing.T) {
 		"past int64":                 "/api/items/book/9223372036854775808",
 		"not an integer":             "/api/items/book/x",
 		"a kind outside the enum":    "/api/items/tape/7",
-		"a kind over MaxBytes":       "/api/items/" + strings.Repeat("b", 17) + "/7",
+		"a kind over its Bytes":      "/api/items/" + strings.Repeat("b", 17) + "/7",
 		"a kind of invalid UTF-8":    "/api/items/%FF/7",
 		"a Raw row's bad path value": "/api/items/tape/7/file",
 	} {
@@ -278,10 +282,10 @@ func TestDecodeQuery(t *testing.T) {
 		"a bool in another spelling":  {"limit=5&flag=True", []string{"flag=malformed"}},
 		"a bool as a digit":           {"limit=5&flag=1", []string{"flag=malformed"}},
 		"a value outside its enum":    {"limit=5&kind=tape", []string{"kind=enum"}},
-		"a string over MaxBytes":      {"limit=5&kind=" + strings.Repeat("b", 17), []string{"kind=range"}},
+		"a string over its Bytes":     {"limit=5&kind=" + strings.Repeat("b", 17), []string{"kind=range"}},
 		"invalid UTF-8":               {"limit=5&kind=%FF", []string{"kind=malformed"}},
 		"a text its type refuses":     {"limit=5&keys=A", []string{"keys=key_list"}},
-		"a text over its MaxBytes":    {"limit=5&keys=" + strings.Repeat("a", 33), []string{"keys=key_list"}},
+		"a text over its Bytes":       {"limit=5&keys=" + strings.Repeat("a", 33), []string{"keys=key_list"}},
 		"a query that does not parse": {"limit=5;x", []string{"=malformed"}},
 		"each fault at once":          {"limit=0&flag=no&zz=1", []string{"flag=malformed", "limit=range", "zz=unknown"}},
 	} {
@@ -367,7 +371,7 @@ func TestDecodeBody(t *testing.T) {
 		"an unknown field":                   {withItem(t, "zz", "1"), []string{"zz=unknown"}, true},
 		"a required field sent as null":      {withItem(t, "name", "null"), []string{"name=required"}, true},
 		"a required field missing":           {withItem(t, "name", ""), []string{"name=required"}, true},
-		"a string a byte over MaxBytes":      {withItem(t, "name", `"abcdefghi"`), []string{"name=range"}, true},
+		"a string a byte over its Bytes":     {withItem(t, "name", `"abcdefghi"`), []string{"name=range"}, true},
 		"a value outside its enum":           {withItem(t, "kind", `"tape"`), []string{"kind=enum"}, true},
 		"a field of another union case":      {withItem(t, "shape", `{"type":"circle","radius":1,"side":2}`), []string{"shape.side=union"}, true},
 		"a union tag naming no case":         {withItem(t, "shape", `{"type":"oval","radius":1}`), []string{"shape.type=union"}, true},
@@ -383,11 +387,11 @@ func TestDecodeBody(t *testing.T) {
 		"a null under a Count from 1":        {withItem(t, "tags", "null"), []string{"tags=required"}, true},
 		"too few items":                      {withItem(t, "tags", "[]"), []string{"tags=range"}, true},
 		"too many items":                     {withItem(t, "tags", `["a","b","c","d"]`), []string{"tags=range"}, true},
-		"an item over MaxBytes":              {withItem(t, "tags", `["a","abcdefghi"]`), []string{"tags[1]=range"}, true},
+		"an item over its Bytes":             {withItem(t, "tags", `["a","abcdefghi"]`), []string{"tags[1]=range"}, true},
 		"a text its type refuses":            {withItem(t, "keys", `"A"`), []string{"keys=key_list"}, false},
 		"a value its own decoder refuses":    {withItem(t, "even", "3"), []string{"even=malformed"}, false},
 		"an int8 past its range":             {withItem(t, "small", "128"), []string{"small=range"}, true},
-		"a text over its MaxBytes":           {withItem(t, "keys", `"`+strings.Repeat("a", 33)+`"`), []string{"keys=key_list"}, false},
+		"a text over its Bytes":              {withItem(t, "keys", `"`+strings.Repeat("a", 33)+`"`), []string{"keys=key_list"}, false},
 		"a name in another letter case":      {strings.Replace(validItem, `"name"`, `"NAME"`, 1), []string{"NAME=unknown", "name=required"}, true},
 		"each fault at once":                 {`{"name":"abcdefghi","kind":"tape","n":0,"copies":"5","size":0,"tags":[],"shape":{"type":"square","side":1}}`, []string{"kind=enum", "n=range", "name=range", "tags=range"}, true},
 	} {
@@ -622,11 +626,11 @@ func TestDecodeHoldsBoundsTheSchemaLacks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		member, raw, want string
 	}{
-		"MaxBytes":                    {"name", `"abcdefghi"`, "name=range"},
+		"Bytes":                       {"name", `"abcdefghi"`, "name=range"},
 		"Range":                       {"size", "9007199254740993", "size=range"},
 		"Count":                       {"tags", "[]", "tags=range"},
 		"a null under a Count from 1": {"tags", "null", "tags=required"},
-		"an item's MaxBytes":          {"tags", `["abcdefghi"]`, "tags[0]=range"},
+		"an item's Bytes":             {"tags", `["abcdefghi"]`, "tags[0]=range"},
 		"an unknown field":            {"zz", "1", "zz=unknown"},
 		"an int8 past its range":      {"small", "300", "small=malformed"},
 	} {

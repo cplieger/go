@@ -10,14 +10,13 @@ import (
 	"strings"
 )
 
-// The bound methods wiregen reads from source, each on the value receiver;
-// the decode calls the same ones, so one method is both the schema keyword
-// and the runtime check.
+// The bound methods wiregen reads from source, each on the value receiver
+// and each stating both ends; the decode calls the same ones, so one method
+// is both the schema keyword and the runtime check.
 type (
-	ranged   interface{ Range() (lo, hi int64) }
-	maxBytes interface{ MaxBytes() int }
-	counted  interface{ Count() (lo, hi int) }
-	listed   interface{ MaxItems() int }
+	ranged    interface{ Range() (lo, hi int64) }
+	byteBound interface{ Bytes() (lo, hi int) }
+	counted   interface{ Count() (lo, hi int) }
 	// refuser names the field code a refused value of the type answers, in
 	// place of the field-code map's.
 	refuser interface{ Refusal() string }
@@ -81,15 +80,15 @@ func answers(v reflect.Value, i reflect.Type) (ok bool) {
 func isTextType(t reflect.Type) bool { return reflect.PointerTo(t).Implements(textUnmarshalerType) }
 
 // inBinderSet reports whether a path or query value of type t parses from
-// text: a TextUnmarshaler, a string type with MaxBytes, a signed integer
-// type with Range, a uint64 or a bool.
+// text: a TextUnmarshaler, a string type with Bytes, a signed integer type
+// with Range, a uint64 or a bool.
 func inBinderSet(t reflect.Type) bool {
 	if isTextType(t) {
 		return true
 	}
 	switch t.Kind() {
 	case reflect.String:
-		_, ok := methodOf[maxBytes](t)
+		_, ok := methodOf[byteBound](t)
 		return ok
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		_, ok := methodOf[ranged](t)
@@ -150,10 +149,10 @@ func textFields(t reflect.Type) (fields []textField, problems []string) {
 	return fields, problems
 }
 
-// isList reports whether t is a slice type with MaxItems, which a query
-// sends as one occurrence per element.
+// isList reports whether t is a slice type with Count, which a query sends
+// as one occurrence per element.
 func isList(t reflect.Type) bool {
-	_, ok := methodOf[listed](t)
+	_, ok := methodOf[counted](t)
 	return ok && t.Kind() == reflect.Slice && !isTextType(t)
 }
 
@@ -164,17 +163,14 @@ func fieldTypeProblem(tf *textField, t reflect.Type) string {
 			return ""
 		}
 		return fmt.Sprintf("field %q is %s, outside the types a path or query value parses into: "+
-			"a TextUnmarshaler, a string type with MaxBytes, an integer type with Range, a uint64 or a bool, "+
-			"or in a query a slice of one of them with MaxItems", tf.name, t)
+			"a TextUnmarshaler, a string type with Bytes, an integer type with Range, a uint64 or a bool, "+
+			"or in a query a slice of one of them with Count", tf.name, t)
 	}
-	m, _ := methodOf[listed](tf.typ)
 	switch elem := tf.typ.Elem(); {
 	case tf.pointer:
 		return fmt.Sprintf("field %q is a query list behind a pointer; omitempty makes it optional", tf.name)
 	case !inBinderSet(elem) || elem == cursorType:
 		return fmt.Sprintf("field %q is a list of %s, outside the types a query value parses into", tf.name, elem)
-	case m.MaxItems() < 1:
-		return fmt.Sprintf("field %q's MaxItems is %d; a query list takes at least 1", tf.name, m.MaxItems())
 	}
 	return ""
 }
@@ -250,10 +246,35 @@ func typeRangeProblem(t reflect.Type) string {
 	return ""
 }
 
+// typeSizeProblem says why t's Bytes or Count cannot bound it: on a kind
+// the decode does not hold to it, or with ends a value can never meet.
+func typeSizeProblem(t reflect.Type) string {
+	check := func(method string, fits bool, takes string, lo, hi int) string {
+		switch {
+		case !fits:
+			return fmt.Sprintf("type %s has %s, which only a %s type takes", t, method, takes)
+		case lo < 0 || lo > hi || hi < 1:
+			return fmt.Sprintf("type %s has %s %d to %d; a bound takes 0 <= lo <= hi and hi >= 1", t, method, lo, hi)
+		}
+		return ""
+	}
+	if b, ok := methodOf[byteBound](t); ok {
+		lo, hi := b.Bytes()
+		if p := check("Bytes", t.Kind() == reflect.String || isTextType(t), "string or TextUnmarshaler", lo, hi); p != "" {
+			return p
+		}
+	}
+	if c, ok := methodOf[counted](t); ok {
+		lo, hi := c.Count()
+		return check("Count", t.Kind() == reflect.Slice, "slice", lo, hi)
+	}
+	return ""
+}
+
 func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
-		for _, p := range []string{refusalProblem(t), typeRangeProblem(t), ambiguousProblem(t)} {
+		for _, p := range []string{refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), ambiguousProblem(t)} {
 			if p != "" {
 				out = append(out, p)
 			}
@@ -262,14 +283,17 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	})
 }
 
-// answerRangeProblems is every Range an answer type t reaches that its
-// integer type cannot hold, which a generator would publish.
+// answerRangeProblems is every bound an answer type t reaches that its type
+// cannot hold, which a generator would publish.
 func answerRangeProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
-		if p := typeRangeProblem(t); p != "" {
-			return []string{p}
+		var out []string
+		for _, p := range []string{typeRangeProblem(t), typeSizeProblem(t)} {
+			if p != "" {
+				out = append(out, p)
+			}
 		}
-		return nil
+		return out
 	})
 }
 

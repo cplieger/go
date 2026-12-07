@@ -32,7 +32,7 @@ type (
 	}
 )
 
-func (noteID) MaxBytes() int { return 16 }
+func (noteID) Bytes() (lo, hi int) { return 0, 16 }
 
 func ifMatchDoc(t *testing.T) []byte {
 	t.Helper()

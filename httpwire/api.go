@@ -1203,7 +1203,7 @@ func (c *newChecker) ifMatchParam(at string, ep *Endpoint, op *operation) {
 }
 
 // listParam matches a query list field with an array parameter of its
-// MaxItems sent once per element, and any other field with no array.
+// Count sent once per element, and any other field with no array.
 func (c *newChecker) listParam(at string, f *textField, p *param) {
 	n := p.schema.final()
 	isArray := n.types == typeArray
@@ -1213,14 +1213,14 @@ func (c *newChecker) listParam(at string, f *textField, p *param) {
 		}
 		return
 	}
-	m, _ := methodOf[listed](f.typ)
+	m, _ := methodOf[counted](f.typ)
+	lo, hi := m.Count()
 	switch {
 	case !isArray:
 		c.fail("%s: Query field %q is a list, but the document's parameter is not an array", at, f.name)
-	case n.maxItems != m.MaxItems():
-		c.fail("%s: Query field %q takes maxItems %d, but the document's parameter says %d", at, f.name, m.MaxItems(), n.maxItems)
-	case n.minItems >= 0:
-		c.fail("%s: Query field %q has no minItems bound, but the document's parameter declares one", at, f.name)
+	case n.maxItems != hi || max(n.minItems, 0) != lo:
+		c.fail("%s: Query field %q takes minItems %d and maxItems %d, but the document's parameter says %d and %d",
+			at, f.name, lo, hi, n.minItems, n.maxItems)
 	case !p.form:
 		c.fail("%s: Query field %q is sent once per value, so the document's parameter needs style form and explode true", at, f.name)
 	}

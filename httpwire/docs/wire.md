@@ -67,7 +67,7 @@ A tag is `<16 lowercase hex>.<decimal>`, the decimal with no sign or leading zer
 `ParseSchema` reads the OpenAPI 3.1 document wiregen writes, and refuses any schema keyword outside this set:
 
 - `type`, `properties`, `required`, `additionalProperties`, `propertyNames`, `items`, `enum`, `const`
-- `minimum`, `maximum`, `minLength`, `maxLength`, `x-max-bytes`, `pattern`, `minItems`, `maxItems`
+- `minimum`, `maximum`, `minLength`, `maxLength`, `x-min-bytes`, `x-max-bytes`, `pattern`, `minItems`, `maxItems`
 - `$ref`, `anyOf`, `oneOf`, `discriminator`
 - the annotations `description`, `format`, `contentEncoding` and `default`
 

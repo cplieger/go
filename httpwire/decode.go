@@ -27,8 +27,10 @@ import (
 // canonical spelling, answering a refusal with no path, or nil.
 func parseText(v reflect.Value, text string) *FieldError {
 	t := v.Type()
-	if m, ok := methodOf[maxBytes](t); ok && len(text) > m.MaxBytes() {
-		return rangeError("at most "+strconv.Itoa(m.MaxBytes())+" bytes", span(0, int64(m.MaxBytes()), RangeBytes))
+	if b, ok := methodOf[byteBound](t); ok {
+		if lo, hi := b.Bytes(); len(text) < lo || len(text) > hi {
+			return rangeError(fmt.Sprintf("%d to %d bytes", lo, hi), span(int64(lo), int64(hi), RangeBytes))
+		}
 	}
 	if !utf8.ValidString(text) {
 		return &FieldError{Code: FieldCodeMalformed, Message: "not UTF-8 text"}
@@ -205,17 +207,21 @@ func (a *API) textValue(v reflect.Value, ep *Endpoint, in string, f *textField, 
 // refused element by its index.
 func (a *API) queryList(qv reflect.Value, ep *Endpoint, f *textField, given []string) []FieldError {
 	var c checker
-	m, _ := methodOf[listed](f.typ)
+	m, _ := methodOf[counted](f.typ)
+	lo, hi := m.Count()
 	switch {
 	case len(given) == 0 && f.optional:
 		return nil
 	case len(given) == 0:
 		c.add(f.name, FieldCodeRequired, "required")
 		return c.out
-	case len(given) > m.MaxItems():
+	case len(given) < lo:
+		c.addRange(f.name, "at least "+strconv.Itoa(lo)+" values", span(int64(lo), int64(hi), RangeItems))
+		return c.out
+	case len(given) > hi:
 		// The envelope keeps the first maxFields entries.
-		for i := m.MaxItems(); i < len(given) && len(c.out) < maxFields; i++ {
-			c.addRange(f.name+"["+strconv.Itoa(i)+"]", "at most "+strconv.Itoa(m.MaxItems())+" values", span(0, int64(m.MaxItems()), RangeItems))
+		for i := hi; i < len(given) && len(c.out) < maxFields; i++ {
+			c.addRange(f.name+"["+strconv.Itoa(i)+"]", "at most "+strconv.Itoa(hi)+" values", span(int64(lo), int64(hi), RangeItems))
 		}
 		return c.out
 	}
@@ -490,9 +496,11 @@ func (w *boundWalk) text(t reflect.Type, v any, path string) {
 	if !ok {
 		return
 	}
-	if m, ok := methodOf[maxBytes](t); ok && len(s) > m.MaxBytes() {
-		w.addRange(path, "at most "+strconv.Itoa(m.MaxBytes())+" bytes of UTF-8", span(0, int64(m.MaxBytes()), RangeBytes))
-		return
+	if b, ok := methodOf[byteBound](t); ok {
+		if lo, hi := b.Bytes(); len(s) < lo || len(s) > hi {
+			w.addRange(path, fmt.Sprintf("%d to %d bytes of UTF-8", lo, hi), span(int64(lo), int64(hi), RangeBytes))
+			return
+		}
 	}
 	if u, ok := reflect.TypeAssert[encoding.TextUnmarshaler](reflect.New(t)); ok && u.UnmarshalText([]byte(s)) != nil {
 		w.add(path, FieldCodeMalformed, "not a value this field takes")

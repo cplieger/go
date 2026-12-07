@@ -135,7 +135,7 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 		return fmt.Sprintf("Headers field %q is a list; a header takes one value", tf.name)
 	case !inBinderSet(tf.typ):
 		return fmt.Sprintf("Headers field %q is %s, outside the types a header value parses into: "+
-			"a TextUnmarshaler, a string type with MaxBytes, an integer type with Range, a uint64 or a bool", tf.name, t)
+			"a TextUnmarshaler, a string type with Bytes, an integer type with Range, a uint64 or a bool", tf.name, t)
 	}
 	return ""
 }
@@ -205,8 +205,12 @@ func textSchema(t reflect.Type) map[string]any {
 		lo, hi := rangeOf(t)
 		s["type"], s["minimum"], s["maximum"] = typeNameInteger, lo, hi
 	}
-	if m, ok := methodOf[maxBytes](t); ok {
-		s["x-max-bytes"] = m.MaxBytes()
+	if b, ok := methodOf[byteBound](t); ok {
+		lo, hi := b.Bytes()
+		s["x-max-bytes"] = hi
+		if lo > 0 {
+			s["x-min-bytes"] = lo
+		}
 	}
 	return s
 }

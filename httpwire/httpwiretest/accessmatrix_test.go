@@ -84,7 +84,7 @@ var matrixWant = func() map[string][]httpserver.ErrorCode {
 
 type itemID string
 
-func (itemID) MaxBytes() int { return 16 }
+func (itemID) Bytes() (lo, hi int) { return 0, 16 }
 
 type itemParams struct {
 	ID itemID `json:"id"`

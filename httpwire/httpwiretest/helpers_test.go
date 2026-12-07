@@ -91,7 +91,7 @@ type jobsAnswer struct {
 
 type jobID string
 
-func (jobID) MaxBytes() int { return 16 }
+func (jobID) Bytes() (lo, hi int) { return 0, 16 }
 
 type jobParams struct {
 	ID jobID `json:"id"`
@@ -117,7 +117,7 @@ type probe struct {
 
 type probeName string
 
-func (probeName) MaxBytes() int { return 32 }
+func (probeName) Bytes() (lo, hi int) { return 0, 32 }
 
 type probeParams struct {
 	Name probeName `json:"name"`

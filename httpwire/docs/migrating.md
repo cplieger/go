@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, and answers `internal_error` for any handler that ran and answered a code saying nothing ran.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, and makes every bound method state both ends.
 
 ### Source
 
@@ -18,6 +18,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 9. Drop `HTTPS: true` from every row's `Access`: the field is removed. access v1.0.0-dev.24 refuses a credential sent over plain HTTP on every row itself; httpwire enforced nothing on the flag. Regenerate the document and the generated client, whose access member loses `https`.
 10. Remove every `API.Quiesce` call and every `Quiescer` implementation: `Quiesce`, `Quiet`, `QuietWrites`, `QuietAll` and `Quiescer` are removed. Restore a database file with the app stopped, as an offline command, so no file is replaced under a running server. A job runner's `QuietAll` step goes with it; `jobstore.OnOpen` still ends every record left queued or running when the store opens.
 11. A handler must not return or write a code only the binder answers before a handler: `internal_not_run` or any `PreLookup` code (`bad_body`, `held_limit`, `rate_limited`, `account_mismatch`, a guard's codes and the like). On every row the binder does not key, a read's and a `Stream` row's included, such an answer now becomes `internal_error`, logged, as it already did on a write. Answer the row's own code instead, or let the binder's check answer it.
+12. Give every bound method both ends: replace `MaxBytes() int { return n }` with `Bytes() (lo, hi int) { return 0, n }` (or the shortest length you accept as `lo`), and a query list's `MaxItems() int { return n }` with `Count() (lo, hi int) { return 1, n }` (or your own lower end; an optional list left out is never counted). `MaxBytes` and `MaxItems` are no longer read, so a type keeping only them is refused by `Derive` as outside the types a value decodes into. `Derive` also refuses a `Bytes` or `Count` whose ends cross, start below zero or end below one, and one on a type it does not bound. `httpwire.Cursor` answers `Bytes` in place of `MaxBytes`. Regenerate the document and the generated client.
 
 ### Wire
 
@@ -27,6 +28,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 4. A row with no store owner no longer publishes `store_unavailable`, and a row whose guard's `Codes` omit `accounts_unavailable` no longer publishes that; a generated client's union for such a row loses them. Regenerate the document and the generated client.
 5. No row publishes `maintenance` any more, and the code is gone from the catalog and from `WIRE_CODES`; a generated client's unions lose it. Regenerate the document and the generated client.
 6. A `Stream` row no longer publishes `held_limit`; only a `Held` row does. `held_limit`'s remediation is "Wait for an open request to end, then retry.". Regenerate the document and the generated client.
+7. A string value shorter than its type's `Bytes` lower end answers its part's refusal code with field code `range` and a `range` of `of: "bytes"` naming both ends; a too-long one names both ends too, where its `min` was 0. A query list with fewer values than its `Count` lower end answers `bad_query` with one `range` entry for the list, `of: "items"`; its document parameter now states `minItems`. A string's schema states `x-min-bytes` when its lower end is above zero. Regenerate the document and the generated client.
 
 ### Stored state
 

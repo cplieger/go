@@ -24,9 +24,9 @@ import (
 // owner answers cursor_invalid.
 type Cursor string
 
-// MaxBytes is the length go/sealed gives a direction byte and the longest
-// position, sealed.ExpiringLen(1 + 1,024).
-func (Cursor) MaxBytes() int { return maxSealed }
+// Bytes is at most the length go/sealed gives a direction byte and the
+// longest position, sealed.ExpiringLen(1 + 1,024).
+func (Cursor) Bytes() (lo, hi int) { return 0, maxSealed }
 
 // Limit is a page size, 1 to 200; absent is 50.
 type Limit int

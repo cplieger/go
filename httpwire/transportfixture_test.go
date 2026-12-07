@@ -424,7 +424,7 @@ type (
 	}
 )
 
-func (transportIDValue) MaxBytes() int { return 64 }
+func (transportIDValue) Bytes() (lo, hi int) { return 0, 64 }
 
 // errCommitUnknown is a store's error when a commit's outcome is unknown,
 // which an unkeyed write answers as outcome_unknown.

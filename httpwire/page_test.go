@@ -51,7 +51,7 @@ type (
 	handleCall = httpwire.Call[noP, noQ, noB, noH]
 )
 
-func (entryKind) MaxBytes() int { return 16 }
+func (entryKind) Bytes() (lo, hi int) { return 0, 16 }
 
 func pageDoc(t testing.TB) []byte {
 	t.Helper()
@@ -693,7 +693,7 @@ func TestCursorRefusesAnotherHeader(t *testing.T) {
 // brokenKind decodes as a query or header value but never encodes.
 type brokenKind string
 
-func (brokenKind) MaxBytes() int                   { return 16 }
+func (brokenKind) Bytes() (lo, hi int)             { return 0, 16 }
 func (k *brokenKind) UnmarshalText(b []byte) error { *k = brokenKind(b); return nil }
 func (brokenKind) MarshalText() ([]byte, error)    { return nil, errors.New("no encoding") }
 
@@ -701,14 +701,14 @@ func (brokenKind) MarshalText() ([]byte, error)    { return nil, errors.New("no 
 // encoding/json writes a copy of it as {}.
 type heldKind struct{ v string }
 
-func (heldKind) MaxBytes() int                   { return 16 }
+func (heldKind) Bytes() (lo, hi int)             { return 0, 16 }
 func (k *heldKind) UnmarshalText(b []byte) error { k.v = string(b); return nil }
 func (k *heldKind) MarshalText() ([]byte, error) { return []byte(k.v), nil }
 
 // oneWayKind decodes into unexported state and has no marshaler.
 type oneWayKind struct{ v string }
 
-func (oneWayKind) MaxBytes() int                   { return 16 }
+func (oneWayKind) Bytes() (lo, hi int)             { return 0, 16 }
 func (k *oneWayKind) UnmarshalText(b []byte) error { k.v = string(b); return nil }
 
 // scopedWith serves pageTable with items.scoped taking Q and H, counting

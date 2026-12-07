@@ -54,11 +54,11 @@ type (
 	}
 )
 
-func (sessionToken) MaxBytes() int            { return 8 }
-func (delegateName) MaxBytes() int            { return 4 }
-func (selfFlag) MaxBytes() int                { return 1 }
+func (sessionToken) Bytes() (lo, hi int)      { return 3, 8 }
+func (delegateName) Bytes() (lo, hi int)      { return 0, 4 }
+func (selfFlag) Bytes() (lo, hi int)          { return 0, 1 }
 func (machineSlot) Range() (lo, hi int64)     { return 1, 9 }
-func (envTag) MaxBytes() int                  { return 4 }
+func (envTag) Bytes() (lo, hi int)            { return 0, 4 }
 func (envTag) Refusal() string                { return "env_tag" }
 func (e envTag) MarshalText() ([]byte, error) { return []byte(e), nil }
 func (e *envTag) UnmarshalText(b []byte) error {
@@ -284,26 +284,26 @@ func TestHeadersDecode(t *testing.T) {
 		header []string
 		want   []string
 	}{
-		"a required header missing":               {nil, []string{"Grelot-Session=required"}},
-		"a header given twice":                    {[]string{"Grelot-Session", "abc", "Grelot-Session", "abd"}, []string{"Grelot-Session=malformed"}},
-		"a string over MaxBytes":                  {[]string{"Grelot-Session", strings.Repeat("s", 9)}, []string{"Grelot-Session=range"}},
-		"a string under the document's minLength": {[]string{"Grelot-Session", "ab"}, []string{"Grelot-Session=range"}},
-		"invalid UTF-8":                           {[]string{"Grelot-Session", "ab\xff"}, []string{"Grelot-Session=pattern"}},
-		"UTF-8 text past visible ASCII":           {[]string{"Grelot-Session", "a\u674e"}, []string{"Grelot-Session=pattern"}},
-		"a tab inside the value":                  {[]string{"Grelot-Session", "a\tbc"}, []string{"Grelot-Session=pattern"}},
-		"a DEL byte":                              {[]string{"Grelot-Session", "ab\x7f"}, []string{"Grelot-Session=pattern"}},
-		"a field whose tag is not canonical":      {[]string{"Grelot-Session", "abc", "Grelot-As", "robot"}, []string{"Grelot-As=range"}},
-		"a value outside the document's enum":     {[]string{"Grelot-Session", "abc", "Grelot-Self", "2"}, []string{"Grelot-Self=enum"}},
-		"an integer below Range":                  {[]string{"Grelot-Session", "abc", "X-Slot", "0"}, []string{"X-Slot=range"}},
-		"an integer above Range":                  {[]string{"Grelot-Session", "abc", "X-Slot", "10"}, []string{"X-Slot=range"}},
-		"an integer with a leading zero":          {[]string{"Grelot-Session", "abc", "X-Slot", "07"}, []string{"X-Slot=malformed"}},
-		"an empty integer":                        {[]string{"Grelot-Session", "abc", "X-Slot", ""}, []string{"X-Slot=malformed"}},
-		"a uint64 below zero":                     {[]string{"Grelot-Session", "abc", "X-Count", "-1"}, []string{"X-Count=malformed"}},
-		"past uint64":                             {[]string{"Grelot-Session", "abc", "X-Count", "18446744073709551616"}, []string{"X-Count=range"}},
-		"a bool in another spelling":              {[]string{"Grelot-Session", "abc", "X-Fast", "True"}, []string{"X-Fast=malformed"}},
-		"a text its type refuses":                 {[]string{"Grelot-Session", "abc", "X-Env", "PROD"}, []string{"X-Env=env_tag"}},
-		"a text over its MaxBytes":                {[]string{"Grelot-Session", "abc", "X-Env", "prods"}, []string{"X-Env=env_tag"}},
-		"each fault at once":                      {[]string{"X-Slot", "0", "X-Fast", "no"}, []string{"Grelot-Session=required", "X-Fast=malformed", "X-Slot=range"}},
+		"a required header missing":           {nil, []string{"Grelot-Session=required"}},
+		"a header given twice":                {[]string{"Grelot-Session", "abc", "Grelot-Session", "abd"}, []string{"Grelot-Session=malformed"}},
+		"a string over its Bytes":             {[]string{"Grelot-Session", strings.Repeat("s", 9)}, []string{"Grelot-Session=range"}},
+		"a string under its Bytes":            {[]string{"Grelot-Session", "ab"}, []string{"Grelot-Session=range"}},
+		"invalid UTF-8":                       {[]string{"Grelot-Session", "ab\xff"}, []string{"Grelot-Session=pattern"}},
+		"UTF-8 text past visible ASCII":       {[]string{"Grelot-Session", "a\u674e"}, []string{"Grelot-Session=pattern"}},
+		"a tab inside the value":              {[]string{"Grelot-Session", "a\tbc"}, []string{"Grelot-Session=pattern"}},
+		"a DEL byte":                          {[]string{"Grelot-Session", "ab\x7f"}, []string{"Grelot-Session=pattern"}},
+		"a field whose tag is not canonical":  {[]string{"Grelot-Session", "abc", "Grelot-As", "robot"}, []string{"Grelot-As=range"}},
+		"a value outside the document's enum": {[]string{"Grelot-Session", "abc", "Grelot-Self", "2"}, []string{"Grelot-Self=enum"}},
+		"an integer below Range":              {[]string{"Grelot-Session", "abc", "X-Slot", "0"}, []string{"X-Slot=range"}},
+		"an integer above Range":              {[]string{"Grelot-Session", "abc", "X-Slot", "10"}, []string{"X-Slot=range"}},
+		"an integer with a leading zero":      {[]string{"Grelot-Session", "abc", "X-Slot", "07"}, []string{"X-Slot=malformed"}},
+		"an empty integer":                    {[]string{"Grelot-Session", "abc", "X-Slot", ""}, []string{"X-Slot=malformed"}},
+		"a uint64 below zero":                 {[]string{"Grelot-Session", "abc", "X-Count", "-1"}, []string{"X-Count=malformed"}},
+		"past uint64":                         {[]string{"Grelot-Session", "abc", "X-Count", "18446744073709551616"}, []string{"X-Count=range"}},
+		"a bool in another spelling":          {[]string{"Grelot-Session", "abc", "X-Fast", "True"}, []string{"X-Fast=malformed"}},
+		"a text its type refuses":             {[]string{"Grelot-Session", "abc", "X-Env", "PROD"}, []string{"X-Env=env_tag"}},
+		"a text over its Bytes":               {[]string{"Grelot-Session", "abc", "X-Env", "prods"}, []string{"X-Env=env_tag"}},
+		"each fault at once":                  {[]string{"X-Slot", "0", "X-Fast", "no"}, []string{"Grelot-Session=required", "X-Fast=malformed", "X-Slot=range"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHeaderAPI(t)
@@ -420,10 +420,10 @@ type (
 	oneWayAs struct{ v string }
 )
 
-func (heldAs) MaxBytes() int                     { return 4 }
+func (heldAs) Bytes() (lo, hi int)               { return 0, 4 }
 func (a *heldAs) UnmarshalText(b []byte) error   { a.v = string(b); return nil }
 func (a *heldAs) MarshalText() ([]byte, error)   { return []byte(a.v), nil }
-func (oneWayAs) MaxBytes() int                   { return 4 }
+func (oneWayAs) Bytes() (lo, hi int)             { return 0, 4 }
 func (a *oneWayAs) UnmarshalText(b []byte) error { a.v = string(b); return nil }
 
 // actWith serves headerTable with agents.act taking H, counting its runs.
@@ -794,7 +794,7 @@ func TestHeaderFields(t *testing.T) {
 		schema   string
 	}{
 		{"Grelot-As", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
-		{"Grelot-Session", true, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":8}`},
+		{"Grelot-Session", true, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":8,"x-min-bytes":3}`},
 		{"Grelot-Self", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":1}`},
 		{"X-Env", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
 		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},

@@ -39,8 +39,8 @@ type (
 	}
 )
 
-func (jobID) MaxBytes() int    { return 64 }
-func (jobState) MaxBytes() int { return 16 }
+func (jobID) Bytes() (lo, hi int)    { return 0, 64 }
+func (jobState) Bytes() (lo, hi int) { return 0, 16 }
 
 var (
 	errJobMissing = errors.New("job missing")

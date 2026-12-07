@@ -19,7 +19,7 @@ import (
 // exampleID is a path value of at most 32 bytes.
 type exampleID string
 
-func (exampleID) MaxBytes() int { return 32 }
+func (exampleID) Bytes() (lo, hi int) { return 0, 32 }
 
 type exampleRef struct {
 	ID exampleID `json:"id"`

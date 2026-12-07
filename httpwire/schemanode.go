@@ -53,10 +53,11 @@ type node struct {
 	at       string
 	enum     []any
 	required []string
-	// minLength, maxLength, x-max-bytes, minItems and maxItems; -1 is absent.
-	minLength, maxLength, maxBytes, minItems, maxItems int
-	types                                              jsonType
-	hasEnum, hasConst, closed                          bool
+	// minLength, maxLength, x-min-bytes, x-max-bytes, minItems and maxItems;
+	// -1 is absent.
+	minLength, maxLength, minBytes, maxBytes, minItems, maxItems int
+	types                                                        jsonType
+	hasEnum, hasConst, closed                                    bool
 }
 
 // union is a oneOf with a discriminator: each tag value's case, a $ref node,
@@ -99,7 +100,7 @@ var annotations = []string{"description", "format", "contentEncoding", "default"
 
 var schemaKeywords = append([]string{
 	"type", "properties", "required", "additionalProperties", "propertyNames", kwItems, "enum", "const",
-	"minimum", "maximum", "minLength", "maxLength", "x-max-bytes", "pattern", "minItems", "maxItems",
+	"minimum", "maximum", "minLength", "maxLength", "x-min-bytes", "x-max-bytes", "pattern", "minItems", "maxItems",
 	"$ref", "anyOf", "oneOf", "discriminator",
 }, annotations...)
 
@@ -114,7 +115,7 @@ var wireRegexps = func() map[string]*regexp.Regexp {
 
 // schema parses the schema object v at JSON pointer at.
 func (p *parser) schema(v any, at string) *node {
-	n := &node{at: at, minLength: -1, maxLength: -1, maxBytes: -1, minItems: -1, maxItems: -1}
+	n := &node{at: at, minLength: -1, maxLength: -1, minBytes: -1, maxBytes: -1, minItems: -1, maxItems: -1}
 	m, ok := v.(map[string]any)
 	if !ok {
 		p.fail(at, "schema is not an object")
@@ -271,7 +272,7 @@ func (p *parser) types(m map[string]any, at string) jsonType {
 
 func (p *parser) bounds(n *node, m map[string]any, at string) {
 	for kw, dst := range map[string]*int{
-		"minLength": &n.minLength, "maxLength": &n.maxLength, "x-max-bytes": &n.maxBytes,
+		"minLength": &n.minLength, "maxLength": &n.maxLength, "x-min-bytes": &n.minBytes, "x-max-bytes": &n.maxBytes,
 		"minItems": &n.minItems, "maxItems": &n.maxItems,
 	} {
 		v, ok := m[kw]
@@ -493,8 +494,8 @@ func (c *checker) checkString(n *node, s, path string) {
 		c.addRange(path, "at least "+strconv.Itoa(n.minLength)+" characters", counts(n.minLength, n.maxLength, RangeCharacters))
 	case n.maxLength >= 0 && runes > n.maxLength:
 		c.addRange(path, "at most "+strconv.Itoa(n.maxLength)+" characters", counts(n.minLength, n.maxLength, RangeCharacters))
-	case n.maxBytes >= 0 && len(s) > n.maxBytes:
-		c.addRange(path, "at most "+strconv.Itoa(n.maxBytes)+" bytes of UTF-8", span(0, int64(n.maxBytes), RangeBytes))
+	case n.minBytes >= 0 && len(s) < n.minBytes, n.maxBytes >= 0 && len(s) > n.maxBytes:
+		c.addRange(path, "out of its byte bounds", counts(max(n.minBytes, 0), n.maxBytes, RangeBytes))
 	case n.pattern != nil && !n.pattern.MatchString(s):
 		c.add(path, FieldCodePattern, "does not match its wire pattern")
 	}
@@ -782,7 +783,7 @@ func (s *Schema) CheckParam(operation, in, name string, value any) *FieldError {
 
 // checkParamItem validates one element of a repeated query parameter
 // against the array's items, naming it at; New has matched the array's
-// maxItems with the field's MaxItems, which the decode checks first.
+// item counts with the field's Count, which the decode checks first.
 func (s *Schema) checkParamItem(operation, name, at string, value any) []FieldError {
 	p := s.ops[operation].params[paramKey{inQuery, name}]
 	items := p.schema.final().items

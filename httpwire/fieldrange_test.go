@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -43,9 +44,10 @@ func TestOutOfRange(t *testing.T) {
 }
 
 // TestBinderFillsRange reads each bound from the type's own bound method:
-// page.go Limit 1 to 200, decode_test.go itemKind MaxBytes 16, itemNum
-// Range 1 to 100, tags Count 1 to 3, bigNum Range 0 to 2^53 (past the safe
-// integer, so its max is left out), decode_list_test.go heldPaths MaxItems 3.
+// page.go Limit 1 to 200, decode_test.go itemKind Bytes 0 to 16, shortCode
+// Bytes 2 to 4, itemNum Range 1 to 100, tags Count 1 to 3, bigNum Range 0 to
+// 2^53 (past the safe integer, so its max is left out), decode_list_test.go
+// heldPaths Count 1 to 3 and pairTags Count 2 to 3.
 func TestBinderFillsRange(t *testing.T) {
 	t.Run("a page limit over its range", func(t *testing.T) {
 		s := newPageStore(t, 0)
@@ -68,9 +70,13 @@ func TestBinderFillsRange(t *testing.T) {
 		path string
 		want httpwire.FieldRange
 	}{
-		"a string over MaxBytes": {
+		"a string over its Bytes": {
 			body(strings.Repeat("k", 17), `["a"]`, "1", "1"), "kind",
 			httpwire.FieldRange{Min: bound(0), Max: bound(16), Of: httpwire.RangeBytes},
+		},
+		"a string under its Bytes": {
+			`{"name":"a","kind":"k","tags":["a"],"n":1,"copies":"1","size":1,"code":"a","shape":{"type":"circle","radius":1}}`, "code",
+			httpwire.FieldRange{Min: bound(2), Max: bound(4), Of: httpwire.RangeBytes},
 		},
 		"an integer below Range": {
 			body("k", `["a"]`, "0", "1"), "n",
@@ -100,15 +106,30 @@ func TestBinderFillsRange(t *testing.T) {
 			t.Errorf("answered %d %s, no field %q", rec.Code, rec.Body, tc.path)
 		})
 	}
-	t.Run("a query list over MaxItems", func(t *testing.T) {
-		d := newDecodeAPI(t, decodeDoc(t))
-		rec := serve(d.api, http.MethodGet, "/api/holders?path=a&path=b&path=c&path=d", "")
-		env := envelopeOf(t, rec)
-		want := httpwire.FieldRange{Min: bound(0), Max: bound(3), Of: httpwire.RangeItems}
-		if len(env.Fields) != 1 || env.Fields[0].Range == nil || !rangeEqual(*env.Fields[0].Range, want) {
-			t.Errorf("answered %d %s, want one field with range %+v", rec.Code, rec.Body, want)
+	for name, tc := range map[string]struct {
+		query, path string
+		want        httpwire.FieldRange
+	}{
+		"a query list over its Count":            {"path=a&path=b&path=c&path=d", "path[3]", httpwire.FieldRange{Min: bound(1), Max: bound(3), Of: httpwire.RangeItems}},
+		"an optional query list under its Count": {"path=ab&tag=t", "tag", httpwire.FieldRange{Min: bound(2), Max: bound(3), Of: httpwire.RangeItems}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDecodeAPI(t, decodeDoc(t))
+			rec := serve(d.api, http.MethodGet, "/api/holders?"+tc.query, "")
+			env := envelopeOf(t, rec)
+			if len(env.Fields) != 1 || env.Fields[0].Path != tc.path || env.Fields[0].Range == nil || !rangeEqual(*env.Fields[0].Range, tc.want) {
+				t.Errorf("answered %d %s, want one field %q with range %+v", rec.Code, rec.Body, tc.path, tc.want)
+			}
+		})
+	}
+	t.Run("the Go type alone refuses a string under its Bytes", func(t *testing.T) {
+		got := httpwire.CheckBodyAs(reflect.TypeFor[itemBody](), []byte(`{"code":"a"}`))
+		want := httpwire.FieldRange{Min: bound(2), Max: bound(4), Of: httpwire.RangeBytes}
+		if len(got) != 1 || got[0].Path != "code" || got[0].Range == nil || !rangeEqual(*got[0].Range, want) {
+			t.Errorf("CheckBodyAs = %+v, want code=range %+v", got, want)
 		}
 	})
+
 	t.Run("a refusal that is not range carries none", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
 		rec := serve(d.api, http.MethodGet, "/api/items?limit=05", "")

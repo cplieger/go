@@ -29,7 +29,7 @@
         "properties": {
           "text": {
             "type": "string",
-            "x-max-bytes": 16
+            "x-max-bytes": 8
           }
         },
         "required": ["text"],
