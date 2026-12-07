@@ -582,6 +582,28 @@ func TestBuildFailureWhileWritingLeavesNoBundle(t *testing.T) {
 	}
 }
 
+// Out/assets sorts before bundle.json, so a clear that stops at assets must
+// not leave the last build's bundle.json listing files it removed.
+func TestBuildFailureWhileClearingLeavesNoBundle(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files under a read-only directory")
+	}
+	c := newFixture(t, nil)
+	mustBuild(t, c)
+	assets := filepath.Join(c.Out, "assets")
+	if err := os.Chmod(assets, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(assets, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	buildRefused(t, c, "clear Config.Out")
+	unbuilt(t, c.Out)
+}
+
 // Build clears Out in place, so an Out naming a directory of Go source (the
 // package that embeds the tree, say) is refused before anything is removed.
 func TestBuildRefusesOutHoldingGoSource(t *testing.T) {
@@ -634,6 +656,12 @@ func TestBuildKeepsOutputGitignore(t *testing.T) {
 			t.Fatal(err)
 		}
 		buildRefused(t, c, ".gitignore")
+		if got := string(readFile(t, c.Out, "elsewhere")); got != "*\n" {
+			t.Errorf("a refused build left Out/elsewhere = %q, want %q", got, "*\n")
+		}
+		if info, err := os.Lstat(filepath.Join(c.Out, ".gitignore")); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			t.Errorf("a refused build changed the Out/.gitignore link (Lstat: %v, %v)", info, err)
+		}
 	})
 	t.Run("NoneWritten", func(t *testing.T) {
 		t.Parallel()

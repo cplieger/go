@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -70,6 +71,8 @@ func decodeManifest(body []byte) (map[string]any, error) {
 	}
 	return doc, nil
 }
+
+var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func checkManifest(doc map[string]any) error {
 	if name, _ := doc["name"].(string); strings.TrimSpace(name) == "" {

@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -41,8 +40,6 @@ func purposeName(p IconPurpose) string {
 	}
 	return string(p)
 }
-
-var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // checkIcons checks Icon, IconPNGs and Manifest.
 func (b *build) checkIcons(c *Config) error {

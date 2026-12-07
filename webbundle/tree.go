@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -27,13 +28,17 @@ type tree struct {
 
 // newTree clears Out but its .gitignore, making Out when it is missing, and
 // opens it. An Out holding a .go file is refused before anything is removed:
-// it is a package's source directory, not a tree of its own.
+// it is a package's source directory, not a tree of its own. bundle.json goes
+// first, so a clear that fails part way leaves none listing removed files.
 func newTree(out string) (*tree, error) {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return nil, fmt.Errorf("webbundle: %w", err)
 	}
 	if err := checkClearable(out); err != nil {
 		return nil, err
+	}
+	if err := os.Remove(filepath.Join(out, httpserver.BundlePath)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("webbundle: clear Config.Out: %w", err)
 	}
 	entries, err := os.ReadDir(out)
 	if err != nil {
