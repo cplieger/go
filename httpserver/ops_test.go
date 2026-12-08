@@ -837,8 +837,8 @@ const opsPortText = "54321"
 // Addr field.
 type markerAddr string
 
-func (a markerAddr) Network() string { return "tcp" }
-func (a markerAddr) String() string  { return string(a) }
+func (markerAddr) Network() string  { return "tcp" }
+func (a markerAddr) String() string { return string(a) }
 
 // logValuerCause is a cancellation cause whose log form is the caller's own
 // code, the shape slog resolves before any handler writes it.
@@ -1002,9 +1002,9 @@ type raceCtx struct {
 	err  atomic.Value
 }
 
-func (c *raceCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
-func (c *raceCtx) Done() <-chan struct{}       { return c.done }
-func (*raceCtx) Value(any) any                 { return nil }
+func (*raceCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *raceCtx) Done() <-chan struct{}     { return c.done }
+func (*raceCtx) Value(any) any               { return nil }
 
 func (c *raceCtx) Err() error {
 	err, _ := c.err.Load().(error)

@@ -51,8 +51,8 @@ const wantPrefix = "httpserver: cannot listen on LISTEN_ADDR: "
 // Addr field.
 type stubAddr string
 
-func (a stubAddr) Network() string { return "tcp" }
-func (a stubAddr) String() string  { return string(a) }
+func (stubAddr) Network() string  { return "tcp" }
+func (a stubAddr) String() string { return string(a) }
 
 // bindErr is the shape net.ListenConfig.Listen returns for a refused bind: an
 // *net.OpError quoting the address, around the syscall that refused it.
@@ -870,9 +870,9 @@ func TestCausedByCancellationReadsAnEmbeddedBindErrorByIdentity(t *testing.T) {
 // decided not to hand back.
 type recordingListener struct{ closes int }
 
-func (l *recordingListener) Accept() (net.Conn, error) { return nil, net.ErrClosed }
-func (l *recordingListener) Close() error              { l.closes++; return nil }
-func (l *recordingListener) Addr() net.Addr            { return stubAddr(credAddr) }
+func (*recordingListener) Accept() (net.Conn, error) { return nil, net.ErrClosed }
+func (l *recordingListener) Close() error            { l.closes++; return nil }
+func (*recordingListener) Addr() net.Addr            { return stubAddr(credAddr) }
 
 // TestListenClosesTheListenerACancellationBeat drives the bind seam to end the
 // context as it returns a listener, the race net leaves open by binding
