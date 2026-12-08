@@ -439,7 +439,7 @@ func driveRowFeatures(d *drove) {
 	d.send("settings.save", "invalid_body", func(tg *rowTarget) { tg.body = `{"name":1}` })
 	d.send("settings.save", "body_too_large", func(tg *rowTarget) { tg.body = `{"name":"` + strings.Repeat("n", 64<<10) + `"}` })
 	d.send("settings.save", "if_match_required", func(tg *rowTarget) { tg.header = nil })
-	d.send("settings.save", "if_match_invalid", func(tg *rowTarget) { tg.header = []string{"If-Match", `"7"`} })
+	d.send("settings.save", "if_match_invalid", func(tg *rowTarget) { tg.header = []string{"If-Match", `W/"7"`} })
 	d.send("settings.save", "stale_version", header(hHandler, "stale_version"))
 	d.send("settings.save", "person_required", header(hGuard, "person_required"))
 

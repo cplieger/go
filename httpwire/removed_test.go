@@ -296,3 +296,22 @@ func TestWireVersionNormalFormIsGone(t *testing.T) {
 		}
 	}
 }
+
+// A tag is the store's opaque bytes, so httpwire holds no tag type and no
+// epoch token, and Call.IfMatch is the text If-Match quoted.
+func TestTagTypeIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"Tag", "OpenToken", "Tag.String", "Tag.MarshalText", "Tag.UnmarshalText", "errTag"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	if f, ok := reflect.TypeFor[httpwire.Call[struct{}, struct{}, struct{}, struct{}]]().FieldByName("IfMatch"); !ok || f.Type.Kind() != reflect.String {
+		t.Errorf("Call.IfMatch is %v, want a string", f.Type)
+	}
+	for _, file := range []string{"tag_test.go", "tag_fuzz_test.go"} {
+		if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s still exists", file)
+		}
+	}
+}

@@ -20,12 +20,13 @@ type Call[P, Q, B, H any] struct {
 	// the RequestTypes entry it was sent as; nil and empty on any other row.
 	Upload     io.Reader
 	UploadType string
+	// IfMatch is the tag an IfMatch row's If-Match quoted, as sent; the
+	// handler answers stale_version unless it equals the store's current
+	// tag byte for byte. Empty on any other row.
+	IfMatch string
 	// Position is the position a List row's cursor sealed; nil on the first
 	// page. See SealNext and SealPrev.
 	Position []byte
-	// IfMatch is the tag an IfMatch row's If-Match named; the zero Tag on
-	// any other row.
-	IfMatch Tag
 	// Limit is a List row's page size.
 	Limit int
 	// Backward marks a List row's prev_cursor: answer the Limit rows ending
@@ -118,10 +119,10 @@ type decoded struct {
 	upload                       io.Reader
 	key                          string
 	uploadType                   string
+	ifMatch                      string
 	sent                         sent
 	position                     []byte
 	jsonBody                     []byte // the JSON body as received
-	ifMatch                      Tag
 	limit                        int
 	backward                     bool
 }

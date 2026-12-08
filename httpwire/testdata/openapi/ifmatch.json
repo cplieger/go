@@ -5,7 +5,8 @@
         "additionalProperties": false,
         "properties": {
           "base": {
-            "type": "string"
+            "type": "string",
+            "x-max-bytes": 8
           }
         },
         "required": ["base"],

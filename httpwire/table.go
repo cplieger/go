@@ -76,7 +76,7 @@ type Endpoint struct {
 	// Keyed takes an Idempotency-Key, on a JSON write with no RequestTypes
 	// naming one cookie or header scheme in Access.Schemes.
 	Keyed   bool
-	IfMatch bool // takes If-Match naming the Tag it was read at
+	IfMatch bool // takes If-Match naming the tag it was read at
 	// Conditional marks a Raw GET row whose 200 carries an ETag and whose
 	// handler answers 304 with no body to a matching If-None-Match.
 	Conditional bool

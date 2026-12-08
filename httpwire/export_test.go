@@ -31,7 +31,7 @@ func SetFlags(c *Catalog, code httpserver.ErrorCode, noEffect, preLookup bool) {
 }
 
 // ParseIfMatch reads v as an IfMatch row's If-Match header.
-func ParseIfMatch(v string) (Tag, bool) {
+func ParseIfMatch(v string) (string, bool) {
 	r := httptest.NewRequest(http.MethodPut, "/", nil)
 	r.Header.Set(headerIfMatch, v)
 	t, e := ifMatch(r)

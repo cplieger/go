@@ -322,6 +322,6 @@ func fingerprint(row string, d *decoded) ([32]byte, error) {
 			return [32]byte{}, err
 		}
 	}
-	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch.String()}, d.sent.path...)
+	parts := append([]string{row, form(d.sent.query), form(d.sent.headers), string(body), d.ifMatch}, d.sent.path...)
 	return sha256.Sum256([]byte(lengthPrefixed(parts...))), nil
 }
