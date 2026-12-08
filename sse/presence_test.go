@@ -382,7 +382,7 @@ func TestPresence_panicIsRecoveredAndLogged(t *testing.T) {
 // The panic value is the application's own, so the line carries the event's
 // diagnostics and never the value.
 func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
-	const secret = "api-key-s3cr3t"
+	const secret = "api-key-s3cr3t" // gitleaks:allow
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithLogger(logger), WithPresence(func(PresenceEvent) { panic(secret) }))
