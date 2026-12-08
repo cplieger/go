@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // maxCasesPerPage bounds one pattern's share of the page corpus.

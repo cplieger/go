@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // defaultRowBudget is a Keyed run's budget when the server sets no

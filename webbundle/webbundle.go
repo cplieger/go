@@ -9,7 +9,7 @@ import (
 	"path"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"golang.org/x/net/html"
 )
 

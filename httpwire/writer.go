@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // commitWriter is the API's outermost writer. As an answer's final status

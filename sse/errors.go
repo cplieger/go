@@ -4,7 +4,7 @@ import (
 	"maps"
 	"net/http"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // codeSpecs holds exactly the codes this package's writers answer;

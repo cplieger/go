@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
-	"github.com/cplieger/go/ssrf"
+	"github.com/cplieger/go/ssrf/v2"
 )
 
 // ClientResolution is ResolveClient's answer: the client address and how it

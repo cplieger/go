@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // FieldCodes is the field-code map's codes in the order the TS half's

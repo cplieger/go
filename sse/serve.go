@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // ServeOption configures one Serve call.

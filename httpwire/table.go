@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // Endpoint is one route of an app's JSON API. The binder, the guard, the
