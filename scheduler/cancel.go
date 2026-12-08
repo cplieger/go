@@ -2,21 +2,21 @@ package scheduler
 
 import "context"
 
-// Cancel ends a queued job cancelled without running, its record being
-// written included, and cancels a running or yielded job's context so it ends
-// cancelled at the phase it reached, committing nothing; stopping is true for
-// a job that still has to return. It answers ErrCommitting once the job's
-// Commit answered true, ErrNotCancellable for an ended job, and ErrUnknownJob
-// for an unknown id or an ended job of a kind that keeps no record; a repeat
-// answers as the first did. ErrStoreUnavailable wraps a failed read of an
-// ended job's record; ctx's error ending that read is answered as it is.
+// Cancel ends a queued job cancelled without running, its record being written
+// included, and cancels a running or yielded job's context so it ends cancelled
+// at the phase it reached, committing nothing. stopping is true only while the
+// job still has to return. It answers ErrCommitting once Commit answered true,
+// ErrNotCancellable for a job that ended otherwise, ErrUnknownJob for an
+// unknown id or an ended job whose kind keeps no record; a repeat answers nil
+// while the job is live or its record kept. A failed read of an ended job's
+// record answers ErrStoreUnavailable, or the context's error.
 func (e *Executor[P]) Cancel(ctx context.Context, id ID) (stopping bool, err error) {
 	e.mu.Lock()
 	en := e.findLocked(id)
 	switch {
 	case en == nil:
 		e.mu.Unlock()
-		return e.cancelledBefore(ctx, id)
+		return false, e.cancelledBefore(ctx, id)
 	case en.state == stateAdmitting:
 		defer e.mu.Unlock()
 		switch {
@@ -46,7 +46,7 @@ func (e *Executor[P]) Cancel(ctx context.Context, id ID) (stopping bool, err err
 	defer e.mu.Unlock()
 	switch {
 	case en.stopped:
-		return true, nil
+		return !en.returned, nil
 	case en.returned:
 		return false, ErrNotCancellable
 	case en.committing:
@@ -57,21 +57,21 @@ func (e *Executor[P]) Cancel(ctx context.Context, id ID) (stopping bool, err err
 }
 
 // cancelledBefore answers a Cancel of a job that is no longer live from its
-// record: a repeat of a cancel that ended it, else ErrNotCancellable.
-func (e *Executor[P]) cancelledBefore(ctx context.Context, id ID) (stopping bool, err error) {
+// record: nil for a repeat of a cancel that ended it, else ErrNotCancellable.
+func (e *Executor[P]) cancelledBefore(ctx context.Context, id ID) error {
 	if e.records == nil {
-		return false, ErrUnknownJob
+		return ErrUnknownJob
 	}
 	rec, ok, err := e.records.Get(ctx, id)
 	switch {
 	case err != nil:
-		return false, storeFault(err)
+		return storeFault("read record", err)
 	case !ok:
-		return false, ErrUnknownJob
+		return ErrUnknownJob
 	case rec.End != nil && rec.End.Result == ResultCancelled:
-		return !rec.StartedAt.IsZero(), nil
+		return nil
 	}
-	return false, ErrNotCancellable
+	return ErrNotCancellable
 }
 
 // CredentialEnded stops each job of an OnBehalf kind that credential

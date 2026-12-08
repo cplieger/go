@@ -48,6 +48,8 @@ default:
 - `OutcomeNone` with an error means the lock or queue file failed, and nothing ran or queued.
 - `OutcomeQueued` with an error means the request was recorded but the check after it failed. The queued request still stands.
 
+A lock, queue or slot file failure is an `*Error`. Its message names the operation and the operating system's reason, never the file's path, which `Error.Path()` answers. `errors.Is(err, fs.ErrNotExist)` and `errors.As` to the `*fs.PathError` still match the cause.
+
 The lock is a `flock(2)` on `cycle.lock` in the directory, so the kernel releases it when the holding process dies. A crashed run never blocks the scheduler, and a queue counter left by a crash is cleared at the next acquisition. `Pending` reports the queued request count, and `ReadHolder` on `ExclusiveLockName` reports when the current cycle started.
 
 The directory must exist. Both files stay in it for good, because deleting a locked file would let a second opener lock a different file. The same symlink caution as `TryLock` applies to the directory.
@@ -62,7 +64,7 @@ Three rules are deliberate. A deferred request stays in the counter for the next
 
 ## Log lines
 
-`NewExclusive` takes a `*slog.Logger`, and a nil logger falls back to `slog.Default()`. The message text is stable, so alert rules can match it, and a change to any message is a breaking change.
+`NewExclusive` takes a `*slog.Logger`, and a nil logger falls back to `slog.Default()`. The message text is stable, so alert rules can match it, and a change to any message is a breaking change. The `pending`, `capacity`, `cap` and `attempt` attributes are published measurements of the queue `Exclusive` owns. Each one is a count it read from its own marker file, or a bound it applied itself. None of them can hold a value a caller supplied.
 
 | Message | Level | When |
 | --- | --- | --- |

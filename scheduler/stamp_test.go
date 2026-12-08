@@ -2,8 +2,10 @@ package scheduler
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -153,10 +155,12 @@ func TestStampRecordTruncatesStaleTail(t *testing.T) {
 
 func TestStampRecordError(t *testing.T) {
 	t.Parallel()
-	s := NewStamp(filepath.Join(t.TempDir(), "missing-dir", "last-run"))
-	if err := s.Record(true); err == nil {
-		t.Error("Record into a missing directory = nil, want an error")
+	path := filepath.Join(t.TempDir(), "tok3n-abc123", "last-run")
+	err := NewStamp(path).Record(true)
+	if err == nil {
+		t.Fatal("Record into a missing directory = nil, want an error")
 	}
+	wantPathError(t, err, path, fs.ErrNotExist)
 }
 
 func TestStampDue(t *testing.T) {
@@ -222,13 +226,26 @@ func TestStampDueNonPositiveInterval(t *testing.T) {
 	}
 }
 
+// wantPolicyPanic fails the test unless v is the fixed FailurePolicy panic,
+// which names no policy value.
+func wantPolicyPanic(t *testing.T, v any, call string) {
+	t.Helper()
+	if v == nil {
+		t.Errorf("%s(unknown policy) did not panic", call)
+		return
+	}
+	text := fmt.Sprint(v)
+	if want := "scheduler: FailurePolicy outside the declared constants"; text != want {
+		t.Errorf("%s(unknown policy) panicked with %q, want %q", call, text, want)
+	}
+	if strings.Contains(text, "42") {
+		t.Errorf("%s(unknown policy) panicked with %q, must not render the policy value", call, text)
+	}
+}
+
 func TestStampDueUnknownPolicyPanics(t *testing.T) {
 	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Error("Due(unknown policy) did not panic")
-		}
-	}()
+	defer func() { wantPolicyPanic(t, recover(), "Due") }()
 	// Panics regardless of stamp state: the policy is validated first, so the
 	// programmer error surfaces at first boot, not after the first Record.
 	NewStamp(stampPath(t)).Due(time.Hour, time.Now(), FailurePolicy(42))
@@ -288,10 +305,6 @@ func TestStampRemainingNonPositiveInterval(t *testing.T) {
 
 func TestStampRemainingUnknownPolicyPanics(t *testing.T) {
 	t.Parallel()
-	defer func() {
-		if recover() == nil {
-			t.Error("Remaining(unknown policy) did not panic")
-		}
-	}()
+	defer func() { wantPolicyPanic(t, recover(), "Remaining") }()
 	NewStamp(stampPath(t)).Remaining(time.Hour, time.Now(), FailurePolicy(42))
 }

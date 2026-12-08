@@ -14,7 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // The proposer's payload N.
@@ -403,8 +403,13 @@ func TestDigestScope(t *testing.T) {
 		for _, prefix := range []string{strings.Repeat("a", 64), "Align", "a b", "é"} {
 			func() {
 				defer func() {
-					if recover() == nil {
+					v := recover()
+					if v == nil {
 						t.Errorf("DigestScope(%q) did not panic, want a panic", prefix)
+						return
+					}
+					if text := fmt.Sprint(v); strings.Contains(text, prefix) {
+						t.Errorf("DigestScope(%q) panicked with %q, must not render the prefix", prefix, text)
 					}
 				}()
 				_ = scheduler.DigestScope(prefix, []byte("x"))

@@ -207,7 +207,7 @@ func (e *Exclusive) Run(job func() error) (Outcome, error) {
 	}
 	if before >= e.queueCapacity() {
 		e.log().Info("cycle lock busy; rerun already queued; discarding request",
-			"dir", e.dir, "pending", before, "capacity", e.queueCapacity())
+			"pending", before, "capacity", e.queueCapacity())
 		return OutcomeDiscarded, nil
 	}
 
@@ -222,7 +222,7 @@ func (e *Exclusive) Run(job func() error) (Outcome, error) {
 	}
 	if !ok {
 		e.log().Info("cycle lock busy; queued rerun request",
-			"dir", e.dir, "pending", before+1, "capacity", e.queueCapacity())
+			"pending", before+1, "capacity", e.queueCapacity())
 		return OutcomeQueued, nil
 	}
 	return e.runHolding(relock, acquireReprobe, job)
@@ -240,7 +240,7 @@ func (e *Exclusive) RunOrSkip(job func() error) (Outcome, error) {
 		return OutcomeNone, err
 	}
 	if !ok {
-		e.log().Warn("cycle lock busy; skipping tick", "dir", e.dir)
+		e.log().Warn("cycle lock busy; skipping tick")
 		return OutcomeSkipped, nil
 	}
 	return e.runHolding(lock, acquireFresh, job)
@@ -279,7 +279,7 @@ const (
 func (e *Exclusive) runHolding(lock *Lock, kind acquireKind, job func() error) (Outcome, error) {
 	if !e.gateOpen() {
 		lock.Unlock()
-		e.log().Info("cycle gate closed; skipping run", "dir", e.dir)
+		e.log().Info("cycle gate closed; skipping run")
 		return OutcomeGated, nil
 	}
 	outcome := OutcomeRan
@@ -333,10 +333,10 @@ func (e *Exclusive) reacquireForPending(st *runState) (relock *Lock, again bool,
 	switch {
 	case !e.gateOpen():
 		e.log().Info("cycle gate closed; deferring queued demand",
-			"dir", e.dir, "pending", pending)
+			"pending", pending)
 	case st.budget <= 0:
 		e.log().Warn("rerun cap reached; deferring queued demand",
-			"dir", e.dir, "pending", pending, "cap", maxCoalescedReruns)
+			"pending", pending, "cap", maxCoalescedReruns)
 	default:
 		l, ok, lockErr := TryLock(e.lockPath())
 		if lockErr != nil {
@@ -361,7 +361,7 @@ func (e *Exclusive) consumeAtAcquisition(kind acquireKind) error {
 		}
 		if before > 0 {
 			e.log().Warn("stale queued-run marker cleared at startup",
-				"dir", e.dir, "pending", before)
+				"pending", before)
 		}
 	case acquireReprobe, acquireHandoff:
 		if _, err := e.dequeueOne(); err != nil {
@@ -385,7 +385,7 @@ func (e *Exclusive) holdCycle(kind acquireKind, job func() error, st *runState) 
 	}
 	if kind == acquireHandoff {
 		st.budget--
-		e.log().Info("running queued cycle request", "dir", e.dir, "attempt", st.attempt())
+		e.log().Info("running queued cycle request", "attempt", st.attempt())
 	}
 
 	if jobErr := job(); jobErr != nil {
@@ -403,7 +403,7 @@ func (e *Exclusive) holdCycle(kind acquireKind, job func() error, st *runState) 
 		}
 		reran = true
 		st.budget--
-		e.log().Info("running queued cycle request", "dir", e.dir, "attempt", st.attempt())
+		e.log().Info("running queued cycle request", "attempt", st.attempt())
 		if jobErr := job(); jobErr != nil {
 			errs = append(errs, jobErr)
 		}

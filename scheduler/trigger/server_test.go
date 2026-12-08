@@ -6,8 +6,10 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -180,6 +182,51 @@ func TestServer_RejectsWhenQueueFull(t *testing.T) {
 	}
 }
 
+// TestServer_RejectionWarningNamesNoQueueError pins the library's own
+// rejection warning: a Submit error's text belongs to the queue, so the line
+// carries a fixed reason the server classified.
+func TestServer_RejectionWarningNamesNoQueueError(t *testing.T) {
+	ln, sock := listenTestSocket(t)
+
+	// No executor and no OnRejected hook: the full queue's refusal reaches
+	// the library's own warning.
+	q := NewQueue[testPayload](1)
+	if err := q.Submit(NewJob(External, testPayload{})); err != nil {
+		t.Fatalf("pre-fill submit: %v", err)
+	}
+	h := newRecordHandler()
+	srv := &Server[testPayload]{Queue: q, Logger: slog.New(h)}
+	serveDone := serveBackground(srv, ln)
+	t.Cleanup(func() { _ = ln.Close(); <-serveDone })
+
+	dec := rawRequest(t, sock, testPayload{})
+	if ev := nextEvent(t, dec); ev.Kind != EventDone || ev.OK {
+		t.Fatalf("event = %+v, want immediate done ok=false", ev)
+	}
+
+	warned := 0
+	for _, r := range h.snapshot() {
+		if r.Level != slog.LevelWarn || !strings.Contains(r.Message, "trigger request rejected") {
+			continue
+		}
+		warned++
+		line := r.Message
+		r.Attrs(func(a slog.Attr) bool {
+			line += " " + a.Key + "=" + a.Value.String()
+			return true
+		})
+		if strings.Contains(line, ErrFull.Error()) {
+			t.Errorf("WARN line %q, must not render the Submit error's own text", line)
+		}
+		if !strings.Contains(line, "reason=queue full") {
+			t.Errorf("WARN line %q, want the fixed reason=queue full", line)
+		}
+	}
+	if warned != 1 {
+		t.Errorf("%d rejection warnings, want 1", warned)
+	}
+}
+
 // TestServer_UndecodableRequestAnswersDone pins the protocol's failure mode
 // for a malformed client: an explicit done with a reason, never a hang.
 func TestServer_UndecodableRequestAnswersDone(t *testing.T) {
@@ -196,6 +243,77 @@ func TestServer_UndecodableRequestAnswersDone(t *testing.T) {
 	ev := nextEvent(t, dec)
 	if ev.Kind != EventDone || ev.OK {
 		t.Fatalf("event = %+v, want done ok=false for an undecodable request", ev)
+	}
+}
+
+// decoderPanicValue is what the payload type's UnmarshalJSON panics with: a
+// field of the client's own request, which neither a line nor an event may
+// render.
+const decoderPanicValue = "tok3n-abc123"
+
+// panicPayload is a payload type whose decode panics, the shape an app's own
+// UnmarshalJSON takes when it refuses a field by panicking.
+type panicPayload struct {
+	Repos []string `json:"repos,omitempty"`
+}
+
+func (*panicPayload) UnmarshalJSON([]byte) error { panic(decoderPanicValue) }
+
+// TestServerHandlesADecoderPanic pins the handler against a payload type that
+// panics with request data while decoding: the client gets exactly one done
+// event with the fixed reason, the warning holds no part of the panic value,
+// and Serve returns instead of the panic leaving the handler goroutine and
+// killing the daemon. Not parallel: captures the process-global slog default.
+func TestServerHandlesADecoderPanic(t *testing.T) {
+	rec := captureLogs(t)
+	ln, sock := listenTestSocket(t)
+	srv := &Server[panicPayload]{Queue: NewQueue[panicPayload](1)}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(t.Context(), ln) }()
+
+	conn, err := net.DialTimeout("unix", sock, time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := json.NewEncoder(conn).Encode(panicPayload{Repos: []string{"owner/one"}}); err != nil {
+		t.Fatalf("send request: %v", err)
+	}
+
+	dec := json.NewDecoder(conn)
+	if ev := nextEvent(t, dec); ev.Kind != EventDone || ev.OK || ev.Reason != "undecodable request" {
+		t.Errorf("event = %+v, want done ok=false with reason %q", ev, "undecodable request")
+	}
+	var extra Event
+	if err := dec.Decode(&extra); err == nil {
+		t.Errorf("second event %+v, want exactly one", extra)
+	}
+
+	var warns []slog.Record
+	for _, r := range rec.snapshot() {
+		if r.Level == slog.LevelWarn {
+			warns = append(warns, r)
+		}
+	}
+	const want = "trigger request rejected: undecodable"
+	if len(warns) != 1 || warns[0].Message != want {
+		t.Fatalf("WARN lines = %v, want exactly one %q", warns, want)
+	}
+	warns[0].Attrs(func(a slog.Attr) bool {
+		if strings.Contains(a.Value.String(), decoderPanicValue) {
+			t.Errorf("warning attribute %s=%s, must not render the decoder's panic value", a.Key, a.Value)
+		}
+		return true
+	})
+
+	_ = ln.Close()
+	select {
+	case err := <-served:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Errorf("Serve after a decoder panic = %v, want net.ErrClosed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after a decoder panic")
 	}
 }
 
@@ -763,4 +881,136 @@ func TestServe_ListenerClosedFirstStaysAnErrorDuringTheDrain(t *testing.T) {
 		t.Fatal("Serve did not return")
 	}
 	<-execDone
+}
+
+// socketLeakElem is the element of a socket path an operator can make a
+// credential. A *net.OpError renders the whole path, so no line this package
+// writes about a socket failure may hold it.
+const socketLeakElem = "tok3n-abc123.sock"
+
+// failingListener answers one accept failure naming the socket, then reports
+// itself closed so serve returns.
+type failingListener struct {
+	addr  string
+	calls int
+}
+
+func (l *failingListener) Accept() (net.Conn, error) {
+	l.calls++
+	if l.calls == 1 {
+		return nil, &net.OpError{
+			Op:   "accept",
+			Net:  "unix",
+			Addr: &net.UnixAddr{Name: l.addr, Net: "unix"},
+			Err:  syscall.EMFILE,
+		}
+	}
+	return nil, net.ErrClosed
+}
+
+func (*failingListener) Close() error { return nil }
+
+func (l *failingListener) Addr() net.Addr { return &net.UnixAddr{Name: l.addr, Net: "unix"} }
+
+// A failed accept and a failed event write log the operating system's reason
+// and never the socket path their *net.OpError carries.
+func TestSocketFailures_LogTheReasonAndNoPath(t *testing.T) {
+	t.Run("accept", func(t *testing.T) {
+		var buf strings.Builder
+		var mu sync.Mutex
+		l := slog.New(slog.NewTextHandler(&lockedWriter{w: &buf, mu: &mu}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		srv := &Server[testPayload]{Queue: NewQueue[testPayload](1), Logger: l}
+		srv.serve(&failingListener{addr: filepath.Join(t.TempDir(), socketLeakElem)})
+		mu.Lock()
+		got := buf.String()
+		mu.Unlock()
+		if !strings.Contains(got, "trigger socket accept failed") {
+			t.Fatalf("log = %q, want the accept-failure line", got)
+		}
+		if want := syscall.EMFILE.Error(); !strings.Contains(got, want) {
+			t.Errorf("log = %q, want the reason %q", got, want)
+		}
+		if strings.Contains(got, socketLeakElem) {
+			t.Errorf("log = %q, want it free of the socket path", got)
+		}
+	})
+	t.Run("event_write", func(t *testing.T) {
+		var buf strings.Builder
+		var mu sync.Mutex
+		l := slog.New(slog.NewTextHandler(&lockedWriter{w: &buf, mu: &mu}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		sock := filepath.Join(t.TempDir(), socketLeakElem)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		client, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		served, err := ln.Accept()
+		if err != nil {
+			t.Fatalf("accept: %v", err)
+		}
+		if closeErr := served.Close(); closeErr != nil {
+			t.Fatalf("closing the peer: %v", closeErr)
+		}
+		writeEvent(l, client, Event{Kind: EventDone})
+		mu.Lock()
+		got := buf.String()
+		mu.Unlock()
+		if !strings.Contains(got, "trigger event write failed") {
+			t.Fatalf("log = %q, want the event-write-failure line", got)
+		}
+		if want := syscall.EPIPE.Error(); !strings.Contains(got, want) {
+			t.Errorf("log = %q, want the reason %q", got, want)
+		}
+		if strings.Contains(got, socketLeakElem) {
+			t.Errorf("log = %q, want it free of the socket path", got)
+		}
+	})
+}
+
+// TestAcceptFailureOmitsAnUnknownErrnoNumber pins the accept warning's reason
+// for an errno this package does not name: a listener choosing the number must
+// not get it published. Not parallel: captures the process-global slog default.
+func TestAcceptFailureOmitsAnUnknownErrnoNumber(t *testing.T) {
+	rec := captureLogs(t)
+
+	ln := &fakeListener{results: make(chan acceptResult, 1)}
+	ln.results <- acceptResult{err: syscall.Errno(7654321)}
+	close(ln.results) // second Accept: net.ErrClosed -> serve returns
+
+	srv := &Server[testPayload]{Queue: NewQueue[testPayload](1)}
+	serveDone := make(chan struct{})
+	go func() { defer close(serveDone); srv.serve(ln) }()
+	select {
+	case <-serveDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not return on net.ErrClosed")
+	}
+
+	var warns []slog.Record
+	for _, r := range rec.snapshot() {
+		if r.Level == slog.LevelWarn && strings.Contains(r.Message, "trigger socket accept failed") {
+			warns = append(warns, r)
+		}
+	}
+	if len(warns) != 1 {
+		t.Fatalf("accept-failure warnings = %d, want 1", len(warns))
+	}
+	var reason string
+	warns[0].Attrs(func(a slog.Attr) bool {
+		if a.Key == "reason" {
+			reason = a.Value.String()
+		}
+		return true
+	})
+	if want := "operating system error"; reason != want {
+		t.Errorf("accept warning reason = %q, want %q", reason, want)
+	}
+	if strings.Contains(reason, "7654321") {
+		t.Errorf("accept warning reason = %q, must not render the listener's errno number", reason)
+	}
 }

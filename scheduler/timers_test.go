@@ -4,17 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 // scripted is a Run that logs each job in log and ends the jobs it runs with
@@ -196,7 +198,7 @@ func TestRetryWakesSooner(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				base := &rig{store: memrecords.New(), log: &runLog{}}
+				base := &rig{store: memstore.New(), log: &runLog{}}
 				full := spec("full", "passes")
 				full.Run = scripted(base.log, c.result)
 				cfg := scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{full}}
@@ -316,7 +318,7 @@ func TestTimerRefusedAtAdmissionWakesAfterRetry(t *testing.T) {
 // refusedInserts is a store that keeps the instant of each Insert it
 // refuses, which a test stepping the clock a second at a time cannot see.
 type refusedInserts struct {
-	*memrecords.Store
+	*memstore.Store
 	at []time.Time
 	mu sync.Mutex
 }
@@ -339,7 +341,7 @@ func (s *refusedInserts) instants() []time.Time {
 
 func TestTimerStoreUnavailableWakesAfterRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		base := &rig{store: memrecords.New(), log: &runLog{}}
+		base := &rig{store: memstore.New(), log: &runLog{}}
 		ins := &refusedInserts{Store: base.store}
 		r := base.open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("full", "passes")}, Records: ins})
 		t0 := time.Now()
@@ -348,10 +350,10 @@ func TestTimerStoreUnavailableWakesAfterRetry(t *testing.T) {
 		if want := t0.Add(72 * time.Hour); !deadline.Equal(want) {
 			t.Errorf("Deadline before any end = %v, want %v", deadline, want)
 		}
-		r.store.Fail(memrecords.OpInsert, errors.New("disk full"))
+		r.store.Fail(memstore.OpInsert, errors.New("disk full"))
 
 		_, hi := jitterBand(24 * time.Hour)
-		for r.store.Count(memrecords.OpInsert) == 0 {
+		for r.store.Count(memstore.OpInsert) == 0 {
 			if time.Since(t0) > hi {
 				t.Fatalf("no wake within %v of the schedule", hi)
 			}
@@ -369,14 +371,14 @@ func TestTimerStoreUnavailableWakesAfterRetry(t *testing.T) {
 		if n := len(r.store.All()); n != 0 {
 			t.Errorf("%d records after a failed insert, want 0", n)
 		}
-		r.store.Fail(memrecords.OpInsert, nil)
+		r.store.Fail(memstore.OpInsert, nil)
 		if got := r.ex.Deadline("full", ""); !got.Equal(deadline) {
 			t.Errorf("Deadline after a wake the store refused = %v, want it unmoved at %v", got, deadline)
 		}
 
 		rlo, _ := jitterBand(15 * time.Minute)
 		sleepUntil(refusedAt.Add(rlo - time.Second))
-		if n := r.store.Count(memrecords.OpInsert); n != 1 {
+		if n := r.store.Count(memstore.OpInsert); n != 1 {
 			t.Errorf("%d inserts before the retry's band, want 1: the refusal never re-fires at once", n)
 		}
 		next := r.nextWake(t, "full", "", refusedAt, 15*time.Minute)
@@ -412,10 +414,10 @@ func TestTimerJobUncountedEndWaitsFromTheEnd(t *testing.T) {
 		}},
 		{name: "end not recorded", end: func(t *testing.T, r *rig, wake scheduler.Record, release chan<- struct{}) time.Time {
 			sleepUntil(wake.QueuedAt.Add(30 * time.Minute))
-			r.store.Fail(memrecords.OpEnd, errors.New("disk full"))
+			r.store.Fail(memstore.OpEnd, errors.New("disk full"))
 			close(release)
 			synctest.Wait()
-			r.store.Fail(memrecords.OpEnd, nil)
+			r.store.Fail(memstore.OpEnd, nil)
 			if rec := r.rec(t, wake.ID); rec.End != nil {
 				t.Fatalf("timer job end = %+v after a refused End, want none stored", rec.End)
 			}
@@ -451,7 +453,7 @@ func TestTimerJobUncountedEndWaitsFromTheEnd(t *testing.T) {
 // heldTimerInsert holds the first timer record's Insert, after sending its
 // ID on ids, until release closes.
 type heldTimerInsert struct {
-	*memrecords.Store
+	*memstore.Store
 	ids     chan scheduler.ID
 	release chan struct{}
 	once    sync.Once
@@ -471,7 +473,7 @@ func (h *heldTimerInsert) Insert(ctx context.Context, rec scheduler.Record, key 
 // Insert is held, so the job ends before its wake retakes the lock, and
 // fails the test unless the next wake is the cancel plus Retry's d.
 func wantCancelledInAdmissionWait(t *testing.T) {
-	store := memrecords.New()
+	store := memstore.New()
 	held := &heldTimerInsert{Store: store, ids: make(chan scheduler.ID, 1), release: make(chan struct{})}
 	r := (&rig{store: store, log: &runLog{}}).open(t, scheduler.Config[payload]{
 		Kinds:   []scheduler.KindSpec[payload]{spec("scan", "")},
@@ -648,7 +650,7 @@ func wantHeldProposalWait(t *testing.T, result scheduler.Result, lo, hi time.Dur
 
 func TestRestartDoesNotRerunDaily(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		base := &rig{store: memrecords.New(), log: &runLog{}}
+		base := &rig{store: memstore.New(), log: &runLog{}}
 		cfg := scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("daily", "")}}
 		before, stop := base.openUntil(t, cfg)
 		before.schedule(t, "daily", "", scheduler.Scheduled(24*time.Hour))
@@ -674,7 +676,7 @@ func TestRestartKeepsFreshWindow(t *testing.T) {
 		refresh := spec("refresh", "")
 		refresh.Fresh = forgeFresh
 		cfg := scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{refresh}}
-		base := &rig{store: memrecords.New(), log: &runLog{}}
+		base := &rig{store: memstore.New(), log: &runLog{}}
 		before, stop := base.openUntil(t, cfg)
 		ran := before.start(t, api("refresh", "", "alice", payload{}))
 		synctest.Wait()
@@ -704,7 +706,7 @@ func TestScheduleCountsFromTheGivenChange(t *testing.T) {
 
 	t.Run("a first schedule counts from a change after the last end", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			base := &rig{store: memrecords.New(), log: &runLog{}}
+			base := &rig{store: memstore.New(), log: &runLog{}}
 			before, stop := base.openUntil(t, cfg)
 			before.schedule(t, "quick", "", scheduler.Scheduled(6*time.Hour))
 			ran := before.start(t, api("quick", "", "alice", payload{}))
@@ -726,7 +728,7 @@ func TestScheduleCountsFromTheGivenChange(t *testing.T) {
 
 	t.Run("a first schedule counts from the last end after the change", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			base := &rig{store: memrecords.New(), log: &runLog{}}
+			base := &rig{store: memstore.New(), log: &runLog{}}
 			before, stop := base.openUntil(t, cfg)
 			before.schedule(t, "quick", "", scheduler.Scheduled(6*time.Hour))
 			time.Sleep(time.Hour)
@@ -750,7 +752,7 @@ func TestScheduleCountsFromTheGivenChange(t *testing.T) {
 
 	t.Run("a restart after a shortening save reads fresh", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			base := &rig{store: memrecords.New(), log: &runLog{}}
+			base := &rig{store: memstore.New(), log: &runLog{}}
 			before, stop := base.openUntil(t, cfg)
 			before.schedule(t, "quick", "", scheduler.Scheduled(6*time.Hour))
 			ran := before.start(t, api("quick", "", "alice", payload{}))
@@ -1016,7 +1018,7 @@ func TestLastEndsReadRetried(t *testing.T) {
 
 	t.Run("a failed read at start arms nothing until the retry answers", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			base := &rig{store: memrecords.New(), log: &runLog{}}
+			base := &rig{store: memstore.New(), log: &runLog{}}
 			cfg := scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("daily", "")}}
 			before, stop := base.openUntil(t, cfg)
 			ran := before.start(t, api("daily", "", "alice", payload{}))
@@ -1026,7 +1028,7 @@ func TestLastEndsReadRetried(t *testing.T) {
 			// Past the 24-hour wait's jitter band, so the scope is overdue.
 			sleepUntil(lastEnd.Add(27 * time.Hour))
 
-			base.store.Fail(memrecords.OpLastEnds, errDown)
+			base.store.Fail(memstore.OpLastEnds, errDown)
 			start := time.Now()
 			r := base.open(t, cfg)
 			r.schedule(t, "daily", "", scheduler.Scheduled(24*time.Hour))
@@ -1037,7 +1039,7 @@ func TestLastEndsReadRetried(t *testing.T) {
 			if got, want := r.ex.Deadline("daily", ""), start.Add(72*time.Hour); !got.Equal(want) {
 				t.Errorf("Deadline while the read fails = %v, want %v: the start plus the lease", got, want)
 			}
-			base.store.Fail(memrecords.OpLastEnds, nil)
+			base.store.Fail(memstore.OpLastEnds, nil)
 			sleepUntil(start.Add(time.Minute))
 			w := r.wakes("daily", "")
 			if len(w) != 1 || !w[0].QueuedAt.Equal(start.Add(time.Minute)) {
@@ -1048,8 +1050,8 @@ func TestLastEndsReadRetried(t *testing.T) {
 
 	t.Run("the read is retried on 1, 2, 4 and 8 minutes, then every 15", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			store := memrecords.New()
-			store.Fail(memrecords.OpLastEnds, errDown)
+			store := memstore.New()
+			store.Fail(memstore.OpLastEnds, errDown)
 			lines := &logLines{}
 			start := time.Now()
 			(&rig{store: store, log: &runLog{}}).open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "")}, Logger: slog.New(lines)})
@@ -1069,7 +1071,7 @@ func TestLastEndsReadRetried(t *testing.T) {
 				{45 * time.Minute, 7},
 			} {
 				sleepUntil(start.Add(tc.at))
-				if n := store.Count(memrecords.OpLastEnds); n != tc.calls {
+				if n := store.Count(memstore.OpLastEnds); n != tc.calls {
 					t.Errorf("LastEnds calls %v after start = %d, want %d", tc.at, n, tc.calls)
 				}
 			}
@@ -1081,8 +1083,8 @@ func TestLastEndsReadRetried(t *testing.T) {
 
 	t.Run("a store failing at start for longer than the lease reads stale", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			store := memrecords.New()
-			store.Fail(memrecords.OpLastEnds, errDown)
+			store := memstore.New()
+			store.Fail(memstore.OpLastEnds, errDown)
 			lines := &logLines{}
 			start := time.Now()
 			r := (&rig{store: store, log: &runLog{}}).open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "")}, Logger: slog.New(lines)})
@@ -1109,7 +1111,7 @@ func TestLastEndsReadRetried(t *testing.T) {
 			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}})
 			end, resume := heldAfterAnEnd(t, r, "source:t")
 			sleepUntil(end.Add(2 * time.Hour))
-			r.store.Fail(memrecords.OpLastEnds, errDown)
+			r.store.Fail(memstore.OpLastEnds, errDown)
 			resumed := time.Now()
 			resume()
 			sleepUntil(resumed.Add(59 * time.Second))
@@ -1119,7 +1121,7 @@ func TestLastEndsReadRetried(t *testing.T) {
 			if got, want := r.ex.Deadline("scan", "source:t"), resumed.Add(3*time.Hour); !got.Equal(want) {
 				t.Errorf("Deadline while the resume's read fails = %v, want %v: the resume plus the lease", got, want)
 			}
-			r.store.Fail(memrecords.OpLastEnds, nil)
+			r.store.Fail(memstore.OpLastEnds, nil)
 			sleepUntil(resumed.Add(time.Minute))
 			w := r.wakes("scan", "source:t")
 			if len(w) != 1 || !w[0].QueuedAt.Equal(resumed.Add(time.Minute)) {
@@ -1133,7 +1135,7 @@ func TestLastEndsReadRetried(t *testing.T) {
 			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}})
 			_, resume := heldAfterAnEnd(t, r, "source:t")
 			time.Sleep(time.Minute)
-			r.store.Fail(memrecords.OpLastEnds, errDown)
+			r.store.Fail(memstore.OpLastEnds, errDown)
 			resumed := time.Now()
 			resume()
 			sleepUntil(resumed.Add(3 * time.Hour))
@@ -1154,9 +1156,9 @@ func TestLastEndsReadRetried(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}})
 			_, resume := heldAfterAnEnd(t, r, "source:t")
-			r.store.Fail(memrecords.OpLastEnds, errDown)
+			r.store.Fail(memstore.OpLastEnds, errDown)
 			resume()
-			calls := r.store.Count(memrecords.OpLastEnds)
+			calls := r.store.Count(memstore.OpLastEnds)
 			time.Sleep(10 * time.Second)
 			resume, err := r.ex.Hold(t.Context(), true)
 			if err != nil {
@@ -1168,9 +1170,65 @@ func TestLastEndsReadRetried(t *testing.T) {
 			sleepUntil(resumed.Add(15 * time.Minute))
 			// The second resume's own read, then its retries at 1, 3, 7 and 15
 			// minutes; the first resume's retry, due at 1 minute, never reads.
-			if n := r.store.Count(memrecords.OpLastEnds); n != calls+5 {
+			if n := r.store.Count(memstore.OpLastEnds); n != calls+5 {
 				t.Errorf("LastEnds calls 15 minutes after the second resume = %d, want %d: one retry, the earlier resume's ended", n, calls+5)
 			}
+		})
+	})
+}
+
+// TestLastEndsReadFailureLogsNoStorePath pins both failed-read lines against
+// the store's own error text: a *fs.PathError renders the path it opened, so
+// the line carries the reason this package classified instead.
+func TestLastEndsReadFailureLogsNoStorePath(t *testing.T) {
+	const secretPath = "/run/secrets/tok3n-abc123/db"
+	down := &fs.PathError{Op: "open", Path: secretPath, Err: syscall.ENOENT}
+	wantClassified := func(t *testing.T, lines *logLines, message string) {
+		t.Helper()
+		var got []string
+		for _, l := range lines.text(slog.LevelError) {
+			if strings.Contains(l, message) {
+				got = append(got, l)
+			}
+		}
+		if len(got) == 0 {
+			t.Fatalf("ERROR lines = %q, want one holding %q", lines.text(slog.LevelError), message)
+		}
+		for _, l := range got {
+			if strings.Contains(l, secretPath) || strings.Contains(l, down.Error()) {
+				t.Errorf("ERROR line %q, must not render the store's path or its own error text", l)
+			}
+			if !strings.Contains(l, "reason="+syscall.ENOENT.Error()) {
+				t.Errorf("ERROR line %q, want it to hold the classified reason=%q", l, syscall.ENOENT.Error())
+			}
+		}
+	}
+
+	t.Run("the read at start", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := memstore.New()
+			store.Fail(memstore.OpLastEnds, down)
+			lines := &logLines{}
+			r := (&rig{store: store, log: &runLog{}}).open(t, scheduler.Config[payload]{
+				Kinds: []scheduler.KindSpec[payload]{spec("scan", "")}, Logger: slog.New(lines),
+			})
+			r.schedule(t, "scan", scopeMarker, scheduler.Scheduled(time.Hour))
+			synctest.Wait()
+			wantClassified(t, lines, "not read; scheduled scopes wait")
+		})
+	})
+
+	t.Run("the read at resume", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			lines := &logLines{}
+			r := newRig(t, scheduler.Config[payload]{
+				Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}, Logger: slog.New(lines),
+			})
+			_, resume := heldAfterAnEnd(t, r, scopeMarker)
+			r.store.Fail(memstore.OpLastEnds, down)
+			resume()
+			synctest.Wait()
+			wantClassified(t, lines, "not read at resume")
 		})
 	})
 }
@@ -1265,7 +1323,7 @@ func TestCoveringEndTiedWithOwnEnd(t *testing.T) {
 
 		t.Run(c.name+", after a restart", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				base := &rig{store: memrecords.New(), log: &runLog{}}
+				base := &rig{store: memstore.New(), log: &runLog{}}
 				cfg := scheduler.Config[payload]{Kinds: coveredKinds()}
 				before, stop := base.openUntil(t, cfg)
 				at := tiedEnds(t, before, c.order)
@@ -1283,7 +1341,7 @@ func TestCoveringEndTiedWithOwnEnd(t *testing.T) {
 // heldEnds holds the End of one job after the store wrote it, until release
 // closes, so the executor notes that end after a later one.
 type heldEnds struct {
-	*memrecords.Store
+	*memstore.Store
 	entered, release chan struct{}
 	id               scheduler.ID
 	mu               sync.Mutex
@@ -1309,7 +1367,7 @@ func (s *heldEnds) End(ctx context.Context, id scheduler.ID, end scheduler.End) 
 
 func TestOlderCoveringEndNotedLate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &heldEnds{Store: memrecords.New(), entered: make(chan struct{}), release: make(chan struct{})}
+		s := &heldEnds{Store: memstore.New(), entered: make(chan struct{}), release: make(chan struct{})}
 		r := (&rig{store: s.Store, log: &runLog{}}).open(t, scheduler.Config[payload]{Kinds: coveredKinds(), Records: s})
 		r.schedule(t, "quick", "", dailyRetry)
 		time.Sleep(10 * time.Minute)
@@ -1413,7 +1471,7 @@ func TestProposingKindCoveringEndNotedLate(t *testing.T) {
 	} {
 		run := func(t *testing.T, restart bool) {
 			synctest.Test(t, func(t *testing.T) {
-				s := &heldEnds{Store: memrecords.New(), entered: make(chan struct{}), release: make(chan struct{})}
+				s := &heldEnds{Store: memstore.New(), entered: make(chan struct{}), release: make(chan struct{})}
 				base := &rig{store: s.Store, log: &runLog{}}
 				r, stop := base.openUntil(t, scheduler.Config[payload]{Kinds: proposingKinds(), Records: s})
 				later := endsOutOfOrder(t, r, s, c.older, c.later)
@@ -1443,7 +1501,7 @@ func TestLastEndsHeldBound(t *testing.T) {
 		sweep := spec("sweep", "")
 		sweep.Kept = 0
 		cfg := scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("own", ""), sweep}}
-		base := &rig{store: memrecords.New(), log: &runLog{}}
+		base := &rig{store: memstore.New(), log: &runLog{}}
 		r, stop := base.openUntil(t, cfg)
 		synctest.Wait()
 		r.schedule(t, "own", "a", scheduler.Scheduled(24*time.Hour))

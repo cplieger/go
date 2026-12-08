@@ -4,15 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 )
 
 // Start admits j, writing its record (a batch's: one queued line per item)
-// before queueing it. j joins a stored record with its Key, its owner's held
-// proposal of its scope, a queued job of its scope or covering it, or a
-// running one of its scope inside Fresh, for a timer request or of a proposing
-// kind, yielded too (Joined). A Hold(all) or shutdown during the write ends it
+// before queueing it. The first that exists answers j instead (Joined): the
+// stored job of its Key (Replayed), its owner's held proposal of its scope, a
+// queued job of its scope or covering it, a running or, for a proposing kind,
+// yielded one of its scope. A Hold(all) or shutdown during the write ends it
 // interrupted. Errors: *RecentError; ErrQueueFull past a bound (record ended
 // skipped, queue_full) or in a Hold(all) or after shutdown (no record);
 // ErrStoreUnavailable, ctx's error, ErrBatchSize, ErrUnknownKind, ErrScope.
@@ -24,11 +23,14 @@ func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 	case !validScope(j.Scope):
 		return Started{}, ErrScope
 	}
+	if s, ok, err := e.replay(ctx, spec, j.Key); ok || err != nil {
+		return s, err
+	}
 	en, err := e.newJob(spec, j)
 	if err != nil {
 		return Started{}, err
 	}
-	s, placed, err := e.place(ctx, spec, en)
+	s, from, placed, err := e.place(ctx, spec, en)
 	switch placed {
 	case placeRefused:
 		defer e.wrote()
@@ -38,7 +40,64 @@ func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 		return e.admit(ctx, en)
 	case placeAnswered:
 	}
+	if from != nil {
+		// Read with mu released: recMu is held across Records.Put.
+		s.Record = from.record()
+		if s.Replayed = s.Record.Key.answers(j.Key, time.Now()); s.Replayed {
+			// Reached when ByKey missed a key the store holds, as Insert's lookup covers.
+			s.JoinUntil = time.Time{} // a replay is not a join
+		}
+	}
 	return s, err
+}
+
+// replay answers the stored job key names, false for none, a kind that keeps
+// no records, or in a Hold(all) or after shutdown, which place refuses.
+// Insert's own lookup still answers a key stored between this read and the
+// write. A job still admitting is waited for, so its position is read.
+func (e *Executor[P]) replay(ctx context.Context, spec *KindSpec[P], key *Key) (Started, bool, error) {
+	if key == nil || spec.Kept == 0 {
+		return Started{}, false, nil
+	}
+	rec, ok, err := e.byKey(ctx, key)
+	switch {
+	case err != nil:
+		return Started{}, false, storeFault("read key", err)
+	case !ok:
+		return Started{}, false, nil
+	}
+	s := Started{Record: rec, Job: rec.ID, Joined: true, Replayed: true}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	q := e.findLocked(rec.ID)
+	if q != nil && q.state == stateAdmitting {
+		e.mu.Unlock()
+		select {
+		case <-q.admitted:
+		case <-ctx.Done():
+			e.mu.Lock()
+			return Started{}, false, ctx.Err()
+		}
+		e.mu.Lock()
+	}
+	if q != nil && q.waiting() {
+		s.Position = q.position()
+	}
+	return s, true, nil
+}
+
+// byKey reads key's record outside a Hold(all) and shutdown, counted as a
+// write so a hold coming meanwhile waits for it; ok is false in one.
+func (e *Executor[P]) byKey(ctx context.Context, key *Key) (rec Record, ok bool, err error) {
+	e.mu.Lock()
+	if e.holds > 0 || e.closed {
+		e.mu.Unlock()
+		return Record{}, false, nil
+	}
+	e.writeLocked()
+	e.mu.Unlock()
+	defer e.wrote()
+	return e.records.ByKey(ctx, key.Credential, key.Row, key.Key)
 }
 
 // placement is what place did with a request.
@@ -51,54 +110,62 @@ const (
 )
 
 // place answers en's request from a held proposal, a waiting or running job,
-// a hold or a Fresh window, or counts its record write and places it. mu is
-// released by defer, since Fresh and Covers are called under it.
-func (e *Executor[P]) place(ctx context.Context, spec *KindSpec[P], en *job[P]) (Started, placement, error) {
+// a hold or a Fresh window, or counts its record write and places it; from
+// is the job a join answered. mu is released by defer, since Fresh and Covers
+// are called under it.
+func (e *Executor[P]) place(ctx context.Context, spec *KindSpec[P], en *job[P]) (Started, recorder, placement, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if s, ok, err := e.matchLocked(ctx, spec, &en.j); ok || err != nil {
-		return s, placeAnswered, err
+	if s, from, err := e.matchLocked(ctx, spec, &en.j); from != nil || err != nil {
+		return s, from, placeAnswered, err
 	}
 	if e.holds > 0 || e.closed {
-		return Started{}, placeAnswered, ErrQueueFull
+		return Started{}, nil, placeAnswered, ErrQueueFull
 	}
-	if s, ok, err := e.answerLocked(spec, &en.j); ok || err != nil {
-		return s, placeAnswered, err
+	if run, err := e.answerLocked(&en.j); run != nil || err != nil {
+		if err != nil {
+			return Started{}, nil, placeAnswered, err
+		}
+		return Started{Job: run.j.ID, Joined: true}, run, placeAnswered, nil
 	}
 	e.writeLocked()
 	if e.fullLocked(&en.j) || e.proposalsFullLocked(spec, &en.j) {
-		return Started{}, placeRefused, nil
+		return Started{}, nil, placeRefused, nil
 	}
 	e.live = append(e.live, en)
 	e.waitLocked(en)
-	return Started{}, placeAdmitted, nil
+	return Started{}, nil, placeAdmitted, nil
 }
 
 // matchLocked answers j from its owner's held proposal or a waiting job,
-// waiting out a match whose record is still being written. It is called
-// holding mu, releases it while it waits and holds it again on return.
-func (e *Executor[P]) matchLocked(ctx context.Context, spec *KindSpec[P], j *Job[P]) (Started, bool, error) {
+// waiting out a match whose record is still being written; from is the job
+// it joined, nil for none. It is called holding mu, releases it while it
+// waits and holds it again on return.
+func (e *Executor[P]) matchLocked(ctx context.Context, spec *KindSpec[P], j *Job[P]) (_ Started, from recorder, _ error) {
 	for {
-		if s, ok := e.heldLocked(spec, j); ok {
-			return s, true, nil
+		if p := e.heldLocked(spec, j); p != nil {
+			return Started{Job: p.job, Joined: true, JoinUntil: e.joinUntilLocked(p)}, p.src, nil
 		}
-		s, admitting, ok := e.joinLocked(j)
-		if ok || admitting == nil {
-			return s, ok, nil
+		q, joined := e.joinLocked(j)
+		if q == nil {
+			return Started{}, nil, nil
 		}
-		e.mu.Unlock()
-		select {
-		case <-admitting.admitted:
-		case <-ctx.Done():
+		if !joined {
+			e.mu.Unlock()
+			select {
+			case <-q.admitted:
+			case <-ctx.Done():
+				e.mu.Lock()
+				return Started{}, nil, ctx.Err()
+			}
 			e.mu.Lock()
-			return Started{}, false, ctx.Err()
+			// It may have started meanwhile; j still came before its run, so
+			// it joins as it would have while the job was queued.
+			if !q.inserted || q.stopEnd != nil {
+				continue
+			}
 		}
-		e.mu.Lock()
-		// It may have started meanwhile; j still came before its run, so it
-		// joins as it would have while the job was queued.
-		if admitting.inserted && admitting.stopEnd == nil {
-			return Started{Job: admitting.j.ID, Position: admitting.position(), Joined: true}, true, nil
-		}
+		return Started{Job: q.j.ID, Position: q.position(), Joined: true}, q, nil
 	}
 }
 
@@ -113,15 +180,15 @@ func (e *Executor[P]) admit(ctx context.Context, en *job[P]) (Started, error) {
 			e.drop(en)
 		}
 	}()
-	replay, err := e.insert(ctx, en)
+	rec, replayed, err := e.insert(ctx, en)
 	answered = true
 	switch {
-	case replay != "":
-		e.drop(en)
-		return Started{Job: replay, Joined: true}, nil
 	case err != nil:
 		e.drop(en)
 		return Started{}, err
+	case replayed:
+		e.drop(en)
+		return Started{Record: rec, Job: rec.ID, Joined: true, Replayed: true}, nil
 	}
 	e.mu.Lock()
 	if en.stopEnd == nil && (e.closed || e.holds > 0) {
@@ -136,14 +203,14 @@ func (e *Executor[P]) admit(ctx context.Context, en *job[P]) (Started, error) {
 		e.mu.Unlock()
 		e.post(en, &Transition{Phase: PhaseQueued, At: en.rec.QueuedAt})
 		e.ended(ctx, en, *en.stopEnd)
-		return Started{Job: en.j.ID}, nil
+		return Started{Record: rec, Job: en.j.ID}, nil
 	}
 	en.state = stateQueued
 	en.inserted = true
 	if en.waits() {
 		en.w = en.slot.join(tierOf(en.class))
 	}
-	s := Started{Job: en.j.ID, Position: en.position()}
+	s := Started{Record: rec, Job: en.j.ID, Position: en.position()}
 	e.post(en, &Transition{Phase: PhaseQueued, At: en.rec.QueuedAt})
 	e.wg.Add(1)
 	go e.await(en)
@@ -205,34 +272,28 @@ func (e *Executor[P]) newJob(spec *KindSpec[P], j Job[P]) (*job[P], error) {
 	if spec.Kept > 0 {
 		b, err := json.Marshal(j.Payload)
 		if err != nil {
-			return nil, fmt.Errorf("scheduler: payload of kind %q: %w", j.Kind, err)
+			return nil, &Error{Op: "marshal payload", cause: holdCause(err)}
 		}
 		en.rec.Payload = b
 	}
 	return en, nil
 }
 
-// joinLocked answers j from a waiting job: one of its kind and scope (rule 1),
-// else one whose kind covers it (rule 2). A match whose record is still being
-// written answers that job to wait on instead.
-func (e *Executor[P]) joinLocked(j *Job[P]) (s Started, admitting *job[P], ok bool) {
-	match := func(q *job[P]) (Started, *job[P], bool) {
-		if q.state == stateAdmitting {
-			return Started{}, q, false
-		}
-		return Started{Job: q.j.ID, Position: q.position(), Joined: true}, nil, true
-	}
+// joinLocked answers the waiting job j joins: one of its kind and scope
+// (rule 1), else one whose kind covers it (rule 2); joined is false for a
+// match whose record is still being written, to wait on.
+func (e *Executor[P]) joinLocked(j *Job[P]) (q *job[P], joined bool) {
 	for _, q := range e.live {
 		if q.waiting() && q.sameScope(j) {
-			return match(q)
+			return q, q.state != stateAdmitting
 		}
 	}
 	for _, q := range e.live {
 		if q.waiting() && q.spec.Covers != nil && q.spec.Covers(q.j, *j) {
-			return match(q)
+			return q, q.state != stateAdmitting
 		}
 	}
-	return Started{}, nil, false
+	return nil, false
 }
 
 // sameScope reports whether the job is of j's kind and scope, and of j's
@@ -244,30 +305,24 @@ func (en *job[P]) sameScope(j *Job[P]) bool {
 // waiting reports whether the job is admitting or queued.
 func (en *job[P]) waiting() bool { return en.state == stateAdmitting || en.state == stateQueued }
 
-// answerLocked answers j from the newest job that serves it (rule 3): one
-// that started inside the kind's Fresh window joins it, and so does a timer
-// request, which never queues a follow-up behind it, and a proposing kind's,
-// whose scope holds its expectation. Otherwise a Fresh kind refuses j with
-// *RecentError inside the window after its scope's last moving end (rule 4).
-// ok false and a nil error leave j to be queued.
-func (e *Executor[P]) answerLocked(spec *KindSpec[P], j *Job[P]) (s Started, ok bool, err error) {
+// answerLocked answers the newest job that serves j, which j joins (rule 3).
+// Otherwise a Fresh kind refuses j with *RecentError inside the window after
+// its scope's last moving end (rule 4). A nil job and error leave j to be
+// queued.
+func (e *Executor[P]) answerLocked(j *Job[P]) (*job[P], error) {
 	var run *job[P]
 	for _, q := range e.live {
 		if q.serves(j) && (run == nil || q.startedAt.After(run.startedAt)) {
 			run = q
 		}
 	}
-	now := time.Now()
 	if run != nil {
-		if j.Trigger == TriggerSchedule || spec.Proposes || (spec.Fresh != nil && now.Sub(run.startedAt) < spec.Fresh(j.Scope)) {
-			return Started{Job: run.j.ID, Joined: true}, true, nil
-		}
-		return Started{}, false, nil
+		return run, nil
 	}
-	if until, held := e.recent[ScheduledScope{Kind: j.Kind, Scope: j.Scope}]; held && now.Before(until) {
-		return Started{}, false, &RecentError{Until: until}
+	if until, held := e.recent[ScheduledScope{Kind: j.Kind, Scope: j.Scope}]; held && time.Now().Before(until) {
+		return nil, &RecentError{Until: until.UTC()}
 	}
-	return Started{}, false, nil
+	return nil, nil
 }
 
 // fullLocked reports whether a new waiting job of j's owner is past a bound.
@@ -275,40 +330,45 @@ func (e *Executor[P]) fullLocked(j *Job[P]) bool {
 	return e.waiting >= e.maxQueued || (j.Owner != "" && e.owners[j.Owner] >= e.maxPerOwner)
 }
 
-// insert writes en's queued record with its key and keeps the record the
-// store answers, whose QueuedAt is the store's stamp. A key a stored record
-// already holds writes nothing and answers that record's id as replay.
+// insert writes en's queued record with its key, keeps the record the store
+// answers, whose QueuedAt is the store's stamp, and answers a copy of it; a
+// kind that keeps no record answers its own. A key a stored record already
+// holds writes nothing and answers that record, replayed. An exact
 // ErrCapacity reaches the caller as it is, since it names the store's bound
-// and not a fault.
-func (e *Executor[P]) insert(ctx context.Context, en *job[P]) (replay ID, err error) {
+// and not a fault; a decorated one keeps that class rather than the store's
+// text.
+func (e *Executor[P]) insert(ctx context.Context, en *job[P]) (_ Record, replayed bool, _ error) {
 	if en.spec.Kept == 0 {
-		return "", nil
+		return en.rec.clone(), false, nil
 	}
 	stored, replayed, err := e.records.Insert(ctx, en.rec, en.j.Key)
 	if err != nil {
-		if errors.Is(err, ErrCapacity) {
-			return "", err
+		if err == ErrCapacity {
+			return Record{}, false, err
 		}
-		return "", storeFault(err)
+		if errors.Is(err, ErrCapacity) {
+			return Record{}, false, &Error{Class: ErrCapacity, Op: "insert record", cause: holdCause(err)}
+		}
+		return Record{}, false, storeFault("insert record", err)
 	}
 	if replayed {
-		return stored.ID, nil
+		return stored, true, nil
 	}
 	en.recMu.Lock()
 	en.rec = stored
 	en.recMu.Unlock()
-	return "", nil
+	return stored.clone(), false, nil
 }
 
 // refuse writes the record of a request the queue has no place for and ends
 // it skipped, queue_full; a replayed key answers its stored job instead.
 func (e *Executor[P]) refuse(ctx context.Context, en *job[P]) (Started, error) {
-	replay, err := e.insert(ctx, en)
+	rec, replayed, err := e.insert(ctx, en)
 	switch {
 	case err != nil:
 		return Started{}, err
-	case replay != "":
-		return Started{Job: replay, Joined: true}, nil
+	case replayed:
+		return Started{Record: rec, Job: rec.ID, Joined: true, Replayed: true}, nil
 	}
 	e.post(en, &Transition{Phase: PhaseQueued, At: en.rec.QueuedAt})
 	e.ended(ctx, en, queueFull)

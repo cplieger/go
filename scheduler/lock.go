@@ -20,24 +20,24 @@ type Lock struct {
 }
 
 // TryLock attempts a non-blocking exclusive lock on path, creating the file if
-// absent. ok is false without error when another holder currently owns the lock;
-// the caller must release an acquired lock with Unlock. On acquisition it records
-// the current time in the file so a later contender can read the holder's age via
-// ReadHolder. Place path where untrusted local users cannot write — a
-// container-private or service-owned directory, not a shared host /tmp: the file
-// is opened following symlinks and its timestamp written with Truncate, so a
-// pre-planted symlink at path would be clobbered.
+// absent. ok is false without error when another holder owns the lock; the
+// caller must release an acquired lock with Unlock. It records the acquisition
+// time, which ReadHolder reports as the holder's age. A failure is an *Error
+// whose Path() answers path. Place path where untrusted local users cannot write, a
+// container-private or service-owned directory and not a shared host /tmp: the
+// file is opened following symlinks and its timestamp written with Truncate,
+// so a pre-planted symlink at path would be clobbered.
 func TryLock(path string) (l *Lock, ok bool, err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644) // #nosec G304 G703 -- caller-supplied trusted lock path
 	if err != nil {
-		return nil, false, err
+		return nil, false, pathFault("open lock file", path, err)
 	}
 	if lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
 		_ = f.Close()
 		if errors.Is(lockErr, syscall.EWOULDBLOCK) {
 			return nil, false, nil
 		}
-		return nil, false, lockErr
+		return nil, false, pathFault("lock lock file", path, lockErr)
 	}
 	writeHolder(f)
 	return &Lock{f: f}, true, nil

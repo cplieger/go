@@ -12,7 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // The kinds the request rules are driven over: quick, full and prop (which
@@ -178,8 +178,7 @@ func (m *ruleModel) request(j scheduler.Job[payload]) ruleWant {
 	}
 	key := scheduler.ScheduledScope{Kind: j.Kind, Scope: j.Scope}
 	switch {
-	case run != nil && (j.Trigger == scheduler.TriggerSchedule || j.Kind == "prop" ||
-		j.Kind == "refresh" && now.Sub(run.startedAt) < ruleFresh(j.Scope)):
+	case run != nil:
 		return ruleWant{join: run}
 	case run == nil && j.Kind == "refresh":
 		if end, ok := m.lastEnd[key]; ok && now.Before(end.Add(ruleFresh(j.Scope))) {
@@ -363,7 +362,7 @@ func (m *ruleModel) cancel(q *ruleJob) (stopping bool, err error) {
 	switch q.state {
 	case ruleEnded:
 		if q.result == scheduler.ResultCancelled {
-			return q.ran, nil
+			return false, nil
 		}
 		return false, scheduler.ErrNotCancellable
 	case ruleQueued:
@@ -677,7 +676,7 @@ func (s *ruleSeq) start(t *testing.T) {
 	var recent *scheduler.RecentError
 	switch {
 	case want.err == nil && want.join != nil:
-		if w := (scheduler.Started{Job: want.join.j.ID, Position: want.position, Joined: true}); got != w || err != nil {
+		if w := (startedView{Job: want.join.j.ID, Position: want.position, Joined: true}); answerOf(got) != w || err != nil {
 			s.failf(t, "start answered (%+v, %v), want (%+v, nil): joined to %v", got, err, w, want.join)
 		}
 	case want.err == nil:
@@ -690,11 +689,11 @@ func (s *ruleSeq) start(t *testing.T) {
 			s.failf(t, "new job %v answered position %d, want %d", q, got.Position, pos)
 		}
 	case errors.Is(want.err, scheduler.ErrRecent):
-		if !errors.As(err, &recent) || !recent.Until.Equal(want.until) || got != (scheduler.Started{}) {
+		if !errors.As(err, &recent) || !recent.Until.Equal(want.until) || got.Record.ID != "" || answerOf(got) != (startedView{}) {
 			s.failf(t, "start answered (%+v %s, %v), want *RecentError until %v", got, s.name(got.Job), err, want.until)
 		}
 	default:
-		if !errors.Is(err, scheduler.ErrQueueFull) || got != (scheduler.Started{}) {
+		if !errors.Is(err, scheduler.ErrQueueFull) || got.Record.ID != "" || answerOf(got) != (startedView{}) {
 			s.failf(t, "start answered (%+v %s, %v), want ErrQueueFull", got, s.name(got.Job), err)
 		}
 	}

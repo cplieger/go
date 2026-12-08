@@ -130,11 +130,13 @@ func TestParseIntervalClampWarns(t *testing.T) {
 	}
 }
 
-func TestParseIntervalRedactedValue(t *testing.T) {
+// TestParseIntervalNeverEchoesValue pins the unconditional contract: no
+// ParseInterval warning renders the supplied value, so a credential that a
+// config typo expanded into the interval field cannot reach the startup log.
+// The warning still names the field and the default it applied.
+func TestParseIntervalNeverEchoesValue(t *testing.T) {
 	t.Parallel()
-	// A config typo can land an expanded credential in the interval field; the
-	// fixture is deliberately NOT credential-shaped so secret scanners don't
-	// flag the test file itself, but the assertion contract is identical.
+	const credential = "test-token-0123456789abcdef0123456789abcdef" // gitleaks:allow
 	misplaced := "hunter2-not-a-duration"
 	cases := []struct {
 		name        string
@@ -149,13 +151,12 @@ func TestParseIntervalRedactedValue(t *testing.T) {
 			wantMessage: "cannot parse interval", wantAbsent: misplaced, wantMode: ModeBuiltin,
 		},
 		{
-			name: "negative value is omitted", raw: "-5m",
-			wantMessage: "interval is negative", wantAbsent: "-5m", wantMode: ModeBuiltin,
+			name: "credential-shaped value stays out of the log", raw: credential,
+			wantMessage: "cannot parse interval", wantAbsent: credential, wantMode: ModeBuiltin,
 		},
 		{
-			name: "clamp omits the requested duration", raw: "1s",
-			opts:        []IntervalOption{WithBounds(time.Minute, time.Hour)},
-			wantMessage: "interval clamped", wantAbsent: "1s", wantMode: ModeBuiltin,
+			name: "negative value is omitted", raw: "-5m",
+			wantMessage: "interval is negative", wantAbsent: "-5m", wantMode: ModeBuiltin,
 		},
 	}
 	for _, tc := range cases {
@@ -164,7 +165,7 @@ func TestParseIntervalRedactedValue(t *testing.T) {
 			var buf bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&buf, nil))
 			opts := append([]IntervalOption{
-				WithRedactedValue(true), WithIntervalLogger(logger), WithName("TEST_INTERVAL"),
+				WithIntervalLogger(logger), WithName("TEST_INTERVAL"),
 			}, tc.opts...)
 			got := ParseInterval(tc.raw, testDefault, opts...)
 			out := buf.String()
@@ -177,29 +178,84 @@ func TestParseIntervalRedactedValue(t *testing.T) {
 			if !strings.Contains(out, "TEST_INTERVAL") {
 				t.Errorf("ParseInterval(%q) log = %q, want the field-name-only warning to still name the field", tc.raw, out)
 			}
+			if !strings.Contains(out, "default=") {
+				t.Errorf("ParseInterval(%q) log = %q, want it to name the default it applied", tc.raw, out)
+			}
 			if got.Mode != tc.wantMode {
-				t.Errorf("ParseInterval(%q) mode = %v, want %v (redaction must not change parsing)", tc.raw, got.Mode, tc.wantMode)
+				t.Errorf("ParseInterval(%q) mode = %v, want %v", tc.raw, got.Mode, tc.wantMode)
 			}
 		})
 	}
 }
 
-func TestParseIntervalRedactedClampKeepsBound(t *testing.T) {
+// TestParseIntervalClampOmitsRequested pins the clamp warning to the field and
+// the applied bound: like every other ParseInterval warning it never renders
+// the value the caller supplied.
+func TestParseIntervalClampOmitsRequested(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, nil))
 	got := ParseInterval("1s", testDefault,
-		WithRedactedValue(true), WithBounds(time.Minute, time.Hour), WithIntervalLogger(logger))
+		WithBounds(time.Minute, time.Hour), WithIntervalLogger(logger))
 	if got.Interval != time.Minute {
-		t.Errorf("clamped Interval = %v, want %v (redaction must not change clamping)", got.Interval, time.Minute)
+		t.Errorf("clamped Interval = %v, want %v", got.Interval, time.Minute)
 	}
 	if !strings.Contains(buf.String(), "clamped_to=1m0s") {
-		t.Errorf("redacted clamp log = %q, want it to keep the applied bound clamped_to=1m0s", buf.String())
+		t.Errorf("clamp log = %q, want it to keep the applied bound clamped_to=1m0s", buf.String())
+	}
+	if !strings.Contains(buf.String(), "name=interval") {
+		t.Errorf("clamp log = %q, want it to name the field", buf.String())
+	}
+	if strings.Contains(buf.String(), "requested") || strings.Contains(buf.String(), "=1s") {
+		t.Errorf("clamp log = %q, must not render the requested value", buf.String())
 	}
 }
 
-// TestIntervalOptionsAreLastWins pins the shared option convention on the two
-// parameter-taking bool options: repeated applications resolve to the last
+// TestParseIntervalClampedToIsTheBound pins what the clamp warning publishes:
+// the line is written only when a bound changed the parsed interval, so
+// clamped_to can only hold one of the caller's bounds and never the value it
+// parsed.
+func TestParseIntervalClampedToIsTheBound(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		want         string
+		low          time.Duration
+		high         time.Duration
+		wantInterval time.Duration
+	}{
+		{
+			name: "a low bound above the parsed interval", low: time.Minute, high: time.Hour,
+			want: "clamped_to=1m0s", wantInterval: time.Minute,
+		},
+		{
+			name: "a high bound below the parsed interval", high: 500 * time.Millisecond,
+			want: "clamped_to=500ms", wantInterval: 500 * time.Millisecond,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&buf, nil))
+			got := ParseInterval("1s", testDefault,
+				WithBounds(tc.low, tc.high), WithIntervalLogger(logger))
+			out := buf.String()
+			if !strings.Contains(out, tc.want) {
+				t.Errorf("clamp log = %q, want %q: the bound the library applied", out, tc.want)
+			}
+			if strings.Contains(out, "clamped_to=1s") {
+				t.Errorf("clamp log = %q, must not publish the parsed interval as the bound it applied", out)
+			}
+			if got.Interval != tc.wantInterval {
+				t.Errorf("clamped Interval = %v, want %v", got.Interval, tc.wantInterval)
+			}
+		})
+	}
+}
+
+// TestIntervalOptionsAreLastWins pins the shared option convention on the
+// parameter-taking bool option: repeated applications resolve to the last
 // value, and an explicit false behaves exactly like leaving the option out.
 func TestIntervalOptionsAreLastWins(t *testing.T) {
 	t.Parallel()
@@ -215,25 +271,6 @@ func TestIntervalOptionsAreLastWins(t *testing.T) {
 	if got := ParseInterval("0", testDefault, WithIntervalLogger(silentLogger()),
 		WithZeroAsOnce(false), WithZeroAsOnce(true)); got.Mode != ModeOnce {
 		t.Errorf("WithZeroAsOnce(false) then (true) Mode = %s, want once (the later true must win)", got.Mode)
-	}
-
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	ParseInterval("banana", testDefault, WithIntervalLogger(logger), WithRedactedValue(false))
-	if !strings.Contains(buf.String(), "banana") {
-		t.Errorf("WithRedactedValue(false) log = %q, want the value echoed (false must equal leaving the option out)", buf.String())
-	}
-	buf.Reset()
-	ParseInterval("banana", testDefault, WithIntervalLogger(logger),
-		WithRedactedValue(true), WithRedactedValue(false))
-	if !strings.Contains(buf.String(), "banana") {
-		t.Errorf("WithRedactedValue(true) then (false) log = %q, want the value echoed (the later false must win)", buf.String())
-	}
-	buf.Reset()
-	ParseInterval("banana", testDefault, WithIntervalLogger(logger),
-		WithRedactedValue(false), WithRedactedValue(true))
-	if strings.Contains(buf.String(), "banana") {
-		t.Errorf("WithRedactedValue(false) then (true) log = %q, must not echo the value (the later true must win)", buf.String())
 	}
 }
 

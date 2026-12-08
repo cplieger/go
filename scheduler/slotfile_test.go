@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -93,14 +94,16 @@ func TestSlotFileOpenError(t *testing.T) {
 	t.Parallel()
 	// A slot path under a regular-file parent cannot be created (ENOTDIR,
 	// root-safe unlike a permissions test).
-	notADir := filepath.Join(t.TempDir(), "file")
+	notADir := filepath.Join(t.TempDir(), "tok3n-abc123")
 	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	s := NewSlotFile(filepath.Join(notADir, ".slot"))
-	if _, err := s.Mutate(func(cur []byte) []byte { return cur }); err == nil {
-		t.Error("Mutate on an uncreatable path err = nil, want an error")
+	path := filepath.Join(notADir, ".slot")
+	_, err := NewSlotFile(path).Mutate(func(cur []byte) []byte { return cur })
+	if err == nil {
+		t.Fatal("Mutate on an uncreatable path err = nil, want an error")
 	}
+	wantPathError(t, err, path, syscall.ENOTDIR)
 }
 
 // TestSlotFileConcurrentCountersAreLossless is the mutual-exclusion property:

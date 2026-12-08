@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 )
 
@@ -13,7 +15,8 @@ type Records interface {
 	// Insert writes a new record holding key, stamping QueuedAt and the key's
 	// Until (QueuedAt plus its Window), and answers it. With a key it first
 	// looks the key up and, when a record holds it, answers that record and
-	// true without writing (a keyed resend). It answers ErrCapacity when no
+	// true without writing (a keyed resend). A key whose Until has passed is
+	// absent; a zero Window never passes. It answers ErrCapacity when no
 	// record may make room.
 	Insert(ctx context.Context, r Record, key *Key) (Record, bool, error)
 	// Put writes r over the stored record at the stored Rev plus one, whatever
@@ -29,7 +32,7 @@ type Records interface {
 	// Get answers the record of id, false when there is none.
 	Get(ctx context.Context, id ID) (Record, bool, error)
 	// ByKey answers the record holding the idempotency key of credential on
-	// row.
+	// row, false once that key's Until has passed; a zero Window never passes.
 	ByKey(ctx context.Context, credential, row, key string) (Record, bool, error)
 	// Dismiss moves line of id from review to skipped, keeping its reason and
 	// facts, and moves Rev. A line in range that is not in review writes
@@ -39,10 +42,12 @@ type Records interface {
 	// Live answers the queued and running records and the live view's ended
 	// ones at now.
 	Live(ctx context.Context, now time.Time) ([]Record, error)
-	// History answers up to n ended records of kind ("" for every kind)
-	// newest first, after the cursor after, and the cursor of the next page
-	// ("" on the last); n below 1 answers an empty last page.
-	History(ctx context.Context, kind Kind, after string, n int) ([]Record, string, error)
+	// History answers the page of kind's ended records ("" for every kind),
+	// newest first, that page asks for. Total is the exact count of records
+	// matching the query at that read; a store that cannot count exactly
+	// does not satisfy Records. It answers an error for a Limit below 1, and
+	// one matching ErrCursorInvalid for a cursor it cannot use.
+	History(ctx context.Context, kind Kind, page Page) (List[Record], error)
 	// LastEnds answers each kind and scope's last moving end, scheduled or
 	// not: the end of a job that started and did not end cancelled or
 	// interrupted, the one LastEnd.Supersedes puts last among its ends. A
@@ -51,6 +56,36 @@ type Records interface {
 	// going first.
 	LastEnds(ctx context.Context) (map[ScheduledScope]LastEnd, error)
 }
+
+// Page asks History for one page. Cursor is "" for the first page, else a
+// NextCursor or PrevCursor History answered for the same kind: a NextCursor
+// asks for the Limit records after its page, and a PrevCursor, with
+// Backward, the Limit records before its page, or the first page when fewer
+// precede it.
+type Page struct {
+	Cursor   string
+	Limit    int
+	Backward bool
+}
+
+// List is one History page, in httpwire.List's fields. Offset counts the
+// records before the first item, and Total is the exact count of records
+// matching the query at that read. NextCursor is "" exactly when the page
+// ends at Total, PrevCursor "" exactly when Offset is 0. A cursor is an
+// opaque position of at most 1,024 bytes, which the caller may seal.
+type List[T any] struct {
+	NextCursor, PrevCursor string
+	Items                  []T
+	Offset, Total          int64
+}
+
+// ErrCursorInvalid is matched (errors.Is) by History's error for a cursor it
+// cannot use: stale, handed out for another kind or direction, or malformed.
+// A store wraps its own position error in it, so a caller maps one sentinel
+// whatever store answers. The three causes are one error on purpose: a store
+// adds no sentinel to tell them apart, since a caller holding a bad cursor
+// can only start again from the first page.
+var ErrCursorInvalid = errors.New("scheduler: page cursor invalid")
 
 // The record states.
 const (
@@ -136,4 +171,36 @@ type Key struct {
 	Credential, Row, Key string
 	Window               time.Duration
 	Fingerprint          [32]byte
+}
+
+// answers reports whether k, a record's key, is req's and inside its window
+// at now, as Records.ByKey matches it.
+func (k *Key) answers(req *Key, now time.Time) bool {
+	return k != nil && req != nil && k.Credential == req.Credential && k.Row == req.Row && k.Key == req.Key &&
+		(k.Window == 0 || k.Until.After(now))
+}
+
+// clone deep-copies r, so the copy shares none of its slices or pointers.
+func (r *Record) clone() Record {
+	c := *r
+	c.Payload = slices.Clone(r.Payload)
+	c.Phases = slices.Clone(r.Phases)
+	if r.Lines != nil {
+		c.Lines = make([]Line, len(r.Lines))
+		for i, l := range r.Lines {
+			l.Facts = slices.Clone(l.Facts)
+			c.Lines[i] = l
+		}
+	}
+	if r.End != nil {
+		e := *r.End
+		e.Reasons = slices.Clone(e.Reasons)
+		e.Facts = slices.Clone(e.Facts)
+		c.End = &e
+	}
+	if r.Key != nil {
+		k := *r.Key
+		c.Key = &k
+	}
+	return c
 }

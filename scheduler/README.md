@@ -1,6 +1,6 @@
 # scheduler
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/scheduler/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/scheduler/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=scheduler%2Fgo.mod)](https://github.com/cplieger/go/blob/main/scheduler/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/scheduler/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=scheduler%2Fgo.mod)](https://github.com/cplieger/go/blob/main/scheduler/go.mod)
 
 scheduler lets your Go container run its job on an interval or an outside trigger, with no overlapping runs and a clean shutdown. For an app with many kinds of job, its executor runs every job on one set of timers, slots and records.
 
@@ -23,7 +23,7 @@ Consider [robfig/cron](https://github.com/robfig/cron) if you need cron expressi
 ## Install
 
 ```sh
-go get github.com/cplieger/go/scheduler/v2@latest
+go get github.com/cplieger/go/scheduler/v3@latest
 ```
 
 ## Usage
@@ -40,7 +40,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 const lockPath = "/tmp/.myjob.lock"
@@ -89,7 +89,9 @@ func runPass(ctx context.Context) {
 }
 ```
 
-In `ModeExternal`, an external scheduler such as [Ofelia](https://github.com/mcuadros/ofelia) starts each run with `docker exec`. The package examples on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/scheduler/v2#pkg-examples) show `ParseInterval`, `TryLock`, `Exclusive` and `Stamp` on their own, and `go test` keeps them true. Pass `WithRedactedValue(true)` when the interval setting can hold an expanded secret, so `ParseInterval` warnings never echo its value. The trigger server never logs request payloads, because a forwarded environment can carry secrets.
+In `ModeExternal`, an external scheduler such as [Ofelia](https://github.com/mcuadros/ofelia) starts each run with `docker exec`. The package examples on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3#pkg-examples) show `ParseInterval`, `TryLock`, `Exclusive` and `Stamp` on their own, and `go test` keeps them true. `ParseInterval` warnings never echo the interval value, because the setting can hold an expanded secret. The trigger server never logs request payloads, because a forwarded environment can carry secrets.
+
+The executor's lines name a job by the id it generated, never by its kind or scope. A store failure is reported as a reason the library classified, and the trigger client never logs an event kind the daemon sent.
 
 - [Scheduling a job](docs/scheduling.md) covers every interval value, restart-aware startup runs and subprocess shutdown.
 - [Overlap guard and run coalescing](docs/coordination.md) covers `TryLock`, `Exclusive` and `SlotFile`, for a run that starts from more than one process.
@@ -137,23 +139,23 @@ started, err := ex.Start(ctx, scheduler.Job[payload]{
 check := health.Check{Signal: ex.Fresh("refresh", ""), Reason: "the refresh has not finished by its deadline"}
 ```
 
-`ExampleNewExecutor` on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/scheduler/v2#example-NewExecutor) runs this shape under `go test`. [The job executor](docs/executor.md) covers the rules a request follows, classes and the slot, cancel, batches, proposals, `Yield`, `Retry`, the watchdog and its stall alert, panics, `Hold` and shutdown.
+`ExampleNewExecutor` on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3#example-NewExecutor) runs this shape under `go test`. [The job executor](docs/executor.md) covers the rules a request follows, classes and the slot, cancel, batches, proposals, `Yield`, `Retry`, the watchdog and its stall alert, panics, `Hold` and shutdown.
 
 ## API
 
 - Interval parsing: `ParseInterval`, `Schedule`, `Mode` and the `With*` interval options.
 - Run loop: `RunLoop`, `LoopOptions` and `JitteredDelay`.
 - Restart record: `Stamp`, `RunRecord` and `FailurePolicy`.
-- Overlap guard: `TryLock`, `Lock` and `ReadHolder`.
+- Overlap guard: `TryLock`, `Lock` and `ReadHolder`, and `Error`, the lock, slot and stamp file failure.
 - Run coalescing: `Exclusive` with `WithLogger`, `WithQueueCapacity` and `WithGate`, `Outcome`, and `SlotFile`.
 - Subprocesses: `CommandRunner`, `NewCommandRunner` and `DefaultGrace`.
-- Package `trigger`: `Queue`, `Job` with its `Result`, `Execute`, `Server` and its blocking `Serve`, `Submit`, `Event` with its `EventKind`, and their error values.
+- Package `trigger`: `Queue`, `Job` with its `Result`, `Execute`, `Server` and its blocking `Serve`, `Submit`, `Event` with its `EventKind`, `Error`, `PanicError` and their error values.
 - Executor: `NewExecutor`, `Config`, `KindSpec`, `Executor` with `Run`, `Start`, `Cancel`, `CredentialEnded`, `Schedule`, `Unschedule`, `Fresh`, `Deadline`, `Wake`, `Proposal`, `Hold` and `Live` with its `LiveJob`, the job handle `Run`, and `Observer` with its `Transition`.
 - Jobs and their records: `Job`, `Kind`, `Phase`, `Trigger`, `Class`, `End`, `Result`, `Reason`, `Line`, `LineState`, `ID`, `ProposalID`, `DigestScope`, the `Records` interface with `Record`, `PhaseAt`, `LastEnd`, `ScheduledScope` and `Key`, `CloseEnd` with its `Cut`, and the error values.
 - Cadence and deadlines: `Cadence` with `Scheduled`, `TriggerOnly` and `Retry`, and `Watch` with `NewWatch`.
 - Package `schedulertest`: `Records`, the contract test a `Records` implementation runs, and `EndIn`, the contract of its own-commit end.
 
-The full reference is on pkg.go.dev for [scheduler](https://pkg.go.dev/github.com/cplieger/go/scheduler/v2), [trigger](https://pkg.go.dev/github.com/cplieger/go/scheduler/v2/trigger) and [schedulertest](https://pkg.go.dev/github.com/cplieger/go/scheduler/v2/schedulertest).
+The full reference is on pkg.go.dev for [scheduler](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3), [trigger](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/trigger) and [schedulertest](https://pkg.go.dev/github.com/cplieger/go/scheduler/v3/schedulertest).
 
 ## Unsupported by design
 
@@ -178,6 +180,7 @@ These are deliberate non-goals, which keep the library small.
 - [Trigger broker](docs/trigger.md) covers the `trigger` package, for a daemon that runs every job itself.
 - [The job executor](docs/executor.md) covers `Executor`, for an app with many kinds of job and a record of each.
 - [App jobs](docs/app-jobs.md) covers how a cplieger app starts, admits, records and shows its background work over its API, for the maintainer of an app built on the executor.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Contributing
 

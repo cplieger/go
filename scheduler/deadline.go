@@ -47,18 +47,18 @@ func (e *Executor[P]) watchLocked(key ScheduledScope, t *timed) {
 	if !e.watchableLocked() {
 		return
 	}
-	d := t.watch.Deadline()
+	d := t.watch.Deadline().UTC()
 	now := time.Now()
 	if now.After(d) {
 		if !t.passed {
 			t.passed = true
-			e.log.Error("scheduled job not ended by its deadline", "kind", key.Kind, "scope", key.Scope, "deadline", d)
+			e.log.Error("scheduled job not ended by its deadline", "deadline", d)
 		}
 		return
 	}
 	if t.passed {
 		t.passed = false
-		e.log.Info("scheduled job deadline ahead again", "kind", key.Kind, "scope", key.Scope, "deadline", d)
+		e.log.Info("scheduled job deadline ahead again", "deadline", d)
 	}
 	var check *time.Timer
 	// One past d, since Fresh holds healthy at d itself.
@@ -74,11 +74,11 @@ func (e *Executor[P]) watchLocked(key ScheduledScope, t *timed) {
 
 // unwatchLocked stops t's check as its scope leaves the schedule, logging a
 // passed deadline's clearing.
-func (e *Executor[P]) unwatchLocked(key ScheduledScope, t *timed) {
+func (e *Executor[P]) unwatchLocked(t *timed) {
 	e.stopCheckLocked(t)
 	if t.passed {
 		t.passed = false
-		e.log.Info("scheduled job deadline cleared: scope unscheduled", "kind", key.Kind, "scope", key.Scope)
+		e.log.Info("scheduled job deadline cleared: scope unscheduled")
 	}
 }
 

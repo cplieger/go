@@ -11,8 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 func TestCoalescingRules(t *testing.T) {
@@ -29,10 +29,10 @@ func TestCoalescingRules(t *testing.T) {
 			}
 			againY := r.start(t, api("scan", "host:3/posture", "bob", payload{N: 9}))
 			againZ := r.start(t, timer("scan", "source:z", payload{}))
-			if want := (scheduler.Started{Job: y.Job, Position: 0, Joined: true}); againY != want {
+			if want := (startedView{Job: y.Job, Position: 0, Joined: true}); answerOf(againY) != want {
 				t.Errorf("a repeat of the first queued scope = %+v, want %+v", againY, want)
 			}
-			if want := (scheduler.Started{Job: z.Job, Position: 1, Joined: true}); againZ != want {
+			if want := (startedView{Job: z.Job, Position: 1, Joined: true}); answerOf(againZ) != want {
 				t.Errorf("a repeat of the second queued scope = %+v, want %+v", againZ, want)
 			}
 			if n := len(r.store.All()); n != 3 {
@@ -64,7 +64,7 @@ func TestCoalescingRules(t *testing.T) {
 			synctest.Wait()
 			queued := r.start(t, api("full", "", "alice", payload{}))
 			quick := r.start(t, api("quick", "", "bob", payload{}))
-			if want := (scheduler.Started{Job: queued.Job, Position: 0, Joined: true}); quick != want {
+			if want := (startedView{Job: queued.Job, Position: 0, Joined: true}); answerOf(quick) != want {
 				t.Errorf("a quick check while a full check is queued = %+v, want %+v", quick, want)
 			}
 			if n := len(r.store.All()); n != 2 {
@@ -80,17 +80,11 @@ func TestCoalescingRules(t *testing.T) {
 			gate := make(chan struct{})
 			running := r.start(t, api("scan", "source:a", "alice", payload{Gate: gate}))
 			synctest.Wait()
-			follow := r.start(t, api("scan", "source:a", "bob", payload{}))
-			if follow.Joined || follow.Job == running.Job || follow.Position != 0 {
-				t.Errorf("a start while its scope runs = %+v, want one follow-up queued at 0", follow)
-			}
-			again := r.start(t, api("scan", "source:a", "carol", payload{}))
-			if want := (scheduler.Started{Job: follow.Job, Joined: true}); again != want {
-				t.Errorf("a further start = %+v, want it to join the follow-up %+v", again, want)
-			}
+			time.Sleep(time.Hour)
+			r.joins(t, running.Job, api("scan", "source:a", "bob", payload{}), api("scan", "source:a", "carol", payload{}))
 			close(gate)
 			synctest.Wait()
-			if got, want := r.log.ids(), []scheduler.ID{running.Job, follow.Job}; !slices.Equal(got, want) {
+			if got, want := r.log.ids(), []scheduler.ID{running.Job}; !slices.Equal(got, want) {
 				t.Errorf("ran %v, want %v", got, want)
 			}
 		})
@@ -105,12 +99,9 @@ func TestCoalescingRules(t *testing.T) {
 			running := r.start(t, api("refresh", "", "alice", payload{Gate: gate}))
 			synctest.Wait()
 			time.Sleep(59 * time.Second)
-			joined := r.start(t, api("refresh", "", "bob", payload{}))
-			if want := (scheduler.Started{Job: running.Job, Joined: true}); joined != want {
-				t.Errorf("a start 59 s into a run under a 60 s window = %+v, want %+v", joined, want)
-			}
-			time.Sleep(time.Second)
-			r.followUp(t, running.Job, api("refresh", "", "carol", payload{}), api("refresh", "", "dave", payload{}))
+			r.joins(t, running.Job, api("refresh", "", "bob", payload{}))
+			time.Sleep(time.Minute)
+			r.joins(t, running.Job, api("refresh", "", "carol", payload{}))
 			close(gate)
 		})
 	})
@@ -121,58 +112,22 @@ func TestCoalescingRules(t *testing.T) {
 			gate := make(chan struct{})
 			running := r.start(t, api("refresh", "connection:3", "alice", payload{Gate: gate}))
 			synctest.Wait()
-			follow := r.followUp(t, running.Job,
-				api("refresh", "connection:3", "bob", payload{}), timer("refresh", "connection:3", payload{}))
+			r.joins(t, running.Job, api("refresh", "connection:3", "bob", payload{}), timer("refresh", "connection:3", payload{}))
 			close(gate)
-			synctest.Wait()
-			if got, want := r.log.ids(), []scheduler.ID{running.Job, follow.Job}; !slices.Equal(got, want) {
-				t.Errorf("ran %v, want %v", got, want)
-			}
 		})
 	})
 
 	t.Run("rule3batch", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			base := &rig{store: memrecords.New(), log: &runLog{}}
+			base := &rig{store: memstore.New(), log: &runLog{}}
 			r := base.open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{gatedBatch(base.log)}})
 			gate := make(chan struct{})
 			running := r.start(t, api("grab", "source:a", "alice", payload{Gate: gate, N: 2}))
 			synctest.Wait()
-			follow := r.followUp(t, running.Job,
-				api("grab", "source:a", "bob", payload{N: 2}), api("grab", "source:a", "carol", payload{N: 3}))
+			r.joins(t, running.Job, api("grab", "source:a", "bob", payload{N: 2}), api("grab", "source:a", "carol", payload{N: 3}))
 			close(gate)
 			synctest.Wait()
-			if got, want := r.log.ids(), []scheduler.ID{running.Job, follow.Job}; !slices.Equal(got, want) {
-				t.Errorf("ran %v, want %v", got, want)
-			}
-			r.wantEnd(t, follow.Job, scheduler.ResultOK)
-		})
-	})
-
-	t.Run("rule3freshwindow", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			refresh := spec("refresh", "")
-			refresh.Fresh = forgeFresh
-			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{refresh}})
-			gate := make(chan struct{})
-			scope := "repo:cplieger/forgeapi"
-			running := r.start(t, api("refresh", scope, "alice", payload{Gate: gate}))
-			synctest.Wait()
-			time.Sleep(15 * time.Second)
-			follow := r.followUp(t, running.Job, api("refresh", scope, "bob", payload{}), api("refresh", scope, "carol", payload{}))
-			time.Sleep(time.Minute)
-			if later := r.start(t, api("refresh", scope, "dave", payload{})); later != (scheduler.Started{Job: follow.Job, Joined: true}) {
-				t.Errorf("a start a minute behind the follow-up = %+v, want it to join the follow-up %s", later, follow.Job)
-			}
-			synctest.Wait()
-			if r.log.ran(follow.Job) {
-				t.Errorf("the follow-up ran while %s runs, want it queued", running.Job)
-			}
-			close(gate)
-			synctest.Wait()
-			if got, want := r.log.ids(), []scheduler.ID{running.Job, follow.Job}; !slices.Equal(got, want) {
-				t.Errorf("ran %v, want %v", got, want)
-			}
+			r.wantEnd(t, running.Job, scheduler.ResultOK)
 		})
 	})
 
@@ -180,7 +135,7 @@ func TestCoalescingRules(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			yielded := make(chan struct{})
 			refresh := spec("refresh", "")
-			base := &rig{store: memrecords.New(), log: &runLog{}}
+			base := &rig{store: memstore.New(), log: &runLog{}}
 			refresh.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
 				base.log.add(run.Job())
 				if run.Job().Owner == "alice" {
@@ -206,62 +161,14 @@ func TestCoalescingRules(t *testing.T) {
 		})
 	})
 
-	t.Run("rule3followupleaves", func(t *testing.T) {
-		kinds := func() []scheduler.KindSpec[payload] {
-			refresh := spec("refresh", "")
-			refresh.Covers = forgeCovers
-			return []scheduler.KindSpec[payload]{refresh}
-		}
-		// queue runs a gated refresh of repo:a/b and queues its follow-up.
-		queue := func(t *testing.T, r *rig, gate <-chan struct{}) (running, follow scheduler.Started) {
+	t.Run("rule3afterstop", func(t *testing.T) {
+		// openSlow opens a rig whose refresh kind takes slot and whose Run
+		// takes ten seconds to return once stopped, cancels a running job and
+		// starts its scope again.
+		openSlow := func(t *testing.T, slot string) (r *rig, running, next scheduler.Started) {
 			t.Helper()
-			running = r.start(t, api("refresh", "repo:a/b", "alice", payload{Gate: gate, Conn: 3}))
-			synctest.Wait()
-			follow = r.start(t, api("refresh", "repo:a/b", "bob", payload{Conn: 3}))
-			synctest.Wait()
-			if r.log.ran(follow.Job) {
-				t.Fatalf("the follow-up %s ran while %s runs, want it queued", follow.Job, running.Job)
-			}
-			return running, follow
-		}
-		wantNeverRan := func(t *testing.T, r *rig, id scheduler.ID) {
-			t.Helper()
-			if rec := r.rec(t, id); !rec.StartedAt.IsZero() || r.log.ran(id) {
-				t.Errorf("follow-up record = %+v, want it never started", rec)
-			}
-		}
-
-		t.Run("cancel", func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				r := newRig(t, scheduler.Config[payload]{Kinds: kinds()})
-				gate := make(chan struct{})
-				running, follow := queue(t, r, gate)
-				if stopping, err := r.ex.Cancel(t.Context(), follow.Job); stopping || err != nil {
-					t.Errorf("Cancel(follow-up) = (%t, %v), want (false, nil): it is queued", stopping, err)
-				}
-				synctest.Wait()
-				r.wantEnd(t, follow.Job, scheduler.ResultCancelled)
-				wantNeverRan(t, r, follow.Job)
-				again := r.start(t, api("refresh", "repo:a/b", "carol", payload{Conn: 3}))
-				if again.Joined || again.Job == follow.Job {
-					t.Errorf("a start after the follow-up was cancelled = %+v, want a new follow-up", again)
-				}
-				close(gate)
-				synctest.Wait()
-				if got, want := r.log.ids(), []scheduler.ID{running.Job, again.Job}; !slices.Equal(got, want) {
-					t.Errorf("ran %v, want %v", got, want)
-				}
-			})
-		})
-
-		// openSlow opens a rig whose refresh kind takes the slot and whose Run
-		// takes ten seconds to return once stopped, and cancels the running job
-		// of a queued follow-up.
-		openSlow := func(t *testing.T, slot string) (r *rig, running, follow scheduler.Started) {
-			t.Helper()
-			base := &rig{store: memrecords.New(), log: &runLog{}}
-			slow := kinds()[0]
-			slow.Slot = slot
+			base := &rig{store: memstore.New(), log: &runLog{}}
+			slow := spec("refresh", slot)
 			slow.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
 				base.log.add(run.Job())
 				if gate := run.Job().Payload.Gate; gate != nil {
@@ -276,81 +183,45 @@ func TestCoalescingRules(t *testing.T) {
 			r = base.open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{slow}})
 			gate := make(chan struct{})
 			t.Cleanup(func() { close(gate) })
-			running, follow = queue(t, r, gate)
+			running = r.start(t, api("refresh", "repo:a/b", "alice", payload{Gate: gate}))
+			synctest.Wait()
 			if stopping, err := r.ex.Cancel(t.Context(), running.Job); !stopping || err != nil {
 				t.Fatalf("Cancel(running) = (%t, %v), want (true, nil)", stopping, err)
 			}
+			next = r.start(t, api("refresh", "repo:a/b", "bob", payload{}))
+			if next.Joined || next.Job == running.Job {
+				t.Fatalf("a start once its scope's job was stopped = %+v, want a new job", next)
+			}
 			synctest.Wait()
-			return r, running, follow
+			return r, running, next
 		}
 
-		t.Run("cancel the running job", func(t *testing.T) {
+		t.Run("with no slot it starts at once", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r, running, follow := openSlow(t, "")
-				if !r.log.ran(follow.Job) {
-					t.Errorf("the follow-up did not start once the cancel stopped %s, want it running", running.Job)
+				r, running, next := openSlow(t, "")
+				if !r.log.ran(next.Job) {
+					t.Errorf("the new job did not start once the cancel stopped %s, want it running", running.Job)
 				}
 				time.Sleep(10 * time.Second)
 				synctest.Wait()
 				r.wantEnd(t, running.Job, scheduler.ResultCancelled)
-				r.wantEnd(t, follow.Job, scheduler.ResultOK)
+				r.wantEnd(t, next.Job, scheduler.ResultOK)
 			})
 		})
 
-		t.Run("cancel the running job on a named slot", func(t *testing.T) {
+		t.Run("on a named slot it starts once the stopped Run returns", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				r, running, follow := openSlow(t, "net")
-				if r.log.ran(follow.Job) {
-					t.Errorf("the follow-up started while the stopped %s still holds the slot, want it queued until that Run returns", running.Job)
+				r, running, next := openSlow(t, "net")
+				if r.log.ran(next.Job) {
+					t.Errorf("the new job started while the stopped %s still holds the slot, want it queued until that Run returns", running.Job)
 				}
 				time.Sleep(10 * time.Second)
 				synctest.Wait()
-				if !r.log.ran(follow.Job) {
-					t.Errorf("the follow-up did not start once the stopped %s returned, want it running", running.Job)
+				if !r.log.ran(next.Job) {
+					t.Errorf("the new job did not start once the stopped %s returned, want it running", running.Job)
 				}
 				r.wantEnd(t, running.Job, scheduler.ResultCancelled)
-				r.wantEnd(t, follow.Job, scheduler.ResultOK)
-			})
-		})
-
-		t.Run("cover", func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				r := newRig(t, scheduler.Config[payload]{Kinds: kinds()})
-				gate := make(chan struct{})
-				_, follow := queue(t, r, gate)
-				conn := r.start(t, api("refresh", "connection:3", "carol", payload{Conn: 3}))
-				synctest.Wait()
-				r.wantEnd(t, follow.Job, scheduler.ResultSkipped, scheduler.Reason{Code: scheduler.ReasonCovered, Subject: string(conn.Job)})
-				wantNeverRan(t, r, follow.Job)
-				close(gate)
-			})
-		})
-
-		t.Run("hold", func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				r := newRig(t, scheduler.Config[payload]{Kinds: kinds()})
-				gate := make(chan struct{})
-				_, follow := queue(t, r, gate)
-				resume, err := r.ex.Hold(t.Context(), true)
-				if err != nil {
-					t.Fatalf("Hold(all) = %v", err)
-				}
-				defer resume()
-				r.wantEnd(t, follow.Job, scheduler.ResultInterrupted)
-				wantNeverRan(t, r, follow.Job)
-				close(gate)
-			})
-		})
-
-		t.Run("shutdown", func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				r, stop := (&rig{store: memrecords.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{Kinds: kinds()})
-				gate := make(chan struct{})
-				defer close(gate)
-				_, follow := queue(t, r, gate)
-				stop()
-				r.wantEnd(t, follow.Job, scheduler.ResultInterrupted)
-				wantNeverRan(t, r, follow.Job)
+				r.wantEnd(t, next.Job, scheduler.ResultOK)
 			})
 		})
 	})
@@ -446,12 +317,12 @@ func TestCoalescingRules(t *testing.T) {
 			if err := r.ex.Schedule("scan", "source:a", scheduler.Scheduled(time.Hour), time.Time{}); err != nil {
 				t.Fatalf("Schedule = %v", err)
 			}
-			if s := r.start(t, timer("scan", "source:a", payload{})); s != (scheduler.Started{Job: running.Job, Joined: true}) {
+			if s := r.start(t, timer("scan", "source:a", payload{})); answerOf(s) != (startedView{Job: running.Job, Joined: true}) {
 				t.Errorf("a timer request while its scope runs = %+v, want the running job %s", s, running.Job)
 			}
 			time.Sleep(3 * time.Hour)
 			synctest.Wait()
-			if n := r.store.Count(memrecords.OpInsert); n != 1 {
+			if n := r.store.Count(memstore.OpInsert); n != 1 {
 				t.Errorf("%d record inserts over three hourly wakes, want 1: a busy wake submits nothing", n)
 			}
 			close(gate)
@@ -467,29 +338,23 @@ func forgeFresh(scope string) time.Duration {
 	return 15 * time.Second
 }
 
-// followUp starts second while the job running runs and wants it queued as
-// that scope's follow-up, then wants third to join it, neither running.
-func (r *rig) followUp(t *testing.T, running scheduler.ID, second, third scheduler.Job[payload]) scheduler.Started {
+// joins starts each of js while the job running runs and wants each to join
+// it, writing no record and running nothing else.
+func (r *rig) joins(t *testing.T, running scheduler.ID, js ...scheduler.Job[payload]) {
 	t.Helper()
-	follow := r.start(t, second)
-	if follow.Joined || follow.Job == running || follow.Position != 0 {
-		t.Errorf("a start while its scope runs = %+v, want one follow-up queued at 0", follow)
+	records := len(r.store.All())
+	for _, j := range js {
+		if s := r.start(t, j); answerOf(s) != (startedView{Job: running, Joined: true}) || s.Record.ID != running {
+			t.Errorf("a %s start while its scope runs = %+v, want it to join %s", j.Trigger, s, running)
+		}
 	}
-	synctest.Wait()
-	if rec := r.rec(t, follow.Job); rec.State != scheduler.StateQueued || r.log.ran(follow.Job) {
-		t.Errorf("follow-up record state %s, ran %t; want it queued behind %s", rec.State, r.log.ran(follow.Job), running)
-	}
-	if l, ok := r.ex.Live()[follow.Job]; !ok || l.Position != 0 {
-		t.Errorf("Live()[follow-up] = (%+v, %t), want it live at position 0", l, ok)
-	}
-	if again := r.start(t, third); again != (scheduler.Started{Job: follow.Job, Joined: true}) {
-		t.Errorf("a start behind the follow-up = %+v, want it to join the follow-up %s", again, follow.Job)
+	if n := len(r.store.All()); n != records {
+		t.Errorf("%d records after the starts, want %d: a start that joins writes none", n, records)
 	}
 	synctest.Wait()
 	if got := r.log.ids(); slices.ContainsFunc(got, func(id scheduler.ID) bool { return id != running }) {
 		t.Errorf("ran %v while %s runs, want only it", got, running)
 	}
-	return follow
 }
 
 // gatedBatch is a batch kind of up to 3 items in slot "arr", Payload.N items
@@ -570,7 +435,7 @@ func TestCoveringEndsCoveredSkipped(t *testing.T) {
 			synctest.Wait()
 			repo := r.start(t, timer("refresh", "repo:a/b", payload{Conn: 3}))
 			conn := r.start(t, timer("refresh", "connection:3", payload{Conn: 3}))
-			if joined := r.start(t, timer("refresh", "repo:e/f", payload{Conn: 3})); joined != (scheduler.Started{Job: conn.Job, Position: 1, Joined: true}) {
+			if joined := r.start(t, timer("refresh", "repo:e/f", payload{Conn: 3})); answerOf(joined) != (startedView{Job: conn.Job, Position: 1, Joined: true}) {
 				t.Errorf("a repository of a queued connection = %+v, want it joined to the connection", joined)
 			}
 			allGate := make(chan struct{})
@@ -597,7 +462,7 @@ func TestCoveringEndsCoveredSkipped(t *testing.T) {
 // starts ends covered once the write returns, and never runs.
 func TestCoverEndsJobBeingAdmitted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := &heldRecords{Store: memrecords.New(), entered: make(chan struct{}), hold: make(chan struct{})}
+		g := &heldRecords{Store: memstore.New(), entered: make(chan struct{}), hold: make(chan struct{})}
 		refresh := spec("refresh", "net")
 		refresh.Covers = forgeCovers
 		r := (&rig{store: g.Store, log: &runLog{}}).open(t, scheduler.Config[payload]{
@@ -647,7 +512,7 @@ func TestAdmissionWritesRecordFirst(t *testing.T) {
 	t.Run("a failing write answers store_unavailable and queues nothing", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("check", "")}})
-			r.store.Fail(memrecords.OpInsert, errDisk)
+			r.store.Fail(memstore.OpInsert, errDisk)
 			if _, err := r.ex.Start(t.Context(), api("check", "", "alice", payload{})); !errors.Is(err, scheduler.ErrStoreUnavailable) {
 				t.Errorf("Start with its record write failing = %v, want ErrStoreUnavailable", err)
 			}
@@ -658,7 +523,7 @@ func TestAdmissionWritesRecordFirst(t *testing.T) {
 			if n := len(r.store.All()); n != 0 {
 				t.Errorf("%d records, want none", n)
 			}
-			r.store.Fail(memrecords.OpInsert, nil)
+			r.store.Fail(memstore.OpInsert, nil)
 			s := r.start(t, api("check", "", "alice", payload{}))
 			synctest.Wait()
 			if got := r.log.ids(); !slices.Equal(got, []scheduler.ID{s.Job}) {
@@ -675,7 +540,7 @@ func TestAdmissionWritesRecordFirst(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("check", "")}})
-					r.store.Fail(memrecords.OpInsert, cause)
+					r.store.Fail(memstore.OpInsert, cause)
 					_, err := r.ex.Start(t.Context(), api("check", "", "alice", payload{}))
 					if !errors.Is(err, cause) || errors.Is(err, scheduler.ErrStoreUnavailable) {
 						t.Errorf("Start with its record write ending on %v = %v, want that error and not ErrStoreUnavailable", cause, err)
@@ -707,13 +572,13 @@ func TestAdmissionWritesRecordFirst(t *testing.T) {
 			sweep := spec("sweep", "")
 			sweep.Kept = 0
 			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{sweep}})
-			r.store.Fail(memrecords.OpInsert, errDisk)
+			r.store.Fail(memstore.OpInsert, errDisk)
 			s := r.start(t, timer("sweep", "", payload{}))
 			synctest.Wait()
 			if !r.log.ran(s.Job) {
 				t.Error("the sweep did not run, want it run")
 			}
-			if n := r.store.Count(memrecords.OpInsert); n != 0 {
+			if n := r.store.Count(memstore.OpInsert); n != 0 {
 				t.Errorf("%d record inserts for a kind with Kept 0, want none", n)
 			}
 		})
@@ -872,7 +737,7 @@ func TestNewExecutorRefuses(t *testing.T) {
 	base := func() scheduler.Config[payload] {
 		return scheduler.Config[payload]{
 			Kinds:   []scheduler.KindSpec[payload]{{Kind: "scan", Slot: "heavy", Kept: time.Hour, Run: noop}},
-			Records: memrecords.New(),
+			Records: memstore.New(),
 		}
 	}
 	phases := func(n int) []scheduler.Phase {
@@ -886,9 +751,11 @@ func TestNewExecutorRefuses(t *testing.T) {
 	items := func(p payload) int { return p.N }
 
 	for _, tc := range []struct {
-		edit func(*scheduler.Config[payload])
-		name string
-		ok   bool
+		edit   func(*scheduler.Config[payload])
+		name   string
+		holds  string // the position the refusal names
+		absent string // the operand it must not render
+		ok     bool
 	}{
 		{name: "the defaults", ok: true, edit: func(*scheduler.Config[payload]) {}},
 		{name: "a kind keeping no record with no store", ok: true, edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Kept = 0; c.Records = nil }},
@@ -900,11 +767,13 @@ func TestNewExecutorRefuses(t *testing.T) {
 		{name: "queue bounds at their top", ok: true, edit: func(c *scheduler.Config[payload]) { c.MaxQueued, c.MaxQueuedPerOwner = 256, 256 }},
 		{name: "queue bounds at their bottom", ok: true, edit: func(c *scheduler.Config[payload]) { c.MaxQueued, c.MaxQueuedPerOwner = 1, 1 }},
 
-		{name: "a duplicate kind", edit: func(c *scheduler.Config[payload]) { c.Kinds = append(c.Kinds, c.Kinds[0]) }},
+		{name: "a duplicate kind", holds: "Kinds[1]", absent: "scan", edit: func(c *scheduler.Config[payload]) { c.Kinds = append(c.Kinds, c.Kinds[0]) }},
 		{name: "an empty kind", edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Kind = "" }},
 		{name: "an uppercase kind", edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Kind = "Scan" }},
 		{name: "a hyphenated kind", edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Kind = "full-check" }},
-		{name: "a phase outside code grammar", edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Phases = []scheduler.Phase{"Fetched"} }},
+		{name: "a phase outside code grammar", holds: "Phases[0]", absent: "Fetched", edit: func(c *scheduler.Config[payload]) {
+			c.Kinds[0].Phases = []scheduler.Phase{"Fetched"}
+		}},
 		{name: "33 phases", edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Phases = phases(33) }},
 		{name: "kept under 15 minutes", edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Kept = 15*time.Minute - time.Second }},
 		{name: "kept over 400 days", edit: func(c *scheduler.Config[payload]) { c.Kinds[0].Kept = 400*day + time.Second }},
@@ -932,6 +801,15 @@ func TestNewExecutorRefuses(t *testing.T) {
 				t.Errorf("NewExecutor = (executor %t, %v), want an executor", ex != nil, err)
 			case !tc.ok && (err == nil || ex != nil):
 				t.Errorf("NewExecutor = (executor %t, %v), want no executor and an error", ex != nil, err)
+			}
+			if tc.holds == "" || err == nil {
+				return
+			}
+			if !strings.Contains(err.Error(), tc.holds) {
+				t.Errorf("NewExecutor = %v, want it to name the position %q", err, tc.holds)
+			}
+			if strings.Contains(err.Error(), tc.absent) {
+				t.Errorf("NewExecutor = %v, must not render %q", err, tc.absent)
 			}
 		})
 	}
@@ -1008,7 +886,7 @@ func TestStartAfterShutdownWritesNoRecord(t *testing.T) {
 			})
 			synctest.Wait()
 			r.schedule(t, "scan", "source:a", scheduler.Scheduled(time.Hour))
-			g := s.gate(memrecords.OpInsert)
+			g := s.gate(memstore.OpInsert)
 			type answer struct {
 				s   scheduler.Started
 				err error
@@ -1040,7 +918,7 @@ func TestStartAfterShutdownWritesNoRecord(t *testing.T) {
 
 	t.Run("a start after Run returned", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			r, stop := (&rig{store: memrecords.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("check", "")}})
+			r, stop := (&rig{store: memstore.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("check", "")}})
 			stop()
 			if _, err := r.ex.Start(t.Context(), api("check", "", "alice", payload{})); !errors.Is(err, scheduler.ErrQueueFull) {
 				t.Errorf("Start after Run returned = %v, want ErrQueueFull", err)
@@ -1058,7 +936,7 @@ func TestStartAfterShutdownWritesNoRecord(t *testing.T) {
 	t.Run("a start its owner's held proposal answers after Run returned", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			p := &proposals{}
-			r, stop := (&rig{store: memrecords.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{p.spec("")}})
+			r, stop := (&rig{store: memstore.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{p.spec("")}})
 			first := r.start(t, api("align", "file:1/expect:7", "alice", payload{}))
 			synctest.Wait()
 			r.wantEnd(t, first.Job, scheduler.ResultOK)
