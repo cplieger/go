@@ -177,6 +177,7 @@ These are deliberate non-goals, which keep the library small.
 - [Overlap guard and run coalescing](docs/coordination.md) covers `TryLock`, `Exclusive` and `SlotFile`, for a job that starts from more than one process.
 - [Trigger broker](docs/trigger.md) covers the `trigger` package, for a daemon that runs every job itself.
 - [The job executor](docs/executor.md) covers `Executor`, for an app with many kinds of job and a record of each.
+- [App jobs](docs/app-jobs.md) covers how a cplieger app starts, admits, records and shows its background work over its API, for the maintainer of an app built on the executor.
 
 ## Contributing
 
