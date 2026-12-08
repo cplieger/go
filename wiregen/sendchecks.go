@@ -31,8 +31,10 @@ func holds(f *fieldInfo, ref func(string) bool) bool {
 		return f.Bounds.decimal != nil
 	case f.Kind == kindStruct || f.mapRef():
 		return ref(f.GoTypeName)
-	case f.Kind == kindSlice || f.Kind == kindMap:
+	case f.Kind == kindSlice:
 		return holds(f.Elem, ref)
+	case f.Kind == kindMap:
+		return f.KeyRange != nil || holds(f.Elem, ref)
 	}
 	return false
 }
@@ -87,11 +89,12 @@ func sendCheckName(name string) string { return "$check" + name }
 // emit writes each used type's check function, and those they call, after
 // request() bodies have recorded theirs.
 func (c *sendChecks) emit(w *strings.Builder, used *usedIdents) {
-	for i := 0; i < len(c.used); i++ {
+	for i := 0; i < len(c.used); i++ { //nolint:intrange // c.used grows as an emitted check calls another type's
 		name := c.used[i]
 		ti := c.engine.byName[name]
-		used.typeRef(name)
-		w.WriteString("function " + sendCheckName(name) + "(v: " + name + "): void {\n")
+		ts := c.engine.requestForms().name(name)
+		used.typeRef(ts)
+		w.WriteString("function " + sendCheckName(name) + "(v: " + ts + "): void {\n")
 		if ti.Map != nil {
 			c.value(w, ti.Map, "v", 1, used)
 		}
@@ -124,6 +127,12 @@ func (c *sendChecks) value(w *strings.Builder, f *fieldInfo, expr string, d int,
 		c.value(w, f.Elem, e, d+3, used)
 		w.WriteString(inner + "}\n")
 	case f.Kind == kindMap:
+		if f.KeyRange != nil {
+			w.WriteString(inner + f.keyCheck(x, "\"$\"", used) + ";\n")
+		}
+		if !c.checked(f.Elem) {
+			break
+		}
 		k := "k" + strconv.Itoa(d)
 		w.WriteString(inner + "for (const " + k + " of globalThis.Object.keys(" + x + ")) {\n")
 		c.value(w, f.Elem, x+"["+k+"]", d+3, used)

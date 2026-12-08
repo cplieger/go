@@ -10,12 +10,14 @@ v3.0.0-dev.19 carries v3.0.0-dev.18's API with a newer dependency, so these step
 
 - Update an annotation naming as `ClientResult<…>` the result of a row whose error union holds a code with a detail type (`httpwire.SetDetail`): it is now `Detailed<ClientResult<…>>`, whose `http` arm carries `detail?` typed by its code, and a detail that breaks its type answers `decode` ([Typed error detail](http-client.md#typed-error-detail)). Such a client claims `ErrorDetails`, `Detailed`, `DetailArm` and `withDetail`; rename an app type of one of those names.
 - Give every integer field whose range can pass ±(2^53-1) a type with a `Range` within it, or tag it `json:",string"`: an `int64` or `uint64` with no `Range`, and an `int`, `uint` or `uintptr` on a 64-bit target, are refused, since a JavaScript number past 2^53-1 is not exact. Only a signed type takes a `Range`, as httpwire's `Derive` requires: move an unsigned type with a `Range` to its signed kind. A `,string` field is a TypeScript `string` holding the decimal text, checked against its kind's range and a signed type's `Range`, which it keeps. Give a wide slice element or map value a struct of its own holding a `,string` member, since `,string` does not reach into a collection ([Type mapping](type-mapping.md#field-rules)).
+- Update an annotation of a request body built in TypeScript whose type a response also carries and whose request form differs: the body argument now takes `<Type>Input`, in which a pointer is optional and a nilable field admits `null`. Such a client claims `<Type>Input`; rename an app type of that name.
 
 ### Wire
 
 - A status where one of a row's codes declares a detail type answers a `oneOf` of one `Envelope.<code>` component per code at that status, discriminated by `code`, in place of `Envelope`: read a detailed code's error body as its variant, whose `detail` is the code's type.
 - Every other error status's body is the envelope's schema inline, its `code` an `enum` of the codes the row answers at that status, in place of a `$ref` to `Envelope`.
 - A struct's response component states `additionalProperties: true`, and only its request form stays closed: a validator reading answers admits a member it does not know. A type that crosses one way is one component under its own name, with no `Input` suffix; only a type that crosses both ways keeps an `Input` request form. Update a reference to a one-way `<Type>Input` component.
+- The generated decoders and the client refuse an integer map key outside its kind's range or two keys naming one integer, as httpwire's binder does.
 - The generated decoders refuse an integer past ±(2^53-1) (`Number.isSafeInteger`), and httpwire's own integers carry the ranges `httpwire.Bounds` states: `retry_after_ms` from 0, an upstream `status` from 100 to 599, a list's `offset` and `total` from 0 to 999,999,999,999,999.
 
 ### Stored state

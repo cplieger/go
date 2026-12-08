@@ -207,6 +207,22 @@ export function checkDecimal<T extends string>(s: T, lo: string, hi: string, pat
   return s;
 }
 
+/** Checks each of o's keys matches pattern and names an integer from lo
+ *  to hi, given as decimal text, and that no two keys name one integer,
+ *  which encoding/json would read into one entry ("0" and "-0"). */
+export function checkKeys<T extends object>(o: T, pattern: string, lo: string, hi: string, path = "$"): T {
+  const seen = new globalThis.Set<bigint>();
+  for (const k of globalThis.Object.keys(o)) {
+    const at = `${path}.${k}`;
+    const n = globalThis.BigInt(checkDecimal(checkPattern(k, pattern, at), lo, hi, at));
+    if (seen.has(n)) {
+      fail(at, "names the same integer key as another member");
+    }
+    seen.add(n);
+  }
+  return o;
+}
+
 /** Checks a holds lo to hi items. */
 export function checkCount<T>(a: T[], lo: number, hi: number, path = "$"): T[] {
   if (a.length < lo || a.length > hi) {

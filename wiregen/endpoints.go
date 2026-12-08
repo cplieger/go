@@ -595,13 +595,13 @@ func isHexDigit(c byte) bool {
 
 // argField is one member of an endpoint's arguments object.
 type argField struct {
-	name   string
-	header string // a Headers field's header name, which request() sends it as
-	tsType string // a list's element type
-	doc    string // the field's JSDoc, or ""
 	// check is a ,string integer's bounds, which request() checks before
 	// sending; nil for any other argument.
 	check    *bounds
+	name     string
+	header   string // a Headers field's header name, which request() sends it as
+	tsType   string // a list's element type
+	doc      string // the field's JSDoc, or ""
 	optional bool
 	list     bool // a query list, one name=value per element
 }
@@ -610,6 +610,9 @@ type argField struct {
 // query fields, its body and its header arguments, in that order.
 type endpointArgs struct {
 	body string // the body's TS type; "" when the endpoint takes none
+	// request is a JSON body's registered type, whose send check request()
+	// calls when checkBody.
+	request string
 	// bodyTypes are a bytes body's media types; with more than one, the
 	// caller names the one it sends as bodyType.
 	bodyTypes []string
@@ -617,8 +620,8 @@ type endpointArgs struct {
 	query     []argField
 	headers   []argField
 	ifMatch   bool // takes ifMatch, the tag a read answered
-	// checkBody: the JSON body holds a value sendChecks reads.
 	checkBody bool
+	bodyNull  bool // a named map body, which may be null
 }
 
 // The argument names of an IfMatch row's tag, of a conditional row's
@@ -657,13 +660,13 @@ func (a *endpointArgs) segmentParams() []argField {
 // mayRefuse reports whether request() may answer no request: a formatted
 // header, a path param or a text header can refuse its argument.
 func (a *endpointArgs) mayRefuse() bool {
-	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, argField.isText) ||
+	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, func(f argField) bool { return f.isText() }) ||
 		a.checkBody || slices.ContainsFunc(slices.Concat(a.params, a.query), func(f argField) bool { return f.check != nil })
 }
 
 // isText reports whether f is a text header argument, whose value request()
 // checks against the header grammar.
-func (f argField) isText() bool { return f.tsType == tsString }
+func (f *argField) isText() bool { return f.tsType == tsString }
 
 // optional reports whether every member is optional, so the whole object may
 // be omitted.
@@ -717,7 +720,9 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 		}
 	}
 	if e.Request != (Type{}) {
-		args.body = e.Request.Name
+		forms := engine.requestForms()
+		args.body, args.request = forms.name(e.Request.Name), e.Request.Name
+		args.bodyNull = forms.bodyType(e.Request.Name) != args.body
 		args.checkBody = newSendChecks(engine).typeChecked(e.Request.Name)
 	}
 	if len(e.RequestTypes) > 0 {
@@ -836,14 +841,15 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		f := &ti.Fields[i]
 		at := fmt.Sprintf("wiregen: endpoint %s %s field %s.%s", e.Name, role, label, f.GoName)
 		arg := argField{name: f.WireName, tsType: f.TSType, doc: f.Doc, optional: f.optionalIn()}
-		if f.Kind == kindSlice {
+		switch {
+		case f.Kind == kindSlice:
 			if why := listRefusal(f, role); why != "" {
 				return nil, errors.New(at + " " + why)
 			}
 			arg.tsType, arg.list = f.Elem.TSType, true
-		} else if f.Kind == kindQuoted && f.Bounds.decimal != nil {
+		case f.Kind == kindQuoted && f.Bounds.decimal != nil:
 			arg.check = f.Bounds
-		} else if !urlScalar(f) {
+		case !urlScalar(f):
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
 		}
 		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
@@ -889,6 +895,7 @@ func urlScalar(f *fieldInfo) bool {
 // clientState accumulates which shared plumbing the emitted endpoints use.
 type clientState struct {
 	used        *usedIdents
+	checks      *sendChecks
 	spec        bool
 	functions   bool
 	conditional bool
@@ -899,7 +906,6 @@ type clientState struct {
 	headerText  bool
 	unsendable  bool
 	withDetail  bool // a client function decodes a typed detail
-	checks      *sendChecks
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -1244,6 +1250,9 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 		var types strings.Builder
 		writeQuoted(&types, args.bodyTypes, " | ")
 		member(jsDoc("", "The body's media type."), argBodyType, types.String(), false)
+	case args.bodyNull:
+		used.typeRef(args.body)
+		member("", "body", args.body+" | null", false)
 	case args.body != "":
 		used.typeRef(args.body)
 		member("", "body", args.body, false)
@@ -1277,17 +1286,14 @@ func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpoi
 		}
 		emitSendCheck(w, "", p.check.validatorCheck(local, "\"$\"", st.used), p.check != nil, st)
 	}
-	for i, q := range args.query {
-		if q.check != nil {
+	for i := range args.query {
+		if q := &args.query[i]; q.check != nil {
 			local := queryLocal(i)
 			w.WriteString("    const " + local + " = " + queryRead(q) + ";\n")
 			emitSendCheck(w, local+" !== undefined && ", q.check.validatorCheck(local, "\"$\"", st.used), true, st)
 		}
 	}
-	if args.checkBody {
-		w.WriteString("    const body = args.body;\n")
-		emitSendCheck(w, "", st.checks.call(args.body, "body"), true, st)
-	}
+	emitBodyCheck(w, args, st)
 	sendsHeaders := emitSpecHeaders(w, args, st)
 	w.WriteString("    return {\n")
 	w.WriteString("      method: \"" + e.Method + "\",\n")
@@ -1333,7 +1339,8 @@ func emitSpecHeaders(w *strings.Builder, args *endpointArgs, st *clientState) bo
 	}
 	// No prototype, so a header named __proto__ is an own entry.
 	w.WriteString("    const headers: globalThis.Record<string, string> = globalThis.Object.create(null);\n")
-	for i, h := range args.headers {
+	for i := range args.headers {
+		h := &args.headers[i]
 		st.headerText = st.headerText || h.isText()
 		emitHeaderArg(w, h, i)
 	}
@@ -1419,7 +1426,7 @@ func emitFormatted(w *strings.Builder, formatter, arg, header string) {
 // header from its text, an optional one only when it is an own property of
 // the arguments, as a query field is read, and not undefined. The argument
 // is read once: a getter could answer a value first and undefined after.
-func emitHeaderArg(w *strings.Builder, h argField, i int) {
+func emitHeaderArg(w *strings.Builder, h *argField, i int) {
 	read := argsName + "." + h.name
 	if h.optional {
 		read = "globalThis.Object.hasOwn(" + argsName + ", \"" + h.name + "\") ? " + read + " : undefined"
@@ -1446,7 +1453,7 @@ func emitHeaderArg(w *strings.Builder, h argField, i int) {
 }
 
 // queryRead is the expression reading query argument f.
-func queryRead(f argField) string {
+func queryRead(f *argField) string {
 	read := argsName + "." + f.name
 	if f.optional {
 		// An omitted __proto__ or constructor would read the inherited
@@ -1459,6 +1466,20 @@ func queryRead(f argField) string {
 // queryLocal names request()'s local holding the i-th query argument, read
 // once when request() checks it.
 func queryLocal(i int) string { return "qry" + strconv.Itoa(i) }
+
+// emitBodyCheck writes request()'s check of a JSON body holding a value
+// sendChecks reads; a null named map body has none to check.
+func emitBodyCheck(w *strings.Builder, args *endpointArgs, st *clientState) {
+	if !args.checkBody {
+		return
+	}
+	w.WriteString("    const body = args.body;\n")
+	guard := ""
+	if args.bodyNull {
+		guard = "body !== null && "
+	}
+	emitSendCheck(w, guard, st.checks.call(args.request, "body"), true, st)
+}
 
 // emitSendCheck writes the statement answering no request when check, a TS
 // expression that throws on a value the binder refuses, throws; guard
@@ -1491,7 +1512,8 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	}
 	st.qs = true
 	entries := make([]string, 0, len(args.query))
-	for i, f := range args.query {
+	for i := range args.query {
+		f := &args.query[i]
 		read := queryRead(f)
 		if f.check != nil {
 			read = queryLocal(i)
@@ -1623,7 +1645,7 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}
 	var helpers []string
-	for _, h := range []string{helperDecodeArray, "checkPattern", "checkDecimal"} {
+	for _, h := range validatorsExports {
 		if st.used.helpers[h] {
 			helpers = append(helpers, h)
 		}

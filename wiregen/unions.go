@@ -460,13 +460,12 @@ func isComponentNamePart(s string) bool {
 	return true
 }
 
-// emitUnionType writes ti's union alias, each case a multi-line object type
-// in prettier's layout. tsc and typedoc attach no JSDoc written inside a
-// one-line object type, and a case that is multi-line whether documented or
-// not changes only its doc lines when a field gains a doc.
-func emitUnionType(w *strings.Builder, ti *typeInfo) {
-	w.WriteString(ti.Doc)
-	w.WriteString("export type " + ti.Name + " =")
+// writeUnionCases writes ti's cases, its tag a literal, in the request form
+// in names, or the response form when in is nil. Each case is a multi-line
+// object type in prettier's layout: tsc and typedoc attach no JSDoc written
+// inside a one-line object type, and a case that is multi-line whether
+// documented or not changes only its doc lines when a field gains a doc.
+func writeUnionCases(w *strings.Builder, ti *typeInfo, in *inputs) {
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		fields := ti.caseFields(uc)
@@ -475,11 +474,10 @@ func emitUnionType(w *strings.Builder, ti *typeInfo) {
 		fields[0] = &tag
 		w.WriteString("\n  | {\n")
 		for _, f := range fields {
-			emitInterfaceField(w, f, "      ")
+			emitInterfaceField(w, f, "      ", in)
 		}
 		w.WriteString("    }")
 	}
-	w.WriteString(";\n\n")
 }
 
 func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {

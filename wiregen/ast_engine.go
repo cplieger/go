@@ -53,9 +53,10 @@ type fieldInfo struct {
 	// Elem is a slice's element or a map's value, planned like a field.
 	Elem   *fieldInfo
 	Bounds *bounds // from the field type's bound methods; nil: none
-	// KeyRange is an integer map key's range, which encoding/json writes and
-	// reads as decimal text; nil for a string or encoding.TextMarshaler key.
-	KeyRange *[2]int64
+	// KeyRange is an integer map key's range as decimal text, which
+	// encoding/json writes and reads back; nil for a string or
+	// encoding.TextMarshaler key.
+	KeyRange *[2]string
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
 	IntRange *[2]int64
@@ -137,12 +138,21 @@ type astEngine struct {
 	// never crosses the wire, so it is neither registered nor checked.
 	selected map[*types.Var]bool
 	gen      *generator
+	forms    *inputs // requestForms' answer, once types are planned
 	// sizes is the target's, from the loaded packages: int, uint and
 	// uintptr are 32 or 64 bits by GOARCH.
 	sizes types.Sizes
 	// types are every registered and reached type, by TS name.
 	types    []*typeInfo
 	refusals []string
+}
+
+// requestForms answers the TS request forms of the planned types.
+func (e *astEngine) requestForms() *inputs {
+	if e.forms == nil {
+		e.forms = newInputs(e)
+	}
+	return e.forms
 }
 
 func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
@@ -1054,14 +1064,20 @@ func (fi *fieldInfo) quote() {
 // unsigned kind's top past the int64 one IntRange holds; nil for any other
 // kind.
 func (fi *fieldInfo) decimalRange() *[2]string {
-	c := fi.checkedBounds()
-	switch {
-	case fi.Kind == kindUint && c.max == math.MaxInt64:
-		return &[2]string{"0", strconv.FormatUint(math.MaxUint64, 10)}
-	case fi.Kind == kindInt || fi.Kind == kindUint:
-		return &[2]string{strconv.FormatInt(c.min, 10), strconv.FormatInt(c.max, 10)}
+	if fi.Kind != kindInt && fi.Kind != kindUint {
+		return nil
 	}
-	return nil
+	c := fi.checkedBounds()
+	return decimalText(&[2]int64{c.min, c.max}, fi.Kind == kindUint)
+}
+
+// decimalText is integer range r as decimal text, an unsigned top held at
+// the int64 one (kindRange) written as 2^64-1.
+func decimalText(r *[2]int64, unsigned bool) *[2]string {
+	if unsigned && r[1] == math.MaxInt64 {
+		return &[2]string{"0", strconv.FormatUint(math.MaxUint64, 10)}
+	}
+	return &[2]string{strconv.FormatInt(r[0], 10), strconv.FormatInt(r[1], 10)}
 }
 
 // quotedPatterns are the texts encoding/json writes under ,string, by the
@@ -1521,7 +1537,7 @@ func (e *astEngine) planMapKey(key types.Type, fi *fieldInfo) {
 		// A map key is not addressable, so a pointer receiver's MarshalText
 		// is never called, but its UnmarshalText reads the key back, and need
 		// not accept the decimal written.
-		fi.KeyRange = e.integerRange(b.Kind())
+		fi.KeyRange = decimalText(e.integerRange(b.Kind()), b.Info()&types.IsUnsigned != 0)
 		if unmarshals {
 			fi.InRefusals = append(fi.InRefusals, "map key "+key.String()+" is written as a decimal integer but read through UnmarshalText, which need not accept it")
 		}

@@ -34,17 +34,24 @@ type Tag struct {
 	Label string `json:"label"`
 }
 
-// Order is a request only.
+// Order is a request only; a request may leave out its Ref or send null.
 type Order struct {
+	Ref  *Tag   `json:"ref"`
 	Note string `json:"note"`
 	Tag  Tag    `json:"tag"`
 }
 
+// Slots is a named map body keyed by an unsigned integer.
+type Slots map[uint16]string
+
 // Tally is a request and an answer whose wide integers cross as decimal
-// text: a ,string member each, a signed one keeping its Range, and wide
-// collections through an element and a value type of their own.
+// text: a ,string member each, a signed one keeping its Range, wide
+// collections through an element and a value type of their own, and
+// integer map keys.
 type Tally struct {
 	Values map[string]Wide64 `json:"values"`
+	Keys   map[uint64]string `json:"keys,omitempty"`
+	Signed map[int8]bool     `json:"signed,omitempty"`
 	List   []Wide64          `json:"list"`
 	Big    int64             `json:"big,string"`
 	UBig   uint64            `json:"ubig,string"`
@@ -95,7 +102,7 @@ type Unbounded struct {
 
 var public = httpwire.Access{Class: httpwire.Public}
 
-// Table answers a fresh, underived table of the five rows.
+// Table answers a fresh, underived table of the six rows.
 func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: httpwire.NewCatalog(),
@@ -120,6 +127,11 @@ func Table() *httpwire.Table {
 				Name: "tallies.put", Method: http.MethodPost, Path: "/tallies", Access: public,
 				Summary: "Save a tally", Description: "Saves the tally and answers it.",
 				Request: reflect.TypeFor[Tally](), Response: reflect.TypeFor[Tally](),
+			},
+			{
+				Name: "slots.put", Method: http.MethodPut, Path: "/slots", Access: public,
+				Summary: "Save the slots", Description: "Saves the slots and answers them.",
+				Request: reflect.TypeFor[Slots](), Response: reflect.TypeFor[Slots](),
 			},
 			{
 				Name: "orders.place", Method: http.MethodPost, Path: "/orders", Access: public,

@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 
 	"github.com/cplieger/go/httpwire"
 )
@@ -363,3 +364,22 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 // refusesNull reports whether a collection bounded by b may not be null:
 // encoding/json decodes null to an empty collection, below a lower bound.
 func (b *bounds) refusesNull() bool { return b != nil && b.hasCount && b.minItems >= 1 }
+
+// keyCheck wraps expr, fi's decoded map, in the check of its integer keys,
+// at path; expr as is for a map whose keys are strings.
+func (fi *fieldInfo) keyCheck(expr, path string, used *usedIdents) string {
+	r := fi.KeyRange
+	if r == nil {
+		return expr
+	}
+	used.helper("checkKeys")
+	return "checkKeys(" + expr + ", " + jsString(keyPattern(r)) + ", \"" + r[0] + "\", \"" + r[1] + "\", " + path + ")"
+}
+
+// keyPattern is the text encoding/json writes for an integer key in range r.
+func keyPattern(r *[2]string) string {
+	if strings.HasPrefix(r[0], "-") {
+		return httpwire.PatternJSONInt
+	}
+	return httpwire.PatternJSONUint
+}

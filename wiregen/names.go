@@ -239,7 +239,7 @@ func enumNamesSlice(m map[string]enumDef) []string {
 var validatorsExports = []string{
 	"Decoder", "own", "asObject", "asArray", helperReqStr, helperReqNum, helperReqBool,
 	helperReqRaw, "optStr", "optNum", "optBool", "reqOneOf", helperDecodeArray, helperDecodeRecord,
-	"checkRange", "checkBytes", "checkPattern", "checkDecimal", "checkCount",
+	"checkRange", "checkBytes", "checkPattern", "checkDecimal", "checkKeys", "checkCount",
 }
 
 // enumValuesIdent is the types module's one value export: every enum's
@@ -283,6 +283,9 @@ func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) 
 	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
 		label := g.typeLabel(ti.Name)
 		c.claim(label, ti.Name, decoderName(ti.Name))
+		if engine.requestForms().renamed(ti.Name) {
+			c.claim("the request form of "+label, inputName(ti.Name))
+		}
 		if arbs {
 			c.claim("the arbitrary of "+label, arbName(ti.Name))
 		}

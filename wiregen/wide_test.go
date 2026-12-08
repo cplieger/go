@@ -40,6 +40,9 @@ func wideBindings(answer wide.Counter) []httpwire.Binding {
 			return wide.Counter{UBig: c.Params.ID, Big: int64(c.Query.After % (1 << 62))}, nil
 		}),
 		stub[none, none, wide.Order, wide.Counter]("orders.place"),
+		httpwire.Bind("slots.put", func(_ context.Context, c httpwire.Call[none, none, wide.Slots, none]) (wide.Slots, error) {
+			return c.Body, nil
+		}),
 		httpwire.Bind("tallies.put", func(_ context.Context, c httpwire.Call[none, none, wide.Tally, none]) (wide.Tally, error) {
 			return c.Body, nil
 		}),
@@ -430,6 +433,72 @@ func TestWideTextIntegers(t *testing.T) {
 			`fc.bigInt({ min: globalThis.BigInt("0"), max: globalThis.BigInt("` + u64Max + `") }).map(globalThis.String)`,
 			`fc.bigInt({ min: globalThis.BigInt("` + i64Min + `"), max: globalThis.BigInt("9223372036854775807") }).map(globalThis.String)`,
 			`fc.bigInt({ min: globalThis.BigInt("-` + dayMax + `"), max: globalThis.BigInt("` + dayMax + `") }).map(globalThis.String)`,
+		} {
+			if !strings.Contains(arbs, want) {
+				t.Errorf("arbitraries.gen.ts has no %s", want)
+			}
+		}
+	})
+}
+
+// TestIntegerKeys: encoding/json writes an integer map key as its decimal
+// text and reads back only one in its kind's range, and httpwire refuses two
+// keys naming the same integer, so the decoder and request() refuse each
+// key the binder does.
+func TestIntegerKeys(t *testing.T) {
+	tally := func(members string) string {
+		return `{"values":{},"list":[],"big":"0","ubig":"0","day":"0",` + members + `}`
+	}
+	cases := []struct {
+		name, decoder, row, path, body string
+		ok                             bool
+	}{
+		{"uint64 keys at each extreme", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"0":"a","18446744073709551615":"b"}`), true},
+		{"a uint64 key one past its kind", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"18446744073709551616":"a"}`), false},
+		{"a key that is no integer", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"abc":"a"}`), false},
+		{"a negative unsigned key", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"-1":"a"}`), false},
+		{"a key with a leading zero", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"keys":{"042":"a"}`), false},
+		{"int8 keys at each extreme", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"signed":{"-128":true,"127":false}`), true},
+		{"an int8 key one past its kind", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"signed":{"128":true}`), false},
+		{"two keys naming one integer", "decodeTally", "talliesPutEndpoint", "/api/tallies", tally(`"signed":{"0":true,"-0":false}`), false},
+		{"a named map's top key", "decodeSlots", "slotsPutEndpoint", "/api/slots", `{"65535":"a"}`, true},
+		{"a named map's key one past its kind", "decodeSlots", "slotsPutEndpoint", "/api/slots", `{"65536":"a"}`, false},
+	}
+	r := wideRegistry(t)
+	doc := mustGen(t, r.openapiFile)
+	api := startAPI(t, wide.Table(), wideBindings(wide.Counter{}), []byte(doc))
+	var main strings.Builder
+	main.WriteString("import { talliesPutEndpoint, slotsPutEndpoint } from \"./client.gen.ts\";\n")
+	for _, c := range cases {
+		main.WriteString("console.log(" + c.row + ".request({ body: " + c.body + " }) === undefined ? \"refused\" : \"sent\");\n")
+	}
+	sent := runClient(t, r, main.String())
+	if len(sent) != len(cases) {
+		t.Fatalf("node printed %d lines, want %d:\n%s", len(sent), len(cases), strings.Join(sent, "\n"))
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			method := http.MethodPost
+			if c.row == "slotsPutEndpoint" {
+				method = http.MethodPut
+			}
+			w := send(t, api, method, c.path, c.body)
+			if got := w.Code == http.StatusOK; got != c.ok {
+				t.Errorf("the binder answered %d %s, want ok %v", w.Code, w.Body, c.ok)
+			}
+			if got := decodeVerdicts(t, r, c.decoder, []string{c.body})[0]; (got == "ok") != c.ok {
+				t.Errorf("%s = %q, want ok %v", c.decoder, got, c.ok)
+			}
+			if want := map[bool]string{true: "sent", false: "refused"}[c.ok]; sent[i] != want {
+				t.Errorf("%s.request = %s, want %s", c.row, sent[i], want)
+			}
+		})
+	}
+	t.Run("arbitraries draw keys within each kind", func(t *testing.T) {
+		arbs := mustGen(t, r.arbitrariesFile)
+		for _, want := range []string{
+			`fc.dictionary(fc.bigInt({ min: globalThis.BigInt("0"), max: globalThis.BigInt("18446744073709551615") }).map(globalThis.String)`,
+			`fc.dictionary(fc.bigInt({ min: globalThis.BigInt("-128"), max: globalThis.BigInt("127") }).map(globalThis.String)`,
 		} {
 			if !strings.Contains(arbs, want) {
 				t.Errorf("arbitraries.gen.ts has no %s", want)

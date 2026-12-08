@@ -460,11 +460,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text, and
 			// reads back only that.
-			pattern := httpwire.PatternJSONUint
-			if r[0] < 0 {
-				pattern = httpwire.PatternJSONInt
-			}
-			s["propertyNames"] = map[string]any{kwPattern: pattern}
+			s["propertyNames"] = map[string]any{kwPattern: keyPattern(r)}
 		}
 	default:
 		s = map[string]any{kwType: scalarTypes[f.Kind]}

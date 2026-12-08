@@ -457,15 +457,15 @@ func TestGenerics_LateCollisionsNameTheGoType(t *testing.T) {
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]](), {PkgPath: clashPkg, Name: "decodeList_Peer"}}
 		requireGenerateError(t, r, listPeer+" and type "+clashPkg+".decodeList_Peer both emit the TS identifier decodeList_Peer")
 	})
-	t.Run("a request component", func(t *testing.T) {
+	t.Run("a request form", func(t *testing.T) {
 		r := withRows(t, newTestRegistry(), httpwire.Endpoint{
 			Name: "putDir", Method: "POST", Path: "/api/dir", Request: typ[generics.Dir[generics.Peer]](), Response: typ[generics.Dir[generics.Peer]](),
 		})
 		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.Dir_PeerInput]()}
 		_, err := r.openapiFile(t.Context())
 		for _, want := range []string{
-			"OpenAPI component Dir_PeerInput is named by both",
-			"type " + genericsPkg + ".Dir[" + genericsPkg + ".Peer]",
+			"both emit the TS identifier Dir_PeerInput",
+			"the request form of type " + genericsPkg + ".Dir[" + genericsPkg + ".Peer]",
 			"type " + genericsPkg + ".Dir_PeerInput",
 		} {
 			if err == nil || !strings.Contains(err.Error(), want) {

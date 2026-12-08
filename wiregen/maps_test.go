@@ -2,6 +2,8 @@ package wiregen_test
 
 import (
 	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -274,8 +276,11 @@ func TestMapType_IntegerKeys(t *testing.T) {
 	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
 		t.Errorf("Ranked = %s, want decimal property names", got)
 	}
-	lo, hi := nativeIntBounds()
-	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, "Ranked: fc.dictionary(fc.integer({ min: "+itoa(lo)+", max: "+itoa(hi)+" }).map(globalThis.String), ") {
+	lo, hi := itoa(math.MinInt64), itoa(math.MaxInt64)
+	if strconv.IntSize == 32 {
+		lo, hi = itoa(math.MinInt32), itoa(math.MaxInt32)
+	}
+	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, `Ranked: fc.dictionary(fc.bigInt({ min: globalThis.BigInt("`+lo+`"), max: globalThis.BigInt("`+hi+`") }).map(globalThis.String), `) {
 		t.Errorf("Ranked arbitrary does not draw integer keys:\n%s", arbs)
 	}
 }
