@@ -7,8 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -58,19 +56,13 @@ var (
 	ErrSecretFileGrew = errors.New("envx: secret file grew past the size limit during read")
 	// ErrSecretFileUnreadable means the open, stat, read or close failed, or
 	// the path named a FIFO, a directory or a device. Of the failed call's
-	// error, envx keeps only each syscall.Errno in it, whose value errors.As
-	// and the message show, and each of fs.ErrNotExist, fs.ErrPermission,
-	// fs.ErrExist, fs.ErrInvalid, fs.ErrClosed and os.ErrDeadlineExceeded it
-	// matches, for errors.Is, dropping its text, fields and other types. An
-	// error whose walk reaches over 128 errors, counting a repeated or nil one
-	// each time, keeps nothing.
+	// error, envx keeps only the first syscall.Errno in it, whose value
+	// errors.As and the message show, and each of fs.ErrNotExist,
+	// fs.ErrPermission, fs.ErrExist, fs.ErrInvalid, fs.ErrClosed and
+	// os.ErrDeadlineExceeded it matches, for errors.Is, dropping its text,
+	// fields and other types.
 	ErrSecretFileUnreadable = errors.New("envx: secret file could not be read")
 )
-
-// maxReasonNodes bounds the errors reasonsIn visits in one failed call's
-// error, nil and repeated children included; an error past it keeps no reason.
-// A real one is a few deep.
-const maxReasonNodes = 128
 
 // osReasons are the standard reasons a failed file call can hold that carry
 // no path and no file byte, the ones a secret file error keeps.
@@ -119,96 +111,24 @@ func unreadableSecretFile(key Key, step string, err error) error {
 	return secretFileError(key, ErrSecretFileUnreadable, "secret file could not be read: "+step+": "+text, reasons...)
 }
 
-// reasonsIn returns the reasons of err a secret file error keeps: each
-// syscall.Errno in its tree, then each osReasons entry it matches as errors.Is
-// would that no kept Errno matches already, as ENOENT does fs.ErrNotExist.
-// Nothing else of err survives: another error's text, fields or type can hold
-// the path or the bytes read (Plan 9's syscall.ErrorString can name the file),
-// and an adapter's own error, such as a *MissingError, would mislead errors.As.
+// reasonsIn returns the reasons of err a secret file error keeps: the first
+// syscall.Errno in its tree, then each osReasons entry it matches that the
+// Errno does not, as ENOENT matches fs.ErrNotExist. Nothing else of err
+// survives: another error's text, fields or type can hold the path or the
+// bytes read (Plan 9's syscall.ErrorString can name the file), and an
+// adapter's own error, such as a *MissingError, would mislead errors.As.
 func reasonsIn(err error) []error {
-	errnos, matched, ok := walkReasons(err)
-	if !ok {
-		return nil
+	var reasons []error
+	errno, hasErrno := errors.AsType[syscall.Errno](err)
+	if hasErrno {
+		reasons = append(reasons, errno)
 	}
-	reasons := errnos
-	for i, r := range osReasons {
-		keptAlready := func(kept error) bool { return errors.Is(kept, r) }
-		if matched[i] && !slices.ContainsFunc(errnos, keptAlready) {
+	for _, r := range osReasons {
+		if errors.Is(err, r) && (!hasErrno || !errors.Is(errno, r)) {
 			reasons = append(reasons, r)
 		}
 	}
 	return reasons
-}
-
-// walkReasons walks err's tree once, in errors.Is order, collecting each
-// distinct syscall.Errno and which osReasons some node matches. A pointer node
-// reached twice is unwrapped once, since errors.Join lets every layer of an
-// adapter's error share the one below and errors.Is would walk each path. ok
-// is false once the walk would pass maxReasonNodes, which counts every reach.
-func walkReasons(err error) (errnos []error, matched [len(osReasons)]bool, ok bool) {
-	seen := map[error]bool{}
-	stack := []error{err}
-	for visits := 0; len(stack) > 0; visits++ {
-		if visits == maxReasonNodes {
-			return nil, matched, false
-		}
-		e := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if e == nil || !firstVisit(seen, e) {
-			continue
-		}
-		markReasons(e, &matched)
-		if errno, isErrno := e.(syscall.Errno); isErrno && !slices.Contains(errnos, error(errno)) {
-			errnos = append(errnos, errno)
-		}
-		children := unwrapped(e)
-		// The stack never holds more entries than the visits left, however wide
-		// an Unwrap() []error or however often an unmemoized value error is
-		// reached; the loop-head check alone would let it grow by that width
-		// at every visit.
-		if len(stack)+len(children) > maxReasonNodes-visits-1 {
-			return nil, matched, false
-		}
-		for _, c := range slices.Backward(children) {
-			stack = append(stack, c)
-		}
-	}
-	return errnos, matched, true
-}
-
-// firstVisit reports whether seen lacks e, recording it. Only a pointer is
-// recorded: a value error's type can be uncomparable, which panics as a map key.
-func firstVisit(seen map[error]bool, e error) bool {
-	if reflect.TypeOf(e).Kind() != reflect.Pointer {
-		return true
-	}
-	if seen[e] {
-		return false
-	}
-	seen[e] = true
-	return true
-}
-
-// markReasons sets matched[i] when e is osReasons[i] or its Is method reports
-// it, the two tests errors.Is makes at each node.
-func markReasons(e error, matched *[len(osReasons)]bool) {
-	is, hasIs := e.(interface{ Is(error) bool })
-	for i, r := range osReasons {
-		if e == r || hasIs && is.Is(r) {
-			matched[i] = true
-		}
-	}
-}
-
-// unwrapped returns the errors e wraps, as errors.Is reaches them.
-func unwrapped(e error) []error {
-	switch u := e.(type) {
-	case interface{ Unwrap() error }:
-		return []error{u.Unwrap()}
-	case interface{ Unwrap() []error }:
-		return u.Unwrap()
-	}
-	return nil
 }
 
 // Secret returns a required secret as a [masked.Secret], which no printer

@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	"github.com/cplieger/go/masked"
 )
@@ -182,11 +181,11 @@ func TestSecret_OS_refusal_names_the_step_and_the_bare_reason(t *testing.T) {
 			opener: fakeOpener{openErr: pathErr("open", syscall.ENOENT)},
 			step:   "open", reasons: enoentKept(), alsoIs: []error{fs.ErrNotExist},
 		},
-		"a joined error keeps every distinct errno": {
+		"a joined error keeps its first errno": {
 			opener: fakeOpener{openErr: func(n string) error {
-				return errors.Join(&fs.PathError{Op: "open", Path: n, Err: errnoFixture}, errnoFixture2, errnoFixture)
+				return errors.Join(&fs.PathError{Op: "open", Path: n, Err: errnoFixture}, errnoFixture2)
 			}},
-			step: "open", reasons: []error{errnoFixture, errnoFixture2},
+			step: "open", reasons: []error{errnoFixture},
 		},
 		"a PathError wrapped in an error that names the path": {
 			opener: fakeOpener{openErr: func(n string) error {
@@ -412,156 +411,6 @@ func TestSecret_OS_refusal_from_the_real_filesystem(t *testing.T) {
 		t.Errorf("err = %v, want %q then the platform's reason", err, prefix)
 	}
 	assertErrorOmits(t, err, "canary-")
-}
-
-// countingError counts the times its Unwrap runs, standing for one node of an
-// adapter's error graph however many paths reach it.
-type countingError struct {
-	unwraps *int
-	err     error
-}
-
-func (*countingError) Error() string { return "counted" }
-
-func (e *countingError) Unwrap() error {
-	*e.unwraps++
-	return e.err
-}
-
-// valueJoin is a joined error held by value, so it has no identity to remember:
-// every path to a copy reaches a node of its own.
-type valueJoin struct{ errs [2]error }
-
-func (valueJoin) Error() string { return "value join" }
-
-func (e valueJoin) Unwrap() []error { return e.errs[:] }
-
-// selfJoin joins an errno and itself, a cycle errors.Is never leaves.
-type selfJoin struct{}
-
-func (*selfJoin) Error() string { return "self join" }
-
-func (e *selfJoin) Unwrap() []error { return []error{errnoFixture, e} }
-
-// freshChain unwraps to a new error each time, an endless chain with no node
-// reached twice.
-type freshChain struct{ n int }
-
-func (*freshChain) Error() string { return "fresh" }
-
-func (e *freshChain) Unwrap() error { return &freshChain{n: e.n + 1} }
-
-// wideJoin is a value error whose Unwrap returns one shared slice holding the
-// error itself, so each time a walk reaches it, it offers every entry again.
-type wideJoin struct{ errs []error }
-
-func (wideJoin) Error() string { return "wide join" }
-
-func (e wideJoin) Unwrap() []error { return e.errs }
-
-// TestSecret_reason_walk_is_bounded pins that keeping a refusal's reasons costs
-// work bounded by the error graph's distinct nodes, never by its paths, and by
-// a fixed budget that counts every reach: errors.Join
-// (https://pkg.go.dev/errors#Join) lets an adapter put one error under many
-// branches, and errors.Is walks every path, so layers that each join the one
-// below twice double the walk per layer. A graph past the budget keeps no
-// reason and is still unreadable.
-func TestSecret_reason_walk_is_bounded(t *testing.T) {
-	const prefix = "secret ENVX_OS from ENVX_OS_FILE: secret file could not be read: open: "
-	for _, layers := range []int{1, 4, 16} {
-		t.Run(fmt.Sprintf("%d layers over one shared error", layers), func(t *testing.T) {
-			unwraps := 0
-			var graph error = &countingError{unwraps: &unwraps, err: &fs.PathError{Op: "open", Path: canaryFile, Err: errnoFixture}}
-			for range layers {
-				graph = errors.Join(graph, graph)
-			}
-			o := fakeOpener{openErr: func(string) error { return graph }}
-			_, _, err := injectedSecret(&o)
-			assertSecretErr(t, err, ErrSecretFileUnreadable)
-			if want := prefix + errnoFixture.Error(); err == nil || err.Error() != want {
-				t.Errorf("err = %v, want %q", err, want)
-			}
-			if unwraps != 1 {
-				t.Errorf("the shared error was unwrapped %d times under %d layers, want once", unwraps, layers)
-			}
-			assertErrorOmits(t, err, "canary-")
-		})
-	}
-
-	chain := func(nodes int) error {
-		var e error = errnoFixture
-		for range nodes - 1 {
-			e = fmt.Errorf("canary-wrap: %w", e)
-		}
-		return e
-	}
-	tree := func(depth int) error {
-		var e error = errnoFixture
-		for range depth {
-			e = valueJoin{errs: [2]error{e, e}}
-		}
-		return e
-	}
-	for name, tc := range map[string]struct {
-		graph error
-		kept  bool
-	}{
-		"a chain of exactly the budget keeps its reason": {graph: chain(maxReasonNodes), kept: true},
-		"a cycle of pointer errors keeps its reason":     {graph: &selfJoin{}, kept: true},
-		"a chain one past the budget keeps none":         {graph: chain(maxReasonNodes + 1)},
-		"value joins with a million paths keep none":     {graph: tree(20)},
-		"an endless chain of fresh errors keeps none":    {graph: &freshChain{}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			done := make(chan error, 1)
-			go func() {
-				o := fakeOpener{openErr: func(string) error { return tc.graph }}
-				_, _, err := injectedSecret(&o)
-				done <- err
-			}()
-			var err error
-			select {
-			case err = <-done:
-			case <-time.After(10 * time.Second):
-				t.Fatal("the reason walk did not end")
-			}
-			assertSecretErr(t, err, ErrSecretFileUnreadable)
-			want := prefix + "unrecognized reason"
-			if tc.kept {
-				want = prefix + errnoFixture.Error()
-			}
-			if err == nil || err.Error() != want {
-				t.Errorf("err = %v, want %q", err, want)
-			}
-			if errors.Is(err, errnoFixture) != tc.kept {
-				t.Errorf("errors.Is(err, errno) = %v, want %v", !tc.kept, tc.kept)
-			}
-		})
-	}
-
-	t.Run("a value error offering a wide slice of itself keeps the stack bounded", func(t *testing.T) {
-		errs := make([]error, 1<<16)
-		wide := wideJoin{errs: errs}
-		errs[0] = errnoFixture
-		for i := 1; i < len(errs); i++ {
-			errs[i] = wide
-		}
-		var err error
-		walk := func() {
-			o := fakeOpener{openErr: func(string) error { return wide }}
-			_, _, err = injectedSecret(&o)
-		}
-		if got := bytesAllocatedPerCall(walk); got > 64<<10 {
-			t.Errorf("a call allocated %d bytes, want at most %d", got, 64<<10)
-		}
-		assertSecretErr(t, err, ErrSecretFileUnreadable)
-		if want := prefix + "unrecognized reason"; err == nil || err.Error() != want {
-			t.Errorf("err = %v, want %q", err, want)
-		}
-		if errors.Is(err, errnoFixture) {
-			t.Error("errors.Is(err, errno) = true, want false")
-		}
-	})
 }
 
 // TestSecret_injected_Open_closes_every_file_it_opened pins that every file a
