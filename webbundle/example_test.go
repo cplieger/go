@@ -6,12 +6,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/webbundle"
 )
 
 func ExampleRenderPages() {
-	pages := []httpserver.Page{
+	pages := []webbundle.Page{
 		{Name: "library", Pattern: "/library"},
 		{Name: "entry", Pattern: "/library/{id}"},
 	}

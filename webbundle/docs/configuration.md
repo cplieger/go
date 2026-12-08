@@ -10,7 +10,7 @@ This page lists every field of `Config` and `Entry`, for a developer writing an 
 | `Out` | required | The output folder your UI package embeds. `Build` clears it but its `.gitignore`, so it sits beside `Src`, never inside it, and holds no `.go` file, `.git` folder or mount point. One build writes it at a time |
 | `Shells` | `["index.html"]` | The shell files at the root of `Src`. The list must hold `index.html` |
 | `Entries` | none | The entries to build, 32 at most |
-| `Pages` | none | Your UI package's `[]httpserver.Page`, the same table you pass to `SPA` |
+| `Pages` | none | Your UI package's pages as `[]Page`: the table you pass to `SPA`, each converted with `webbundle.Page(p)` |
 | `APIPrefix` | required | The API's path prefix, such as `/api`, as in `httpserver.SPAConfig` |
 | `PagesFile` | `pages.gen.ts` | The committed TypeScript page table |
 | `PageCorpusFile` | `pages.corpus.gen.json` | The committed page corpus |

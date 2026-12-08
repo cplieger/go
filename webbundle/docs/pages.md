@@ -4,7 +4,7 @@ This page covers the two page files webbundle writes for your browser router, fo
 
 ## Where the page files come from
 
-Your UI package declares its pages once, as the `[]httpserver.Page` it passes to `httpserver.SPA`. `RenderPages` and `RenderPageCorpus` turn that table and your API prefix into two files under `Src`, which you write from `go generate` and commit:
+Your UI package declares its pages once, as the `[]httpserver.Page` it passes to `httpserver.SPA`. Your bundle program converts each to a `webbundle.Page` with `webbundle.Page(p)`, since the two types hold the same fields, and `RenderPages` and `RenderPageCorpus` turn that table and your API prefix into two files under `Src`, which you write from `go generate` and commit:
 
 - `PagesFile`, `pages.gen.ts` by default, the page table your router imports.
 - `PageCorpusFile`, `pages.corpus.gen.json` by default, the paths your router's test checks.

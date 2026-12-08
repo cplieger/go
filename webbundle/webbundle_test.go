@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest"
 	"github.com/cplieger/go/webbundle"
 )
 
@@ -95,7 +95,7 @@ func TestBuiltTreePassesCheckSPA(t *testing.T) {
 	t.Parallel()
 	c := newFixture(t, nil)
 	mustBuild(t, c)
-	cfg := httpserver.SPAConfig{Assets: os.DirFS(c.Out), Pages: c.Pages, APIPrefix: c.APIPrefix}
+	cfg := httpserver.SPAConfig{Assets: os.DirFS(c.Out), Pages: spaPages(c.Pages), APIPrefix: c.APIPrefix}
 	h, err := httpserver.SPA(cfg)
 	if err != nil {
 		t.Fatalf("httpserver.SPA refuses the built tree: %v", err)

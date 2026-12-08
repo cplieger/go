@@ -55,7 +55,7 @@ func main() {
 	_, err := webbundle.Build(webbundle.Config{
 		Src:       "web",
 		Out:       "internal/webui/dist",
-		Pages:     webui.Pages,
+		Pages:     webPages(),
 		APIPrefix: "/api",
 		Entries: []webbundle.Entry{
 			{Name: "prepaint", Path: "src/prepaint.ts", Kind: webbundle.Classic, Allow: []string{"@cplieger/ui/theme"}},
@@ -76,12 +76,21 @@ func main() {
 	}
 }
 
+// webPages is the UI package's []httpserver.Page as webbundle reads it.
+func webPages() []webbundle.Page {
+	pages := make([]webbundle.Page, len(webui.Pages))
+	for i, p := range webui.Pages {
+		pages[i] = webbundle.Page(p)
+	}
+	return pages
+}
+
 func writePages() {
-	table, err := webbundle.RenderPages(webui.Pages, "/api")
+	table, err := webbundle.RenderPages(webPages(), "/api")
 	if err != nil {
 		log.Fatal(err)
 	}
-	corpus, err := webbundle.RenderPageCorpus(webui.Pages, "/api")
+	corpus, err := webbundle.RenderPageCorpus(webPages(), "/api")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -105,7 +114,7 @@ Commit an `Out/.gitignore` that ignores everything else in the folder, so `//go:
 ## API
 
 - Building: `Build` with `Config`, `Entry`, `EntryKind` (`Module`, `Classic`, `Style`), `IconPNG` (`IconPurpose`: `PurposeAny`, `PurposeMaskable`, `PurposeMonochrome`) and `Result` (with `Output`, what each built script holds), and `Engines` (`Engine`) for the pinned browser versions.
-- Page files: `RenderPages` and `RenderPageCorpus`.
+- Page files: `RenderPages` and `RenderPageCorpus`, which read `Page`.
 - One stylesheet: `BuildStyle` (`Stylesheet`) and the `cmd/style` command.
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/webbundle).
@@ -132,6 +141,7 @@ A bundled package whose root folder holds no `LICENSE`, `LICENCE`, `COPYING`, `N
 - [Icons](docs/icons.md) covers the icon files and the web app manifest.
 - [Stylesheets](docs/stylesheets.md) covers style entries, their fonts and images, and `cmd/style`.
 - [What a build refuses](docs/checks.md) lists every refusal.
+- [Upgrading](docs/migrating.md) lists, newest first, what each breaking release asks you to change.
 
 ## Contributing
 

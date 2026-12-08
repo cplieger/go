@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest"
 	"github.com/cplieger/go/webbundle"
 )
 
@@ -193,7 +193,7 @@ func TestIconWritesHashedFilesAndLinks(t *testing.T) {
 		t.Errorf("the icon links do not follow the shell's own head:\n%s", head)
 	}
 
-	cfg := httpserver.SPAConfig{Assets: os.DirFS(c.Out), Pages: c.Pages, APIPrefix: c.APIPrefix}
+	cfg := httpserver.SPAConfig{Assets: os.DirFS(c.Out), Pages: spaPages(c.Pages), APIPrefix: c.APIPrefix}
 	h, err := httpserver.SPA(cfg)
 	if err != nil {
 		t.Fatalf("httpserver.SPA refuses the built tree: %v", err)
@@ -443,7 +443,7 @@ func TestIconURLsEscapeTheFileName(t *testing.T) {
 		t.Fatalf("the shell and manifest name %d icon URLs %q, want 7", len(urls), urls)
 	}
 
-	cfg := httpserver.SPAConfig{Assets: os.DirFS(c.Out), Pages: c.Pages, APIPrefix: c.APIPrefix}
+	cfg := httpserver.SPAConfig{Assets: os.DirFS(c.Out), Pages: spaPages(c.Pages), APIPrefix: c.APIPrefix}
 	h, err := httpserver.SPA(cfg)
 	if err != nil {
 		t.Fatalf("httpserver.SPA refuses the built tree: %v", err)
