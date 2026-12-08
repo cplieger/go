@@ -381,24 +381,34 @@ func (g *generator) rootPackages() []string {
 	return paths
 }
 
-// loadPackages loads and type-checks paths. The engine only reads what it
-// returns, which lets a test binary share one load across tests.
+// loadPackages loads and type-checks paths and every module package they
+// import from source, and the standard library from export data: the engine
+// reads syntax (field docs, Bounds bodies) only of module packages, and
+// type-checking the standard library from source doubled each load's time
+// and multiplied its memory tenfold. The engine only reads what it returns,
+// which lets a test binary share one load across tests.
 var loadPackages = func(ctx context.Context, paths []string) ([]*packages.Package, error) {
-	return packages.Load(loadConfig(ctx), paths...)
+	cfg := loadConfig(ctx, packages.NeedName|packages.NeedImports|packages.NeedDeps|packages.NeedModule)
+	graph, err := packages.Load(cfg, paths...)
+	if err != nil {
+		return nil, err
+	}
+	roots := slices.Clone(paths)
+	packages.Visit(graph, nil, func(p *packages.Package) {
+		if p.Module != nil && !slices.Contains(roots, p.PkgPath) {
+			roots = append(roots, p.PkgPath)
+		}
+	})
+	return packages.Load(loadConfig(ctx, packages.NeedSyntax|packages.NeedFiles|packages.NeedTypes|
+		packages.NeedTypesInfo|packages.NeedName|packages.NeedImports|packages.NeedTypesSizes), roots...)
 }
 
-// loadConfig is the go/packages config used to load and type-check the
-// registered packages with CGO disabled. ctx bounds the load, which runs the
-// go command as a subprocess: cancelling it aborts the load rather than
-// leaving the caller with no way to stop it.
-func loadConfig(ctx context.Context) *packages.Config {
-	return &packages.Config{
-		Context: ctx,
-		Mode: packages.NeedSyntax | packages.NeedFiles | packages.NeedTypes |
-			packages.NeedTypesInfo | packages.NeedName | packages.NeedImports |
-			packages.NeedDeps | packages.NeedTypesSizes,
-		Env: append(defaultEnv(), "CGO_ENABLED=0"),
-	}
+// loadConfig is the go/packages config used to load the registered packages
+// with CGO disabled. ctx bounds the load, which runs the go command as a
+// subprocess: cancelling it aborts the load rather than leaving the caller
+// with no way to stop it.
+func loadConfig(ctx context.Context, mode packages.LoadMode) *packages.Config {
+	return &packages.Config{Context: ctx, Mode: mode, Env: append(defaultEnv(), "CGO_ENABLED=0")}
 }
 
 // packagesError aggregates every load/type error reported across pkgs, or
