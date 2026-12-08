@@ -120,23 +120,6 @@ func TestPolicyHeadersMatchInAnyCase(t *testing.T) {
 	}
 }
 
-// A request admitted by one scheme reaches its handler without the other
-// schemes' credentials, so the handler cannot act as a second principal.
-func TestAHandlerSeesOnlyTheAdmittingCredential(t *testing.T) {
-	c := newCase(t)
-	acceptKey(t, c)
-	var cookie, auth string
-	c.binds["archive.export"] = bindHandler("archive.export", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cookie, auth = r.Header.Get("Cookie"), r.Header.Get("Authorization")
-		w.Header().Set("Content-Type", "application/zip")
-		_, _ = w.Write([]byte("PK"))
-	}))
-	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", "", "Cookie", "sid=s1; theme=dark", "Authorization", "Bearer key-b"))
-	if rec.Code != http.StatusOK || cookie != "sid=s1; theme=dark" || auth != "" {
-		t.Errorf("answered %d; the handler saw Cookie %q Authorization %q, want the session cookie and no bearer", rec.Code, cookie, auth)
-	}
-}
-
 // A Public row signing a principal in or out needs a guard, which resolves
 // the session it replaces, so its expected account is checked against it.
 func TestNewRefusesAPublicSetsCredentialRowWithNoGuard(t *testing.T) {

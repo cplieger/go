@@ -41,8 +41,8 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 				a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
 				return
 			}
-			r = onlyScheme(r, a.table.Schemes, adm.scheme)
 		}
+		r = a.strip(r)
 		ctx := r.Context()
 		if adm.ctx != nil {
 			ctx = adm.ctx
@@ -98,19 +98,10 @@ func bodiless(r *http.Request) *http.Request {
 	return c
 }
 
-// anonymous runs a Public row of a table with no guard as Anonymous, with
-// every credential the request carries removed: Cookie, Authorization and
-// each table Scheme's header.
+// anonymous runs a Public row of a table with no guard as Anonymous.
 func (a *API) anonymous(ep *Endpoint, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.Clone(context.WithValue(r.Context(), scopeKey{}, &scope{api: a, ep: ep, p: Anonymous(), public: true}))
-		deleteFold(r.Header, "Cookie")
-		deleteFold(r.Header, "Authorization")
-		for _, s := range a.table.Schemes {
-			if s.Kind == SchemeAPIKeyHeader {
-				deleteFold(r.Header, s.Param)
-			}
-		}
-		next.ServeHTTP(w, r)
+		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, &scope{api: a, ep: ep, p: Anonymous(), public: true}))
+		next.ServeHTTP(w, a.strip(r))
 	})
 }

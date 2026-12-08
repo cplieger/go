@@ -352,3 +352,14 @@ func TestOneWriterIsLeft(t *testing.T) {
 		}
 	}
 }
+
+// One strip removes every table scheme's credential before the handler,
+// so the per-scheme filter and its cookie rewriter are left to call.
+func TestOneCredentialStripIsLeft(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"onlyScheme", "dropCookies"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}

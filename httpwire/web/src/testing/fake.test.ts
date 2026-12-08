@@ -928,14 +928,23 @@ describe("the expected account", () => {
     expect(f.account).toBe(HINT_A);
   });
 
+  it("keeps the session on a credential-setting answer that names no account", async () => {
+    const f = signedIn(HINT_A, ["users.register"]);
+    f.answer(register, { id: "u", name: "Una" });
+    const r = await f.fetch("https://x.invalid/api/users", {
+      method: "POST",
+      headers: expectHeader(sf(HINT_A)),
+    });
+    expect(r.status).toBe(201);
+    expect(r.headers.get("Account-Hint")).toBe(sf(HINT_A));
+    expect(f.account).toBe(HINT_A);
+  });
+
   it("takes only the hints the binder writes, and only where it writes them", () => {
     const f = signedIn(HINT_A, ["users.register"]);
     expect(() => {
       f.answer(jobsGet, { id: "a", name: "Alpha" }, { accountHint: HINT_B });
     }).toThrow(/jobs\.get sets no credential/);
-    expect(() => {
-      f.answer(register, { id: "u", name: "Una" });
-    }).toThrow(/users\.register sets a credential, so its answer names accountHint/);
     for (const bad of ["hintA", "AAAAAAAAAAAAAAAAAAAAAB", "AAAAAAAAAAAAAAAAAAAAA", `${HINT_A}A`]) {
       expect(() => {
         f.answer(register, { id: "u", name: "Una" }, { accountHint: bad });

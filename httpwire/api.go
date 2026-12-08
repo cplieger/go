@@ -108,7 +108,6 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h, _ := a.mux.Handler(r)
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
-		cw.hint.setsCredential = rt.ep.SetsCredential
 		m := markOf(r)
 		m.set(stageWire)
 		m.unkeyed, m.own = !rt.ep.Keyed, rt.own
@@ -346,8 +345,16 @@ func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
 // while nothing of it went out, else aborted.
 func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	aw.produce(r)
+	if aw.ep.SetsCredential {
+		aw.report = &hintReport{open: true}
+		r = r.WithContext(context.WithValue(r.Context(), reportKey{}, aw.report))
+		defer aw.report.close()
+	}
 	markRan(r)
 	err := b.produce(aw, r)
+	// Closed before the answer goes out, so a call the producer left
+	// running cannot change the hint it is sent with.
+	aw.report.close()
 	switch {
 	case answerOverCap(aw):
 		return
@@ -358,10 +365,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 	if aw.status == 0 {
 		aw.WriteHeader(http.StatusOK)
 	}
-	switch {
-	case aw.ep.SetsCredential && aw.status < http.StatusBadRequest && !hintOf(r).isNamed():
-		a.failRow(aw, "httpwire: a SetsCredential row's success named no account with SetAccountHint, answered internal_error")
-	case !aw.complete():
+	if !aw.complete() {
 		a.failRow(aw, "httpwire: a row's producer wrote short of its Content-Length or past the held-answer bound")
 	}
 }

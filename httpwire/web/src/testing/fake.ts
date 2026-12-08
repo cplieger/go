@@ -83,7 +83,10 @@ export interface AnswerOptions {
   readonly headers?: Readonly<Record<string, string>>;
   /** Answer only a request whose path parameters hold these values. */
   readonly params?: Readonly<Record<string, string>>;
-  /** On a `setsCredential` row, the account the answer leaves signed in, `""` signed out. */
+  /**
+   * On a `setsCredential` row, the account the answer leaves signed in, `""` signed out; absent,
+   * the session stays as it is.
+   */
   readonly accountHint?: string;
 }
 
@@ -611,11 +614,6 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       const named = a.accountHint === undefined ? undefined : hintText(a.accountHint);
       if (named !== undefined && !credentialRows.has(ep.name)) {
         throw new Error(`fake server: ${ep.name} sets no credential, so names no account hint`);
-      }
-      if (named === undefined && credentialRows.has(ep.name)) {
-        throw new Error(
-          `fake server: ${ep.name} sets a credential, so its answer names accountHint`,
-        );
       }
       const status = a.status ?? ep.statuses[0];
       if (status === undefined || !ep.statuses.includes(status)) {

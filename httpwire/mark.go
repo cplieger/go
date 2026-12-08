@@ -68,58 +68,38 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan) }
 
-// onlyScheme answers r without the credentials of every offered scheme
-// but admitted, so a handler reads the principal the guard admitted and no
-// other: their cookies on every Cookie line, their headers and, for a
-// bearer scheme, Authorization, each in any case, and for a client
-// certificate the peer certificates.
-func onlyScheme(r *http.Request, offered []Scheme, admitted string) *http.Request {
-	var cookies, headers []string
-	var cert bool
-	for _, s := range offered {
-		switch {
-		case s.Name == admitted:
-		case s.Kind == SchemeAPIKeyCookie:
-			cookies = append(cookies, s.Param)
-		case s.Kind == SchemeAPIKeyHeader:
-			headers = append(headers, s.Param)
-		case s.Kind == SchemeBearer:
-			headers = append(headers, "Authorization")
-		case s.Kind == SchemeMutualTLS:
-			cert = true
+// strip answers a copy of r with no credential a handler could read:
+// no Authorization, no table scheme's header and no table scheme's cookie
+// on any Cookie line, the admitting one's included, so identity comes only
+// from PrincipalOf. A cookie no scheme names is kept.
+func (a *API) strip(r *http.Request) *http.Request {
+	r = r.Clone(r.Context())
+	deleteFold(r.Header, "Authorization")
+	var schemeCookies []string
+	for _, s := range a.table.Schemes {
+		switch s.Kind {
+		case SchemeAPIKeyHeader:
+			deleteFold(r.Header, s.Param)
+		case SchemeAPIKeyCookie:
+			schemeCookies = append(schemeCookies, s.Param)
 		}
 	}
-	if len(cookies) == 0 && len(headers) == 0 && !cert {
-		return r
-	}
-	r = r.Clone(r.Context())
-	for _, h := range headers {
-		deleteFold(r.Header, h)
-	}
-	if cert && r.TLS != nil {
-		state := *r.TLS
-		state.PeerCertificates, state.VerifiedChains = nil, nil
-		r.TLS = &state
-	}
-	if len(cookies) > 0 {
-		dropCookies(r, cookies)
-	}
-	return r
-}
-
-// dropCookies removes the named cookies from every Cookie line of r,
-// leaving the others on one line.
-func dropCookies(r *http.Request, names []string) {
 	var kept []string
 	for _, ck := range r.Cookies() {
-		if !slices.Contains(names, ck.Name) {
-			kept = append(kept, ck.Name+"="+ck.Value)
+		if slices.Contains(schemeCookies, ck.Name) {
+			continue
 		}
+		v := ck.Value
+		if ck.Quoted {
+			v = `"` + v + `"`
+		}
+		kept = append(kept, ck.Name+"="+v)
 	}
 	deleteFold(r.Header, "Cookie")
 	if len(kept) > 0 {
 		r.Header.Set("Cookie", strings.Join(kept, "; "))
 	}
+	return r
 }
 
 // deleteFold deletes name from h under every spelling, since a middleware

@@ -7,13 +7,11 @@ import (
 )
 
 // hintCell is a request's account hint: unset until the principal is
-// resolved, then the principal's, or what a SetsCredential handler names.
+// resolved, then the principal's.
 type hintCell struct {
-	named          *string
-	hint           string
-	mu             sync.Mutex
-	resolved       bool
-	setsCredential bool
+	hint     string
+	mu       sync.Mutex
+	resolved bool
 }
 
 type hintKey struct{}
@@ -32,58 +30,92 @@ func (c *hintCell) resolve(hint string) {
 	c.mu.Unlock()
 }
 
-// unname drops a hint the handler named, when its answer is replaced by a
-// refusal that sets no credential.
-func (c *hintCell) unname() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	c.named = nil
-	c.mu.Unlock()
-}
-
-// isNamed reports whether the handler named its answer's hint.
-func (c *hintCell) isNamed() bool {
-	if c == nil {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.named != nil
-}
-
 func (c *hintCell) current() (string, bool) {
 	if c == nil {
 		return "", false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.named != nil {
-		return *c.named, true
-	}
 	return c.hint, c.resolved
 }
 
-// SetAccountHint names hint, "" when signed out, as the account a
-// SetsCredential row's answer leaves signed in; the answer's Account-Hint
-// is hint from then on. It is the only way such a row names one: an
-// Account-Hint header a handler sets is replaced. Called anywhere else it
-// changes nothing and logs at
-// ERROR; so is a hint that is neither "" nor 128 bits of canonical
-// base64url. A refusal that replaces the handler's answer drops it, and a
-// SetsCredential row's success that names none answers internal_error.
-func SetAccountHint(ctx context.Context, hint string) {
-	c, _ := ctx.Value(hintKey{}).(*hintCell)
-	if c == nil || !c.setsCredential {
-		logErrorContext(ctx, "httpwire: SetAccountHint on a row that sets no credential, ignored")
+// hintReport is what a SetsCredential row's producer names during its run.
+// It is open only on the context the producer is handed and closes when
+// the producer returns, so a Guard, a hold or a late call names nothing.
+type hintReport struct {
+	named *string
+	mu    sync.Mutex
+	open  bool
+}
+
+type reportKey struct{}
+
+func reportIn(ctx context.Context) *hintReport {
+	rep, _ := ctx.Value(reportKey{}).(*hintReport)
+	return rep
+}
+
+func (rep *hintReport) isOpen() bool {
+	if rep == nil {
+		return false
+	}
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	return rep.open
+}
+
+func (rep *hintReport) name(hint string) bool {
+	if rep == nil {
+		return false
+	}
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if rep.open {
+		rep.named = &hint
+	}
+	return rep.open
+}
+
+func (rep *hintReport) close() {
+	if rep == nil {
 		return
 	}
+	rep.mu.Lock()
+	rep.open = false
+	rep.mu.Unlock()
+}
+
+func (rep *hintReport) reported() (string, bool) {
+	if rep == nil {
+		return "", false
+	}
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if rep.named == nil {
+		return "", false
+	}
+	return *rep.named, true
+}
+
+// SetsCredential reports whether ctx is the one a SetsCredential row's
+// producer was handed, during its run: the only place a credential cookie
+// may be written.
+func SetsCredential(ctx context.Context) bool { return reportIn(ctx).isOpen() }
+
+// SetAccountHint names hint, "" when signed out, as the account a
+// SetsCredential row's answer leaves signed in. It counts only when called
+// on the context the row's producer was handed, during its run, and only
+// on an answer below 400; that answer's Account-Hint is hint, and one with
+// no report keeps the admitted principal's. An Account-Hint header a
+// producer sets is replaced. Called anywhere else, or with a hint that is
+// neither "" nor 128 bits of canonical base64url, it changes nothing and
+// logs at ERROR.
+func SetAccountHint(ctx context.Context, hint string) {
 	if hint != "" && !isAccountHint(hint) {
 		logErrorContext(ctx, "httpwire: SetAccountHint named a hint that is not 128 bits of base64url, ignored")
 		return
 	}
-	c.mu.Lock()
-	c.named = &hint
-	c.mu.Unlock()
+	if !reportIn(ctx).name(hint) {
+		logErrorContext(ctx, "httpwire: SetAccountHint outside a SetsCredential row's producer run, ignored")
+	}
 }

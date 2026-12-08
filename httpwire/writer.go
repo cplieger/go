@@ -39,6 +39,7 @@ type wireWriter struct {
 	committed http.Header         // a held answer's header, taken at its final status
 	pre       http.Header         // the header before the row's handler ran
 	hint      *hintCell
+	report    *hintReport // a SetsCredential producer's, nil elsewhere
 	a         *API
 	r         *http.Request
 	ep        *Endpoint
@@ -235,7 +236,11 @@ func (w *wireWriter) stamp(h http.Header) {
 	}
 	h.Set(headerWireVersion, w.version)
 	h.Set(httpserver.HeaderRequestID, w.id)
-	if hint, ok := w.hint.current(); ok {
+	hint, ok := w.hint.current()
+	if named, has := w.report.reported(); has && w.status < http.StatusBadRequest {
+		hint, ok = named, true
+	}
+	if ok {
 		h.Set(headerAccountHint, sfString(hint))
 	}
 	h.Set("Cache-Control", "no-store")
@@ -330,13 +335,12 @@ func (w *wireWriter) end() {
 }
 
 // replace answers e in place of the row's answer, from the header the row
-// started with, a hint the handler named through SetAccountHint dropped;
-// what the handler writes afterwards goes nowhere.
+// started with; e's status is at least 400, so a producer's hint report
+// does not count. What the handler writes afterwards goes nowhere.
 func (w *wireWriter) replace(e *Error) {
 	h := w.w.Header()
 	clear(h)
 	maps.Copy(h, w.pre)
-	hintOf(w.r).unname()
 	w.status, w.committed, w.last, w.left, w.body = 0, nil, nil, 0, nil
 	w.held.Reset()
 	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
