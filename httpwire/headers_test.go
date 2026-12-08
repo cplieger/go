@@ -215,7 +215,7 @@ func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Bin
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: h.store}),
 	)
 	h.api = api

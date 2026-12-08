@@ -216,7 +216,7 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		}, []string{"WithKeyRate needs a limiter"}},
 		"no hold": {func(_ *testing.T, c *apiCase) { delete(c.opts, "hold") }, []string{
 			`row "events.wait": a Held row needs WithHold`,
-			`row "jobs.start": a Keyed row needs WithHold, which holds its join waiters`,
+			`row "jobs.start": a Keyed row needs WithHold`,
 		}},
 		"no client floor": {func(_ *testing.T, c *apiCase) { delete(c.opts, "floor") }, []string{
 			`ClientHeader "Fixture-Version" needs WithClientFloor`,

@@ -166,7 +166,7 @@ func (a *API) allowed(r *http.Request) string {
 
 // rowHandler is ep's handler under the binder's order: the cross-origin
 // check on a write, admission, the expected account, the key rate, the
-// held-request cap, then the wire version on a write, decoding and the
+// hold on a Held row, then the wire version on a write, decoding and the
 // handler. So a refused principal is never decoded and a key over its
 // rate costs no decode.
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
@@ -175,7 +175,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 		h = a.wireCheck(ep.Keyed, h)
 	}
 	if ep.Held {
-		h = a.o.hold(h)
+		h = a.hold(ep, h)
 	}
 	if admitsKey(ep.Access.Class) {
 		h = a.keyRate(h)
@@ -542,6 +542,34 @@ func (a *API) belowFloor(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// hold runs next under the app's hold, writing the hold's refusal, or
+// internal_not_run when the row may not answer it from the hold (WithHold).
+func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		release, e := a.o.hold(bodiless(r))
+		if e != nil {
+			if !a.holdMayAnswer(ep, e.Code) {
+				a.log().ErrorContext(r.Context(), "httpwire: the hold refused with a code the row may not answer from it, answered internal_not_run", append([]any{"row", ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+				e = &Error{Code: codeNotRun}
+			}
+			a.table.Catalog.WriteError(w, r, e)
+			return
+		}
+		if release != nil {
+			defer release()
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// holdMayAnswer reports whether a hold's refusal with code is written as
+// returned. PreLookup implies NoEffect (NewCatalog); each of httpwire's
+// fixed codes but held_limit keeps the one meaning clients act on.
+func (a *API) holdMayAnswer(ep *Endpoint, code httpserver.ErrorCode) bool {
+	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) &&
+		(code == codeHeld || !slices.Contains(preLookupCodes, code))
+}
+
 // expected refuses, through accountExpected, a request built for another
 // account than its principal's.
 func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
@@ -770,7 +798,7 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 		c.fail("row %q: a row listing PersonActions without PersonOnly needs a Guard implementing PersonGuard", ep.Name)
 	}
 	if ep.Keyed && o.hold == nil {
-		c.fail("row %q: a Keyed row needs WithHold, which holds its join waiters", ep.Name)
+		c.fail("row %q: a Keyed row needs WithHold", ep.Name)
 	}
 	if len(ep.Changes) > 0 && o.feed == nil {
 		c.fail("row %q: a row with Changes needs WithFeed, which seeds its Feed-Position", ep.Name)

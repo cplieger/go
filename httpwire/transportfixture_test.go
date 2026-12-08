@@ -645,7 +645,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:transport" }),
 		httpwire.WithKeyRate(fixtureLimiter(t)),
-		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s.store}))
 	if err != nil {
 		t.Fatalf("New: %v", err)

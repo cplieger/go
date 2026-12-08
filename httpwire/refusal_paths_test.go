@@ -194,18 +194,11 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 	}
 	c.opts["guard"] = httpwire.WithGuard(driveGuard{f})
 	c.opts["keyRate"] = httpwire.WithKeyRate(limiter)
-	c.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch code := r.Header.Get(hHold); code {
-			case "":
-			case "strip":
-				w = strippingWriter{w}
-			default:
-				f.refuse(w, r, httpserver.ErrorCode(code))
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
+	c.opts["hold"] = httpwire.WithHold(func(r *http.Request) (func(), *httpwire.Error) {
+		if code := httpserver.ErrorCode(r.Header.Get(hHold)); code != "" {
+			return nil, &httpwire.Error{Code: code, Reason: reasonOf[code], RetryAfter: retryOf(code)}
+		}
+		return nil, nil
 	})
 	c.opts["floor"] = httpwire.WithClientFloor(httpwire.ClientFloor{
 		Below:   func(v string) bool { return v == "0" },
@@ -494,7 +487,6 @@ func driveKeyed(d *drove) {
 			tg.header = append([]string{"Idempotency-Key", testKey("w"), hCred, "s:wait", hHandler, "block"}, extra...)
 		}
 	}
-	d.send(row, "held_limit", wait(hHold, "held_limit"))
 	d.send(row, "idempotency_in_flight", wait())
 	d.send(row, "idempotency_store_full", func(tg *rowTarget) { tg.header = []string{"Idempotency-Key", testKey("2"), hCred, "s:wait"} })
 	close(d.f.release)

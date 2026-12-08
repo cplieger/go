@@ -92,8 +92,8 @@ type Endpoint struct {
 	// Personal marks a read whose rows differ per principal within one shape;
 	// it names a kind only in a OnePerson table.
 	Personal bool
-	// Held marks a JSON row that holds the request open, counted by the
-	// held-request cap.
+	// Held marks a JSON row that holds the request open, run under the
+	// app's WithHold.
 	Held bool
 	// ShownOnce marks an answer carrying a secret shown once; such a row is
 	// never Keyed.

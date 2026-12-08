@@ -16,7 +16,7 @@ type options struct {
 	feed        feedPosition
 	keyRate     *httpserver.KeyedRateLimiter
 	cursorOwner func(Principal) string
-	hold        func(http.Handler) http.Handler
+	hold        func(*http.Request) (release func(), refusal *Error)
 	floor       *ClientFloor
 	sealer      *sealed.Sealer
 	logger      *slog.Logger
@@ -70,10 +70,14 @@ func WithKeyRate(l *httpserver.KeyedRateLimiter) Option {
 	return func(o *options) { o.keyRate, o.keyRateSet = l, true }
 }
 
-// WithHold wraps every Held row's handler and every Keyed row's join waiter,
-// counting each against the held-request cap. New requires it for a Held
-// or Keyed row.
-func WithHold(fn func(next http.Handler) http.Handler) Option {
+// WithHold sets the hold a Held row runs under, called once per request
+// after admission, Account-Expect and the key rate, with a bodiless copy
+// of it. A refusal is written as returned when the row's union holds its
+// code, the catalog flags it PreLookup and it is held_limit or not one of
+// httpwire's own codes, else as internal_not_run, logged. Otherwise the
+// binder calls a non-nil release once, when it finishes the request.
+// httpwire counts no held requests. New requires it for a Held or Keyed row.
+func WithHold(fn func(r *http.Request) (release func(), refusal *Error)) Option {
 	return func(o *options) { o.hold = fn }
 }
 

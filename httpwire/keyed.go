@@ -552,26 +552,24 @@ func (a *API) storeFull(w http.ResponseWriter, r *http.Request) {
 	a.table.Catalog.WriteError(w, r, &Error{Code: codeStoreFull, Message: "the server runs no more keyed requests for this credential now"})
 }
 
-// join waits, through the hold, for the run in flight on c and answers
-// its published outcome, never claiming again.
+// join waits for the run in flight on c and answers its published
+// outcome, never claiming again.
 func (a *API) join(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, c *claim) {
 	markSlot(r)
-	a.o.hold(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := rowDeadline(r)
-		defer cancel()
-		select {
-		case <-c.done:
-			if c.out.rec != nil {
-				a.replay(w, r, ep, fp, c.out.rec, true)
-				return
-			}
-			a.table.Catalog.WriteError(w, r, c.out.err)
-		case <-ctx.Done():
-			if r.Context().Err() == nil {
-				a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: a.idem.untilEnd(c)})
-			}
+	ctx, cancel := rowDeadline(r)
+	defer cancel()
+	select {
+	case <-c.done:
+		if c.out.rec != nil {
+			a.replay(w, r, ep, fp, c.out.rec, true)
+			return
 		}
-	})).ServeHTTP(w, r)
+		a.table.Catalog.WriteError(w, r, c.out.err)
+	case <-ctx.Done():
+		if r.Context().Err() == nil {
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeInFlight, Message: "the first request with this key is still running", RetryAfter: a.idem.untilEnd(c)})
+		}
+	}
 }
 
 // held answers request k on c's hold from k's slot: the record c's run

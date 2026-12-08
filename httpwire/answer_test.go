@@ -251,11 +251,9 @@ func TestHeldRowAnswers200And204(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := newCase(t)
 			held := 0
-			c.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					held++
-					next.ServeHTTP(w, r)
-				})
+			c.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+				held++
+				return nil, nil
 			})
 			c.binds["events.wait"] = httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[nudge], error) {
 				return tc.answer, nil

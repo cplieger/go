@@ -388,15 +388,12 @@ func TestKeyRate(t *testing.T) {
 func TestHeldRowRunsThroughHold(t *testing.T) {
 	newHold := func(o *orderCase, refuse bool) *int {
 		held := 0
-		o.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				held++
-				if refuse {
-					o.tb.Catalog.WriteError(w, r, &httpwire.Error{Code: "held_limit", Message: "too many waits", RetryAfter: 5 * time.Second})
-					return
-				}
-				next.ServeHTTP(w, r)
-			})
+		o.opts["hold"] = httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) {
+			held++
+			if refuse {
+				return nil, &httpwire.Error{Code: "held_limit", Message: "too many waits", RetryAfter: 5 * time.Second}
+			}
+			return nil, nil
 		})
 		return &held
 	}

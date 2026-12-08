@@ -105,16 +105,16 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 	}
 }
 
-// At wire, before any slot is read, the writer lets out only a PreLookup
-// code: another, here a hold answering an app code of a row's own, is a
-// wiring bug answered internal_not_run and logged.
+// At wire, before any slot is read, only a PreLookup code leaves: another,
+// here a hold answering an app code of a row's own, is a wiring bug
+// answered internal_not_run and logged.
 func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 	f := newDrive(t)
 	rec := answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "job_busy"))
 	if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_not_run" {
 		t.Errorf("a hold's job_busy answered %d %s, want 500 internal_not_run", rec.Code, rec.Body)
 	}
-	if !f.log.has("ERROR", "PreLookup", "job_busy") {
+	if !f.log.has("ERROR", "job_busy") {
 		t.Errorf("the unflagged code at wire was not logged: %v", f.log.all())
 	}
 	rec = answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "auth_required"))

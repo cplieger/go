@@ -182,7 +182,7 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 		"guard":       httpwire.WithGuard(fixtureGuard{}),
 		"cursorOwner": httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:fixture" }),
 		"keyRate":     httpwire.WithKeyRate(limiter),
-		"hold":        httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
+		"hold":        httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
 		"floor": httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
 			Message: func(v string) string { return "install a client newer than " + v },

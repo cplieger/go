@@ -122,8 +122,8 @@ func keyedTable(t testing.TB) *httpwire.Table {
 	}
 }
 
-// keyedFixture serves keyedTable, counting each row's runs and each
-// request the hold took. quick answers jobs.quick and jobs.start.
+// keyedFixture serves keyedTable, counting each row's runs. quick answers
+// jobs.quick and jobs.start.
 type keyedFixture struct {
 	api     *httpwire.API
 	catalog *httpwire.Catalog
@@ -138,10 +138,6 @@ type keyedFixture struct {
 	users   map[string]bool
 	keys    []httpwire.IdempotencyKey
 	events  []httpwire.IdempotencyEvent
-	holds   int
-	held    int  // requests inside the hold now
-	holdCap int  // past it the hold answers held_limit; 0 is no cap
-	refuse  bool // the hold answers held_limit
 	// noCommit stops the jobs rows committing their successes, so a run
 	// settles with no record of its own.
 	noCommit bool
@@ -166,33 +162,9 @@ func (kf *keyedFixture) outcomes() []httpwire.IdempotencyEvent {
 	return append([]httpwire.IdempotencyEvent(nil), kf.events...)
 }
 
-func (kf *keyedFixture) holdCount() int {
-	kf.mu.Lock()
-	defer kf.mu.Unlock()
-	return kf.holds
-}
-
-func (kf *keyedFixture) hold(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		kf.mu.Lock()
-		kf.holds++
-		refuse := kf.refuse || kf.holdCap > 0 && kf.held >= kf.holdCap
-		if !refuse {
-			kf.held++
-		}
-		kf.mu.Unlock()
-		if refuse {
-			kf.catalog.WriteError(w, r, &httpwire.Error{Code: "held_limit", Message: "too many held requests", RetryAfter: 5 * time.Second})
-			return
-		}
-		defer func() {
-			kf.mu.Lock()
-			kf.held--
-			kf.mu.Unlock()
-		}()
-		next.ServeHTTP(w, r)
-	})
-}
+// noHold is the hold New requires of a table with a Keyed row; no keyed
+// fixture row is Held.
+func noHold(*http.Request) (func(), *httpwire.Error) { return nil, nil }
 
 func (kf *keyedFixture) jobs(row string) httpwire.Binding {
 	return httpwire.Bind(row, func(ctx context.Context, c httpwire.Call[noP, noQ, jobBody, noH]) (jobAnswer, error) {
@@ -312,7 +284,7 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
-		httpwire.WithHold(kf.hold),
+		httpwire.WithHold(noHold),
 		httpwire.WithIdempotency(io),
 		httpwire.WithLogger(slog.New(kf.log)),
 	)
@@ -775,7 +747,7 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 	kf.retry = &retry
 	kf.api, err = httpwire.New(tb, kf.bindings(), httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
-		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }), httpwire.WithHold(kf.hold),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }), httpwire.WithHold(noHold),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: kf.store}))
 	if err != nil {
 		t.Fatalf("New: %v", err)

@@ -49,20 +49,6 @@ func stripHeaders(h http.Header) {
 	h.Set("X-Request-Id", "stripped")
 }
 
-// strippingWriter is a wrapper inside the API stripping the writer's
-// headers as the answer starts.
-type strippingWriter struct{ http.ResponseWriter }
-
-func (s strippingWriter) WriteHeader(code int) {
-	stripHeaders(s.Header())
-	s.ResponseWriter.WriteHeader(code)
-}
-
-func (s strippingWriter) Write(p []byte) (int, error) {
-	stripHeaders(s.Header())
-	return s.ResponseWriter.Write(p)
-}
-
 // wantWriterHeaders checks the writer's three headers on an answer: this
 // binary's Wire-Version, hint as Account-Hint ("-" for none) and no-store.
 func wantWriterHeaders(t *testing.T, f *driveFixture, h http.Header, hint string) {
@@ -94,9 +80,8 @@ func TestTheWriterOwnsItsHeaders(t *testing.T) {
 		row    string
 		header []string
 	}{
-		"a JSON row behind a stripping wrapper": {"events.wait", []string{hHold, "strip"}},
-		"a Raw row":                             {"archive.export", []string{hHandler, "strip"}},
-		"a Stream row":                          {"live.stream", []string{hHandler, "strip"}},
+		"a Raw row":    {"archive.export", []string{hHandler, "strip"}},
+		"a Stream row": {"live.stream", []string{hHandler, "strip"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrive(t)

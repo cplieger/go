@@ -31,7 +31,7 @@ var (
 	keyedUnion = []httpserver.ErrorCode{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
 		codeStoreFull, codeRecordExpired, codeRecordStale,
-		codeOtherSlot, codeStoreDown, codeOutcome, codeHeld,
+		codeOtherSlot, codeStoreDown, codeOutcome,
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
