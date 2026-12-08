@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/sse/v2"
-	"github.com/cplieger/go/sse/v2/feedwire"
-	"github.com/cplieger/go/sse/v2/ssetest"
+	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/sse/v3/feedwire"
+	"github.com/cplieger/go/sse/v3/ssetest"
 )
 
 const feedWire = "0123456789abcdef"

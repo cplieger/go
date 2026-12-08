@@ -118,8 +118,13 @@ func TestPublish_slowClientClosesResetOnce(t *testing.T) {
 	if got := strings.Count(logged.String(), "sse: evicting slow client"); got != 1 {
 		t.Errorf("eviction logged %d times, want once (the record is gone after the first); log = %s", got, logged)
 	}
-	if !strings.Contains(logged.String(), "topic=t") || !strings.Contains(logged.String(), "queued=1") || !strings.Contains(logged.String(), "head=2") {
-		t.Errorf("eviction log = %q, want topic=t queued=1 head=2", logged)
+	if !strings.Contains(logged.String(), "client_id=1") || !strings.Contains(logged.String(), "queued=1") || !strings.Contains(logged.String(), "head=2") {
+		t.Errorf("eviction log = %q, want client_id=1 queued=1 head=2", logged)
+	}
+	// WithTopic selects which deliveries a client gets, so it is a routing
+	// operand and the generated client id names the client instead.
+	if strings.Contains(logged.String(), "topic=") {
+		t.Errorf("eviction log = %q, names the topic", logged)
 	}
 }
 

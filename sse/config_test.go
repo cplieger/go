@@ -60,6 +60,41 @@ func TestNew_refusalMatrix(t *testing.T) {
 	}
 }
 
+// TestNew_refusalsCarryNoOperand holds every configuration refusal to fixed
+// text. The numbers are the caller's own, New's error is text an application
+// may log, and MustNew turns it into a panic value, so a refusal names the
+// option and the rule and never the value passed.
+func TestNew_refusalsCarryNoOperand(t *testing.T) {
+	const marker = "4242"
+	for _, tc := range []struct {
+		name string
+		opts []Option
+	}{
+		{"negativeRing", []Option{WithReplay(-4242)}},
+		{"ringWithoutTTL", []Option{WithReplay(4242)}},
+		{"negativeTTL", []Option{WithReplayTTL(-4242 * time.Millisecond)}},
+		{"ttlBelowFloor", []Option{WithReplay(8), WithReplayTTL(4242 * time.Microsecond)}},
+		{"byteCapBelowOneFrame", []Option{WithReplayMaxBytes(4242)}},
+		{"negativeReplyCap", []Option{WithReplyMaxEvents(-4242)}},
+		{"replyCapAboveRing", []Option{WithReplay(8), WithReplayTTL(replayTTL), WithReplyMaxEvents(4242)}},
+		{"zeroClientBuffer", []Option{WithClientBuffer(-4242)}},
+		{"subMillisecondKeepalive", []Option{WithKeepalive(4242 * time.Nanosecond)}},
+		{"writeTimeoutBelowKeepalive", []Option{WithKeepalive(4242 * time.Millisecond), WithWriteTimeout(4242 * time.Microsecond)}},
+		{"subMillisecondReconnectDelay", []Option{WithReconnectDelay(4242 * time.Nanosecond)}},
+		{"buildOverflowsHello", []Option{WithBuild(strings.Repeat("b", MaxFrameBytes))}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New(tc.opts...)
+			if err == nil || !errors.Is(err, ErrConfig) {
+				t.Fatalf("New = %v, want a refusal wrapping ErrConfig", err)
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Errorf("New error = %q, renders the value passed", err)
+			}
+		})
+	}
+}
+
 func TestNew_crossFieldRulesInBothOrders(t *testing.T) {
 	tests := []struct {
 		name    string

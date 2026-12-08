@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // The scope limits a client must agree with, so they are fixed rather than
@@ -176,7 +176,7 @@ func (h *Hub) ScopeHandler(authorize func(r *http.Request, owner any) error) (ht
 			return
 		}
 		if authErr := authorize(r, owner); authErr != nil {
-			h.logger.Debug("sse: scope caller refused", "error", authErr)
+			h.logger.Debug("sse: scope caller refused")
 			h.cfg.errs(w, r, http.StatusForbidden, "scope_forbidden", "not this connection's owner")
 			return
 		}

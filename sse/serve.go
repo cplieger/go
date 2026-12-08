@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // ServeOption configures one Serve call.
@@ -189,11 +189,11 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, opts ...ServeOption)
 	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
 		sw.deadlines = false
 		h.deadlineOnce.Do(func() {
-			h.logger.Warn("sse: response writer does not support write deadlines; streams run unbounded", "writer", fmt.Sprintf("%T", w), "error", err)
+			h.logger.Warn("sse: response writer does not support write deadlines; streams run unbounded", "writer", fmt.Sprintf("%T", w))
 		})
 	}
 	if err := rc.SetReadDeadline(time.Time{}); err != nil {
-		h.logger.Debug("sse: clear read deadline", "error", err)
+		h.logger.Debug("sse: clear read deadline")
 	}
 
 	if err := sw.writeAndFlush(sw.timeout, func(w io.Writer) error { return h.writeHandshake(w, sub) }); err != nil {
@@ -248,7 +248,7 @@ func (h *Hub) serveConnected(ctx context.Context, sw *Writer, sub *subscription,
 			if sw.failed {
 				return h.endOnWriteError(sw, c, PresenceWriteHook, err)
 			}
-			h.logger.Warn("sse: connect hook failed", "error", err, "epoch", h.epoch, "verdict", sub.hello.Verdict, "topic", c.topic)
+			h.logger.Warn("sse: connect hook failed", "epoch", h.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
 			if isClosed(c.reset) {
 				return resetDeparture(c, nil)
 			}
@@ -327,7 +327,7 @@ func (h *Hub) stream(ctx context.Context, sw *Writer, c *client) departure {
 				return h.endOnWriteError(sw, c, PresenceWriteFrame, err)
 			}
 		case <-ctx.Done():
-			h.logger.Debug("sse: peer disconnected", "topic", c.topic)
+			h.logger.Debug("sse: peer disconnected", "client_id", c.id)
 			return departure{cause: PresenceClosed}
 		}
 	}
@@ -437,7 +437,7 @@ func (h *Hub) writeEntry(w io.Writer, e *entry) error {
 // returns; a failure there means the peer is gone and costs one Debug line.
 func (h *Hub) writeReset(sw *Writer, c *client) departure {
 	err := writeResetFrame(sw, c)
-	h.logger.Debug("sse: client reset", "reason", c.reason, "reset_unwritten", err != nil, "topic", c.topic)
+	h.logger.Debug("sse: client reset", "reason", c.reason, "reset_unwritten", err != nil, "client_id", c.id)
 	return resetDeparture(c, err)
 }
 
@@ -451,7 +451,7 @@ func writeResetFrame(sw *Writer, c *client) error {
 // client was already signalled; on a timed-out socket that attempt fails at
 // once and is counted reset_unwritten.
 func (h *Hub) endOnWriteError(sw *Writer, c *client, write PresenceWrite, err error) departure {
-	attrs := []any{"write", write, "write_timeout", errors.Is(err, os.ErrDeadlineExceeded), "error", err, "topic", c.topic}
+	attrs := []any{"write", write, "write_timeout", errors.Is(err, os.ErrDeadlineExceeded), "client_id", c.id}
 	dep := departure{cause: PresenceDead, write: write}
 	if isClosed(c.reset) {
 		resetErr := writeResetFrame(sw, c)

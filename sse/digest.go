@@ -7,9 +7,8 @@ import (
 	"mime"
 	"net/http"
 	"strings"
-	"unicode/utf8"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -70,7 +69,6 @@ const (
 	maxKindBytes             = 32
 	maxRefBytes              = 512
 	maxVersionBytes          = 64
-	maxLogValueBytes         = 128
 )
 
 // WithDigestMaxSubjects caps the subjects one request may carry (default 256);
@@ -78,7 +76,7 @@ const (
 func WithDigestMaxSubjects(n int) DigestOption {
 	return func(c *digestConfig) error {
 		if n <= 0 {
-			return fmt.Errorf("%w: digest max subjects %d must be positive", ErrConfig, n)
+			return fmt.Errorf("%w: digest max subjects must be positive", ErrConfig)
 		}
 		c.maxSubjects = n
 		return nil
@@ -91,7 +89,7 @@ func WithDigestMaxSubjects(n int) DigestOption {
 func WithDigestMaxBody(n int64) DigestOption {
 	return func(c *digestConfig) error {
 		if n <= 0 {
-			return fmt.Errorf("%w: digest max body %d must be positive", ErrConfig, n)
+			return fmt.Errorf("%w: digest max body must be positive", ErrConfig)
 		}
 		c.maxBody = n
 		return nil
@@ -152,7 +150,7 @@ func (h *Hub) DigestHandler(resolve Resolver, opts ...DigestOption) (http.Handle
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			h.logger.Debug("sse: digest method refused", "method", sanitizeLogValue(r.Method))
+			h.logger.Debug("sse: digest method refused")
 			w.Header().Set("Allow", http.MethodPost)
 			h.cfg.errs(w, r, http.StatusMethodNotAllowed, "digest_method", "POST required")
 			return
@@ -169,7 +167,7 @@ func (h *Hub) DigestHandler(resolve Resolver, opts ...DigestOption) (http.Handle
 				h.cfg.errs(w, r, http.StatusRequestEntityTooLarge, "digest_too_large", fmt.Sprintf("body exceeds %d bytes", cfg.maxBody))
 				return
 			}
-			h.logger.Debug("sse: digest body malformed", "error", err)
+			h.logger.Debug("sse: digest body malformed")
 			h.cfg.errs(w, r, http.StatusBadRequest, "digest_invalid", "malformed JSON body")
 			return
 		}
@@ -204,7 +202,7 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 		return
 	}
 	if req.Epoch != h.epoch {
-		h.logger.Debug("sse: digest epoch mismatch", "request_epoch", req.Epoch, "epoch", h.epoch)
+		h.logger.Debug("sse: digest epoch mismatch", "epoch", h.epoch)
 		writeDigest(w, h.Position(), nil, nil, 0, true)
 		return
 	}
@@ -214,15 +212,14 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 	}
 	states, err := resolve(r.Context(), held)
 	if err != nil {
-		h.logger.Warn("sse: digest resolver failed", "error", err, "subjects", len(held))
+		h.logger.Warn("sse: digest resolver failed", "subjects", len(held))
 		writeDigest(w, h.Position(), nil, nil, 0, true)
 		return
 	}
 	changed, removed, mismatch := matchByKey(held, states)
 	if mismatch.class != "" {
 		h.logger.Error("sse: digest resolver output does not match request",
-			"class", mismatch.class, "request_subjects", len(held), "resolver_states", len(states),
-			"kind", sanitizeLogValue(mismatch.key.Kind), "ref", sanitizeLogValue(mismatch.key.Ref))
+			"class", mismatch.class, "request_subjects", len(held), "resolver_states", len(states))
 		writeDigest(w, h.Position(), nil, nil, 0, true)
 		return
 	}
@@ -357,29 +354,4 @@ func isPrintableASCII(s string) bool {
 		}
 	}
 	return true
-}
-
-// sanitizeLogValue bounds a string headed for a log line: at most 128 bytes,
-// cut on a rune boundary, with controls, line separators and bidi characters
-// removed so the value stays on one line and cannot restyle what follows it.
-func sanitizeLogValue(s string) string {
-	if len(s) > maxLogValueBytes {
-		cut := maxLogValueBytes
-		for cut > 0 && !utf8.RuneStart(s[cut]) {
-			cut--
-		}
-		s = s[:cut]
-	}
-	if !strings.ContainsFunc(s, textsafe.IsUnsafeSingleLine) && utf8.ValidString(s) {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r == utf8.RuneError || textsafe.IsUnsafeSingleLine(r) {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }

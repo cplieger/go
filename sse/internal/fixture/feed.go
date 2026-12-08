@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/sse/v2"
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 const (

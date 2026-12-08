@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cplieger/go/sse/v2/feedwire"
+	"github.com/cplieger/go/sse/v3/feedwire"
 )
 
 func ExampleEncodeChanged() {

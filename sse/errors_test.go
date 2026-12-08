@@ -14,8 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest"
 )
 
 func TestCodeSpecs_matchesSource(t *testing.T) {
@@ -25,7 +26,7 @@ func TestCodeSpecs_matchesSource(t *testing.T) {
 func TestCodeSpecs_hubRefusals(t *testing.T) {
 	specs := CodeSpecs()
 	tests := []struct {
-		code       httpserver.ErrorCode
+		code       errcode.Code
 		wantStatus int
 		wantNoEff  bool
 	}{
@@ -49,7 +50,7 @@ func TestCodeSpecs_hubRefusals(t *testing.T) {
 }
 
 func TestCodeSpecs_returnsACopy(t *testing.T) {
-	CodeSpecs()["sse_unavailable"] = httpserver.CodeSpec{}
+	CodeSpecs()["sse_unavailable"] = errcode.Spec{}
 	if CodeSpecs()["sse_unavailable"].Status != http.StatusServiceUnavailable {
 		t.Error("a write to CodeSpecs()'s map reached the next call")
 	}
@@ -58,13 +59,13 @@ func TestCodeSpecs_returnsACopy(t *testing.T) {
 // refusal is one call a recordingResponder saw.
 type refusal struct {
 	r      *http.Request
-	code   httpserver.ErrorCode
+	code   errcode.Code
 	status int
 }
 
 type recordingResponder struct{ calls []refusal }
 
-func (rr *recordingResponder) respond(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, _ string) {
+func (rr *recordingResponder) respond(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {
 	rr.calls = append(rr.calls, refusal{r: r, code: code, status: status})
 	w.WriteHeader(status)
 }
@@ -73,7 +74,7 @@ func (rr *recordingResponder) respond(w http.ResponseWriter, r *http.Request, st
 // writes before a stream upgrades.
 type hubRefusal struct {
 	serve func(t *testing.T, h *Hub, r *http.Request) *httptest.ResponseRecorder
-	code  httpserver.ErrorCode
+	code  errcode.Code
 }
 
 var quiet = WithLogger(slog.New(slog.DiscardHandler))
@@ -144,7 +145,7 @@ func TestWithErrors_absentOrNilAnswersWriteError(t *testing.T) {
 	}
 }
 
-var wantMessage = map[httpserver.ErrorCode]string{
+var wantMessage = map[errcode.Code]string{
 	"streaming_unsupported": "streaming not supported",
 	"sse_unavailable":       "sse unavailable",
 }
@@ -184,7 +185,7 @@ func TestWithErrors_noWriterBypassesTheResponder(t *testing.T) {
 		writers map[string]bool
 	}
 	banned := map[string]writerPkg{
-		"github.com/cplieger/go/httpserver/v2": {name: "httpserver", writers: map[string]bool{"WriteError": true, "NewErrorResponse": true, "ErrorResponse": true}},
+		"github.com/cplieger/go/httpserver/v3": {name: "httpserver", writers: map[string]bool{"WriteError": true, "NewErrorResponse": true, "ErrorResponse": true}},
 		"net/http":                             {name: "http", writers: map[string]bool{"Error": true}},
 	}
 	allowed := map[string]bool{"errors.go": true, "config.go": true}
@@ -229,4 +230,90 @@ func TestWithErrors_noWriterBypassesTheResponder(t *testing.T) {
 			return true
 		})
 	}
+}
+
+// An httpserver type in an exported signature ties every sse release to
+// httpserver's major, so the exported surface of sse and its public packages
+// names errcode and sse's own types instead.
+func TestExportedSurface_namesNoHTTPServerType(t *testing.T) {
+	const httpserverPath = "github.com/cplieger/go/httpserver/v3"
+	fset := token.NewFileSet()
+	for _, dir := range []string{".", "feedwire", "ssetest"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			qualifier := ""
+			for _, imp := range f.Imports {
+				if p, _ := strconv.Unquote(imp.Path.Value); p == httpserverPath {
+					qualifier = "httpserver"
+					if imp.Name != nil {
+						qualifier = imp.Name.Name
+					}
+				}
+			}
+			if qualifier == "" {
+				continue
+			}
+			for _, n := range exportedSignatures(f) {
+				ast.Inspect(n, func(n ast.Node) bool {
+					if sel, ok := n.(*ast.SelectorExpr); ok {
+						if x, ok := sel.X.(*ast.Ident); ok && x.Name == qualifier {
+							t.Errorf("%s: exported surface names httpserver.%s", fset.Position(sel.Pos()), sel.Sel.Name)
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+}
+
+// exportedSignatures returns the type expressions a caller of f's exported
+// identifiers sees: function and method signatures, type definitions, and
+// the declared type of each exported var or const.
+func exportedSignatures(f *ast.File) []ast.Node {
+	var out []ast.Node
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Name.IsExported() && (d.Recv == nil || exportedReceiver(d.Recv)) {
+				out = append(out, d.Type)
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Name.IsExported() {
+						out = append(out, s.Type)
+					}
+				case *ast.ValueSpec:
+					if s.Type != nil && slices.ContainsFunc(s.Names, (*ast.Ident).IsExported) {
+						out = append(out, s.Type)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func exportedReceiver(recv *ast.FieldList) bool {
+	typ := recv.List[0].Type
+	if star, ok := typ.(*ast.StarExpr); ok {
+		typ = star.X
+	}
+	if idx, ok := typ.(*ast.IndexExpr); ok {
+		typ = idx.X
+	}
+	id, ok := typ.(*ast.Ident)
+	return ok && id.IsExported()
 }

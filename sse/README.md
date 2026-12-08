@@ -1,10 +1,10 @@
 # sse
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sse/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/sse/v2) [![npm](https://img.shields.io/npm/v/@cplieger/sse)](https://www.npmjs.com/package/@cplieger/sse) [![JSR](https://jsr.io/badges/@cplieger/sse)](https://jsr.io/@cplieger/sse)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sse/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/sse/v3) [![npm](https://img.shields.io/npm/v/@cplieger/sse)](https://www.npmjs.com/package/@cplieger/sse) [![JSR](https://jsr.io/badges/@cplieger/sse)](https://jsr.io/@cplieger/sse)
 
 sse keeps browser tabs in step with your Go server's Server-Sent Events through sleep, reconnects and restarts, with a Go hub and a matching TypeScript browser client.
 
-A native `EventSource` cannot tell a silent stream from a dead one, so a tab that slept can silently stop updating. The sse hub and client replace the cursors, heartbeats and resync code you would write around that. The Go module depends on [httpserver](https://github.com/cplieger/go/tree/main/httpserver) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) from the same repository. httpserver brings that repository's [ssrf](https://github.com/cplieger/go/tree/main/ssrf) and [urlform](https://github.com/cplieger/go/tree/main/urlform), and all four otherwise use only the standard library. The TypeScript package has no runtime dependencies. Both are Apache-2.0.
+A native `EventSource` cannot tell a silent stream from a dead one, so a tab that slept can silently stop updating. The sse hub and client replace the cursors, heartbeats and resync code you would write around that. The Go module depends on [errcode](https://github.com/cplieger/go/tree/main/errcode), [httpserver](https://github.com/cplieger/go/tree/main/httpserver) and [textsafe](https://github.com/cplieger/go/tree/main/textsafe) from the same repository. errcode holds the error-code grammar and has no dependencies of its own. httpserver brings that repository's [ssrf](https://github.com/cplieger/go/tree/main/ssrf) and [urlform](https://github.com/cplieger/go/tree/main/urlform). All five otherwise use only the standard library. The TypeScript package has no runtime dependencies. Both are Apache-2.0.
 
 ## Why use it
 
@@ -21,7 +21,7 @@ Consider [Centrifugo](https://github.com/centrifugal/centrifugo) if you want a s
 ## Install
 
 ```sh
-go get github.com/cplieger/go/sse/v2@latest
+go get github.com/cplieger/go/sse/v3@latest
 npx jsr add @cplieger/sse  # or: npm i @cplieger/sse
 ```
 
@@ -35,7 +35,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cplieger/go/sse/v2"
+	"github.com/cplieger/go/sse/v3"
 )
 
 func main() {
@@ -88,7 +88,7 @@ Three compiled examples in `example_test.go` cover the next steps, and `go test`
 - `ssetest` holds `Serve`, `ReadFrames`, `FrameReader`, `Recorder` and `RetryEvent` for your tests.
 - The TypeScript package exports `createStream`, `createVersionMap`, `createDigestClient`, `createWorkerHost`, `attachToWorker`, `createVisibilityManager` and `createOnlineManager`, the wire helpers, `connectionOf`, and the types they take and return. Its parser, reducer and tab fold are internal. The `./feed` entry exports `createFeed`, `retainListening`, `FEED_VERSION`, `FeedVersionMismatch` and their types, and `./feed/worker` is a ready `SharedWorker` script that shares one feed stream between tabs.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sse/v2) and [JSR](https://jsr.io/@cplieger/sse/doc). [Running the hub](docs/hub.md) covers every option and method.
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/sse/v3) and [JSR](https://jsr.io/@cplieger/sse/doc). [Running the hub](docs/hub.md) covers every option and method.
 
 ## A client resumes exactly or reconciles
 
@@ -121,6 +121,7 @@ The client needs Chrome 98, Firefox 97 or Safari 15.4 or later. `SharedWorker` i
 - [The change feed](docs/feed.md) describes the `changed` and `listening` frames, the `Feed-Position` header and how the client applies them, for anyone emitting or reading the feed.
 - [feedwire](feedwire/README.md) lists the feed's bounds, its frozen members and the lockstep rule.
 - [web/README.md](web/README.md) documents the TypeScript client.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Credits
 
