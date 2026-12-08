@@ -1,6 +1,7 @@
 package wiregen
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -59,28 +60,83 @@ func TestFieldDoc_scopedToDeclaringField(t *testing.T) {
 		"export interface Beta {\n  /** BetaPathDoc marks beta. */\n  path: string;\n}")
 }
 
-// TestPackagesError_formatsErrorsWithAndWithoutPosition pins how packagesError
-// assembles a load/type-error message: an error carrying a source position is
-// rendered "wiregen: package <path>: <pos>: <msg>" (the position lets a
-// consumer jump to the offending source), while an error with no position is
-// rendered "wiregen: package <path>: <msg>" with no stray ": " separator. Every
-// error reported for the package is aggregated into the returned error.
-func TestPackagesError_formatsErrorsWithAndWithoutPosition(t *testing.T) {
-	pkgs := []*packages.Package{{
-		PkgPath: "example.com/broken",
-		Errors: []packages.Error{
-			{Pos: "broken.go:3:9", Msg: "undefined: Foo"},
-			{Pos: "", Msg: "could not import dep"},
+// TestPackagesError pins how packagesError reports a load: every error in the
+// graph, positioned or not and a dependency's included, and otherwise a
+// requested root that is missing or ill-typed.
+func TestPackagesError(t *testing.T) {
+	dep := &packages.Package{PkgPath: "example.com/dep", Errors: []packages.Error{{Msg: "could not load export data"}}}
+	cases := []struct {
+		name  string
+		pkgs  []*packages.Package
+		roots []string
+		want  string
+	}{
+		{
+			name: "errors with and without a position",
+			pkgs: []*packages.Package{{
+				PkgPath: "example.com/broken",
+				Errors: []packages.Error{
+					{Pos: "broken.go:3:9", Msg: "undefined: Foo"},
+					{Pos: "", Msg: "could not import dep"},
+				},
+			}},
+			roots: []string{"example.com/broken"},
+			want: "wiregen: package example.com/broken: broken.go:3:9: undefined: Foo\n" +
+				"wiregen: package example.com/broken: could not import dep",
 		},
-	}}
-	err := packagesError(pkgs)
-	if err == nil {
-		t.Fatal("packagesError returned nil, want an aggregated error")
+		{
+			name: "a dependency's error",
+			pkgs: []*packages.Package{{
+				PkgPath:  "example.com/root",
+				IllTyped: true,
+				Imports:  map[string]*packages.Package{"example.com/dep": dep},
+			}},
+			roots: []string{"example.com/root"},
+			want:  "wiregen: package example.com/dep: could not load export data",
+		},
+		{
+			name:  "an empty load",
+			roots: []string{"example.com/a", "example.com/b"},
+			want: "wiregen: package example.com/a: the load returned no package\n" +
+				"wiregen: package example.com/b: the load returned no package",
+		},
+		{
+			name:  "an ill-typed root with no error",
+			pkgs:  []*packages.Package{{PkgPath: "example.com/root", IllTyped: true}},
+			roots: []string{"example.com/root"},
+			want:  "wiregen: package example.com/root: type-checking failed with no error reported",
+		},
+		{
+			name:  "a clean load",
+			pkgs:  []*packages.Package{{PkgPath: "example.com/root"}},
+			roots: []string{"example.com/root"},
+		},
 	}
-	want := "wiregen: package example.com/broken: broken.go:3:9: undefined: Foo\n" +
-		"wiregen: package example.com/broken: could not import dep"
-	if got := err.Error(); got != want {
-		t.Errorf("packagesError =\n%q\nwant\n%q", got, want)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ""
+			if err := packagesError(tc.pkgs, tc.roots); err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Errorf("packagesError =\n%q\nwant\n%q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNewASTEngine_emptyLoad pins that a load answering no packages and a nil
+// error fails Generate with the missing root instead of panicking.
+func TestNewASTEngine_emptyLoad(t *testing.T) {
+	load := loadPackages
+	t.Cleanup(func() { loadPackages = load })
+	loadPackages = func(context.Context, []string) ([]*packages.Package, error) { return nil, nil }
+
+	r := &Registry{Enums: []EnumRef{{Type: Type{PkgPath: crossrefPkg, Name: "Color"}}}}
+	_, err := newASTEngine(t.Context(), mustGenerator(t, r))
+	want := "wiregen: package " + crossrefPkg + ": the load returned no package"
+	if err == nil || err.Error() != want {
+		t.Errorf("newASTEngine error = %v, want %q", err, want)
 	}
 }
 

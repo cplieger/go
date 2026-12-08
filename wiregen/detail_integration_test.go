@@ -16,9 +16,10 @@ import (
 )
 
 // detailMain reads notes.read's answer for each path in ANSWERS through the
-// generated client and prints the result's failure, code and detail. The
-// arr_failure branch reads detail as table.ArrFailure's type, which tsc
-// accepts only when the client narrows it by code.
+// generated client and prints the result's failure, code and detail. Each
+// detailed branch reads detail as its code's type, which tsc accepts only
+// when the client types it by code, and the last line names each code's
+// detail decoder.
 const detailMain = `import { useFetch } from "./fetch-client.js";
 import { ERROR_CODES, notesRead } from "./client.gen.js";
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> };
@@ -27,41 +28,49 @@ useFetch(async (url) => {
   const a = answers[new URL(String(url), "http://fixture.test").pathname]!;
   return new Response(a.body, { status: a.status, headers: a.headers });
 });
-for (const id of ["right", "wrong", "forged"]) {
+for (const id of JSON.parse(process.env.IDS ?? "[]") as string[]) {
   const r = await notesRead({ id });
   if (r.ok) {
     console.log(id, "ok");
-  } else if (r.failure === "http" && r.code === "arr_failure") {
+  } else if (r.failure === "http" && (r.code === "arr_failure" || r.code === "arr_timeout")) {
     const app: string | undefined = r.detail?.app;
     const transient: boolean | undefined = r.detail?.transient;
     console.log(id, r.failure, r.code, JSON.stringify({ app, status: r.detail?.status, transient }));
+  } else if (r.failure === "http" && r.code === "job_lost") {
+    const job: string | undefined = r.detail?.id;
+    console.log(id, r.failure, r.code, JSON.stringify({ id: job }));
   } else {
     console.log(id, r.failure, "code" in r ? r.code : "");
   }
 }
-console.log("ERROR_CODES detail", typeof ERROR_CODES.arr_failure.detail, "detail" in ERROR_CODES.note_missing);
+console.log("ERROR_CODES detail", ERROR_CODES.arr_failure.detail.name, ERROR_CODES.arr_timeout.detail.name, ERROR_CODES.job_lost.detail.name, "detail" in ERROR_CODES.arr_down);
 `
 
-// TestErrorDetailRoundTrip: the binder writes arr_failure's detail from its
-// declared type and answers internal_error for a detail of another type;
-// the generated client hands back the detail it wrote, typed by code, and
-// answers decode for an arr_failure whose detail breaks that type.
+// TestErrorDetailRoundTrip: the binder writes each detailed code's detail
+// from its declared type and answers internal_error for a detail of another
+// type; the generated client hands back the detail it wrote, typed by code,
+// nothing for a detailed code sent bare or a plain code, decode for a detail
+// that breaks its code's type, another code's included, and refused for a
+// code the row does not answer.
 func TestErrorDetailRoundTrip(t *testing.T) {
 	served := func() *httpwire.Table {
 		tbl := servedTable()
-		for i := range tbl.Endpoints {
-			if tbl.Endpoints[i].Name == "notes.read" {
-				tbl.Endpoints[i].Codes = append(tbl.Endpoints[i].Codes, "arr_failure")
-			}
-		}
+		detailCodes(t, tbl, "notes.read")
 		return tbl
 	}
-	want := table.ArrFailure{App: "sonarr", Status: 503, Transient: true}
+	failure := table.ArrFailure{App: "sonarr", Status: 503, Transient: true}
+	timeout := table.ArrFailure{App: "radarr"}
+	lost := table.Job{ID: "j"}
+	raised := map[string]*httpwire.Error{
+		"failure": {Code: "arr_failure", Detail: failure},
+		"timeout": {Code: "arr_timeout", Detail: timeout},
+		"lost":    {Code: "job_lost", Detail: lost},
+		"bare":    {Code: "arr_failure"},
+		"plain":   {Code: "arr_down"},
+		"wrong":   {Code: "arr_failure", Detail: lost},
+	}
 	read := httpwire.Bind("notes.read", func(_ context.Context, c httpwire.Call[table.NoteParams, none, none, none]) (table.Note, error) {
-		if c.Params.ID == "wrong" {
-			return table.Note{}, &httpwire.Error{Code: "arr_failure", Detail: table.Job{ID: "j"}}
-		}
-		return table.Note{}, &httpwire.Error{Code: "arr_failure", Detail: want}
+		return table.Note{}, raised[string(c.Params.ID)]
 	})
 	bindings := []httpwire.Binding{
 		read,
@@ -82,44 +91,82 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		Status  int               `json:"status"`
 	}
 	answers := map[string]answer{}
-	for _, id := range []string{"right", "wrong"} {
+	for id := range raised {
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/notes/"+id, http.NoBody))
 		h := map[string]string{}
 		for _, k := range []string{"Content-Type", "Wire-Version"} {
 			h[k] = rec.Header().Get(k)
 		}
-		answers["/api/notes/"+id] = answer{Status: rec.Code, Headers: h, Body: rec.Body.String()}
+		answers[id] = answer{Status: rec.Code, Headers: h, Body: rec.Body.String()}
 	}
-	right := answers["/api/notes/right"]
-	var env struct {
-		Detail table.ArrFailure `json:"detail"`
-		Code   string           `json:"code"`
+	for _, id := range []string{"failure", "timeout", "lost"} {
+		var env struct {
+			Detail json.RawMessage `json:"detail"`
+			Code   string          `json:"code"`
+		}
+		want, err := json.Marshal(raised[id].Detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := answers[id]
+		if err := json.Unmarshal([]byte(a.Body), &env); err != nil || a.Status != http.StatusBadGateway || env.Code != string(raised[id].Code) || string(env.Detail) != string(want) {
+			t.Fatalf("the binder answered %s with %d %s (%v), want 502 %s carrying %s", id, a.Status, a.Body, err, raised[id].Code, want)
+		}
 	}
-	if err := json.Unmarshal([]byte(right.Body), &env); err != nil || right.Status != http.StatusBadGateway || env.Code != "arr_failure" || env.Detail != want {
-		t.Fatalf("the binder answered %d %s (%v), want 502 arr_failure carrying %+v", right.Status, right.Body, err, want)
-	}
-	if wrong := answers["/api/notes/wrong"]; wrong.Status != http.StatusInternalServerError || !strings.Contains(wrong.Body, `"internal_error"`) {
+	if wrong := answers["wrong"]; wrong.Status != http.StatusInternalServerError || !strings.Contains(wrong.Body, `"internal_error"`) {
 		t.Fatalf("a detail of another type answered %d %s, want internal_error", wrong.Status, wrong.Body)
 	}
-	forged := right
-	forged.Body = strings.Replace(right.Body, `"app":"sonarr"`, `"app":5`, 1)
-	if forged.Body == right.Body {
-		t.Fatalf("the detail %s holds no app member to forge", right.Body)
+	// forge answers id with from's answer, old replaced by to: an answer the
+	// binder refuses to write.
+	forge := func(id, from, old, to string) {
+		a := answers[from]
+		if !strings.Contains(a.Body, old) {
+			t.Fatalf("%s's answer %s holds no %s to forge", from, a.Body, old)
+		}
+		a.Body = strings.Replace(a.Body, old, to, 1)
+		answers[id] = a
 	}
-	answers["/api/notes/forged"] = forged
-	b, err := json.Marshal(answers)
+	forge("forged", "failure", `"app":"sonarr"`, `"app":5`)
+	forge("failure-as-lost", "failure", `"code":"arr_failure"`, `"code":"job_lost"`)
+	forge("lost-as-timeout", "lost", `"code":"job_lost"`, `"code":"arr_timeout"`)
+	forge("unknown", "plain", `"code":"arr_down"`, `"code":"arr_unheard"`)
+	ids := []string{"failure", "timeout", "lost", "bare", "plain", "wrong", "forged", "failure-as-lost", "lost-as-timeout", "unknown"}
+	byPath := map[string]answer{}
+	for _, id := range ids {
+		byPath["/api/notes/"+id] = answers[id]
+	}
+	b, err := json.Marshal(byPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ANSWERS", string(b))
-	r := tableRegistry(t, derive(t, served()))
-	out := runHTTPWireTS(t, r, map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": detailMain})
+	b, err = json.Marshal(ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IDS", string(b))
+	d := derive(t, served())
+	decoder := func(code httpserver.ErrorCode) string {
+		typ, ok := d.Catalog.Detail(code)
+		if !ok {
+			t.Fatalf("the catalog declares no detail for %s", code)
+		}
+		return "decode" + typ.Name()
+	}
+	out := runHTTPWireTS(t, tableRegistry(t, d), map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": detailMain})
 	wantOut := strings.Join([]string{
-		`right http arr_failure {"app":"sonarr","status":503,"transient":true}`,
+		`failure http arr_failure {"app":"sonarr","status":503,"transient":true}`,
+		`timeout http arr_timeout {"app":"radarr","transient":false}`,
+		`lost http job_lost {"id":"j"}`,
+		"bare http arr_failure {}",
+		"plain http arr_down",
 		"wrong http internal_error",
 		"forged decode ",
-		"ERROR_CODES detail function false",
+		"failure-as-lost decode ",
+		"lost-as-timeout decode ",
+		"unknown refused arr_unheard",
+		"ERROR_CODES detail " + decoder("arr_failure") + " " + decoder("arr_timeout") + " " + decoder("job_lost") + " false",
 	}, "\n") + "\n"
 	if out != wantOut {
 		t.Errorf("node output:\n%s\nwant:\n%s", out, wantOut)

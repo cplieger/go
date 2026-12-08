@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
 // The expected schemas follow httpwire's Catalog.Detail and its schema
@@ -22,7 +23,7 @@ import (
 // type, every other variant carries none, and a status without a detailed
 // code keeps the envelope inline.
 func TestErrorDetailDocument(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, func(tbl *httpwire.Table) { detailCodes(t, tbl, "jobs.start") })
 	doc := tableDoc(t, d)
 	var row *httpwire.Endpoint
 	for i := range d.Endpoints {
@@ -38,8 +39,10 @@ func TestErrorDetailDocument(t *testing.T) {
 		spec, _ := d.Catalog.Lookup(code)
 		byStatus[spec.Status] = append(byStatus[spec.Status], string(code))
 	}
-	if !slices.Contains(byStatus[http.StatusBadGateway], "arr_failure") || len(byStatus[http.StatusBadGateway]) < 2 {
-		t.Fatalf("jobs.start's 502 codes are %v, want arr_failure beside another", byStatus[http.StatusBadGateway])
+	for _, c := range []string{"arr_failure", "arr_timeout", "job_lost", "arr_down"} {
+		if !slices.Contains(byStatus[http.StatusBadGateway], c) {
+			t.Fatalf("jobs.start's 502 codes are %v, want %s among them", byStatus[http.StatusBadGateway], c)
+		}
 	}
 	schemas := obj(obj(doc["components"])["schemas"])
 	envelope := obj(schemas["Envelope"])
@@ -85,9 +88,9 @@ func TestErrorDetailDocument(t *testing.T) {
 					t.Errorf("Envelope.%s.%s = %v, want the envelope's %v", c, name, props[name], s)
 				}
 			}
-			switch _, has := d.Catalog.Detail(httpserver.ErrorCode(c)); {
-			case has && obj(props["detail"])["$ref"] != "#/components/schemas/ArrFailure":
-				t.Errorf("Envelope.%s.detail = %v, want ArrFailure", c, props["detail"])
+			switch typ, has := d.Catalog.Detail(httpserver.ErrorCode(c)); {
+			case has && obj(props["detail"])["$ref"] != "#/components/schemas/"+typ.Name():
+				t.Errorf("Envelope.%s.detail = %v, want %s", c, props["detail"], typ.Name())
 			case !has && props["detail"] != nil:
 				t.Errorf("Envelope.%s.detail = %v, want none: the code declares no detail type", c, props["detail"])
 			}
@@ -95,6 +98,36 @@ func TestErrorDetailDocument(t *testing.T) {
 	}
 	if got := obj(obj(schemas["ArrFailure"])["properties"]); got["app"] == nil || got["transient"] == nil {
 		t.Errorf("components.schemas.ArrFailure = %v, want table.ArrFailure's members", schemas["ArrFailure"])
+	}
+}
+
+// detailCodes adds to tbl's catalog, at arr_failure's status, arr_timeout
+// sharing its detail type, job_lost declaring table.Job and the plain
+// arr_down, and puts arr_failure and those three on row.
+func detailCodes(t testing.TB, tbl *httpwire.Table, row string) {
+	t.Helper()
+	added := []httpserver.ErrorCode{"arr_timeout", "job_lost", "arr_down"}
+	for _, code := range added {
+		if err := tbl.Catalog.Add(code, httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "Retry later."}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := httpwire.SetDetail[table.ArrFailure](tbl.Catalog, "arr_timeout"); err != nil {
+		t.Fatal(err)
+	}
+	if err := httpwire.SetDetail[table.Job](tbl.Catalog, "job_lost"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range tbl.Endpoints {
+		ep := &tbl.Endpoints[i]
+		if ep.Name != row {
+			continue
+		}
+		for _, code := range append([]httpserver.ErrorCode{"arr_failure"}, added...) {
+			if !slices.Contains(ep.Codes, code) {
+				ep.Codes = append(ep.Codes, code)
+			}
+		}
 	}
 }
 

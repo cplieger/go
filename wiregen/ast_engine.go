@@ -177,7 +177,7 @@ func newASTEngine(ctx context.Context, g *generator) (*astEngine, error) {
 		}
 		return nil, fmt.Errorf("wiregen: load packages: %w", err)
 	}
-	if err := packagesError(pkgs); err != nil {
+	if err := packagesError(pkgs, pkgPaths); err != nil {
 		return nil, err
 	}
 	if e.sizes = pkgs[0].TypesSizes; e.sizes == nil {
@@ -425,18 +425,33 @@ func loadConfig(ctx context.Context, mode packages.LoadMode) *packages.Config {
 	return &packages.Config{Context: ctx, Mode: mode, Env: append(defaultEnv(), "CGO_ENABLED=0")}
 }
 
-// packagesError aggregates every load/type error reported across pkgs, or
-// returns nil. Reporting all errors at once lets a consumer fix a
-// multi-package or multi-error misconfiguration in a single run.
-func packagesError(pkgs []*packages.Package) error {
+// packagesError aggregates every load/type error reported across the graph
+// rooted at pkgs, so a consumer fixes them in one run; with none, it reports
+// each requested root the load did not return or could not type-check. An
+// export-data load can answer a failed go list with no packages and a nil
+// error (https://github.com/golang/go/issues/83189).
+func packagesError(pkgs []*packages.Package, roots []string) error {
 	var errs []error
-	for _, pkg := range pkgs {
+	packages.Visit(pkgs, func(pkg *packages.Package) bool {
 		for _, e := range pkg.Errors {
 			msg := e.Msg
 			if e.Pos != "" {
 				msg = e.Pos + ": " + e.Msg
 			}
 			errs = append(errs, fmt.Errorf("wiregen: package %s: %s", pkg.PkgPath, msg))
+		}
+		return true
+	}, nil)
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	for _, root := range roots {
+		i := slices.IndexFunc(pkgs, func(p *packages.Package) bool { return p.PkgPath == root })
+		switch {
+		case i < 0:
+			errs = append(errs, fmt.Errorf("wiregen: package %s: the load returned no package", root))
+		case pkgs[i].IllTyped:
+			errs = append(errs, fmt.Errorf("wiregen: package %s: type-checking failed with no error reported", root))
 		}
 	}
 	return errors.Join(errs...)
