@@ -7,7 +7,10 @@ import (
 	"go/constant"
 	"go/types"
 	"math"
+	"reflect"
 	"strconv"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // bounds are the limits a field type declares through its bound methods.
@@ -258,6 +261,68 @@ func (fi *fieldInfo) checkedBounds() *bounds {
 	}
 	c.hasRange, c.min, c.max = true, lo, hi
 	return &c
+}
+
+// wideRefusal is why an integer whose checked range passes ±(2^53 - 1) cannot
+// cross: a JavaScript number is exact only within it
+// (https://tc39.es/ecma262/#sec-number.max_safe_integer).
+const wideRefusal = "can pass ±(2^53 - 1), past which a JavaScript number is not exact; give its type a Range within that, or send the field as decimal text with ,string"
+
+// refuseWide refuses fi when it is an integer whose checked range passes
+// ±(2^53 - 1).
+func (fi *fieldInfo) refuseWide() {
+	if fi.Kind != kindInt && fi.Kind != kindUint {
+		return
+	}
+	if c := fi.checkedBounds(); c.min < -maxSafeInteger || c.max > maxSafeInteger {
+		fi.refuse(wideRefusal)
+	}
+}
+
+// libraryTypes are httpwire's own wire types with integer members, whose
+// ranges httpwire.Bounds answers by reflect type; every List instance has
+// List's.
+var libraryTypes = map[string]reflect.Type{
+	"Envelope":   reflect.TypeFor[httpwire.Envelope](),
+	"FieldRange": reflect.TypeFor[httpwire.FieldRange](),
+	"List":       reflect.TypeFor[httpwire.List[struct{}]](),
+	"Upstream":   reflect.TypeFor[httpwire.Upstream](),
+}
+
+// libraryBounds is the range httpwire.Bounds states for field f, of wire
+// name wire, of one of httpwire's own types; nil for any other field.
+func libraryBounds(f *types.Var, wire string) *bounds {
+	pkg := f.Pkg()
+	if pkg == nil || pkg.Path() != libraryTypes["Envelope"].PkgPath() {
+		return nil
+	}
+	f = f.Origin()
+	for name, rt := range libraryTypes {
+		obj := pkg.Scope().Lookup(name)
+		if obj == nil {
+			continue
+		}
+		st, ok := obj.Type().Underlying().(*types.Struct)
+		if !ok || !declares(st, f) {
+			continue
+		}
+		if r, ok := httpwire.Bounds(rt); ok {
+			if ib, ok := r[wire]; ok {
+				return &bounds{hasRange: true, min: ib.Min, max: ib.Max}
+			}
+		}
+	}
+	return nil
+}
+
+// declares reports whether f is one of st's own fields.
+func declares(st *types.Struct, f *types.Var) bool {
+	for field := range st.Fields() {
+		if field == f {
+			return true
+		}
+	}
+	return false
 }
 
 // validatorCheck returns the TS expression that checks the value expr

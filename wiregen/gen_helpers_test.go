@@ -82,9 +82,9 @@ func mustGen(t testing.TB, fn func(context.Context) (string, error)) string {
 	return out
 }
 
-// nativeIntBounds is the range wiregen gives a Go int on the target the
-// tests load under, which is the test binary's own unless a test sets
-// GOARCH: 32 bits, or 64 clipped to ±(2^53-1)
+// nativeIntBounds is the range an arbitrary draws a Go int map key from on
+// the target the tests load under, which is the test binary's own unless a
+// test sets GOARCH: 32 bits, or 64 held to ±(2^53-1), fc.integer's widest
 // (https://go.dev/ref/spec#Numeric_types, ECMA-262 Number.MAX_SAFE_INTEGER).
 func nativeIntBounds() (lo, hi int64) {
 	if strconv.IntSize == 32 {

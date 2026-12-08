@@ -118,7 +118,7 @@ const arbModel = fc.letrec<{
   ),
   MapVal: fc.record(
     {
-      x: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+      x: fc.integer({ min: -2147483648, max: 2147483647 }),
     },
     { requiredKeys: ["x"] },
   ),
@@ -216,7 +216,7 @@ const arbModel = fc.letrec<{
     fc.record(
       {
         kind: fc.constant("shift" as const),
-        ms: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+        ms: fc.integer({ min: -2147483648, max: 2147483647 }),
       },
       { requiredKeys: ["kind"] },
     ),
@@ -224,26 +224,26 @@ const arbModel = fc.letrec<{
       {
         kind: fc.constant("linear" as const),
         scale: fc.double({ noNaN: true, noDefaultInfinity: true }),
-        offset_ms: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+        offset_ms: fc.integer({ min: -2147483648, max: 2147483647 }),
       },
       { requiredKeys: ["kind"] },
     ),
   ),
   User: fc.record(
     {
-      age: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+      age: fc.integer({ min: -2147483648, max: 2147483647 }),
       address: tie("Address"),
       name: fc.string(),
       email: fc.string(),
       status: arbStatus,
       tags: fc.array(fc.string(), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
-      id: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+      id: fc.integer({ min: -2147483648, max: 2147483647 }),
     },
     { requiredKeys: ["address", "name", "status", "id"] },
   ),
   WithEmbedding: fc.record(
     {
-      id: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+      id: fc.integer({ min: -2147483648, max: 2147483647 }),
       created_at: fc.string(),
       name: fc.string(),
     },

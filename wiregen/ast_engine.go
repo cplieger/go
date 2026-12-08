@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
@@ -55,8 +56,8 @@ type fieldInfo struct {
 	// KeyRange is an integer map key's range, which encoding/json writes and
 	// reads as decimal text; nil for a string or encoding.TextMarshaler key.
 	KeyRange *[2]int64
-	// IntRange is an integer value's Go kind range clipped to JavaScript's
-	// safe integers; checkedBounds narrows it by a declared Range.
+	// IntRange is an integer value's Go kind range, a uint64's top held at
+	// the int64 one; checkedBounds narrows it by a declared Range.
 	IntRange *[2]int64
 	// Refusals are why this field cannot cross the wire; Generate fails
 	// listing every one.
@@ -974,10 +975,14 @@ func ownEmbeds(embeds []embedInfo, owner Type) {
 func (e *astEngine) resolveNamedField(f *types.Var, tag jsonTag, depth int, pkg *packages.Package, allPkgs map[string]*packages.Package) fieldInfo {
 	quoted := tag.quoted && quotable(f.Type())
 	fi := e.resolveFieldType(f.Type(), depth)
+	fi.WireName = cmp.Or(tag.name, f.Name())
+	if b := libraryBounds(f, fi.WireName); b != nil && fi.Bounds == nil {
+		fi.Bounds = b
+	}
 	if quoted {
 		fi.quote()
 	}
-	fi.WireName = cmp.Or(tag.name, f.Name())
+	fi.refuseWide()
 	fi.Tagged = tag.name != ""
 	fi.GoName = f.Name()
 	fi.Doc = findFieldDoc(f, pkg, allPkgs)
@@ -1316,7 +1321,7 @@ func (e *astEngine) applyBounds(t *types.Named, fullName string, fi *fieldInfo) 
 	fi.Bounds = b
 	// A Range on a non-integer leaves IntRange nil; misfit refused it above.
 	if c := fi.checkedBounds(); fi.IntRange != nil && c.hasRange && c.min > c.max {
-		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range within JavaScript's safe integers", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
+		fi.refuse(fmt.Sprintf("%s Range %d to %d lies outside %d to %d, its kind's range", fullName, b.min, b.max, fi.IntRange[0], fi.IntRange[1]))
 	}
 }
 
@@ -1459,6 +1464,7 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 		return
 	}
 	elemFI := e.resolveFieldType(elem, 0)
+	elemFI.refuseWide()
 	ts := elemFI.memberTS()
 	if elemFI.nullable() {
 		ts = "(" + ts + ")"
@@ -1469,6 +1475,7 @@ func (e *astEngine) resolveSliceType(ut *types.Slice, fi *fieldInfo) {
 
 func (e *astEngine) resolveMapType(ut *types.Map, fi *fieldInfo) {
 	valFI := e.resolveFieldType(ut.Elem(), 0)
+	valFI.refuseWide()
 	fi.Kind, fi.TSType, fi.Elem = kindMap, "{ [key: string]: "+valFI.memberTS()+" }", &valFI
 	fi.inheritRefusals("map value", &valFI)
 	e.planMapKey(ut.Key(), fi)
@@ -1522,10 +1529,8 @@ func (e *astEngine) integerRange(k types.BasicKind) *[2]int64 {
 	return kindRange(k)
 }
 
-// kindRange is the range of an integer kind, a machine-sized one at 64 bits,
-// clipped to JavaScript's safe integers, the widest range fc.integer draws.
+// kindRange is the range of an integer kind, a machine-sized one at 64 bits.
 func kindRange(k types.BasicKind) *[2]int64 {
-	const safe = maxSafeInteger
 	switch k {
 	case types.Int8:
 		return &[2]int64{-1 << 7, 1<<7 - 1}
@@ -1540,9 +1545,9 @@ func kindRange(k types.BasicKind) *[2]int64 {
 	case types.Uint32:
 		return &[2]int64{0, 1<<32 - 1}
 	case types.Uint, types.Uint64, types.Uintptr:
-		return &[2]int64{0, safe}
+		return &[2]int64{0, math.MaxInt64}
 	}
-	return &[2]int64{-safe, safe}
+	return &[2]int64{math.MinInt64, math.MaxInt64}
 }
 
 // mapRef reports that f references a registered named map by name, its value

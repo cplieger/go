@@ -4,5 +4,5 @@ package dotted
 
 // Peer is a struct a test passes as a type argument.
 type Peer struct {
-	Z int `json:"z"`
+	Z int32 `json:"z"`
 }

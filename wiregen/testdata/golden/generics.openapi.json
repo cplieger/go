@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "Envelope": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "code": {
             "type": "string"
@@ -28,7 +28,7 @@
           },
           "retry_after_ms": {
             "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "minimum": 0,
             "type": "integer"
           },
           "upstream": {
@@ -44,7 +44,7 @@
         "type": "object"
       },
       "FieldError": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "code": {
             "type": "string"
@@ -67,7 +67,7 @@
         "type": "object"
       },
       "FieldRange": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "max": {
             "maximum": 9007199254740991,
@@ -89,10 +89,10 @@
         "type": "object"
       },
       "Holder": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "counts": {
-            "$ref": "#/components/schemas/List_int"
+            "$ref": "#/components/schemas/List_int16"
           },
           "peers": {
             "$ref": "#/components/schemas/List_Peer"
@@ -105,7 +105,7 @@
         "type": "object"
       },
       "List_List_Peer": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "items": {
             "items": {
@@ -126,7 +126,7 @@
         "type": "object"
       },
       "List_Peer": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "items": {
             "items": {
@@ -146,13 +146,13 @@
         ],
         "type": "object"
       },
-      "List_int": {
-        "additionalProperties": false,
+      "List_int16": {
+        "additionalProperties": true,
         "properties": {
           "items": {
             "items": {
-              "maximum": 9007199254740991,
-              "minimum": -9007199254740991,
+              "maximum": 32767,
+              "minimum": -32768,
               "type": "integer"
             },
             "type": [
@@ -170,7 +170,7 @@
         "type": "object"
       },
       "Pair_string_Peer": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "key": {
             "type": "string"
@@ -186,11 +186,11 @@
         "type": "object"
       },
       "Peer": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "id": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 2147483647,
+            "minimum": -2147483648,
             "type": "integer"
           },
           "name": {
@@ -212,12 +212,12 @@
         ],
         "type": "string"
       },
-      "Tree_int": {
-        "additionalProperties": false,
+      "Tree_int16": {
+        "additionalProperties": true,
         "properties": {
           "kids": {
             "items": {
-              "$ref": "#/components/schemas/Tree_int"
+              "$ref": "#/components/schemas/Tree_int16"
             },
             "type": [
               "array",
@@ -225,8 +225,8 @@
             ]
           },
           "value": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 32767,
+            "minimum": -32768,
             "type": "integer"
           }
         },
@@ -237,7 +237,7 @@
         "type": "object"
       },
       "Upstream": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "message": {
             "type": "string"
@@ -246,8 +246,8 @@
             "type": "string"
           },
           "status": {
-            "maximum": 9007199254740991,
-            "minimum": -9007199254740991,
+            "maximum": 599,
+            "minimum": 100,
             "type": "integer"
           }
         },
@@ -283,7 +283,48 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "additionalProperties": true,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "internal_error"
+                      ],
+                      "type": "string"
+                    },
+                    "fields": {
+                      "items": {
+                        "$ref": "#/components/schemas/FieldError"
+                      },
+                      "type": "array"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "remediation": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "retry_after_ms": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "upstream": {
+                      "$ref": "#/components/schemas/Upstream"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "remediation",
+                    "request_id"
+                  ],
+                  "type": "object"
                 }
               }
             },

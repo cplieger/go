@@ -773,7 +773,7 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		keys := "fc.string()"
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text.
-			keys = fmt.Sprintf("fc.integer({ min: %d, max: %d }).map(globalThis.String)", r[0], r[1])
+			keys = fmt.Sprintf("fc.integer({ min: %d, max: %d }).map(globalThis.String)", max(r[0], -maxSafeInteger), min(r[1], maxSafeInteger))
 		}
 		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem) + ", " + arbRecordConstraints + ")"
 	case kindStruct:
@@ -1100,7 +1100,7 @@ export function refuseKeys(o: globalThis.Record<string, unknown>, keys: readonly
 
 /** Checks v is an integer from lo to hi. */
 export function checkRange(v: number, lo: number, hi: number, path = "$"): number {
-  if (!globalThis.Number.isInteger(v) || v < lo || v > hi) {
+  if (!globalThis.Number.isSafeInteger(v) || v < lo || v > hi) {
     fail(path, ` + "`expected an integer from ${globalThis.String(lo)} to ${globalThis.String(hi)}, got ${globalThis.String(v)}`" + `);
   }
   return v;

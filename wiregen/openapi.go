@@ -35,6 +35,7 @@ const (
 	kwParameters  = "parameters"
 	kwPattern     = "pattern"
 	kwAddlProps   = "additionalProperties"
+	kwEnum        = "enum"
 	inHeader      = "header"
 	schemaString  = "string"
 	schemaInteger = "integer"
@@ -194,7 +195,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 	c := components{schemas: map[string]any{}, owner: map[string]string{}}
 	for _, name := range enumNamesSlice(b.g.enums) {
 		values := b.g.enums[name].values
-		if err := c.add(name, b.g.enumLabel(name), map[string]any{kwType: schemaString, "enum": slices.Clone(values)}); err != nil {
+		if err := c.add(name, b.g.enumLabel(name), map[string]any{kwType: schemaString, kwEnum: slices.Clone(values)}); err != nil {
 			return nil, err
 		}
 	}
@@ -217,7 +218,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 func (b *docBuilder) addVariants(c *components) error {
 	variants := b.g.detailVariants()
 	for _, code := range slices.Sorted(maps.Keys(variants)) {
-		if err := c.add(b.variantName(code), "error code "+code, b.envelopeVariant(code, variants[code])); err != nil {
+		if err := c.add(b.variantName(code), "error code "+code, b.envelopeSchema(map[string]any{kwType: schemaString, kwConst: code}, variants[code])); err != nil {
 			return err
 		}
 	}
@@ -260,12 +261,12 @@ func (b *docBuilder) variantName(code string) string {
 	return b.g.errorEnvelope.Name + "." + code
 }
 
-// envelopeVariant is the envelope's schema with code fixed and detail of
-// type detail, or no detail member when detail is zero: httpwire answers
-// internal_error for a detail on a code that declares none.
-func (b *docBuilder) envelopeVariant(code string, detail Type) map[string]any {
+// envelopeSchema is the envelope's schema with code's schema codeSchema and
+// detail of type detail, or no detail member when detail is zero: httpwire
+// answers internal_error for a detail on a code that declares none.
+func (b *docBuilder) envelopeSchema(codeSchema map[string]any, detail Type) map[string]any {
 	env := b.engine.byName[b.g.errorEnvelope.Name]
-	override := map[string]any{"code": map[string]any{kwType: schemaString, kwConst: code}}
+	override := map[string]any{"code": codeSchema}
 	fields := make([]*fieldInfo, 0, len(env.Fields))
 	for i := range env.Fields {
 		f := &env.Fields[i]
@@ -322,9 +323,10 @@ func (b *docBuilder) componentDirections(name string) []direction {
 }
 
 // componentName is the component of registered type goName in direction d:
-// its name, suffixed Input for a request form that differs.
+// its name, suffixed Input for the request form of a type that crosses both
+// ways with forms that differ.
 func (b *docBuilder) componentName(goName string, d direction) string {
-	if d == dirRequest && b.differs[goName] {
+	if d == dirRequest && b.differs[goName] && b.used[goName][dirResponse] {
 		return goName + "Input"
 	}
 	return goName
@@ -377,12 +379,12 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 	return out
 }
 
-// objectSchema is the closed object schema of fields in direction d,
-// override replacing a property's schema by wire name. Required follows
-// optional in a response and optionalIn in a request (presence.go). It states
-// additionalProperties false because JSON Schema 2020-12 section 10.3.2.3
-// reads an omitted one as open, while httpwire's binder and its detail
-// decoder refuse a member the struct lacks.
+// objectSchema is the object schema of fields in direction d, override
+// replacing a property's schema by wire name. Required follows optional in a
+// response and optionalIn in a request (presence.go). A request object is
+// closed, as httpwire's binder refuses a member the struct lacks; an answer
+// is open, so a client reads a newer server's added members. Both are stated,
+// since JSON Schema 2020-12 section 10.3.2.3 reads an omitted one as open.
 func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map[string]any) map[string]any {
 	props := map[string]any{}
 	required := []any{}
@@ -395,7 +397,7 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 			required = append(required, f.WireName)
 		}
 	}
-	s := map[string]any{kwType: schemaObject, "properties": props, kwAddlProps: false}
+	s := map[string]any{kwType: schemaObject, "properties": props, kwAddlProps: d == dirResponse}
 	if len(required) > 0 {
 		s[kwRequired] = required
 	}
@@ -478,7 +480,7 @@ var scalarTypes = map[wireKind]string{
 // nullable widens s to admit null: a plain type keyword becomes a type list,
 // anything else is wrapped in anyOf.
 func nullable(s map[string]any) map[string]any {
-	if t, ok := s[kwType].(string); ok && s["enum"] == nil && s[kwConst] == nil {
+	if t, ok := s[kwType].(string); ok && s[kwEnum] == nil && s[kwConst] == nil {
 		out := maps.Clone(s)
 		out[kwType] = []any{t, schemaNull}
 		return out
@@ -651,10 +653,17 @@ func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
 	return out
 }
 
-// errorSchema is the body schema of one status's errors refs.
+// errorSchema is the body schema of one status's errors refs: the envelope
+// inline with code an enum of refs' codes, or, where one declares a detail,
+// the oneOf of their variants. It takes no allOf, which httpwire's schema
+// reader does not read.
 func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
 	if !detailed(refs) {
-		return b.bodyRef(b.g.errorEnvelope.Name, dirResponse)
+		codes := make([]any, 0, len(refs))
+		for _, er := range refs {
+			codes = append(codes, er.Code)
+		}
+		return b.envelopeSchema(map[string]any{kwType: schemaString, kwEnum: codes}, Type{})
 	}
 	cases := make([]any, 0, len(refs))
 	mapping := map[string]any{}

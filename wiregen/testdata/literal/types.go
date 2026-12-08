@@ -15,12 +15,12 @@ const (
 type A struct {
 	Kind Kind   `json:"kind" wiregen:"const=a"`
 	Tag  string `json:"tag" wiregen:"const=x"`
-	N    int    `json:"n"`
+	N    int32  `json:"n"`
 }
 
 // NotString pins a number.
 type NotString struct {
-	N int `json:"n" wiregen:"const=1"`
+	N int32 `json:"n" wiregen:"const=1"`
 }
 
 // NotMember pins a value its enum lacks.
@@ -50,7 +50,7 @@ type Empty struct {
 
 // Inline is flattened into Flat, so its tag pins no field.
 type Inline struct {
-	V int `json:"v"`
+	V int32 `json:"v"`
 }
 
 // Flat embeds Inline under a wiregen tag.
@@ -60,8 +60,8 @@ type Flat struct {
 
 // Tagged is a union whose tag is pinned.
 type Tagged struct {
-	Kind Kind `json:"kind" wiregen:"const=a"`
-	N    int  `json:"n,omitempty"`
+	Kind Kind  `json:"kind" wiregen:"const=a"`
+	N    int32 `json:"n,omitempty"`
 }
 
 // B always sends kind "b".

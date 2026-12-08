@@ -1,0 +1,318 @@
+package wiregen_test
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/table"
+	"github.com/cplieger/go/wiregen/v3/testdata/wide"
+)
+
+// The expected values here come from ECMA-262's Number.MAX_SAFE_INTEGER,
+// encoding/json's ,string rule and httpwire's binder, never from wiregen's
+// output.
+
+const (
+	widePkg  = "github.com/cplieger/go/wiregen/v3/testdata/wide"
+	maxSafe  = "9007199254740991"
+	pastSafe = "9007199254740993"
+)
+
+func wideBindings(answer wide.Counter) []httpwire.Binding {
+	return []httpwire.Binding{
+		httpwire.Bind("counters.read", func(context.Context, httpwire.Call[none, none, none, none]) (wide.Counter, error) {
+			return answer, nil
+		}),
+		httpwire.Bind("items.put", func(_ context.Context, c httpwire.Call[none, none, wide.Item, none]) (wide.Item, error) {
+			return c.Body, nil
+		}),
+		stub[none, none, wide.Order, wide.Counter]("orders.place"),
+	}
+}
+
+func wideRegistry(t *testing.T) *testRegistry {
+	t.Helper()
+	d, err := httpwire.Derive(wide.Table(), nil)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	return tableRegistry(t, d)
+}
+
+// send answers h's response to method on path with body.
+func send(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+// TestWideIntegers: a JavaScript number is exact only within ±(2^53 - 1)
+// (ECMA-262 Number.MAX_SAFE_INTEGER), so an integer member whose range can
+// pass it is refused unless ,string sends it as decimal text.
+func TestWideIntegers(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		// int, uint and uintptr are 64 bits here (https://go.dev/ref/spec#Numeric_types).
+		t.Setenv("GOOS", "linux")
+		t.Setenv("GOARCH", "amd64")
+		r := newTestRegistry()
+		r.Types = []wiregen.Type{wiregen.TypeRef[wide.Unbounded]()}
+		_, err := r.typesFile(t.Context())
+		if err == nil {
+			t.Fatal("Generate accepted integers past ±(2^53 - 1)")
+		}
+		for _, path := range []string{"I64", "U64", "I", "U", "P", "Ptr", "List: element", "Values: map value", "Wide"} {
+			t.Run(strings.ReplaceAll(path, ": ", "-"), func(t *testing.T) {
+				if want := widePkg + ".Unbounded." + path + ": can pass ±(2^53 - 1)"; !strings.Contains(err.Error(), want) {
+					t.Errorf("error does not contain %q:\n%v", want, err)
+				}
+			})
+		}
+	})
+	t.Run("a constant", func(t *testing.T) {
+		if strconv.IntSize == 32 {
+			t.Skip("an int holds no value past 2^53 - 1 here")
+		}
+		past := int64(1)<<53 + 1
+		r := newTestRegistry()
+		r.Constants = []wiregen.Const{{TSName: "SAFE", Value: int(past - 2)}, {TSName: "PAST", Value: int(past)}, {TSName: "BELOW", Value: -int(past)}}
+		_, err := r.constantsFile(t.Context())
+		for _, name := range []string{"PAST", "BELOW"} {
+			if want := `constant "` + name + `" with value`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Generate = %v, want it to refuse %s", err, name)
+			}
+		}
+		if err != nil && strings.Contains(err.Error(), `"SAFE"`) {
+			t.Errorf("Generate refused 2^53 - 1: %v", err)
+		}
+	})
+	r := wideRegistry(t)
+	doc := mustGen(t, r.openapiFile)
+	counter := component(t, doc, "Counter")
+	for _, tc := range []struct{ name, member, want string }{
+		{"bounded", "id", `{"maximum":` + maxSafe + `,"minimum":-` + maxSafe + `,"type":"integer"}`},
+		{"string int64", "big", `{"pattern":` + strconv.Quote(httpwire.PatternJSONInt) + `,"type":"string"}`},
+		{"string uint64", "ubig", `{"pattern":` + strconv.Quote(httpwire.PatternJSONUint) + `,"type":"string"}`},
+	} {
+		t.Run(tc.name+" schema", func(t *testing.T) {
+			if got := prop(t, counter, tc.member); got != tc.want {
+				t.Errorf("%s schema = %s, want %s", tc.member, got, tc.want)
+			}
+		})
+	}
+	t.Run("string members are TS strings", func(t *testing.T) {
+		types := mustGen(t, r.typesFile)
+		for _, want := range []string{"big: string;", "ubig: string;", "id: number;"} {
+			if !strings.Contains(types, want) {
+				t.Errorf("types.gen.ts has no %q:\n%s", want, types)
+			}
+		}
+	})
+	served := wide.Counter{ID: 1<<53 - 1, Big: 1<<53 + 1, UBig: math.MaxUint64}
+	api := startAPI(t, wide.Table(), wideBindings(served), []byte(doc))
+	answer := answerOf(t, api, "/api/counters")
+	if answer.Code != http.StatusOK {
+		t.Fatalf("counters.read answered %d %s", answer.Code, answer.Body)
+	}
+	written := strings.TrimSpace(answer.Body.String())
+	with := func(member, raw string) string {
+		m := map[string]json.RawMessage{}
+		if err := json.Unmarshal([]byte(written), &m); err != nil {
+			t.Fatal(err)
+		}
+		m[member] = json.RawMessage(raw)
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	cases := []struct{ name, body, want string }{
+		{"the binder's answer", written, `{"big":"` + pastSafe + `","ubig":"18446744073709551615","id":` + maxSafe + `}`},
+		{"id at -(2^53-1)", with("id", "-"+maxSafe), `"id":-` + maxSafe},
+		{"id past 2^53-1", with("id", pastSafe), "$.counter.id: expected an integer from -" + maxSafe + " to " + maxSafe},
+		{"id past -(2^53-1)", with("id", "-"+pastSafe), "$.counter.id: expected an integer from -" + maxSafe},
+		{"id a fraction", with("id", "1.5"), "$.counter.id: expected an integer"},
+		{"big not decimal", with("big", `"12a"`), "$.counter.big: expected a match of"},
+		{"big a leading zero", with("big", `"012"`), "$.counter.big: expected a match of"},
+		{"big a number", with("big", "5"), "$.counter.big"},
+		{"ubig negative", with("ubig", `"-1"`), "$.counter.ubig: expected a match of"},
+	}
+	bodies := make([]string, 0, len(cases))
+	for _, c := range cases {
+		bodies = append(bodies, c.body)
+	}
+	got := decodeResults(t, r, "decodeCounter", bodies)
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if !strings.Contains(got[i], c.want) {
+				t.Errorf("decodeCounter(%s) = %q, want %q", c.body, got[i], c.want)
+			}
+		})
+	}
+}
+
+// TestDirectionalObjects: the binder refuses a request member its struct
+// lacks, so a request object is closed, and a client reading a newer server
+// meets members it does not know, so an answer object is open. A type that
+// crosses both ways gets a component for each.
+func TestDirectionalObjects(t *testing.T) {
+	r := wideRegistry(t)
+	doc := mustGen(t, r.openapiFile)
+	d := decodeDoc(t, doc)
+	schemas := obj(obj(d["components"])["schemas"])
+	for _, tc := range []struct {
+		component string
+		open      bool
+		refs      map[string]string // member: the component its schema names
+	}{
+		{"Item", true, map[string]string{"tags": "Tag"}},
+		{"ItemInput", false, map[string]string{"tags": "TagInput"}},
+		{"Tag", true, nil},
+		{"TagInput", false, nil},
+		{"Order", false, map[string]string{"tag": "TagInput"}},
+		{"Counter", true, nil},
+	} {
+		t.Run(tc.component, func(t *testing.T) {
+			s := obj(schemas[tc.component])
+			if s == nil {
+				t.Fatalf("no component %s; components: %v", tc.component, slices.Sorted(maps.Keys(schemas)))
+			}
+			if got := s["additionalProperties"]; got != tc.open {
+				t.Errorf("%s additionalProperties = %v, want %v", tc.component, got, tc.open)
+			}
+			for member, want := range tc.refs {
+				p := obj(obj(s["properties"])[member])
+				if items := obj(p["items"]); items != nil {
+					p = items
+				}
+				if got := refName(p); got != want {
+					t.Errorf("%s.%s names %q, want %q", tc.component, member, got, want)
+				}
+			}
+		})
+	}
+	for _, name := range []string{"OrderInput", "CounterInput"} {
+		t.Run("no "+name, func(t *testing.T) {
+			if schemas[name] != nil {
+				t.Errorf("%s crosses one way, but the document has %s", strings.TrimSuffix(name, "Input"), name)
+			}
+		})
+	}
+	put := operationOf(d, &httpwire.Endpoint{Name: "items.put", Method: http.MethodPost})
+	t.Run("items.put names each direction's form", func(t *testing.T) {
+		req := obj(obj(obj(obj(put["requestBody"])["content"])["application/json"])["schema"])
+		resp := obj(obj(obj(obj(obj(put["responses"])["200"])["content"])["application/json"])["schema"])
+		if refName(req) != "ItemInput" || refName(resp) != "Item" {
+			t.Errorf("items.put request %v, answer %v, want ItemInput and Item", req, resp)
+		}
+	})
+	api := startAPI(t, wide.Table(), wideBindings(wide.Counter{}), []byte(doc))
+	for _, tc := range []struct{ name, body string }{
+		{"an unknown member", `{"name":"a","tags":[],"color":1}`},
+		{"an unknown nested member", `{"name":"a","tags":[{"label":"x","color":1}]}`},
+	} {
+		t.Run("the binder refuses "+tc.name, func(t *testing.T) {
+			w := send(t, api, http.MethodPost, "/api/items", tc.body)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"unknown"`) {
+				t.Errorf("POST %s answered %d %s, want 400 naming the unknown member", tc.body, w.Code, w.Body)
+			}
+		})
+	}
+	echoed := send(t, api, http.MethodPost, "/api/items", `{"name":"a","tags":[{"label":"x"}]}`)
+	if echoed.Code != http.StatusOK {
+		t.Fatalf("items.put answered %d %s", echoed.Code, echoed.Body)
+	}
+	newer := strings.Replace(strings.TrimSpace(echoed.Body.String()), `"label":"x"`, `"label":"x","color":1`, 1)
+	newer = strings.TrimSuffix(newer, "}") + `,"since":2}`
+	got := decodeResults(t, r, "decodeItem", []string{newer})
+	t.Run("the client reads an answer with members it does not know", func(t *testing.T) {
+		if want := `{"name":"a","tags":[{"label":"x"}]}`; got[0] != want {
+			t.Errorf("decodeItem(%s) = %q, want %q", newer, got[0], want)
+		}
+	})
+}
+
+// TestEnvelopePerStatus: each error status a row answers states the codes
+// it can carry, as an enum on the envelope's code, inline with no allOf,
+// which httpwire's schema reader does not read.
+func TestEnvelopePerStatus(t *testing.T) {
+	d := derivedTable(t)
+	doc := tableDoc(t, d)
+	for _, ep := range tableRows(d) {
+		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			status, _ := strconv.Atoi(key)
+			if status < 400 || detailedStatus(d, &ep, status) {
+				continue // TestErrorDetailDocument holds a detailed status's oneOf
+			}
+			t.Run(ep.Name+" "+key, func(t *testing.T) {
+				s := obj(obj(obj(obj(resp)["content"])["application/json"])["schema"])
+				if s["$ref"] != nil || s["allOf"] != nil || s["type"] != "object" {
+					t.Fatalf("schema = %v, want an inline object", s)
+				}
+				var want []any
+				for _, c := range ep.Errors {
+					if spec, _ := d.Catalog.Lookup(c); spec.Status == status {
+						want = append(want, string(c))
+					}
+				}
+				code := obj(obj(s["properties"])["code"])
+				if enum, _ := code["enum"].([]any); code["type"] != "string" || !slices.Equal(enum, want) {
+					t.Errorf("code = %v, want a string enum of %v", code, want)
+				}
+				if s["additionalProperties"] != true {
+					t.Errorf("additionalProperties = %v, want an open answer", s["additionalProperties"])
+				}
+			})
+		}
+	}
+	tbl := servedTable()
+	api, err := httpwire.New(tbl, productBindings(), append(productOptions(t), httpwire.WithSchema(generatedDoc(t, tbl, table.GuardCodes)))...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	served := tableDoc(t, derive(t, servedTable()))
+	var bodies []string
+	answers := []struct{ name, method, path, body string }{
+		{"an unknown member", http.MethodPost, "/api/users", `{"bogus":1}`},
+		{"a method the path does not take", http.MethodPatch, "/api/users", `{}`},
+	}
+	for _, a := range answers {
+		w := send(t, api, a.method, a.path, a.body)
+		var env struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatalf("%s answered %d %s", a.name, w.Code, w.Body)
+		}
+		t.Run("the binder's answer to "+a.name+" is in its status's enum", func(t *testing.T) {
+			register := operationOf(served, &httpwire.Endpoint{Name: "users.register", Method: http.MethodPost})
+			schema := obj(obj(obj(obj(obj(register["responses"])[strconv.Itoa(w.Code)])["content"])["application/json"])["schema"])
+			s := obj(obj(schema["properties"])["code"])
+			if enum, _ := s["enum"].([]any); !slices.Contains(enum, any(env.Code)) {
+				t.Errorf("%d %s: code %q is not in the status's enum %v", w.Code, w.Body, env.Code, s["enum"])
+			}
+		})
+		bodies = append(bodies, w.Body.String())
+	}
+	got := decodeVerdicts(t, tableRegistry(t, d), "decodeEnvelope", bodies)
+	for i, a := range answers {
+		t.Run("the client decodes the answer to "+a.name, func(t *testing.T) {
+			if got[i] != "ok" {
+				t.Errorf("decodeEnvelope(%s) = %q, want ok", bodies[i], got[i])
+			}
+		})
+	}
+}

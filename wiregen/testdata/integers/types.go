@@ -8,6 +8,18 @@ type Small int
 // Range bounds a Small.
 func (Small) Range() (lo, hi int64) { return -3, 3 }
 
+// Safe is an int64 within JavaScript's safe integers.
+type Safe int64
+
+// Range bounds a Safe to ±(2^53 - 1).
+func (Safe) Range() (lo, hi int64) { return -(1<<53 - 1), 1<<53 - 1 }
+
+// USafe is a uint64 within JavaScript's safe integers.
+type USafe uint64
+
+// Range bounds a USafe to 0 to 2^53 - 1.
+func (USafe) Range() (lo, hi int64) { return 0, 1<<53 - 1 }
+
 // Wide declares a range wider than JavaScript's safe integers.
 type Wide int64
 
@@ -18,12 +30,11 @@ func (Wide) Range() (lo, hi int64) { return 0, 1<<63 - 1 }
 type Counts struct {
 	Values map[string]uint8 `json:"values"`
 	Inner  Inner            `json:"inner"`
-	List   []int64          `json:"list"`
-	I      int              `json:"i"`
-	I64    int64            `json:"i64"`
-	U64    uint64           `json:"u64"`
-	Wide   Wide             `json:"wide"`
+	List   []Safe           `json:"list"`
+	I64    Safe             `json:"i64"`
+	U64    USafe            `json:"u64"`
 	F      float64          `json:"f"`
+	I      int32            `json:"i"`
 	I8     int8             `json:"i8"`
 	U8     uint8            `json:"u8"`
 	Small  Small            `json:"small"`
@@ -34,7 +45,8 @@ type Inner struct {
 	N int32 `json:"n"`
 }
 
-// Unreachable declares a range no JavaScript number holds exactly.
+// Unreachable declares a range no JavaScript number holds exactly, within
+// its kind's.
 type Unreachable int64
 
 // Range bounds an Unreachable.
@@ -57,6 +69,11 @@ type Machine struct {
 	I int     `json:"i"`
 	U uint    `json:"u"`
 	P uintptr `json:"p"`
+}
+
+// MachineQuery is a query string whose key's width is the target's.
+type MachineQuery struct {
+	Key int `json:"key"`
 }
 
 // Floats holds float collection elements.

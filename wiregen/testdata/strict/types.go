@@ -17,9 +17,9 @@ type HasDuration struct {
 
 // Unknowns holds one field of each shape with no checked TS type.
 type Unknowns struct {
-	Any    any             `json:"any"`
-	Iface  fmt.Stringer    `json:"iface"`
-	Inline struct{ X int } `json:"inline"`
+	Any    any               `json:"any"`
+	Iface  fmt.Stringer      `json:"iface"`
+	Inline struct{ X int32 } `json:"inline"`
 }
 
 // Level encodes through a value-receiver MarshalText.
@@ -33,7 +33,7 @@ type Opaque struct {
 	Raw   json.RawMessage `json:"raw"`
 	Value jsontext.Value  `json:"value"`
 	Level Level           `json:"level"`
-	ByLvl map[Level]int   `json:"by_level"`
+	ByLvl map[Level]int32 `json:"by_level"`
 }
 
 // Custom writes its own JSON shape.
@@ -59,10 +59,10 @@ type Exotic struct {
 	Base
 	Items   []any              `json:"items"`
 	ByFloat map[float64]string `json:"by_float"`
-	Ch      chan int           `json:"ch"`
+	Ch      chan int32         `json:"ch"`
 	Fn      func()             `json:"fn"`
 	Cplx    complex128         `json:"cplx"`
-	Fixed   [4]int             `json:"fixed"`
+	Fixed   [4]int32           `json:"fixed"`
 	Custom  Custom             `json:"custom"`
 	Text    PtrText            `json:"text"`
 	Nested  map[string][]any   `json:"nested"`
@@ -87,7 +87,7 @@ func (JSONObj) MarshalJSON() ([]byte, error) { return []byte(`"x"`), nil }
 
 // TextObj is registered but encodes through a value-receiver MarshalText.
 type TextObj struct {
-	B int `json:"b"`
+	B int32 `json:"b"`
 }
 
 // MarshalText implements encoding.TextMarshaler.

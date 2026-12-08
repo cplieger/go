@@ -12,7 +12,8 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - A required pointer field and a pointer element of a slice or map are `T | null`, as `encoding/json` writes a nil one as `null`. An optional pointer field stays `key?: T`, its `null` read as absent. A nil slice, map or `[]byte` with no pointer above it reads as empty, so its type admits no `null`.
 - A string or string enum field tagged `wiregen:"const=<value>"` is typed as that one value, so a TypeScript union of types that each pin their own value on one field narrows on that field. A field `Type FrameType` tagged `json:"type" wiregen:"const=bins"` becomes `type: "bins"`; its decoder accepts `"bins"` alone, its schema is `{"type": "string", "const": "bins"}` and its arbitrary draws `"bins"`. The tag states what the field holds, and the Go code that builds the value must set it, so test that it does.
 - A map key is typed `string`. An integer key, one that is not an `encoding.TextMarshaler`, is decimal text on the wire, so the schema gives it `propertyNames` with the decimal pattern `httpwire.PatternJSONInt` (a signed key) or `httpwire.PatternJSONUint` (an unsigned one), which does not carry the key kind's range.
-- An integer type maps to `number`. Its decoder and schema hold the value to an integer within its Go kind's range, clipped to JavaScript's safe integers (`Number.MAX_SAFE_INTEGER`, 2^53-1, and its negative): an `int8` from -128 to 127, a `uint8` from 0 to 255, an `int64` from -(2^53-1) to 2^53-1, a `uint64` from 0 to 2^53-1. An `int`, `uint` or `uintptr` takes the width of the `GOARCH` the packages load under: 32 bits on `386` or `arm`, 64 bits (clipped) on `amd64` or `arm64`. A `Range` bound narrows that range. A float maps to a finite `number` with no bound, in a slice or map as well.
+- An integer type maps to `number`. Its decoder and schema hold the value to a safe integer (`Number.isSafeInteger`) within its Go kind's range, narrowed by a `Range` bound: an `int8` from -128 to 127, a `uint8` from 0 to 255. An `int`, `uint` or `uintptr` takes the width of the `GOARCH` the packages load under: 32 bits on `386` or `arm`, 64 bits on `amd64` or `arm64`. A float maps to a finite `number` with no bound, in a slice or map as well.
+- An integer whose range can pass JavaScript's safe integers (`Number.MAX_SAFE_INTEGER`, 2^53-1, and its negative) is refused, as a JavaScript number past them is not exact: an `int64` or `uint64` with no `Range`, and an `int`, `uint` or `uintptr` on a 64-bit target. Give its type a `Range` within ±(2^53-1), or send it as decimal text with `json:",string"`, which types it `string` and holds it to the decimal pattern. httpwire's own types carry the ranges `httpwire.Bounds` answers for them.
 - `time.Time` maps to `string`, and `json.Number` to `number`. A slice of `byte`, or of any other `uint8` type without a marshaler, maps to `string`, because JSON encodes it as base64.
 - `json.RawMessage` (and `jsontext.Value`, which it aliases from Go 1.27) maps to `unknown`. It is the one opaque type wiregen lets cross the wire.
 - A type implementing `encoding.TextMarshaler` with a value receiver maps to `string`, a fixed-size array included. Marshalers are found by their method signatures, promoted methods included, as `encoding/json` finds them.
@@ -35,7 +36,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - a fixed-size array, a channel, a function, a complex number or an `unsafe.Pointer`.
 - a map whose key is not a string, an integer or an `encoding.TextMarshaler`.
 - a bound method wiregen cannot read, or one that does not fit the field (see below).
-- an integer type whose `Range` lies outside its kind's range within JavaScript's safe integers, which no value could meet.
+- an integer whose range can pass ±(2^53-1) without `,string`, as above, and an integer type whose `Range` lies outside its kind's range, which no value could meet.
 - a `wiregen` tag that is not `const=<value>` or names no value; a const on a field that is not a string or string enum, on a pointer, on a field `encoding/json` can leave out or on a bounded type; a const its enum has no member for; a `wiregen` tag on a flattened embed, which pins no field; and a const on a union's tag, whose value varies by case.
 
 In a type an endpoint's `Request`, `Params` or `Query` carries, or one those reach, it also refuses a field `encoding/json` cannot decode into:
@@ -75,7 +76,7 @@ A field type can declare its own limits through methods with a value receiver wh
 
 | Method | On | Schema | Generated check |
 | --- | --- | --- | --- |
-| `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: an integer from lo to hi, each end clipped to the kind's range |
+| `Range() (lo, hi int64)` | an integer type | `minimum`, `maximum` | `checkRange`: a safe integer from lo to hi, each end clipped to the kind's range |
 | `MaxBytes() int` | a string type | `x-max-bytes`, plus `maxLength` at the same number | `checkBytes`: at most that many UTF-8 bytes |
 | `Count() (lo, hi int)` | a slice type | `minItems`, `maxItems` | `checkCount`: lo to hi items |
 | `MaxItems() int` | a slice type an endpoint's `Query` field holds | `maxItems`, no `minItems` | `checkCount`: at most that many items |
@@ -106,8 +107,8 @@ The OpenAPI schemas say the same thing in each direction:
 - A response field is required unless `encoding/json` can leave it out: `omitzero`, `omitempty` on a type it can find empty, or a field promoted through an embedded pointer. A request field is also optional when it is a pointer, as the decoder leaves it nil. The TypeScript interface is one type for both directions and follows the response rule, so a request body built in TypeScript sets each pointer key with no omit option, to `null` for none.
 - A response field is nullable, `{"type": [T, "null"]}` or an `anyOf` with `null` around a `$ref`, when `encoding/json` can write `null` for it: a nil pointer or collection no omit option drops, or anything nil under a non-nil pointer, such as a `*[]string` holding a nil slice or a `**T` holding a nil `*T`. A request field is nullable when it is a pointer, slice, map or `[]byte`, since `null` decodes to nil. A `Count` lower bound of 1 or more makes a collection with no pointer above it never nullable.
 - An array response's schema admits `null` beside the array, for the same nil slice.
-- A struct's component states `additionalProperties: false`, so a validator refuses a member the struct lacks, as httpwire's binder does for a request body and its checked answers do for a detail. JSON Schema 2020-12 (section 10.3.2.3) reads an object with no `additionalProperties` as open. A named map's component keeps its value schema there.
-- A type whose two schemas differ gets two components, the request one suffixed `Input`, and the document references each in its own direction. A registered type no endpoint reaches is documented in its response form, and so is every type its fields name.
+- A struct's request form states `additionalProperties: false`, so a validator refuses a member the struct lacks, as httpwire's binder does for a request body. Its response form states `additionalProperties: true`, so a client reads an answer holding a member a newer server added; the decoders drop such a member. JSON Schema 2020-12 (section 10.3.2.3) reads an object with no `additionalProperties` as open, so both are stated. A named map's component keeps its value schema there.
+- A type that crosses both ways gets two components, the request one suffixed `Input`, and the document references each in its own direction. A type that crosses one way gets one, under its own name. A registered type no endpoint reaches is documented in its response form, and so is every type its fields name.
 
 ## Unions
 
@@ -144,7 +145,7 @@ wiregen.Union{
   ```
 
 - `decodeTiming` reads the tag, refuses a present field another case owns, and decodes the case's fields.
-- The document carries a `oneOf` with a `discriminator` over one closed component per case, `Timing.shift` say.
+- The document carries a `oneOf` with a `discriminator` over one component per case, `Timing.shift` say, closed in a request and open in a response.
 
 A union whose tag also selects the type of a `json.RawMessage` field names it in `Payload`, and maps every case to that field's type in `PayloadTypes`, the zero `Type` for a case with no payload:
 

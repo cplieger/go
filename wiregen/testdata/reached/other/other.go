@@ -3,5 +3,5 @@ package other
 
 // Thing shares its name with reached.Thing.
 type Thing struct {
-	ID int `json:"id"`
+	ID int32 `json:"id"`
 }

@@ -174,7 +174,7 @@ export function refuseKeys(o: globalThis.Record<string, unknown>, keys: readonly
 
 /** Checks v is an integer from lo to hi. */
 export function checkRange(v: number, lo: number, hi: number, path = "$"): number {
-  if (!globalThis.Number.isInteger(v) || v < lo || v > hi) {
+  if (!globalThis.Number.isSafeInteger(v) || v < lo || v > hi) {
     fail(path, `expected an integer from ${globalThis.String(lo)} to ${globalThis.String(hi)}, got ${globalThis.String(v)}`);
   }
   return v;

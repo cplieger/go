@@ -20,7 +20,7 @@ import (
 // Catalog.Detail type answers a oneOf of one envelope variant per code,
 // discriminated by code; the detailed code's variant carries detail as its
 // type, every other variant carries none, and a status without a detailed
-// code keeps the plain envelope.
+// code keeps the envelope inline.
 func TestErrorDetailDocument(t *testing.T) {
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
@@ -51,8 +51,8 @@ func TestErrorDetailDocument(t *testing.T) {
 			return ok
 		})
 		if !detailed {
-			if schema["$ref"] != "#/components/schemas/Envelope" {
-				t.Errorf("%d: schema %v, want the plain envelope", status, schema)
+			if schema["oneOf"] != nil || schema["type"] != "object" {
+				t.Errorf("%d: schema %v, want the envelope inline, which TestEnvelopePerStatus holds", status, schema)
 			}
 			continue
 		}
@@ -74,8 +74,8 @@ func TestErrorDetailDocument(t *testing.T) {
 			if got := obj(props["code"]); got["const"] != c || !slices.Contains(variant["required"].([]any), any("code")) {
 				t.Errorf("Envelope.%s: code %v, required %v; want the code required and fixed to %q", c, got, variant["required"], c)
 			}
-			if variant["additionalProperties"] != false {
-				t.Errorf("Envelope.%s: additionalProperties %v, want false as the envelope's", c, variant["additionalProperties"])
+			if variant["additionalProperties"] != envelope["additionalProperties"] {
+				t.Errorf("Envelope.%s: additionalProperties %v, want the envelope's %v", c, variant["additionalProperties"], envelope["additionalProperties"])
 			}
 			for name, s := range obj(envelope["properties"]) {
 				if name == "code" || name == "detail" {

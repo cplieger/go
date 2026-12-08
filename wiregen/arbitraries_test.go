@@ -1,6 +1,7 @@
 package wiregen_test
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -232,7 +233,7 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		arr  = `{ maxLength: 2, size: "small", depthIdentifier: "wiregen" }`
 		dict = `{ maxKeys: 2, size: "small", depthIdentifier: "wiregen" }`
 	)
-	lo, hi := nativeIntBounds()
+	lo, hi := int64(math.MinInt32), int64(math.MaxInt32)
 	cases := []struct {
 		typ  wiregen.Type
 		name string

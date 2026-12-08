@@ -9,5 +9,5 @@ const OutcomeDone Outcome = "done-a"
 
 // Thing shares its bare name with b.Thing.
 type Thing struct {
-	X int `json:"x"`
+	X int32 `json:"x"`
 }

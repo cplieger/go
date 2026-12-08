@@ -124,13 +124,3 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		t.Errorf("node output:\n%s\nwant:\n%s", out, wantOut)
 	}
 }
-
-// derive is tbl as Derive answers it under the fixture guard's codes.
-func derive(t *testing.T, tbl *httpwire.Table) *httpwire.Table {
-	t.Helper()
-	d, err := httpwire.Derive(tbl, table.GuardCodes)
-	if err != nil {
-		t.Fatalf("Derive: %v", err)
-	}
-	return d
-}

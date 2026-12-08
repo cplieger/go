@@ -2,6 +2,7 @@ package wiregen_test
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"reflect"
 	"strings"
@@ -97,7 +98,7 @@ func TestDecoders_OptionalByteSliceIsGuardedString(t *testing.T) {
 // asserts the exact emitted decoder expression so a regression in that branch
 // is caught.
 func TestDecoders_UncoveredEmitBranches(t *testing.T) {
-	lo, hi := nativeIntBounds()
+	lo, hi := int64(math.MinInt32), int64(math.MaxInt32)
 	cases := []struct {
 		name  string
 		types []wiregen.Type
@@ -196,15 +197,16 @@ func TestDecoders_OptionalPassthroughKeepsNull(t *testing.T) {
 const integersPkg = "github.com/cplieger/go/wiregen/v3/testdata/integers"
 
 // Each integer decodes only as an integer within its declared Range, else
-// its Go kind's range (https://go.dev/ref/spec#Numeric_types), both clipped
-// to JavaScript's safe integers (ECMA-262 Number.MAX_SAFE_INTEGER), and the
-// schema states the same bounds.
+// its Go kind's range (https://go.dev/ref/spec#Numeric_types), and the
+// schema states the same bounds; each Range here lies within JavaScript's
+// safe integers (ECMA-262 Number.MAX_SAFE_INTEGER), as TestWideIntegers
+// requires.
 func TestIntegerDecoders(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Counts](), wiregen.TypeRef[integers.Inner]()}
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
 	const safe = "9007199254740991"
-	lo, hi := nativeIntBounds()
+	lo, hi := int64(math.MinInt32), int64(math.MaxInt32)
 	t.Run("schema", func(t *testing.T) {
 		counts := component(t, mustGen(t, r.openapiFile), "Counts")
 		for name, want := range map[string]string{
@@ -214,7 +216,6 @@ func TestIntegerDecoders(t *testing.T) {
 			"i8":     `{"maximum":127,"minimum":-128,"type":"integer"}`,
 			"u8":     `{"maximum":255,"minimum":0,"type":"integer"}`,
 			"small":  `{"maximum":3,"minimum":-3,"type":"integer"}`,
-			"wide":   `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`,
 			"f":      `{"type":"number"}`,
 			"list":   `{"items":{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"},"type":["array","null"]}`,
 			"values": `{"additionalProperties":{"maximum":255,"minimum":0,"type":"integer"},"type":["object","null"]}`,
@@ -230,7 +231,7 @@ func TestIntegerDecoders(t *testing.T) {
 	t.Run("decoder", func(t *testing.T) {
 		base := map[string]any{
 			"values": map[string]any{"a": 1}, "inner": map[string]any{"n": 1}, "list": []any{1},
-			"i": 1, "i64": 1, "u64": 1, "wide": 1, "f": 1.5, "i8": 1, "u8": 1, "small": 1,
+			"i": 1, "i64": 1, "u64": 1, "f": 1.5, "i8": 1, "u8": 1, "small": 1,
 		}
 		with := func(key, raw string) string {
 			b, err := json.Marshal(base)
@@ -266,7 +267,6 @@ func TestIntegerDecoders(t *testing.T) {
 			{"Range at 3", with("small", "3"), "ok"},
 			{"Range at 4", with("small", "4"), "expected an integer from -3 to 3, got 4"},
 			{"Range at -4", with("small", "-4"), "expected an integer from -3 to 3, got -4"},
-			{"wide Range clipped", with("wide", "9007199254740992"), "expected an integer from 0 to " + safe},
 			{"float fraction", with("f", "2.25"), "ok"},
 			{"nested at int32 max", with("inner", `{"n":2147483647}`), "ok"},
 			{"nested past int32 max", with("inner", `{"n":2147483648}`), "expected an integer from -2147483648 to 2147483647"},
@@ -289,8 +289,8 @@ func TestIntegerDecoders(t *testing.T) {
 	})
 }
 
-// A Range no value of its kind meets within the safe integers is refused, as
-// no value could decode.
+// A Range no value of its kind meets is refused, as no value could decode,
+// and so is one past the safe integers.
 func TestIntegerRangeOutsideKind(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Outside]()}
@@ -299,7 +299,7 @@ func TestIntegerRangeOutsideKind(t *testing.T) {
 		t.Fatal("Generate accepted an unsatisfiable Range")
 	}
 	for _, want := range []string{
-		integersPkg + ".Outside.U: " + integersPkg + ".Unreachable Range 1152921504606846976 to 2305843009213693952 lies outside -9007199254740991 to 9007199254740991",
+		integersPkg + ".Outside.U: can pass ±(2^53 - 1)",
 		integersPkg + ".Outside.N: " + integersPkg + ".Narrow Range 300 to 400 lies outside 0 to 255",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -334,46 +334,56 @@ func TestFloatElements(t *testing.T) {
 
 // TestMachineIntegerWidth: int, uint and uintptr are 32 or 64 bits by
 // target (https://go.dev/ref/spec#Numeric_types), so their range comes from
-// the GOARCH the packages load under, clipped to JavaScript's safe integers.
+// the GOARCH the packages load under; at 64 bits it passes JavaScript's safe
+// integers, and the field is refused.
 func TestMachineIntegerWidth(t *testing.T) {
-	const safe = "9007199254740991"
-	for _, tc := range []struct {
-		goarch, i, u string
-		past         string // the first int that does not fit, or ""
-	}{
-		{"386", `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`, `{"maximum":4294967295,"minimum":0,"type":"integer"}`, "2147483648"},
-		{"amd64", `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`, `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`, ""},
-	} {
-		t.Run(tc.goarch, func(t *testing.T) {
-			// GOOS is pinned because darwin has no 386 port
-			// (https://go.dev/doc/install/source#environment).
-			t.Setenv("GOOS", "linux")
-			t.Setenv("GOARCH", tc.goarch)
-			r := newTestRegistry()
-			r.Types = []wiregen.Type{wiregen.TypeRef[integers.Machine]()}
-			r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
-			machine := component(t, mustGen(t, r.openapiFile), "Machine")
-			if got := prop(t, machine, "i"); got != tc.i {
-				t.Errorf("i schema = %s, want %s", got, tc.i)
-			}
-			for _, name := range []string{"u", "p"} {
-				if got := prop(t, machine, name); got != tc.u {
-					t.Errorf("%s schema = %s, want %s", name, got, tc.u)
-				}
-			}
-			if tc.past != "" {
-				got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295,"p":4294967295}`, `{"i":` + tc.past + `,"u":0,"p":0}`, `{"i":0,"u":0,"p":4294967296}`})
-				if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") || !strings.Contains(got[2], "$.machine.p: expected an integer from 0 to 4294967295") {
-					t.Errorf("verdicts = %q, want ok, then the int32 and uint32 range refusals", got)
-				}
-			}
-			q := newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[client.RequiredQuery](), Response: typ[client.Item]()})
-			params, _ := json.Marshal(operation(t, mustGen(t, q.openapiFile), "get", "/api/admin/users")["parameters"])
-			if want := `"schema":` + tc.i; !strings.Contains(string(params), want) {
-				t.Errorf("query parameters = %s, want the key's schema %s", params, tc.i)
-			}
-		})
+	// GOOS is pinned because darwin has no 386 port
+	// (https://go.dev/doc/install/source#environment).
+	t.Setenv("GOOS", "linux")
+	machine := func() *testRegistry {
+		r := newTestRegistry()
+		r.Types = []wiregen.Type{wiregen.TypeRef[integers.Machine]()}
+		r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
+		return r
 	}
+	query := func(t *testing.T) *testRegistry {
+		return newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[integers.MachineQuery](), Response: typ[client.Item]()})
+	}
+	t.Run("386", func(t *testing.T) {
+		t.Setenv("GOARCH", "386")
+		const i, u = `{"maximum":2147483647,"minimum":-2147483648,"type":"integer"}`, `{"maximum":4294967295,"minimum":0,"type":"integer"}`
+		r := machine()
+		schema := component(t, mustGen(t, r.openapiFile), "Machine")
+		if got := prop(t, schema, "i"); got != i {
+			t.Errorf("i schema = %s, want %s", got, i)
+		}
+		for _, name := range []string{"u", "p"} {
+			if got := prop(t, schema, name); got != u {
+				t.Errorf("%s schema = %s, want %s", name, got, u)
+			}
+		}
+		got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295,"p":4294967295}`, `{"i":2147483648,"u":0,"p":0}`, `{"i":0,"u":0,"p":4294967296}`})
+		if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") || !strings.Contains(got[2], "$.machine.p: expected an integer from 0 to 4294967295") {
+			t.Errorf("verdicts = %q, want ok, then the int32 and uint32 range refusals", got)
+		}
+		params, _ := json.Marshal(operation(t, mustGen(t, query(t).openapiFile), "get", "/api/admin/users")["parameters"])
+		if want := `"schema":` + i; !strings.Contains(string(params), want) {
+			t.Errorf("query parameters = %s, want the key's schema %s", params, i)
+		}
+	})
+	t.Run("amd64", func(t *testing.T) {
+		t.Setenv("GOARCH", "amd64")
+		_, err := machine().typesFile(t.Context())
+		for _, f := range []string{"I", "U", "P"} {
+			if want := integersPkg + ".Machine." + f + ": can pass ±(2^53 - 1)"; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Generate = %v, want it to name %q", err, want)
+			}
+		}
+		_, err = query(t).typesFile(t.Context())
+		if want := integersPkg + ".MachineQuery.Key: can pass ±(2^53 - 1)"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Generate of the query = %v, want it to name %q", err, want)
+		}
+	})
 }
 
 // TestFieldRangeDecoder holds the table's generated decodeEnvelope to

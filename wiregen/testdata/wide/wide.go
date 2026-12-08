@@ -1,0 +1,88 @@
+// Package wide holds a table whose bodies carry wide integers and types
+// that cross one way or both, and Unbounded, whose integers no JavaScript
+// number holds exactly.
+package wide
+
+import (
+	"net/http"
+	"reflect"
+
+	"github.com/cplieger/go/httpwire"
+)
+
+// SafeID is an id within the integers a JavaScript number holds exactly.
+type SafeID int64
+
+// Range bounds a SafeID to ±(2^53 - 1).
+func (SafeID) Range() (lo, hi int64) { return -(1<<53 - 1), 1<<53 - 1 }
+
+// Counter is an answer only: a bounded id and two counters as decimal text.
+type Counter struct {
+	Big  int64  `json:"big,string"`
+	UBig uint64 `json:"ubig,string"`
+	ID   SafeID `json:"id"`
+}
+
+// Item crosses both ways: the body a put sends and the answer it reads.
+type Item struct {
+	Name string `json:"name"`
+	Tags []Tag  `json:"tags"`
+}
+
+// Tag crosses both ways, inside an Item and an Order.
+type Tag struct {
+	Label string `json:"label"`
+}
+
+// Order is a request only.
+type Order struct {
+	Note string `json:"note"`
+	Tag  Tag    `json:"tag"`
+}
+
+// Wide declares a range past ±(2^53 - 1).
+type Wide int64
+
+// Range bounds a Wide.
+func (Wide) Range() (lo, hi int64) { return 0, 1<<63 - 1 }
+
+// Unbounded holds an integer of each shape whose range passes ±(2^53 - 1)
+// on a 64-bit target.
+type Unbounded struct {
+	Ptr    *int64            `json:"ptr"`
+	Values map[string]uint64 `json:"values"`
+	List   []int64           `json:"list"`
+	I64    int64             `json:"i64"`
+	U64    uint64            `json:"u64"`
+	I      int               `json:"i"`
+	U      uint              `json:"u"`
+	P      uintptr           `json:"p"`
+	Wide   Wide              `json:"wide"`
+}
+
+var public = httpwire.Access{Class: httpwire.Public}
+
+// Table answers a fresh, underived table of the three rows.
+func Table() *httpwire.Table {
+	return &httpwire.Table{
+		Catalog: httpwire.NewCatalog(),
+		Prefix:  "/api",
+		Endpoints: []httpwire.Endpoint{
+			{
+				Name: "counters.read", Method: http.MethodGet, Path: "/counters", Access: public,
+				Summary: "Read the counters", Description: "Answers the counters.",
+				Response: reflect.TypeFor[Counter](),
+			},
+			{
+				Name: "items.put", Method: http.MethodPost, Path: "/items", Access: public,
+				Summary: "Save an item", Description: "Saves the item and answers it.",
+				Request: reflect.TypeFor[Item](), Response: reflect.TypeFor[Item](),
+			},
+			{
+				Name: "orders.place", Method: http.MethodPost, Path: "/orders", Access: public,
+				Summary: "Place an order", Description: "Places the order and answers the counters.",
+				Request: reflect.TypeFor[Order](), Response: reflect.TypeFor[Counter](),
+			},
+		},
+	}
+}

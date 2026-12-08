@@ -530,7 +530,8 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 
 // validateConstants rejects a constant whose TS name, its TSName stripped to
 // identifier characters, is empty, reserved for an ES-module binding or
-// another constant's.
+// another constant's, and one past ±(2^53 - 1), which a TS number literal
+// cannot hold exactly.
 func (g *generator) validateConstants() error {
 	claimed := map[string]string{}
 	var errs []error
@@ -544,6 +545,8 @@ func (g *generator) validateConstants() error {
 			errs = append(errs, fmt.Errorf("wiregen: constant %q gives the TS name %q, which is reserved", c.TSName, id))
 		case taken:
 			errs = append(errs, fmt.Errorf("wiregen: constants %q and %q both give the TS name %q", prev, c.TSName, id))
+		case int64(c.Value) < -maxSafeInteger || int64(c.Value) > maxSafeInteger:
+			errs = append(errs, fmt.Errorf("wiregen: constant %q with value %d is past ±(2^53 - 1), which a TS number literal cannot hold exactly", c.TSName, c.Value))
 		default:
 			claimed[id] = c.TSName
 		}
