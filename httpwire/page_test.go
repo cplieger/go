@@ -1079,8 +1079,8 @@ func TestSealBindsAHandleToItsCredential(t *testing.T) {
 // yet created runs. Every list read, Public ones included, needs the key, so
 // it answers to wait before its handler runs, never that the server failed
 // or that the cursor is bad. Only that check may say nothing ran: a
-// handler whose Seal or Open meets no key answers internal_error (the
-// binder-only codes, response-ownership.md). Open on a Public row answers
+// handler whose Seal or Open meets no key answers internal_error, since
+// only the binder answers a code saying nothing ran. Open on a Public row answers
 // ErrSealed, since no handle is sealed to one.
 func TestAKeylessSealerAnswersSealingKeyUnavailable(t *testing.T) {
 	keyed := newPageStore(t, 10)

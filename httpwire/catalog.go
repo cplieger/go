@@ -301,13 +301,17 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 		aw.a.failRow(aw, "httpwire: a handler wrote a refusal after its answer started")
 		return
 	}
+	// The row's request holds the mark and the id; the caller's r, which may
+	// carry the Guard's admitted values, keeps the log lines.
+	row := r
 	if aw != nil && aw.r != nil {
-		r = aw.r
+		row = aw.r
+		r = cmp.Or(r, aw.r)
 	}
 	h := w.Header()
 	deleteFold(h, "Content-Length")
 	env, status := c.envelope(r, e)
-	m := markOf(r)
+	m := markOf(row)
 	switch {
 	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
@@ -315,7 +319,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	case m.notRun(r, c, env.Code):
 		env, status = c.envelope(r, &Error{Code: codeNotRun, Message: notRunMessage})
 	}
-	env.RequestID = requestID(r, h)
+	env.RequestID = requestID(row, h)
 	status = c.fit(r, &env, status)
 	noteCode(w, env.Code)
 	if h.Get(httpserver.HeaderRequestID) != env.RequestID {

@@ -75,8 +75,7 @@ func nudgeRequest(body string, header ...string) *http.Request {
 	return request(http.MethodPost, "/api/events/nudge", body, header...)
 }
 
-// al8-holds-upgrade "The hold", test 1: the hold returns a value, and the
-// binder writes its refusal or runs the row under it.
+// The hold returns a value, and the binder writes its refusal or runs the row under it.
 func TestHoldReturnsAValue(t *testing.T) {
 	t.Run("a held_limit refusal with its delay", func(t *testing.T) {
 		f := newHoldFixture(t)
@@ -101,7 +100,7 @@ func TestHoldReturnsAValue(t *testing.T) {
 	})
 }
 
-// al8-holds-upgrade "One membership check", test 2: a hold's refusal is
+// A hold's refusal is
 // written as returned only when its code is in the row's union, flagged
 // NoEffect and PreLookup, and held_limit or a code not httpwire's own;
 // else it answers internal_not_run, logged.
@@ -144,7 +143,7 @@ func TestHoldRefusalMembership(t *testing.T) {
 	}
 }
 
-// al8-holds-upgrade "Release once", test 3: an admitted request's release
+// An admitted request's release
 // runs once whatever ends it; the hold's own refusal releases nothing.
 func TestHoldReleasesOnce(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -189,7 +188,7 @@ func returns(err error) func(context.CancelFunc) func(context.Context) error {
 	}
 }
 
-// al8-holds-upgrade "The cap is the app's": held_limit enters only a Held
+// held_limit enters only a Held
 // row's union, never a Stream's or a Keyed row's that is not Held.
 func TestHeldLimitOnlyOnHeldRows(t *testing.T) {
 	tb := fixtureTable(t)

@@ -540,7 +540,7 @@ func jsonKindProblem(t reflect.Type, v any) string {
 		_, ok = v.(json.Number)
 		want = "a number"
 	case reflect.Slice, reflect.Array:
-		if t.Elem().Kind() == reflect.Uint8 {
+		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
 			_, ok = v.(string)
 			want = "a base64 string"
 		} else {

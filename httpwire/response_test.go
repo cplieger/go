@@ -23,9 +23,6 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// The response-ownership note's tests (response-ownership.md "Tests"), on
-// real HTTP/1.1 and HTTP/2 connections and test 3 on HTTP/1.0.
-
 // overEach serves h on a real HTTP/1.1 and a real HTTP/2 listener and runs
 // fn against each.
 func overEach(t *testing.T, h http.Handler, fn func(t *testing.T, srv *httptest.Server)) {
@@ -745,4 +742,45 @@ func TestABodilessHeldAnswerHasNoLength(t *testing.T) {
 			t.Errorf("answered %d with Content-Length %q, want 204 and none", resp.StatusCode, resp.Header.Values("Content-Length"))
 		}
 	})
+}
+
+type traceKey struct{}
+
+// traceSink keeps the trace value each record's context carries.
+type traceSink struct {
+	mu     sync.Mutex
+	traces []any
+}
+
+func (*traceSink) Enabled(context.Context, slog.Level) bool { return true }
+func (s *traceSink) WithAttrs([]slog.Attr) slog.Handler     { return s }
+func (s *traceSink) WithGroup(string) slog.Handler          { return s }
+
+func (s *traceSink) Handle(ctx context.Context, _ slog.Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.traces = append(s.traces, ctx.Value(traceKey{}))
+	return nil
+}
+
+// WriteError logs under the caller's request, so the values its context
+// carries reach the log line, while the id stays the row's.
+func TestAWriteErrorLogsUnderTheCallersRequest(t *testing.T) {
+	c := newCase(t)
+	sink := &traceSink{}
+	c.opts["logger"] = httpwire.WithLogger(slog.New(sink))
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		traced := r.WithContext(context.WithValue(r.Context(), traceKey{}, "t1"))
+		c.tb.Catalog.WriteError(w, traced, &httpwire.Error{Code: "not_found", Reason: "Not A Code"})
+		return nil
+	})
+	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", ""))
+	if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.RequestID != rec.Header().Get("X-Request-Id") {
+		t.Errorf("answered %d with body id %q and header id %q, want 404 and one id", rec.Code, env.RequestID, rec.Header().Get("X-Request-Id"))
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if !slices.Contains(sink.traces, any("t1")) {
+		t.Errorf("log lines carried traces %v, want the caller's t1", sink.traces)
+	}
 }

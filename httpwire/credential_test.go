@@ -57,8 +57,7 @@ func parsedBefore(r *http.Request) *http.Request {
 // no Proxy-Authorization, no scheme header and no form or replayable body
 // a middleware left, the admitting credential's included: the fleet's apps
 // share a host, and RFC 6265 cookies do not isolate by port, so another
-// app's session cookie arrives on every request (al8-standalone-shape,
-// "The handler sees no credential", and its test 6).
+// app's session cookie arrives on every request.
 func TestAHandlerSeesNoCredential(t *testing.T) {
 	session := []string{"Cookie", "sid=s1; theme=dark", "X-Api-Key", "k2", "Proxy-Authorization", "Basic cDpw", "Scheme", "session"}
 	bearer := []string{"Authorization", "Bearer k1", "Cookie", "other_sid=o1", "X-Api-Key", "k2", "Scheme", "key"}
@@ -163,8 +162,7 @@ func (g reportingGuard) Admit(r *http.Request, row string, a httpwire.Access, ho
 
 // A SetsCredential answer leaves as written only on a successful return,
 // and only the producer's report during its run names its hint, on a
-// status below 400 (response-ownership.md, "Credentials on the answer",
-// and its test 7).
+// status below 400.
 func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 	admitted := fixtureExpect
 	for name, tc := range map[string]struct {
@@ -268,7 +266,7 @@ func TestACredentialAnswerLeavesOnlyOnSuccess(t *testing.T) {
 
 // SetsCredential reports true only on the context a SetsCredential row's
 // producer is handed, during its run, so access's cookie writer refuses
-// anywhere else (response-ownership.md, "Credentials on the answer").
+// anywhere else.
 func TestSetsCredentialIsTheProducersRun(t *testing.T) {
 	for name, tc := range map[string]struct {
 		sets bool

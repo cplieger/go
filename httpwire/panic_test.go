@@ -132,8 +132,7 @@ func TestPanicErrAbortHandlerPassesThrough(t *testing.T) {
 // A producer's own refusal saying nothing ran, written once a write's
 // producer ran, answers internal_error, whatever request it hands the
 // catalog; once a row's answer started, the refusal aborts it, so nothing
-// is appended to the stream (response-ownership.md, "Codes only the binder
-// answers").
+// is appended to the stream.
 func TestARefusalAfterEntryCannotSayNothingRan(t *testing.T) {
 	for name, tc := range map[string]struct {
 		row, method, target string

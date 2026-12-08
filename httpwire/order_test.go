@@ -284,8 +284,7 @@ func TestGuardRunsBeforeDecoding(t *testing.T) {
 }
 
 // An empty cursor owner on a protected row is the wiring fault it is:
-// internal_not_run, logged, before any decode (al8-standalone-shape test
-// 10, "The formats and stored scopes").
+// internal_not_run, logged, before any decode.
 func TestEmptyOwnerIsInternalNotRun(t *testing.T) {
 	for name, opt := range map[string]func(c *orderCase){
 		"the cursor owner": func(c *orderCase) {

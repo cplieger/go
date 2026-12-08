@@ -294,9 +294,7 @@ func TestUnionOfEachRow(t *testing.T) {
 
 // A row publishes a store code exactly when it can answer it: through an
 // owner mapping the store's error, through its Guard's Codes, or, for
-// store_unavailable, through its replay store on a Keyed row
-// (al8-feed-outage-modes "A store failure reaches the wire through its
-// owner").
+// store_unavailable, through its replay store on a Keyed row.
 func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
 	withAccounts := func(a httpwire.Access) []httpserver.ErrorCode {
 		if a.Class == httpwire.Public {
@@ -772,8 +770,7 @@ func TestDeriveRefusesChangesAndEvents(t *testing.T) {
 
 // TestPersonActionNames pins Derive's rules for a row's PersonActions: a
 // name is the row's own, held to the code grammar and the 64-byte bound of
-// the envelope's reason, which carries it (al8-feed-outage-modes.md,
-// "Person-only actions, listed per row").
+// the envelope's reason, which carries it.
 func TestPersonActionNames(t *testing.T) {
 	name64 := strings.Repeat("a", 64)
 	recentAuth := httpserver.ErrorCode("auth_recent_auth_required")

@@ -27,10 +27,9 @@ func storeOwner() *httpwire.Owner {
 
 // A code is retryable exactly when its catalog entry has a delay, and every
 // writer writes that delay, replacing the Error's own; a code without one
-// keeps the Error's (al8-feed-outage-modes "A 503 is retryable exactly when
-// its catalog entry has a delay"; the fixed delays are that section's:
-// store_unavailable and accounts_unavailable 5 s, idempotency_store_full a
-// minute, and the keyless sealer's 503 5 s).
+// keeps the Error's. The fixed delays: store_unavailable and
+// accounts_unavailable 5 s, idempotency_store_full a minute, and the
+// keyless sealer's 503 5 s.
 func TestWriteErrorRetryDelay(t *testing.T) {
 	c := newCatalog(t)
 	for _, tc := range []struct {
@@ -70,8 +69,7 @@ func (unknownGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
 }
 
 // A store's outage reaches the wire through its owner, and a Guard's
-// through its refusal, each with the catalog's delay
-// (al8-feed-outage-modes test 2).
+// through its refusal, each with the catalog's delay.
 func TestStoreCodesReachTheWireWithTheirDelay(t *testing.T) {
 	t.Run("an owner's store_unavailable is NoEffect without PreLookup", func(t *testing.T) {
 		c := newCase(t)
@@ -108,7 +106,7 @@ func TestStoreCodesReachTheWireWithTheirDelay(t *testing.T) {
 
 // A Spec's delay marks an app's or library's own 503 retryable, written by
 // every writer in place of an Error's own; a NoEffect 503 without one is
-// not retryable and keeps its writer's (al8-feed-outage-modes test 2).
+// not retryable and keeps its writer's.
 func TestSpecRetryDelay(t *testing.T) {
 	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
 		"queue_down":        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the queue to open, then retry.", NoEffect: true, RetryAfter: 10 * time.Second},

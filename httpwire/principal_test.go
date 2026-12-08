@@ -120,7 +120,7 @@ func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *at
 // The constructors make every principal one of its kinds: a session or a
 // key without a credential, a session without a well-formed hint, and an
 // accounts_unavailable refusal outside Unknown are programming faults
-// that panic (al8-standalone-shape, "The Guard and the principal").
+// that panic.
 func TestPrincipalConstructorsPanic(t *testing.T) {
 	accounts := &httpwire.Error{Code: "accounts_unavailable"}
 	for name, build := range map[string]func(){
@@ -230,8 +230,7 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 // challenge; a refusal off the row's Codes, a 401 with no challenge, a
 // principal of another class, a scheme the row does not accept and a zero
 // admission answer internal_not_run and run nothing; Unknown answers
-// accounts_unavailable with its fixed Retry-After and no Account-Hint
-// (al8-standalone-shape, "The Guard and the principal" and tests 2, 3, 5).
+// accounts_unavailable with its fixed Retry-After and no Account-Hint.
 func TestTheBinderWritesEveryAdmission(t *testing.T) {
 	session := httpwire.SessionPrincipal("s:1", hintA, nil)
 	key := httpwire.KeyPrincipal("k:1", nil)
@@ -313,7 +312,7 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 }
 
 // A verified key refused on a PersonOnly row keeps the Guard's declared
-// person_required, and the row does not run (al8-standalone-shape test 2).
+// person_required, and the row does not run.
 func TestAKeyRefusedOnAPersonOnlyRow(t *testing.T) {
 	g := funcGuard{admit: func(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
 		if a.PersonOnly {
@@ -338,8 +337,7 @@ func TestAKeyRefusedOnAPersonOnlyRow(t *testing.T) {
 }
 
 // Admit is called once per request reaching it and never for a request
-// refused before it (al8-standalone-shape test 2, "Once when the Guard is
-// reached").
+// refused before it.
 func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 	for name, tc := range map[string]struct {
 		build func() *http.Request
@@ -392,7 +390,7 @@ func TestAdmitIsCalledOncePerRequestReachingIt(t *testing.T) {
 }
 
 // Admit is told whether the row holds a connection: true on a Held and a
-// Stream row, false on any other (al8-standalone-shape test 4).
+// Stream row, false on any other.
 func TestAdmitIsToldWhetherTheRowHolds(t *testing.T) {
 	var mu sync.Mutex
 	holds := map[string]bool{}
@@ -421,7 +419,7 @@ func TestAdmitIsToldWhetherTheRowHolds(t *testing.T) {
 
 // Admit sees a bodiless copy of the request and a copy of the row's
 // Access: its edits reach neither the handler nor a later request's
-// check (al8-standalone-shape test 3).
+// check.
 func TestAdmitSeesACopy(t *testing.T) {
 	var bodies []bool
 	g := funcGuard{admit: func(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
@@ -462,8 +460,7 @@ type ctxKey struct{}
 
 // The row runs under the admission's context: its values reach the
 // handler, a cancel ends a held and a streaming row, and a nil context
-// keeps the request's (al8-standalone-shape test 4, "One lifetime
-// carrier").
+// keeps the request's.
 func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 	t.Run("its values", func(t *testing.T) {
 		g := funcGuard{admit: func(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission {
@@ -539,8 +536,7 @@ func TestTheRowRunsUnderTheAdmissionsContext(t *testing.T) {
 
 // A handler reads its principal through PrincipalOf, the owner
 // WithCursorOwner named from it included; a Public row reads Anonymous
-// whatever the request carries, and so does a guardless table's
-// (al8-standalone-shape tests 2 and 5, "A table with no Guard").
+// whatever the request carries, and so does a guardless table's.
 func TestPrincipalOf(t *testing.T) {
 	session := httpwire.SessionPrincipal("s:1", hintA, "ext")
 	g := admitting(session, "session")
@@ -591,8 +587,7 @@ func TestPrincipalOf(t *testing.T) {
 	})
 }
 
-// New refuses a table whose rows need a principal option it lacks
-// (al8-standalone-shape test 9, the native-row cases).
+// New refuses a table whose rows need a principal option it lacks.
 func TestNewRefusesAMissingPrincipalOption(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit func(*apiCase)
@@ -634,8 +629,7 @@ func acceptKeyRow(c *apiCase) {
 }
 
 // A standalone app's two-method Guard serves its table, and no row
-// publishes accounts_unavailable when the Guard lists none
-// (al8-standalone-shape test 1).
+// publishes accounts_unavailable when the Guard lists none.
 func TestATwoMethodGuardStandsAlone(t *testing.T) {
 	c, _, _ := principalCase(t, twoMethodGuard{admitting(httpwire.SessionPrincipal("s:1", hintA, nil), "session")})
 	api := c.mustBuild(t)
@@ -652,7 +646,7 @@ func TestATwoMethodGuardStandsAlone(t *testing.T) {
 }
 
 // A key admitted on a row is charged one token of its own credential's
-// bucket; a session is never charged (al8-standalone-shape, WithKeyRate).
+// bucket; a session is never charged.
 func TestTheKeyRateChargesTheKeysCredential(t *testing.T) {
 	key := map[string]httpwire.Principal{"a": httpwire.KeyPrincipal("k:a", nil), "b": httpwire.KeyPrincipal("k:b", nil)}
 	g := funcGuard{admit: func(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
@@ -684,7 +678,7 @@ func TestTheKeyRateChargesTheKeysCredential(t *testing.T) {
 
 // A sealed handle is bound to the principal's credential, so it opens for
 // the same session after its hint changes (a renewal or step-up keeps the
-// credential) and for no other (al8-standalone-shape test 10).
+// credential) and for no other.
 func TestASealedHandleFollowsTheCredential(t *testing.T) {
 	var handle string
 	var opened []bool

@@ -35,6 +35,9 @@ type (
 		Kind  itemKind `json:"kind,string"`
 		Count *int     `json:"count,string,omitempty"`
 	}
+	arrayBody struct {
+		Digest [2]byte `json:"digest"`
+	}
 	rankedKeys  map[itemNum]string
 	kindKeys    map[itemKind]int
 	ownJSONKind string
@@ -76,6 +79,7 @@ func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
 		"a quoted enum as Go sends it": {reflect.TypeFor[quotedBody](), `{"kind":"\"book\""}`, nil},
 		"a quoted enum off its Values": {reflect.TypeFor[quotedBody](), `{"kind":"\"tape\""}`, []string{"kind=enum"}},
 		"a quoted null pointer":        {reflect.TypeFor[quotedBody](), `{"kind":"\"book\"","count":null}`, nil},
+		"a byte array as numbers":      {reflect.TypeFor[arrayBody](), `{"digest":[1,2]}`, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got []string

@@ -97,7 +97,7 @@ func TestUndeclaredSuccessStatusIsInternalError(t *testing.T) {
 }
 
 // A row declaring one status may answer Status[T] to send Location and
-// ETag (RFC 9110 section 15.3.2): FW-4 ties neither header to Successes.
+// ETag (RFC 9110 section 15.3.2): neither header is tied to Successes.
 func TestASingleStatusRowSendsLocation(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status int
@@ -111,9 +111,6 @@ func TestASingleStatusRowSendsLocation(t *testing.T) {
 			ep := row(c.tb, "jobs.start")
 			ep.Keyed, ep.Window, ep.Result = false, 0, ""
 			ep.Status = tc.status
-			if tc.status == http.StatusAccepted {
-				ep.Response = nil
-			}
 			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
 				return tc.answer, nil
 			})
@@ -138,7 +135,7 @@ func TestASingleBodilessStatusRowSendsLocation(t *testing.T) {
 	}
 }
 
-// response-ownership.md test 8, its unkeyed cases: a JSON answer's
+// On an unkeyed row a JSON answer's
 // Location (RFC 9110 section 10.2.2, a path on this origin) and ETag
 // (section 8.8.3) go out on any declared status, and a value breaking
 // either rule answers internal_error with neither header.
