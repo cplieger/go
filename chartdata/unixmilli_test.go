@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -15,26 +16,44 @@ import (
 	"github.com/cplieger/go/measure/v2"
 )
 
-// TestWireIntegersFitAJSNumber walks every field of WireTypes: each integer
-// on the wire declares a Range within ±(2^53-1), the integers a JavaScript
-// number holds exactly, which wiregen refuses to generate an integer without.
-// The six found are the instants in Unix milliseconds.
+// TestWireIntegersFitAJSNumber walks every field of WireTypes: an integer
+// whose Go kind can pass ±(2^53-1), the integers a JavaScript number holds
+// exactly, must declare a Range within it. The six instants in Unix
+// milliseconds must have UnixMilli's exact types, so the walk is not vacuous.
 func TestWireIntegersFitAJSNumber(t *testing.T) {
 	t.Parallel()
 	const safe = 1<<53 - 1
+	if lo, hi := chartdata.UnixMilli(0).Range(); lo != -safe || hi != safe {
+		t.Errorf("UnixMilli ranges over [%d, %d], want ±(2^53-1)", lo, hi)
+	}
+	ms := reflect.TypeFor[chartdata.UnixMilli]()
+	instants := map[string]reflect.Type{
+		"FrameEvent.At":       reflect.PointerTo(ms),
+		"SeriesFrame.Resets":  reflect.SliceOf(ms),
+		"BinsFrame.Resets":    reflect.SliceOf(ms),
+		"CalendarFrame.Start": ms,
+		"FrameTimes.At":       reflect.SliceOf(ms),
+		"StatesFrame.At":      reflect.SliceOf(ms),
+	}
 	type ranged interface{ Range() (lo, hi int64) }
-	var found []string
 	for _, typ := range chartdata.WireTypes() {
 		for f := range typ.Fields() {
+			name := typ.Name() + "." + f.Name
+			if want, ok := instants[name]; ok {
+				if f.Type != want {
+					t.Errorf("%s has type %s, want %s", name, f.Type, want)
+				}
+				delete(instants, name)
+			}
 			ft := f.Type
 			for ft.Kind() == reflect.Pointer || ft.Kind() == reflect.Slice {
 				ft = ft.Elem()
 			}
-			if ft.Kind() < reflect.Int || ft.Kind() > reflect.Uintptr {
+			switch ft.Kind() {
+			case reflect.Int, reflect.Int64, reflect.Uint, reflect.Uint64, reflect.Uintptr:
+			default:
 				continue
 			}
-			name := typ.Name() + "." + f.Name
-			found = append(found, name)
 			r, ok := reflect.TypeAssert[ranged](reflect.Zero(ft))
 			if !ok {
 				t.Errorf("%s has type %s, which declares no Range, so it can pass 2^53-1", name, ft)
@@ -45,16 +64,13 @@ func TestWireIntegersFitAJSNumber(t *testing.T) {
 			}
 		}
 	}
-	slices.Sort(found)
-	want := []string{"BinsFrame.Resets", "CalendarFrame.Start", "FrameEvent.At", "FrameTimes.At", "SeriesFrame.Resets", "StatesFrame.At"}
-	if !slices.Equal(found, want) {
-		t.Errorf("the integers on the wire are %v, want the six instants %v", found, want)
+	for _, name := range slices.Sorted(maps.Keys(instants)) {
+		t.Errorf("WireTypes holds no field %s, an instant in Unix milliseconds", name)
 	}
 }
 
-// v1Wire holds the JSON chartdata v1.0.0 wrote for each value of
-// v1WireValues, one "name<TAB>json" line each. It is never regenerated: v2
-// changed the instants' Go type, never their wire.
+// v1Wire holds the JSON chartdata v1 wrote for each value of v1WireValues,
+// one "name<TAB>json" line each.
 const v1Wire = "testdata/v1-wire.golden"
 
 // v1WireValues is one frame of each kind, one event of each kind, and a
@@ -68,6 +84,10 @@ func v1WireValues(t *testing.T) []fixture {
 		chartdata.WithResets(time.UnixMilli(-86_400_000), time.UnixMilli(1<<53-1)))))
 }
 
+// TestTheWireIsV1s checks every value still encodes as v1 did, against bytes
+// nothing regenerates: UPDATE_GOLDEN rewrites contract/fixtures from the
+// constructors, so TestTheFixturesAreCurrent passes a changed encoding once the
+// fixtures are refreshed.
 func TestTheWireIsV1s(t *testing.T) {
 	t.Parallel()
 	f, err := os.Open(v1Wire)

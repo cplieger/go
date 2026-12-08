@@ -17,7 +17,7 @@ A `key` is always data: a label value, a reference name or the declaration's nam
 
 Frames encode with `encoding/json` as they are.
 
-- An instant on an axis is a Unix time in milliseconds, what JavaScript's `Date` takes. An instant held as an integer, such as `resets`, a calendar's `start` or an event's `at`, has the Go type `UnixMilli`, bounded to ±(2^53−1), the integers a JavaScript number holds exactly. A read's `as_of`, which is no place on an axis, is an RFC 3339 string ([Read state](read-state.md)).
+- An instant on an axis is a Unix time in milliseconds, what JavaScript's `Date` takes. An instant held as an integer, such as `resets`, a calendar's `start` or an event's `at`, has the Go type `UnixMilli`, whose range is ±(2^53−1), the integers a JavaScript number holds exactly. A decoder generated from `WireTypes` refuses an instant past it, and the constructors do not check it. A read's `as_of`, which is no place on an axis, is an RFC 3339 string ([Read state](read-state.md)).
 - A quantity is in the declaration's base unit: seconds, bytes, a ratio from 0 to 1, a count, or a plain number for `none`.
 - A gap is `null`. The constructors take `NaN` for a gap in a `[]float64` and write it as a `nil` element of the frame's `[]*float64`.
 - An optional field is left out when it is unset.

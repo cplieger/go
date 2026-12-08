@@ -155,10 +155,6 @@ func (o *options) domainSlice() []float64 {
 	return []float64{o.domain.From, o.domain.To}
 }
 
-func (o *options) resetMillis() []UnixMilli {
-	return millis(o.resets)
-}
-
 func millis(ts []time.Time) []UnixMilli {
 	if len(ts) == 0 {
 		return nil

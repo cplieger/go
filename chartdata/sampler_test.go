@@ -20,7 +20,7 @@ import (
 const (
 	t0    = chartdata.UnixMilli(946_684_800_000)
 	every = time.Minute
-	min1  = chartdata.UnixMilli(60_000)
+	min1  = 60_000
 )
 
 // harness runs a Sampler in a synctest bubble, one step at a time.
