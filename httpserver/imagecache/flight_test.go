@@ -33,10 +33,12 @@ func TestStaleServedThenRefetched(t *testing.T) {
 
 		time.Sleep(time.Second)
 		f.set(keyA, reply{img: v2, found: true})
+		release := f.holdCalls() // the refetch must not replace the file before the stale serve opens it
 		rec := serve(c, get(t.Context()), keyA)
 		if rec.Code != http.StatusOK || !bytes.Equal(body(rec), v1.Data) {
 			t.Fatalf("stale answer = %d, want 200 with the kept bytes", rec.Code)
 		}
+		close(release)
 		synctest.Wait()
 		if got := f.calls.Load(); got != 2 {
 			t.Fatalf("fetches after the stale serve = %d, want 2", got)
