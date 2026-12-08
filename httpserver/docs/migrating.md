@@ -2,6 +2,16 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.2
+
+The error-code types now come from [`errcode`](https://pkg.go.dev/github.com/cplieger/go/errcode), so a worker, a chart reader or any other non-HTTP holder can carry a code without depending on this module, and every service that answers one agrees on which tokens are codes. Nothing changes about which codes httpserver accepts, about any code string or about the wire format. Every symbol keeps its name and its value, so a call site that passes a string literal needs no edit. Three edits:
+
+1. Run `go get github.com/cplieger/go/errcode@latest` and import it where you name either type.
+2. Rewrite `httpserver.ErrorCode` as `errcode.Code`. It is a defined string type with the same grammar, so a raw string converts with `errcode.Code(s)` at no run-time cost.
+3. Rewrite `httpserver.CodeSpec` as `errcode.Spec`, which keeps the same `Remediation`, `Status` and `NoEffect` fields. A `map[httpserver.ErrorCode]httpserver.CodeSpec` becomes a `map[errcode.Code]errcode.Spec`, which is what `CodeSpecs`, `imagecache.CodeSpecs` and `httpservertest.CheckCodeSpecs` now take.
+
+Two further changes ask for no mechanical edit. `errcode.Code.Valid` is now the one copy of the code grammar, and it accepts a digit or an underscore in any position, so a hand-written copy of your own can go in favour of it. And `httpservertest.CheckCodeSpecs` counts any `errcode.Code` a package writes rather than only httpserver's former type, so a service whose own code type is already `errcode.Code` has those codes counted where the check did not see them before, and its spec map has to answer them.
+
 ## Upgrading to v3.0.0-dev.1
 
 The import path is now `github.com/cplieger/go/httpserver/v3`. Change every import of `github.com/cplieger/go/httpserver/v2` to it and run `go get github.com/cplieger/go/httpserver/v3@latest`; the package name stays `httpserver`, so no other line of your code changes for the path alone. The major moves because the v2 line's `.0.0` stable is already published and this release breaks behaviour; the rest of this section is what that behaviour change asks of you.

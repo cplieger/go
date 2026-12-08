@@ -8,60 +8,33 @@ import (
 	"testing"
 )
 
-// TestValidErrorCode pins ErrorCode's grammar directly, both halves: one or
-// more of [a-z0-9_], so the empty code is malformed.
-func TestValidErrorCode(t *testing.T) {
-	cases := []struct {
-		code ErrorCode
-		want bool
-	}{
-		{"", false}, // the envelope always carries a code
-		{"host_not_allowed", true},
-		{"rate_limited", true},
-		{"http2_upgrade", true},
-		{"_leading_underscore", true},
-		{"9lives", true},
-		{"host not allowed", false},  // a sentence in the code slot
-		{"HOST_NOT_ALLOWED", false},  // uppercase
-		{"host-not-allowed", false},  // hyphen
-		{"host.not.allowed", false},  // dot
-		{"host_not_allowed:", false}, // punctuation
-		{"host\tnot", false},         // tab
-		{"host\nnot", false},         // newline
-		{"héllo", false},             // non-ASCII
-		{InvalidErrorCode, true},     // the substitute must itself be well-formed
-	}
-	for _, tc := range cases {
-		t.Run(string(tc.code), func(t *testing.T) {
-			if got := validErrorCode(tc.code); got != tc.want {
-				t.Errorf("validErrorCode(%q) = %v, want %v", tc.code, got, tc.want)
-			}
-		})
-	}
-}
-
-// TestCheckedErrorCode covers the substitution and its diagnostic: a well-formed
+// TestCheckedCode covers the substitution and its diagnostic: a well-formed
 // code passes through, a malformed one becomes InvalidErrorCode rather than
 // being repaired into something no client contract contains, and the offender is
-// reported once per process — not per request, which is where this runs.
+// reported once per process, not per request, which is where this runs.
+// errcode's own tests pin the grammar itself.
 //
 // The package-level warnOnce is reset here so the assertion holds whichever
 // tests ran before this one, and restored afterwards.
-func TestCheckedErrorCode(t *testing.T) {
+func TestCheckedCode(t *testing.T) {
 	logCap := &captureMessages{}
 	swapDefaultLogger(t, slog.New(logCap))
 	malformedCodeWarn = warnOnce{}
 	t.Cleanup(func() { malformedCodeWarn = warnOnce{} })
 
-	if got := checkedErrorCode("rate_limited"); got != "rate_limited" {
-		t.Errorf("checkedErrorCode(rate_limited) = %q, want it unchanged", got)
+	if !InvalidErrorCode.Valid() {
+		t.Errorf("InvalidErrorCode = %q, which is not a code: the substitute must itself be well-formed", InvalidErrorCode)
+	}
+
+	if got := checkedCode("rate_limited"); got != "rate_limited" {
+		t.Errorf("checkedCode(rate_limited) = %q, want it unchanged", got)
 	}
 	if got := logCap.snapshot(); len(got) != 0 {
 		t.Errorf("well-formed codes logged %d records, want none", len(got))
 	}
 
-	if got := checkedErrorCode("rate limit exceeded"); got != InvalidErrorCode {
-		t.Errorf("checkedErrorCode(a sentence) = %q, want %q", got, InvalidErrorCode)
+	if got := checkedCode("rate limit exceeded"); got != InvalidErrorCode {
+		t.Errorf("checkedCode(a sentence) = %q, want %q", got, InvalidErrorCode)
 	}
 	recs := logCap.snapshot()
 	if len(recs) != 1 {
@@ -82,7 +55,7 @@ func TestCheckedErrorCode(t *testing.T) {
 		t.Errorf("replacement attr = %v, want %q", attrs["replacement"], InvalidErrorCode)
 	}
 
-	if got := checkedErrorCode("another bad one"); got != InvalidErrorCode {
+	if got := checkedCode("another bad one"); got != InvalidErrorCode {
 		t.Errorf("second malformed code = %q, want %q", got, InvalidErrorCode)
 	}
 	if got := logCap.snapshot(); len(got) != 1 {

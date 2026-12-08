@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -148,7 +149,7 @@ func TestWriteError_nilRequestIsSafe(t *testing.T) {
 }
 
 // TestWriteError_malformedCodeIsReplaced covers the envelope's code grammar on
-// the wire: ErrorCode is a machine token, so a value carrying a space (the
+// the wire: errcode.Code is a machine token, so a value carrying a space (the
 // classic transposition — the sentence landing in the code slot) must not reach
 // a client. The encoder substitutes InvalidErrorCode and leaves the status and
 // the human message alone; it never panics, because this runs per request on an
@@ -157,7 +158,7 @@ func TestWriteError_nilRequestIsSafe(t *testing.T) {
 func TestWriteError_malformedCodeIsReplaced(t *testing.T) {
 	cases := []struct {
 		name string
-		code httpserver.ErrorCode
+		code errcode.Code
 	}{
 		{"a sentence in the code slot", "host not allowed"},
 		{"uppercase", "Host_Not_Allowed"},
@@ -191,7 +192,7 @@ func TestWriteError_malformedCodeIsReplaced(t *testing.T) {
 // tokens this library and its consumers actually spell must pass through
 // untouched, so the guard cannot quietly rewrite a real code.
 func TestWriteError_wellFormedCodesSurvive(t *testing.T) {
-	for _, code := range []httpserver.ErrorCode{
+	for _, code := range []errcode.Code{
 		"host_not_allowed", "rate_limited", "too_many_auth_failures",
 		"timeout", "internal_error", "sse_unavailable", "http2_upgrade_failed",
 	} {

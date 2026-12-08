@@ -86,7 +86,7 @@ Each file is named by the SHA-256 of the key's three parts, each prefixed with i
 
 ## Codes
 
-`CodeSpecs()` returns both codes for your app's code table, as a copy. `httpservertest.CheckCodeSpecs` holds them to the package's source.
+`CodeSpecs()` returns both codes for your app's code table, as a copy of a `map[errcode.Code]errcode.Spec`. `httpservertest.CheckCodeSpecs` holds them to the package's source.
 
 | Code | Status | `NoEffect` | When |
 | --- | --- | --- | --- |

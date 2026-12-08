@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // loopbackOnlyProbe drives the middleware and reports whether the wrapped
@@ -96,10 +98,10 @@ func TestLoopbackOnlyUsesTheCallerSuppliedResponder(t *testing.T) {
 	t.Parallel()
 	var got struct {
 		status int
-		code   ErrorCode
+		code   errcode.Code
 		msg    string
 	}
-	custom := func(w http.ResponseWriter, _ *http.Request, status int, code ErrorCode, msg string) {
+	custom := func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 		got.status, got.code, got.msg = status, code, msg
 		w.WriteHeader(http.StatusTeapot)
 		_, _ = w.Write([]byte("my own envelope"))

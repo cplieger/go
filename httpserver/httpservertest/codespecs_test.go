@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/errcode"
 )
 
 // recordingTB keeps the failures a check reports instead of failing the test
@@ -55,8 +55,9 @@ const fixtureDir = "testdata/codespecs/app"
 
 // fixtureCodes are the codes the app fixture writes. registered_code (passed
 // to another package's function), map_key_code, bare_list_code (a slice no
-// struct holds) and unwritten_code are not among them.
-var fixtureCodes = []httpserver.ErrorCode{
+// struct holds), unwritten_code and the two lookalike codes are not among
+// them.
+var fixtureCodes = []errcode.Code{
 	"array_code", "concat_code", "const_code", "constructor_code",
 	"converted_code", "envelope_code", "field_code", "func_type_code",
 	"literal_code", "option_code", "other_struct_code", "other_value_code",
@@ -78,21 +79,37 @@ func TestWrittenCodesFindsEachWriterShape(t *testing.T) {
 	}
 }
 
+// TestWrittenCodesIgnoresAnotherPackagesCode holds the package-path half of
+// the type-identity comparison: the app fixture writes two codes through a
+// Code named as errcode's but declared in another package, as a function
+// argument and as a struct field, and neither is a code written.
+func TestWrittenCodesIgnoresAnotherPackagesCode(t *testing.T) {
+	scan, err := scanCodes(t.Context(), fixtureDir)
+	if err != nil {
+		t.Fatalf("scanCodes: %v", err)
+	}
+	for _, code := range []errcode.Code{"lookalike_arg_code", "lookalike_field_code"} {
+		if at, ok := scan.written[code]; ok {
+			t.Errorf("%q is written at %s, want a Code from another package path to match nothing", code, at)
+		}
+	}
+}
+
 // fixtureStatuses are the constant statuses the app fixture writes its
 // status-checked codes with; every other code is given 400.
-var fixtureStatuses = map[httpserver.ErrorCode]int{
+var fixtureStatuses = map[errcode.Code]int{
 	"literal_code": 404, "const_code": 409, "converted_code": 409, "responder_code": 410,
 	"shared_code": 409, "concat_code": 409, "paren_code": 409, "other_value_code": 410,
 }
 
-func specsFor(codes ...httpserver.ErrorCode) map[httpserver.ErrorCode]httpserver.CodeSpec {
-	m := make(map[httpserver.ErrorCode]httpserver.CodeSpec, len(codes))
+func specsFor(codes ...errcode.Code) map[errcode.Code]errcode.Spec {
+	m := make(map[errcode.Code]errcode.Spec, len(codes))
 	for _, c := range codes {
 		status, ok := fixtureStatuses[c]
 		if !ok {
 			status = 400
 		}
-		m[c] = httpserver.CodeSpec{Status: status}
+		m[c] = errcode.Spec{Status: status}
 	}
 	return m
 }
@@ -100,7 +117,7 @@ func specsFor(codes ...httpserver.ErrorCode) map[httpserver.ErrorCode]httpserver
 const statusDir = "testdata/codespecs/status"
 
 func TestCheckCodeSpecsStatuses(t *testing.T) {
-	specs := map[httpserver.ErrorCode]httpserver.CodeSpec{
+	specs := map[errcode.Code]errcode.Spec{
 		"matched_code": {Status: 404}, "wrapped_code": {Status: 409}, "split_code": {Status: 400},
 		"variable_code": {Status: 400}, "unset_code": {}, "after_code": {Status: 400}, "variadic_code": {Status: 400},
 	}
@@ -109,8 +126,8 @@ func TestCheckCodeSpecsStatuses(t *testing.T) {
 		t.Fatalf("fatal = %q", r.fatal)
 	}
 	want := []string{
-		`status.go:25:54 writes code "split_code" with status 422, but its CodeSpec Status is 400`,
-		`status.go:27:41 writes code "unset_code" with status 418, but its CodeSpec Status is 0`,
+		`status.go:26:54 writes code "split_code" with status 422, but its errcode.Spec Status is 400`,
+		`status.go:28:41 writes code "unset_code" with status 418, but its errcode.Spec Status is 0`,
 	}
 	if len(r.errors) != len(want) {
 		t.Fatalf("failures = %q, want exactly %q", r.errors, want)
@@ -131,12 +148,15 @@ func TestCheckCodeSpecs(t *testing.T) {
 	})
 	t.Run("missing and extra codes are named", func(t *testing.T) {
 		r := record(t, func(tb testing.TB) {
-			kept := slices.DeleteFunc(slices.Clone(fixtureCodes), func(c httpserver.ErrorCode) bool { return c == "const_code" })
+			kept := slices.DeleteFunc(slices.Clone(fixtureCodes), func(c errcode.Code) bool { return c == "const_code" })
 			CheckCodeSpecs(tb, fixtureDir, specsFor(append(kept, "never_written")...))
 		})
 		joined := strings.Join(r.errors, "\n")
 		if len(r.errors) != 2 || !strings.Contains(joined, `"const_code"`) || !strings.Contains(joined, `"never_written"`) {
 			t.Errorf("failures = %q, want one for const_code and one for never_written", r.errors)
+		}
+		if !strings.Contains(joined, "another major of errcode or httpserver") {
+			t.Errorf("failures = %q, want the unanswered key to name a dependency on another major as a cause", r.errors)
 		}
 	})
 	t.Run("a package that does not compile is fatal", func(t *testing.T) {

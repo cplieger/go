@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -1005,7 +1006,7 @@ func TestRecoverer_customResponderRendersNonJSON(t *testing.T) {
 	logCap := &captureHandler{}
 	// A non-JSON endpoint supplies an ErrorResponder that writes its own content
 	// type and body; Recoverer must use it for the 500 in place of the JSON default.
-	responder := func(w http.ResponseWriter, _ *http.Request, status int, code httpserver.ErrorCode, msg string) {
+	responder := func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, msg string) {
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(`<error code="` + string(code) + `">` + msg + `</error>`))
@@ -1062,7 +1063,7 @@ func TestRecoverer_customResponderNotCalledOnCommittedResponse(t *testing.T) {
 	// The commit gate applies to a custom responder too: a handler that commits
 	// then panics must not have the responder write a second status or body.
 	var responderCalls int
-	responder := func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+	responder := func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 		responderCalls++
 		httpserver.WriteError(w, r, status, code, msg)
 	}
@@ -1157,7 +1158,7 @@ func TestRecoverer_responderPanicBeforeCommitFallsBackToJSON500(t *testing.T) {
 	// A custom responder that panics BEFORE writing any header or body
 	// (pre-commit). The response is still uncommitted, so the recovery must fall
 	// back to the default JSON 500 and the client still receives a 500.
-	responder := func(http.ResponseWriter, *http.Request, int, httpserver.ErrorCode, string) {
+	responder := func(http.ResponseWriter, *http.Request, int, errcode.Code, string) {
 		panic("responder boom")
 	}
 	panicky := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })

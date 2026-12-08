@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -243,8 +244,8 @@ func TestKeyedRateLimiterMiddlewareAnswersRateLimited(t *testing.T) {
 
 func TestKeyedRateLimiterMiddlewareUsesResponder(t *testing.T) {
 	l, _ := newKeyed(t, httpserver.KeyedRate{Burst: 1, Interval: time.Second})
-	var got []httpserver.ErrorCode
-	errs := func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+	var got []errcode.Code
+	errs := func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 		got = append(got, code)
 		httpserver.WriteError(w, r, status, code, msg)
 	}
