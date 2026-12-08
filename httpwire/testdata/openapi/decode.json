@@ -233,15 +233,6 @@
           },
           {
             "in": "query",
-            "name": "big",
-            "required": false,
-            "schema": {
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
             "name": "flag",
             "required": false,
             "schema": {

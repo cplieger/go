@@ -3,7 +3,6 @@ package httpwire
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/textproto"
 	"reflect"
@@ -135,9 +134,9 @@ func headerTypeProblem(tf *textField, t reflect.Type) string {
 		return fmt.Sprintf("Headers field %q is a list; a header takes one value", tf.name)
 	case !inBinderSet(tf.typ):
 		return fmt.Sprintf("Headers field %q is %s, outside the types a header value parses into: "+
-			"a TextUnmarshaler, a string type with Bytes, an integer type with Range, a uint64 or a bool", tf.name, t)
+			"a TextUnmarshaler, a string type with Bytes, an integer type with Range or a bool", tf.name, t)
 	}
-	return ""
+	return unsafeRangeProblem(fmt.Sprintf("Headers field %q", tf.name), tf.typ)
 }
 
 // sentHeaders answers the values r carries for each header ep's Headers
@@ -199,8 +198,6 @@ func textSchema(t reflect.Type) map[string]any {
 		s["type"], s["pattern"] = "string", PatternHeader
 	case t.Kind() == reflect.Bool:
 		s["type"] = "boolean"
-	case t.Kind() == reflect.Uint64:
-		s["type"], s["minimum"], s["maximum"] = "integer", int64(0), uint64(math.MaxUint64)
 	default:
 		lo, hi := rangeOf(t)
 		s["type"], s["minimum"], s["maximum"] = "integer", lo, hi

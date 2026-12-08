@@ -92,7 +92,7 @@ func isTextType(t reflect.Type) bool { return reflect.PointerTo(t).Implements(te
 
 // inBinderSet reports whether a path or query value of type t parses from
 // text: a TextUnmarshaler, a string type with Bytes, a signed integer type
-// with Range, a uint64 or a bool.
+// with Range or a bool.
 func inBinderSet(t reflect.Type) bool {
 	if isTextType(t) {
 		return true
@@ -104,10 +104,25 @@ func inBinderSet(t reflect.Type) bool {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		_, ok := methodOf[ranged](t)
 		return ok
-	case reflect.Uint64, reflect.Bool:
+	case reflect.Bool:
 		return true
 	}
 	return false
+}
+
+// unsafeRangeProblem says why integer type t cannot be a URL or header
+// value: its Range passes the ±(2^53 - 1) a JavaScript number holds exactly
+// (ECMA-262 Number.MAX_SAFE_INTEGER), so a TS caller could not send every
+// value the binder takes.
+func unsafeRangeProblem(field string, t reflect.Type) string {
+	r, ok := methodOf[ranged](t)
+	if !ok {
+		return ""
+	}
+	if lo, hi := r.Range(); lo < -maxSafeInteger || hi > maxSafeInteger {
+		return fmt.Sprintf("%s is %s, whose Range %d to %d passes the ±(2^53 - 1) a JavaScript number holds exactly; declare a string type", field, t, lo, hi)
+	}
+	return ""
 }
 
 // textField is one path or query field: its wire name (the JSON name, as
@@ -171,10 +186,10 @@ func isList(t reflect.Type) bool {
 func fieldTypeProblem(tf *textField, t reflect.Type) string {
 	if !tf.list {
 		if inBinderSet(tf.typ) {
-			return ""
+			return unsafeRangeProblem(fmt.Sprintf("field %q", tf.name), tf.typ)
 		}
 		return fmt.Sprintf("field %q is %s, outside the types a path or query value parses into: "+
-			"a TextUnmarshaler, a string type with Bytes, an integer type with Range, a uint64 or a bool, "+
+			"a TextUnmarshaler, a string type with Bytes, an integer type with Range or a bool, "+
 			"or in a query a slice of one of them with Count", tf.name, t)
 	}
 	switch elem := tf.typ.Elem(); {
@@ -183,7 +198,7 @@ func fieldTypeProblem(tf *textField, t reflect.Type) string {
 	case !inBinderSet(elem) || elem == cursorType:
 		return fmt.Sprintf("field %q is a list of %s, outside the types a query value parses into", tf.name, elem)
 	}
-	return ""
+	return unsafeRangeProblem(fmt.Sprintf("field %q", tf.name), tf.typ.Elem())
 }
 
 // textFieldOf reads one struct field as encoding/json names it: nil for a

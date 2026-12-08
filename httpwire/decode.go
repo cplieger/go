@@ -39,12 +39,6 @@ func parseText(v reflect.Value, text string) *FieldError {
 	switch t.Kind() {
 	case reflect.String:
 		v.SetString(text)
-	case reflect.Uint64:
-		n, err := strconv.ParseUint(text, 10, 64)
-		if f := numberProblem(err, text, strconv.FormatUint(n, 10), span(0, math.MaxInt64, RangeValue)); f != nil {
-			return f
-		}
-		v.SetUint(n)
 	case reflect.Bool:
 		if text != "true" && text != "false" {
 			return &FieldError{Code: FieldCodeMalformed, Message: "true or false"}

@@ -147,7 +147,6 @@ func TestDeriveAcceptsEveryBinderFieldType(t *testing.T) {
 	row(tb, "jobs.list").Query = reflect.TypeFor[struct {
 		Text  jobState  `json:"text"`
 		Num   itemNum   `json:"num"`
-		Big   uint64    `json:"big"`
 		Flag  bool      `json:"flag"`
 		Keys  keyList   `json:"keys"`
 		Maybe *itemNum  `json:"maybe"`

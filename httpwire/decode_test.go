@@ -76,7 +76,6 @@ type (
 		Kind  *itemKind `json:"kind"`
 		Keys  keyList   `json:"keys,omitempty"`
 		Limit itemNum   `json:"limit"`
-		Big   uint64    `json:"big,omitzero"`
 		Flag  bool      `json:"flag,omitempty"`
 	}
 	itemOut struct {
@@ -259,12 +258,12 @@ func TestDecodePathFields(t *testing.T) {
 func TestDecodeQuery(t *testing.T) {
 	t.Run("every field type decodes", func(t *testing.T) {
 		d := newDecodeAPI(t, decodeDoc(t))
-		rec := serve(d.api, http.MethodGet, "/api/items?limit=5&kind=disc&big=18446744073709551615&flag=true&keys=ab,c", "")
+		rec := serve(d.api, http.MethodGet, "/api/items?limit=5&kind=disc&flag=true&keys=ab,c", "")
 		if rec.Code != http.StatusOK || d.query == nil {
 			t.Fatalf("answer %d %q", rec.Code, rec.Body.String())
 		}
 		q := *d.query
-		if q.Kind == nil || *q.Kind != "disc" || q.Limit != 5 || q.Big != 1<<64-1 || !q.Flag || q.Keys != "ab,c" {
+		if q.Kind == nil || *q.Kind != "disc" || q.Limit != 5 || !q.Flag || q.Keys != "ab,c" {
 			t.Errorf("Query = %+v (kind %v)", q, q.Kind)
 		}
 	})
@@ -287,9 +286,6 @@ func TestDecodeQuery(t *testing.T) {
 		"below Range":                 {"limit=0", []string{"limit=range"}},
 		"above Range":                 {"limit=101", []string{"limit=range"}},
 		"past int64":                  {"limit=99999999999999999999", []string{"limit=range"}},
-		"a uint64 below zero":         {"limit=5&big=-1", []string{"big=malformed"}},
-		"a uint64 with a zero lead":   {"limit=5&big=01", []string{"big=malformed"}},
-		"past uint64":                 {"limit=5&big=18446744073709551616", []string{"big=range"}},
 		"a bool in another spelling":  {"limit=5&flag=True", []string{"flag=malformed"}},
 		"a bool as a digit":           {"limit=5&flag=1", []string{"flag=malformed"}},
 		"a value outside its enum":    {"limit=5&kind=tape", []string{"kind=enum"}},

@@ -34,7 +34,6 @@ type (
 		Self    selfFlag      `header:"Grelot-Self,omitempty"`
 		Env     envTag        `header:"X-Env,omitempty"`
 		Slot    machineSlot   `header:"X-Slot,omitzero"`
-		Count   uint64        `header:"X-Count,omitempty"`
 		Fast    bool          `header:"X-Fast,omitempty"`
 	}
 	agentParams struct {
@@ -242,7 +241,7 @@ func TestHeadersDecode(t *testing.T) {
 	t.Run("every field type decodes", func(t *testing.T) {
 		h := newHeaderAPI(t)
 		rec := h.get("/api/agents", "Grelot-Session", "abc", "Grelot-As", "bot", "Grelot-Self", "1", "X-Env", "prod", "X-Slot", "9",
-			"X-Count", "18446744073709551615", "X-Fast", "true", "X-Other", "not a field")
+			"X-Fast", "true", "X-Other", "not a field")
 		if rec.Code != http.StatusNoContent || len(h.headers) != 1 {
 			t.Fatalf("answer %d %q after %d runs", rec.Code, rec.Body.String(), len(h.headers))
 		}
@@ -251,7 +250,7 @@ func TestHeadersDecode(t *testing.T) {
 			t.Errorf("As = %v, want bot", got.As)
 		}
 		got.As = nil
-		if want := (agentHeaders{Session: "abc", Self: "1", Env: "prod", Slot: 9, Count: 1<<64 - 1, Fast: true}); got != want {
+		if want := (agentHeaders{Session: "abc", Self: "1", Env: "prod", Slot: 9, Fast: true}); got != want {
 			t.Errorf("Headers = %+v, want %+v", got, want)
 		}
 	})
@@ -299,8 +298,6 @@ func TestHeadersDecode(t *testing.T) {
 		"an integer above Range":             {[]string{"Grelot-Session", "abc", "X-Slot", "10"}, []string{"X-Slot=range"}},
 		"an integer with a leading zero":     {[]string{"Grelot-Session", "abc", "X-Slot", "07"}, []string{"X-Slot=malformed"}},
 		"an empty integer":                   {[]string{"Grelot-Session", "abc", "X-Slot", ""}, []string{"X-Slot=malformed"}},
-		"a uint64 below zero":                {[]string{"Grelot-Session", "abc", "X-Count", "-1"}, []string{"X-Count=malformed"}},
-		"past uint64":                        {[]string{"Grelot-Session", "abc", "X-Count", "18446744073709551616"}, []string{"X-Count=range"}},
 		"a bool in another spelling":         {[]string{"Grelot-Session", "abc", "X-Fast", "True"}, []string{"X-Fast=malformed"}},
 		"a text its type refuses":            {[]string{"Grelot-Session", "abc", "X-Env", "PROD"}, []string{"X-Env=env_tag"}},
 		"a text over its Bytes":              {[]string{"Grelot-Session", "abc", "X-Env", "prods"}, []string{"X-Env=env_tag"}},
@@ -734,7 +731,6 @@ func TestHeaderFields(t *testing.T) {
 		{"Grelot-Self", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":1}`},
 		{"X-Env", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
 		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},
-		{"X-Count", false, `{"maximum":18446744073709551615,"minimum":0,"type":"integer"}`},
 		{"X-Fast", false, `{"type":"boolean"}`},
 	}
 	if len(got) != len(want) {

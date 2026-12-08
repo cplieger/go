@@ -114,22 +114,6 @@ func TestDeriveRefusesARangePastItsType(t *testing.T) {
 	}
 }
 
-// A uint64 header publishes its exact maximum, so the document refuses
-// what the binder refuses.
-func TestAUint64HeaderPublishesItsMaximum(t *testing.T) {
-	type h struct {
-		N uint64 `header:"X-N"`
-	}
-	fields, err := httpwire.HeaderFields(reflect.TypeFor[h](), "")
-	if err != nil || len(fields) != 1 {
-		t.Fatalf("HeaderFields = %v, %v", fields, err)
-	}
-	b, _ := json.Marshal(fields[0].Schema)
-	if !strings.Contains(string(b), `"maximum":18446744073709551615`) {
-		t.Errorf("schema %s, want maximum 18446744073709551615", b)
-	}
-}
-
 // Derive refuses a Range its type cannot hold on a response type too, whose
 // schema a generator publishes.
 func TestDeriveRefusesARangePastItsTypeInAnAnswer(t *testing.T) {
