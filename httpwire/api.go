@@ -11,13 +11,13 @@ import (
 	"maps"
 	"net/http"
 	"net/textproto"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/slogx"
 )
 
 // API serves one checked table under its Prefix. It is safe for concurrent
@@ -307,11 +307,12 @@ func (a *API) recoverRow(aw *answerWriter) {
 	case http.ErrAbortHandler:
 		panic(v)
 	default:
+		pa := slogx.PanicAttrs(v)
 		if _, held := aw.ResponseWriter.(*heldWriter); held && answerOverCap(aw) {
-			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", "row", aw.ep.Name, "code", codeUploadOverCap, "panic_type", errType(v), "stack", panicStack())
+			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", logArgs(pa, attrRow, aw.ep.Name, attrCode, codeUploadOverCap)...)
 			return
 		}
-		a.failRow(aw, "httpwire: a row's handler panicked", "panic_type", errType(v), "stack", panicStack())
+		a.failRow(aw, "httpwire: a row's handler panicked", logArgs(pa)...)
 	}
 }
 
@@ -690,20 +691,12 @@ func errType(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// panicStack answers the panicking goroutine's frames as function and
-// file:line, without the argument words debug.Stack prints, which can hold
-// a secret's bytes.
-func panicStack() string {
-	pcs := make([]uintptr, 64)
-	frames := runtime.CallersFrames(pcs[:runtime.Callers(3, pcs)])
-	var b strings.Builder
-	for {
-		f, more := frames.Next()
-		fmt.Fprintf(&b, "%s\n\t%s:%d\n", f.Function, f.File, f.Line)
-		if !more {
-			return b.String()
-		}
+// logArgs answers kv followed by attrs, as one slog call's arguments.
+func logArgs(attrs []slog.Attr, kv ...any) []any {
+	for _, a := range attrs {
+		kv = append(kv, a)
 	}
+	return kv
 }
 
 type newChecker struct {

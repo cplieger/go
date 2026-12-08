@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/slogx"
 )
 
 // defaultRowBudget is a Keyed run's budget when the server sets no
@@ -448,7 +449,7 @@ func (a *API) arrive(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Ide
 func (a *API) lookup(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (out lookupResult) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked during a lookup", logArgs(slogx.PanicAttrs(v), "row", ep.Name)...)
 			out = lookupResult{broke: true}
 		}
 	}()
@@ -597,7 +598,7 @@ func (a *API) held(w http.ResponseWriter, r *http.Request, ep *Endpoint, k Idemp
 func (a *API) heldRecord(r *http.Request, ep *Endpoint, k IdempotencyKey, c *claim) (rec KeptAnswer, ok bool) {
 	defer func() {
 		if v := recover(); v != nil {
-			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", "row", ep.Name, "panic_type", errType(v), "stack", panicStack())
+			a.log().ErrorContext(r.Context(), "httpwire: the idempotency store panicked loading a held key's record", logArgs(slogx.PanicAttrs(v), "row", ep.Name)...)
 			rec, ok = KeptAnswer{}, false
 		}
 	}()
@@ -683,7 +684,7 @@ func (a *API) runBuffered(buf *answerBuffer, r *http.Request, run http.HandlerFu
 	defer func() {
 		if v := recover(); v != nil {
 			if v != http.ErrAbortHandler {
-				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", "row", buf.run.ep.Name, "panic_type", errType(v), "stack", panicStack())
+				a.log().ErrorContext(r.Context(), "httpwire: a row's handler panicked", logArgs(slogx.PanicAttrs(v), "row", buf.run.ep.Name)...)
 			}
 			buf.failed = true
 		}

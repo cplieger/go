@@ -216,6 +216,13 @@ func TestOneEndedBoundsAreGone(t *testing.T) {
 	}
 }
 
+// A recovery logs slogx.PanicAttrs, the one panic renderer.
+func TestPanicRendererIsGone(t *testing.T) {
+	if path, ok := packageDecls(t)["panicStack"]; ok {
+		t.Errorf("%s: panicStack is still declared", path)
+	}
+}
+
 func TestHTTPSFlagIsGone(t *testing.T) {
 	if _, ok := reflect.TypeFor[httpwire.Access]().FieldByName("HTTPS"); ok {
 		t.Error("Access still has HTTPS")

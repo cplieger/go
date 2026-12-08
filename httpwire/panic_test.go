@@ -68,6 +68,11 @@ func TestPanicAnswersInternalError(t *testing.T) {
 			if !sink.has("ERROR", "panicked", "row="+tc.row, "code=internal_error", "panic_type=string") || strings.Contains(strings.Join(sink.all(), "\n"), "the handler failed") {
 				t.Errorf("log = %q, want the panic logged at ERROR with its row, code and type, never its value", sink.all())
 			}
+			// The stack reaches the panicking handler and carries no
+			// argument words, which debug.Stack prints as 0x values.
+			if !sink.has("ERROR", "panicked", "stack=", "httpwire_test.panicking") || strings.Contains(strings.Join(sink.all(), "\n"), "0x") {
+				t.Errorf("log = %q, want a stack naming the handler's frame and no argument words", sink.all())
+			}
 		})
 	}
 }
