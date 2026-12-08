@@ -7,7 +7,7 @@ export const FEED_VERSION = 1;
 /**
  * Thrown by `createFeed` when the app's generated `FEED_VERSION` differs from this package's: the
  * app's server writes frames in a format this parser cannot read. Move `@cplieger/sse` and the Go
- * `sse/v2` module together, then regenerate the client.
+ * `sse/v3` module together, then regenerate the client.
  */
 export class FeedVersionMismatch extends Error {
   override readonly name = "FeedVersionMismatch";
