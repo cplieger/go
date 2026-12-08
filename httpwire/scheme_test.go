@@ -74,10 +74,9 @@ func newHost(tb *httpwire.Table, doc []byte) (*httpwire.API, error) {
 	none := func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
 		return httpwire.None{}, nil
 	}
-	principal := func(*http.Request) string { return "host:a" }
 	return httpwire.New(tb, []httpwire.Binding{httpwire.Bind("host.enrol", none), httpwire.Bind("host.renew", none)},
-		httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(principal), httpwire.WithCursorOwner(principal))
+		httpwire.WithSchema(doc), httpwire.WithGuard(fixtureGuard{credential: "host:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "host:a" }))
 }
 
 func TestRowSchemes(t *testing.T) {
@@ -88,6 +87,7 @@ func TestRowSchemes(t *testing.T) {
 	for path, scheme := range map[string]string{"/v1/enrol": "enrol_token", "/v1/renew": "host_cert"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, path, http.NoBody)
+		expectSession(req)
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		req.Header.Set("Scheme", scheme)
 		api.ServeHTTP(rec, req)

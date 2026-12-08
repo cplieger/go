@@ -114,6 +114,29 @@ func principalOf(r *http.Request) (credential, owner string) {
 	return "", ""
 }
 
+// pageGuard admits the Principal header's principal as a session carrying
+// principalOf's credential, with its cursor owner as the guard's own
+// value, refuses a request with none on a protected row, and admits
+// Anonymous on a Public row.
+type pageGuard struct{ fixtureGuard }
+
+func (pageGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	cred, owner := principalOf(r)
+	switch {
+	case a.Class == httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case cred == "":
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required"}, `Cookie realm="fixture"`)
+	}
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hintA, owner), "session")
+}
+
+// pageOwner is the cursor owner pageGuard put in its principal.
+func pageOwner(p httpwire.Principal) string {
+	owner, _ := p.Ext().(string)
+	return owner
+}
+
 const (
 	sessionA = "session acct1 a"
 	sessionB = "session acct1 b"
@@ -162,9 +185,8 @@ func (s *pageStore) newAPI(t testing.TB, opts ...httpwire.Option) (*httpwire.API
 	t.Helper()
 	return httpwire.New(pageTable(t), s.bindings(), append([]httpwire.Option{
 		httpwire.WithSchema(pageDoc(t)),
-		httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(r *http.Request) string { c, _ := principalOf(r); return c }),
-		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
+		httpwire.WithGuard(pageGuard{}),
+		httpwire.WithCursorOwner(pageOwner),
 	}, opts...)...)
 }
 
@@ -730,10 +752,8 @@ func scopedWith[Q, H any](t *testing.T) (*httpwire.API, func() int) {
 		runs++
 		return scanPage(span(1, 10), c)
 	})
-	api, err := httpwire.New(tb, slices.Collect(maps.Values(bs)), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(r *http.Request) string { c, _ := principalOf(r); return c }),
-		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
-		httpwire.WithSealer(pageSealer))
+	api, err := httpwire.New(tb, slices.Collect(maps.Values(bs)), httpwire.WithSchema(pageDoc(t)), httpwire.WithGuard(pageGuard{}),
+		httpwire.WithCursorOwner(pageOwner), httpwire.WithSealer(pageSealer))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -1136,7 +1156,8 @@ func wantKeyless(t *testing.T, rec *httptest.ResponseRecorder) {
 func TestCredentialAndOwnerOfARequest(t *testing.T) {
 	s := newPageStore(t, 0)
 	read := func(ctx context.Context) string {
-		return httpwire.CredentialOf(ctx) + " " + httpwire.CursorOwnerOf(ctx)
+		p := httpwire.PrincipalOf(ctx)
+		return p.Credential() + " " + p.Owner()
 	}
 	for name, tc := range map[string]struct{ path, principal, want string }{
 		"a session":             {"/api/handles", sessionA, "s:a u:acct1"},
@@ -1146,12 +1167,12 @@ func TestCredentialAndOwnerOfARequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := sealOn(t, s, tc.path, tc.principal, read); got != tc.want {
-				t.Errorf("CredentialOf and CursorOwnerOf = %q, want %q", got, tc.want)
+				t.Errorf("PrincipalOf's credential and owner = %q, want %q", got, tc.want)
 			}
 		})
 	}
-	if got := httpwire.CredentialOf(t.Context()) + httpwire.CursorOwnerOf(t.Context()); got != "" {
-		t.Errorf("outside a request = %q, want empty", got)
+	if p := httpwire.PrincipalOf(t.Context()); p.Credential()+p.Owner() != "" {
+		t.Errorf("outside a request = %+v, want empty", p)
 	}
 }
 

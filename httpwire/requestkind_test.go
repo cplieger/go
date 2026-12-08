@@ -135,9 +135,8 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 	}
 	api, err := httpwire.New(requestKindTable(t), bindings,
 		httpwire.WithSchema(doc),
-		httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
+		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
 		httpwire.WithLogger(slog.New(f.log)),
 	)
 	if err != nil {
@@ -150,6 +149,7 @@ func newRequestKinds(t *testing.T) *requestKindFixture {
 // upload sends body as media, with no Content-Length when unannounced.
 func (f *requestKindFixture) upload(target, body, media string, unannounced bool) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	expectSession(r)
 	if unannounced {
 		r.Body, r.ContentLength = io.NopCloser(io.MultiReader(strings.NewReader(body))), -1
 	}
@@ -181,27 +181,27 @@ func hexSum(s string) string {
 func TestRequestKinds(t *testing.T) {
 	t.Run("a bodiless DELETE answers a tar", func(t *testing.T) {
 		f := newRequestKinds(t)
-		rec := serve(f.api, http.MethodDelete, "/api/runners/r1", "")
+		rec := serveSession(f.api, http.MethodDelete, "/api/runners/r1", "")
 		if rec.Code != http.StatusOK || rec.Body.String() != "tar of r1" || rec.Header().Get("Content-Type") != "application/x-tar" {
 			t.Errorf("answer %d %q %q, want 200 and the tar", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 		}
 	})
 	t.Run("a bodiless DELETE answers 204", func(t *testing.T) {
 		f := newRequestKinds(t)
-		if rec := serve(f.api, http.MethodDelete, "/api/runners/empty", ""); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		if rec := serveSession(f.api, http.MethodDelete, "/api/runners/empty", ""); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 			t.Errorf("answer %d %q, want 204 with no body", rec.Code, rec.Body)
 		}
 	})
 	t.Run("a row taking no body hands its handler none", func(t *testing.T) {
 		f := newRequestKinds(t)
-		serve(f.api, http.MethodDelete, "/api/runners/r1", "sent anyway")
+		serveSession(f.api, http.MethodDelete, "/api/runners/r1", "sent anyway")
 		if len(f.deleted) != 1 || f.deleted[0] != "" {
 			t.Errorf("the handler read %q, want an empty body", f.deleted)
 		}
 	})
 	t.Run("a JSON request answers WebVTT", func(t *testing.T) {
 		f := newRequestKinds(t)
-		rec := serve(f.api, http.MethodPost, "/api/files/render", `{"name":"intro"}`)
+		rec := serveSession(f.api, http.MethodPost, "/api/files/render", `{"name":"intro"}`)
 		if rec.Code != http.StatusOK || rec.Body.String() != "WEBVTT intro" || rec.Header().Get("Content-Type") != "text/vtt" {
 			t.Errorf("answer %d %q %q, want 200 and the WebVTT", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 		}

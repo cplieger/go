@@ -393,7 +393,7 @@ func (a *API) keyed(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *dec
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun, Message: "the request ended before it was run"})
 		return
 	}
-	k := IdempotencyKey{Credential: CredentialOf(r.Context()), Row: ep.Name, Key: d.key}
+	k := IdempotencyKey{Credential: PrincipalOf(r.Context()).credential, Row: ep.Name, Key: d.key}
 	for done := false; !done; {
 		done = a.arrive(w, r, ep, k, fp, d, run)
 	}

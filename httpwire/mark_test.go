@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -19,8 +18,8 @@ import (
 // failure before the run never answers internal_error, by mechanism").
 func TestAFaultBeforeTheHandlerAnswersInternalNotRun(t *testing.T) {
 	for name, send := range map[string]func(f *driveFixture) *httptest.ResponseRecorder{
-		"WithCredential answers \"\"": func(f *driveFixture) *httptest.ResponseRecorder {
-			return answer(f, request(http.MethodGet, "/api/jobs", "", hCred, "-"))
+		"the guard admits a principal the row does not": func(f *driveFixture) *httptest.ResponseRecorder {
+			return answer(f, request(http.MethodGet, "/api/jobs", "", hHint, "anon"))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -44,29 +43,6 @@ func TestAFaultAfterTheHandlerAnswersInternalError(t *testing.T) {
 			rec := answer(newDrive(t), r)
 			if rec.Code != http.StatusInternalServerError || codeOf(t, rec) != "internal_error" {
 				t.Errorf("answered %d %s, want 500 internal_error", rec.Code, rec.Body)
-			}
-		})
-	}
-}
-
-// While the Guard runs, a code outside Guard.Codes for the row's Access
-// answers internal_not_run and is logged at ERROR; a declared one passes
-// (replay-record "No effect", owner ruling 4 on pass 5).
-func TestAGuardAnswersOnlyItsDeclaredCodes(t *testing.T) {
-	for code, want := range map[string]string{
-		"wire_mismatch": "internal_not_run",
-		"invalid_body":  "internal_not_run",
-		"auth_required": "auth_required",
-	} {
-		t.Run(code, func(t *testing.T) {
-			f := newDrive(t)
-			rec := answer(f, request(http.MethodGet, "/api/jobs", "", hGuard, code))
-			if codeOf(t, rec) != httpserver.ErrorCode(want) {
-				t.Errorf("a guard answering %s answered %d %s, want %s", code, rec.Code, rec.Body, want)
-			}
-			logged := f.log.has("ERROR", "guard", code)
-			if logged != (want != code) {
-				t.Errorf("logged at ERROR naming the guard and %s: %v, want %v; log %q", code, logged, want != code, f.log.all())
 			}
 		})
 	}

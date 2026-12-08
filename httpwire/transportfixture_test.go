@@ -40,6 +40,7 @@ type transportFixture struct {
 		Name   string   `json:"name"`
 		Method string   `json:"method"`
 		Codes  []string `json:"codes"`
+		Public bool     `json:"public"`
 	} `json:"rows"`
 	Cases []transportCase `json:"cases"`
 }
@@ -158,18 +159,25 @@ func (c *transportCase) expect() *string {
 // it is the handler's.
 func (c *transportCase) expectsOwn() bool {
 	x := c.Exchanges[len(c.Exchanges)-1]
-	return x.Request.Headers["Account-Expect"] == c.wantHint()
+	return x.Request.Headers["Account-Expect"] == c.wantHint(false)
 }
 
 // wantHint is the Account-Hint, as an sf-string, the server answers the
-// last exchange with: the hint a sign-in names, else its own session's.
-func (c *transportCase) wantHint() string {
+// last exchange with: the hint a sign-in names, else its own session's,
+// and on a Public row, which reads no account, none ("").
+func (c *transportCase) wantHint(public bool) string {
 	x := c.Exchanges[len(c.Exchanges)-1]
 	hint := x.Account
+	if public {
+		hint = nil
+	}
 	if a := c.last(); a.AccountHint != nil {
 		hint = a.AccountHint
 	}
-	if hint == nil {
+	switch {
+	case public && hint == nil:
+		return ""
+	case hint == nil:
 		return `""`
 	}
 	return `"` + *hint + `"`
@@ -277,6 +285,21 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 		}
 		if !slices.IsSorted(r.Codes) {
 			t.Errorf("row %s: codes %q are not sorted", r.Name, r.Codes)
+		}
+	}
+	twin, err := httpwire.Derive(transportTable(t), guardCodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range f.Rows {
+		ep := row(twin, r.Name)
+		if public := ep.Access.Class == httpwire.Public; r.Public != public {
+			t.Errorf("row %s: public %v, the Go twin's row is Public %v", r.Name, r.Public, public)
+		}
+		for _, code := range r.Codes {
+			if !slices.Contains(ep.Errors, httpserver.ErrorCode(code)) {
+				t.Errorf("row %s: code %q is outside the Go twin's union %q", r.Name, code, ep.Errors)
+			}
 		}
 	}
 	for _, c := range f.Cases {
@@ -439,6 +462,12 @@ var transportStore = &httpwire.Owner{
 // testdata/transport declares them, with files.read and session.change
 // beside them and the notes rows reaching store_unavailable through their
 // store's owner; its catalog adds the guard's codes to NewCatalog's.
+// transportAccess admits a session or a key holding scope, so a case's
+// request runs as its exchange's account or, naming none, as a key.
+func transportAccess(scope string) httpwire.Access {
+	return httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: scope}
+}
+
 func transportTable(t *testing.T) *httpwire.Table {
 	t.Helper()
 	return &httpwire.Table{
@@ -446,19 +475,19 @@ func transportTable(t *testing.T) *httpwire.Table {
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}},
+				Params: reflect.TypeFor[transportID](), Response: reflect.TypeFor[transportNote](), Access: transportAccess("read"),
 				Owners: []*httpwire.Owner{storeOwner()},
 			},
 			{
 				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
 				Params: reflect.TypeFor[transportID](), Request: reflect.TypeFor[transportNoteBody](), Response: reflect.TypeFor[transportNote](),
-				Access: public, IfMatch: true, Owners: []*httpwire.Owner{transportStore, storeOwner()},
+				Access: transportAccess("write"), IfMatch: true, Owners: []*httpwire.Owner{transportStore, storeOwner()},
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[transportRegistration](), Response: reflect.TypeFor[transportUser](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[transportUser]()}},
-				Access:    session, Keyed: true,
+				Access:    httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"key"}, Scope: "write"}, Keyed: true,
 			},
 			{
 				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",
@@ -476,37 +505,23 @@ func transportTable(t *testing.T) *httpwire.Table {
 	}
 }
 
-// transportGuard signs the request in as the exchange's account, none
-// when it names no account.
+// transportGuard signs the request in as the exchange's account.
 type transportGuard struct {
 	fixtureGuard
 	account *string
 }
 
-type transportSchemeKey struct{}
-
-// Wrap admits every request by the row's first scheme, which Scheme
-// answers: a non-public row runs only on a scheme its Access names.
-func (transportGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	if len(ep.Access.Schemes) == 0 {
-		return next
+// Admit admits a request on a row that is not Public by the row's first
+// scheme, as the exchange's account's session, or as a key when the
+// exchange names no account.
+func (g transportGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	switch {
+	case a.Class == httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case g.account == nil || *g.account == "":
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal("k:transport", nil), a.Schemes[0])
 	}
-	s := ep.Access.Schemes[0]
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), transportSchemeKey{}, s)))
-	})
-}
-
-func (transportGuard) Scheme(r *http.Request) string {
-	s, _ := r.Context().Value(transportSchemeKey{}).(string)
-	return s
-}
-
-func (g transportGuard) AccountHint(*http.Request) (string, bool) {
-	if g.account == nil {
-		return "", false
-	}
-	return *g.account, true
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:transport", *g.account, nil), a.Schemes[0])
 }
 
 // transportFileTag is the ETag the Conditional files.read row answers.
@@ -628,9 +643,8 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	s.cat = table.Catalog
 	api, err := httpwire.New(table, s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),
-		httpwire.WithCredential(func(*http.Request) string { return "s:transport" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:transport" }),
-		httpwire.WithKeyRate(fixtureLimiter(t), func(*http.Request) (string, bool) { return "", false }),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:transport" }),
+		httpwire.WithKeyRate(fixtureLimiter(t)),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: s.store}))
 	if err != nil {
@@ -758,7 +772,12 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 				t.Errorf("Wire-Version %q, want the document's %q once", vs, version)
 			}
 			if _, overlaid := a.Headers["Account-Hint"]; !overlaid {
-				if got, want := rec.Header().Values("Account-Hint"), c.wantHint(); len(got) != 1 || got[0] != want {
+				public := row(transportTable(t), c.Spec.Operation).Access.Class == httpwire.Public
+				got, want := rec.Header().Values("Account-Hint"), c.wantHint(public)
+				switch {
+				case want == "" && got != nil:
+					t.Errorf("Account-Hint %q on a Public row, want none", got)
+				case want != "" && (len(got) != 1 || got[0] != want):
 					t.Errorf("Account-Hint %q, want %s once", got, want)
 				}
 				if got := rec.Header().Get("Account-Hint"); c.Hint != nil && got != `"`+*c.Hint+`"` {

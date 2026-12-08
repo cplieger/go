@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"maps"
@@ -17,11 +18,11 @@ import (
 )
 
 // The refusal drive scripts every collaborator through request headers:
-// Guard-Answer is the code the guard's Wrap answers, Person-Answer the one
-// Guard.Person answers, Hold-Answer the hold's, Handler-Answer what a
-// handler returns (a code, a sentinel's name, "stray" or "block"),
-// Credential the request's credential ("-" for none) and Key-Id the
-// admitted key, if any.
+// Guard-Answer is the code the guard's Admit refuses with, Person-Answer
+// the one its Person answers, Hold-Answer the hold's, Handler-Answer what
+// a handler returns (a code, a sentinel's name, "stray" or "block"),
+// Credential the admitted principal's credential, Key-Id set when it is a
+// key, and Hint-Answer "anon" for an anonymous principal.
 const (
 	hGuard   = "Guard-Answer"
 	hPerson  = "Person-Answer"
@@ -33,18 +34,20 @@ const (
 	hNoExp   = "No-Expect"
 )
 
-// driveHint is the drive guard's session hint; Hint-Answer "anon" answers
-// a principal that is not a session, "empty" a session with no hint.
+// driveHint is the drive guard's session hint.
 const driveHint = "aGludGhpbnRoaW50aGludA"
 
-func driveHintOf(r *http.Request) (string, bool) {
-	switch r.Header.Get(hHint) {
-	case "anon":
-		return "", false
-	case "empty":
-		return "", true
+// drivePrincipal is the principal the drive guard admits r as on a row
+// that is not Public.
+func drivePrincipal(r *http.Request) httpwire.Principal {
+	cred := cmp.Or(r.Header.Get(hCred), "s:fixture")
+	switch {
+	case r.Header.Get(hHint) == "anon":
+		return httpwire.Anonymous()
+	case r.Header.Get(hKey) != "":
+		return httpwire.KeyPrincipal(cred, nil)
 	}
-	return driveHint, true
+	return httpwire.SessionPrincipal(cred, driveHint, nil)
 }
 
 // reasonOf is the reason a scripted refusal carries, from its row's set.
@@ -73,33 +76,20 @@ func retryOf(code httpserver.ErrorCode) time.Duration {
 
 type driveGuard struct{ f *driveFixture }
 
-func (g driveGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if code := r.Header.Get(hGuard); code != "" {
-			g.f.refuse(w, r, httpserver.ErrorCode(code))
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+func (driveGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	if code := r.Header.Get(hGuard); code != "" {
+		e := &httpwire.Error{Code: httpserver.ErrorCode(code), Reason: reasonOf[httpserver.ErrorCode(code)], RetryAfter: retryOf(httpserver.ErrorCode(code))}
+		return httpwire.Refuse(httpwire.Anonymous(), e, `Cookie realm="fixture"`)
+	}
+	if a.Class == httpwire.Public {
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	}
+	return httpwire.Admitted(r.Context(), drivePrincipal(r), "session")
 }
 
 func (driveGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return guardCodes(a) }
-func (driveGuard) Shape(r *http.Request) httpwire.Shape {
-	if _, session := driveHintOf(r); !session {
-		return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
-	}
-	return httpwire.Shape{Principal: httpwire.ShapeSession}
-}
 
-func (driveGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeSession}}
-}
-func (driveGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-
-func (driveGuard) AccountHint(r *http.Request) (string, bool) { return driveHintOf(r) }
-func (driveGuard) Scheme(*http.Request) string                { return "session" }
-
-func (driveGuard) Person(ctx context.Context) error {
+func (driveGuard) Person(ctx context.Context, _ string) error {
 	if code, _ := ctx.Value(personAnswer{}).(string); code != "" {
 		return &httpwire.Error{Code: httpserver.ErrorCode(code)}
 	}
@@ -141,6 +131,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		edit(c.tb)
 	}
 	f.catalog = c.tb.Catalog
+	archivePublic := row(c.tb, "archive.export").Access.Class == httpwire.Public
 	big := strings.Repeat("x", 2<<10)
 	c.binds["jobs.list"] = httpwire.Bind("jobs.list", func(ctx context.Context, _ httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		return []job{}, f.handlerError(answerOf(ctx))
@@ -162,10 +153,12 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		if answerOf(r.Context()) == "panic" {
 			panic("archive failed")
 		}
-		if err := httpwire.RequirePerson(r.Context(), "accounts_archive"); err != nil {
-			e, _ := err.(*httpwire.Error)
-			f.catalog.WriteError(w, r, e)
-			return
+		if !archivePublic {
+			if err := httpwire.RequirePerson(r.Context(), "accounts_archive"); err != nil {
+				e, _ := err.(*httpwire.Error)
+				f.catalog.WriteError(w, r, e)
+				return
+			}
 		}
 		if scripted(w, r, answerOf(r.Context())) {
 			return
@@ -200,20 +193,7 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 		t.Fatal(err)
 	}
 	c.opts["guard"] = httpwire.WithGuard(driveGuard{f})
-	c.opts["credential"] = httpwire.WithCredential(func(r *http.Request) string {
-		switch v := r.Header.Get(hCred); v {
-		case "-":
-			return ""
-		case "":
-			return "s:fixture"
-		default:
-			return v
-		}
-	})
-	c.opts["keyRate"] = httpwire.WithKeyRate(limiter, func(r *http.Request) (string, bool) {
-		id := r.Header.Get(hKey)
-		return id, id != ""
-	})
+	c.opts["keyRate"] = httpwire.WithKeyRate(limiter)
 	c.opts["hold"] = httpwire.WithHold(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch code := r.Header.Get(hHold); code {
@@ -243,17 +223,15 @@ func newDriveWith(t *testing.T, edit func(tb *httpwire.Table)) *driveFixture {
 // ServeHTTP hands the scripted Person-Answer and Handler-Answer to the
 // guard and the handlers through the request's context. A request naming
 // no Wire-Version names the document's, so a Keyed write reaches its row,
-// and one naming no Account-Expect expects the guard's hint unless it sends
-// No-Expect.
+// and a session's write naming no Account-Expect names the guard's hint
+// unless it sends No-Expect.
 func (f *driveFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Values("Wire-Version") == nil {
 		r.Header.Set("Wire-Version", f.version)
 	}
-	if hint, _ := driveHintOf(r); r.Header.Values("Account-Expect") == nil && r.Header.Get(hNoExp) == "" {
-		r.Header.Set("Account-Expect", `"`+hint+`"`)
-	}
 	ctx := context.WithValue(r.Context(), personAnswer{}, r.Header.Get(hPerson))
 	ctx = context.WithValue(ctx, handlerAnswer{}, r.Header.Get(hHandler))
+	expectSession(r)
 	f.api.ServeHTTP(w, r.WithContext(ctx))
 }
 
@@ -411,12 +389,14 @@ func driveEveryRow(d *drove, ep httpwire.Endpoint) {
 		d.send(ep.Name, code, header(hGuard, string(code)))
 	}
 	d.send(ep.Name, "internal_not_run", header(hGuard, "wire_mismatch"))
-	d.send(ep.Name, "account_mismatch", header("Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`))
+	if ep.Access.Class != httpwire.Public {
+		d.send(ep.Name, "account_mismatch", header("Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`))
+	}
 	if !ep.Keyed {
 		d.send(ep.Name, "idempotency_key_unsupported", header("Idempotency-Key", testKey("k")))
 	}
 	if ep.Access.Class != httpwire.Public {
-		d.send(ep.Name, "internal_not_run", header(hCred, "-"))
+		d.send(ep.Name, "internal_not_run", header(hHint, "anon"))
 	}
 }
 

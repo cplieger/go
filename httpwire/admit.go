@@ -1,0 +1,116 @@
+package httpwire
+
+import (
+	"context"
+	"net/http"
+	"slices"
+
+	"github.com/cplieger/go/httpserver/v2"
+)
+
+// admit runs ep's admission and hands next the request under the admitted
+// principal's scope, or writes the answer itself: a refusal through the
+// catalog, and internal_not_run, logged, for a refusal off the row's
+// Codes, a 401 with no challenge or a principal the row does not admit.
+// A Public row reads no account, so its answers name no Account-Hint but
+// the one a SetsCredential handler sets.
+func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
+	g := a.o.guard
+	if g == nil {
+		return a.anonymous(ep, next)
+	}
+	codes := slices.Clone(g.Codes(cloneAccess(ep.Access)))
+	public, holds := ep.Access.Class == Public, rowHolds(ep)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		adm := g.Admit(bodiless(r), ep.Name, cloneAccess(ep.Access), holds)
+		if adm.refusal != nil {
+			a.refuse(w, r, ep, codes, &adm)
+			return
+		}
+		if !eligible(ep.Access, adm.p, adm.scheme) {
+			a.log().ErrorContext(r.Context(), "httpwire: the guard admitted a principal the row does not admit, or by a scheme it does not accept, answered internal_not_run",
+				"row", ep.Name, "kind", adm.p.kind, "scheme", adm.scheme)
+			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+			return
+		}
+		s := &scope{api: a, ep: ep, p: adm.p, public: public}
+		if !public {
+			hintOf(r).resolve(adm.p.hint)
+			if s.p.owner = a.o.cursorOwner(adm.p); s.p.owner == "" {
+				a.log().ErrorContext(r.Context(), "httpwire: WithCursorOwner answered \"\" for an admitted principal, answered internal_not_run", "row", ep.Name)
+				a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
+				return
+			}
+			r = onlyScheme(r, a.table.Schemes, adm.scheme)
+		}
+		ctx := r.Context()
+		if adm.ctx != nil {
+			ctx = adm.ctx
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, scopeKey{}, s)))
+	})
+}
+
+// refuse writes adm's refusal with its challenge and, on a row that is not
+// Public, its principal's Account-Hint; Unknown's names none.
+func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes []httpserver.ErrorCode, adm *Admission) {
+	e := adm.refusal
+	spec, _ := a.table.Catalog.Lookup(e.Code)
+	switch {
+	case !slices.Contains(codes, e.Code):
+		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a code outside Guard.Codes for the row's Access, answered internal_not_run", append([]any{"row", ep.Name}, a.table.Catalog.codeAttr(e.Code)...)...)
+		e = &Error{Code: codeNotRun}
+	case spec.Status == http.StatusUnauthorized && adm.challenge == "":
+		// RFC 9110 section 15.5.2: a 401 carries WWW-Authenticate.
+		a.log().ErrorContext(r.Context(), "httpwire: the guard refused with a 401 and no challenge, answered internal_not_run", "row", ep.Name)
+		e = &Error{Code: codeNotRun}
+	case adm.challenge != "":
+		w.Header().Set("WWW-Authenticate", adm.challenge)
+	}
+	if !adm.unknown && ep.Access.Class != Public {
+		hintOf(r).resolve(adm.p.hint)
+	}
+	a.table.Catalog.WriteError(w, r, e)
+}
+
+// eligible reports whether p is of a's class and, on a row that is not
+// Public, admitted by one of a's schemes.
+func eligible(a Access, p Principal, scheme string) bool {
+	switch {
+	case a.Class == Public:
+		return p.kind == ShapeAnonymous
+	case a.Class == Session && p.kind != ShapeSession,
+		a.Class == Key && p.kind != ShapeKey,
+		a.Class == Scoped && p.kind != ShapeSession && p.kind != ShapeKey:
+		return false
+	}
+	return slices.Contains(a.Schemes, scheme)
+}
+
+// rowHolds reports whether ep holds its connection past an ordinary answer.
+func rowHolds(ep *Endpoint) bool { return ep.Held || ep.Kind == Stream }
+
+// bodiless is the copy of r Admit sees: its edits reach no other request,
+// and it reads no body.
+func bodiless(r *http.Request) *http.Request {
+	c := r.Clone(r.Context())
+	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
+	return c
+}
+
+// anonymous runs a Public row of a table with no guard as Anonymous, with
+// every credential the request carries removed: Cookie, Authorization and
+// each table Scheme's header.
+func (a *API) anonymous(ep *Endpoint, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.Clone(context.WithValue(r.Context(), scopeKey{}, &scope{api: a, ep: ep, p: Anonymous(), public: true}))
+		deleteFold(r.Header, "Cookie")
+		deleteFold(r.Header, "Authorization")
+		for _, s := range a.table.Schemes {
+			if s.Kind == SchemeAPIKeyHeader {
+				deleteFold(r.Header, s.Param)
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}

@@ -45,8 +45,9 @@ type options struct {
 }
 
 // WithSameShape serves every case of a read row with Changes and no Personal
-// as both principals, and fails the row when the guard gives them two shapes
-// or their answers differ as JSON values (a List answer's cursors left out).
+// as both principals, and fails the row when the guard, which must be a
+// ShapeGuard, gives the principals it admits or refuses two shapes, or
+// their answers differ as JSON values (a List answer's cursors left out).
 // Every such row then needs a case. It may be passed more than once; each
 // pair runs over every such case.
 func WithSameShape(s SameShape) Option {
@@ -436,7 +437,14 @@ func (c *checker) sameShape(ep *httpwire.Endpoint, r *http.Request, body []byte,
 		return
 	}
 	if c.guard != nil {
-		if sa, sb := c.guard.Shape(ra), c.guard.Shape(rb); sa.Principal != sb.Principal || !slices.Equal(sa.Scopes, sb.Scopes) {
+		sg, ok := c.guard.(httpwire.ShapeGuard)
+		if !ok {
+			c.t.Errorf("httpwiretest: row %q: WithSameShape needs a Guard implementing httpwire.ShapeGuard", ep.Name)
+			return
+		}
+		pa, _ := admitted(c.guard, ep, ra)
+		pb, _ := admitted(c.guard, ep, rb)
+		if sa, sb := sg.Shape(pa), sg.Shape(pb); sa.Principal != sb.Principal || !slices.Equal(sa.Scopes, sb.Scopes) {
 			c.t.Errorf("httpwiretest: row %q: the guard gives the two SameShape principals different shapes, %+v and %+v", ep.Name, sa, sb)
 			return
 		}
@@ -446,6 +454,16 @@ func (c *checker) sameShape(ep *httpwire.Endpoint, r *http.Request, body []byte,
 		c.t.Errorf("httpwiretest: row %q: the two SameShape principals' answers differ, so the row's reads differ per principal and it must be Personal: %d %s and %d %s",
 			ep.Name, a.Code, clip(a.Body.Bytes()), b.Code, clip(b.Body.Bytes()))
 	}
+}
+
+// admitted runs g's admission of a bodiless copy of r on ep, answering the
+// principal it admits or refuses, and ok false for a refusal.
+func admitted(g httpwire.Guard, ep *httpwire.Endpoint, r *http.Request) (httpwire.Principal, bool) {
+	c := r.Clone(r.Context())
+	c.Body, c.GetBody, c.ContentLength = http.NoBody, nil, 0
+	v, ok := wirelink.Admitted(g.Admit(c, ep.Name, ep.Access, ep.Held || ep.Kind == httpwire.Stream))
+	p, _ := v.(httpwire.Principal)
+	return p, ok
 }
 
 // sameBody compares two bodies as JSON values, a List answer's sealed

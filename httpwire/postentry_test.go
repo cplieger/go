@@ -153,29 +153,3 @@ func TestNewRefusesAPublicSetsCredentialRowWithNoGuard(t *testing.T) {
 		t.Errorf("New = %v, want a Public SetsCredential row refused with no guard", err)
 	}
 }
-
-// A session's hint is 128 bits of base64url: a guard answering another
-// shape is a wiring bug, answered internal_not_run, and SetAccountHint
-// ignores one, logged.
-func TestAHintIs128BitsOfBase64url(t *testing.T) {
-	for _, hint := range []string{"alice", "aGludGhpbnRoaW50aGludB", "aGludGhpbnRoaW50aGludA=="} {
-		t.Run(hint, func(t *testing.T) {
-			c := newCase(t)
-			c.opts["guard"] = httpwire.WithGuard(hintGuard{hint: hint})
-			if rec := answer(c.mustBuild(t), request(http.MethodGet, "/api/jobs", "", "Account-Expect", `"`+hint+`"`)); codeOf(t, rec) != "internal_not_run" {
-				t.Errorf("a guard answering hint %q gave %d %s, want internal_not_run", hint, rec.Code, rec.Body)
-			}
-		})
-	}
-}
-
-type hintGuard struct {
-	fixtureGuard
-	hint string
-}
-
-func (g hintGuard) AccountHint(*http.Request) (string, bool) { return g.hint, true }
-
-func (hintGuard) Shape(*http.Request) httpwire.Shape {
-	return httpwire.Shape{Principal: httpwire.ShapeSession}
-}

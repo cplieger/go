@@ -17,7 +17,7 @@ import (
 func TestAHandlerSeesNoOtherSchemesCredentialInAnyCarrier(t *testing.T) {
 	c := newCase(t)
 	c.tb.Schemes = append(c.tb.Schemes, keyScheme, httpwire.Scheme{Name: "cert", Kind: httpwire.SchemeMutualTLS})
-	row(c.tb, "archive.export").Access.Schemes = []string{"session", "key", "cert"}
+	row(c.tb, "archive.export").Access = httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key", "cert"}, Scope: "operate"}
 	c.opts["schema"] = httpwire.WithSchema(editSchemes(t, editDoc(t, func(paths map[string]any) {
 		opOf(paths, "/api/archive", "post")["security"] = []any{map[string]any{"cert": []any{}}, map[string]any{"key": []any{}}, map[string]any{"session": []any{}}}
 	}), func(s map[string]any) {

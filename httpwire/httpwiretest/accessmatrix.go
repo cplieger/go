@@ -53,19 +53,21 @@ const (
 	codeAccountMismatch httpserver.ErrorCode = "account_mismatch"
 )
 
-// AccessMatrix builds an API of table with guard and opts, every row of
-// table.Endpoints bound to a stub, and serves each row once per credential
-// over HTTPS. It fails t, naming the row and the credential, wherever the
-// answer is not the code the row's Access gives (docs/testing.md lists
-// them), or the guard does not admit the request as the credential's
-// principal where Access admits it, or the binder then refuses that
-// principal; a row the guard answers without admitting it fails as not
-// served. A table New refuses fails t at once.
+// AccessMatrix builds an API of table with guard, which must be a
+// ShapeGuard, and opts, each row bound to a stub, and serves each row once
+// per credential over HTTPS. It fails t, naming the row and the credential,
+// wherever the answer is not the code the row's Access gives
+// (docs/testing.md lists them), or the guard does not admit the
+// credential's principal where Access admits it, or the binder then
+// refuses that principal. A table New refuses fails t at once.
 func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, creds []Credential, opts ...httpwire.Option) {
 	t.Helper()
 	switch {
 	case table == nil || guard == nil:
 		t.Fatal("httpwiretest: AccessMatrix needs a table and a guard")
+		return
+	case !isShapeGuard(guard):
+		t.Fatal("httpwiretest: AccessMatrix needs a guard implementing httpwire.ShapeGuard")
 		return
 	case len(creds) == 0:
 		t.Fatal("httpwiretest: AccessMatrix needs credentials")
@@ -83,7 +85,13 @@ func AccessMatrix(t testing.TB, table *httpwire.Table, guard httpwire.Guard, cre
 		b, _ := wirelink.Stub(&table.Endpoints[i]).(httpwire.Binding)
 		bs = append(bs, b)
 	}
-	api, err := httpwire.New(table, bs, append(slices.Clone(opts), httpwire.WithGuard(markGuard{Guard: guard, m: m}))...)
+	sg, _ := guard.(httpwire.ShapeGuard)
+	mg := markGuard{Guard: guard, shape: sg, m: m}
+	var marked httpwire.Guard = mg
+	if pg, ok := guard.(httpwire.PersonGuard); ok {
+		marked = personMarkGuard{PersonGuard: pg, markGuard: mg}
+	}
+	api, err := httpwire.New(table, bs, append(slices.Clone(opts), httpwire.WithGuard(marked))...)
 	if err != nil {
 		t.Fatalf("httpwiretest: AccessMatrix: New: %v", err)
 		return
@@ -111,20 +119,33 @@ type ranRow struct {
 	shape httpwire.Shape
 }
 
-// markGuard records each request the app's guard admits, then hands it
-// to the binder's own admission, so a request the guard admits by a
-// scheme the row does not accept is refused as in production.
+// markGuard records each principal the app's guard admits, then hands the
+// admission to the binder's own checks, so a principal the guard admits by
+// a scheme the row does not accept is refused as in production.
 type markGuard struct {
 	httpwire.Guard
-	m *matrix
+	shape httpwire.ShapeGuard
+	m     *matrix
 }
 
-func (g markGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	name := ep.Name
-	return g.Guard.Wrap(ep, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.m.ran = &ranRow{row: name, shape: g.Shape(r)}
-		next.ServeHTTP(w, r)
-	}))
+func (g markGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	adm := g.Guard.Admit(r, row, a, holds)
+	if v, ok := wirelink.Admitted(adm); ok {
+		p, _ := v.(httpwire.Principal)
+		g.m.ran = &ranRow{row: row, shape: g.shape.Shape(p)}
+	}
+	return adm
+}
+
+// personMarkGuard is markGuard over a guard that is a PersonGuard too.
+type personMarkGuard struct {
+	httpwire.PersonGuard
+	markGuard
+}
+
+func isShapeGuard(g httpwire.Guard) bool {
+	_, ok := g.(httpwire.ShapeGuard)
+	return ok
 }
 
 var wildcard = regexp.MustCompile(`\{[^}]*\}`)
@@ -134,10 +155,7 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	m.t.Helper()
 	path := wildcard.ReplaceAllString(m.prefix+ep.Path, "x")
 	r := c.Apply(httptest.NewRequestWithContext(m.t.Context(), ep.Method, "https://example.com"+path, nil))
-	if hint, session := m.guard.AccountHint(r); session && r.Header.Get("Account-Expect") == "" {
-		// A client sends the account its write was built for.
-		r.Header.Set("Account-Expect", strconv.Quote(hint))
-	}
+	m.expect(ep, c, r)
 	m.ran = nil
 	rec := httptest.NewRecorder()
 	m.api.ServeHTTP(rec, r)
@@ -170,6 +188,18 @@ func (m *matrix) cell(ep *httpwire.Endpoint, c Credential) {
 	}
 }
 
+// expect sets the Account-Expect a client sends with a session's write: the
+// account its screen was built for.
+func (m *matrix) expect(ep *httpwire.Endpoint, c Credential, r *http.Request) {
+	write := ep.Method != http.MethodGet && ep.Method != http.MethodHead
+	if !write || c.Kind != Session && c.Kind != SessionRecent || r.Header.Get("Account-Expect") != "" {
+		return
+	}
+	if p, ok := admitted(m.guard, ep, r); ok && p.Kind() == httpwire.ShapeSession {
+		r.Header.Set("Account-Expect", strconv.Quote(p.Hint()))
+	}
+}
+
 // ranAs checks a cell whose credential the row's Access admits.
 func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *httptest.ResponseRecorder) {
 	m.t.Helper()
@@ -179,12 +209,12 @@ func (m *matrix) ranAs(at string, ep *httpwire.Endpoint, c Credential, rec *http
 	case m.ran == nil || m.ran.row != ep.Name:
 		m.t.Errorf("%s was not served: the guard answered %d without running the row", at, rec.Code)
 	case answerCode(nil, rec) == codeNotRun:
-		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted, by a scheme the row does not accept or a code off Guard.Codes", at)
+		m.t.Errorf("%s: the binder answered internal_not_run to a request the guard admitted: a principal or scheme the row does not admit, or a code off Guard.Codes", at)
 	case answerCode(nil, rec) == codeAccountMismatch:
 		// The binder refused the admitted principal; a refusal of the
 		// matrix's own bodiless request is not the guard's.
 		m.t.Errorf("%s answered %d %s after the guard admitted it, want the row to run", at, rec.Code, answerCode(nil, rec))
-	case !sameShape(m.ran.shape, c):
+	case !sameShape(m.ran.shape, ep, c):
 		m.t.Errorf("%s ran the row as principal %s %q, want the credential's", at, shapeNames[m.ran.shape.Principal], m.ran.shape.Scopes)
 	}
 }
@@ -223,9 +253,13 @@ func expected(a httpwire.Access, c Credential) httpserver.ErrorCode {
 	return ""
 }
 
-// sameShape reports whether s is c's principal: anonymous with no valid
-// credential, else a session or a key holding exactly c's scopes.
-func sameShape(s httpwire.Shape, c Credential) bool {
+// sameShape reports whether s is c's principal on ep: anonymous on a Public
+// row, which reads no credential, and with no valid credential, else a
+// session or a key holding exactly c's scopes.
+func sameShape(s httpwire.Shape, ep *httpwire.Endpoint, c Credential) bool {
+	if ep.Access.Class == httpwire.Public {
+		return s.Principal == httpwire.ShapeAnonymous
+	}
 	scoped := slices.Equal(s.Scopes, slices.Sorted(slices.Values(c.Scopes)))
 	switch c.Kind {
 	case Session, SessionRecent:

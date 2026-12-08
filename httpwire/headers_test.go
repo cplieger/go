@@ -213,9 +213,8 @@ func buildHeaderAPI(tb *httpwire.Table, doc []byte, swap map[string]httpwire.Bin
 	}
 	api, err := httpwire.New(tb, bs,
 		httpwire.WithSchema(doc),
-		httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
+		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: h.store}),
 	)
@@ -347,7 +346,7 @@ func TestHeadersCheckedBeforeARawOrStreamHandler(t *testing.T) {
 // query, the headers, then the body.
 func TestHeadersDecodeOrder(t *testing.T) {
 	post := func(h *headerAPI, target, body string, header ...string) *httptest.ResponseRecorder {
-		return answer(h.api, request(http.MethodPost, target, body, header...))
+		return answer(h.api, request(http.MethodPost, target, body, append([]string{hNoExp, "1"}, header...)...))
 	}
 	for name, tc := range map[string]struct {
 		target, body string

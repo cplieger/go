@@ -50,7 +50,7 @@ func TestPanicAnswersInternalError(t *testing.T) {
 						t.Errorf("the handler's panic reached the caller as %v", v)
 					}
 				}()
-				rec = serve(outerHeaders(api), tc.method, tc.target, "")
+				rec = serveSession(outerHeaders(api), tc.method, tc.target, "")
 			}()
 			if rec == nil {
 				return
@@ -115,6 +115,7 @@ func TestPanicErrAbortHandlerPassesThrough(t *testing.T) {
 	func() {
 		defer func() { got = recover() }()
 		r := httptest.NewRequest(http.MethodPost, "/api/archive", nil)
+		expectSession(r)
 		api.ServeHTTP(rec, r)
 	}()
 	if got != http.ErrAbortHandler {
@@ -167,7 +168,9 @@ func TestARefusalAfterEntryCannotSayNothingRan(t *testing.T) {
 			var got any
 			func() {
 				defer func() { got = recover() }()
-				api.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, nil))
+				r := httptest.NewRequest(tc.method, tc.target, nil)
+				expectSession(r)
+				api.ServeHTTP(rec, r)
 			}()
 			if tc.started {
 				if got != http.ErrAbortHandler || rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "accounts_unavailable") || strings.Contains(rec.Body.String(), "internal_error") {

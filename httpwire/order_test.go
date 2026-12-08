@@ -13,24 +13,23 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-// orderGuard records each row it guards a request of, and refuses one
-// carrying the header Refuse with auth_required.
+// orderGuard records each row it admits a request of, refuses one
+// carrying the header Refuse with auth_required, and admits one carrying
+// X-Key as that key.
 type orderGuard struct {
 	fixtureGuard
-	catalog *httpwire.Catalog
-	ran     *[]string
+	ran *[]string
 }
 
-func (g orderGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	name := ep.Name
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*g.ran = append(*g.ran, name)
-		if r.Header.Get("Refuse") != "" {
-			g.catalog.WriteError(w, r, &httpwire.Error{Code: "auth_required", Message: "sign in"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+func (g orderGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	*g.ran = append(*g.ran, row)
+	switch k := r.Header.Get("X-Key"); {
+	case r.Header.Get("Refuse") != "":
+		return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required", Message: "sign in"}, `Cookie realm="fixture"`)
+	case k != "" && a.Class != httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(k, nil), "key")
+	}
+	return g.fixtureGuard.Admit(r, row, a, holds)
 }
 
 // orderCase is the fixture table under orderGuard, each handler recording
@@ -44,7 +43,7 @@ type orderCase struct {
 func newOrderCase(t *testing.T) *orderCase {
 	t.Helper()
 	o := &orderCase{apiCase: newCase(t)}
-	o.opts["guard"] = httpwire.WithGuard(orderGuard{catalog: o.tb.Catalog, ran: &o.guarded})
+	o.opts["guard"] = httpwire.WithGuard(orderGuard{ran: &o.guarded})
 	o.binds["jobs.list"] = httpwire.Bind("jobs.list", func(context.Context, httpwire.Call[noP, jobQuery, noB, noH]) ([]job, error) {
 		o.handled = append(o.handled, "jobs.list")
 		return nil, nil
@@ -77,6 +76,7 @@ func request(method, target, body string, header ...string) *http.Request {
 	if r.Header.Get("Content-Type") == "" && method != http.MethodGet && method != http.MethodHead {
 		r.Header.Set("Content-Type", "application/json")
 	}
+	expectSession(r)
 	return r
 }
 
@@ -282,13 +282,13 @@ func TestGuardRunsBeforeDecoding(t *testing.T) {
 	}
 }
 
-func TestEmptyCredentialIsInternalNotRun(t *testing.T) {
+// An empty cursor owner on a protected row is the wiring fault it is:
+// internal_not_run, logged, before any decode (al8-standalone-shape test
+// 10, "The formats and stored scopes").
+func TestEmptyOwnerIsInternalNotRun(t *testing.T) {
 	for name, opt := range map[string]func(c *orderCase){
-		"the credential": func(c *orderCase) {
-			c.opts["credential"] = httpwire.WithCredential(func(*http.Request) string { return "" })
-		},
 		"the cursor owner": func(c *orderCase) {
-			c.opts["cursorOwner"] = httpwire.WithCursorOwner(func(*http.Request) string { return "" })
+			c.opts["cursorOwner"] = httpwire.WithCursorOwner(func(httpwire.Principal) string { return "" })
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -315,8 +315,8 @@ func TestEmptyCredentialIsInternalNotRun(t *testing.T) {
 	}
 }
 
-// keyRateCase makes jobs.get admit a key and passes a limiter whose key
-// function reads the X-Key header.
+// keyRateCase makes jobs.get admit a key, which orderGuard admits from the
+// X-Key header, under a limiter of one token per interval.
 func keyRateCase(t *testing.T, interval time.Duration) *orderCase {
 	t.Helper()
 	o := newOrderCase(t)
@@ -325,10 +325,7 @@ func keyRateCase(t *testing.T, interval time.Duration) *orderCase {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.opts["keyRate"] = httpwire.WithKeyRate(l, func(r *http.Request) (string, bool) {
-		k := r.Header.Get("X-Key")
-		return k, k != ""
-	})
+	o.opts["keyRate"] = httpwire.WithKeyRate(l)
 	return o
 }
 

@@ -122,12 +122,11 @@ func TestTheHintFollowsThePrincipal(t *testing.T) {
 		hint               string
 	}{
 		"a read":                 {http.MethodGet, "/api/jobs", "", nil, driveHint},
-		"a sessionless read":     {http.MethodGet, "/api/jobs", "", []string{hHint, "anon"}, ""},
 		"a refusal after it":     {http.MethodGet, "/api/jobs", "", []string{"Idempotency-Key", testKey("k")}, driveHint},
 		"a handler's refusal":    {http.MethodGet, "/api/jobs", "", []string{hHandler, "ErrJobMissing"}, driveHint},
 		"a replay":               {start.method, start.path, start.body, start.header, driveHint},
-		"a public redirect":      {http.MethodGet, "/api/sso", "", nil, driveHint},
-		"the guard's refusal":    {http.MethodGet, "/api/jobs", "", []string{hGuard, "auth_required"}, "-"},
+		"a public redirect":      {http.MethodGet, "/api/sso", "", nil, "-"},
+		"the guard's refusal":    {http.MethodGet, "/api/jobs", "", []string{hGuard, "auth_required"}, ""},
 		"the floor's refusal":    {http.MethodGet, "/api/jobs", "", []string{"Fixture-Version", "0"}, "-"},
 		"the router's not_found": {http.MethodGet, "/api/nope", "", nil, "-"},
 		"the router's 405":       {http.MethodDelete, "/api/jobs", "", nil, "-"},
@@ -185,20 +184,26 @@ func TestSetAccountHint(t *testing.T) {
 	}
 }
 
-// A SetsCredential row's write must name the account expected even when
-// signed out ("" then), so a lost sign-in cannot be replayed into another
-// account's screen.
+// A session's write to a SetsCredential row that is not Public must name
+// the account expected, so a lost credential change cannot be replayed into
+// another account's screen; a Public SetsCredential row reads no account,
+// so it checks none (the owner's P11 ruling on Public rows).
 func TestASetsCredentialWriteNamesItsAccount(t *testing.T) {
 	sets := func(tb *httpwire.Table) { row(tb, "archive.export").SetsCredential = true }
+	public := func(tb *httpwire.Table) {
+		ep := row(tb, "archive.export")
+		ep.Access, ep.PersonActions, ep.SetsCredential = httpwire.Access{Class: httpwire.Public}, nil, true
+	}
 	tg := driveTargets["archive.export"]
 	for name, c := range map[string]struct {
 		edit     func(*httpwire.Table)
 		header   []string
 		mismatch bool
 	}{
-		"signed out, naming none":         {sets, []string{hHint, "anon", hNoExp, "1"}, true},
-		"signed out, naming signed out":   {sets, []string{hHint, "anon", "Account-Expect", `""`}, false},
-		"a row setting none, naming none": {nil, []string{hHint, "anon", hNoExp, "1"}, false},
+		"a session's, naming none":        {sets, []string{hNoExp, "1"}, true},
+		"a session's, naming its account": {sets, nil, false},
+		"a Public row's, naming none":     {public, []string{hNoExp, "1"}, false},
+		"a Public row's, naming any":      {public, []string{"Account-Expect", `"b3RoZXJvdGhlcm90aGVyb3"`}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newDriveWith(t, c.edit)
@@ -207,7 +212,7 @@ func TestASetsCredentialWriteNamesItsAccount(t *testing.T) {
 				t.Fatalf("answered %d %s, want account_mismatch %v", rec.Code, rec.Body, c.mismatch)
 			}
 			if c.mismatch {
-				wantWriterHeaders(t, f, rec.Header(), "")
+				wantWriterHeaders(t, f, rec.Header(), driveHint)
 			}
 		})
 	}

@@ -205,9 +205,6 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"no guard": {func(_ *testing.T, c *apiCase) { delete(c.opts, "guard") }, []string{
 			`row "jobs.list": a row whose class is not Public needs WithGuard`,
 		}},
-		"no credential": {func(_ *testing.T, c *apiCase) { delete(c.opts, "credential") }, []string{
-			`row "jobs.list": a row whose class is not Public needs WithCredential`,
-		}},
 		"no cursor owner": {func(_ *testing.T, c *apiCase) { delete(c.opts, "cursorOwner") }, []string{
 			`row "jobs.list": a row whose class is not Public needs WithCursorOwner`,
 		}},
@@ -215,11 +212,8 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 			`row "jobs.start": a row whose class admits a key needs WithKeyRate`,
 		}},
 		"a key rate with no limiter": {func(_ *testing.T, c *apiCase) {
-			c.opts["keyRate"] = httpwire.WithKeyRate(nil, func(*http.Request) (string, bool) { return "", false })
-		}, []string{"WithKeyRate needs a limiter and a key function"}},
-		"a key rate with no key function": {func(t *testing.T, c *apiCase) {
-			c.opts["keyRate"] = httpwire.WithKeyRate(fixtureLimiter(t), nil)
-		}, []string{"WithKeyRate needs a limiter and a key function"}},
+			c.opts["keyRate"] = httpwire.WithKeyRate(nil)
+		}, []string{"WithKeyRate needs a limiter"}},
 		"no hold": {func(_ *testing.T, c *apiCase) { delete(c.opts, "hold") }, []string{
 			`row "events.wait": a Held row needs WithHold`,
 			`row "jobs.start": a Keyed row needs WithHold, which holds its join waiters`,

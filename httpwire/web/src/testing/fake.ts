@@ -44,6 +44,11 @@ export interface FakeServerOptions {
   readonly account?: string;
   /** The rows that set or clear the session, as a `SetsCredential` row does. */
   readonly setsCredential?: readonly string[];
+  /**
+   * The `Public` rows, which read no account: the fake checks no `Account-Expect` there and names
+   * no `Account-Hint` but the one a `setsCredential` answer names.
+   */
+  readonly publicRows?: readonly string[];
 }
 
 /** One request the fake routed to a row. */
@@ -152,7 +157,7 @@ interface Route {
 
 interface Registered {
   readonly params: Params | undefined;
-  readonly respond: (requestId: string, hint: string) => Response;
+  readonly respond: (requestId: string, hint: string | undefined) => Response;
 }
 
 function segment(s: string): string | undefined {
@@ -464,6 +469,12 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       throw new Error(`fake server: setsCredential names no row ${name}`);
     }
   }
+  const publicRows = new Set(o.publicRows);
+  for (const name of publicRows) {
+    if (!Object.hasOwn(o.endpoints, name)) {
+      throw new Error(`fake server: publicRows names no row ${name}`);
+    }
+  }
 
   const own = (ep: GeneratedEndpoint<unknown>): void => {
     if (o.endpoints[ep.name] !== ep) {
@@ -519,8 +530,11 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       ),
     ).join(", ");
   // httpwire's API.expected: a malformed or unequal Account-Expect, or none on a write by a
-  // session or to a credential-setting row, is account_mismatch.
+  // session or to a credential-setting row, is account_mismatch; a Public row checks none.
   const expected = (req: Request, name: string): boolean => {
+    if (publicRows.has(name)) {
+      return true;
+    }
     const v = req.headers.get(ACCOUNT_EXPECT);
     if (v === null) {
       const write = req.method !== "GET" && req.method !== "HEAD";
@@ -572,12 +586,13 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
       return envelope("account_mismatch", 409, requestId, session);
     }
     const got = params;
+    const hint = publicRows.has(name) ? undefined : session;
     const hit = registered.get(name)?.find((r) => holds(r.params, got));
     if (hit !== undefined) {
-      return hit.respond(requestId, session);
+      return hit.respond(requestId, hint);
     }
     if (name === STREAM_ROW && stream !== undefined) {
-      return stream.serve(req, headers(requestId, session));
+      return stream.serve(req, headers(requestId, hint));
     }
     return fail(`${name} has no answer for ${req.method} ${url.pathname}`);
   };

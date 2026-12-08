@@ -960,4 +960,53 @@ describe("the expected account", () => {
     expect(f.calls).toEqual([]);
     expect((await f.fetch("https://x.invalid/api/jobs/a")).status).toBe(200);
   });
+
+  // A Public row reads no account (the binder's accountExpected and admit).
+  describe("on a Public row", () => {
+    const publicFake = () =>
+      createFakeServer({
+        endpoints,
+        wireVersion: WIRE,
+        errorCodes,
+        account: HINT_A,
+        setsCredential: ["users.register"],
+        publicRows: ["home.read", "users.register"],
+      });
+    it.each([
+      ["a read naming the client's account", sf(HINT_A)],
+      ["a read naming another account", sf(HINT_B)],
+      ["a read naming none", undefined],
+    ])("delivers %s with no Account-Hint", async (_, sent) => {
+      const f = publicFake();
+      f.answer(home, { title: "Home" });
+      const r = await f.fetch("https://x.invalid/api/", {
+        headers: sent === undefined ? new Headers() : expectHeader(sent),
+      });
+      expect(r.status).toBe(200);
+      expect(r.headers.has("Account-Hint")).toBe(false);
+    });
+    it("lets a client expecting A sign out, naming the empty hint", async () => {
+      const f = publicFake();
+      f.answer(register, { id: "u", name: "Una" }, { accountHint: "" });
+      const r = await f.fetch("https://x.invalid/api/users", {
+        method: "POST",
+        headers: expectHeader(sf(HINT_A)),
+      });
+      expect(r.status).toBe(201);
+      expect(r.headers.get("Account-Hint")).toBe('""');
+      expect(f.account).toBe("");
+    });
+    it("names no hint on a refusal", async () => {
+      const f = publicFake();
+      f.refuse(register, "taken", { status: 409 });
+      const r = await f.fetch("https://x.invalid/api/users", { method: "POST" });
+      expect(r.status).toBe(409);
+      expect(r.headers.has("Account-Hint")).toBe(false);
+    });
+    it("refuses a publicRows name with no row", () => {
+      expect(() =>
+        createFakeServer({ endpoints, wireVersion: WIRE, publicRows: ["nothing.here"] }),
+      ).toThrow(/publicRows names no row nothing\.here/);
+    });
+  });
 });

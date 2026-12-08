@@ -31,7 +31,7 @@ func TestTwoContentTypesAreRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newDecodeAPI(t, decodeDoc(t))
-			r := request(http.MethodPost, "/api/items", validItem, "Content-Type", order[0])
+			r := request(http.MethodPost, "/api/items", validItem, hNoExp, "1", "Content-Type", order[0])
 			r.Header.Add("Content-Type", order[1])
 			rec := answer(d.api, r)
 			if rec.Code != http.StatusUnsupportedMediaType || d.body != nil {

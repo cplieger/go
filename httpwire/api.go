@@ -109,7 +109,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rt, ok := h.(*route); ok && !headToCredential(r, rt) {
 		cw.hint.setsCredential = rt.ep.SetsCredential
 		m := markOf(r)
-		m.set(stageWire, nil)
+		m.set(stageWire)
 		m.unkeyed = !rt.ep.Keyed
 		if s := a.scripts[rt.ep.Name]; s != nil {
 			markRan(r)
@@ -165,9 +165,10 @@ func (a *API) allowed(r *http.Request) string {
 }
 
 // rowHandler is ep's handler under the binder's order: the cross-origin
-// check on a write, the guard, the principal's credential, the key rate, the held-request cap, then the
-// wire version on a write, decoding and the handler. So a refused
-// principal is never decoded and a key over its rate costs no decode.
+// check on a write, admission, the expected account, the key rate, the
+// held-request cap, then the wire version on a write, decoding and the
+// handler. So a refused principal is never decoded and a key over its
+// rate costs no decode.
 func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	h := a.decoded(ep, b)
 	if isWrite(ep.Method) {
@@ -179,16 +180,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	if admitsKey(ep.Access.Class) {
 		h = a.keyRate(h)
 	}
-	h = a.scoped(ep, h)
-	switch {
-	case ep.Access.Class == Public && a.o.guard == nil:
-		h = a.anonymous(a.expected(ep, h))
-	default:
-		h = a.expected(ep, h)
-		if a.o.guard != nil {
-			h = guarded(a.o.guard, ep, a.table.Catalog, a.table.Schemes, h)
-		}
-	}
+	h = a.admit(ep, a.expected(ep, h))
 	if isWrite(ep.Method) {
 		h = httpserver.CrossOrigin(h, a.table.Catalog.Responder())
 	}
@@ -560,50 +552,22 @@ func (a *API) expected(ep *Endpoint, next http.Handler) http.Handler {
 	})
 }
 
-// anonymous hands next the request with every credential it carries
-// removed: Cookie, Authorization and each table Scheme's header. A Public
-// row of an API with no guard runs so, since its principal is none.
-func (a *API) anonymous(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.Clone(r.Context())
-		deleteFold(r.Header, "Cookie")
-		deleteFold(r.Header, "Authorization")
-		for _, s := range a.table.Schemes {
-			if s.Kind == SchemeAPIKeyHeader {
-				deleteFold(r.Header, s.Param)
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// principalKind is what Account-Expect is compared with: "" names no
-// principal, a session its own hint, and another principal, such as an API
-// key, has no hint any expectation could name.
-type principalKind uint8
-
-const (
-	principalNone principalKind = iota
-	principalSession
-	principalOther
-)
-
-// accountExpected resolves the request's principal and reports whether its
-// Account-Expect passes, answering account_mismatch when it does not: a
-// malformed or repeated field, one naming another account, any present
-// field for a principal that is neither a session nor none, and none on a
-// write by a session or to a SetsCredential row. So a screen built for one
-// account never acts as another.
+// accountExpected reports whether the request's Account-Expect passes for
+// its admitted session or key, answering account_mismatch when it does
+// not: a malformed or repeated field, one naming another account, any
+// present field for a key, and none on a write by a session or to a
+// SetsCredential row. So a screen built for one account never acts as
+// another. A Public row reads no account, so it checks nothing there.
 func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoint) bool {
-	hint, kind, ok := a.resolveHint(w, r, ep)
-	if !ok {
-		return false
+	if ep.Access.Class == Public {
+		return true
 	}
+	p := PrincipalOf(r.Context())
 	vs := headerValues(r.Header, headerAccountExpect)
-	ok = len(vs) == 0 && (!isWrite(ep.Method) || kind != principalSession && !ep.SetsCredential)
+	ok := len(vs) == 0 && (!isWrite(ep.Method) || p.kind != ShapeSession && !ep.SetsCredential)
 	if len(vs) == 1 {
 		got, parsed := parseSFString(strings.Trim(vs[0], " \t"))
-		ok = parsed && (kind == principalSession && got == hint || kind == principalNone && got == "")
+		ok = parsed && p.kind == ShapeSession && got == p.hint
 	}
 	if !ok {
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeAccountMismatch, Message: "the request was built for another account than the one signed in"})
@@ -611,58 +575,12 @@ func (a *API) accountExpected(w http.ResponseWriter, r *http.Request, ep *Endpoi
 	return ok
 }
 
-// resolveHint answers the principal's hint and kind, from the guard's
-// AccountHint and Shape, and makes the hint, "" for any principal but a
-// session, the answer's Account-Hint. With no guard every request has no
-// principal. A session with an empty or unprintable hint is the Guard's bug:
-// it answers internal_not_run and reports false.
-func (a *API) resolveHint(w http.ResponseWriter, r *http.Request, ep *Endpoint) (hint string, kind principalKind, ok bool) {
-	g := a.o.guard
-	if g != nil {
-		hint, session := g.AccountHint(r)
-		switch {
-		case session && !isAccountHint(hint):
-			a.log().ErrorContext(r.Context(), "httpwire: Guard.AccountHint answered a session with a hint that is not 128 bits of base64url", "row", ep.Name)
-			a.table.Catalog.WriteError(w, r, &Error{Code: codeNotRun})
-			return "", principalNone, false
-		case session:
-			hintOf(r).resolve(hint)
-			return hint, principalSession, true
-		case g.Shape(r).Principal != ShapeAnonymous:
-			kind = principalOther
-		}
-	}
-	hintOf(r).resolve("")
-	return "", kind, true
-}
-
-// scoped carries the admitted request's credential and cursor owner in its
-// context, refusing, as the wiring bug it is, a row whose class is not
-// Public where either answers "", so nothing is ever bound to "".
-func (a *API) scoped(ep *Endpoint, next http.Handler) http.Handler {
-	public := ep.Access.Class == Public
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s := &scope{api: a, ep: ep, public: public}
-		if !public {
-			s.credential, s.owner = a.o.credential(r), a.o.cursorOwner(r)
-			for _, got := range []struct{ value, name string }{{s.credential, "WithCredential"}, {s.owner, "WithCursorOwner"}} {
-				if got.value == "" {
-					a.log().ErrorContext(r.Context(), "httpwire: "+got.name+" answered \"\" for an admitted request on a row whose class is not Public", "row", ep.Name)
-					a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
-					return
-				}
-			}
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), scopeKey{}, s)))
-	})
-}
-
 // keyRate spends one token of the admitted key's bucket; a session or an
 // anonymous request is never counted.
 func (a *API) keyRate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if id, isKey := a.o.keyOf(r); isKey {
-			if wait, ok := a.o.keyRate.Take(id); !ok {
+		if p := PrincipalOf(r.Context()); p.kind == ShapeKey {
+			if wait, ok := a.o.keyRate.Take(p.credential); !ok {
 				a.table.Catalog.WriteError(w, r, &Error{Code: "rate_limited", Message: "this API key is over its request rate", RetryAfter: max(wait, time.Second)})
 				return
 			}
@@ -805,7 +723,7 @@ func (c *newChecker) principal() {
 	for _, need := range []struct {
 		name    string
 		missing bool
-	}{{"WithGuard", c.o.guard == nil}, {"WithCredential", c.o.credential == nil}, {"WithCursorOwner", c.o.cursorOwner == nil}} {
+	}{{"WithGuard", c.o.guard == nil}, {"WithCursorOwner", c.o.cursorOwner == nil}} {
 		if need.missing {
 			c.fail("row %q: a row whose class is not Public needs %s", ep.Name, need.name)
 		}
@@ -831,8 +749,8 @@ func (c *newChecker) guardCodes() {
 
 func (c *newChecker) keyRate() {
 	switch o := c.o; {
-	case o.keyRateSet && (o.keyRate == nil || o.keyOf == nil):
-		c.fail("WithKeyRate needs a limiter and a key function")
+	case o.keyRateSet && o.keyRate == nil:
+		c.fail("WithKeyRate needs a limiter")
 	case !o.keyRateSet:
 		if ep := c.firstRow(func(ep *Endpoint) bool { return admitsKey(ep.Access.Class) }); ep != nil {
 			c.fail("row %q: a row whose class admits a key needs WithKeyRate", ep.Name)
@@ -846,7 +764,10 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 		c.fail("row %q: a Held row needs WithHold", ep.Name)
 	}
 	if ep.SetsCredential && ep.Access.Class == Public && o.guard == nil {
-		c.fail("row %q: a Public SetsCredential row needs WithGuard, which resolves the session its answer replaces", ep.Name)
+		c.fail("row %q: a Public SetsCredential row needs WithGuard", ep.Name)
+	}
+	if _, ok := o.guard.(PersonGuard); !ok && o.guard != nil && len(ep.PersonActions) > 0 && !ep.Access.PersonOnly {
+		c.fail("row %q: a row listing PersonActions without PersonOnly needs a Guard implementing PersonGuard", ep.Name)
 	}
 	if ep.Keyed && o.hold == nil {
 		c.fail("row %q: a Keyed row needs WithHold, which holds its join waiters", ep.Name)

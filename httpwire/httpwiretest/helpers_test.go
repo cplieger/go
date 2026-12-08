@@ -223,8 +223,7 @@ func newFixture(t testing.TB, personal bool) *fixture {
 	f.api, err = httpwire.New(f.table(personal), f.bindings(),
 		httpwire.WithSchema(doc),
 		httpwire.WithGuard(fixtureGuard{f.catalog}),
-		httpwire.WithCredential(func(r *http.Request) string { c, _ := principalOf(r); return c }),
-		httpwire.WithCursorOwner(func(r *http.Request) string { _, o := principalOf(r); return o }),
+		httpwire.WithCursorOwner(fixtureOwner),
 		httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		httpwire.WithFeed(fixtureFeed{}),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: f.store}), allowKeyed(),
@@ -325,7 +324,7 @@ func (f *fixture) bindings() []httpwire.Binding {
 
 // account is the account behind a request's credential.
 func account(ctx context.Context) string {
-	_, a, _ := strings.Cut(httpwire.CredentialOf(ctx), ":")
+	_, a, _ := strings.Cut(httpwire.PrincipalOf(ctx).Credential(), ":")
 	return a
 }
 
@@ -342,7 +341,7 @@ func (f *fixture) mine(ctx context.Context, _ jobsCall) (jobsAnswer, error) {
 // all pages every job forward, the same for every caller.
 func (f *fixture) all(ctx context.Context, c pageCall) (httpwire.List[job], error) {
 	f.mu.Lock()
-	f.seen[httpwire.CredentialOf(ctx)]++
+	f.seen[httpwire.PrincipalOf(ctx).Credential()]++
 	f.mu.Unlock()
 	start := 0
 	if c.Position != nil {
@@ -422,17 +421,24 @@ func principalOf(r *http.Request) (credential, owner string) {
 	return "", ""
 }
 
-// fixtureGuard admits a session on Session rows and anyone on Public ones.
+// fixtureGuard admits the Principal header's session or key on a row that
+// is not Public, refusing anyone else with auth_required, and Anonymous on
+// a Public row.
 type fixtureGuard struct{ catalog *httpwire.Catalog }
 
-func (g fixtureGuard) Wrap(ep *httpwire.Endpoint, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ep.Access.Class != httpwire.Public && g.Shape(r).Principal != httpwire.ShapeSession {
-			g.catalog.WriteError(w, r, &httpwire.Error{Code: "auth_required", Message: "sign in"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+func (fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	if a.Class == httpwire.Public {
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	}
+	p := strings.Fields(r.Header.Get("Principal"))
+	cred, _ := principalOf(r)
+	switch {
+	case len(p) == 2 && p[0] == "session":
+		return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hintOf(p[1]), "u:"+p[1]), "session")
+	case len(p) == 3 && p[0] == "key":
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(cred, p[2]), "key")
+	}
+	return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required", Message: "sign in"}, `Cookie realm="fixture"`)
 }
 
 func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
@@ -445,15 +451,11 @@ func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
 	return []httpserver.ErrorCode{"auth_required"}
 }
 
-func (fixtureGuard) Shape(r *http.Request) httpwire.Shape {
-	p := strings.Fields(r.Header.Get("Principal"))
-	switch {
-	case len(p) == 2 && p[0] == "session":
-		return httpwire.Shape{Principal: httpwire.ShapeSession}
-	case len(p) == 3 && p[0] == "key":
-		return httpwire.Shape{Principal: httpwire.ShapeKey, Scopes: []string{p[2]}}
+func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
+	if scope, ok := p.Ext().(string); ok && p.Kind() == httpwire.ShapeKey {
+		return httpwire.Shape{Principal: httpwire.ShapeKey, Scopes: []string{scope}}
 	}
-	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
+	return httpwire.Shape{Principal: p.Kind()}
 }
 
 func (fixtureGuard) Shapes() []httpwire.Shape {
@@ -461,11 +463,13 @@ func (fixtureGuard) Shapes() []httpwire.Shape {
 }
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
 
-func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
-	if p := strings.Fields(r.Header.Get("Principal")); len(p) == 2 && p[0] == "session" {
-		return hintOf(p[1]), true
+// fixtureOwner is the cursor owner the fixture's principal names: a
+// session's account, a key's credential.
+func fixtureOwner(p httpwire.Principal) string {
+	if owner, ok := p.Ext().(string); ok && p.Kind() == httpwire.ShapeSession {
+		return owner
 	}
-	return "", false
+	return p.Credential()
 }
 
 // hintOf is account's session hint: 128 bits of base64url, as access mints
@@ -473,14 +477,6 @@ func (fixtureGuard) AccountHint(r *http.Request) (string, bool) {
 func hintOf(account string) string {
 	sum := sha256.Sum256([]byte(account))
 	return base64.RawURLEncoding.EncodeToString(sum[:16])
-}
-func (fixtureGuard) Person(context.Context) error { return nil }
-
-func (fixtureGuard) Scheme(r *http.Request) string {
-	if strings.HasPrefix(r.Header.Get("Principal"), "key") {
-		return "key"
-	}
-	return "session"
 }
 
 type fixtureFeed struct{}

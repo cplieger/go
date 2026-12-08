@@ -100,25 +100,36 @@ func acceptKey(t *testing.T, c *apiCase) {
 // handler compares no tag.
 const fixtureIfMatch = `"0000000000000000.0"`
 
-// fixtureGuard admits everyone; it carries the fixture guard's codes.
-type fixtureGuard struct{}
+// fixtureGuard admits a session by the request's Scheme header ("session"
+// when absent), a key when it names "key", and Anonymous on a Public row;
+// the credential is the Credential header, else credential, else
+// "s:fixture". It carries the fixture guard's codes and passes every
+// person action.
+type fixtureGuard struct{ credential string }
 
-func (fixtureGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler { return next }
-func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode            { return guardCodes(a) }
+func (g fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	scheme := cmp.Or(r.Header.Get("Scheme"), "session")
+	cred := cmp.Or(r.Header.Get("Credential"), g.credential, "s:fixture")
+	switch {
+	case a.Class == httpwire.Public:
+		return httpwire.Admitted(r.Context(), httpwire.Anonymous(), "")
+	case scheme == "key":
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal(cred, nil), scheme)
+	}
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal(cred, hintA, nil), scheme)
+}
 
-func (fixtureGuard) Shape(*http.Request) httpwire.Shape {
-	return httpwire.Shape{Principal: httpwire.ShapeAnonymous}
+func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return guardCodes(a) }
+func (fixtureGuard) Person(context.Context, string) error           { return nil }
+
+func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
+	return httpwire.Shape{Principal: p.Kind()}
 }
 
 func (fixtureGuard) Shapes() []httpwire.Shape {
-	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}}
+	return []httpwire.Shape{{Principal: httpwire.ShapeAnonymous}, {Principal: httpwire.ShapeSession}, {Principal: httpwire.ShapeKey}}
 }
 func (fixtureGuard) Admits(httpwire.Shape, httpwire.Access) bool { return true }
-func (fixtureGuard) AccountHint(*http.Request) (string, bool)    { return "", false }
-func (fixtureGuard) Person(context.Context) error                { return nil }
-
-// Scheme is the request's Scheme header, else "session".
-func (fixtureGuard) Scheme(r *http.Request) string { return cmp.Or(r.Header.Get("Scheme"), "session") }
 
 type fixtureFeed struct{}
 
@@ -169,9 +180,8 @@ func fixtureOptions(t *testing.T) map[string]httpwire.Option {
 	return map[string]httpwire.Option{
 		"schema":      httpwire.WithSchema(apiDoc(t)),
 		"guard":       httpwire.WithGuard(fixtureGuard{}),
-		"credential":  httpwire.WithCredential(func(*http.Request) string { return "s:fixture" }),
-		"cursorOwner": httpwire.WithCursorOwner(func(*http.Request) string { return "u:fixture" }),
-		"keyRate":     httpwire.WithKeyRate(limiter, func(*http.Request) (string, bool) { return "", false }),
+		"cursorOwner": httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:fixture" }),
+		"keyRate":     httpwire.WithKeyRate(limiter),
 		"hold":        httpwire.WithHold(func(next http.Handler) http.Handler { return next }),
 		"floor": httpwire.WithClientFloor(httpwire.ClientFloor{
 			Below:   func(string) bool { return false },
@@ -230,6 +240,23 @@ func serve(api http.Handler, method, target, body string) *httptest.ResponseReco
 	if method != http.MethodGet && method != http.MethodHead {
 		r.Header.Set("Content-Type", "application/json")
 	}
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, r)
+	return rec
+}
+
+// serveSession is serve for a write by the fixture session, which names
+// its account in Account-Expect.
+func serveSession(api http.Handler, method, target, body string) *httptest.ResponseRecorder {
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	r := httptest.NewRequest(method, target, rd)
+	if method != http.MethodGet && method != http.MethodHead {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	expectSession(r)
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, r)
 	return rec
@@ -317,4 +344,20 @@ func bindHandler(name string, h http.Handler) httpwire.Binding {
 		h.ServeHTTP(w, r)
 		return nil
 	})
+}
+
+// expectSession sets the Account-Expect a client sends with a write built
+// for the fixture session, unless r names its own, asks for none
+// (No-Expect) or runs as a key or anonymously; a test serving a session
+// row's write calls it.
+func expectSession(r *http.Request) {
+	h := r.Header
+	switch {
+	case r.Method == http.MethodGet || r.Method == http.MethodHead,
+		h.Values("Account-Expect") != nil, h.Get("No-Expect") != "",
+		h.Get("Scheme") == "key", h.Get("Principal") == "key", h.Get("Key-Id") != "", h.Get("X-Key") != "",
+		h.Get("Hint-Answer") == "anon":
+		return
+	}
+	h.Set("Account-Expect", fixtureExpect)
 }

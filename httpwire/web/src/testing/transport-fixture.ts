@@ -88,7 +88,8 @@ function endpoints(): GeneratedEndpoints {
     if (decode === undefined) {
       throw new Error(`transport fixture: row ${row.name} has no decoder`);
     }
-    out[row.name] = { ...row, decode };
+    const { public: _public, ...ep } = row;
+    out[row.name] = { ...ep, decode };
   }
   return out;
 }
@@ -232,6 +233,7 @@ export function serveTransportCase(c: TransportCase): ServedCase {
     createFakeServer({
       ...fixture,
       setsCredential: ["session.change"],
+      publicRows: TRANSPORT_SOURCE.rows.filter((r) => r.public === true).map((r) => r.name),
       ...(account === undefined ? {} : { account }),
     });
   const answer = (a: TransportAnswer, req: Request, account?: string): Promise<Response> => {

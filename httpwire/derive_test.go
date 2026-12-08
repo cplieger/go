@@ -272,7 +272,8 @@ func TestUnionOfEachRow(t *testing.T) {
 		}, everyRow),
 		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
 		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
-		"auth.sso":    join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow),
+		// A Public row reads no account, so account_mismatch is not in its union.
+		"auth.sso": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow[:len(everyRow)-1]),
 	}
 	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
 	if err != nil {

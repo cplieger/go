@@ -148,15 +148,13 @@ type Catalog struct {
 	specs map[httpserver.ErrorCode]Spec
 }
 
-// NewCatalog returns the catalog of httpwire's own codes, every code of
-// httpserver.CodeSpecs, and specs: the app's own codes and those of the
-// libraries it serves, and its words or detail type for a built-in code. It
-// refuses a code outside the grammar, a status outside 400 to 599, a
-// remediation that is empty, over 4 KiB or more than one line of valid
-// UTF-8, PreLookup without NoEffect, a Detail that is not a struct or sits on
-// internal_error, a RetryAfter under a second or on a code that is not a
-// NoEffect 503, and a built-in code given another status, NoEffect,
-// PreLookup or RetryAfter. Every refusal is named in the one error.
+// NewCatalog returns the catalog of httpwire's and httpserver's codes plus
+// specs: the app's and its libraries' codes, and new words or a detail type
+// for a built-in one. It refuses a code outside the grammar, a status
+// outside 400 to 599, a remediation empty, over 4 KiB or not one line of
+// valid UTF-8, PreLookup without NoEffect, a Detail that is no struct or
+// sits on internal_error, a RetryAfter under a second or off a NoEffect 503,
+// and a built-in code given other flags, status or delay, all in one error.
 func NewCatalog(specs map[httpserver.ErrorCode]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs()}
 	var errs []error
@@ -281,7 +279,6 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	if m == nil && aw != nil {
 		m = markOf(aw.r)
 	}
-	m.latch()
 	switch {
 	case (env.Code == codeNotRun || c.PreLookup(env.Code)) && m.mayHaveRun(env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)

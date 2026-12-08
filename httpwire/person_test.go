@@ -14,30 +14,32 @@ import (
 	"github.com/cplieger/go/httpwire"
 )
 
-type principalKey struct{}
-
 // personName64 is a name at the 64-byte bound of the reason that carries it.
 var personName64 = strings.Repeat("p", 64)
 
-// personGuard admits every request, keeping its Principal header for
-// Person: a fresh session and the socket are persons, a stale session
-// needs a step-up, and a key never is.
+// personGuard admits the Principal header's principal: "key" as a key,
+// refused on a PersonOnly row with person_required, and any other as a
+// session carrying the header in its own value, for Person: a fresh
+// session and the socket are persons, a stale session needs a step-up.
 type personGuard struct{ fixtureGuard }
 
-func (personGuard) Wrap(_ *httpwire.Endpoint, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, r.Header.Get("Principal"))))
-	})
+func (personGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) httpwire.Admission {
+	p := r.Header.Get("Principal")
+	switch {
+	case p == "key" && a.PersonOnly:
+		return httpwire.Refuse(httpwire.KeyPrincipal("k:x", nil), &httpwire.Error{Code: "person_required", Message: "an API key cannot do this"}, "")
+	case p == "key":
+		return httpwire.Admitted(r.Context(), httpwire.KeyPrincipal("k:x", nil), "key")
+	}
+	return httpwire.Admitted(r.Context(), httpwire.SessionPrincipal("s:x", hintA, p), "session")
 }
 
-func (personGuard) Person(ctx context.Context) error {
-	switch p, _ := ctx.Value(principalKey{}).(string); p {
+func (personGuard) Person(ctx context.Context, _ string) error {
+	switch p, _ := httpwire.PrincipalOf(ctx).Ext().(string); p {
 	case "fresh session", "socket":
 		return nil
 	case "stale session":
 		return &httpwire.Error{Code: "auth_recent_auth_required", Message: "sign in again"}
-	case "key":
-		return &httpwire.Error{Code: "person_required", Message: "an API key cannot do this"}
 	case "stray code":
 		return &httpwire.Error{Code: "job_busy", Message: "busy"}
 	}
@@ -48,17 +50,18 @@ func (personGuard) Person(ctx context.Context) error {
 // person action inside, and a whole-row PersonOnly row.
 func personTable(t *testing.T) *httpwire.Table {
 	t.Helper()
+	keyed := httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session", "key"}, Scope: "operate"}
 	return &httpwire.Table{
-		Schemes: fixtureSchemes(),
+		Schemes: append(fixtureSchemes(), keyScheme),
 		Prefix:  "/api", Catalog: fixtureCatalog(t),
 		Endpoints: []httpwire.Endpoint{
 			{
 				Name: "archive.export", Method: http.MethodPost, Path: "/archive", Summary: "Export an archive", Description: "Export an archive.",
-				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: session, PersonActions: []string{"accounts_archive"},
+				Kind: httpwire.Raw, ContentTypes: []string{"application/zip"}, Access: keyed, PersonActions: []string{"accounts_archive"},
 			},
 			{
 				Name: "settings.save", Method: http.MethodPost, Path: "/settings", Summary: "Save settings", Description: "Save settings.",
-				Access: session, PersonActions: []string{"secret_retarget", "person_setting", personName64},
+				Access: keyed, PersonActions: []string{"secret_retarget", "person_setting", personName64},
 			},
 			{
 				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate a key", Description: "Rotate a key.",
@@ -102,8 +105,8 @@ func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
 		httpwire.Bind("keys.rotate", inRow),
 	}, append([]httpwire.Option{
 		httpwire.WithSchema(doc), httpwire.WithGuard(personGuard{}),
-		httpwire.WithCredential(func(*http.Request) string { return "s:x" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:x" }),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:x" }),
+		httpwire.WithKeyRate(fixtureLimiter(t)),
 	}, opts...)...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -130,7 +133,7 @@ func TestRequirePersonRefusals(t *testing.T) {
 		"an action the row lacks":       {"fresh session", "/api/settings", "admin_account", 500, "internal_error", "", true},
 		"PersonOnly row, recent":        {"fresh session", "/api/keys/rotate", "key_rotate", 204, "", "", false},
 		"PersonOnly row, past window":   {"stale session", "/api/keys/rotate", "key_rotate", 403, "auth_recent_auth_required", "", false},
-		"PersonOnly row, a key":         {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "key_rotate", false},
+		"PersonOnly row, a key":         {"key", "/api/keys/rotate", "key_rotate", 403, "person_required", "", false},
 		"a guard error":                 {"nobody", "/api/settings", "secret_retarget", 500, "internal_error", "", true},
 		"a guard code off the union":    {"stray code", "/api/settings", "secret_retarget", 500, "internal_error", "", true},
 	} {
@@ -146,6 +149,13 @@ func TestRequirePersonRefusals(t *testing.T) {
 				if env := envelopeOf(t, rec); env.Code != tc.code || env.Reason != tc.reason {
 					t.Errorf("answered %q reason %q, want %q reason %q", env.Code, env.Reason, tc.code, tc.reason)
 				}
+			}
+			if tc.path == "/api/keys/rotate" && tc.principal == "key" {
+				// The Guard refused the key at admission, so the row did not run.
+				if len(pc.got) != 0 {
+					t.Errorf("RequirePerson ran %d times, want none", len(pc.got))
+				}
+				return
 			}
 			if len(pc.got) != 1 {
 				t.Fatalf("RequirePerson ran %d times, want once", len(pc.got))

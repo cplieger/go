@@ -315,3 +315,29 @@ func TestTagTypeIsGone(t *testing.T) {
 		}
 	}
 }
+
+// The Guard returns a value the binder writes: it holds no writer and no
+// next handler, the principal it admits carries the credential, hint and
+// owner, and the Shape and Person parts are optional interfaces.
+func TestTheWrappingGuardIsGone(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{
+		"guarded", "guardWriter", "handlerMark.enter", "handlerMark.latch", "stageGuard",
+		"WithCredential", "CredentialOf", "CursorOwnerOf", "API.resolveHint", "principalKind",
+	} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+	guard := reflect.TypeFor[httpwire.Guard]()
+	for _, method := range []string{"Wrap", "Shape", "Shapes", "Admits", "AccountHint", "Scheme", "Person"} {
+		if _, ok := guard.MethodByName(method); ok {
+			t.Errorf("Guard still has %s", method)
+		}
+	}
+	for _, file := range []string{"guard_latch_test.go", "guard_copies_test.go"} {
+		if _, err := os.Stat(file); err == nil {
+			t.Errorf("%s is still present", file)
+		}
+	}
+}

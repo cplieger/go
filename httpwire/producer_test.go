@@ -49,6 +49,7 @@ func post(t *testing.T, cl *http.Client, url string) (int, []byte, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expectSession(req)
 	resp, err := cl.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -107,13 +108,13 @@ func TestASetsCredentialAnswerWaitsForTheProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Account-Expect", `""`)
+	expectSession(req)
 	resp, err := cl.Do(req)
 	if err != nil {
 		t.Fatalf("the client read no answer: %v", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusInternalServerError || resp.Header.Get("Set-Cookie") != "" || resp.Header.Get("Account-Hint") != `""` {
+	if resp.StatusCode != http.StatusInternalServerError || resp.Header.Get("Set-Cookie") != "" || resp.Header.Get("Account-Hint") != fixtureExpect {
 		t.Errorf("answered %d Set-Cookie %q Account-Hint %q, want 500 with no cookie and the old hint", resp.StatusCode, resp.Header.Get("Set-Cookie"), resp.Header.Get("Account-Hint"))
 	}
 }
@@ -199,6 +200,7 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			expectSession(req)
 			resp, err := cl.Do(req)
 			if err != nil {
 				t.Fatalf("the client read no answer: %v", err)
@@ -253,6 +255,7 @@ func TestAHeadWaitsForTheProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expectSession(req)
 	resp, err := srv.Client().Do(req)
 	if err == nil {
 		defer resp.Body.Close()

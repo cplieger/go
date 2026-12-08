@@ -15,9 +15,7 @@ type options struct {
 	guard       Guard
 	feed        feedPosition
 	keyRate     *httpserver.KeyedRateLimiter
-	keyOf       func(*http.Request) (string, bool)
-	credential  func(*http.Request) string
-	cursorOwner func(*http.Request) string
+	cursorOwner func(Principal) string
 	hold        func(http.Handler) http.Handler
 	floor       *ClientFloor
 	sealer      *sealed.Sealer
@@ -57,25 +55,19 @@ func WithGuard(g Guard) Option {
 	return func(o *options) { o.guard = g }
 }
 
-// WithCredential names the session or key a request came with, which
-// idempotency keys, sealed handles and the held-request cap are scoped to.
-// New requires it when a row's class is not Public.
-func WithCredential(fn func(*http.Request) string) Option {
-	return func(o *options) { o.credential = fn }
-}
-
-// WithCursorOwner names the owner a list cursor is bound to: one answer for
-// every session of one person. New requires it when a row's class is not
-// Public.
-func WithCursorOwner(fn func(*http.Request) string) Option {
+// WithCursorOwner names the owner a list cursor is bound to from the
+// admitted principal: one answer for every session of one person. New
+// requires it when a row's class is not Public; "" answers
+// internal_not_run.
+func WithCursorOwner(fn func(Principal) string) Option {
 	return func(o *options) { o.cursorOwner = fn }
 }
 
-// WithKeyRate takes one token from l per admitted request whose principal
-// key answers as an API key. New requires it when a row's class admits a
-// key, and refuses it with a nil l or key.
-func WithKeyRate(l *httpserver.KeyedRateLimiter, key func(*http.Request) (string, bool)) Option {
-	return func(o *options) { o.keyRate, o.keyOf, o.keyRateSet = l, key, true }
+// WithKeyRate takes one token from l per admitted key principal, under its
+// credential. New requires it when a row's class admits a key, and refuses
+// a nil l.
+func WithKeyRate(l *httpserver.KeyedRateLimiter) Option {
+	return func(o *options) { o.keyRate, o.keyRateSet = l, true }
 }
 
 // WithHold wraps every Held row's handler and every Keyed row's join waiter,

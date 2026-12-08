@@ -35,7 +35,7 @@ var (
 	}
 	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
 	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
-	everyRowUnion = []httpserver.ErrorCode{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod, codeAccountMismatch}
+	everyRowUnion = []httpserver.ErrorCode{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
@@ -148,6 +148,8 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 		u.add(guardCodes(cloneAccess(ep.Access))...)
 	}
 	u.add(everyRowUnion...)
+	// A Public row reads no account, so it never answers account_mismatch.
+	u.addIf(ep.Access.Class != Public, codeAccountMismatch)
 	return u.list
 }
 

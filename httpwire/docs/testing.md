@@ -18,7 +18,7 @@ Contract never compares a refusal's `request_id` with its `X-Request-Id`, becaus
 
 Each case's request carries its own principal, built by the test. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
 
-`WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard gives them two shapes or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
+`WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard, which must implement `httpwire.ShapeGuard`, gives the two principals it admits two shapes, or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
 
 ## AccessMatrix
 
@@ -37,7 +37,7 @@ Each case's request carries its own principal, built by the test. A HEAD answer'
 | `Session` on a `RecentAuth` row | `auth_recent_auth_required` |
 | any other | the guard admits it as the credential's principal (a session or a key holding exactly its scopes), and the binder does not refuse that account; a refusal of the bodiless request itself passes |
 
-Each refusal must come at the catalog's status, and a 401 must carry `WWW-Authenticate`. A row's `Scope` is checked only where the row names one, a session's before its step-up, and `RecentAuth` steps up sessions only. A row the guard answers without running it fails as not served, and a table `New` refuses fails at once. The package's own test serves nine: no credential, a session and a recently authenticated session whose role grants every scope, a session whose role grants none, keys holding `read`, `read` and `operate`, and every scope, a key of a scope no row names, and a revoked key. A credential's `Scopes` list every scope it passes, those its scopes imply included.
+Each refusal must come at the catalog's status, and a 401 must carry `WWW-Authenticate`. A row's `Scope` is checked only where the row names one, a session's before its step-up, and `RecentAuth` steps up sessions only. The guard must implement `httpwire.ShapeGuard`, whose `Shape` names each admitted principal, and a table `New` refuses fails at once. The package's own test serves nine: no credential, a session and a recently authenticated session whose role grants every scope, a session whose role grants none, keys holding `read`, `read` and `operate`, and every scope, a key of a scope no row names, and a revoked key. A credential's `Scopes` list every scope it passes, those its scopes imply included.
 
 ## Sentinels
 

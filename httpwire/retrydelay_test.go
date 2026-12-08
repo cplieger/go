@@ -59,15 +59,10 @@ func TestWriteErrorRetryDelay(t *testing.T) {
 
 // unknownGuard answers every request accounts_unavailable, as a Guard does
 // when its account store cannot answer, naming no delay of its own.
-type unknownGuard struct {
-	fixtureGuard
-	cat *httpwire.Catalog
-}
+type unknownGuard struct{ fixtureGuard }
 
-func (g unknownGuard) Wrap(*httpwire.Endpoint, http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		g.cat.WriteError(w, r, &httpwire.Error{Code: "accounts_unavailable", Message: "the account store cannot answer"})
-	})
+func (unknownGuard) Admit(*http.Request, string, httpwire.Access, bool) httpwire.Admission {
+	return httpwire.Unknown()
 }
 
 func (unknownGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
@@ -103,7 +98,7 @@ func TestStoreCodesReachTheWireWithTheirDelay(t *testing.T) {
 	})
 	t.Run("a Guard's accounts_unavailable carries the catalog's delay", func(t *testing.T) {
 		c := newCase(t)
-		c.opts["guard"] = httpwire.WithGuard(unknownGuard{cat: c.tb.Catalog})
+		c.opts["guard"] = httpwire.WithGuard(unknownGuard{})
 		rec := serve(c.mustBuild(t), http.MethodGet, "/api/jobs/abc", "")
 		if env := envelopeOf(t, rec); rec.Code != http.StatusServiceUnavailable || env.Code != "accounts_unavailable" || env.RetryAfterMS != 5000 || rec.Header().Get("Retry-After") != "5" {
 			t.Errorf("answer %d %s retry_after_ms %d Retry-After %q; want 503 accounts_unavailable, 5000 and 5", rec.Code, env.Code, env.RetryAfterMS, rec.Header().Get("Retry-After"))

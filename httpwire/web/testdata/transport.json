@@ -134,23 +134,26 @@
     },
     {
       "name": "events.wait",
+      "public": true,
       "method": "GET",
       "path": "/api/events/wait",
-      "codes": ["account_mismatch", "held_limit"],
+      "codes": ["held_limit"],
       "statuses": [200, 204]
     },
     {
       "name": "files.read",
+      "public": true,
       "method": "GET",
       "path": "/api/files/{id}",
-      "codes": ["account_mismatch", "not_found"],
+      "codes": ["not_found"],
       "statuses": [200]
     },
     {
       "name": "session.change",
+      "public": true,
       "method": "POST",
       "path": "/api/session",
-      "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
+      "codes": ["bad_body", "wire_mismatch"],
       "statuses": [200]
     }
   ],
@@ -989,9 +992,9 @@
             "body": "none"
           }
         },
-        "codes": ["account_mismatch", "held_limit"],
-        "noEffect": ["account_mismatch", "held_limit"],
-        "preLookup": ["account_mismatch", "held_limit"]
+        "codes": ["held_limit"],
+        "noEffect": ["held_limit"],
+        "preLookup": ["held_limit"]
       },
       "exchanges": [
         {
@@ -1034,9 +1037,9 @@
             "body": "none"
           }
         },
-        "codes": ["account_mismatch", "held_limit"],
-        "noEffect": ["account_mismatch", "held_limit"],
-        "preLookup": ["account_mismatch", "held_limit"]
+        "codes": ["held_limit"],
+        "noEffect": ["held_limit"],
+        "preLookup": ["held_limit"]
       },
       "exchanges": [
         {
@@ -1073,9 +1076,9 @@
             "body": "none"
           }
         },
-        "codes": ["account_mismatch", "held_limit"],
-        "noEffect": ["account_mismatch", "held_limit"],
-        "preLookup": ["account_mismatch", "held_limit"]
+        "codes": ["held_limit"],
+        "noEffect": ["held_limit"],
+        "preLookup": ["held_limit"]
       },
       "exchanges": [
         {
@@ -3504,9 +3507,9 @@
             "types": ["text/plain"]
           }
         },
-        "codes": ["account_mismatch", "not_found"],
-        "noEffect": ["account_mismatch"],
-        "preLookup": ["account_mismatch"]
+        "codes": ["not_found"],
+        "noEffect": [],
+        "preLookup": []
       },
       "exchanges": [
         {
@@ -3588,9 +3591,9 @@
             "types": ["text/plain"]
           }
         },
-        "codes": ["account_mismatch", "not_found"],
-        "noEffect": ["account_mismatch"],
-        "preLookup": ["account_mismatch"],
+        "codes": ["not_found"],
+        "noEffect": [],
+        "preLookup": [],
         "ifNoneMatch": "\"v1\""
       },
       "exchanges": [
@@ -4549,9 +4552,9 @@
             "types": ["text/plain"]
           }
         },
-        "codes": ["account_mismatch", "not_found"],
-        "noEffect": ["account_mismatch"],
-        "preLookup": ["account_mismatch"]
+        "codes": ["not_found"],
+        "noEffect": [],
+        "preLookup": []
       },
       "exchanges": [
         {
@@ -4590,9 +4593,9 @@
             "types": ["text/plain"]
           }
         },
-        "codes": ["account_mismatch", "not_found"],
-        "noEffect": ["account_mismatch"],
-        "preLookup": ["account_mismatch"]
+        "codes": ["not_found"],
+        "noEffect": [],
+        "preLookup": []
       },
       "exchanges": [
         {
@@ -4634,9 +4637,9 @@
             "types": ["text/plain"]
           }
         },
-        "codes": ["account_mismatch", "not_found"],
-        "noEffect": ["account_mismatch"],
-        "preLookup": ["account_mismatch"]
+        "codes": ["not_found"],
+        "noEffect": [],
+        "preLookup": []
       },
       "exchanges": [
         {
@@ -4677,9 +4680,9 @@
             "types": ["text/plain"]
           }
         },
-        "codes": ["account_mismatch", "not_found"],
-        "noEffect": ["account_mismatch"],
-        "preLookup": ["account_mismatch"]
+        "codes": ["not_found"],
+        "noEffect": [],
+        "preLookup": []
       },
       "exchanges": [
         {
@@ -6062,9 +6065,9 @@
           }
         },
         "setsAccount": true,
-        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
-        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
-        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+        "codes": ["bad_body", "wire_mismatch"],
+        "noEffect": ["bad_body", "wire_mismatch"],
+        "preLookup": ["bad_body", "wire_mismatch"]
       },
       "opts": {
         "account": {
@@ -6151,7 +6154,7 @@
       "hint": "AAAAAAAAAAAAAAAAAAAAAA"
     },
     {
-      "name": "a signed-in read of a Public row is delivered",
+      "name": "a signed-in read of a Public row is delivered naming no hint, so the client keeps its last",
       "spec": {
         "method": "GET",
         "path": "/api/events/wait",
@@ -6165,9 +6168,9 @@
             "body": "none"
           }
         },
-        "codes": ["account_mismatch", "held_limit"],
-        "noEffect": ["account_mismatch", "held_limit"],
-        "preLookup": ["account_mismatch", "held_limit"]
+        "codes": ["held_limit"],
+        "noEffect": ["held_limit"],
+        "preLookup": ["held_limit"]
       },
       "opts": {
         "account": {
@@ -6201,7 +6204,7 @@
           "kind": "changed"
         }
       },
-      "hint": "AAAAAAAAAAAAAAAAAAAAAA"
+      "hint": null
     },
     {
       "name": "a refusal written before the principal is resolved names no hint",
@@ -6266,9 +6269,9 @@
           }
         },
         "setsAccount": true,
-        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
-        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
-        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+        "codes": ["bad_body", "wire_mismatch"],
+        "noEffect": ["bad_body", "wire_mismatch"],
+        "preLookup": ["bad_body", "wire_mismatch"]
       },
       "opts": {
         "account": {
@@ -6326,9 +6329,9 @@
           }
         },
         "setsAccount": true,
-        "codes": ["account_mismatch", "bad_body", "wire_mismatch"],
-        "noEffect": ["account_mismatch", "bad_body", "wire_mismatch"],
-        "preLookup": ["account_mismatch", "bad_body", "wire_mismatch"]
+        "codes": ["bad_body", "wire_mismatch"],
+        "noEffect": ["bad_body", "wire_mismatch"],
+        "preLookup": ["bad_body", "wire_mismatch"]
       },
       "opts": {
         "account": {

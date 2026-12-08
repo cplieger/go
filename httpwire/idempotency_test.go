@@ -310,14 +310,8 @@ func buildKeyedDoc(t testing.TB, io httpwire.IdempotencyOptions, edit func(*http
 	}
 	api, err := httpwire.New(tb, kf.bindings(),
 		httpwire.WithSchema(doc),
-		httpwire.WithGuard(fixtureGuard{}),
-		httpwire.WithCredential(func(r *http.Request) string {
-			if c := r.Header.Get("Credential"); c != "" {
-				return c
-			}
-			return "s:a"
-		}),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }),
+		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }),
 		httpwire.WithHold(kf.hold),
 		httpwire.WithIdempotency(io),
 		httpwire.WithLogger(slog.New(kf.log)),
@@ -780,8 +774,8 @@ func retryWith[Q any](t *testing.T) *keyedFixture {
 	})
 	kf.retry = &retry
 	kf.api, err = httpwire.New(tb, kf.bindings(), httpwire.WithSchema(doc),
-		httpwire.WithGuard(fixtureGuard{}), httpwire.WithCredential(func(*http.Request) string { return "s:a" }),
-		httpwire.WithCursorOwner(func(*http.Request) string { return "u:a" }), httpwire.WithHold(kf.hold),
+		httpwire.WithGuard(fixtureGuard{credential: "s:a"}),
+		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:a" }), httpwire.WithHold(kf.hold),
 		httpwire.WithIdempotency(httpwire.IdempotencyOptions{Store: kf.store}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
