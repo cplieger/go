@@ -341,3 +341,14 @@ func TestTheWrappingGuardIsGone(t *testing.T) {
 		}
 	}
 }
+
+// Every answer goes through one binder-owned writer: the commit, row and
+// held writers are one type.
+func TestOneWriterIsLeft(t *testing.T) {
+	declared := packageDecls(t)
+	for _, name := range []string{"commitWriter", "answerWriter", "heldWriter"} {
+		if path, ok := declared[name]; ok {
+			t.Errorf("%s: %s is still declared", path, name)
+		}
+	}
+}

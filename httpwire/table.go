@@ -160,7 +160,8 @@ const (
 	// JSON answers Response as JSON, or nothing with no Response.
 	JSON Kind = iota
 	// Raw answers a body of one of the row's ContentTypes the handler writes
-	// itself.
+	// itself, over HTTP/1.1 or HTTP/2: an HTTP/1.0 request answers
+	// http11_required.
 	Raw
 	// Stream answers text/event-stream.
 	Stream

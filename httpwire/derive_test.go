@@ -267,7 +267,7 @@ func TestUnionOfEachRow(t *testing.T) {
 			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "auth_required", "auth_recent_auth_required",
 		}, everyRow),
 		"archive.export": join([]httpserver.ErrorCode{
-			"idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
+			"http11_required", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
 			"auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
 		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
@@ -970,7 +970,7 @@ func TestUnionOfARawRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
+	want := join([]httpserver.ErrorCode{"http11_required", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 	if e := row(got, "files.get").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}

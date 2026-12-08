@@ -38,6 +38,7 @@ const (
 	codeUpgrade         = "upgrade_required"
 	codeStoreFull       = "idempotency_store_full"
 	codeBadHeader       = "bad_header"
+	codeBadQuery        = "bad_query"
 	codeOutcome         = "outcome_unknown"
 	codeStale           = "stale_version"
 	codeRecordStale     = "idempotency_record_stale"
@@ -54,6 +55,7 @@ const (
 	codeHeld            = "held_limit"
 	codeMethod          = "method_not_allowed"
 	codeKeyless         = "sealing_key_unavailable"
+	codeHTTP11          = "http11_required"
 	internalMessage     = "internal error"
 	notRunMessage       = "the server failed before running the request"
 )
@@ -63,7 +65,7 @@ const (
 // row's handler; it describes the attempt, never the key's slot.
 var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeBadBody:         {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
-	"bad_query":         {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
+	codeBadQuery:        {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
 	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
 	codeBodyTooLarge:    {Status: http.StatusRequestEntityTooLarge, Remediation: "Send a smaller request body.", NoEffect: true},
 	codeUploadOverCap:   {Status: http.StatusRequestEntityTooLarge, Remediation: "The body went over its cap while the request ran, so part of it may have taken effect. Read the result, then send a smaller body."},
@@ -85,6 +87,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 	codeStoreDown:       {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's data store to open, then retry.", NoEffect: true},
 	codeAccounts:        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's account store to open, then retry.", NoEffect: true},
 	codeKeyless:         {Status: http.StatusServiceUnavailable, Remediation: "Wait for the server's sealing key to load, then retry.", NoEffect: true},
+	codeHTTP11:          {Status: http.StatusUpgradeRequired, Remediation: "Retry over HTTP/1.1 or HTTP/2.", NoEffect: true},
 	codeOutcome:         {Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."},
 	codeRecordStale:     {Status: http.StatusUnprocessableEntity, Remediation: "The first request may have completed. Read the outcome first; never resend it under a new key.", NoEffect: true},
 	codeRecordExpired:   {Status: http.StatusUnprocessableEntity, Remediation: "This request's answer is no longer kept, and it may have completed. Read the outcome first; use a new key only for a new action.", NoEffect: true},
@@ -103,7 +106,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 var preLookupCodes = []httpserver.ErrorCode{
 	codeUpgrade, codeAccountMismatch, codeWire, codeAccounts, codeHeld, codePerson,
 	codeMediaType, codeCursor, codeIfMatchReq, codeIfMatchBad, codeKeyInvalid, codeKeyRequired, codeKeyUnsupported,
-	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull, codeKeyless,
+	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull, codeKeyless, codeHTTP11,
 }
 
 // libraryDelays are the fixed waits of httpwire's retryable 503s: a store
@@ -269,7 +272,7 @@ func checkLine(s string) error {
 // ran answers internal_error, and a refusal on a started answer aborts it.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
-	if aw != nil && aw.wrote && !aw.dropped {
+	if aw != nil && aw.ep != nil && aw.status != 0 && !aw.dropped {
 		aw.a.failRow(aw, "httpwire: a handler wrote a refusal after its answer started")
 		return
 	}
@@ -280,7 +283,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 		m = markOf(aw.r)
 	}
 	switch {
-	case (env.Code == codeNotRun || c.PreLookup(env.Code)) && m.mayHaveRun(env.Code):
+	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)
 		env, status = c.envelope(r, &Error{Code: codeInternal})
 	case m.notRun(r, c, env.Code):

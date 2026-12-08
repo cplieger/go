@@ -27,6 +27,7 @@ type handlerMark struct {
 	// person is the code RequirePerson refused with, which the row's
 	// handler answers before any effect.
 	person  httpserver.ErrorCode
+	own     []httpserver.ErrorCode // the routed row's handler and owner codes
 	mu      sync.Mutex
 	stage   markStage
 	unkeyed bool // the routed row is one the binder does not key
@@ -131,16 +132,27 @@ func deleteFold(h http.Header, name string) {
 	}
 }
 
+// typedStageCodes are the binder's refusals that are not PreLookup: a row
+// may declare bad_query and bad_header for a check of its own.
+var typedStageCodes = []httpserver.ErrorCode{codeInvalidBody, codeInvalidPath, codeBadQuery, codeBadHeader}
+
 // mayHaveRun reports whether code, answered for an unkeyed row whose
-// handler ran, could say nothing ran when the handler may have acted: any
-// code but the one RequirePerson refused with.
-func (m *handlerMark) mayHaveRun(code httpserver.ErrorCode) bool {
+// handler ran, is one only the binder answers: internal_not_run or a code
+// c flags PreLookup, but the one RequirePerson refused with, and a
+// typed-stage code the row does not declare.
+func (m *handlerMark) mayHaveRun(c *Catalog, code httpserver.ErrorCode) bool {
 	if m == nil {
 		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.unkeyed && m.stage == stageRan && code != m.person
+	switch {
+	case !m.unkeyed || m.stage != stageRan:
+		return false
+	case code == codeNotRun || c.PreLookup(code):
+		return code != m.person
+	}
+	return slices.Contains(typedStageCodes, code) && !slices.Contains(m.own, code)
 }
 
 // personRefused records the code RequirePerson refused ctx's request with.

@@ -1,54 +1,228 @@
 package httpwire
 
 import (
+	"bytes"
+	"errors"
+	"io"
+	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 )
 
-// commitWriter is the API's outermost writer. As an answer's final status
-// is sent (WriteHeader, an implicit Write or a Flush) it sets, over any
-// value a handler or wrapper left, Wire-Version, the request's
-// X-Request-Id, the resolved principal's Account-Hint and Cache-Control:
-// no-store (RFC 9111 sections 3 and 5.2.2.5).
-type commitWriter struct {
-	http.ResponseWriter
-	hint    *hintCell
-	log     func(msg string)
-	version string
-	id      string
-	sent    bool
+const (
+	headerWireVersion   = "Wire-Version"
+	headerFeedPosition  = "Feed-Position"
+	headerAccountExpect = "Account-Expect"
+	headerAccountHint   = "Account-Hint"
+)
+
+// maxHeldWhole bounds an answer held whole: a Redirect's and a
+// SetsCredential row's are small by nature, and nothing spills to disk.
+const maxHeldWhole = 1 << 20
+
+var errHeldTooLarge = errors.New("httpwire: an answer held whole is over 1 MiB")
+
+// wireWriter is the one writer an API answers through. At the final status
+// it sends it sets, over any value a handler or wrapper left, Wire-Version,
+// the request's X-Request-Id, the resolved principal's Account-Hint and
+// Cache-Control: no-store (RFC 9111 sections 3 and 5.2.2.5). For a Raw or
+// Redirect producer it holds whatever would make the answer read as whole
+// until the producer returned nil, so a failed one is replaced while held
+// and aborted once started. It has no Unwrap or Hijack.
+type wireWriter struct {
+	w         http.ResponseWriter // the server's
+	committed http.Header         // a held answer's header, taken at its final status
+	pre       http.Header         // the header before the row's handler ran
+	hint      *hintCell
+	a         *API
+	r         *http.Request
+	ep        *Endpoint
+	body      *cappedBody
+	log       func(msg string)
+	version   string
+	id        string
+	position  string
+	last      []byte // a declared length's last byte, once written
+	held      bytes.Buffer
+	left      int64 // bytes to the declared length
+	status    int
+	own       bool // a producer writes the status
+	hold      bool // a Raw or Redirect producer's answer
+	head      bool // a HEAD: the final headers wait for finish
+	whole     bool // the whole answer waits for finish
+	declared  bool // the answer declared its Content-Length
+	sent      bool // the final headers went out
+	dropped   bool // the answer was replaced, so the handler's writes go nowhere
+	over      bool // a whole answer passed maxHeldWhole
+	broken    bool // a write beneath failed
 }
 
-// committedHeaders are the fields commit owns, matched in any case.
+// rowWriter answers the API's writer w is or unwraps to, else nil.
+func rowWriter(w http.ResponseWriter) *wireWriter {
+	for w != nil {
+		if ww, ok := w.(*wireWriter); ok {
+			return ww
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return nil
+		}
+		w = u.Unwrap()
+	}
+	return nil
+}
+
+// route ties w to ep's request r before any of the row's stages answer.
+func (w *wireWriter) route(a *API, r *http.Request, ep *Endpoint) {
+	w.a, w.r, w.ep = a, r, ep
+	w.pre = w.w.Header().Clone()
+}
+
+// produce readies w for a producer, holding a Raw or Redirect row's
+// answer: its end, a HEAD's final headers, and a Redirect, SetsCredential
+// or 3xx answer whole.
+func (w *wireWriter) produce(r *http.Request) {
+	w.own = true
+	if w.ep.Kind == Stream {
+		return
+	}
+	w.hold, w.head = true, r.Method == http.MethodHead
+	w.whole = w.ep.Kind == Redirect || w.ep.SetsCredential
+}
+
+// committedHeaders are the fields the writer owns, matched in any case.
 var committedHeaders = []string{headerWireVersion, httpserver.HeaderRequestID, headerAccountHint, "Cache-Control"}
 
 func isOwned(name string) bool {
 	return slices.ContainsFunc(committedHeaders, func(o string) bool { return strings.EqualFold(o, name) })
 }
 
+func (w *wireWriter) Header() http.Header { return w.w.Header() }
+
 // WriteHeader sends no informational answer, since its fields would leave
-// before commit stamps any, and logs a 101: no row switches protocols.
-func (w *commitWriter) WriteHeader(code int) {
+// before the owned ones are set, and logs a 101: no row switches protocols.
+func (w *wireWriter) WriteHeader(code int) {
 	switch {
+	case w.dropped || w.status != 0:
 	case code == http.StatusSwitchingProtocols:
 		w.log("httpwire: a handler wrote 101 Switching Protocols, which no row takes; not sent")
-		return
 	case code < http.StatusOK:
-		return
-	case !w.sent:
-		w.sent = true
-		w.commit()
+	case w.body != nil && w.body.over:
+		w.replace(overCap(w.body.limit))
+	default:
+		w.take(code)
 	}
-	w.ResponseWriter.WriteHeader(code)
 }
 
-// commit removes every spelling of the owned fields, as headers and as
+// take fixes the answer's framing at its final status: a held answer's
+// header is copied, so later edits change nothing that goes out.
+func (w *wireWriter) take(code int) {
+	w.status = code
+	h := w.w.Header()
+	if w.position != "" && code/100 == 2 {
+		h.Set(headerFeedPosition, w.position)
+	}
+	if w.own {
+		w.checkStatus(code)
+	}
+	if !w.hold {
+		w.send()
+		return
+	}
+	w.committed = h.Clone()
+	w.whole = w.whole || code/100 == 3
+	if n, err := strconv.ParseInt(h.Get("Content-Length"), 10, 64); err == nil && n >= 0 && !w.head && bodyAllowed(code) {
+		w.left, w.declared = n, true
+	}
+}
+
+func (w *wireWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	switch {
+	case w.dropped || w.head:
+		return len(p), nil
+	case !w.hold:
+		return w.out(p)
+	case !bodyAllowed(w.status):
+		return 0, http.ErrBodyNotAllowed
+	case !w.declared:
+		return w.release(p)
+	case w.left == 0:
+		return 0, http.ErrContentLength
+	case int64(len(p)) < w.left:
+		w.left -= int64(len(p))
+		return w.release(p)
+	}
+	// w.left is at most len(p) here; slicing by it and taking the length
+	// keeps the count an int without a narrowing conversion.
+	k := len(p[:w.left]) - 1
+	if n, err := w.release(p[:k]); err != nil {
+		return n, err
+	}
+	w.last, w.left = []byte{p[k]}, 0
+	if k+1 < len(p) {
+		return k + 1, http.ErrContentLength
+	}
+	return len(p), nil
+}
+
+// release passes p on, starting the answer, or holds it in a whole one.
+// An empty p starts nothing, so an answer whose only byte is held stays
+// replaceable.
+func (w *wireWriter) release(p []byte) (int, error) {
+	switch {
+	case len(p) == 0:
+		return 0, nil
+	case w.whole && w.held.Len()+len(p) > maxHeldWhole:
+		w.over = true
+		return 0, errHeldTooLarge
+	case w.whole:
+		return w.held.Write(p)
+	}
+	w.send()
+	return w.out(p)
+}
+
+func (w *wireWriter) out(p []byte) (int, error) {
+	n, err := w.w.Write(p)
+	if err != nil && w.hold {
+		w.broken = true
+	}
+	return n, err
+}
+
+// send writes the final headers once: a held answer's as taken, then the
+// owned fields.
+func (w *wireWriter) send() {
+	if w.sent {
+		return
+	}
+	w.sent = true
+	h := w.w.Header()
+	if w.committed != nil {
+		clear(h)
+		maps.Copy(h, w.committed)
+	}
+	w.stamp(h)
+	// A producer's Transfer-Encoding could make the answer close-delimited,
+	// whose abort reads as a clean end; net/http chunks it instead.
+	deleteFold(h, "Transfer-Encoding")
+	if w.whole && !w.head {
+		h.Set("Content-Length", strconv.Itoa(w.held.Len()+len(w.last)))
+	}
+	w.w.WriteHeader(w.status)
+}
+
+// stamp removes every spelling of the owned fields, as headers and as
 // trailers, before setting them.
-func (w *commitWriter) commit() {
-	h := w.Header()
+func (w *wireWriter) stamp(h http.Header) {
 	for k, v := range h {
 		switch name, trailer := cutFold(k, http.TrailerPrefix); {
 		case trailer && isOwned(name):
@@ -87,14 +261,67 @@ func cutFold(s, prefix string) (string, bool) {
 	return s, false
 }
 
-// end runs once the API's handler returned: it sends the 200 net/http
-// would for an answer with no final status, and drops an owned field set
-// as a trailer after commit.
-func (w *commitWriter) end() {
-	if !w.sent {
+// FlushError and Flush send what is written past what the answer holds;
+// a flush never starts a held answer.
+func (w *wireWriter) FlushError() error {
+	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	h := w.Header()
+	if w.dropped || !w.sent {
+		return nil
+	}
+	return http.NewResponseController(w.w).Flush()
+}
+
+func (w *wireWriter) Flush() { _ = w.FlushError() }
+
+func (w *wireWriter) SetReadDeadline(t time.Time) error {
+	return http.NewResponseController(w.w).SetReadDeadline(t)
+}
+
+func (w *wireWriter) SetWriteDeadline(t time.Time) error {
+	return http.NewResponseController(w.w).SetWriteDeadline(t)
+}
+
+func (w *wireWriter) EnableFullDuplex() error {
+	return http.NewResponseController(w.w).EnableFullDuplex()
+}
+
+// complete sends a held answer whose producer returned nil, reporting
+// false, with nothing more sent, for one past maxHeldWhole or short of its
+// declared length; a failed write aborts.
+func (w *wireWriter) complete() bool {
+	switch {
+	case w.dropped:
+		return true
+	case w.broken:
+		panic(http.ErrAbortHandler)
+	case w.over || w.declared && w.left > 0:
+		return false
+	case !w.hold:
+		return true
+	}
+	w.send()
+	if w.held.Len() > 0 {
+		_, _ = w.out(w.held.Bytes())
+	}
+	if w.last != nil {
+		_, _ = w.out(w.last)
+	}
+	if w.broken {
+		panic(http.ErrAbortHandler)
+	}
+	return true
+}
+
+// end runs once the API's handler returned: it sends the 200 net/http
+// would for an answer with no final status, and drops an owned field set
+// as a trailer after the headers went out.
+func (w *wireWriter) end() {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	h := w.w.Header()
 	for k := range h {
 		if name, trailer := cutFold(k, http.TrailerPrefix); trailer && isOwned(name) {
 			delete(h, k)
@@ -102,23 +329,85 @@ func (w *commitWriter) end() {
 	}
 }
 
-func (w *commitWriter) Write(p []byte) (int, error) {
-	if !w.sent {
-		w.WriteHeader(http.StatusOK)
-	}
-	return w.ResponseWriter.Write(p)
+// replace answers e in place of the row's answer, from the header the row
+// started with, a hint the handler named through SetAccountHint dropped;
+// what the handler writes afterwards goes nowhere.
+func (w *wireWriter) replace(e *Error) {
+	h := w.w.Header()
+	clear(h)
+	maps.Copy(h, w.pre)
+	hintOf(w.r).unname()
+	w.status, w.committed, w.last, w.left, w.body = 0, nil, nil, 0, nil
+	w.held.Reset()
+	w.own, w.hold, w.head, w.whole, w.declared, w.over = false, false, false, false, false, false
+	w.a.table.Catalog.WriteError(w, w.r, e)
+	w.dropped = true
 }
 
-// FlushError keeps a stream flushable through the wrap.
-func (w *commitWriter) FlushError() error {
-	if !w.sent {
-		w.WriteHeader(http.StatusOK)
+// checkStatus logs a status a Raw, Stream or Redirect producer writes off
+// its row: off the conditional rule, else undeclared.
+func (w *wireWriter) checkStatus(code int) {
+	ctx := w.r.Context()
+	if p := w.conditionalProblem(code); p != "" {
+		w.a.log().ErrorContext(ctx, "httpwire: a handler's answer breaks its row's conditional rule", "row", w.ep.Name, "status", code, "problem", p)
+		return
 	}
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	if w.undeclared(code) {
+		w.a.log().ErrorContext(ctx, "httpwire: a handler wrote a success status its row does not declare", "row", w.ep.Name, "status", code)
+	}
 }
 
-func (w *commitWriter) Flush() { _ = w.FlushError() }
+// conditionalProblem says why code breaks the conditional rule: a 304 only
+// on a Conditional row and only to a request carrying If-None-Match, and an
+// ETag on each of its 200s (RFC 9110 section 13.1.2).
+func (w *wireWriter) conditionalProblem(code int) string {
+	switch {
+	case code == http.StatusNotModified && !w.ep.Conditional:
+		return "a 304 on a row that is not Conditional"
+	case code == http.StatusNotModified && w.r.Header.Get(headerIfNoneMatch) == "":
+		return "a 304 to a request with no If-None-Match"
+	case code == http.StatusOK && w.ep.Conditional && w.Header().Get("ETag") == "":
+		return "a 200 with no ETag"
+	}
+	return ""
+}
 
-// Unwrap reaches the connection's writer for the API's own wrappers;
-// every writer a handler or a guard holds hides it.
-func (w *commitWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+// undeclared reports a success status (a 2xx, and a 3xx on a Redirect
+// row) the row does not declare.
+func (w *wireWriter) undeclared(code int) bool {
+	success := code/100 == 2 || w.ep.Kind == Redirect && code/100 == 3
+	declared, _ := declaredStatus(w.ep, code)
+	return success && !declared
+}
+
+// bodyAllowed reports whether a final status carries a body (RFC 9110
+// sections 15.3.5 and 15.4.5).
+func bodyAllowed(code int) bool {
+	return code != http.StatusNoContent && code != http.StatusNotModified
+}
+
+// cappedBody notes when its reader hits the cap http.MaxBytesReader holds
+// it to.
+type cappedBody struct {
+	io.ReadCloser
+	limit int
+	over  bool
+}
+
+func (b *cappedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		b.over = true
+	}
+	return n, err
+}
+
+func tooLarge(limit int) *Error {
+	return &Error{Code: codeBodyTooLarge, Message: "the body is over " + strconv.Itoa(limit) + " bytes"}
+}
+
+// overCap is the refusal of a body that passed its cap once the handler
+// read it: the handler ran, so it is never NoEffect.
+func overCap(limit int) *Error {
+	return &Error{Code: codeUploadOverCap, Message: "the body went over " + strconv.Itoa(limit) + " bytes while the request ran"}
+}

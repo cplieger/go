@@ -114,21 +114,29 @@ func isWrite(method string) bool { return method != http.MethodGet && method != 
 
 func admitsKey(c Class) bool { return c == Key || c == Scoped }
 
-func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
-	u := &codeSet{seen: map[httpserver.ErrorCode]bool{}}
-	u.add(ep.Codes...)
-	write := isWrite(ep.Method)
+// ownCodes are the codes ep's handler answers itself and through its
+// owners.
+func ownCodes(ep *Endpoint) []httpserver.ErrorCode {
+	own := slices.Clone(ep.Codes)
 	for _, o := range ep.Owners {
 		if o != nil {
 			for _, oc := range o.Codes {
-				u.add(oc.Code)
+				own = append(own, oc.Code)
 			}
 		}
 	}
+	return own
+}
+
+func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
+	u := &codeSet{seen: map[httpserver.ErrorCode]bool{}}
+	u.add(ownCodes(ep)...)
+	write := isWrite(ep.Method)
 	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, codeBodyTooLarge, codeInvalidBody)
 	u.addIf(ep.Params != nil, codeInvalidPath)
 	u.addIf(len(ep.RequestTypes) > 0, codeMediaType, codeBadBody, codeBodyTooLarge, codeUploadOverCap)
-	u.addIf(ep.Query != nil, "bad_query")
+	u.addIf(ep.Kind == Raw, codeHTTP11)
+	u.addIf(ep.Query != nil, codeBadQuery)
 	u.addIf(ep.Headers != nil, codeBadHeader)
 	u.addIf(ep.IfMatch, ifMatchUnion...)
 	u.addIf(ep.List, codeCursor, codeKeyless)
@@ -911,15 +919,7 @@ func (c *tableChecker) codes(ep *Endpoint, at string) {
 			c.fail("%s: code %q is not in the catalog", at, code)
 		}
 	}
-	own := slices.Clone(ep.Codes)
-	for _, o := range ep.Owners {
-		if o != nil {
-			for _, oc := range o.Codes {
-				own = append(own, oc.Code)
-			}
-		}
-	}
-	for _, code := range own {
+	for _, code := range ownCodes(ep) {
 		switch {
 		case c.t.Catalog.PreLookup(code):
 			c.fail("%s: the row's own code %q is PreLookup, which a handler's answer never is", at, code)

@@ -797,7 +797,7 @@ func cmpStatus(s int) int {
 
 // replay answers a record: idempotency_record_expired past its Expires,
 // idempotency_key_reused under another fingerprint, else its status, kept
-// headers and body; commitWriter sets Wire-Version and X-Request-Id.
+// headers and body; the API's writer sets Wire-Version and X-Request-Id.
 func (a *API) replay(w http.ResponseWriter, r *http.Request, ep *Endpoint, fp [32]byte, ans *KeptAnswer, joined bool) {
 	switch {
 	case !a.idem.now().Before(ans.Expires):

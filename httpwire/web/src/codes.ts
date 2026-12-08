@@ -37,6 +37,7 @@ export const WIRE_CODES = [
   "precondition_failed",
   "rate_limited",
   "sealing_key_unavailable",
+  "http11_required",
   "stale_version",
   "store_unavailable",
   "timeout",

@@ -73,7 +73,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 	}
 	for i := range d.Endpoints {
 		ep := &d.Endpoints[i]
-		a.mux.Handle(pattern(d.Prefix, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep})
+		a.mux.Handle(pattern(d.Prefix, ep), &route{Handler: a.rowHandler(ep, bound[ep.Name]), ep: ep, own: ownCodes(ep)})
 	}
 	return a, nil
 }
@@ -85,17 +85,18 @@ func (a *API) Table() *Table { return cloneTable(a.table) }
 // from the mux's own not-found, redirect and 405 answers.
 type route struct {
 	http.Handler
-	ep *Endpoint
+	ep  *Endpoint
+	own []httpserver.ErrorCode // the row's handler and owner codes
 }
 
 // ServeHTTP answers upgrade_required for a client below the floor, before
 // routing, then a row, or method_not_allowed with Allow when the path is a
 // row's under another method or a HEAD would reach a SetsCredential row,
-// or not_found. Every answer goes through commitWriter.
+// or not_found. Every answer goes through one wireWriter.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r, id := requestIDOf(r)
 	r = withMark(r)
-	cw := &commitWriter{ResponseWriter: w, hint: &hintCell{}, version: a.version, id: id}
+	cw := &wireWriter{w: w, hint: &hintCell{}, version: a.version, id: id}
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
@@ -110,7 +111,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		cw.hint.setsCredential = rt.ep.SetsCredential
 		m := markOf(r)
 		m.set(stageWire)
-		m.unkeyed = !rt.ep.Keyed
+		m.unkeyed, m.own = !rt.ep.Keyed, rt.own
 		if s := a.scripts[rt.ep.Name]; s != nil {
 			markRan(r)
 			s.ServeHTTP(w, r)
@@ -184,7 +185,27 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	if isWrite(ep.Method) {
 		h = httpserver.CrossOrigin(h, a.table.Catalog.Responder())
 	}
+	if ep.Kind == Raw {
+		h = a.http11(h)
+	}
 	return h
+}
+
+// http11 refuses an HTTP/1.0 request to a Raw row before anything else:
+// HTTP/1.0 has no chunking and reads a closed connection as the answer's
+// end. RFC 9110 section 15.5.22 requires the Upgrade field and section 7.8
+// its connection option; net/http drops a closing HTTP/1.0 reply's
+// Connection field unless it holds "close".
+func (a *API) http11(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoAtLeast(1, 1) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Upgrade", "HTTP/1.1")
+		w.Header().Set("Connection", "Upgrade, close")
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeHTTP11, Message: "this answer needs HTTP/1.1 or HTTP/2"})
+	})
 }
 
 // decoded decodes ep's parts and runs its binding, reading the feed
@@ -193,16 +214,11 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 // a Raw or Stream handler, a bytes body held to the row's cap, and no body
 // otherwise.
 func (a *API) decoded(ep *Endpoint, b *Binding) http.Handler {
-	own := b.kind != bindJSON
-	held := own && ep.Kind != Stream
 	upload := len(ep.RequestTypes) > 0
 	limit := cmp.Or(ep.MaxBody, a.table.MaxBody)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		out := w
-		if held {
-			out = &heldWriter{w: w, stage: ep.SetsCredential, head: r.Method == http.MethodHead}
-		}
-		aw := &answerWriter{ResponseWriter: out, a: a, r: r, ep: ep, own: own, pre: w.Header().Clone()}
+		aw := rowWriter(w) // every row runs under ServeHTTP's writer
+		aw.route(a, r, ep)
 		defer a.recoverRow(aw)
 		if !ep.Keyed {
 			// No slot exists to report on, so every refusal from here is the row's.
@@ -270,7 +286,7 @@ func headerValues(h http.Header, name string) []string {
 
 // handBody sets the body the handler reads: the JSON bytes the wire stage
 // read, an upload held to limit, or none.
-func handBody(aw *answerWriter, w http.ResponseWriter, r *http.Request, d *decoded, body []byte, upload bool, limit int) {
+func handBody(aw *wireWriter, w http.ResponseWriter, r *http.Request, d *decoded, body []byte, upload bool, limit int) {
 	switch {
 	case body != nil:
 		r.Body = io.NopCloser(bytes.NewReader(body))
@@ -283,7 +299,7 @@ func handBody(aw *answerWriter, w http.ResponseWriter, r *http.Request, d *decod
 }
 
 // run runs b's handler on ep's decoded parts.
-func (a *API) run(aw *answerWriter, r *http.Request, b *Binding, d *decoded) {
+func (a *API) run(aw *wireWriter, r *http.Request, b *Binding, d *decoded) {
 	if b.kind == bindJSON {
 		a.runJSON(aw, r, aw.ep, b, d)
 		return
@@ -293,14 +309,14 @@ func (a *API) run(aw *answerWriter, r *http.Request, b *Binding, d *decoded) {
 
 // recoverRow, deferred, answers a row's panic through failRow, passing
 // http.ErrAbortHandler untouched (net/http's silent abort).
-func (a *API) recoverRow(aw *answerWriter) {
+func (a *API) recoverRow(aw *wireWriter) {
 	switch v := recover(); v {
 	case nil:
 	case http.ErrAbortHandler:
 		panic(v)
 	default:
 		pa := slogx.PanicAttrs(v)
-		if _, held := aw.ResponseWriter.(*heldWriter); held && answerOverCap(aw) {
+		if aw.hold && answerOverCap(aw) {
 			a.log().ErrorContext(aw.r.Context(), "httpwire: a row's handler panicked after reading past its upload cap", logArgs(pa, attrRow, aw.ep.Name, attrCode, codeUploadOverCap)...)
 			return
 		}
@@ -310,60 +326,57 @@ func (a *API) recoverRow(aw *answerWriter) {
 
 // failRow answers a row whose handler failed: internal_error while nothing
 // of the answer went out, else an abort, so a client never reads a cut
-// answer as whole.
-func (a *API) failRow(aw *answerWriter, msg string, args ...any) {
-	hw, held := aw.ResponseWriter.(*heldWriter)
-	if held && !hw.discard() || !held && aw.wrote {
-		a.log().ErrorContext(aw.r.Context(), msg, append([]any{attrRow, aw.ep.Name, "aborted", true}, args...)...)
+// answer as whole. An answer already replaced stands.
+func (a *API) failRow(aw *wireWriter, msg string, args ...any) {
+	ctx := aw.r.Context()
+	switch {
+	case aw.dropped:
+		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name}, args...)...)
+	case aw.sent:
+		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name, "aborted", true}, args...)...)
 		panic(http.ErrAbortHandler)
-	}
-	a.log().ErrorContext(aw.r.Context(), msg, append([]any{attrRow, aw.ep.Name, attrCode, codeInternal}, args...)...)
-	aw.restoreHeader()
-	aw.wrote, aw.dropped = true, true
-	a.table.Catalog.WriteError(aw.ResponseWriter, aw.r, &Error{Code: codeInternal})
-	if held {
-		hw.finish()
+	default:
+		a.log().ErrorContext(ctx, msg, append([]any{attrRow, aw.ep.Name, attrCode, codeInternal}, args...)...)
+		aw.replace(&Error{Code: codeInternal})
 	}
 }
 
 // runOwn runs a Raw, Redirect or Stream producer. One that read past its
 // upload cap is answered upload_over_cap in place of whatever it started,
 // while nothing of it went out, else aborted.
-func (a *API) runOwn(aw *answerWriter, r *http.Request, b *Binding) {
+func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
+	aw.produce(r)
 	markRan(r)
 	err := b.produce(aw, r)
-	if answerOverCap(aw) {
+	switch {
+	case answerOverCap(aw):
 		return
-	}
-	if err != nil {
+	case err != nil:
 		a.failRow(aw, "httpwire: a row's producer failed", "error_type", errType(err))
 		return
 	}
-	hw, held := aw.ResponseWriter.(*heldWriter)
-	aw.finish()
-	if !held {
-		return
+	if aw.status == 0 {
+		aw.WriteHeader(http.StatusOK)
 	}
-	if aw.ep.SetsCredential && hw.status < http.StatusBadRequest && !hintOf(r).isNamed() {
+	switch {
+	case aw.ep.SetsCredential && aw.status < http.StatusBadRequest && !hintOf(r).isNamed():
 		a.failRow(aw, "httpwire: a SetsCredential row's success named no account with SetAccountHint, answered internal_error")
-		return
+	case !aw.complete():
+		a.failRow(aw, "httpwire: a row's producer wrote short of its Content-Length or past the held-answer bound")
 	}
-	hw.finish()
 }
 
 // answerOverCap answers upload_over_cap for a producer that read past its upload
 // cap, whatever it returned, while nothing of its answer went out, else
 // aborts; it reports false for one that did not.
-func answerOverCap(aw *answerWriter) bool {
+func answerOverCap(aw *wireWriter) bool {
 	if aw.body == nil || !aw.body.over || aw.dropped {
 		return false
 	}
-	hw, held := aw.ResponseWriter.(*heldWriter)
-	if !held || !hw.discard() {
+	if aw.sent {
 		panic(http.ErrAbortHandler)
 	}
-	aw.refuseBody()
-	hw.finish()
+	aw.replace(overCap(aw.body.limit))
 	return true
 }
 
@@ -499,7 +512,7 @@ func (a *API) typed(r *http.Request, ep *Endpoint, d *decoded) *Error {
 	if ep.Query != nil {
 		v, fields := decodeQuery(r, ep)
 		if len(fields) > 0 {
-			return &Error{Code: "bad_query", Message: "the query does not match this request", Fields: fields}
+			return &Error{Code: codeBadQuery, Message: "the query does not match this request", Fields: fields}
 		}
 		d.query = v
 	}

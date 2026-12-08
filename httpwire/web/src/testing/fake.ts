@@ -484,7 +484,7 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
   const register = (name: string, r: Registered): void => {
     registered.set(name, [r, ...(registered.get(name) ?? [])]);
   };
-  // httpwire's commitWriter: the hint once the principal is resolved, and no-store on every answer.
+  // httpwire's wireWriter: the hint once the principal is resolved, and no-store on every answer.
   const headers = (
     requestId: string,
     hint: string | undefined,

@@ -765,7 +765,7 @@ describe("stream", () => {
 const HINT_A = "AAAAAAAAAAAAAAAAAAAAAA";
 const HINT_B = "BBBBBBBBBBBBBBBBBBBBBw";
 
-// httpwire's API.expected (api.go) and commitWriter (writer.go) are the server these hold the fake to.
+// httpwire's API.expected (api.go) and wireWriter (writer.go) are the server these hold the fake to.
 describe("the expected account", () => {
   const signedIn = (account: string, setsCredential?: readonly string[]) =>
     createFakeServer({

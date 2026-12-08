@@ -421,6 +421,11 @@ func driveRowFeatures(d *drove) {
 
 	d.send("events.wait", "held_limit", header(hHold, "held_limit"))
 
+	tg := driveTargets["archive.export"]
+	r10 := request(tg.method, tg.path, tg.body, tg.header...)
+	r10.Proto, r10.ProtoMinor = "HTTP/1.0", 0
+	d.check("archive.export", "http11_required", answer(d.f, r10))
+
 	driveKeyed(d)
 }
 
