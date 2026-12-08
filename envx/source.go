@@ -1,7 +1,6 @@
 package envx
 
 import (
-	"fmt"
 	"io/fs"
 	"os"
 	"strconv"
@@ -72,9 +71,9 @@ func (s Source) Require(key Key) (string, error) {
 
 // Bool is the package-level [Bool] over s.
 func (s Source) Bool(key Key, fallback bool) bool {
-	b, raw, ok, err := s.parseEnv(key, parseBool)
+	b, ok, err := s.parseEnv(key, parseBool)
 	if err != nil {
-		warnMalformed(key, raw, "boolean", fallback)
+		warnMalformed(key, boolForm, err, fallback)
 		return fallback
 	}
 	if !ok {
@@ -85,9 +84,9 @@ func (s Source) Bool(key Key, fallback bool) bool {
 
 // Int is the package-level [Int] over s.
 func (s Source) Int(key Key, fallback int) int {
-	n, raw, ok, err := s.parseEnv(key, strconv.Atoi)
+	n, ok, err := s.parseEnv(key, strconv.Atoi)
 	if err != nil {
-		warnMalformed(key, raw, "integer", fallback)
+		warnMalformed(key, intForm, err, fallback)
 		return fallback
 	}
 	if !ok {
@@ -98,9 +97,9 @@ func (s Source) Int(key Key, fallback int) int {
 
 // Duration is the package-level [Duration] over s.
 func (s Source) Duration(key Key, fallback time.Duration) time.Duration {
-	d, raw, ok, err := s.parseEnv(key, time.ParseDuration)
+	d, ok, err := s.parseEnv(key, time.ParseDuration)
 	if err != nil {
-		warnMalformed(key, raw, "duration", fallback)
+		warnMalformed(key, durationForm, err, fallback)
 		return fallback
 	}
 	if !ok {
@@ -111,27 +110,27 @@ func (s Source) Duration(key Key, fallback time.Duration) time.Duration {
 
 // BoolStrict is the package-level [BoolStrict] over s.
 func (s Source) BoolStrict(key Key) (value, ok bool, err error) {
-	b, _, ok, err := s.parseEnv(key, parseBool)
+	b, ok, err := s.parseEnv(key, parseBool)
 	if err != nil {
-		return false, false, fmt.Errorf("environment variable %s: %w", key, err)
+		return false, false, malformed(key, boolForm, err)
 	}
 	return b, ok, nil
 }
 
 // IntStrict is the package-level [IntStrict] over s.
 func (s Source) IntStrict(key Key) (value int, ok bool, err error) {
-	n, raw, ok, err := s.parseEnv(key, strconv.Atoi)
+	n, ok, err := s.parseEnv(key, strconv.Atoi)
 	if err != nil {
-		return 0, false, &ParseError{Key: key, Value: raw, Err: err}
+		return 0, false, malformed(key, intForm, err)
 	}
 	return n, ok, nil
 }
 
 // DurationStrict is the package-level [DurationStrict] over s.
 func (s Source) DurationStrict(key Key) (value time.Duration, ok bool, err error) {
-	d, raw, ok, err := s.parseEnv(key, time.ParseDuration)
+	d, ok, err := s.parseEnv(key, time.ParseDuration)
 	if err != nil {
-		return 0, false, &ParseError{Key: key, Value: raw, Err: err}
+		return 0, false, malformed(key, durationForm, err)
 	}
 	return d, ok, nil
 }

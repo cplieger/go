@@ -211,18 +211,14 @@ func TestSourceReadsThroughTheInjectedGetter(t *testing.T) {
 		t.Errorf("warn key attrs = %v, want [FAKE_BAD_INT]", rec.keys)
 	}
 
-	// Strict family: silent, and *ParseError carries the TRIMMED injected
-	// value, the same contract as over the process environment.
+	// Strict family: silent, and the error names the key, never the value,
+	// the same contract as over the process environment.
 	_, ok, err := src.IntStrict("FAKE_BAD_INT")
 	if ok || err == nil {
 		t.Fatalf("IntStrict = (_, %v, %v), want a strict error", ok, err)
 	}
-	perr, ok := errors.AsType[*ParseError](err)
-	if !ok {
-		t.Fatalf("IntStrict error = %v, want *ParseError", err)
-	}
-	if perr.Key != "FAKE_BAD_INT" || perr.Value != "5x" {
-		t.Errorf("ParseError = {Key: %q, Value: %q}, want {FAKE_BAD_INT, 5x}", perr.Key, perr.Value)
+	if got, want := err.Error(), malformedMessage("FAKE_BAD_INT", wantInt); got != want {
+		t.Errorf("IntStrict error = %q, want %q", got, want)
 	}
 	_, _, berr := src.BoolStrict("FAKE_BAD_BOOL")
 	if berr == nil {
