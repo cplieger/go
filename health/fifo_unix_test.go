@@ -84,6 +84,13 @@ func TestAFIFOWithAReaderIsNotAMarker(t *testing.T) {
 	if err := writeMarker(path); err == nil {
 		t.Error("writeMarker on a FIFO with a reader: want an error")
 	}
+	l, buf := jsonLog()
+	NewStatus(WithLogger(l), WithMarker(path))
+	got := withMsg(t, buf, msgMarkerDegraded)
+	if len(got) != 1 || got[0]["reason"] != "not a regular file" {
+		t.Fatalf("%q lines = %v, want one with reason %q", msgMarkerDegraded, got, "not a regular file")
+	}
+	assertNoPathAttrs(t, msgMarkerDegraded, got[0], path)
 }
 
 func TestTransient(t *testing.T) {
