@@ -37,10 +37,12 @@ type OpsConfig struct {
 	Healthz http.Handler
 	// Readyz answers GET /readyz; required. It answers 200 once the app's own
 	// prerequisites are open and, where the app has one, its product listener
-	// serves; an app with nothing to wait on answers 200. It never fails because
-	// an upstream the app calls is unreachable: a probe that tracks an upstream
-	// flaps on an outage the app cannot fix and takes the app out of service
-	// for someone else's failure.
+	// serves, and 503 again from that listener's pre-drain hook, because the
+	// drain stops it serving while this listener still answers. An app with
+	// nothing to wait on answers 200. It never fails because an upstream the
+	// app calls is unreachable: a probe that tracks an upstream flaps on an
+	// outage the app cannot fix and takes the app out of service for someone
+	// else's failure.
 	Readyz http.Handler
 	// Errors writes every refusal; nil is WriteError.
 	Errors ErrorResponder

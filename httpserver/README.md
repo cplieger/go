@@ -110,7 +110,7 @@ A service that browsers reach should also refuse unknown `Host` names. Build a `
 
 The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpserver/v3).
 
-A module holding one of httpserver's types on its own exported surface names it only when it forwards that type to httpserver, as a library returning `httpwire.Spec` values for httpwire's catalog constructor names httpwire's type. A module that consumes the type itself declares its own equivalent, or for a behavioural type the interface it actually uses: a library that calls an error responder declares its own function type of that shape, and a caller passing `httpserver.WriteError` still compiles, because a function declaration's type is unnamed and assignable to any named function type of its signature. The test is whether the type travels onward to its owner or stops with the consumer.
+A module holding one of httpserver's types on its own exported surface names it only when it forwards that type to httpserver, as httpwire's `Catalog.Responder` returns an `httpserver.ErrorResponder` for the app to pass to `OpsConfig.Errors`. A module that consumes the type itself declares its own equivalent, or for a behavioural type the interface it actually uses: a library that calls an error responder declares its own function type of that shape, and a caller passing `httpserver.WriteError` still compiles, because a function declaration's type is unnamed and assignable to any named function type of its signature. The test is whether the type travels onward to its owner or stops with the consumer.
 
 ## Middleware order and safety rules
 

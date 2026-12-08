@@ -6,7 +6,7 @@ This page lists, newest first, what each breaking release of httpserver asks you
 
 `OpsConfig` has a third required handler, `Readyz`, which answers `GET` and `HEAD` on `/readyz` beside `/healthz` and `/metrics` and logs at Debug as they do. `ListenOps` refuses a nil `Readyz` as it refuses a nil `Metrics` or `Healthz`, even with the listener off, so an alert rule or an orchestrator probe reading `/readyz` never meets a 404. One edit:
 
-1. Set `OpsConfig.Readyz` in every `ListenOps` call. It answers 200 once your app's own prerequisites are open and, where the app has one, its product listener serves; an app with nothing to wait on passes a handler that answers 200, such as `http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})`. Do not fail it when an upstream your app calls is unreachable: a readiness probe that tracks an upstream flaps on an outage your app cannot fix and takes it out of service for someone else's failure. [The ops listener](server.md#the-ops-listener) has an example.
+1. Set `OpsConfig.Readyz` in every `ListenOps` call. It answers 200 once your app's own prerequisites are open and, where the app has one, its product listener serves, and 503 again from that listener's `WithPreDrain` hook, because the product listener stops serving when the drain starts while `/readyz` still answers; an app with nothing to wait on passes a handler that answers 200, such as `http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})`. Do not fail it when an upstream your app calls is unreachable: a readiness probe that tracks an upstream flaps on an outage your app cannot fix and takes it out of service for someone else's failure. [The ops listener](server.md#the-ops-listener) has an example.
 
 ## Upgrading to v3.0.0-dev.2
 

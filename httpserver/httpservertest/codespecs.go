@@ -43,23 +43,12 @@ var (
 var rootWriters = map[string]bool{"WriteError": true, "NewErrorResponse": true}
 
 // CheckCodeSpecs fails t unless specs holds exactly the codes the package in
-// dir writes, naming each missing from specs and each key nothing writes. It
-// type-checks dir's non-test files as go build selects them, so the package
-// must compile. A code is a string constant expression passed as an
-// errcode.Code argument to WriteError, NewErrorResponse, a function the
-// package declares or a func value, or set in an errcode.Code field of any
-// struct literal, or listed in an errcode.Code slice or array a struct field
-// holds; another package's functions do not write, and neither does a map key.
-//
-// It also checks that a code is answered with one status, failing t for each
-// call writing a constant code with a constant status other than its Spec
-// Status. The status is the argument for the callee's int parameter right
-// before its errcode.Code parameter, as in WriteError's
-// (w, r, status, code, msg); a callee shaped otherwise, a non-constant status
-// and a code set in a struct literal are not status-checked.
-//
-// Types are matched as this package links them, so a code written through
-// another major of errcode or httpserver is not seen.
+// dir writes: a string constant passed as an errcode.Code argument, set in an
+// errcode.Code struct field or listed in a slice or array a field holds. It
+// also fails t for each call writing a constant code with a constant status
+// other than its Spec Status. dir's non-test files must compile, and a code
+// written through another major of errcode or httpserver is not seen. The
+// module's docs/requests-and-responses.md states both rules in full.
 func CheckCodeSpecs(t testing.TB, dir string, specs map[errcode.Code]errcode.Spec) {
 	t.Helper()
 	scan, err := scanCodes(t.Context(), dir)
