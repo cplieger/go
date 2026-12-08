@@ -16,7 +16,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 func openRoot(t *testing.T, dir string) *os.Root {

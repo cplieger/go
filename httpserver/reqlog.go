@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/httpserver/v2/internal/panicstack"
+	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
 )
 
 // HeaderRequestID is the canonical request-id header. Logging reads it

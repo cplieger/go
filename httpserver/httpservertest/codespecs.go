@@ -23,11 +23,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 const (
-	httpserverPath = "github.com/cplieger/go/httpserver/v2"
+	httpserverPath = "github.com/cplieger/go/httpserver/v3"
 	errorCodeType  = "ErrorCode"
 )
 

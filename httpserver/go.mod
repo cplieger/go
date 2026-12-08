@@ -1,4 +1,4 @@
-module github.com/cplieger/go/httpserver/v2
+module github.com/cplieger/go/httpserver/v3
 
 go 1.27.4
 

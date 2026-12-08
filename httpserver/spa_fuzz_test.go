@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 var shellAttrErrRE = regexp.MustCompile(`^holds the event-handler attribute ("(?:[^"\\]|\\.)*") on <`)

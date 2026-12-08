@@ -1,6 +1,6 @@
 # httpserver
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpserver/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/httpserver/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpserver%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpserver/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/httpserver/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/httpserver/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=httpserver%2Fgo.mod)](https://github.com/cplieger/go/blob/main/httpserver/go.mod)
 
 httpserver hardens your Go `net/http` server with access logging, security headers, a client IP that cannot be spoofed and graceful shutdown, and serves a single-page app under a strict Content-Security-Policy.
 
@@ -23,7 +23,7 @@ Consider [chi](https://github.com/go-chi/chi) for route groups and sub-routers, 
 ## Install
 
 ```sh
-go get github.com/cplieger/go/httpserver/v2@latest
+go get github.com/cplieger/go/httpserver/v3@latest
 ```
 
 ## Usage
@@ -39,7 +39,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 func main() {
@@ -108,7 +108,7 @@ A service that browsers reach should also refuse unknown `Host` names. Build a `
 - Test helpers in `httpservertest`: `CheckSPA`, `CheckNoUI`, `CheckCodeSpecs`.
 - Server: `New` with `WithSlogErrorLog`, `Run` with `WithPreDrain`, `WithTeardown`, `WithServeExit` and `WithShutdownGrace`, `ErrShutdownGraceExpired`, `AwaitDone`, `CausedByCancellation`, and the ops listener for `/healthz` and `/metrics`: `ListenAddr`, `ListenOps` (`OpsConfig`, `Ops`), `RunWithOps` (`Served`), and `Listen` and `CheckListenAddrs` over `ListenSetting`.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpserver/v2).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/httpserver/v3).
 
 ## Middleware order and safety rules
 
@@ -130,7 +130,7 @@ When `Serve` returns before `ctx` is cancelled, for example because the listener
 
 ## Moving from v1
 
-- Change every import of `github.com/cplieger/go/httpserver` to `github.com/cplieger/go/httpserver/v2`.
+- Change every import of `github.com/cplieger/go/httpserver` to `github.com/cplieger/go/httpserver/v3`.
 - Read an error body's `message` key, which replaces `error`. `code`, `remediation` and `request_id` are always present.
 - Drop `WithHostAllowlistError`. The refusal is always 403 `host_not_allowed`, and `WithHostResponder` writes it through your own `ErrorResponder`.
 - Give every `WriteError` call and every `ErrorResponder` a non-empty code. The empty code is now malformed and answers `invalid_error_code`.
@@ -148,6 +148,7 @@ When `Serve` returns before `ctx` is cancelled, for example because the listener
 - Check every use of that second return by hand, because the compiler catches only some of them. Passing it where a string is wanted stops the build. A `%q` or `%s` verb still compiles, but `go vet` and `go test` report the wrong argument type, `%s` at any language version and `%q` from `go1.26` on. A `%v` or `%d` verb, a `fmt.Println` and a `slog` attribute report nothing at all. The message turns from the entry's text into a number such as `[64 65]`, and the operator loses the position. Render `idx+1` yourself at each of those sites.
 - `ListenOps` refuses a malformed `ALLOWED_HOSTS` or `OpsConfig.Hosts` entry by its position, `httpserver: ALLOWED_HOSTS: no Host can match entry 2: give a bare host name or IP address, with no scheme, path or CIDR prefix`, where it quoted the entry. Several refused entries read `entries 2, 5`. A test or a log alert matching the quoted text matches `entry 2` instead. The `httpserver: <setting>:` prefix is unchanged.
 - `NewTokenSet`'s refusal counts the tokens it names from one. The first configured secret reads `httpserver: token 1: token is empty`, where it printed the index. `TokenSetError.Index` and `First` still count from zero, as indexes into the slice you passed. A test or a log alert matching the old number reads one lower than the message now does.
+- Then do the steps of every release in [Upgrading](docs/migrating.md), oldest first, since this list is the v1 to v2 move alone.
 
 ## Related projects
 

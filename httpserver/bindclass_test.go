@@ -3,7 +3,7 @@ package httpserver_test
 import (
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // TestClassifyBind pins the classification table for configured "host:port"

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 var keyA = imagecache.Key{Space: "radarr-1", ID: "42", File: "poster-250.jpg"}

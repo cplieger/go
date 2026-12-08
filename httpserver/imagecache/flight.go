@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2/internal/panicstack"
+	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
 )
 
 // budget bounds a fetch whose request carries no deadline, as the upstream

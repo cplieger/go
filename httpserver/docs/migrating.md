@@ -1,8 +1,10 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of httpserver/v2 asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
+This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
-## Upgrading to v2.0.0-dev.17
+## Upgrading to v3.0.0-dev.1
+
+The import path is now `github.com/cplieger/go/httpserver/v3`. Change every import of `github.com/cplieger/go/httpserver/v2` to it and run `go get github.com/cplieger/go/httpserver/v3@latest`; the package name stays `httpserver`, so no other line of your code changes for the path alone. The major moves because the v2 line's `.0.0` stable is already published and this release breaks behaviour; the rest of this section is what that behaviour change asks of you.
 
 A listener whose `Close` reports an already-closed condition through a wrapper of your own no longer has that close suppressed. Suppression now means the close error is `net.ErrClosed` itself, or a nest of `*net.OpError` and `*os.SyscallError` whose innermost `Err` field holds that sentinel, the shapes net returns for a second close, read up to eight levels deep. A wrapper of your own, an `errors.Join` included, is reported as a close failure with the generic reason `the close failed`. The original error stays reachable, so `errors.Is` and `errors.As` on the report read it, and a caller that wants its own classification reads it there.
 

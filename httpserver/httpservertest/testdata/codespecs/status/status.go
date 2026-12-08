@@ -4,7 +4,7 @@ package status
 import (
 	"net/http"
 
-	hs "github.com/cplieger/go/httpserver/v2"
+	hs "github.com/cplieger/go/httpserver/v3"
 )
 
 // refuse is shaped like WriteError: its int sits right before the code.

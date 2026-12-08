@@ -1,7 +1,7 @@
 // Package codes declares codes and a non-writer for the app fixture.
 package codes
 
-import hs "github.com/cplieger/go/httpserver/v2"
+import hs "github.com/cplieger/go/httpserver/v3"
 
 const (
 	Shared       hs.ErrorCode = "shared_code"

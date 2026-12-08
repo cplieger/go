@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2/internal/panicstack"
+	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
 )
 
 // Middleware is the standard net/http decorator shape: it wraps an http.Handler
