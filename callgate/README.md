@@ -101,6 +101,7 @@ callgate has no retry loop, status table, budget reserve, counter shared across 
 
 ## Documentation
 
+- [Calling rate-limited upstreams from an app](docs/app-upstreams.md): the app's adapter, gates, holds, retries, writes and connection test.
 - [How the gate admits and learns](docs/admission-and-learning.md): admission, learning, holds, state.
 - [Classifying GitHub answers](docs/github.md): the GitHub classifier table.
 - [Gate sets and group holds](docs/sets-and-groups.md): gates added per account.
