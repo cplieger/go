@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -153,9 +154,9 @@ func TestOutagePageRefusesOtherMethods(t *testing.T) {
 }
 
 func TestOutagePageErrorsResponderAnswersRefusals(t *testing.T) {
-	var codes []httpserver.ErrorCode
+	var codes []errcode.Code
 	c := outageConfig(t)
-	c.Errors = func(w http.ResponseWriter, _ *http.Request, status int, code httpserver.ErrorCode, _ string) {
+	c.Errors = func(w http.ResponseWriter, _ *http.Request, status int, code errcode.Code, _ string) {
 		if w.Header().Get("Content-Security-Policy") == "" {
 			t.Errorf("%s: the policy is not set before the responder runs", code)
 		}
@@ -169,7 +170,7 @@ func TestOutagePageErrorsResponderAnswersRefusals(t *testing.T) {
 	spaServe(h, http.MethodGet, "/api/x")
 	spaServe(h, http.MethodPost, "/")
 	spaServe(h, http.MethodGet, "/"+styleAsset, "If-Match", `"other"`)
-	if want := []httpserver.ErrorCode{"not_found", "method_not_allowed", "precondition_failed"}; !slices.Equal(codes, want) {
+	if want := []errcode.Code{"not_found", "method_not_allowed", "precondition_failed"}; !slices.Equal(codes, want) {
 		t.Errorf("responder codes = %v, want %v", codes, want)
 	}
 }

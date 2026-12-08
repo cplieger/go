@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpserver/v3"
 )
 
@@ -34,7 +35,7 @@ func liveOps(t *testing.T, c httpserver.OpsConfig, live *atomic.Pointer[httpserv
 
 // recordedRefusal is one call an Errors responder saw.
 type recordedRefusal struct {
-	code   httpserver.ErrorCode
+	code   errcode.Code
 	host   string
 	status int
 }
@@ -46,7 +47,7 @@ type refusalRecorder struct {
 	mu   sync.Mutex
 }
 
-func (rr *refusalRecorder) respond(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+func (rr *refusalRecorder) respond(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	rr.mu.Lock()
 	rr.seen = append(rr.seen, recordedRefusal{code: code, host: r.Host, status: status})
 	rr.mu.Unlock()
@@ -191,7 +192,7 @@ func TestListenOpsHostPolicyRefusalPath(t *testing.T) {
 	var live atomic.Pointer[httpserver.HostPolicy]
 	live.Store(hostList(t, []string{"ops.example"},
 		httpserver.WithHostAllowlistLogger(slog.New(policyLog)),
-		httpserver.WithHostResponder(func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+		httpserver.WithHostResponder(func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 			policyResponder.Add(1)
 			httpserver.WriteError(w, r, status, code, msg)
 		})))

@@ -3,6 +3,8 @@ package httpserver
 import (
 	"net/http"
 	"slices"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // LoopbackOnly is middleware that admits a request only when LoopbackRequest
@@ -41,13 +43,13 @@ type LoopbackOption func(*loopbackConfig)
 // loopbackConfig holds resolved LoopbackOnly configuration.
 type loopbackConfig struct {
 	responder ErrorResponder
-	code      ErrorCode
+	code      errcode.Code
 	msg       string
 }
 
 // WithLoopbackError sets the code and message of LoopbackOnly's 403. A code
 // outside CodeSpecs carries an empty remediation.
-func WithLoopbackError(code ErrorCode, msg string) LoopbackOption {
+func WithLoopbackError(code errcode.Code, msg string) LoopbackOption {
 	return func(c *loopbackConfig) { c.code, c.msg = code, msg }
 }
 
@@ -67,8 +69,8 @@ func WithLoopbackResponder(fn ErrorResponder) LoopbackOption {
 // envelope code and message. The default code is shared across services
 // because it is what an operator's log queries and alert rules key on.
 const (
-	loopbackRefusalCode ErrorCode = "loopback_only"
-	loopbackRefusalMsg  string    = "this endpoint is loopback-only; call it from inside the container"
+	loopbackRefusalCode errcode.Code = "loopback_only"
+	loopbackRefusalMsg  string       = "this endpoint is loopback-only; call it from inside the container"
 )
 
 // proxyProvenanceHeaders are the headers a request acquires by travelling through

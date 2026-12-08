@@ -7,6 +7,8 @@ import (
 	"maps"
 	"net/http"
 	"sync"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // JSONHeaders sets the standard JSON response headers: an application/json
@@ -50,45 +52,30 @@ func OK(w http.ResponseWriter) {
 	}{OK: true})
 }
 
-// ErrorCode is the machine token in the envelope's "code" field, the value a
-// client branches on and a log query keys on. It is typed apart from the
-// message so a call site cannot transpose the pair.
-//
-// The grammar is one or more lowercase ASCII letters, digits and underscores
-// ("host_not_allowed"). A code outside it, the empty code included, is never
-// repaired and never panics: the envelope carries InvalidErrorCode instead and
-// the offender is logged once per process.
-type ErrorCode string
-
 // InvalidErrorCode is written in place of a malformed code. It is its own code,
 // not internal_error, so a broken code never relabels a 400 as a server fault.
-const InvalidErrorCode ErrorCode = "invalid_error_code"
+//
+// A code outside errcode.Code's grammar, the empty code included, is never
+// repaired and never panics: the envelope carries InvalidErrorCode instead and
+// the offender is logged once per process.
+const InvalidErrorCode errcode.Code = "invalid_error_code"
 
 // ErrorResponse is the JSON error envelope. Every key is always present. In
 // one NewErrorResponse builds, and so in every one WriteError writes,
 // RequestID is the request's id, or a fresh one when its context has none,
-// and Remediation is the code's CodeSpec default, or empty for a code outside
-// CodeSpecs. A struct that embeds it by value as its first field marshals
-// flat, its four keys first and the embedder's own after.
+// and Remediation is the code's errcode.Spec default from CodeSpecs, or empty
+// for a code outside CodeSpecs. A struct that embeds it by value as its first
+// field marshals flat, its four keys first and the embedder's own after.
 type ErrorResponse struct {
-	Code        ErrorCode `json:"code"`
-	Message     string    `json:"message"`
-	Remediation string    `json:"remediation"`
-	RequestID   string    `json:"request_id"`
-}
-
-// CodeSpec is what an error code means to a client: the status it is answered
-// with, one line telling a person or a script what to do next, and whether the
-// refused request changed nothing, so a resend is safe.
-type CodeSpec struct {
-	Remediation string
-	Status      int
-	NoEffect    bool
+	Code        errcode.Code `json:"code"`
+	Message     string       `json:"message"`
+	Remediation string       `json:"remediation"`
+	RequestID   string       `json:"request_id"`
 }
 
 // codeSpecs holds exactly the codes this package's writers answer;
 // httpservertest.CheckCodeSpecs holds it to the source.
-var codeSpecs = map[ErrorCode]CodeSpec{
+var codeSpecs = map[errcode.Code]errcode.Spec{
 	"internal_error":         {Status: http.StatusInternalServerError, Remediation: "Retry the request; if it fails again, report its request id."},
 	"method_not_allowed":     {Status: http.StatusMethodNotAllowed, Remediation: "Resend with a method the Allow header lists."},
 	"bad_request":            {Status: http.StatusBadRequest, Remediation: "Fix the request as the message describes, then resend it."},
@@ -105,7 +92,7 @@ var codeSpecs = map[ErrorCode]CodeSpec{
 
 // CodeSpecs returns every code a writer in this package answers, with its
 // status and default remediation. The map is the caller's own copy.
-func CodeSpecs() map[ErrorCode]CodeSpec {
+func CodeSpecs() map[errcode.Code]errcode.Spec {
 	return maps.Clone(codeSpecs)
 }
 
@@ -116,7 +103,7 @@ func CodeSpecs() map[ErrorCode]CodeSpec {
 //
 // WriteError ships the mechanism only; each application keeps its own code
 // taxonomy on top of it.
-func WriteError(w http.ResponseWriter, r *http.Request, status int, code ErrorCode, msg string) {
+func WriteError(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 	WriteErrorBody(w, status, NewErrorResponse(r, code, msg))
 }
 
@@ -125,8 +112,8 @@ func WriteError(w http.ResponseWriter, r *http.Request, status int, code ErrorCo
 // remediation (empty outside CodeSpecs), and the request id from r's context,
 // else a fresh one. r may be nil. A caller may replace Remediation, or embed
 // the result in a struct of its own, before WriteErrorBody writes it.
-func NewErrorResponse(r *http.Request, code ErrorCode, msg string) ErrorResponse {
-	resp := ErrorResponse{Code: checkedErrorCode(code), Message: msg}
+func NewErrorResponse(r *http.Request, code errcode.Code, msg string) ErrorResponse {
+	resp := ErrorResponse{Code: checkedCode(code), Message: msg}
 	resp.Remediation = codeSpecs[resp.Code].Remediation
 	if r != nil {
 		resp.RequestID = RequestIDFromContext(r.Context())
@@ -175,8 +162,8 @@ func (o *warnOnce) warn(msg string, args ...any) {
 // response itself carries InvalidErrorCode.
 var malformedCodeWarn warnOnce
 
-// checkedErrorCode returns code when it matches ErrorCode's grammar and
-// InvalidErrorCode when it does not, logging the offender once per process.
+// checkedCode returns code when it is in errcode.Code's grammar and
+// InvalidErrorCode when it is not, logging the offender once per process.
 //
 // It REFUSES rather than repairs (the same stance CanonicalHost takes): there is
 // no rewriting of a sentence into a token, because any such rewrite would put a
@@ -184,12 +171,12 @@ var malformedCodeWarn warnOnce
 // which is the other tempting shape and is wrong here for a reason worth
 // stating: this runs per request, on the path a request takes when something has
 // already gone wrong, so a panic would convert a handled 400 into either a
-// dropped connection or — under Recoverer — a 500 that misreports the client's
+// dropped connection or, under Recoverer, a 500 that misreports the client's
 // error as a server fault. A validating panic belongs at construction time,
 // where it fires once before serving starts and cannot be reached by traffic;
 // an error code arrives per call and has no construction step to guard.
-func checkedErrorCode(code ErrorCode) ErrorCode {
-	if validErrorCode(code) {
+func checkedCode(code errcode.Code) errcode.Code {
+	if code.Valid() {
 		return code
 	}
 	malformedCodeWarn.warn("httpserver: malformed error code replaced in the error envelope; a code is a machine token [a-z0-9_], and a sentence belongs in the message",
@@ -197,24 +184,9 @@ func checkedErrorCode(code ErrorCode) ErrorCode {
 	return InvalidErrorCode
 }
 
-// validErrorCode reports whether code matches ErrorCode's grammar.
-func validErrorCode(code ErrorCode) bool {
-	if code == "" {
-		return false
-	}
-	for i := range len(code) {
-		switch c := code[i]; {
-		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '_':
-		default:
-			return false
-		}
-	}
-	return true
-}
-
 // errorBodyJSON renders the body WriteError would write for r, for an API
 // that takes its body before the request runs (http.TimeoutHandler).
-func errorBodyJSON(r *http.Request, code ErrorCode, msg string) string {
+func errorBodyJSON(r *http.Request, code errcode.Code, msg string) string {
 	b, _ := json.Marshal(NewErrorResponse(r, code, msg)) // a struct of strings always marshals
 	return string(b)
 }
@@ -224,7 +196,7 @@ func errorBodyJSON(r *http.Request, code ErrorCode, msg string) string {
 // (Recoverer via WithRecoverResponder, RateLimiter via WithRateLimitResponder)
 // takes one, so an XML or plain-text service keeps its own content type. A
 // responder writes the status and any headers, and runs only before the
-// response is committed. It receives the ErrorCode unvalidated: one that emits
+// response is committed. It receives the code unvalidated: one that emits
 // the code in a machine-readable slot builds its body with NewErrorResponse and
 // writes it with WriteErrorBody, or checks the code the same way.
-type ErrorResponder func(w http.ResponseWriter, r *http.Request, status int, code ErrorCode, msg string)
+type ErrorResponder func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string)
