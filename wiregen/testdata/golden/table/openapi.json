@@ -1,6 +1,27 @@
 {
   "components": {
     "schemas": {
+      "ArrFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "status": {
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer"
+          },
+          "transient": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "app",
+          "transient"
+        ],
+        "type": "object"
+      },
       "Envelope": {
         "additionalProperties": false,
         "properties": {
@@ -8,6 +29,93 @@
             "type": "string"
           },
           "detail": {},
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "upstream": {
+            "$ref": "#/components/schemas/Upstream"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "remediation",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "Envelope.arr_failure": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "arr_failure",
+            "type": "string"
+          },
+          "detail": {
+            "$ref": "#/components/schemas/ArrFailure"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "type": "array"
+          },
+          "message": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "remediation": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "upstream": {
+            "$ref": "#/components/schemas/Upstream"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "remediation",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "Envelope.outcome_unknown": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "outcome_unknown",
+            "type": "string"
+          },
           "fields": {
             "items": {
               "$ref": "#/components/schemas/FieldError"
@@ -1430,12 +1538,31 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Envelope"
+                  "discriminator": {
+                    "mapping": {
+                      "arr_failure": "#/components/schemas/Envelope.arr_failure",
+                      "outcome_unknown": "#/components/schemas/Envelope.outcome_unknown"
+                    },
+                    "propertyName": "code"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope.arr_failure"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Envelope.outcome_unknown"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Bad Gateway: outcome_unknown",
+            "description": "Bad Gateway: arr_failure, outcome_unknown",
             "x-error-codes": {
+              "arr_failure": {
+                "no_effect": true,
+                "remediation": "Check the media server the detail names, then retry.",
+                "status": 502
+              },
               "outcome_unknown": {
                 "no_effect": false,
                 "remediation": "The request may have run. Resend it with the same Idempotency-Key, or read its result first.",

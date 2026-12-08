@@ -265,6 +265,9 @@ func (g *generator) claimIdents() (map[string]string, error) {
 		c.claim("the client module", clientReserved...)
 		c.claim("the client module", g.clientConstants()...)
 	}
+	if len(g.errorDetails()) > 0 {
+		c.claim("the client module", detailIdents...)
+	}
 	c.claim("the client module", formatterImports(g.endpoints)...)
 	if g.o.arbitraries {
 		c.claim("the arbitraries module", arbitrariesIdents...)

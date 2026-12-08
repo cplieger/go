@@ -207,7 +207,77 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 			}
 		}
 	}
+	if err := b.addVariants(&c); err != nil {
+		return nil, err
+	}
 	return c.schemas, nil
+}
+
+// addVariants files the envelope variant of each code detailVariants names.
+func (b *docBuilder) addVariants(c *components) error {
+	variants := b.g.detailVariants()
+	for _, code := range slices.Sorted(maps.Keys(variants)) {
+		if err := c.add(b.variantName(code), "error code "+code, b.envelopeVariant(code, variants[code])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// detailVariants is every code an error answer is discriminated by, with its
+// Catalog.Detail type or zero: each code at a row's status where any code
+// declares a detail type.
+func (g *generator) detailVariants() map[string]Type {
+	out := map[string]Type{}
+	for i := range g.endpoints {
+		for _, refs := range g.endpoints[i].errorsByStatus() {
+			if detailed(refs) {
+				for _, er := range refs {
+					out[er.Code] = er.detail
+				}
+			}
+		}
+	}
+	return out
+}
+
+// errorsByStatus is e's errors grouped by status, each in union order.
+func (e *endpoint) errorsByStatus() map[int][]errorRef {
+	byStatus := map[int][]errorRef{}
+	for _, er := range e.Errors {
+		byStatus[er.Status] = append(byStatus[er.Status], er)
+	}
+	return byStatus
+}
+
+// detailed reports whether a code of refs declares a detail type.
+func detailed(refs []errorRef) bool {
+	return slices.ContainsFunc(refs, func(er errorRef) bool { return er.detail != (Type{}) })
+}
+
+// variantName is code's envelope component: the envelope with code fixed.
+func (b *docBuilder) variantName(code string) string {
+	return b.g.errorEnvelope.Name + "." + code
+}
+
+// envelopeVariant is the envelope's schema with code fixed and detail of
+// type detail, or no detail member when detail is zero: httpwire answers
+// internal_error for a detail on a code that declares none.
+func (b *docBuilder) envelopeVariant(code string, detail Type) map[string]any {
+	env := b.engine.byName[b.g.errorEnvelope.Name]
+	override := map[string]any{"code": map[string]any{kwType: schemaString, kwConst: code}}
+	fields := make([]*fieldInfo, 0, len(env.Fields))
+	for i := range env.Fields {
+		f := &env.Fields[i]
+		if f.WireName == "detail" {
+			if detail == (Type{}) {
+				continue
+			}
+			override["detail"] = b.ref(detail.Name, dirResponse)
+		}
+		fields = append(fields, f)
+	}
+	return b.objectSchema(fields, dirResponse, override)
 }
 
 // components collects component schemas by name, with the registered type or
@@ -555,14 +625,12 @@ func etagHeader() map[string]any {
 }
 
 // errorResponses renders e's errors grouped by status, each code's
-// extensions under x-error-codes.
+// extensions under x-error-codes. A status where a code declares a detail
+// type answers a oneOf of each code's envelope variant, discriminated by
+// code, so each detail is checked as its code's type.
 func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
-	byStatus := map[int][]errorRef{}
-	for _, er := range e.Errors {
-		byStatus[er.Status] = append(byStatus[er.Status], er)
-	}
 	out := map[string]any{}
-	for status, refs := range byStatus {
+	for status, refs := range e.errorsByStatus() {
 		codes := map[string]any{}
 		names := make([]string, 0, len(refs))
 		for _, er := range refs {
@@ -576,9 +644,24 @@ func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
 			"x-error-codes": codes,
 		}
 		if b.g.errorEnvelope != (Type{}) {
-			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(b.g.errorEnvelope.Name, dirResponse)}}
+			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.errorSchema(refs)}}
 		}
 		out[strconv.Itoa(status)] = resp
 	}
 	return out
+}
+
+// errorSchema is the body schema of one status's errors refs.
+func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
+	if !detailed(refs) {
+		return b.bodyRef(b.g.errorEnvelope.Name, dirResponse)
+	}
+	cases := make([]any, 0, len(refs))
+	mapping := map[string]any{}
+	for _, er := range refs {
+		ref := componentsRef + b.variantName(er.Code)
+		cases = append(cases, map[string]any{kwRef: ref})
+		mapping[er.Code] = ref
+	}
+	return map[string]any{"oneOf": cases, "discriminator": map[string]any{"propertyName": "code", "mapping": mapping}}
 }

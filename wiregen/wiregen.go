@@ -370,6 +370,9 @@ func (g *generator) referencedTypes() []typeReference {
 		for _, s := range e.successes() {
 			refs = append(refs, typeReference{role: fmt.Sprintf("endpoint %s success %d Response type", e.Name, s.Status), wt: s.Response})
 		}
+		for _, er := range e.Errors {
+			refs = append(refs, typeReference{role: fmt.Sprintf("error code %s detail type", er.Code), wt: er.detail})
+		}
 	}
 	for _, ev := range g.Events {
 		refs = append(refs, typeReference{role: fmt.Sprintf("event %q data type", ev.Name), wt: ev.Data})

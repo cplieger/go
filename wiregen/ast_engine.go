@@ -252,6 +252,9 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 		for _, s := range ep.Successes {
 			e.reach(used, s.Response, dirResponse)
 		}
+		for _, er := range ep.Errors {
+			e.reach(used, er.detail, dirResponse)
+		}
 		params[ep.Params.Name], params[ep.Query.Name] = true, true
 	}
 	for _, ev := range e.gen.Events {

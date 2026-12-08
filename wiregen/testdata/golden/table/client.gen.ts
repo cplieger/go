@@ -2,8 +2,8 @@
 
 import { clientRequest } from "@cplieger/reactive/fetch";
 import type { ClientResult, ConditionalSpec, EndpointSpec, NotModified } from "@cplieger/reactive/fetch";
-import { decodeJob, decodeNote, decodeUser } from "./decoders.gen.js";
-import type { Job, JobStart, Note, Registration, User } from "./types.gen.js";
+import { decodeArrFailure, decodeJob, decodeNote, decodeUser } from "./decoders.gen.js";
+import type { ArrFailure, Job, JobStart, Note, Registration, User } from "./types.gen.js";
 
 /** Options of every generated client function, which it hands the transport unchanged: key is a Keyed row's Idempotency-Key, expect the Account-Expect value. */
 export interface ClientOpts {
@@ -30,6 +30,35 @@ function decodeBlob(v: unknown): globalThis.Blob {
     throw new globalThis.TypeError("$: expected Blob");
   }
   return v;
+}
+
+/** Each error code's typed detail, for the codes that declare one. */
+export interface ErrorDetails {
+  readonly "arr_failure": ArrFailure;
+}
+
+type DetailArm<R, C> = C extends keyof ErrorDetails
+  ? globalThis.Omit<R, "code" | "detail"> & { readonly code: C; readonly detail?: ErrorDetails[C] }
+  : globalThis.Omit<R, "code"> & { readonly code: C };
+
+/** R with an http failure's detail typed by its code. */
+export type Detailed<R> = R extends { readonly failure: "http"; readonly code: infer C } ? DetailArm<R, C> : R;
+
+async function withDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<Detailed<R>> {
+  const r = await answer;
+  const v = r as { readonly failure?: unknown; readonly code?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
+  const entry = v.failure === "http" && typeof v.code === "string" && globalThis.Object.hasOwn(ERROR_CODES, v.code)
+    ? (ERROR_CODES as globalThis.Record<string, { readonly detail?: (d: unknown) => unknown }>)[v.code]
+    : undefined;
+  const raw = v.envelope?.detail;
+  if (entry?.detail === undefined || raw === undefined) {
+    return r as unknown as Detailed<R>;
+  }
+  try {
+    return { ...r, detail: entry.detail(raw) } as unknown as Detailed<R>;
+  } catch {
+    return { ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as Detailed<R>;
+  }
 }
 
 const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
@@ -222,7 +251,7 @@ export interface JobsStartArgs {
   readonly body: JobStart;
 }
 
-const jobsStartCodes = ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
+const jobsStartCodes = ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "outcome_unknown", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
 
 export type JobsStartError = (typeof jobsStartCodes)[number];
 
@@ -247,7 +276,7 @@ export const jobsStartEndpoint = {
       body: { kind: "json", value: args.body },
       answers: { 202: { body: "json" } },
       codes: jobsStartCodes,
-      noEffect: ["job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
+      noEffect: ["job_busy", "arr_failure", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight", "idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale", "idempotency_credential_changed", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
       preLookup: ["unsupported_media_type", "bad_body", "body_too_large", "idempotency_key_invalid", "idempotency_key_required", "idempotency_store_full", "store_unavailable", "held_limit", "wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden", "accounts_unavailable", "maintenance", "internal_not_run", "account_mismatch"],
       replay: { windowMs: 600000 },
     };
@@ -265,8 +294,8 @@ export const jobsStartEndpoint = {
  *
  * Starts a job.
  */
-export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Job, JobsStartError, 202>> {
-  return clientRequest<Job, JobsStartError, 202>(buildSpec(() => jobsStartEndpoint.request(args)), jobsStartEndpoint.decode, opts);
+export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Promise<Detailed<ClientResult<Job, JobsStartError, 202>>> {
+  return withDetail(clientRequest<Job, JobsStartError, 202>(buildSpec(() => jobsStartEndpoint.request(args)), jobsStartEndpoint.decode, opts));
 }
 
 export interface NotesReadArgs {
@@ -387,7 +416,7 @@ export const ENDPOINTS = {
   "users.register": usersRegisterEndpoint,
 } as const;
 
-/** Each error code a row answers: its status, remediation, noEffect and preLookup. */
+/** Each error code a row answers: its status, remediation, noEffect, preLookup and, for a code that declares one, its detail's decoder. */
 export const ERROR_CODES = {
   "idempotency_key_unsupported": { status: 400, remediation: "Resend without the Idempotency-Key header; this endpoint does not take one.", noEffect: true, preLookup: true },
   "upgrade_required": { status: 400, remediation: "Install the client release the message names.", noEffect: true, preLookup: true },
@@ -406,6 +435,7 @@ export const ERROR_CODES = {
   "rate_limited": { status: 429, remediation: "Wait for the Retry-After delay, then retry.", noEffect: true, preLookup: true },
   "auth_forbidden": { status: 403, remediation: "Use a key with the scope this needs.", noEffect: true, preLookup: true },
   "job_busy": { status: 409, remediation: "Wait for the running job to end, then start again.", noEffect: true, preLookup: false },
+  "arr_failure": { status: 502, remediation: "Check the media server the detail names, then retry.", noEffect: true, preLookup: false, detail: decodeArrFailure },
   "unsupported_media_type": { status: 415, remediation: "Send the body as JSON, with Content-Type: application/json.", noEffect: true, preLookup: true },
   "bad_body": { status: 400, remediation: "Fix the request body as the fields describe, then resend it.", noEffect: true, preLookup: true },
   "body_too_large": { status: 413, remediation: "Send a smaller request body.", noEffect: true, preLookup: true },
@@ -438,7 +468,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "20856470e9f80904";
+export const WIRE_VERSION = "1aa31c3c63b5f528";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

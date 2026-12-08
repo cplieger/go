@@ -56,7 +56,9 @@ func (k endpointKind) String() string {
 // table, so every endpoint listing it gives the same Status.
 type errorRef struct {
 	// entry is the code's catalog entry, its x-error-codes members.
-	entry  map[string]any
+	entry map[string]any
+	// detail is the code's Catalog.Detail type; zero for a code with none.
+	detail Type
 	Code   string
 	Status int
 }
@@ -901,6 +903,11 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		emitEndpoint(&body, e, args[e.Name], st)
 	}
 
+	details := g.errorDetails()
+	for _, d := range details {
+		st.used.decoderRef(decoderName(d.detail.Name))
+		st.used.typeRef(d.detail.Name)
+	}
 	w.WriteString(headerComment)
 	g.emitClientImports(w, st)
 	if st.functions {
@@ -945,6 +952,9 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  if (!(v instanceof globalThis.Blob)) {\n    throw new globalThis.TypeError(\"$: expected Blob\");\n  }\n")
 		w.WriteString("  return v;\n")
 		w.WriteString("}\n\n")
+	}
+	if len(details) > 0 {
+		emitDetailNarrowing(w, details)
 	}
 	w.WriteString(body.String())
 	g.emitEndpointsMap(w)
@@ -1050,6 +1060,11 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	sig = joinParams(sig, "opts?: ClientOpts")
 	typeArgs := result + ", " + errType + ", " + answerStatuses(e)
 	plain := tsClientResult + "<" + typeArgs + ">"
+	request := "clientRequest<" + typeArgs + ">(buildSpec(() => " + desc + ".request(" + call + ")), " + desc + ".decode, opts)"
+	if detailed(e.Errors) {
+		plain = "Detailed<" + plain + ">"
+		request = "withDetail(" + request + ")"
+	}
 	returns := plain
 	if e.validator {
 		returns += " | " + tsNotModified
@@ -1058,7 +1073,7 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	w.WriteString("export function " + fn + "(" + sig + "): globalThis.Promise<" + returns + "> {\n")
 	// A request() that refused an argument answers undefined, which the
 	// transport answers invalid without sending.
-	w.WriteString("  return clientRequest<" + typeArgs + ">(buildSpec(() => " + desc + ".request(" + call + ")), " + desc + ".decode, opts);\n")
+	w.WriteString("  return " + request + ";\n")
 	w.WriteString("}\n\n")
 }
 
@@ -1560,3 +1575,60 @@ func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
 	}
 	w.WriteString("\n")
 }
+
+// errorDetails is each code of the endpoints' unions that declares a detail
+// type, once, in first-seen order: ERROR_CODES' order.
+func (g *generator) errorDetails() []errorRef {
+	var out []errorRef
+	seen := map[string]bool{}
+	for i := range g.endpoints {
+		for _, er := range g.endpoints[i].Errors {
+			if er.detail != (Type{}) && !seen[er.Code] {
+				seen[er.Code] = true
+				out = append(out, er)
+			}
+		}
+	}
+	return out
+}
+
+// detailIdents are the names emitDetailNarrowing binds in the client.
+var detailIdents = []string{"ErrorDetails", "DetailArm", "Detailed", "withDetail"}
+
+// emitDetailNarrowing writes ErrorDetails, each detailed code's type; the
+// Detailed result type, whose http arm carries detail as its code's type;
+// and withDetail, which decodes an http failure's detail with its
+// ERROR_CODES entry's decoder and answers decode when it does not hold.
+func emitDetailNarrowing(w *strings.Builder, details []errorRef) {
+	w.WriteString("/** Each error code's typed detail, for the codes that declare one. */\n")
+	w.WriteString("export interface ErrorDetails {\n")
+	for _, d := range details {
+		w.WriteString("  readonly " + tsQuotedKey(d.Code) + ": " + d.detail.Name + ";\n")
+	}
+	w.WriteString("}\n\n")
+	w.WriteString("type DetailArm<R, C> = C extends keyof ErrorDetails\n")
+	w.WriteString("  ? globalThis.Omit<R, \"code\" | \"detail\"> & { readonly code: C; readonly detail?: ErrorDetails[C] }\n")
+	w.WriteString("  : globalThis.Omit<R, \"code\"> & { readonly code: C };\n\n")
+	w.WriteString("/** R with an http failure's detail typed by its code. */\n")
+	w.WriteString("export type Detailed<R> = R extends { readonly failure: \"http\"; readonly code: infer C } ? DetailArm<R, C> : R;\n\n")
+	w.WriteString(withDetailFunc)
+}
+
+const withDetailFunc = `async function withDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<Detailed<R>> {
+  const r = await answer;
+  const v = r as { readonly failure?: unknown; readonly code?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
+  const entry = v.failure === "http" && typeof v.code === "string" && globalThis.Object.hasOwn(ERROR_CODES, v.code)
+    ? (ERROR_CODES as globalThis.Record<string, { readonly detail?: (d: unknown) => unknown }>)[v.code]
+    : undefined;
+  const raw = v.envelope?.detail;
+  if (entry?.detail === undefined || raw === undefined) {
+    return r as unknown as Detailed<R>;
+  }
+  try {
+    return { ...r, detail: entry.detail(raw) } as unknown as Detailed<R>;
+  } catch {
+    return { ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as Detailed<R>;
+  }
+}
+
+`

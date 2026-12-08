@@ -426,8 +426,9 @@ func TestTableEnvelopeSchema(t *testing.T) {
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {
 		for key, resp := range obj(operationOf(doc, &ep)["responses"]) {
-			if status, _ := strconv.Atoi(key); status < 400 {
-				continue
+			status, _ := strconv.Atoi(key)
+			if status < 400 || detailedStatus(d, &ep, status) {
+				continue // TestErrorDetailDocument holds a detailed status's oneOf
 			}
 			if got := refName(obj(obj(obj(obj(resp)["content"])["application/json"])["schema"])); got != "Envelope" {
 				t.Errorf("%s %s body = %q, want Envelope", ep.Name, key, got)
@@ -593,7 +594,7 @@ func TestTableRefusals(t *testing.T) {
 		{name: "a code the catalog lacks", want: `row notes.read: code "note_missing" is not in the table's Catalog`, edit: func(r *wiregen.Registry) {
 			tbl := *r.Table
 			tbl.Catalog = httpwire.NewCatalog()
-			for _, code := range []httpserver.ErrorCode{"job_busy", "auth_required", "auth_forbidden"} {
+			for _, code := range []httpserver.ErrorCode{"job_busy", "arr_failure", "auth_required", "auth_forbidden"} {
 				s, _ := table.Catalog().Lookup(code)
 				if err := tbl.Catalog.Add(code, s); err != nil {
 					t.Fatal(err)

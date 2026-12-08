@@ -6,6 +6,16 @@ export const ENUM_VALUES = {
   RangeUnit: ["value", "characters", "bytes", "items"],
 } as const;
 
+/**
+ * ArrFailure is arr_failure's detail: the media server that refused and
+ * how.
+ */
+export interface ArrFailure {
+  app: string;
+  status?: number;
+  transient: boolean;
+}
+
 /** Envelope is the decoded error body every listener of an app answers. */
 export interface Envelope {
   code: string;
