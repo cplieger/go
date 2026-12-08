@@ -303,10 +303,14 @@ func TestIntegerRangeOutsideKind(t *testing.T) {
 		integersPkg + ".Outside.U: can pass ±(2^53 - 1)",
 		integersPkg + ".Outside.N: " + integersPkg + ".Narrow Range 300 to 400 lies outside -128 to 127",
 		integersPkg + ".Outside.US: " + integersPkg + ".USafe declares Range, which only a signed integer type takes",
+		integersPkg + ".Outside.UN: " + integersPkg + ".UNegative declares Range, which only a signed integer type takes",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)
 		}
+	}
+	if strings.Contains(err.Error(), "UNegative Range") {
+		t.Errorf("error checks a refused Range against the kind's range:\n%v", err)
 	}
 }
 

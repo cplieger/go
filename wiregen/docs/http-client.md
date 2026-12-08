@@ -45,7 +45,7 @@ export interface NotesSaveArgs {
 }
 
 export function notesSave(args: NotesSaveArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesSaveError, 200>> {
-  return clientRequest<Note, NotesSaveError, 200>(notesSaveEndpoint.request(args), notesSaveEndpoint.decode, opts);
+  return noDetail(clientRequest<Note, NotesSaveError, 200>(buildSpec(() => notesSaveEndpoint.request(args)), notesSaveEndpoint.decode, opts));
 }
 ```
 
@@ -118,9 +118,9 @@ A `Conditional` row (a `Raw` GET whose 200 carries an `ETag`) declares that `ETa
 
 ## Typed error detail
 
-A code that declares a detail type with `httpwire.SetDetail` (read back with `Catalog.Detail`) gets its own envelope variant. On each row, the response of a status where one of the row's codes declares a detail type is a `oneOf` of one component per code of the row at that status, `Envelope.<code>`, with `discriminator: {propertyName: "code", mapping}`. Each variant is the envelope's schema with `code` fixed by `const`; its `detail` is the code's type on a code that declares one, and absent on the others, since httpwire answers `internal_error` for a detail on a code that declares none or for one of another type. A status with no such code keeps the plain `Envelope`.
+A code that declares a detail type with `httpwire.SetDetail` (read back with `Catalog.Detail`) gets its own envelope variant. On each row, the response of a status where one of the row's codes declares a detail type is a `oneOf` of one component per code of the row at that status, `Envelope.<code>`, with `discriminator: {propertyName: "code", mapping}`. Each variant is the envelope's schema with `code` fixed by `const`; its `detail` is the code's type on a code that declares one, and `{"enum": []}`, which no value satisfies, on the others, since httpwire answers `internal_error` for a detail on a code that declares none or for one of another type. A status with no such code answers the envelope inline, its `code` an `enum` of that status's codes and its `detail` `{"enum": []}`.
 
-In the client, `ErrorDetails` maps each such code to its TypeScript type, and the code's `ERROR_CODES` entry carries `detail`, that type's decoder. A row whose union holds such a code returns `Detailed<ClientResult<…>>`, whose `http` arm, split by code, carries `detail?` as that code's type, so `if (!r.ok && r.failure === "http" && r.code === "arr_failure") r.detail?.app` type-checks. The function decodes the envelope's `detail` with the entry's decoder and answers `{ok: false, failure: "decode", status, headers}` when it does not hold. An answer without a detail carries none.
+In the client, `ErrorDetails` maps each such code to its TypeScript type, and the code's `ERROR_CODES` entry carries `detail`, that type's decoder. A row whose union holds such a code returns `Detailed<ClientResult<…>>`, whose `http` arm, split by code, carries `detail?` as that code's type, so `if (!r.ok && r.failure === "http" && r.code === "arr_failure") r.detail?.app` type-checks. The function decodes the envelope's `detail` with the entry's decoder and answers `{ok: false, failure: "decode", status, headers}` when it does not hold. That result carries no `code`, so the code's `noEffect` and `preLookup` go with the detail: decide on a retry from the code only once its detail decodes. An answer without a detail carries none. Every function, a row with no detailed code included, also answers `decode` for an `http` failure whose code declares no detail but carries one.
 
 ## A table's client constants
 

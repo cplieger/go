@@ -22,48 +22,6 @@
         ],
         "type": "object"
       },
-      "Envelope": {
-        "additionalProperties": true,
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "detail": {},
-          "fields": {
-            "items": {
-              "$ref": "#/components/schemas/FieldError"
-            },
-            "type": "array"
-          },
-          "message": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "remediation": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
-          },
-          "retry_after_ms": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "upstream": {
-            "$ref": "#/components/schemas/Upstream"
-          }
-        },
-        "required": [
-          "code",
-          "message",
-          "remediation",
-          "request_id"
-        ],
-        "type": "object"
-      },
       "Envelope.arr_failure": {
         "additionalProperties": true,
         "properties": {
@@ -115,6 +73,9 @@
           "code": {
             "const": "outcome_unknown",
             "type": "string"
+          },
+          "detail": {
+            "enum": []
           },
           "fields": {
             "items": {
@@ -370,6 +331,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -435,6 +399,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -492,6 +459,9 @@
                         "not_found"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -551,6 +521,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -608,6 +581,9 @@
                         "account_mismatch"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -668,6 +644,9 @@
                         "internal_not_run"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -734,6 +713,9 @@
                         "maintenance"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -868,6 +850,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -933,6 +918,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -991,6 +979,9 @@
                         "not_found"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1055,6 +1046,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -1112,6 +1106,9 @@
                         "account_mismatch"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1172,6 +1169,9 @@
                         "internal_not_run"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1238,6 +1238,9 @@
                         "maintenance"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1356,6 +1359,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -1421,6 +1427,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -1480,6 +1489,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -1537,6 +1549,9 @@
                         "not_found"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1596,6 +1611,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -1653,6 +1671,9 @@
                         "account_mismatch"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1713,6 +1734,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -1772,6 +1796,9 @@
                         "internal_not_run"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1838,6 +1865,9 @@
                         "maintenance"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -1958,6 +1988,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2023,6 +2056,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2082,6 +2118,9 @@
                         "host_not_allowed"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -2148,6 +2187,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2211,6 +2253,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2268,6 +2313,9 @@
                         "account_mismatch"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -2328,6 +2376,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2387,6 +2438,9 @@
                         "internal_not_run"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -2453,6 +2507,9 @@
                         "maintenance"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -2610,6 +2667,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2692,6 +2752,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2752,6 +2815,9 @@
                         "host_not_allowed"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -2823,6 +2889,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -2880,6 +2949,9 @@
                         "method_not_allowed"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -2942,6 +3014,9 @@
                         "account_mismatch"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3023,6 +3098,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -3081,6 +3159,9 @@
                         "unsupported_media_type"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3142,6 +3223,9 @@
                         "idempotency_record_stale"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3212,6 +3296,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -3277,6 +3364,9 @@
                         "internal_not_run"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3380,6 +3470,9 @@
                         "maintenance"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3516,6 +3609,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -3581,6 +3677,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -3639,6 +3738,9 @@
                         "host_not_allowed"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3699,6 +3801,9 @@
                         "not_found"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3768,6 +3873,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -3825,6 +3933,9 @@
                         "account_mismatch"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3885,6 +3996,9 @@
                         "internal_not_run"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -3951,6 +4065,9 @@
                         "maintenance"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -4106,6 +4223,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -4183,6 +4303,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -4247,6 +4370,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -4304,6 +4430,9 @@
                         "method_not_allowed"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -4363,6 +4492,9 @@
                         "account_mismatch"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -4429,6 +4561,9 @@
                       ],
                       "type": "string"
                     },
+                    "detail": {
+                      "enum": []
+                    },
                     "fields": {
                       "items": {
                         "$ref": "#/components/schemas/FieldError"
@@ -4487,6 +4622,9 @@
                         "unsupported_media_type"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -4547,6 +4685,9 @@
                         "internal_not_run"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {
@@ -4613,6 +4754,9 @@
                         "maintenance"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {

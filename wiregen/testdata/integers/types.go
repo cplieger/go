@@ -21,6 +21,12 @@ type USafe uint64
 // Range bounds a USafe to 0 to 2^53 - 1.
 func (USafe) Range() (lo, hi int64) { return 0, 1<<53 - 1 }
 
+// UNegative is a uint64 declaring a Range below its kind's.
+type UNegative uint64
+
+// Range bounds a UNegative to -5 to -1.
+func (UNegative) Range() (lo, hi int64) { return -5, -1 }
+
 // Wide declares a range wider than JavaScript's safe integers.
 type Wide int64
 
@@ -64,6 +70,7 @@ type Outside struct {
 	U  Unreachable `json:"u"`
 	N  Narrow      `json:"n"`
 	US USafe       `json:"us"`
+	UN UNegative   `json:"un"`
 }
 
 // Machine holds the integer kinds whose width is the target's.

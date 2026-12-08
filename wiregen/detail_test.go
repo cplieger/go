@@ -20,8 +20,8 @@ import (
 // TestErrorDetailDocument: a status whose codes include one with a
 // Catalog.Detail type answers a oneOf of one envelope variant per code,
 // discriminated by code; the detailed code's variant carries detail as its
-// type, every other variant carries none, and a status without a detailed
-// code keeps the envelope inline.
+// type, every other variant's detail admits no value, and a status without
+// a detailed code keeps the envelope inline.
 func TestErrorDetailDocument(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) { detailCodes(t, tbl, "jobs.start") })
 	doc := tableDoc(t, d)
@@ -45,7 +45,7 @@ func TestErrorDetailDocument(t *testing.T) {
 		}
 	}
 	schemas := obj(obj(doc["components"])["schemas"])
-	envelope := obj(schemas["Envelope"])
+	envelope := plainEnvelope(t, doc)
 	responses := obj(operationOf(doc, row)["responses"])
 	for status, codes := range byStatus {
 		schema := obj(obj(obj(obj(responses[strconv.Itoa(status)])["content"])["application/json"])["schema"])
@@ -91,8 +91,8 @@ func TestErrorDetailDocument(t *testing.T) {
 			switch typ, has := d.Catalog.Detail(httpserver.ErrorCode(c)); {
 			case has && obj(props["detail"])["$ref"] != "#/components/schemas/"+typ.Name():
 				t.Errorf("Envelope.%s.detail = %v, want %s", c, props["detail"], typ.Name())
-			case !has && props["detail"] != nil:
-				t.Errorf("Envelope.%s.detail = %v, want none: the code declares no detail type", c, props["detail"])
+			case !has && mustJSON(t, props["detail"]) != `{"enum":[]}`:
+				t.Errorf("Envelope.%s.detail = %v, want an empty enum: the code declares no detail type", c, props["detail"])
 			}
 		}
 	}

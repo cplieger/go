@@ -431,10 +431,35 @@ func TestTableStreamEvents(t *testing.T) {
 	})
 }
 
+// plainEnvelope is the first inline error envelope of doc's operations, by
+// path and status.
+func plainEnvelope(t *testing.T, doc map[string]any) map[string]any {
+	t.Helper()
+	paths := obj(doc["paths"])
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		for _, op := range obj(paths[path]) {
+			responses := obj(obj(op)["responses"])
+			for _, status := range slices.Sorted(maps.Keys(responses)) {
+				s := obj(obj(obj(obj(responses[status])["content"])["application/json"])["schema"])
+				if status >= "400" && s["type"] == "object" {
+					return s
+				}
+			}
+		}
+	}
+	t.Fatal("no operation answers an inline error envelope")
+	return nil
+}
+
+// TestTableEnvelopeSchema: each error response carries the envelope inline,
+// which no component repeats, with httpwire's own types as components.
 func TestTableEnvelopeSchema(t *testing.T) {
 	doc := tableDoc(t, derivedTable(t))
 	schemas := obj(obj(doc["components"])["schemas"])
-	env := obj(schemas["Envelope"])
+	if schemas["Envelope"] != nil {
+		t.Errorf("components.schemas.Envelope = %v, want none: no schema references it", schemas["Envelope"])
+	}
+	env := plainEnvelope(t, doc)
 	required := func(s map[string]any) []string {
 		var out []string
 		vals, _ := s["required"].([]any)
@@ -484,6 +509,7 @@ func TestTableEnvelopeSchema(t *testing.T) {
 		t.Errorf("RangeUnit enum = %v, want %v", units, want)
 	}
 	// Each integer member of httpwire's own types states httpwire.Bounds.
+	schemas["Envelope"] = env
 	for _, tc := range []struct {
 		component string
 		typ       reflect.Type

@@ -19,9 +19,10 @@ import (
 // generated client and prints the result's failure, code and detail. Each
 // detailed branch reads detail as its code's type, which tsc accepts only
 // when the client types it by code, and the last line names each code's
-// detail decoder.
+// detail decoder; users.register, whose codes declare no detail, reads its
+// answer once.
 const detailMain = `import { useFetch } from "./fetch-client.js";
-import { ERROR_CODES, notesRead } from "./client.gen.js";
+import { ERROR_CODES, notesRead, usersRegister } from "./client.gen.js";
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> };
 const answers: Record<string, { status: number; headers: Record<string, string>; body: string }> = JSON.parse(process.env.ANSWERS ?? "{}");
 useFetch(async (url) => {
@@ -43,15 +44,17 @@ for (const id of JSON.parse(process.env.IDS ?? "[]") as string[]) {
     console.log(id, r.failure, "code" in r ? r.code : "");
   }
 }
+const u = await usersRegister({ body: { name: "a" } });
+console.log("register", u.ok ? "ok" : u.failure, "code" in u ? u.code : "");
 console.log("ERROR_CODES detail", ERROR_CODES.arr_failure.detail.name, ERROR_CODES.arr_timeout.detail.name, ERROR_CODES.job_lost.detail.name, "detail" in ERROR_CODES.arr_down);
 `
 
 // TestErrorDetailRoundTrip: the binder writes each detailed code's detail
-// from its declared type and answers internal_error for a detail of another
-// type; the generated client hands back the detail it wrote, typed by code,
-// nothing for a detailed code sent bare or a plain code, decode for a detail
-// that breaks its code's type, another code's included, and refused for a
-// code the row does not answer.
+// and answers internal_error for one of another type; the client hands it
+// back typed by code, nothing for a bare or plain code, decode for a detail
+// that breaks its code's type, sits on a plain code (on any row) or holds an
+// unsafe integer, and refused for a code the row does not answer. A detail
+// whose text rounds to a safe integer reaches the decoder already rounded.
 func TestErrorDetailRoundTrip(t *testing.T) {
 	served := func() *httpwire.Table {
 		tbl := servedTable()
@@ -131,8 +134,11 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 	forge("failure-as-lost", "failure", `"code":"arr_failure"`, `"code":"job_lost"`)
 	forge("lost-as-timeout", "lost", `"code":"job_lost"`, `"code":"arr_timeout"`)
 	forge("unknown", "plain", `"code":"arr_down"`, `"code":"arr_unheard"`)
-	ids := []string{"failure", "timeout", "lost", "bare", "plain", "wrong", "forged", "failure-as-lost", "lost-as-timeout", "unknown"}
-	byPath := map[string]answer{}
+	forge("plain-detail", "plain", `"code":"arr_down"`, `"code":"arr_down","detail":{"app":"sonarr"}`)
+	forge("unsafe", "failure", `"status":503`, `"status":9007199254740993`)
+	forge("register", "wrong", `"code":"internal_error"`, `"code":"internal_error","detail":{"app":"sonarr"}`)
+	ids := []string{"failure", "timeout", "lost", "bare", "plain", "wrong", "forged", "failure-as-lost", "lost-as-timeout", "unknown", "plain-detail", "unsafe"}
+	byPath := map[string]answer{"/api/users": answers["register"]}
 	for _, id := range ids {
 		byPath["/api/notes/"+id] = answers[id]
 	}
@@ -166,6 +172,9 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 		"failure-as-lost decode ",
 		"lost-as-timeout decode ",
 		"unknown refused arr_unheard",
+		"plain-detail decode ",
+		"unsafe decode ",
+		"register decode ",
 		"ERROR_CODES detail " + decoder("arr_failure") + " " + decoder("arr_timeout") + " " + decoder("job_lost") + " false",
 	}, "\n") + "\n"
 	if out != wantOut {

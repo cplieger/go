@@ -263,21 +263,18 @@ func (b *docBuilder) variantName(code string) string {
 }
 
 // envelopeSchema is the envelope's schema with code's schema codeSchema and
-// detail of type detail, or no detail member when detail is zero: httpwire
-// answers internal_error for a detail on a code that declares none.
+// detail of type detail, or a detail no value satisfies when detail is zero:
+// httpwire answers internal_error for a detail on a code that declares none,
+// and the open answer would otherwise admit one as an unknown member.
 func (b *docBuilder) envelopeSchema(codeSchema map[string]any, detail Type) map[string]any {
 	env := b.engine.byName[b.g.errorEnvelope.Name]
-	override := map[string]any{"code": codeSchema}
+	override := map[string]any{"code": codeSchema, "detail": map[string]any{kwEnum: []any{}}}
+	if detail != (Type{}) {
+		override["detail"] = b.ref(detail.Name, dirResponse)
+	}
 	fields := make([]*fieldInfo, 0, len(env.Fields))
 	for i := range env.Fields {
-		f := &env.Fields[i]
-		if f.WireName == "detail" {
-			if detail == (Type{}) {
-				continue
-			}
-			override["detail"] = b.ref(detail.Name, dirResponse)
-		}
-		fields = append(fields, f)
+		fields = append(fields, &env.Fields[i])
 	}
 	return b.objectSchema(fields, dirResponse, override)
 }

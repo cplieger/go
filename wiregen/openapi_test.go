@@ -175,7 +175,7 @@ func TestOpenAPIComponents(t *testing.T) {
 	doc := mustGen(t, fullReg(t).openapiFile)
 	got := componentNames(t, doc)
 	want := []string{
-		"Create", "Detail", "Envelope", "FieldError", "FieldRange", "Item", "ItemInput", "Level", "RangeUnit", "Retime",
+		"Create", "Detail", "FieldError", "FieldRange", "Item", "ItemInput", "Level", "RangeUnit", "Retime",
 		"Shared", "SharedInput", "Shift", "Shift.none", "Shift.shift", "ShiftKind", "Stamped", "Tick", "Upstream",
 	}
 	if !slices.Equal(got, want) {
@@ -429,13 +429,16 @@ func TestOpenAPIOperations(t *testing.T) {
 			return e
 		}
 		// The envelope inline with its status's codes, which
-		// TestEnvelopePerStatus holds, and no detail: no code here declares
-		// one.
+		// TestEnvelopePerStatus holds, and a detail no value satisfies: no
+		// code here declares one.
+		base := plainEnvelope(t, decodeDoc(t, doc))
+		if got := mustJSON(t, obj(base["properties"])["detail"]); got != `{"enum":[]}` {
+			t.Fatalf("detail = %s, want an empty enum", got)
+		}
 		envelope := func(codes ...any) map[string]any {
-			s := maps.Clone(component(t, doc, "Envelope"))
+			s := maps.Clone(base)
 			props := maps.Clone(obj(s["properties"]))
 			props["code"] = map[string]any{"type": "string", "enum": codes}
-			delete(props, "detail")
 			s["properties"] = props
 			return map[string]any{"application/json": map[string]any{"schema": s}}
 		}

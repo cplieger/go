@@ -51,14 +51,25 @@ async function withDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<
     ? (ERROR_CODES as globalThis.Record<string, { readonly detail?: (d: unknown) => unknown }>)[v.code]
     : undefined;
   const raw = v.envelope?.detail;
-  if (entry?.detail === undefined || raw === undefined) {
+  if (entry === undefined || raw === undefined) {
     return r as unknown as Detailed<R>;
   }
   try {
+    if (entry.detail === undefined) {
+      throw new globalThis.TypeError("$.detail: the code declares no detail");
+    }
     return { ...r, detail: entry.detail(raw) } as unknown as Detailed<R>;
   } catch {
     return { ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as Detailed<R>;
   }
+}
+
+async function noDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<R> {
+  const r = await answer;
+  const v = r as { readonly failure?: unknown; readonly status?: unknown; readonly headers?: unknown; readonly envelope?: { readonly detail?: unknown } };
+  return v.failure === "http" && v.envelope?.detail !== undefined
+    ? ({ ok: false, failure: "decode", status: v.status, headers: v.headers } as unknown as R)
+    : r;
 }
 
 const authSsoCodes = ["idempotency_key_unsupported", "upgrade_required", "store_unavailable", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
@@ -155,7 +166,7 @@ export const coversGetEndpoint = {
 export function coversGet(args: CoversGetArgs, ifNoneMatch?: undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200>>;
 export function coversGet(args: CoversGetArgs, ifNoneMatch: string | undefined, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified>;
 export function coversGet(args: CoversGetArgs, ifNoneMatch?: string, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, CoversGetError, 200> | NotModified> {
-  return clientRequest<globalThis.Blob, CoversGetError, 200>(buildSpec(() => coversGetEndpoint.request(args, ifNoneMatch)), coversGetEndpoint.decode, opts);
+  return noDetail(clientRequest<globalThis.Blob, CoversGetError, 200>(buildSpec(() => coversGetEndpoint.request(args, ifNoneMatch)), coversGetEndpoint.decode, opts));
 }
 
 const eventsStreamCodes = ["idempotency_key_unsupported", "held_limit", "upgrade_required", "store_unavailable", "auth_required", "accounts_unavailable", "maintenance", "host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"] as const;
@@ -244,7 +255,7 @@ export const filesGetEndpoint = {
  * Reads a stored file.
  */
 export function filesGet(args: FilesGetArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<globalThis.Blob, FilesGetError, 200>> {
-  return clientRequest<globalThis.Blob, FilesGetError, 200>(buildSpec(() => filesGetEndpoint.request(args)), filesGetEndpoint.decode, opts);
+  return noDetail(clientRequest<globalThis.Blob, FilesGetError, 200>(buildSpec(() => filesGetEndpoint.request(args)), filesGetEndpoint.decode, opts));
 }
 
 export interface JobsStartArgs {
@@ -348,7 +359,7 @@ export const notesReadEndpoint = {
  * Reads one note.
  */
 export function notesRead(args: NotesReadArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Note, NotesReadError, 200>> {
-  return clientRequest<Note, NotesReadError, 200>(buildSpec(() => notesReadEndpoint.request(args)), notesReadEndpoint.decode, opts);
+  return noDetail(clientRequest<Note, NotesReadError, 200>(buildSpec(() => notesReadEndpoint.request(args)), notesReadEndpoint.decode, opts));
 }
 
 export interface UsersRegisterArgs {
@@ -402,7 +413,7 @@ export const usersRegisterEndpoint = {
  * Registers a user, or answers the one already registered.
  */
 export function usersRegister(args: UsersRegisterArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<User, UsersRegisterError, 201 | 200>> {
-  return clientRequest<User, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request(args)), usersRegisterEndpoint.decode, opts);
+  return noDetail(clientRequest<User, UsersRegisterError, 201 | 200>(buildSpec(() => usersRegisterEndpoint.request(args)), usersRegisterEndpoint.decode, opts));
 }
 
 /** Every endpoint's descriptor, keyed by its name. */
@@ -468,7 +479,7 @@ export const CHANGES = {
 } as const;
 
 /** The wire version of this client's document, which the transport compares with each answer's Wire-Version. */
-export const WIRE_VERSION = "40cb77dab745cfef";
+export const WIRE_VERSION = "1f3ef5d3a0ee0f0f";
 
 /** The change feed's frame format, the feed row's x-feed version, which createFeed checks against its parser's. */
 export const FEED_VERSION = 1;

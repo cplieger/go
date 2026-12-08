@@ -5,7 +5,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 ## Field rules
 
 - A registered type is a struct or a named map (see [Named maps](#named-maps)), or an instantiation of a generic one (see [Generic types](#generic-types)). Every struct or named map a registered type, row, event or union reaches through its fields, at any depth, is generated as if registered, so `Types` lists only the roots nothing else reaches. Register an enum with `StringEnum` or `TextEnum`.
-- Doc comments on registered structs and their fields become `/** ... */` JSDoc on the generated interfaces and union cases. The text is go/ast's (`CommentGroup.Text`), so tool directive lines are left out by Go's own rule (`//go:generate`, `//nolint:...`, `//deadset:ignore ...`, `//line`, `//export`), and so are the space forms `// nolint` and `// #nosec` that linters also read. A `//` paragraph break becomes a blank JSDoc line, and a field's JSDoc is indented with the field. wiregen reads the source of every package in your module and its module dependencies, and only the export data of the standard library, so a field promoted from a standard-library struct carries no JSDoc.
+- Doc comments on registered structs and their fields become `/** ... */` JSDoc on the generated interfaces and union cases. The text is go/ast's (`CommentGroup.Text`), so tool directive lines are left out by Go's own rule (`//go:generate`, `//nolint:...`, `//deadset:ignore ...`, `//line`, `//export`), and so are the space forms `// nolint` and `// #nosec` that linters also read. A `//` paragraph break becomes a blank JSDoc line, and a field's JSDoc is indented with the field. wiregen reads the source of every registered package and every module package they import, and only the export data of the rest of the standard library, so a field promoted from a standard-library struct whose package is not itself registered carries no JSDoc.
 - Unexported fields are skipped, as `encoding/json` skips them. An embedded struct, exported or not, is flattened with the promotion rules of `encoding/json`: the shallowest field wins, a tagged field beats an untagged one at the same depth, and a field reached through two sibling embeds at the same depth is dropped as ambiguous.
 - A field with no `json` tag takes the name `encoding/json` gives it, its Go name. With `WithRequireJSONTags(true)` such a field is a generation error naming its path. A tag name may hold letters, digits, spaces and the punctuation `!#$%&()*+-./:;<=>?@[]^_{|}~`.
 - A field `encoding/json` may leave out is optional in TypeScript, `key?: T`: a field tagged `omitzero`, a field tagged `omitempty` whose type `omitempty` can find empty (never a struct), and a field promoted through an embedded pointer, which is skipped when nil. Every other field is required.
@@ -227,12 +227,12 @@ Register the instantiation itself when it is the whole body, as a cursor page `L
 
 A registry with a `Table` generates the httpwire types its rows reach:
 
-- `Envelope`, every error response's body, with `FieldError`, its optional `range` (`FieldRange`, whose `of` is the `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
+- `Envelope`, every error response's body, which each error response carries inline rather than as a component, with `FieldError`, its optional `range` (`FieldRange`, whose `of` is the `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
 - `List[T]`, a list row's answer, under its derived name (`List_Note`): `items`, `offset` and `total` required, `next_cursor` and `prev_cursor` optional strings.
 - `Page`, embedded in a list row's `Query`, flattened to its two parameters: `cursor`, an optional string of at most 1,416 bytes with no pattern, and `limit`, an optional integer from 1 to 200, each bound read from `Cursor`'s and `Limit`'s methods.
 - `Tag`, a `TextMarshaler`, so a field of it is a string with no pattern; an `IfMatch` row's function takes it back as its `ifMatch` argument.
 
-`Envelope`, `FieldError`, `FieldRange`, `RangeUnit`, `Upstream` and each `List` instantiation are types and components under those names, keyed by bare name as every registered type is, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type.
+`Envelope` is a type under that name, and `FieldError`, `FieldRange`, `RangeUnit`, `Upstream` and each `List` instantiation are types and components under theirs, each keyed by bare name as every registered type is, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type.
 
 ## Identifiers
 

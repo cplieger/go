@@ -1,48 +1,6 @@
 {
   "components": {
     "schemas": {
-      "Envelope": {
-        "additionalProperties": true,
-        "properties": {
-          "code": {
-            "type": "string"
-          },
-          "detail": {},
-          "fields": {
-            "items": {
-              "$ref": "#/components/schemas/FieldError"
-            },
-            "type": "array"
-          },
-          "message": {
-            "type": "string"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "remediation": {
-            "type": "string"
-          },
-          "request_id": {
-            "type": "string"
-          },
-          "retry_after_ms": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "upstream": {
-            "$ref": "#/components/schemas/Upstream"
-          }
-        },
-        "required": [
-          "code",
-          "message",
-          "remediation",
-          "request_id"
-        ],
-        "type": "object"
-      },
       "FieldError": {
         "additionalProperties": true,
         "properties": {
@@ -290,6 +248,9 @@
                         "internal_error"
                       ],
                       "type": "string"
+                    },
+                    "detail": {
+                      "enum": []
                     },
                     "fields": {
                       "items": {

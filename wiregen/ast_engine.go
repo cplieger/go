@@ -253,10 +253,12 @@ func (e *astEngine) refuseUndecodable() {
 }
 
 // usedDirections returns the directions each type's component is emitted
-// in: those it is reached in from the endpoints' bodies, events and
-// the error envelope, then the response form of every other type that is not only
-// an endpoint's parameters, which become parameters instead. The walk visits
-// every field of each form it emits, so every $ref resolves.
+// in: those it is reached in from the endpoints' bodies, events and the
+// error envelope's fields, then the response form of every other type that
+// is not only an endpoint's parameters, which become parameters instead.
+// The envelope itself gets no component: each error response carries its
+// schema inline. The walk visits every field of each form it emits, so
+// every $ref resolves.
 func (e *astEngine) usedDirections() map[string]map[direction]bool {
 	used := map[string]map[direction]bool{}
 	params := map[string]bool{}
@@ -274,9 +276,9 @@ func (e *astEngine) usedDirections() map[string]map[direction]bool {
 	for _, ev := range e.gen.Events {
 		e.reach(used, ev.Data, dirResponse)
 	}
-	e.reach(used, e.gen.errorEnvelope, dirResponse)
+	e.reachFields(used, e.gen.errorEnvelope, dirResponse)
 	for _, wt := range e.gen.Types {
-		if len(used[wt.Name]) == 0 && !params[wt.Name] {
+		if len(used[wt.Name]) == 0 && !params[wt.Name] && wt != e.gen.errorEnvelope {
 			e.reach(used, wt, dirResponse)
 		}
 	}
@@ -352,8 +354,16 @@ func (e *astEngine) reach(used map[string]map[direction]bool, wt Type, d directi
 		used[wt.Name] = map[direction]bool{}
 	}
 	used[wt.Name][d] = true
-	ti := e.byName[wt.Name]
-	for _, top := range ti.graphFields() {
+	e.reachFields(used, wt, d)
+}
+
+// reachFields records in used every registered type wt's fields reach, in
+// direction d.
+func (e *astEngine) reachFields(used map[string]map[direction]bool, wt Type, d direction) {
+	if wt == (Type{}) {
+		return
+	}
+	for _, top := range e.byName[wt.Name].graphFields() {
 		for f := top; f != nil; f = f.Elem {
 			if f.Kind == kindStruct || f.mapRef() {
 				e.reach(used, Type{PkgPath: e.gen.typeNames[f.GoTypeName], Name: f.GoTypeName}, d)
