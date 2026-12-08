@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -352,7 +352,7 @@ func TestHeadersDecodeOrder(t *testing.T) {
 		target, body string
 		header       []string
 		status       int
-		code         httpserver.ErrorCode
+		code         errcode.Code
 	}{
 		"a path naming nothing first":             {"/api/agents/tape?limit=1", `{"name":"a"}`, nil, http.StatusNotFound, "invalid_path"},
 		"the query before the headers":            {"/api/agents/book?limit=0", `{"name":"a"}`, nil, http.StatusBadRequest, "bad_query"},
@@ -496,7 +496,7 @@ func TestUnionOfARowWithHeaders(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := join([]httpserver.ErrorCode{"bad_query", "bad_header", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
+		want := join([]errcode.Code{"bad_query", "bad_header", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 		if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 			t.Errorf("Errors = %v, want %v", e, want)
 		}

@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // writeAnswer writes a JSON row's success to the request d decodes. The

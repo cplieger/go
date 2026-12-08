@@ -11,7 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // keyedRun is one admitted Keyed run, which KeepAnswer reads from the
@@ -44,7 +45,7 @@ type answerBuffer struct {
 	ctx    context.Context
 	run    *keyedRun
 	header http.Header
-	code   httpserver.ErrorCode // the code of a refusal the catalog wrote
+	code   errcode.Code // the code of a refusal the catalog wrote
 	body   bytes.Buffer
 	status int
 	limit  int
@@ -128,11 +129,11 @@ func keepable(ep *Endpoint, ans *KeptAnswer, typed bool) bool {
 // handlerLibraryCodes are the library codes a handler decides itself and
 // that are kept: an IfMatch row's handler finds the tag stale before any
 // effect.
-var handlerLibraryCodes = []httpserver.ErrorCode{codeStale}
+var handlerLibraryCodes = []errcode.Code{codeStale}
 
 var serverCodes = httpserver.CodeSpecs()
 
-func isLibraryCode(code httpserver.ErrorCode) bool {
+func isLibraryCode(code errcode.Code) bool {
 	_, lib := libraryCodes[code]
 	_, srv := serverCodes[code]
 	return (lib || srv) && !slices.Contains(handlerLibraryCodes, code)
@@ -201,7 +202,7 @@ func bufferOf(w http.ResponseWriter) (*answerBuffer, bool) {
 
 // noteCode tells the answerBuffer under w the code of the refusal about to
 // be written, unless the answer has already started.
-func noteCode(w http.ResponseWriter, code httpserver.ErrorCode) {
+func noteCode(w http.ResponseWriter, code errcode.Code) {
 	if b, ok := bufferOf(w); ok && b.status == 0 {
 		b.code = code
 	}

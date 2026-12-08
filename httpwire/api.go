@@ -16,7 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/sealed"
 	"github.com/cplieger/go/slogx"
 )
@@ -50,7 +51,7 @@ func New(t *Table, bs []Binding, opts ...Option) (*API, error) {
 			opt(&o)
 		}
 	}
-	var guardCodes func(Access) []httpserver.ErrorCode
+	var guardCodes func(Access) []errcode.Code
 	if o.guard != nil {
 		guardCodes = o.guard.Codes
 	}
@@ -87,7 +88,7 @@ func (a *API) Table() *Table { return cloneTable(a.table) }
 type route struct {
 	http.Handler
 	ep  *Endpoint
-	own []httpserver.ErrorCode // the row's handler and owner codes
+	own []errcode.Code // the row's handler and owner codes
 }
 
 // ServeHTTP answers upgrade_required for a client below the floor, before
@@ -595,7 +596,7 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 // returned. PreLookup implies NoEffect (NewCatalog); each of httpwire's
 // fixed codes but held_limit keeps the one meaning clients act on; a 401
 // needs a challenge a hold cannot give (RFC 9110 section 15.5.2).
-func (a *API) holdMayAnswer(ep *Endpoint, code httpserver.ErrorCode) bool {
+func (a *API) holdMayAnswer(ep *Endpoint, code errcode.Code) bool {
 	spec, _ := a.table.Catalog.Lookup(code)
 	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) &&
 		(code == codeHeld || !slices.Contains(preLookupCodes, code)) && spec.Status != http.StatusUnauthorized
@@ -795,7 +796,7 @@ func (c *newChecker) guardCodes() {
 	if c.o.guard == nil || c.t.Catalog == nil {
 		return
 	}
-	named := map[httpserver.ErrorCode]bool{}
+	named := map[errcode.Code]bool{}
 	for i := range c.t.Endpoints {
 		for _, code := range c.o.guard.Codes(cloneAccess(c.t.Endpoints[i].Access)) {
 			if !named[code] && !c.t.Catalog.PreLookup(code) {

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -234,7 +234,7 @@ func TestRequestKinds(t *testing.T) {
 				f := newRequestKinds(t)
 				rec := f.upload(row.target, strings.Repeat("x", importMax+1), "application/octet-stream", unannounced)
 				want := map[bool]string{false: "body_too_large", true: "upload_over_cap"}[unannounced]
-				if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != httpserver.ErrorCode(want) {
+				if rec.Code != http.StatusRequestEntityTooLarge || codeOf(t, rec) != errcode.Code(want) {
 					t.Errorf("answer %d %s, want 413 %s", rec.Code, rec.Body, want)
 				}
 				if lines := f.log.all(); len(lines) != 0 {

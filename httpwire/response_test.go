@@ -19,7 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -626,15 +627,15 @@ func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 	)
 	callback := func(tb *httpwire.Table) { rowOf(tb, "auth.sso").SetsCredential = true }
 	declares := func(name string) func(*httpwire.Table) {
-		return func(tb *httpwire.Table) { rowOf(tb, name).Codes = []httpserver.ErrorCode{"bad_query"} }
+		return func(tb *httpwire.Table) { rowOf(tb, name).Codes = []errcode.Code{"bad_query"} }
 	}
 	type tcase struct {
 		edit         func(*httpwire.Table)
-		code         httpserver.ErrorCode
+		code         errcode.Code
 		row          string
 		method, path string
 		via          via
-		want         httpserver.ErrorCode
+		want         errcode.Code
 	}
 	cases := map[string]tcase{
 		"bad_query declared by a GET row passes":   {edit: declares("auth.sso"), code: "bad_query", row: "auth.sso", method: http.MethodGet, path: "/api/sso", want: "bad_query"},
@@ -646,11 +647,11 @@ func TestOnlyTheBinderAnswersItsCodes(t *testing.T) {
 			code: "invalid_body", row: "archive.export", method: http.MethodPost, path: "/api/archive", via: opaque, want: "internal_error",
 		},
 	}
-	for _, code := range []httpserver.ErrorCode{"invalid_body", "invalid_path", "internal_not_run", "accounts_unavailable"} {
+	for _, code := range []errcode.Code{"invalid_body", "invalid_path", "internal_not_run", "accounts_unavailable"} {
 		cases[string(code)+" natively"] = tcase{code: code, row: "archive.export", method: http.MethodPost, path: "/api/archive", want: "internal_error"}
 		cases[string(code)+" on a SetsCredential GET callback"] = tcase{edit: callback, code: code, row: "auth.sso", method: http.MethodGet, path: "/api/sso", want: "internal_error"}
 	}
-	for _, code := range []httpserver.ErrorCode{"bad_query", "bad_header", "bad_body"} {
+	for _, code := range []errcode.Code{"bad_query", "bad_header", "bad_body"} {
 		cases[string(code)+" undeclared on a GET row"] = tcase{code: code, row: "auth.sso", method: http.MethodGet, path: "/api/sso", want: "internal_error"}
 		cases[string(code)+" undeclared on a write row"] = tcase{code: code, row: "archive.export", method: http.MethodPost, path: "/api/archive", want: "internal_error"}
 	}

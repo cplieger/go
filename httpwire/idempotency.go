@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // IdempotencyKey is the slot a kept answer is held under: the key one
@@ -61,7 +61,7 @@ type KeptAnswer struct {
 	ETag        string
 	Location    string
 	// Code is a refusal's envelope code; empty on a success.
-	Code httpserver.ErrorCode
+	Code errcode.Code
 	// Scope names what the answer discloses, for a row's ReplayCheck.
 	Scope string
 	// RunID is the request id of the run that produced the answer.

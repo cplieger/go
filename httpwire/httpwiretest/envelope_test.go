@@ -10,7 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
@@ -30,7 +31,7 @@ type slotFull struct {
 type slotMount struct {
 	catalog   *httpwire.Catalog
 	detail    any
-	refuse    httpserver.ErrorCode
+	refuse    errcode.Code
 	body      string
 	old, repl string
 }
@@ -58,7 +59,7 @@ func (m *slotMount) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // takes a slot, through the binder.
 func slotAPI(t *testing.T) (*httpwire.API, *slotMount) {
 	t.Helper()
-	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"slot_taken": {Status: http.StatusConflict, Remediation: "Pick another slot."},
 		"slot_full":  {Status: http.StatusUnprocessableEntity, Remediation: "Pick another slot.", Detail: reflect.TypeFor[slotFull]()},
 		"slot_bad":   {Status: http.StatusUnprocessableEntity, Remediation: "Pick another slot."},
@@ -66,7 +67,7 @@ func slotAPI(t *testing.T) (*httpwire.API, *slotMount) {
 	public := httpwire.Access{Class: httpwire.Public}
 	get := httpwire.Endpoint{
 		Name: "slot.get", Method: http.MethodGet, Path: "/slot", Summary: "Read the slot", Description: "Read the slot.",
-		Access: public, Response: reflect.TypeFor[slot](), Codes: []httpserver.ErrorCode{"slot_taken", "slot_full", "slot_bad"},
+		Access: public, Response: reflect.TypeFor[slot](), Codes: []errcode.Code{"slot_taken", "slot_full", "slot_bad"},
 	}
 	put := httpwire.Endpoint{
 		Name: "slot.put", Method: http.MethodPut, Path: "/slot", Summary: "Take the slot", Description: "Take the slot.",
@@ -116,7 +117,7 @@ func TestContractOpenSuccess(t *testing.T) {
 func TestContractChecksAnswersByType(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body      string
-		refuse    httpserver.ErrorCode
+		refuse    errcode.Code
 		detail    any
 		old, repl string
 		want      []string // the failure's fragments; none passes

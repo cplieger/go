@@ -13,7 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -30,7 +31,7 @@ const (
 // but Public, and accounts on every row when accounts is set.
 type funcGuard struct {
 	admit    func(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission
-	more     []httpserver.ErrorCode
+	more     []errcode.Code
 	accounts bool
 }
 
@@ -38,7 +39,7 @@ func (g funcGuard) Admit(r *http.Request, row string, a httpwire.Access, holds b
 	return g.admit(r, row, a, holds)
 }
 
-func (g funcGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+func (g funcGuard) Codes(a httpwire.Access) []errcode.Code {
 	codes := guardCodes(a)
 	if a.Class != httpwire.Public {
 		codes = append(codes, g.more...)
@@ -58,7 +59,7 @@ func (t twoMethodGuard) Admit(r *http.Request, row string, a httpwire.Access, ho
 	return t.g.Admit(r, row, a, holds)
 }
 
-func (t twoMethodGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return t.g.Codes(a) }
+func (t twoMethodGuard) Codes(a httpwire.Access) []errcode.Code { return t.g.Codes(a) }
 
 // personFuncGuard is funcGuard with the test's PersonGuard.
 type personFuncGuard struct {
@@ -88,7 +89,7 @@ func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *at
 	t.Helper()
 	c := newCase(t)
 	acceptKey(t, c)
-	c.tb.Catalog = fixtureCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{"auth_scope_required": {Status: http.StatusForbidden, Remediation: "Use a key with the scope.", NoEffect: true, PreLookup: true}})
+	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"auth_scope_required": {Status: http.StatusForbidden, Remediation: "Use a key with the scope.", NoEffect: true, PreLookup: true}})
 	c.opts["guard"] = httpwire.WithGuard(g)
 	row(c.tb, "archive.export").PersonActions = nil
 	if _, ok := g.(httpwire.PersonGuard); !ok {
@@ -187,7 +188,7 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 		edit         func(*apiCase)
 		method, path string
 		status       int
-		code         httpserver.ErrorCode
+		code         errcode.Code
 		hint         string // the Account-Hint, "-" for none
 	}{
 		"a Public read naming the client's account": {nil, http.MethodGet, "/api/sso", http.StatusFound, "", "-"},
@@ -234,7 +235,7 @@ func TestPublicRowsReadNoAccount(t *testing.T) {
 func TestTheBinderWritesEveryAdmission(t *testing.T) {
 	session := httpwire.SessionPrincipal("s:1", hintA, nil)
 	key := httpwire.KeyPrincipal("k:1", nil)
-	refuse := func(p httpwire.Principal, code httpserver.ErrorCode, challenge string) func(*http.Request) httpwire.Admission {
+	refuse := func(p httpwire.Principal, code errcode.Code, challenge string) func(*http.Request) httpwire.Admission {
 		return func(*http.Request) httpwire.Admission {
 			return httpwire.Refuse(p, &httpwire.Error{Code: code, Message: "refused"}, challenge)
 		}
@@ -246,7 +247,7 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 		admit      func(*http.Request) httpwire.Admission
 		path       string
 		status     int
-		code       httpserver.ErrorCode
+		code       errcode.Code
 		challenge  string
 		hint       string // the Account-Hint header, "-" for none
 		accounts   bool
@@ -275,7 +276,7 @@ func TestTheBinderWritesEveryAdmission(t *testing.T) {
 		"Unknown on a row whose Codes omit it": {admit: func(*http.Request) httpwire.Admission { return httpwire.Unknown() }, path: "/api/jobs", status: 500, code: "internal_not_run", hint: "-"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			g := funcGuard{admit: func(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission { return tc.admit(r) }, more: []httpserver.ErrorCode{"auth_scope_required"}, accounts: tc.accounts}
+			g := funcGuard{admit: func(r *http.Request, _ string, _ httpwire.Access, _ bool) httpwire.Admission { return tc.admit(r) }, more: []errcode.Code{"auth_scope_required"}, accounts: tc.accounts}
 			c, runs, _ := principalCase(t, g)
 			c.opts["logger"] = httpwire.WithLogger(slog.New(&logSink{}))
 			rec := httptest.NewRecorder()

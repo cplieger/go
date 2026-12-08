@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // markStage is where a request stands against its row's handler. Before
@@ -27,8 +27,8 @@ type handlerMark struct {
 	writer *wireWriter // the request's one writer
 	// person is the code RequirePerson refused with, which the row's
 	// handler answers before any effect.
-	person  httpserver.ErrorCode
-	own     []httpserver.ErrorCode // the routed row's handler and owner codes
+	person  errcode.Code
+	own     []errcode.Code // the routed row's handler and owner codes
 	mu      sync.Mutex
 	stage   markStage
 	unkeyed bool // the routed row is one the binder does not key
@@ -100,13 +100,13 @@ func deleteFold(h http.Header, name string) {
 
 // typedStageCodes are the binder's refusals that are not PreLookup: a row
 // may declare bad_query and bad_header for a check of its own.
-var typedStageCodes = []httpserver.ErrorCode{codeInvalidBody, codeInvalidPath, codeBadQuery, codeBadHeader}
+var typedStageCodes = []errcode.Code{codeInvalidBody, codeInvalidPath, codeBadQuery, codeBadHeader}
 
 // mayHaveRun reports whether code, answered for an unkeyed row whose
 // handler ran, is one only the binder answers: internal_not_run or a code
 // c flags PreLookup, but the one RequirePerson refused with, and a
 // typed-stage code the row does not declare.
-func (m *handlerMark) mayHaveRun(c *Catalog, code httpserver.ErrorCode) bool {
+func (m *handlerMark) mayHaveRun(c *Catalog, code errcode.Code) bool {
 	if m == nil {
 		return false
 	}
@@ -122,7 +122,7 @@ func (m *handlerMark) mayHaveRun(c *Catalog, code httpserver.ErrorCode) bool {
 }
 
 // personRefused records the code RequirePerson refused ctx's request with.
-func personRefused(ctx context.Context, code httpserver.ErrorCode) {
+func personRefused(ctx context.Context, code errcode.Code) {
 	if m := markIn(ctx); m != nil {
 		m.mu.Lock()
 		m.person = code
@@ -134,7 +134,7 @@ func personRefused(ctx context.Context, code httpserver.ErrorCode) {
 // be written as internal_not_run: an internal_error before the handler
 // ran, or a code c does not flag PreLookup before any slot was read,
 // logged.
-func (m *handlerMark) notRun(r *http.Request, c *Catalog, code httpserver.ErrorCode) bool {
+func (m *handlerMark) notRun(r *http.Request, c *Catalog, code errcode.Code) bool {
 	if m == nil {
 		return false
 	}

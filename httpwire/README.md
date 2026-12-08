@@ -57,7 +57,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 - `CheckHeaders` checks a `Headers` struct as `Derive` does, and `HeaderFields` describes its fields as header parameters.
 - `Bounds`, `IntBound`, `IdempotencyKeyMin`, `IdempotencyKeyMax` and `PersonOnlyDescription` give a generator the library's own wire bounds and texts.
 - `New` and its `With*` options build an `API`, which serves the table. `Guard` admits each request with an `Admission` (`Admitted`, `Refuse`, `Unknown`) naming a `Principal` (`Anonymous`, `SessionPrincipal`, `KeyPrincipal`), which a handler reads with `PrincipalOf`; `ShapeGuard` and `PersonGuard` are a guard's optional parts.
-- `Catalog`, built whole by `NewCatalog` from one `Spec` set per library plus the app's own, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `httpserver.ErrorCode`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
+- `Catalog`, built whole by `NewCatalog` from one `Spec` set per library plus the app's own, `Error`, `FieldError`, `Upstream`, `Envelope`, `DecodeEnvelope` and `Union` describe refusals. Each wire code is an `errcode.Code`, so `httpservertest.CheckCodeSpecs` finds every code an app answers.
 - `Page`, `Cursor`, `Limit`, `List`, `Seal`, `Open`, `Idempotency`, `IdempotencyStore`, `HolderSum`, `CredentialSum`, `IdempotencyPolicy` and `PolicyOf` serve pages, handles and replays.
 - `WireVersion` and the `Pattern*` constants describe the document.
 - `httpwiretest` holds `Contract`, `WithSameShape`, `AccessMatrix` with its `Credential` kinds, and `Sentinels`.
@@ -82,6 +82,7 @@ Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 
 - [Testing an API](docs/testing.md) covers `httpwiretest` and the TypeScript fixtures, for anyone writing handler tests.
 - [The app API layer](docs/app-api-layer.md) is the guide for an app built on httpwire: the one route table, errors and codes, keys and replay, the two ports, surfaces outside the table, and tests.
 - [Coverage of an app's API](docs/testing-coverage.md) covers how an app proves every feature its API serves is tested from outside, on both ports.
+- [Migrating](docs/migrating.md) lists the upgrade steps for each dev tag, for anyone moving an app to a newer httpwire.
 - [web/README.md](web/README.md) documents the TypeScript package.
 
 ## Contributing

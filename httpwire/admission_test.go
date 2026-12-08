@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -39,7 +39,7 @@ func TestTheExpectedAccountComparesThePrincipalKind(t *testing.T) {
 	for name, tc := range map[string]struct {
 		guard  httpwire.Guard
 		header []string
-		code   httpserver.ErrorCode
+		code   errcode.Code
 	}{
 		"a key expecting signed out":       {keyGuard{}, []string{"Account-Expect", `""`}, "account_mismatch"},
 		"a key expecting an account":       {keyGuard{}, []string{"Account-Expect", `"JLCKuuCV4XKvADNEiAJ3Cg"`}, "account_mismatch"},

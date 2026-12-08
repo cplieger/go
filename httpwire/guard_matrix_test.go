@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -29,7 +29,7 @@ var scopeRank = map[string]int{"read": 1, "operate": 2, "admin": 3}
 // refusal code with its challenge, or "" to admit.
 type verdict struct {
 	challenge string
-	code      httpserver.ErrorCode
+	code      errcode.Code
 	retry     time.Duration
 }
 
@@ -68,7 +68,7 @@ type matrixGuard struct {
 
 // Codes adds accounts_unavailable, which the guard answers on every row
 // while its account store is down.
-func (matrixGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+func (matrixGuard) Codes(a httpwire.Access) []errcode.Code {
 	return append(guardCodes(a), "accounts_unavailable")
 }
 

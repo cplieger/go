@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // Guard decides who reaches each row, from the row's Access. It answers a
@@ -17,7 +17,7 @@ type Guard interface {
 	Admit(r *http.Request, row string, a Access, holds bool) Admission
 	// Codes are the refusal codes Admit may answer for a row with this
 	// Access; each must be PreLookup in the catalog.
-	Codes(a Access) []httpserver.ErrorCode
+	Codes(a Access) []errcode.Code
 }
 
 // ShapeGuard is the optional part of a Guard that projects a principal to

@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -322,7 +322,7 @@ func TestAnAnswerPastMaxAnswerCommitsNothing(t *testing.T) {
 // partialJobs adds job_partial, a code whose refusal follows an effect, to
 // jobs.quick's union.
 func partialJobs(tb *httpwire.Table) {
-	tb.Catalog = mustCatalog(fixtureSpecs(), keyedSpecs, map[httpserver.ErrorCode]httpwire.Spec{
+	tb.Catalog = mustCatalog(fixtureSpecs(), keyedSpecs, map[errcode.Code]httpwire.Spec{
 		"job_partial": {Status: http.StatusConflict, Remediation: "Read the job first."},
 	})
 	q := row(tb, "jobs.quick")

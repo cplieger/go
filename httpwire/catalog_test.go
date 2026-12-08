@@ -12,14 +12,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
 // libraryCodes is httpwire's own code set with each status and whether it
 // answers without running the row's handler, as replay-record draft 33's
 // "The refusals" and "No effect" state them.
-var libraryCodes = map[httpserver.ErrorCode]struct {
+var libraryCodes = map[errcode.Code]struct {
 	status   int
 	noEffect bool
 }{
@@ -72,12 +73,12 @@ func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 // not NoEffect, with method-neutral default words an app may replace, since
 // an unkeyed write answers it too.
 func TestOutcomeUnknownIsTheLibrarysCode(t *testing.T) {
-	want := httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."}
+	want := errcode.Spec{Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."}
 	if got, ok := newCatalog(t).Lookup("outcome_unknown"); !ok || got != want {
 		t.Errorf("Lookup = %+v, %v; want %+v", got, ok, want)
 	}
 	words := "Check the arr's queue or history before retrying; the command may have run."
-	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{"outcome_unknown": {Status: http.StatusBadGateway, Remediation: words}})
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{"outcome_unknown": {Status: http.StatusBadGateway, Remediation: words}})
 	if got, _ := c.Lookup("outcome_unknown"); got.Remediation != words || got.Status != http.StatusBadGateway {
 		t.Errorf("Lookup = %+v; want 502 with the app's words", got)
 	}
@@ -135,7 +136,7 @@ func TestNewCatalogRefusals(t *testing.T) {
 	rate := httpserver.CodeSpecs()["rate_limited"]
 	cases := []struct {
 		name string
-		code httpserver.ErrorCode
+		code errcode.Code
 		spec httpwire.Spec
 	}{
 		{"library_code_status", "stale_version", httpwire.Spec{Status: http.StatusConflict, Remediation: good.Remediation, NoEffect: true}},
@@ -147,7 +148,7 @@ func TestNewCatalogRefusals(t *testing.T) {
 		{"capital", "Arr_refused", good},
 		{"hyphen", "arr-refused", good},
 		{"substitute_code", httpserver.InvalidErrorCode, good},
-		{"code_over_cap", httpserver.ErrorCode(strings.Repeat("a", 4097)), good},
+		{"code_over_cap", errcode.Code(strings.Repeat("a", 4097)), good},
 		{"status_below_400", "arr_refused", with(func(s *httpwire.Spec) { s.Status = 399 })},
 		{"status_above_599", "arr_refused", with(func(s *httpwire.Spec) { s.Status = 600 })},
 		{"empty_remediation", "arr_refused", with(func(s *httpwire.Spec) { s.Remediation = "" })},
@@ -164,7 +165,7 @@ func TestNewCatalogRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := httpwire.NewCatalog(map[httpserver.ErrorCode]httpwire.Spec{tc.code: tc.spec, "arr_fine": good})
+			c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{tc.code: tc.spec, "arr_fine": good})
 			if err == nil {
 				t.Fatalf("NewCatalog(%q: %+v) = nil error; want a refusal", tc.code, tc.spec)
 			}
@@ -177,7 +178,7 @@ func TestNewCatalogRefusals(t *testing.T) {
 		})
 	}
 	t.Run("every_refusal_named", func(t *testing.T) {
-		_, err := httpwire.NewCatalog(map[httpserver.ErrorCode]httpwire.Spec{"Bad_one": good, "bad_two": {Status: 200, Remediation: "x"}})
+		_, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{"Bad_one": good, "bad_two": {Status: 200, Remediation: "x"}})
 		if err == nil || !strings.Contains(err.Error(), `"Bad_one"`) || !strings.Contains(err.Error(), `"bad_two"`) {
 			t.Errorf("NewCatalog = %v; want both bad codes named", err)
 		}
@@ -191,19 +192,19 @@ func TestNewCatalogTakesEntries(t *testing.T) {
 	own := httpwire.Spec{Status: http.StatusUnauthorized, Remediation: "Sign in.", NoEffect: true, PreLookup: true, Detail: reflect.TypeFor[queueDetail]()}
 	stale := httpwire.Spec{Status: http.StatusPreconditionFailed, Remediation: "Ask the admin of this server.", NoEffect: true}
 	notFound := httpserver.CodeSpecs()["not_found"]
-	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"auth_required": own,
 		"stale_version": stale,
 		"not_found":     {Status: notFound.Status, Remediation: notFound.Remediation, NoEffect: notFound.NoEffect, Detail: reflect.TypeFor[queueDetail]()},
 	})
 	for _, tc := range []struct {
-		code   httpserver.ErrorCode
-		want   httpserver.CodeSpec
+		code   errcode.Code
+		want   errcode.Spec
 		pre    bool
 		detail reflect.Type
 	}{
-		{"auth_required", httpserver.CodeSpec{Status: own.Status, Remediation: own.Remediation, NoEffect: true}, true, own.Detail},
-		{"stale_version", httpserver.CodeSpec{Status: stale.Status, Remediation: stale.Remediation, NoEffect: true}, false, nil},
+		{"auth_required", errcode.Spec{Status: own.Status, Remediation: own.Remediation, NoEffect: true}, true, own.Detail},
+		{"stale_version", errcode.Spec{Status: stale.Status, Remediation: stale.Remediation, NoEffect: true}, false, nil},
 		{"not_found", notFound, false, own.Detail},
 	} {
 		t.Run(string(tc.code), func(t *testing.T) {
@@ -232,7 +233,7 @@ var (
 // of its sets give, equal specs and built-in codes included, naming the code
 // and both positions in the one joined error.
 func TestNewCatalogRefusesASharedCode(t *testing.T) {
-	type set = map[httpserver.ErrorCode]httpwire.Spec
+	type set = map[errcode.Code]httpwire.Spec
 	for _, tc := range []struct {
 		name  string
 		sets  []set
@@ -259,21 +260,21 @@ func TestNewCatalogRefusesASharedCode(t *testing.T) {
 // TestNewCatalogBuildsFromSets holds what disjoint sets give: one catalog
 // holding every set's entries, a set's own words for a built-in code kept.
 func TestNewCatalogBuildsFromSets(t *testing.T) {
-	type set = map[httpserver.ErrorCode]httpwire.Spec
+	type set = map[errcode.Code]httpwire.Spec
 	for _, tc := range []struct {
 		name string
 		sets []set
-		want map[httpserver.ErrorCode]string
+		want map[errcode.Code]string
 	}{
 		{
 			"three_disjoint_sets",
 			[]set{{"arr_refused": arrSpec}, {"queue_full": queueSpec}, {"not_found": nfSpec}},
-			map[httpserver.ErrorCode]string{"arr_refused": arrSpec.Remediation, "queue_full": queueSpec.Remediation, "not_found": nfSpec.Remediation},
+			map[errcode.Code]string{"arr_refused": arrSpec.Remediation, "queue_full": queueSpec.Remediation, "not_found": nfSpec.Remediation},
 		},
 		{
 			"a_set_restates_a_built_in_remediation",
 			[]set{{"arr_refused": arrSpec}, {"stale_version": staleSpec}},
-			map[httpserver.ErrorCode]string{"arr_refused": arrSpec.Remediation, "stale_version": staleSpec.Remediation},
+			map[errcode.Code]string{"arr_refused": arrSpec.Remediation, "stale_version": staleSpec.Remediation},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -483,7 +484,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 	cases := []struct {
 		name  string
 		e     *httpwire.Error
-		code  httpserver.ErrorCode
+		code  errcode.Code
 		log   string
 		check func(t *testing.T, env httpwire.Envelope)
 	}{
@@ -531,7 +532,7 @@ func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
 
 func TestResponder(t *testing.T) {
 	host := httpserver.CodeSpecs()["host_not_allowed"]
-	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"host_not_allowed": {Status: host.Status, Remediation: "Open the app at its configured address.", NoEffect: host.NoEffect},
 	})
 	respond := c.Responder()

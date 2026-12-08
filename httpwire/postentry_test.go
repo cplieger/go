@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -17,7 +17,7 @@ import (
 // internal_not_run or a PreLookup code it returns or writes is answered
 // internal_error, since only the binder answers before a handler.
 func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
-	returning := func(row string, code httpserver.ErrorCode, ran *atomic.Int64) httpwire.Binding {
+	returning := func(row string, code errcode.Code, ran *atomic.Int64) httpwire.Binding {
 		e := &httpwire.Error{Code: code, Message: "downstream"}
 		if row == "jobs.get" {
 			return httpwire.Bind(row, func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (job, error) {
@@ -30,7 +30,7 @@ func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
 			return httpwire.None{}, e
 		})
 	}
-	writing := func(c *apiCase, row string, code httpserver.ErrorCode, ran *atomic.Int64) httpwire.Binding {
+	writing := func(c *apiCase, row string, code errcode.Code, ran *atomic.Int64) httpwire.Binding {
 		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ran.Add(1)
 			c.tb.Catalog.WriteError(w, r, &httpwire.Error{Code: code, Message: "downstream", RetryAfter: 5 * time.Second})
@@ -43,7 +43,7 @@ func TestARunHandlerNeverSaysNothingRan(t *testing.T) {
 	for name, tc := range map[string]struct {
 		row, method, path, body string
 		header                  []string
-		code                    httpserver.ErrorCode
+		code                    errcode.Code
 		write                   bool // the handler writes the refusal through the catalog
 	}{
 		"a write returning internal_not_run":    {"settings.save", http.MethodPatch, "/api/settings", `{"name":"x"}`, []string{"If-Match", fixtureIfMatch}, "internal_not_run", false},
@@ -103,7 +103,7 @@ func TestPolicyHeadersMatchInAnyCase(t *testing.T) {
 	for name, tc := range map[string]struct {
 		method, path, body, key, value string
 		header                         []string
-		code                           httpserver.ErrorCode
+		code                           errcode.Code
 	}{
 		"a client header below the floor": {http.MethodGet, "/api/jobs", "", "fixture-version", "0", nil, "upgrade_required"},
 		"another account expected":        {http.MethodGet, "/api/jobs", "", "account-expect", `"NISyzff3B19vcZpParKaUw"`, []string{hNoExp, "1"}, "account_mismatch"},

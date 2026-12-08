@@ -18,7 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/internal/wirelink"
 )
@@ -160,11 +161,11 @@ type (
 type script struct {
 	header  map[string]string // set last, over the binder's headers
 	body    string
-	drop    []string             // headers removed
-	refuse  httpserver.ErrorCode // a code the catalog writes as the answer
-	want    string               // the request body the script answers; another is a 418
-	status  int                  // the status written; zero keeps the refusal's
-	noJSONC bool                 // write no application/json Content-Type
+	drop    []string     // headers removed
+	refuse  errcode.Code // a code the catalog writes as the answer
+	want    string       // the request body the script answers; another is a 418
+	status  int          // the status written; zero keeps the refusal's
+	noJSONC bool         // write no application/json Content-Type
 }
 
 // fixture is an API over a store of jobs owned by four accounts, and probe
@@ -208,8 +209,8 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		scripts: fixtureScripts(), seen: map[principal]int{},
 		jobs: []job{{"a1", "alice"}, {"a2", "alice"}, {"b1", "bob"}, {"b2", "bob"}, {"c1", "carol"}, {"d1", "dave"}},
 	}
-	specs := map[httpserver.ErrorCode]httpwire.Spec{}
-	for code, status := range map[httpserver.ErrorCode]int{
+	specs := map[errcode.Code]httpwire.Spec{}
+	for code, status := range map[errcode.Code]int{
 		"probe_missing": http.StatusNotFound, "job_missing": http.StatusNotFound,
 		"auth_required": http.StatusUnauthorized, "auth_forbidden": http.StatusForbidden,
 	} {
@@ -268,16 +269,16 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	all := row("jobs.all", http.MethodGet, "/jobs", "List jobs", session)
 	all.Query, all.Response, all.List, all.Changes = reflect.TypeFor[jobQuery](), reflect.TypeFor[httpwire.List[job]](), true, []string{"jobs"}
 	get := row("jobs.get", http.MethodGet, "/jobs/{id}", "Read a job", session)
-	get.Params, get.Response, get.Codes, get.Changes = reflect.TypeFor[jobParams](), reflect.TypeFor[job](), []httpserver.ErrorCode{"job_missing"}, []string{"jobs"}
+	get.Params, get.Response, get.Codes, get.Changes = reflect.TypeFor[jobParams](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, []string{"jobs"}
 	csv := row("jobs.csv", http.MethodGet, "/jobs.csv", "Export jobs", session)
 	csv.Kind, csv.ContentTypes, csv.Changes, csv.Personal = httpwire.Raw, []string{"text/csv"}, []string{"jobs"}, personal
 	csv.Successes = []httpwire.Success{{Status: http.StatusNoContent}}
 	stream := row("live.stream", http.MethodGet, "/stream", "Stream", session)
 	stream.Kind, stream.Events = httpwire.Stream, []httpwire.Event{{Name: "changed", Data: reflect.TypeFor[job]()}}
 	run := row("jobs.run", http.MethodPost, "/jobs/run", "Run a job", session)
-	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []httpserver.ErrorCode{"job_missing"}, true
+	run.Request, run.Response, run.Codes, run.Keyed = reflect.TypeFor[runBody](), reflect.TypeFor[job](), []errcode.Code{"job_missing"}, true
 	pget := row("probe.get", http.MethodGet, "/probe", "Read the probe", public)
-	pget.Response, pget.Codes = reflect.TypeFor[probe](), []httpserver.ErrorCode{"probe_missing"}
+	pget.Response, pget.Codes = reflect.TypeFor[probe](), []errcode.Code{"probe_missing"}
 	pmake := row("probe.make", http.MethodPost, "/probe", "Make a probe", public)
 	pmake.Status, pmake.Response = http.StatusCreated, reflect.TypeFor[probe]()
 	pmake.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[probe]()}}
@@ -463,14 +464,14 @@ func (fixtureGuard) Admit(r *http.Request, _ string, a httpwire.Access, _ bool) 
 	return httpwire.Refuse(httpwire.Anonymous(), &httpwire.Error{Code: "auth_required", Message: "sign in"}, `Cookie realm="fixture"`)
 }
 
-func (fixtureGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+func (fixtureGuard) Codes(a httpwire.Access) []errcode.Code {
 	switch a.Class {
 	case httpwire.Public:
 		return nil
 	case httpwire.Key, httpwire.Scoped:
-		return []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
+		return []errcode.Code{"auth_required", "auth_forbidden"}
 	}
-	return []httpserver.ErrorCode{"auth_required"}
+	return []errcode.Code{"auth_required"}
 }
 
 func (fixtureGuard) Shape(p httpwire.Principal) httpwire.Shape {
@@ -544,7 +545,7 @@ func bindHandler(name string, h http.Handler) httpwire.Binding {
 }
 
 // newCatalog is httpwire.NewCatalog(sets...), failing t on a refusal.
-func newCatalog(t testing.TB, sets ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+func newCatalog(t testing.TB, sets ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
 	c, err := httpwire.NewCatalog(sets...)
 	if err != nil {

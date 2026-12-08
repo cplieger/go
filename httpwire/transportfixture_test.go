@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -268,11 +268,11 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 	f, _ := readTransport(t)
 	cat := newCatalog(t)
 	for code, spec := range f.ErrorCodes {
-		got, ok := cat.Lookup(httpserver.ErrorCode(code))
+		got, ok := cat.Lookup(errcode.Code(code))
 		if !ok || got.Status != spec.Status || got.Remediation != spec.Remediation {
 			t.Errorf("errorCodes[%q] = %d %q, the catalog's is %d %q (%v)", code, spec.Status, spec.Remediation, got.Status, got.Remediation, ok)
 		}
-		pre := got.NoEffect && cat.PreLookup(httpserver.ErrorCode(code))
+		pre := got.NoEffect && cat.PreLookup(errcode.Code(code))
 		if spec.NoEffect != got.NoEffect || spec.PreLookup != pre {
 			t.Errorf("errorCodes[%q] flags noEffect %v preLookup %v, the catalog's are %v %v", code, spec.NoEffect, spec.PreLookup, got.NoEffect, pre)
 		}
@@ -297,7 +297,7 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 			t.Errorf("row %s: public %v, the Go twin's row is Public %v", r.Name, r.Public, public)
 		}
 		for _, code := range r.Codes {
-			if !slices.Contains(ep.Errors, httpserver.ErrorCode(code)) {
+			if !slices.Contains(ep.Errors, errcode.Code(code)) {
 				t.Errorf("row %s: code %q is outside the Go twin's union %q", r.Name, code, ep.Errors)
 			}
 		}
@@ -305,10 +305,10 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 	for _, c := range f.Cases {
 		var noEffect, preLookup []string
 		for _, code := range c.Spec.Codes {
-			spec, _ := cat.Lookup(httpserver.ErrorCode(code))
+			spec, _ := cat.Lookup(errcode.Code(code))
 			if spec.NoEffect {
 				noEffect = append(noEffect, code)
-				if cat.PreLookup(httpserver.ErrorCode(code)) {
+				if cat.PreLookup(errcode.Code(code)) {
 					preLookup = append(preLookup, code)
 				}
 			}
@@ -319,8 +319,8 @@ func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 		if a := c.last(); a != nil && a.Kind == "refuse" {
 			spec, ok := f.ErrorCodes[a.Code]
 			w := c.Want
-			flags, _ := cat.Lookup(httpserver.ErrorCode(a.Code))
-			pre := flags.NoEffect && cat.PreLookup(httpserver.ErrorCode(a.Code))
+			flags, _ := cat.Lookup(errcode.Code(a.Code))
+			pre := flags.NoEffect && cat.PreLookup(errcode.Code(a.Code))
 			switch {
 			case w.Failure == "cancelled" || w.Failure == "timeout":
 				// The read stopped in the body, so the code is never read.
@@ -546,7 +546,7 @@ func (s *transportServer) refusal() *httpwire.Error {
 	if s.a.Kind != "refuse" {
 		return nil
 	}
-	e := &httpwire.Error{Code: httpserver.ErrorCode(s.a.Code), Upstream: s.a.Upstream}
+	e := &httpwire.Error{Code: errcode.Code(s.a.Code), Upstream: s.a.Upstream}
 	if s.a.RetryAfterMS != nil {
 		e.RetryAfter = time.Duration(*s.a.RetryAfterMS) * time.Millisecond
 	}
@@ -639,7 +639,7 @@ func transportAPI(t *testing.T, s *transportServer) (*httpwire.API, string) {
 	s.store = newMemStore()
 	table := transportTable(t)
 	nf, _ := builtins.Lookup("not_found")
-	table.Catalog = fixtureCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{"not_found": builtinSpec("not_found", nf.Remediation, reflect.TypeFor[transportMissing]())})
+	table.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"not_found": builtinSpec("not_found", nf.Remediation, reflect.TypeFor[transportMissing]())})
 	s.cat = table.Catalog
 	api, err := httpwire.New(table, s.bindings(),
 		httpwire.WithSchema(doc), httpwire.WithGuard(transportGuard{account: s.account}),

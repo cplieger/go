@@ -1,5 +1,5 @@
 /**
- * Every code httpwire's Go catalog holds at its start, at the httpserver/v2 version this release
+ * Every code httpwire's Go catalog holds at its start, at the httpserver/v3 version this release
  * requires: httpwire's own and httpserver's.
  */
 export const WIRE_CODES = [

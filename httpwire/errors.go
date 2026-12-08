@@ -3,7 +3,7 @@ package httpwire
 import (
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // Owner is the error-code table of a package whose sentinels a handler may
@@ -23,7 +23,7 @@ type Owner struct {
 // OwnerCode maps one sentinel to the code it answers.
 type OwnerCode struct {
 	Err  error
-	Code httpserver.ErrorCode
+	Code errcode.Code
 }
 
 // Error is a handler's own refusal. Its Code must be in the row's error
@@ -31,7 +31,7 @@ type OwnerCode struct {
 type Error struct {
 	// Upstream is what another service said; the writer cleans and caps it.
 	Upstream *Upstream
-	Code     httpserver.ErrorCode
+	Code     errcode.Code
 	Message  string
 	// Detail is nil or Code's typed detail, a value of exactly the type
 	// Code's Spec.Detail names. It is written with every string, member

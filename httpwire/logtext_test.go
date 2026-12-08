@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -49,7 +49,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			return sink.all()
 		}, []string{"ERROR", "row=jobs.get", "code=internal_error", "error_type=*errors.errorString"}},
 		"a handler code outside the catalog": {func(t *testing.T) []string {
-			api, sink := errorAPI(t, &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
+			api, sink := errorAPI(t, &httpwire.Error{Code: errcode.Code(secretText)})
 			rec := serve(api, http.MethodGet, "/api/jobs/abc", "")
 			return append(sink.all(), "response "+rec.Body.String())
 		}, []string{"ERROR", "row=jobs.get", "outside its row's union", "code_bytes=34"}},
@@ -76,7 +76,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			return catalogLines(t, detailCatalog(t), &httpwire.Error{Code: "arr_raw", Message: "x", Detail: rawDetail{raw: `{"hunter2\n":1,"hunter2\r":2}`}})
 		}, []string{"ERROR", "code=arr_raw", "problem="}},
 		"a code with no catalog row": {func(t *testing.T) []string {
-			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: errcode.Code(secretText)})
 		}, []string{"ERROR", "no catalog row", "code_bytes=34"}},
 		"a reason outside the code grammar": {func(t *testing.T) []string {
 			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Reason: secretText})
@@ -140,7 +140,7 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			return kf.log.all()
 		}, []string{"ERROR", "could not sweep", "error_type=*errors.errorString"}},
 		"a detail that does not encode": {func(t *testing.T) []string {
-			c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+			c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 				"arr_leaky": {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[leakyDetail]()},
 			})
 			sink := &logSink{}

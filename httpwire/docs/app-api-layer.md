@@ -10,7 +10,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as descr
 
 httpwire is in its v1.0.0 dev series, and several rules here depend on a tag that has not shipped yet. "This release" means the response-ownership tag, the next after `httpwire/v1.0.0-dev.22`, which an app adopts with the wiregen release that pins it. This guide names each unshipped tag by what it ships, not by a version it does not yet have, and each name gives way to its version once that tag ships. The tags this guide names are these:
 
-- **v1.0.0-dev.17**, the server half: strict request reading, each row's security schemes, and the expected-account check (`Account-Expect`, `Account-Hint`, `account_mismatch`). From it, `New` refuses every `Keyed` row. v1.0.0-dev.18 pins httpserver/v2 back to its v2.0.0-dev.16, and v1.0.0-dev.19 pins sealed v1.0.0-dev.6, whose commit names key-file durability, so an app adopts dev.20, which keeps both pins, rather than dev.17. `go list -m github.com/cplieger/go/sealed` must report that version or a later dev release that carries it, such as v1.1.0-dev.1, which httpwire v1.0.0-dev.22 pins, since sealed v1.0.0 sorts above v1.0.0-dev.6 and lacks the fix.
+- **v1.0.0-dev.17**, the server half: strict request reading, each row's security schemes, and the expected-account check (`Account-Expect`, `Account-Hint`, `account_mismatch`). From it, `New` refuses every `Keyed` row. v1.0.0-dev.18 pins httpserver back to its v2.0.0-dev.16, and v1.0.0-dev.19 pins sealed v1.0.0-dev.6, whose commit names key-file durability, so an app adopts dev.20, which keeps both pins, rather than dev.17. `go list -m github.com/cplieger/go/sealed` must report that version or a later dev release that carries it, such as v1.1.0-dev.1, which httpwire v1.0.0-dev.22 pins, since sealed v1.0.0 sorts above v1.0.0-dev.6 and lacks the fix.
 - **The response-ownership tag**, this release: the guard and the hold as values, the catalog built in one call from each library's code set and the app's, with each retryable code's delay, no outage gate, no per-row `HTTPS` flag, each row's own person-action names, `outcome_unknown` on any write that may have run, the If-Match tag as the store's opaque string, enum and union types that state their members in Go, a bodiless 202 on a JSON row, and one binder-owned writer.
 - **The Keyed tag**: `Keyed` rows start again, under the replay-record design 2.2 and 2.4 describe, and the code `action_unresolved` (4.7) joins the built-in catalog.
 - **The person-actions-and-resend tag**: a write's resend class, and the wrapping binding.
@@ -620,13 +620,13 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [WithHold]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithHold
 [Contract]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Contract
 [Sentinels]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Sentinels
-[httpserverNew]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#New
-[ResolveClient]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#ResolveClient
-[ClientResolution]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#ClientResolution
-[SecurityHeaders]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#SecurityHeaders
-[WithHSTS]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#WithHSTS
-[httpserverRun]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#Run
-[WithTeardown]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#WithTeardown
+[httpserverNew]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#New
+[ResolveClient]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#ResolveClient
+[ClientResolution]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#ClientResolution
+[SecurityHeaders]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#SecurityHeaders
+[WithHSTS]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#WithHSTS
+[httpserverRun]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#Run
+[WithTeardown]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v3#WithTeardown
 [Registry]: https://pkg.go.dev/github.com/cplieger/go/wiregen/v3#Registry
 [Generate]: https://pkg.go.dev/github.com/cplieger/go/wiregen/v3#Registry.Generate
 [WithTSDir]: https://pkg.go.dev/github.com/cplieger/go/wiregen/v3#WithTSDir

@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // FieldCodes is the field-code map's codes in the order the TS half's
@@ -15,7 +15,7 @@ import (
 var FieldCodes = []string{FieldCodeMalformed, FieldCodeRequired, FieldCodeUnknown, FieldCodeEnum, FieldCodeUnion, FieldCodeRange, FieldCodePattern}
 
 // CatalogCodes answers every code c holds, sorted.
-func CatalogCodes(c *Catalog) []httpserver.ErrorCode {
+func CatalogCodes(c *Catalog) []errcode.Code {
 	return slices.Sorted(maps.Keys(c.specs))
 }
 
@@ -24,7 +24,7 @@ func CatalogCodes(c *Catalog) []httpserver.ErrorCode {
 var ServerPreLookup = serverPreLookup
 
 // SetFlags sets code's NoEffect and PreLookup in c, unchecked.
-func SetFlags(c *Catalog, code httpserver.ErrorCode, noEffect, preLookup bool) {
+func SetFlags(c *Catalog, code errcode.Code, noEffect, preLookup bool) {
 	s := c.specs[code]
 	s.NoEffect, s.PreLookup = noEffect, preLookup
 	c.specs[code] = s

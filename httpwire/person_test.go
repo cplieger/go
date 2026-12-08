@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -122,7 +122,7 @@ func TestRequirePersonRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
 		principal, path, action string
 		status                  int
-		code                    httpserver.ErrorCode
+		code                    errcode.Code
 		reason                  string
 		logged                  bool
 	}{

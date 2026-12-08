@@ -18,35 +18,21 @@ import (
 
 const httpserverPath = "github.com/cplieger/go/httpserver"
 
-// knownHTTPServer is the httpserver types httpwire still names until it
-// keys its codes by errcode; that move leaves this set empty.
-var knownHTTPServer = map[string]bool{"httpserver.ErrorCode": true, "httpserver.CodeSpec": true}
-
 // An app pins httpwire and httpserver apart, so no exported identifier of
 // httpwire or httpwiretest names an httpserver type.
 func TestTheSurfaceNamesNoHTTPServerType(t *testing.T) {
 	pkgs := exportedPackages(t, "github.com/cplieger/go/httpwire", "github.com/cplieger/go/httpwire/httpwiretest")
 	var sites []string
-	known := map[string]bool{}
 	for _, pkg := range pkgs {
 		w := surfaceWalk{pkg: pkg.Name()}
 		w.scope(pkg.Scope())
 		for _, s := range w.sites {
-			if knownHTTPServer[s.named] {
-				known[s.named] = true
-			} else {
-				sites = append(sites, s.at+": "+s.named)
-			}
+			sites = append(sites, s.at+": "+s.named)
 		}
 	}
 	slices.Sort(sites)
 	for _, s := range sites {
 		t.Errorf("%s names an httpserver type", s)
-	}
-	for name := range knownHTTPServer {
-		if !known[name] {
-			t.Errorf("no exported identifier names %s any more; drop it from knownHTTPServer", name)
-		}
 	}
 }
 

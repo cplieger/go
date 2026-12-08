@@ -19,7 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -47,7 +48,7 @@ type writerCase struct {
 
 func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *http.Request) {
 	t.Helper()
-	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"arr_refused": {Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."},
 		"not_found":   builtinSpec("not_found", "Check the row id in the list.", nil),
 		"arr_queued":  {Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry.", Detail: reflect.TypeFor[queueDetail]()},
@@ -59,7 +60,7 @@ func writerCases(t *testing.T) []writerCase {
 	t.Helper()
 	server := httpserver.CodeSpecs()
 	library := newCatalog(t)
-	words := func(code httpserver.ErrorCode) string {
+	words := func(code errcode.Code) string {
 		s, _ := library.Lookup(code)
 		return s.Remediation
 	}

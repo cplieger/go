@@ -16,7 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/textsafe"
 )
 
@@ -63,7 +64,7 @@ const (
 // libraryCodes are the codes httpwire's own layers answer, each with its
 // default remediation. NoEffect marks a code answered without running the
 // row's handler; it describes the attempt, never the key's slot.
-var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
+var libraryCodes = map[errcode.Code]errcode.Spec{
 	codeBadBody:         {Status: http.StatusBadRequest, Remediation: "Fix the request body as the fields describe, then resend it.", NoEffect: true},
 	codeBadQuery:        {Status: http.StatusBadRequest, Remediation: "Fix the query parameters as the fields describe, then resend the request.", NoEffect: true},
 	codeBadHeader:       {Status: http.StatusBadRequest, Remediation: "Fix the request headers as the fields describe, then resend the request.", NoEffect: true},
@@ -103,7 +104,7 @@ var libraryCodes = map[httpserver.ErrorCode]httpserver.CodeSpec{
 // the wire stage's readers and the binder's answers that report no read.
 // The typed stage, the key-state codes and the codes answering for a run
 // are not, since each reports what a slot or a run established.
-var preLookupCodes = []httpserver.ErrorCode{
+var preLookupCodes = []errcode.Code{
 	codeUpgrade, codeAccountMismatch, codeWire, codeAccounts, codeHeld, codePerson,
 	codeMediaType, codeCursor, codeIfMatchReq, codeIfMatchBad, codeKeyInvalid, codeKeyRequired, codeKeyUnsupported,
 	codeBadBody, codeBodyTooLarge, codeNotRun, codeStoreFull, codeKeyless, codeHTTP11,
@@ -112,7 +113,7 @@ var preLookupCodes = []httpserver.ErrorCode{
 // libraryDelays are the fixed waits of httpwire's retryable 503s: a store
 // or the sealing key reopening takes seconds, and a keyed request's slot
 // frees as an earlier one ends, within a run's budget.
-var libraryDelays = map[httpserver.ErrorCode]time.Duration{
+var libraryDelays = map[errcode.Code]time.Duration{
 	codeStoreDown: 5 * time.Second, codeAccounts: 5 * time.Second, codeKeyless: 5 * time.Second, codeStoreFull: time.Minute,
 }
 
@@ -123,7 +124,7 @@ var libraryDelays = map[httpserver.ErrorCode]time.Duration{
 // bad_request, the SPA handler's own codes) and for a chain code without
 // NoEffect (not_found, method_not_allowed, host_not_allowed,
 // loopback_only), since PreLookup says nothing ran.
-var serverPreLookup = map[httpserver.ErrorCode]bool{
+var serverPreLookup = map[errcode.Code]bool{
 	"cross_origin_refused": true, "host_not_allowed": false, "loopback_only": false, codeMethod: false,
 	"not_found": false, "rate_limited": true, "too_many_auth_failures": true,
 	"bad_request": false, "internal_error": false, "precondition_failed": false, "timeout": false, "ui_unbuilt": false,
@@ -148,7 +149,7 @@ type Spec struct {
 // answers, with its status and remediation. It never changes once built, so
 // it is safe for concurrent use.
 type Catalog struct {
-	specs map[httpserver.ErrorCode]Spec
+	specs map[errcode.Code]Spec
 }
 
 // NewCatalog returns the catalog of httpwire's and httpserver's codes plus
@@ -159,10 +160,10 @@ type Catalog struct {
 // PreLookup without NoEffect, a Detail that is no struct or sits on
 // internal_error, a RetryAfter under a second or off a NoEffect 503, and a
 // built-in code given other flags, status or delay, all in one error.
-func NewCatalog(sets ...map[httpserver.ErrorCode]Spec) (*Catalog, error) {
+func NewCatalog(sets ...map[errcode.Code]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs()}
 	var errs []error
-	given := map[httpserver.ErrorCode]int{}
+	given := map[errcode.Code]int{}
 	for i, set := range sets {
 		for _, code := range slices.Sorted(maps.Keys(set)) {
 			if j, ok := given[code]; ok {
@@ -181,7 +182,7 @@ func NewCatalog(sets ...map[httpserver.ErrorCode]Spec) (*Catalog, error) {
 	return c, nil
 }
 
-func (c *Catalog) add(code httpserver.ErrorCode, s Spec) error {
+func (c *Catalog) add(code errcode.Code, s Spec) error {
 	if err := checkSpec(code, s); err != nil {
 		return err
 	}
@@ -196,9 +197,9 @@ func (c *Catalog) add(code httpserver.ErrorCode, s Spec) error {
 	return nil
 }
 
-func builtinSpecs() map[httpserver.ErrorCode]Spec {
-	out := map[httpserver.ErrorCode]Spec{}
-	for _, set := range []map[httpserver.ErrorCode]httpserver.CodeSpec{libraryCodes, httpserver.CodeSpecs()} {
+func builtinSpecs() map[errcode.Code]Spec {
+	out := map[errcode.Code]Spec{}
+	for _, set := range []map[errcode.Code]errcode.Spec{libraryCodes, httpserver.CodeSpecs()} {
 		for code, s := range set {
 			out[code] = Spec{
 				Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, RetryAfter: libraryDelays[code],
@@ -220,23 +221,23 @@ const internalRemediation = "The request may have run: check its result before s
 // PreLookup reports whether code is answered before the binder reads a
 // Keyed row's idempotency slot, so it says nothing about the slot: a
 // document publishes it as pre_lookup. It implies NoEffect.
-func (c *Catalog) PreLookup(code httpserver.ErrorCode) bool {
+func (c *Catalog) PreLookup(code errcode.Code) bool {
 	return c.specs[code].PreLookup
 }
 
 // Detail returns code's Spec.Detail.
-func (c *Catalog) Detail(code httpserver.ErrorCode) (reflect.Type, bool) {
+func (c *Catalog) Detail(code errcode.Code) (reflect.Type, bool) {
 	t := c.specs[code].Detail
 	return t, t != nil
 }
 
 // Lookup returns code's status and remediation.
-func (c *Catalog) Lookup(code httpserver.ErrorCode) (httpserver.CodeSpec, bool) {
+func (c *Catalog) Lookup(code errcode.Code) (errcode.Spec, bool) {
 	s, ok := c.specs[code]
-	return httpserver.CodeSpec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}, ok
+	return errcode.Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}, ok
 }
 
-func checkSpec(code httpserver.ErrorCode, s Spec) error {
+func checkSpec(code errcode.Code, s Spec) error {
 	if !isCode(string(code)) || len(code) > maxEnvelopeString {
 		return fmt.Errorf("httpwire: %q is not a code: one or more of a-z, 0-9 and _", textsafe.SanitizeSingleLineBounded(string(code), maxReason))
 	}
@@ -258,7 +259,7 @@ func checkSpec(code httpserver.ErrorCode, s Spec) error {
 	return checkDelay(code, s)
 }
 
-func checkDelay(code httpserver.ErrorCode, s Spec) error {
+func checkDelay(code errcode.Code, s Spec) error {
 	switch {
 	case s.RetryAfter == 0:
 		return nil
@@ -335,7 +336,7 @@ func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 // codeAttr names code in a log line when the catalog holds it, else only
 // its length: a code no catalog row names came from a value, which can
 // hold a secret.
-func (c *Catalog) codeAttr(code httpserver.ErrorCode) []any {
+func (c *Catalog) codeAttr(code errcode.Code) []any {
 	if _, ok := c.Lookup(code); ok {
 		return []any{attrCode, code}
 	}
@@ -479,13 +480,13 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 // ErrorResponder writes one refusal. It has the shape of httpserver's
 // ErrorResponder, so an app converts it for the listener's own writers
 // (host policy, SPA, not found).
-type ErrorResponder func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string)
+type ErrorResponder func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string)
 
 // Responder adapts WriteError to an ErrorResponder: the catalog's status
 // replaces the one the caller passes, and a code missing from the catalog
 // answers internal_error.
 func (c *Catalog) Responder() ErrorResponder {
-	return func(w http.ResponseWriter, r *http.Request, _ int, code httpserver.ErrorCode, msg string) {
+	return func(w http.ResponseWriter, r *http.Request, _ int, code errcode.Code, msg string) {
 		c.WriteError(w, r, &Error{Code: code, Message: msg})
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // admit runs ep's admission and hands next the request under the admitted
@@ -73,7 +73,7 @@ func (s *scope) wholeRow(ctx context.Context) *Error {
 
 // refuse writes adm's refusal with its challenge and, on a row that is not
 // Public, its principal's Account-Hint; Unknown's names none.
-func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes []httpserver.ErrorCode, adm *Admission) {
+func (a *API) refuse(w http.ResponseWriter, r *http.Request, ep *Endpoint, codes []errcode.Code, adm *Admission) {
 	e := adm.refusal
 	spec, _ := a.table.Catalog.Lookup(e.Code)
 	switch {

@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/httpwire/httpwiretest"
 )
@@ -23,14 +23,14 @@ func outcomeAPI(t *testing.T) *httpwire.API {
 	t.Helper()
 	doc := outcomeDoc(t)
 	session := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
-	row := func(name, method, path, summary string, codes ...httpserver.ErrorCode) httpwire.Endpoint {
+	row := func(name, method, path, summary string, codes ...errcode.Code) httpwire.Endpoint {
 		return httpwire.Endpoint{Name: name, Method: method, Path: path, Summary: summary, Description: summary + ".", Access: session, Codes: codes}
 	}
 	keyed := row("act.keyed", http.MethodPost, "/act/keyed", "Act keyed")
 	keyed.Keyed = true
 	unkeyed := row("act.unkeyed", http.MethodPost, "/act", "Act unkeyed")
 	unkeyed.Owners = []*httpwire.Owner{{Name: "queue", Sentinels: map[string]error{"ErrLost": errLost}, Codes: []httpwire.OwnerCode{{Err: errLost, Code: "outcome_unknown"}}}}
-	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"auth_required": {Status: http.StatusUnauthorized, Remediation: "Sign in.", NoEffect: true, PreLookup: true},
 	})
 	tb := &httpwire.Table{Catalog: c, Prefix: "/api", Schemes: []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}}, Endpoints: []httpwire.Endpoint{

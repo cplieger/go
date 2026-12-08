@@ -12,7 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/slogx"
 )
 
@@ -830,7 +831,7 @@ func (a *API) staleRefusal(r *http.Request, ep *Endpoint, ans *KeptAnswer) bool 
 }
 
 // noEffect reports whether the catalog flags code NoEffect.
-func (a *API) noEffect(code httpserver.ErrorCode) bool {
+func (a *API) noEffect(code errcode.Code) bool {
 	spec, ok := a.table.Catalog.Lookup(code)
 	return ok && spec.NoEffect
 }

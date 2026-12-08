@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 // The envelope's bounds, shared by the writer and both decoders: string
@@ -31,11 +31,11 @@ const MaxEnvelopeBytes = 64 << 10
 //
 //nolint:govet // fieldalignment: the declaration order is the wire's member order.
 type Envelope struct {
-	Code        httpserver.ErrorCode `json:"code"`
-	Message     string               `json:"message"`
-	Remediation string               `json:"remediation"`
-	Reason      string               `json:"reason,omitempty"`
-	Fields      []FieldError         `json:"fields,omitempty"`
+	Code        errcode.Code `json:"code"`
+	Message     string       `json:"message"`
+	Remediation string       `json:"remediation"`
+	Reason      string       `json:"reason,omitempty"`
+	Fields      []FieldError `json:"fields,omitempty"`
 	// RetryAfterMS is the wait before a retry, in milliseconds; 0 is none.
 	RetryAfterMS int64     `json:"retry_after_ms,omitempty"`
 	Upstream     *Upstream `json:"upstream,omitempty"`
@@ -71,7 +71,7 @@ func DecodeEnvelope(body []byte) (Envelope, error) {
 		}
 	}
 	code, err := codeMember(top, "code", maxEnvelopeString)
-	env.Code = httpserver.ErrorCode(code)
+	env.Code = errcode.Code(code)
 	note("code", err)
 	env.Message, err = stringMember(top, "message", maxEnvelopeString)
 	note("message", err)

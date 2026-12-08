@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 )
 
 const (
@@ -28,21 +28,21 @@ const (
 
 // The codes the union adds for a row's features.
 var (
-	keyedUnion = []httpserver.ErrorCode{
+	keyedUnion = []errcode.Code{
 		codeKeyInvalid, codeKeyRequired, codeKeyReused, codeInFlight,
 		codeStoreFull, codeRecordExpired, codeRecordStale,
 		codeOtherSlot, codeStoreDown, codeOutcome,
 	}
-	ifMatchUnion  = []httpserver.ErrorCode{codeIfMatchReq, codeIfMatchBad, codeStale}
-	writeUnion    = []httpserver.ErrorCode{codeWire, "cross_origin_refused"}
-	everyRowUnion = []httpserver.ErrorCode{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
+	ifMatchUnion  = []errcode.Code{codeIfMatchReq, codeIfMatchBad, codeStale}
+	writeUnion    = []errcode.Code{codeWire, "cross_origin_refused"}
+	everyRowUnion = []errcode.Code{"host_not_allowed", codeInternal, codeNotRun, codeNotFound, codeMethod}
 )
 
 // Derive runs every table check that needs no binding and returns a copy of
 // t with each row's Errors filled and MaxBody defaulted. Its error lists
 // every refusal at once, each naming its row, owner, source or kind.
 // guardCodes answers the guard's codes for an Access; nil is no guard.
-func Derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, error) {
+func Derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, error) {
 	if t == nil {
 		return nil, errors.New("httpwire: Derive of a nil table")
 	}
@@ -56,7 +56,7 @@ func Derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, e
 
 // derive answers the derived copy beside every refusal, so New can go on
 // checking the bindings and the document against it.
-func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, []error) {
+func derive(t *Table, guardCodes func(Access) []errcode.Code) (*Table, []error) {
 	d := cloneTable(t)
 	if d.MaxBody == 0 {
 		d.MaxBody = defaultMaxBody
@@ -86,16 +86,16 @@ func derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, [
 // codes and its owners', the codes its features bring, the guard's codes for
 // its Access, and the codes every row may answer. Derive fills Errors with
 // it, so the binder and the client generator read one derivation.
-func Union(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
+func Union(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
 	return unionOf(t, ep, guardCodes)
 }
 
 type codeSet struct {
-	seen map[httpserver.ErrorCode]bool
-	list []httpserver.ErrorCode
+	seen map[errcode.Code]bool
+	list []errcode.Code
 }
 
-func (s *codeSet) add(codes ...httpserver.ErrorCode) {
+func (s *codeSet) add(codes ...errcode.Code) {
 	for _, c := range codes {
 		if c != "" && !s.seen[c] {
 			s.seen[c] = true
@@ -104,7 +104,7 @@ func (s *codeSet) add(codes ...httpserver.ErrorCode) {
 	}
 }
 
-func (s *codeSet) addIf(cond bool, codes ...httpserver.ErrorCode) {
+func (s *codeSet) addIf(cond bool, codes ...errcode.Code) {
 	if cond {
 		s.add(codes...)
 	}
@@ -116,7 +116,7 @@ func admitsKey(c Class) bool { return c == Key || c == Scoped }
 
 // ownCodes are the codes ep's handler answers itself and through its
 // owners.
-func ownCodes(ep *Endpoint) []httpserver.ErrorCode {
+func ownCodes(ep *Endpoint) []errcode.Code {
 	own := slices.Clone(ep.Codes)
 	for _, o := range ep.Owners {
 		if o != nil {
@@ -128,8 +128,8 @@ func ownCodes(ep *Endpoint) []httpserver.ErrorCode {
 	return own
 }
 
-func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorCode) []httpserver.ErrorCode {
-	u := &codeSet{seen: map[httpserver.ErrorCode]bool{}}
+func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []errcode.Code) []errcode.Code {
+	u := &codeSet{seen: map[errcode.Code]bool{}}
 	u.add(ownCodes(ep)...)
 	write := isWrite(ep.Method)
 	u.addIf(ep.Request != nil, codeMediaType, codeBadBody, codeBodyTooLarge, codeInvalidBody)
@@ -191,7 +191,7 @@ func cloneRows(rows []Endpoint) []Endpoint {
 		ep.PersonActions = slices.Clone(ep.PersonActions)
 		ep.Errors = slices.Clone(ep.Errors)
 		if ep.Reasons != nil {
-			r := make(map[httpserver.ErrorCode]ReasonSet, len(ep.Reasons))
+			r := make(map[errcode.Code]ReasonSet, len(ep.Reasons))
 			for code, set := range ep.Reasons {
 				r[code] = ReasonSet{Listed: slices.Clone(set.Listed), Open: set.Open}
 			}
@@ -223,7 +223,7 @@ func cloneOwners(in []*Owner, done map[*Owner]*Owner) []*Owner {
 
 type tableChecker struct {
 	t      *Table
-	guard  func(Access) []httpserver.ErrorCode
+	guard  func(Access) []errcode.Code
 	owners map[*Owner]bool
 	kinds  map[string]bool
 	// offered are the table's scheme names.
@@ -905,7 +905,7 @@ func (c *tableChecker) owner(o *Owner) {
 	}
 }
 
-func (c *tableChecker) ownerCode(at, sentinel string, code httpserver.ErrorCode) {
+func (c *tableChecker) ownerCode(at, sentinel string, code errcode.Code) {
 	if code == "" {
 		c.fail("%s: sentinel %s maps to an empty code", at, sentinel)
 		return

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -56,7 +56,7 @@ func rangeEqual(a, b httpwire.FieldRange) bool {
 }
 
 // newCatalog is NewCatalog(sets...), failing t on a refusal.
-func newCatalog(t testing.TB, sets ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+func newCatalog(t testing.TB, sets ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
 	c, err := httpwire.NewCatalog(sets...)
 	if err != nil {
@@ -71,7 +71,7 @@ var builtins = mustCatalog()
 
 // mustCatalog is NewCatalog(sets...), panicking on a refusal, for a table
 // built where no test is in scope.
-func mustCatalog(sets ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+func mustCatalog(sets ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	c, err := httpwire.NewCatalog(sets...)
 	if err != nil {
 		panic(err)
@@ -81,7 +81,7 @@ func mustCatalog(sets ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catal
 
 // builtinSpec is a built-in code's entry with remediation words and detail
 // type, for an app giving that code its own.
-func builtinSpec(code httpserver.ErrorCode, words string, detail reflect.Type) httpwire.Spec {
+func builtinSpec(code errcode.Code, words string, detail reflect.Type) httpwire.Spec {
 	s, _ := builtins.Lookup(code)
 	return httpwire.Spec{Status: s.Status, Remediation: words, NoEffect: s.NoEffect, PreLookup: builtins.PreLookup(code), Detail: detail}
 }

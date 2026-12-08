@@ -17,7 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -57,7 +58,7 @@ type (
 )
 
 // keyedSpecs is keyedTable's codes beside the fixture's.
-var keyedSpecs = map[httpserver.ErrorCode]httpwire.Spec{
+var keyedSpecs = map[errcode.Code]httpwire.Spec{
 	"queue_full":      {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true},
 	"outcome_unknown": {Status: http.StatusBadGateway, Remediation: "Read the jobs first."},
 }
@@ -73,7 +74,7 @@ func (jobSize) Range() (lo, hi int64) { return 0, jobSizeMax }
 func keyedTable(t testing.TB) *httpwire.Table {
 	t.Helper()
 	c := fixtureCatalog(t, keyedSpecs)
-	jobCodes := []httpserver.ErrorCode{"queue_full", "outcome_unknown"}
+	jobCodes := []errcode.Code{"queue_full", "outcome_unknown"}
 	return &httpwire.Table{
 		Schemes: fixtureSchemes(),
 		Prefix:  "/api", Catalog: c,
@@ -362,7 +363,7 @@ func testKey(name string) string {
 	return `"` + strings.Repeat("_", max(0, httpwire.IdempotencyKeyMin-len(name))) + name + `"`
 }
 
-func codeOf(t *testing.T, rec *httptest.ResponseRecorder) httpserver.ErrorCode {
+func codeOf(t *testing.T, rec *httptest.ResponseRecorder) errcode.Code {
 	t.Helper()
 	if rec.Code < 400 {
 		return ""
@@ -601,7 +602,7 @@ func TestWhatIsKept(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		kind string
-		code httpserver.ErrorCode
+		code errcode.Code
 		runs int
 	}{
 		{"full", "queue_full", 1},
@@ -633,7 +634,7 @@ func TestAnAnswerPastMaxAnswerIsNeverKept(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		answer func() (jobAnswer, error)
-		first  httpserver.ErrorCode
+		first  errcode.Code
 	}{
 		"a refusal": {func() (jobAnswer, error) {
 			return jobAnswer{}, &httpwire.Error{Code: "queue_full", Message: "the queue refused the items", Fields: fields}

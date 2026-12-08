@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -176,7 +177,7 @@ func TestClientFloorUnmatched(t *testing.T) {
 		method string
 		target string
 		header []string
-		want   httpserver.ErrorCode
+		want   errcode.Code
 	}{
 		"a path no row has, below the floor":     {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "1"}, "upgrade_required"},
 		"a path no row has, at the floor":        {floorOption(), http.MethodGet, "/api/gone", []string{"Fixture-Version", "2"}, "not_found"},

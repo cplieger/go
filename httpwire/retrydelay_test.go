@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -34,7 +34,7 @@ func TestWriteErrorRetryDelay(t *testing.T) {
 	c := newCatalog(t)
 	for _, tc := range []struct {
 		name   string
-		code   httpserver.ErrorCode
+		code   errcode.Code
 		given  time.Duration
 		header string
 		ms     int64
@@ -64,7 +64,7 @@ func (unknownGuard) Admit(*http.Request, string, httpwire.Access, bool) httpwire
 	return httpwire.Unknown()
 }
 
-func (unknownGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+func (unknownGuard) Codes(a httpwire.Access) []errcode.Code {
 	return append(guardCodes(a), "accounts_unavailable")
 }
 
@@ -108,14 +108,14 @@ func TestStoreCodesReachTheWireWithTheirDelay(t *testing.T) {
 // every writer in place of an Error's own; a NoEffect 503 without one is
 // not retryable and keeps its writer's.
 func TestSpecRetryDelay(t *testing.T) {
-	c := newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	c := newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"queue_down":        {Status: http.StatusServiceUnavailable, Remediation: "Wait for the queue to open, then retry.", NoEffect: true, RetryAfter: 10 * time.Second},
 		"not_set_up":        {Status: http.StatusServiceUnavailable, Remediation: "Set the media root in Settings.", NoEffect: true},
 		"store_unavailable": {Status: http.StatusServiceUnavailable, Remediation: "Wait for the notes file to open, then retry.", NoEffect: true},
 	})
 	for _, tc := range []struct {
 		name   string
-		code   httpserver.ErrorCode
+		code   errcode.Code
 		given  time.Duration
 		header string
 		ms     int64
@@ -135,7 +135,7 @@ func TestSpecRetryDelay(t *testing.T) {
 	}
 	t.Run("a handler's answer carries the delay", func(t *testing.T) {
 		c := newCase(t)
-		c.tb.Catalog = fixtureCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{"jobs_down": {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true, RetryAfter: 10 * time.Second}})
+		c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{"jobs_down": {Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true, RetryAfter: 10 * time.Second}})
 		row(c.tb, "jobs.get").Owners = append(row(c.tb, "jobs.get").Owners, &httpwire.Owner{
 			Name: "runner", Sentinels: map[string]error{"ErrJobsDown": errJobsDown},
 			Codes: []httpwire.OwnerCode{{Err: errJobsDown, Code: "jobs_down"}},
@@ -163,7 +163,7 @@ func TestNewCatalogRefusesADelay(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name string
-		code httpserver.ErrorCode
+		code errcode.Code
 		spec httpwire.Spec
 	}{
 		{"not a 503", "queue_full", with(func(s *httpwire.Spec) { s.Status = http.StatusTooManyRequests })},
@@ -174,7 +174,7 @@ func TestNewCatalogRefusesADelay(t *testing.T) {
 		{"httpserver's own code", "timeout", httpwire.Spec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", RetryAfter: 10 * time.Second}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := httpwire.NewCatalog(map[httpserver.ErrorCode]httpwire.Spec{tc.code: tc.spec})
+			c, err := httpwire.NewCatalog(map[errcode.Code]httpwire.Spec{tc.code: tc.spec})
 			if err == nil || c != nil || !strings.Contains(err.Error(), strconv.Quote(string(tc.code))) {
 				t.Errorf("NewCatalog = %v, %v; want a refusal naming %q", c, err, tc.code)
 			}

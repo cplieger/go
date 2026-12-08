@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -78,7 +78,7 @@ func detailDepth(d int) string {
 
 func detailCatalog(t testing.TB) *httpwire.Catalog {
 	t.Helper()
-	return newCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	return newCatalog(t, map[errcode.Code]httpwire.Spec{
 		"arr_queued":  {Status: http.StatusConflict, Remediation: "Wait for the queued search to finish, then retry.", Detail: reflect.TypeFor[queueDetail]()},
 		"arr_refused": {Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."},
 		"arr_listed":  {Status: http.StatusConflict, Remediation: "Retry.", Detail: reflect.TypeFor[listDetail]()},
@@ -90,7 +90,7 @@ func detailCatalog(t testing.TB) *httpwire.Catalog {
 func TestDetail(t *testing.T) {
 	c := detailCatalog(t)
 	for _, tc := range []struct {
-		code httpserver.ErrorCode
+		code errcode.Code
 		want reflect.Type
 	}{
 		{"arr_queued", reflect.TypeFor[queueDetail]()},
@@ -145,7 +145,7 @@ func TestWriteErrorDetail(t *testing.T) {
 	refused := []struct {
 		detail any
 		name   string
-		code   httpserver.ErrorCode
+		code   errcode.Code
 	}{
 		{otherDetail{Queue: "sonarr"}, "wrong_type", "arr_queued"},
 		{&queueDetail{Queue: "sonarr"}, "pointer_to_type", "arr_queued"},
@@ -187,7 +187,7 @@ func TestDetailCleaned(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var detail any = rawDetail{raw: tc.raw}
-			code := httpserver.ErrorCode("arr_raw")
+			code := errcode.Code("arr_raw")
 			if tc.raw == "" {
 				detail, code = queueDetail{Queue: "son\narr", Position: 3}, "arr_queued"
 			}

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -39,7 +39,7 @@ func TestWireCodesFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var got []httpserver.ErrorCode
+	var got []errcode.Code
 	readCorpus(t, wireCodesFile, &got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("%s lists %q, want NewCatalog's codes %q; regenerate with UPDATE_GOLDEN=1 go test . -run TestWireCodesFile in httpwire", wireCodesFile, got, want)

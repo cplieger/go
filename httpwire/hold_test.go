@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -19,7 +19,7 @@ func heldWrite() httpwire.Endpoint {
 	return httpwire.Endpoint{
 		Name: "events.nudge", Method: http.MethodPost, Path: "/events/nudge", Summary: "Nudge", Description: "Nudges the waits.",
 		Request: reflect.TypeFor[otherBody](), Response: reflect.TypeFor[nudge](), Access: session, Held: true,
-		Codes: []httpserver.ErrorCode{"job_busy"},
+		Codes: []errcode.Code{"job_busy"},
 	}
 }
 
@@ -27,7 +27,7 @@ func heldWrite() httpwire.Endpoint {
 // retryable 503 whose catalog entry carries a 10-second delay.
 type busyGuard struct{ fixtureGuard }
 
-func (busyGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
+func (busyGuard) Codes(a httpwire.Access) []errcode.Code {
 	return append(guardCodes(a), "app_busy")
 }
 
@@ -47,7 +47,7 @@ func newHoldFixture(t *testing.T) *holdFixture {
 	t.Helper()
 	f := &holdFixture{log: &logSink{}, answer: func(context.Context) error { return nil }}
 	c := newCase(t)
-	c.tb.Catalog = fixtureCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{
+	c.tb.Catalog = fixtureCatalog(t, map[errcode.Code]httpwire.Spec{
 		"app_busy": {Status: http.StatusServiceUnavailable, Remediation: "Wait.", NoEffect: true, PreLookup: true, RetryAfter: 10 * time.Second},
 	})
 	c.tb.Endpoints = append(c.tb.Endpoints, heldWrite())
@@ -107,8 +107,8 @@ func TestHoldReturnsAValue(t *testing.T) {
 func TestHoldRefusalMembership(t *testing.T) {
 	for name, c := range map[string]struct {
 		req    func() *http.Request
-		code   httpserver.ErrorCode
-		want   httpserver.ErrorCode
+		code   errcode.Code
+		want   errcode.Code
 		status int
 		retry  string
 	}{

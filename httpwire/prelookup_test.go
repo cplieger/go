@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -20,7 +21,7 @@ import (
 // (middleware.go:186), RouteTimeout's timeout (middleware.go:567),
 // DecodeBody's bad_request (prelude.go:232, called inside a handler) and the
 // SPA handler's own answers (spa.go:261, 321).
-var serverPreLookupWant = map[httpserver.ErrorCode]bool{
+var serverPreLookupWant = map[errcode.Code]bool{
 	"cross_origin_refused":   true,
 	"host_not_allowed":       false,
 	"loopback_only":          false,
@@ -73,7 +74,7 @@ func TestEveryServerCodeIsClassified(t *testing.T) {
 // codes, idempotency_in_flight, store_unavailable (a handler's store could
 // not begin) and the codes answering for a run are not.
 func TestLibraryCodesPreLookup(t *testing.T) {
-	want := map[httpserver.ErrorCode]bool{
+	want := map[errcode.Code]bool{
 		"upgrade_required": true, "account_mismatch": true, "wire_mismatch": true,
 		"accounts_unavailable": true, "held_limit": true, "person_required": true,
 		"unsupported_media_type": true, "cursor_invalid": true, "if_match_required": true, "if_match_invalid": true,
@@ -136,7 +137,7 @@ func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 // naming the code.
 func TestNewRefusesAGuardCodeNotPreLookup(t *testing.T) {
 	c := newCase(t)
-	c.opts["guard"] = httpwire.WithGuard(codesGuard{fixtureGuard{}, []httpserver.ErrorCode{"auth_required", "job_busy"}})
+	c.opts["guard"] = httpwire.WithGuard(codesGuard{fixtureGuard{}, []errcode.Code{"auth_required", "job_busy"}})
 	_, err := c.build()
 	if err == nil || !strings.Contains(err.Error(), `"job_busy"`) || strings.Contains(err.Error(), `"auth_required"`) {
 		t.Errorf("New = %v; want a refusal naming job_busy alone", err)
@@ -145,10 +146,10 @@ func TestNewRefusesAGuardCodeNotPreLookup(t *testing.T) {
 
 type codesGuard struct {
 	fixtureGuard
-	codes []httpserver.ErrorCode
+	codes []errcode.Code
 }
 
-func (g codesGuard) Codes(httpwire.Access) []httpserver.ErrorCode { return g.codes }
+func (g codesGuard) Codes(httpwire.Access) []errcode.Code { return g.codes }
 
 // Derive refuses a row of the binder's whose own codes hold a PreLookup
 // code, so a kept refusal never carries pre_lookup (replay-record "No
@@ -177,7 +178,7 @@ const (
 
 // statedOutcome is each code the refusal drive draws from the binder's rows,
 // by replay-record "No effect".
-var statedOutcome = map[httpserver.ErrorCode]outcome{
+var statedOutcome = map[errcode.Code]outcome{
 	"method_not_allowed": chainUnflagged, "not_found": chainUnflagged, "upgrade_required": readNoSlot, "account_mismatch": readNoSlot,
 	"accounts_unavailable": readNoSlot, "store_unavailable": notBegun,
 	"internal_not_run": readNoSlot, "wire_mismatch": readNoSlot, "rate_limited": readNoSlot,
@@ -197,7 +198,7 @@ var statedOutcome = map[httpserver.ErrorCode]outcome{
 // flagProblems lists each drawn code whose catalog flags disagree with its
 // stated outcome. NoEffect of httpserver's codes is httpserver's to set;
 // this judges the flags httpwire's catalog owns.
-func flagProblems(c *httpwire.Catalog, drawn map[httpserver.ErrorCode]bool) []string {
+func flagProblems(c *httpwire.Catalog, drawn map[errcode.Code]bool) []string {
 	var out []string
 	for _, code := range slices.Sorted(maps.Keys(drawn)) {
 		o, ok := statedOutcome[code]

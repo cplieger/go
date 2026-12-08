@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -63,19 +63,19 @@ func jobOwner() *httpwire.Owner {
 }
 
 // fixtureCatalog holds fixtureSpecs and more.
-func fixtureCatalog(t testing.TB, more ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+func fixtureCatalog(t testing.TB, more ...map[errcode.Code]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
-	return newCatalog(t, append([]map[httpserver.ErrorCode]httpwire.Spec{fixtureSpecs()}, more...)...)
+	return newCatalog(t, append([]map[errcode.Code]httpwire.Spec{fixtureSpecs()}, more...)...)
 }
 
 // fixtureSpecs is the fixture table's own codes.
-func fixtureSpecs() map[httpserver.ErrorCode]httpwire.Spec {
-	specs := guardSpecs(map[httpserver.ErrorCode]int{
+func fixtureSpecs() map[errcode.Code]httpwire.Spec {
+	specs := guardSpecs(map[errcode.Code]int{
 		"auth_required":             http.StatusUnauthorized,
 		"auth_forbidden":            http.StatusForbidden,
 		"auth_recent_auth_required": http.StatusForbidden,
 	})
-	for code, status := range map[httpserver.ErrorCode]int{
+	for code, status := range map[errcode.Code]int{
 		"job_missing":      http.StatusNotFound,
 		"job_busy":         http.StatusConflict,
 		"auth_bad_request": http.StatusBadRequest,
@@ -87,8 +87,8 @@ func fixtureSpecs() map[httpserver.ErrorCode]httpwire.Spec {
 
 // guardSpecs is a guard's refusals as a Guard's codes must be: NoEffect
 // and PreLookup.
-func guardSpecs(codes map[httpserver.ErrorCode]int) map[httpserver.ErrorCode]httpwire.Spec {
-	out := map[httpserver.ErrorCode]httpwire.Spec{}
+func guardSpecs(codes map[errcode.Code]int) map[errcode.Code]httpwire.Spec {
+	out := map[errcode.Code]httpwire.Spec{}
 	for code, status := range codes {
 		out[code] = httpwire.Spec{Status: status, Remediation: "Sign in.", NoEffect: true, PreLookup: true}
 	}
@@ -98,15 +98,15 @@ func guardSpecs(codes map[httpserver.ErrorCode]int) map[httpserver.ErrorCode]htt
 // guardCodes is a fixture guard's codes: every authenticated class may be
 // unauthenticated, a key may lack its scope, a key on a PersonOnly row is
 // refused, and a step-up may be due.
-func guardCodes(a httpwire.Access) []httpserver.ErrorCode {
-	var codes []httpserver.ErrorCode
+func guardCodes(a httpwire.Access) []errcode.Code {
+	var codes []errcode.Code
 	switch a.Class {
 	case httpwire.Public:
 		return nil
 	case httpwire.Session:
-		codes = []httpserver.ErrorCode{"auth_required"}
+		codes = []errcode.Code{"auth_required"}
 	case httpwire.Key, httpwire.Scoped:
-		codes = []httpserver.ErrorCode{"auth_required", "auth_forbidden"}
+		codes = []errcode.Code{"auth_required", "auth_forbidden"}
 	}
 	if a.PersonOnly {
 		codes = append(codes, "person_required")
@@ -155,9 +155,9 @@ func fixtureTable(t *testing.T) *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[startRequest](), Response: reflect.TypeFor[job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "operate"}, Codes: []httpserver.ErrorCode{"job_busy"},
+				Access: httpwire.Access{Class: httpwire.Scoped, Schemes: []string{"session"}, Scope: "operate"}, Codes: []errcode.Code{"job_busy"},
 				Keyed: true, Window: 24 * time.Hour, Result: "jobs.list",
-				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
+				Reasons: map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}},
 			},
 			{
 				Name: "settings.save", Method: http.MethodPatch, Path: "/settings", Summary: "Save sign-in", Description: "Saves the sign-in methods.",
@@ -246,34 +246,34 @@ func TestDeriveLeavesItsInputAlone(t *testing.T) {
 	}
 }
 
-var everyRow = []httpserver.ErrorCode{"host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
+var everyRow = []errcode.Code{"host_not_allowed", "internal_error", "internal_not_run", "not_found", "method_not_allowed", "account_mismatch"}
 
-var keyedCodes = []httpserver.ErrorCode{
+var keyedCodes = []errcode.Code{
 	"idempotency_key_invalid", "idempotency_key_required", "idempotency_key_reused", "idempotency_in_flight",
 	"idempotency_store_full", "idempotency_record_expired", "idempotency_record_stale",
 	"idempotency_credential_changed", "store_unavailable", "outcome_unknown",
 }
 
-func join(parts ...[]httpserver.ErrorCode) []httpserver.ErrorCode { return slices.Concat(parts...) }
+func join(parts ...[]errcode.Code) []errcode.Code { return slices.Concat(parts...) }
 
 func TestUnionOfEachRow(t *testing.T) {
-	want := map[string][]httpserver.ErrorCode{
-		"jobs.list": join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
-		"jobs.get":  join([]httpserver.ErrorCode{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
-		"jobs.start": join([]httpserver.ErrorCode{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
-			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
-		"settings.save": join([]httpserver.ErrorCode{
+	want := map[string][]errcode.Code{
+		"jobs.list": join([]errcode.Code{"bad_query", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		"jobs.get":  join([]errcode.Code{"job_missing", "invalid_path", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		"jobs.start": join([]errcode.Code{"job_busy", "unsupported_media_type", "bad_body", "body_too_large", "invalid_body"}, keyedCodes,
+			[]errcode.Code{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
+		"settings.save": join([]errcode.Code{
 			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
 			"wire_mismatch", "cross_origin_refused", "person_required", "auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
-		"archive.export": join([]httpserver.ErrorCode{
+		"archive.export": join([]errcode.Code{
 			"http11_required", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
 			"auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
-		"events.wait": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
-		"live.stream": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
+		"events.wait": join([]errcode.Code{"idempotency_key_unsupported", "held_limit", "upgrade_required", "auth_required"}, everyRow),
+		"live.stream": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow),
 		// A Public row reads no account, so account_mismatch is not in its union.
-		"auth.sso": join([]httpserver.ErrorCode{"idempotency_key_unsupported", "upgrade_required"}, everyRow[:len(everyRow)-1]),
+		"auth.sso": join([]errcode.Code{"idempotency_key_unsupported", "upgrade_required"}, everyRow[:len(everyRow)-1]),
 	}
 	got, err := httpwire.Derive(fixtureTable(t), guardCodes)
 	if err != nil {
@@ -296,7 +296,7 @@ func TestUnionOfEachRow(t *testing.T) {
 // owner mapping the store's error, through its Guard's Codes, or, for
 // store_unavailable, through its replay store on a Keyed row.
 func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
-	withAccounts := func(a httpwire.Access) []httpserver.ErrorCode {
+	withAccounts := func(a httpwire.Access) []errcode.Code {
 		if a.Class == httpwire.Public {
 			return nil
 		}
@@ -305,8 +305,8 @@ func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
 	for name, tc := range map[string]struct {
 		row   string
 		edit  func(*httpwire.Endpoint)
-		guard func(httpwire.Access) []httpserver.ErrorCode
-		code  httpserver.ErrorCode
+		guard func(httpwire.Access) []errcode.Code
+		code  errcode.Code
 		want  bool
 	}{
 		"a row listing no store owner":           {"jobs.get", nil, guardCodes, "store_unavailable", false},
@@ -337,7 +337,7 @@ func TestUnionWithoutClientHeaderOrGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"bad_query", "idempotency_key_unsupported"}, everyRow)
+	want := join([]errcode.Code{"bad_query", "idempotency_key_unsupported"}, everyRow)
 	if e := row(got, "jobs.list").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}
@@ -347,7 +347,7 @@ func TestUnionListRowCarriesItsCursorCodes(t *testing.T) {
 	tb := fixtureTable(t)
 	row(tb, "jobs.list").List = true
 	u := httpwire.Union(tb, row(tb, "jobs.list"), guardCodes)
-	want := join([]httpserver.ErrorCode{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
+	want := join([]errcode.Code{"bad_query", "cursor_invalid", "sealing_key_unavailable", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 	if !slices.Equal(u, want) {
 		t.Errorf("Union = %v, want %v", u, want)
 	}
@@ -773,7 +773,7 @@ func TestDeriveRefusesChangesAndEvents(t *testing.T) {
 // the envelope's reason, which carries it.
 func TestPersonActionNames(t *testing.T) {
 	name64 := strings.Repeat("a", 64)
-	recentAuth := httpserver.ErrorCode("auth_recent_auth_required")
+	recentAuth := errcode.Code("auth_recent_auth_required")
 	personOnlyWrite := httpwire.Endpoint{
 		Name: "person.save", Method: http.MethodPost, Path: "/person", Request: reflect.TypeFor[otherBody](),
 		Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}, PersonOnly: true},
@@ -782,12 +782,12 @@ func TestPersonActionNames(t *testing.T) {
 		row     string
 		mutate  func(*httpwire.Table)
 		refused []string
-		has     []httpserver.ErrorCode
-		lacks   []httpserver.ErrorCode
+		has     []errcode.Code
+		lacks   []errcode.Code
 	}{
 		"a row's own name decided inside": {
 			row: "archive.export", mutate: edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{"person_setting"} }),
-			has: []httpserver.ErrorCode{"person_required", recentAuth},
+			has: []errcode.Code{"person_required", recentAuth},
 		},
 		"a PersonOnly row's name": {
 			row: "person.save", mutate: func(tb *httpwire.Table) {
@@ -797,11 +797,11 @@ func TestPersonActionNames(t *testing.T) {
 			},
 			// The binder asks PersonGuard.Person for it, whose step-up refusal
 			// is a recent-auth code.
-			has: []httpserver.ErrorCode{"person_required", recentAuth},
+			has: []errcode.Code{"person_required", recentAuth},
 		},
 		"a 64-byte name": {
 			row: "archive.export", mutate: edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{name64} }),
-			has: []httpserver.ErrorCode{"person_required"},
+			has: []errcode.Code{"person_required"},
 		},
 		"a 65-byte name": {
 			mutate:  edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{name64 + "a"} }),
@@ -858,21 +858,21 @@ func TestPersonActionNames(t *testing.T) {
 }
 
 func TestDeriveRefusesReasons(t *testing.T) {
-	reasons := func(name string, r map[httpserver.ErrorCode]httpwire.ReasonSet) func(*httpwire.Table) {
+	reasons := func(name string, r map[errcode.Code]httpwire.ReasonSet) func(*httpwire.Table) {
 		return edit(name, func(e *httpwire.Endpoint) { e.Reasons = r })
 	}
 	runRefusals(t, map[string]refusal{
-		"code outside union": {reasons("jobs.list", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}}), []string{`row "jobs.list"`, `"job_busy"`, "union"}},
-		"reason grammar":     {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"Running"}}}), []string{`row "jobs.start"`, `"Running"`}},
-		"reason too long":    {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{strings.Repeat("r", 65)}}}), []string{`row "jobs.start"`, "reason"}},
-		"reason twice":       {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Listed: []string{"running", "running"}}}), []string{`row "jobs.start"`, `"running"`, "twice"}},
-		"empty closed set":   {reasons("jobs.start", map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {}}), []string{`row "jobs.start"`, `"job_busy"`}},
+		"code outside union": {reasons("jobs.list", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"running"}}}), []string{`row "jobs.list"`, `"job_busy"`, "union"}},
+		"reason grammar":     {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"Running"}}}), []string{`row "jobs.start"`, `"Running"`}},
+		"reason too long":    {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{strings.Repeat("r", 65)}}}), []string{`row "jobs.start"`, "reason"}},
+		"reason twice":       {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {Listed: []string{"running", "running"}}}), []string{`row "jobs.start"`, `"running"`, "twice"}},
+		"empty closed set":   {reasons("jobs.start", map[errcode.Code]httpwire.ReasonSet{"job_busy": {}}), []string{`row "jobs.start"`, `"job_busy"`}},
 	})
 }
 
 func TestDeriveAcceptsAnOpenReasonSetWithNoList(t *testing.T) {
 	tb := fixtureTable(t)
-	row(tb, "jobs.start").Reasons = map[httpserver.ErrorCode]httpwire.ReasonSet{"job_busy": {Open: true}}
+	row(tb, "jobs.start").Reasons = map[errcode.Code]httpwire.ReasonSet{"job_busy": {Open: true}}
 	got, err := httpwire.Derive(tb, guardCodes)
 	if err != nil {
 		t.Fatalf("Derive = %v, want nil", err)
@@ -884,7 +884,7 @@ func TestDeriveAcceptsAnOpenReasonSetWithNoList(t *testing.T) {
 
 func TestDeriveRefusesCodesOutsideTheCatalog(t *testing.T) {
 	runRefusals(t, map[string]refusal{
-		"own code": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Codes = []httpserver.ErrorCode{"job_gone"} }), []string{`row "jobs.start"`, `"job_gone"`, "catalog"}},
+		"own code": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Codes = []errcode.Code{"job_gone"} }), []string{`row "jobs.start"`, `"job_gone"`, "catalog"}},
 		"guard code": {
 			func(tb *httpwire.Table) { tb.Catalog = newCatalog(t) },
 			[]string{`row "jobs.list"`, `"auth_required"`, "catalog"},
@@ -958,7 +958,7 @@ func TestUnionOfARawRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := join([]httpserver.ErrorCode{"http11_required", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
+	want := join([]errcode.Code{"http11_required", "idempotency_key_unsupported", "upgrade_required", "auth_required"}, everyRow)
 	if e := row(got, "files.get").Errors; !slices.Equal(e, want) {
 		t.Errorf("Errors = %v, want %v", e, want)
 	}

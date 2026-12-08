@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -22,7 +22,7 @@ func TestTheGoTypeIsTheOnlyRequestCheck(t *testing.T) {
 	for name, tc := range map[string]struct {
 		method, target, body string
 		status               int
-		code                 httpserver.ErrorCode
+		code                 errcode.Code
 		want                 []string
 	}{
 		"a body value outside Values":        {http.MethodPost, "/api/items", withItem(t, "kind", `"tape"`), 400, "invalid_body", []string{"kind=enum"}},
