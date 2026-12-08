@@ -166,7 +166,7 @@ type capture struct {
 	recs []slog.Record
 }
 
-func (c *capture) Enabled(context.Context, slog.Level) bool { return true }
+func (*capture) Enabled(context.Context, slog.Level) bool { return true }
 
 func (c *capture) Handle(_ context.Context, r slog.Record) error {
 	c.mu.Lock()
@@ -299,7 +299,7 @@ type reentrant struct {
 	read bool
 }
 
-func (h *reentrant) Enabled(context.Context, slog.Level) bool { return true }
+func (*reentrant) Enabled(context.Context, slog.Level) bool { return true }
 
 func (h *reentrant) Handle(context.Context, slog.Record) error {
 	h.s.Count(memstore.OpGet)

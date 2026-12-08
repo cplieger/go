@@ -908,7 +908,7 @@ func (l *failingListener) Accept() (net.Conn, error) {
 	return nil, net.ErrClosed
 }
 
-func (l *failingListener) Close() error { return nil }
+func (*failingListener) Close() error { return nil }
 
 func (l *failingListener) Addr() net.Addr { return &net.UnixAddr{Name: l.addr, Net: "unix"} }
 
