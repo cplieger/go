@@ -2,6 +2,22 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
+## Upgrading to v3.0.0-dev.20
+
+v3.0.0-dev.19 carries v3.0.0-dev.18's API with a newer dependency, so these steps apply from either. This release builds on httpwire v1.0.0-dev.20.
+
+### Source
+
+- Update an annotation naming as `ClientResult<…>` the result of a row whose error union holds a code with a detail type (`httpwire.SetDetail`): it is now `Detailed<ClientResult<…>>`, whose `http` arm carries `detail?` typed by its code, and a detail that breaks its type answers `decode` ([Typed error detail](http-client.md#typed-error-detail)). Such a client claims `ErrorDetails`, `Detailed`, `DetailArm` and `withDetail`; rename an app type of one of those names.
+
+### Wire
+
+- A status where one of a row's codes declares a detail type answers a `oneOf` of one `Envelope.<code>` component per code at that status, discriminated by `code`, in place of `Envelope`: read a detailed code's error body as its variant, whose `detail` is the code's type.
+
+### Stored state
+
+None. Regenerate every output and commit it. A field promoted from a standard-library struct no longer carries its doc comment as JSDoc.
+
 ## Upgrading to v3.0.0-dev.18
 
 v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, so these steps apply from any earlier v3 tag. This release builds on httpwire v1.0.0-dev.20.
@@ -19,6 +35,7 @@ v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, 
 - Pass a `Keyed` row's idempotency key as `opts.key` in place of `{attempt: {state, request}}`; `KeyedOpts`, `KeyedResult`, `ActionState`, `Prepared` and `Expect` are gone. Pass the expected account as `opts.expect`, a string, in place of `Expect {account, generation}`. Read a `Keyed` row's window from its `request()` spec as `replay.windowMs`; descriptors drop `idempotencyWindowMs`.
 - On a `Public` conditional row, pass the validator as the second argument, then the options: `coversGet({id}, etag, opts)` in place of `coversGet({id, ifNoneMatch: etag})`, and `coversGetEndpoint.request({id}, etag)` likewise. A conditional row that is not `Public` takes no validator and its result has no `NotModified` arm, since its answers are `no-store`: drop the argument.
 - Pass each `Headers` field of a row as its own argument, named from the header in camel case (`Fixture-As` is `fixtureAs`), and the body of a `RequestTypes` row as a `Blob`, with `bodyType` when the row lists more than one media type.
+- Drop a `HEAD` row, which Generate refuses as httpwire's `Derive` does: its GET row answers HEAD with no body. A hand-written transport treats a HEAD spec built from a GET descriptor as a read: it sends no `Wire-Version` and matches the GET row's `route`.
 - Mark the change feed row with httpwire's `Feed`: the row name `events.stream` no longer yields `x-feed` and `FEED_VERSION`. A `ClientHeader` naming a header httpwire or the transport sets is refused.
 - Set `WithTSDir` to write TypeScript: a run without it now writes only the document, and a run that sets neither `WithTSDir` nor `WithOpenAPIFiles` is refused. `WithArbitraries(true)`, `WithDeadsetEdges`, `Registry.Constants` and a registry with no `Table` are refused without `WithTSDir`.
 - Drop from `Types` every struct or named map a row, event or union reaches: it is generated as if listed. Two reached types with one generated name are refused naming both import paths; rename one.
@@ -42,6 +59,7 @@ v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, 
 - A conditional read's 200 declares a required `ETag` header, and a `RequestTypes` row a required `requestBody` with one entry per media type.
 - Every write declares an `Account-Expect` header parameter, required on a `SetsCredential` row.
 - Every spec a descriptor builds carries `wire`, its document's `WIRE_VERSION`, which the transport sends as a write's `Wire-Version`.
+- `WIRE_VERSION` is the API document's `httpwire.WireVersion`, so it changes only when the document does: a deploy that changes only the front-end bundle keeps it, and an app that offers a reload on a new bundle compares a build id of its own.
 
 ### Stored state
 
