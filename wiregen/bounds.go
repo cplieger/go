@@ -322,7 +322,6 @@ func libraryBounds(f *types.Var, wire string) *bounds {
 	return nil
 }
 
-// declares reports whether f is one of st's own fields.
 func declares(st *types.Struct, f *types.Var) bool {
 	for field := range st.Fields() {
 		if field == f {
