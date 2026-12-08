@@ -325,6 +325,31 @@ func valuesProblem(t reflect.Type) string {
 	return ""
 }
 
+// ownJSONProblem refuses a type that decodes its own JSON and also declares
+// a rule the binder's walk would check: the walk hands such a type to its
+// UnmarshalJSON and checks nothing more.
+func ownJSONProblem(t reflect.Type) string {
+	if !reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+		return ""
+	}
+	for _, m := range []struct {
+		name string
+		has  bool
+	}{
+		{"Values", hasMethod[enumerated](t)}, {"Range", hasMethod[ranged](t)}, {"Bytes", hasMethod[byteBound](t)}, {"Count", hasMethod[counted](t)},
+	} {
+		if m.has {
+			return fmt.Sprintf("type %s decodes its own JSON, so its %s is never checked; check it in UnmarshalJSON and drop the method", t, m.name)
+		}
+	}
+	return ""
+}
+
+func hasMethod[I any](t reflect.Type) bool {
+	_, ok := methodOf[I](t)
+	return ok
+}
+
 // unionProblem says why t's Cases cannot be checked: a tag that is no
 // string member of t, no case, or a case member t does not decode as that
 // type.
@@ -373,7 +398,7 @@ func refusalProblems(t reflect.Type, seen map[reflect.Type]bool) []string {
 	return typeProblems(t, seen, func(t reflect.Type) []string {
 		var out []string
 		for _, p := range []string{
-			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), ambiguousProblem(t), valuesProblem(t), unionProblem(t),
+			refusalProblem(t), typeRangeProblem(t), typeSizeProblem(t), ambiguousProblem(t), valuesProblem(t), unionProblem(t), ownJSONProblem(t),
 		} {
 			if p != "" {
 				out = append(out, p)
@@ -425,7 +450,9 @@ func reached(t reflect.Type) []reflect.Type {
 				out = append(out, f.Type)
 			}
 		}
-	case reflect.Slice, reflect.Array, reflect.Map:
+	case reflect.Map:
+		out = append(out, t.Key(), t.Elem())
+	case reflect.Slice, reflect.Array:
 		out = append(out, t.Elem())
 	}
 	if u, ok := methodOf[unioned](t); ok {

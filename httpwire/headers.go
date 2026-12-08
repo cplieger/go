@@ -202,6 +202,9 @@ func textSchema(t reflect.Type) map[string]any {
 		lo, hi := rangeOf(t)
 		s["type"], s["minimum"], s["maximum"] = "integer", lo, hi
 	}
+	if e, ok := methodOf[enumerated](t); ok {
+		s["enum"] = slices.Clone(e.Values())
+	}
 	if b, ok := methodOf[byteBound](t); ok {
 		lo, hi := b.Bytes()
 		s["x-max-bytes"] = hi

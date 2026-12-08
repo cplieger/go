@@ -727,7 +727,7 @@ func TestHeaderFields(t *testing.T) {
 	}{
 		{"Grelot-As", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
 		{"Grelot-Session", true, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":8,"x-min-bytes":3}`},
-		{"Grelot-Self", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":1}`},
+		{"Grelot-Self", false, `{"enum":["1"],"pattern":` + pattern + `,"type":"string","x-max-bytes":1}`},
 		{"X-Env", false, `{"pattern":` + pattern + `,"type":"string","x-max-bytes":4}`},
 		{"X-Slot", false, `{"maximum":9,"minimum":1,"type":"integer"}`},
 		{"X-Fast", false, `{"type":"boolean"}`},

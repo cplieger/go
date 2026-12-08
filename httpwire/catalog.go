@@ -284,17 +284,14 @@ func checkLine(s string) error {
 	return nil
 }
 
-// WriteError answers e as the error envelope at its code's catalog status,
-// keeping the caller's headers but Content-Type, X-Request-Id, Cache-Control
-// (no-store) and, with a wait, Retry-After: the code's Spec.RetryAfter when
-// it has one, else e's own. The body always decodes with DecodeEnvelope.
-// What breaks the wire rules is answered internal_error or left out, logged
-// at ERROR; r may be nil, w's row then judging the stage, and a
-// Content-Length w holds is dropped. Inside an API the row's writer, found
-// through w or r's mark, judges the stage and names the request id: a code
-// saying nothing ran after an unkeyed row's handler ran answers
-// internal_error, and a refusal on a started answer aborts it. Behind a
-// writer with no Unwrap, pass the row's request.
+// WriteError answers e as the error envelope at its code's status, keeping
+// w's headers but Content-Length, Content-Type, X-Request-Id, Cache-Control
+// (no-store) and Retry-After, the Spec's delay over e's. What breaks the
+// wire rules is answered internal_error, logged. Inside an API the row's
+// writer, found through w or r's mark (pass the row's request behind a
+// writer with no Unwrap), judges the stage and names the request id: a code
+// saying nothing ran after an unkeyed handler ran answers internal_error,
+// and a refusal on a started answer aborts it. r may be nil.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
 	if m := markOf(r); aw == nil && m != nil {

@@ -482,6 +482,12 @@ func (w *boundWalk) applyRefusals() {
 }
 
 func (w *boundWalk) value(t reflect.Type, v any, path string) {
+	if v == nil && !nilable(t) && !reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
+		// encoding/json leaves a zero value for null, skipping every
+		// required member below it.
+		w.add(path, FieldCodeRequired, "null is not allowed here")
+		return
+	}
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -499,6 +505,10 @@ func (w *boundWalk) value(t reflect.Type, v any, path string) {
 		w.text(t, v, path)
 		return
 	}
+	if want := jsonKindProblem(t, v); want != "" {
+		w.add(path, FieldCodeMalformed, "not "+want)
+		return
+	}
 	switch t.Kind() {
 	case reflect.String:
 		w.text(t, v, path)
@@ -508,10 +518,45 @@ func (w *boundWalk) value(t reflect.Type, v any, path string) {
 	case reflect.Slice, reflect.Array:
 		w.list(t, v, path)
 	case reflect.Map, reflect.Struct:
-		if m, ok := v.(map[string]any); ok {
-			w.object(t, m, path)
-		}
+		m, _ := v.(map[string]any) // jsonKindProblem checked it
+		w.object(t, m, path)
 	}
+}
+
+// jsonKindProblem names the JSON kind t reads when v is another, as a
+// union case's json.RawMessage member lets through; else "".
+func jsonKindProblem(t reflect.Type, v any) string {
+	var ok bool
+	want := ""
+	switch t.Kind() {
+	case reflect.String:
+		_, ok = v.(string)
+		want = "a string"
+	case reflect.Bool:
+		_, ok = v.(bool)
+		want = "true or false"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16,
+		reflect.Uint32, reflect.Uint64:
+		_, ok = v.(json.Number)
+		want = "a number"
+	case reflect.Slice, reflect.Array:
+		if t.Elem().Kind() == reflect.Uint8 {
+			_, ok = v.(string)
+			want = "a base64 string"
+		} else {
+			_, ok = v.([]any)
+			want = "an array"
+		}
+	case reflect.Map, reflect.Struct:
+		_, ok = v.(map[string]any)
+		want = "an object"
+	default:
+		return ""
+	}
+	if ok {
+		return ""
+	}
+	return want
 }
 
 // ownJSON runs t's own JSON decoder on v, which encoding/json reports
@@ -665,7 +710,7 @@ func (w *boundWalk) members(members map[string]jsonMember, m map[string]any, pat
 			w.refusals[at] = r.Refusal()
 		}
 		if v, ok := w.member(f, m, name, at); ok {
-			w.value(ft, v, at)
+			w.value(f.t, v, at)
 		}
 	}
 }
@@ -683,8 +728,26 @@ func (w *boundWalk) member(f jsonMember, m map[string]any, name, at string) (any
 	case v == nil && !nilable(f.t):
 		w.add(at, FieldCodeRequired, "null is not allowed here")
 		return nil, false
-	case f.quoted && isIntegerKind(deref(f.t)):
-		s, ok := v.(string)
+	case v == nil || !f.quoted:
+		return v, true
+	}
+	return w.quoted(f, v, at)
+}
+
+// quoted answers a ",string" member's value inside its JSON string, as
+// encoding/json reads it: a string's own JSON text, or an integer's
+// decimal digits.
+func (w *boundWalk) quoted(f jsonMember, v any, at string) (any, bool) {
+	s, ok := v.(string)
+	switch kind := deref(f.t).Kind(); {
+	case kind == reflect.String:
+		var inner string
+		if !ok || json.Unmarshal([]byte(s), &inner) != nil {
+			w.add(at, FieldCodeMalformed, "a JSON string inside a JSON string")
+			return nil, false
+		}
+		return inner, true
+	case isIntegerKind(deref(f.t)):
 		if !ok || !isDecimalInteger(s) {
 			w.add(at, FieldCodeMalformed, "a decimal integer inside a JSON string")
 			return nil, false
@@ -722,6 +785,9 @@ func (w *boundWalk) mapKeys(t reflect.Type, m map[string]any, path string) {
 	switch t.Key().Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	case reflect.String:
+		w.enumKeys(t, m, path)
+		return
 	default:
 		return
 	}
@@ -733,11 +799,25 @@ func (w *boundWalk) mapKeys(t reflect.Type, m map[string]any, path string) {
 			w.add(memberPath(path, k), FieldCodeMalformed, "the key is not an integer of the map's key type")
 			continue
 		}
+		w.integer(t.Key(), json.Number(k), memberPath(path, k))
 		if seen[r.String()] {
 			w.add(memberPath(path, k), FieldCodeMalformed, "names the same integer key as another member")
 			continue
 		}
 		seen[r.String()] = true
+	}
+}
+
+// enumKeys refuses a key of m off its string key type's Values.
+func (w *boundWalk) enumKeys(t reflect.Type, m map[string]any, path string) {
+	e, ok := methodOf[enumerated](t.Key())
+	if !ok {
+		return
+	}
+	for _, k := range sortedKeys(m) {
+		if !slices.Contains(e.Values(), k) {
+			w.add(memberPath(path, k), FieldCodeEnum, "the key is not one of the allowed values")
+		}
 	}
 }
 

@@ -1,0 +1,99 @@
+package httpwire_test
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/httpwire"
+)
+
+type (
+	nullSettings struct {
+		Name string `json:"name"`
+	}
+	nullBody struct {
+		Settings nullSettings   `json:"settings"`
+		Counts   []int          `json:"counts,omitempty"`
+		ByName   map[string]int `json:"by_name,omitempty"`
+		Maybe    *nullSettings  `json:"maybe,omitempty"`
+	}
+	rawCase struct {
+		Type    string     `json:"type"`
+		Payload rawPayload `json:"payload"`
+	}
+	rawUnion struct {
+		Type    string          `json:"type"`
+		Payload json.RawMessage `json:"payload"`
+	}
+	rawPayload struct {
+		Size itemNum `json:"size"`
+	}
+	quotedBody struct {
+		Kind  itemKind `json:"kind,string"`
+		Count *int     `json:"count,string,omitempty"`
+	}
+	rankedKeys  map[itemNum]string
+	kindKeys    map[itemKind]int
+	ownJSONKind string
+)
+
+func (rawUnion) Cases() (string, map[string]reflect.Type) {
+	return "type", map[string]reflect.Type{"sized": reflect.TypeFor[rawCase]()}
+}
+
+func (o *ownJSONKind) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, (*string)(o)) }
+func (ownJSONKind) Values() []string                { return []string{"a"} }
+
+// The walk refuses what encoding/json lets through with no rule run: a
+// null where Go keeps a zero value (RFC 8259 null is no object or number),
+// a union payload of another JSON kind than its case's member, a map key
+// past its type's Range or off its Values, and it reads a ",string"
+// member as encoding/json does.
+func TestTheWalkRefusesWhatTheDecoderLetsThrough(t *testing.T) {
+	for name, tc := range map[string]struct {
+		t    reflect.Type
+		body string
+		want []string // path=code, nil for none
+	}{
+		"a null object member":         {reflect.TypeFor[nullBody](), `{"settings":null}`, []string{"settings=required"}},
+		"a null root":                  {reflect.TypeFor[nullBody](), `null`, []string{"=required"}},
+		"a null list item":             {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"counts":[1,null]}`, []string{"counts[1]=required"}},
+		"a null map value":             {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"by_name":{"a":null}}`, []string{"by_name.a=required"}},
+		"a null pointer member is nil": {reflect.TypeFor[nullBody](), `{"settings":{"name":"a"},"maybe":null}`, nil},
+		"a union payload of another kind": {
+			reflect.TypeFor[rawUnion](), `{"type":"sized","payload":"big"}`, []string{"payload=malformed"},
+		},
+		"a union payload past its range": {
+			reflect.TypeFor[rawUnion](), `{"type":"sized","payload":{"size":101}}`, []string{"payload.size=range"},
+		},
+		"a union payload of its case":  {reflect.TypeFor[rawUnion](), `{"type":"sized","payload":{"size":7}}`, nil},
+		"a map key past its Range":     {reflect.TypeFor[rankedKeys](), `{"101":"x"}`, []string{"101=range"}},
+		"a map key in its Range":       {reflect.TypeFor[rankedKeys](), `{"100":"x"}`, nil},
+		"a map key off its Values":     {reflect.TypeFor[kindKeys](), `{"tape":1}`, []string{"tape=enum"}},
+		"a quoted enum as Go sends it": {reflect.TypeFor[quotedBody](), `{"kind":"\"book\""}`, nil},
+		"a quoted enum off its Values": {reflect.TypeFor[quotedBody](), `{"kind":"\"tape\""}`, []string{"kind=enum"}},
+		"a quoted null pointer":        {reflect.TypeFor[quotedBody](), `{"kind":"\"book\"","count":null}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for _, f := range httpwire.CheckBodyAs(tc.t, []byte(tc.body)) {
+				got = append(got, f.Path+"="+f.Code)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("refused %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A type that decodes its own JSON is handed to its UnmarshalJSON whole,
+// so Derive refuses it a rule the walk would never check.
+func TestCheckTypeRefusesARuleBesideOwnJSON(t *testing.T) {
+	problems := httpwire.RequestTypeProblems(reflect.TypeFor[map[string]ownJSONKind]())
+	if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, "decodes its own JSON") }) {
+		t.Errorf("problems %v, want one naming its own JSON", problems)
+	}
+}
