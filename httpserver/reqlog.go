@@ -4,14 +4,16 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/httpserver/v2/internal/panicstack"
 )
 
 // HeaderRequestID is the canonical request-id header. Logging reads it
@@ -706,16 +708,18 @@ func (c *logConfig) emitAccessLog(rec *StatusRecorder, r *http.Request, path, id
 // panicking fn is logged as a hook failure and an empty return is coerced —
 // both degrade to the redactedPathFallback placeholder rather than the raw
 // r.URL.Path, because a broken transform must not reopen the credential leak
-// it exists to close. The failure diagnostic carries only taint-free fields
-// (panic value, stack, request id): the raw path is withheld by design, and
-// the method is redundant with the paired access line (same request_id),
-// which always still emits.
+// it exists to close. The failure diagnostic carries the panic's type, a stack
+// without argument words and the request id, never the panic value: a transform
+// that panics can carry the raw path in it, which is the credential-bearing
+// value this hook exists to keep out of the log. The raw path is withheld by
+// design, and the method is redundant with the paired access line (same
+// request_id), which always still emits.
 func (c *logConfig) safeLoggedPath(r *http.Request, id string) (path string) {
 	defer func() {
 		if v := recover(); v != nil {
 			orDefault(c.logger).Error("httpserver: path transform failed",
-				"panic", v,
-				"stack", string(debug.Stack()),
+				"panic_type", fmt.Sprintf("%T", v),
+				"stack", panicstack.Render(),
 				"request_id", id,
 			)
 			path = redactedPathFallback
@@ -742,8 +746,8 @@ func (c *logConfig) safeClientIP(r *http.Request, id, path string) (ip string, o
 	defer func() {
 		if v := recover(); v != nil {
 			orDefault(c.logger).Error("httpserver: client_ip resolver failed",
-				"panic", v,
-				"stack", string(debug.Stack()),
+				"panic_type", fmt.Sprintf("%T", v),
+				"stack", panicstack.Render(),
 				"request_id", id,
 				"method", boundLoggedMethod(r.Method),
 				"path", path,
@@ -764,8 +768,8 @@ func (c *logConfig) safeLogLevel(r *http.Request, status int, id, path string) (
 	defer func() {
 		if v := recover(); v != nil {
 			orDefault(c.logger).Error("httpserver: log level hook failed",
-				"panic", v,
-				"stack", string(debug.Stack()),
+				"panic_type", fmt.Sprintf("%T", v),
+				"stack", panicstack.Render(),
 				"request_id", id,
 				"method", boundLoggedMethod(r.Method),
 				"path", path,
@@ -786,8 +790,8 @@ func (c *logConfig) safeRecordMetric(r *http.Request, path string, status int, d
 	defer func() {
 		if v := recover(); v != nil {
 			orDefault(c.logger).Error("httpserver: metric hook failed",
-				"panic", v,
-				"stack", string(debug.Stack()),
+				"panic_type", fmt.Sprintf("%T", v),
+				"stack", panicstack.Render(),
 				"request_id", id,
 				"method", boundLoggedMethod(r.Method),
 				"path", path,

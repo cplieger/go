@@ -3,12 +3,15 @@ package imagecache_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -303,6 +306,109 @@ func TestForgetAndForgetSpace(t *testing.T) {
 	t.Run("an over-long space", func(t *testing.T) {
 		if err := c.ForgetSpace(strings.Repeat("x", 129)); err == nil {
 			t.Error("ForgetSpace = nil, want the length error")
+		}
+	})
+}
+
+// A key part is the caller's own string, so the log lines that carry one
+// bound it to 64 bytes and sanitise it: a credential-shaped part cannot run a
+// control sequence through a log reader or fill the line.
+func TestKeyPartsInWarningsAreBoundedAndSanitised(t *testing.T) {
+	logger, logs := captureLogger()
+	space := "api-key-" + strings.Repeat("A", 80) + "\x1b[2J"
+	k := imagecache.Key{Space: space, ID: "1", File: "poster.jpg"}
+	f := newFake()
+	f.set(k, reply{img: pngOf(3<<19, 1), found: true})
+	c, _ := newCache(t, imagecache.Options{MaxBytes: 1 << 20, Logger: logger}, f)
+	if rec := serve(c, get(t.Context()), k); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "image larger than MaxBytes not kept") {
+		t.Fatalf("log = %q, want the over-MaxBytes warning", out)
+	}
+	if want := "space=api-key-" + strings.Repeat("A", 56) + "..."; !strings.Contains(out, want) {
+		t.Errorf("log = %q, want the space bounded to %q", out, want)
+	}
+	if strings.ContainsRune(out, '\x1b') || strings.Contains(out, space) {
+		t.Errorf("log = %q, carries the space's control characters or its whole value", out)
+	}
+}
+
+// Only the fetch still registered for a key may publish its result: the last
+// caller of a fetch walking away frees the key for a fresh one, and the
+// abandoned fetch, which here lands after it, must not write over the newer
+// image.
+func TestAbandonedFetchDoesNotOverwriteNewerImage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		older, newer := pngOf(512, 'o'), pngOf(512, 'n')
+		var calls atomic.Int64
+		land := make(chan struct{})
+		// The upstream's answer is already on its way when the caller
+		// leaves, so the first fetch ignores its cancelled context.
+		fetch := func(context.Context, imagecache.Key) (imagecache.Image, bool, error) {
+			if calls.Add(1) > 1 {
+				return newer, true, nil
+			}
+			<-land
+			return older, true, nil
+		}
+		c, dir := newCache(t, imagecache.Options{Fetch: fetch}, newFake())
+		leaving, leave := context.WithCancel(t.Context())
+		var leaverCode int
+		var wg sync.WaitGroup
+		wg.Go(func() { leaverCode = serve(c, get(leaving), keyA).Code })
+		synctest.Wait()
+		leave()
+		wg.Wait()
+		if leaverCode != http.StatusServiceUnavailable {
+			t.Fatalf("the leaver got %d, want 503", leaverCode)
+		}
+
+		rec := serve(c, get(t.Context()), keyA)
+		if rec.Code != http.StatusOK || !bytes.Equal(body(rec), newer.Data) {
+			t.Fatalf("the fresh fetch answered %d, want 200 with its own bytes", rec.Code)
+		}
+		close(land)
+		synctest.Wait()
+
+		if got := fills(keptFills(t, dir)); !bytes.Equal(got, []byte{'n'}) {
+			t.Errorf("kept fills = %q, want only the newer image's", got)
+		}
+		if got := body(serve(c, get(t.Context()), keyA)); !bytes.Equal(got, newer.Data) {
+			t.Error("Serve answers the abandoned fetch's bytes, want the newer image's")
+		}
+		if n := calls.Load(); n != 2 {
+			t.Errorf("fetches = %d, want 2", n)
+		}
+	})
+}
+
+// Shutdown ends the cache's keeping, so a fetch that answers after it gave
+// up waiting writes nothing into the root its caller is about to close.
+func TestFetchLandingAfterShutdownKeepsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		img := pngOf(512, 'l')
+		release := make(chan struct{})
+		fetch := func(context.Context, imagecache.Key) (imagecache.Image, bool, error) {
+			<-release
+			return img, true, nil
+		}
+		c, dir := newCache(t, imagecache.Options{Fetch: fetch}, newFake())
+		var wg sync.WaitGroup
+		wg.Go(func() { serve(c, get(t.Context()), keyA) })
+		synctest.Wait()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := c.Shutdown(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Shutdown = %v, want DeadlineExceeded", err)
+		}
+
+		close(release)
+		wg.Wait()
+		synctest.Wait()
+		if got := files(t, dir); len(got) != 0 {
+			t.Errorf("root holds %q, want nothing kept after Shutdown", got)
 		}
 	})
 }

@@ -15,12 +15,34 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/go/filesafe"
+	"github.com/cplieger/go/textsafe"
 )
 
+// osReason returns the operating system's own reason for err, "" when err
+// holds none. A syscall.Errno's text is a fixed table entry, so it names no
+// path, unlike the *fs.PathError or *os.LinkError around it.
+func osReason(err error) string {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno.Error()
+	}
+	return ""
+}
+
+// keyPartForLog bounds and sanitises a key part a log line carries: a part
+// is caller-supplied, up to maxPart bytes, and can hold anything.
+func keyPartForLog(part string) string {
+	return textsafe.SanitizeSingleLineBounded(part, maxLoggedPart)
+}
+
 const (
+	// maxLoggedPart bounds a key part in a log line, the cap ssrf and
+	// httpserver use for a configured value quoted in a message.
+	maxLoggedPart = 64
+
 	maxPart = 128
 	// headerCap bounds a file header: the magic, three length-prefixed parts
 	// of at most maxPart bytes, the longest type, the time, the digest and
@@ -217,7 +239,7 @@ func (c *Cache) scan(ents []fs.DirEntry) []*entry {
 		case errors.Is(err, errNotKept):
 			bad = append(bad, de.Name())
 		case err != nil:
-			c.log().Warn("imagecache: cache file not read", "file", de.Name(), "err", err)
+			c.log().Warn("imagecache: cache file not read", "file", de.Name(), "reason", osReason(err))
 			c.mu.Lock()
 			c.orphans[de.Name()] = struct{}{}
 			c.mu.Unlock()
@@ -269,27 +291,32 @@ func (c *Cache) loadFile(name string) (*entry, error) {
 	return &entry{key: h.key, name: name, etag: etagOf(h.sum), fetched: h.fetched, size: st.Size()}, nil
 }
 
-// store writes a freshly fetched image and indexes it, unless fl was
-// forgotten or the cache shut down while it ran.
+// store writes a freshly fetched image and indexes it, unless the cache shut
+// down while it ran. Only the fetch still registered for that key may
+// publish its result: a flight the cache let go, whether to a Forget or to
+// its last waiter leaving, never writes over the image kept by the fetch
+// that replaced it, however late it lands. writeMu holds each publish
+// together, so publishes land in registration order.
 func (c *Cache) store(fl *flight, img Image, at time.Time) {
 	h := header{key: fl.key, typ: img.Type, fetched: at, n: int64(len(img.Data)), sum: sha256.Sum256(img.Data)}
 	file := append(appendHeader(make([]byte, 0, headerCap+len(img.Data)), &h), img.Data...)
 	size := int64(len(file))
 	if size > c.maxBytes {
 		c.log().Warn("imagecache: image larger than MaxBytes not kept",
-			"space", fl.key.Space, "file", fl.key.File, "size", len(img.Data))
+			"space", keyPartForLog(fl.key.Space), "file", keyPartForLog(fl.key.File), "size", len(img.Data))
 		return
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	c.mu.Lock()
-	skip := fl.forgotten || c.closed
+	skip := c.flights[fl.name] != fl || c.closed
 	c.mu.Unlock()
 	if skip {
 		return
 	}
 	if _, err := filesafe.WriteFileInRoot(context.Background(), c.root, fl.name, file); err != nil {
-		c.log().Warn("imagecache: write failed", "space", fl.key.Space, "file", fl.key.File, "err", err)
+		c.log().Warn("imagecache: write failed",
+			"space", keyPartForLog(fl.key.Space), "file", keyPartForLog(fl.key.File), "reason", osReason(err))
 		return
 	}
 	e := &entry{key: fl.key, name: fl.name, etag: etagOf(h.sum), fetched: at, size: size}
@@ -361,7 +388,7 @@ func (c *Cache) removeFiles(names []string) error {
 // failures only a log line reports.
 func (c *Cache) dropFiles(names []string) {
 	if err := c.removeFiles(names); err != nil {
-		c.log().Warn("imagecache: remove failed", "err", err)
+		c.log().Warn("imagecache: remove failed", "count", len(names), "reason", osReason(err))
 	}
 }
 

@@ -673,8 +673,8 @@ func TestWithSkipUpgrades_panicAfterTheSwitchIsStillLogged(t *testing.T) {
 	if recs[0].Message == "http" {
 		t.Errorf("the one line emitted is the access line; a suppressed upgrade must not emit one")
 	}
-	if m := attrsOf(recs[0]); m["panic"] != "session boom" {
-		t.Errorf("recovered panic attr = %v, want %q", m["panic"], "session boom")
+	if m := attrsOf(recs[0]); m["panic_type"] != "string" {
+		t.Errorf("recovered panic_type attr = %v, want %q", m["panic_type"], "string")
 	}
 }
 

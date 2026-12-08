@@ -2,6 +2,7 @@ package httpserver_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -101,8 +102,8 @@ func TestRecoverer_panicWrites500AndLogs(t *testing.T) {
 		t.Errorf("log level = %v, want Error", recs[0].Level)
 	}
 	m := attrsOf(recs[0])
-	if m["panic"] != "boom" {
-		t.Errorf("panic attr = %v, want boom", m["panic"])
+	if m["panic_type"] != "string" {
+		t.Errorf("panic_type attr = %v, want string", m["panic_type"])
 	}
 	if s, ok := m["stack"].(string); !ok || s == "" {
 		t.Errorf("stack attr = %v, want a non-empty string", m["stack"])
@@ -315,8 +316,8 @@ func TestRecoverer_committedResponseNotDoubleWritten(t *testing.T) {
 	if recs[0].Level != slog.LevelError {
 		t.Errorf("log level = %v, want Error", recs[0].Level)
 	}
-	if m := attrsOf(recs[0]); m["panic"] != "boom after commit" {
-		t.Errorf("panic attr = %v, want 'boom after commit'", m["panic"])
+	if m := attrsOf(recs[0]); m["panic_type"] != "string" {
+		t.Errorf("panic_type attr = %v, want string", m["panic_type"])
 	}
 }
 
@@ -439,11 +440,50 @@ func TestSecurityHeaders_hsts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := httpserver.SecurityHeaders(tc.opts...)(okHandler())
-			rr := serve(h, http.MethodGet, "/", nil)
+			rr := serveTLS(h, http.MethodGet, "/", nil)
 			if got := rr.Header().Get("Strict-Transport-Security"); got != tc.want {
 				t.Errorf("Strict-Transport-Security = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// serveTLS serves one request that arrived over TLS, which is what the HSTS
+// condition reads. httptest.NewRequest leaves r.TLS nil whatever the target's
+// scheme, so the state is set here rather than inferred from the URL.
+func serveTLS(h http.Handler, method, target string, header http.Header) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, target, nil)
+	req.TLS = &tls.ConnectionState{}
+	for k, vs := range header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+// TestSecurityHeaders_hstsOnlyOverTLS pins the transport condition: the policy
+// is a statement about the connection the browser made, so a plain answer
+// carries none. An HTTP port that only redirects or refuses then states no
+// transport policy, and a proxy that terminates TLS sends the header itself.
+func TestSecurityHeaders_hstsOnlyOverTLS(t *testing.T) {
+	const want = "max-age=86400"
+	h := httpserver.SecurityHeaders(httpserver.WithHSTS(httpserver.HSTS{MaxAge: 24 * time.Hour}))(okHandler())
+
+	if got := serveTLS(h, http.MethodGet, "/", nil).Header().Get("Strict-Transport-Security"); got != want {
+		t.Errorf("over TLS: Strict-Transport-Security = %q, want %q", got, want)
+	}
+	if got := serve(h, http.MethodGet, "/", nil).Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("over plain HTTP: Strict-Transport-Security = %q, want it absent", got)
+	}
+	// A forwarding header is not evidence here: SecurityHeaders holds no
+	// trusted-proxy set, so it cannot tell a real proxy from a client that
+	// typed the field.
+	spoofed := http.Header{"X-Forwarded-Proto": {"https"}}
+	if got := serve(h, http.MethodGet, "/", spoofed).Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("with a claimed X-Forwarded-Proto: Strict-Transport-Security = %q, want it absent", got)
 	}
 }
 
@@ -1092,8 +1132,8 @@ func TestRecoverer_panicHookPanicIsIsolated(t *testing.T) {
 		case "httpserver: panic hook failed":
 			sawHookFail = true
 			hookFailID, _ = m["request_id"].(string)
-			if m["panic"] != "hook boom" {
-				t.Errorf("hook-failure panic attr = %v, want 'hook boom'", m["panic"])
+			if m["panic_type"] != "string" {
+				t.Errorf("hook-failure panic_type attr = %v, want string", m["panic_type"])
 			}
 		case "httpserver: recovered from panic":
 			recoveredID, _ = m["request_id"].(string)
@@ -1159,8 +1199,8 @@ func TestRecoverer_responderPanicBeforeCommitFallsBackToJSON500(t *testing.T) {
 		case "httpserver: recover responder failed":
 			sawResponderFail = true
 			responderFailID, _ = m["request_id"].(string)
-			if m["panic"] != "responder boom" {
-				t.Errorf("responder-failure panic attr = %v, want 'responder boom'", m["panic"])
+			if m["panic_type"] != "string" {
+				t.Errorf("responder-failure panic_type attr = %v, want string", m["panic_type"])
 			}
 		case "httpserver: recovered from panic":
 			recoveredID, _ = m["request_id"].(string)
