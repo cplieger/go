@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // The class sentences and the closing lines docs/spa.md publishes for the

@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -228,7 +230,13 @@ func WithServeExit(fn func(ctx context.Context)) RunOption {
 // treats http.ErrServerClosed as a clean stop. It sets srv.ConnState, calling
 // any hook already set first, and closes connections that have sent no request
 // once srv.Shutdown starts. Bind ln first so a port-in-use error precedes Run.
-// srv and ln must be non-nil; Run panics on either before serving.
+// srv and ln must be non-nil; Run panics on either before serving. net/http
+// calls ln's own Accept while it serves and its Close during the shutdown, from
+// goroutines this call starts, so a panic in either ends the process and is the
+// caller's to contain. A RunOption and the WithPreDrain, WithTeardown and
+// WithServeExit hooks run in this call's own goroutine, so a panic in one is
+// recoverable at the Run call; RunWithOps calls Run in a goroutine of its own,
+// where the same panic ends the process. docs/server.md states both boundaries.
 func Run(ctx context.Context, srv *http.Server, ln net.Listener, opts ...RunOption) error {
 	if srv == nil || ln == nil {
 		// Checked here so the panic is the caller's to recover: a nil ln would
@@ -255,7 +263,11 @@ func Run(ctx context.Context, srv *http.Server, ln net.Listener, opts ...RunOpti
 	serveErr := make(chan error, 1)
 	go func() {
 		err := srv.Serve(ln)
-		if errors.Is(err, http.ErrServerClosed) {
+		// Compared by identity, because this value reaches the invariant's
+		// scope: Serve returns this sentinel bare (net/http/server.go:3562,3581)
+		// and every other return is ln's own Accept error
+		// (net/http/server.go:3594), whose Is and Unwrap are the caller's code.
+		if err == http.ErrServerClosed {
 			err = nil
 		}
 		serveErr <- err
@@ -347,9 +359,13 @@ func (s *silentConns) closeAll() {
 // It is a pure addition to the return contract: the original error stays in the
 // chain as the second %w, so every errors.Is / errors.As check a caller already
 // performs against it (context.DeadlineExceeded above all) keeps holding, and a
-// shutdown error of any other kind — or none — passes through untouched.
+// shutdown error of any other kind, or none, passes through untouched. The
+// expiry is read by identity: Shutdown answers this package's own deadline
+// context with a bare ctx.Err() (net/http/server.go:3310), while every other
+// value it returns is a tracked listener's own Close error
+// (net/http/server.go:3283), whose Is and Unwrap are the caller's code.
 func graceExpiryError(shutdownErr error) error {
-	if !errors.Is(shutdownErr, context.DeadlineExceeded) {
+	if shutdownErr != context.DeadlineExceeded {
 		return shutdownErr
 	}
 	return fmt.Errorf("%w: %w", ErrShutdownGraceExpired, shutdownErr)
@@ -394,27 +410,111 @@ func AwaitDone(ctx context.Context, done <-chan struct{}) bool {
 }
 
 // CausedByCancellation reports whether err is the observable form of THIS
-// context's cancellation, so a boundary can tell a routine stop apart from a
-// fault that merely happened at the same moment.
-//
-// It PROVES the match rather than assuming it. A cancelled context alone is not
-// evidence: a listener bind that genuinely failed while a signal was arriving
-// must still read as a bind failure, not as a clean stop — the classification
-// mistake this predicate exists to prevent. So err must carry either the stable
-// ctx.Err() or the cancellation cause.
-//
-// Matching context.Cause(ctx) as well as ctx.Err() is what makes it usable at a
-// net/http boundary: a cause passed to context.WithCancelCause need not wrap
-// context.Canceled, and net/http reports a cancelled operation as the cause
-// verbatim, so a ctx.Err()-only check misses it. A nil ctx, a nil err, or a
-// context that is not cancelled all report false.
-//
-// What to DO with a true answer stays the caller's policy — the log level, the
-// message, the exit code, and whether the operation is retried are none of the
-// library's business.
+// context's cancellation. A true answer needs ctx ended at query time and err
+// carrying ctx's stable Err() or its cancellation cause; an interrupted Listen
+// answers for its own subtree from what that bind recorded at the handoff. A
+// nil ctx, a nil err or a live ctx report false. The answer is ORDERING, never
+// causation; docs/server.md has the rationale.
 func CausedByCancellation(ctx context.Context, err error) bool {
-	if ctx == nil || err == nil || ctx.Err() == nil {
+	if ctx == nil || err == nil {
 		return false
 	}
-	return errors.Is(err, ctx.Err()) || errors.Is(err, context.Cause(ctx))
+	stop := ctx.Err()
+	if stop == nil {
+		return false
+	}
+	// Both observations are taken once, here, in the caller's own goroutine:
+	// context.Cause reads the caller's Value and Err (context/context.go:289-306),
+	// so a second read could answer differently and a panic there belongs to the
+	// caller's own call.
+	return carriesStop(err, stop, context.Cause(ctx))
+}
+
+// carriesStop reads err instead of calling errors.Is, because a bind error
+// answers for its own subtree only: Listen records whether a cancellation
+// stopped the bind, and a bind that failed on its own carries a cause that can
+// hold the very sentinel the cancellation cause holds. Every branch of a join is
+// read, so one branch never settles another's. A node whose dynamic value is a
+// nil pointer carries no stop, so the descent answers false there rather than
+// reading a receiver that cannot be read.
+func carriesStop(err, stop, cause error) bool {
+	if err == nil || liveCause(err) == nil {
+		return false
+	}
+	if bind, ok := err.(interface{ bindNode() *bindError }); ok {
+		return bindCarriesStop(err, bind.bindNode(), stop, cause)
+	}
+	if sameError(err, stop) || sameError(err, cause) {
+		return true
+	}
+	return slices.ContainsFunc(stdChildren(err), func(e error) bool { return carriesStop(e, stop, cause) })
+}
+
+// bindCarriesStop answers a bind error node for its whole subtree: node being
+// one of the context's two observations, else the cancellation the bind
+// recorded. node is the error the descent reached, not the embedded record, so
+// a type embedding bindError is compared as the value a caller cancelled with.
+// bindError.Is is not consulted, since its WSAEADDRINUSE alias would read a
+// native Windows 10048 bind failure as a context cancelled with the portable
+// syscall.EADDRINUSE; and the recorded stop is compared, never invoked on,
+// because it is whatever value a caller context answered Err() with.
+func bindCarriesStop(node error, bind *bindError, stop, cause error) bool {
+	if sameError(node, stop) || sameError(node, cause) {
+		return true
+	}
+	if !bind.interrupted {
+		return false
+	}
+	recorded := bind.stopErr()
+	return sameError(recorded, stop) || sameError(recorded, cause)
+}
+
+// stdWrappers are the dynamic types of the error wrappers this package itself
+// builds: fmt's single- and multi-%w wrappers and errors.Join's. They are
+// captured from the standard library's own constructors, so stdChildren's
+// Unwrap is always a standard-library method.
+var stdWrappers = []reflect.Type{
+	reflect.TypeOf(fmt.Errorf("%w", errNoAddr)),
+	reflect.TypeOf(fmt.Errorf("%w %w", errNoAddr, errNoAddr)),
+	reflect.TypeOf(errors.Join(errNoAddr, errNoAddr)),
+}
+
+// stdChildren answers the children of one of those wrappers, and no children
+// for anything else, so the descent never invokes a caller's Unwrap. A
+// standard-library wrapper cannot cycle, since each one is a fresh allocation
+// holding what it was given, so the descent needs neither cycle detection nor a
+// depth budget.
+func stdChildren(err error) []error {
+	if !slices.Contains(stdWrappers, reflect.TypeOf(err)) {
+		return nil
+	}
+	switch u := err.(type) {
+	case interface{ Unwrap() []error }:
+		return u.Unwrap()
+	case interface{ Unwrap() error }:
+		if inner := u.Unwrap(); inner != nil {
+			return []error{inner}
+		}
+	}
+	return nil
+}
+
+// sameError compares err with target as errors.Is does, guarded by the
+// comparability of target's dynamic VALUE: reflect.Type.Comparable answers for
+// the static type, so a comparable struct type holding an uncomparable field
+// passes that guard and then panics on == (reflect/value.go:3302-3334).
+func sameError(err, target error) bool {
+	return reflect.ValueOf(target).Comparable() && err == target
+}
+
+// liveCause drops a cancellation cause whose dynamic value is a nil pointer, so
+// the errors this package builds around one stay walkable: errors.Is calls
+// Unwrap on every node (errors/wrap.go:62-64) and a typed nil's Unwrap
+// dereferences its receiver (net/net.go:499). A nil cause reaches
+// reflect.ValueOf as an invalid Value and falls through unchanged.
+func liveCause(err error) error {
+	if v := reflect.ValueOf(err); v.Kind() == reflect.Pointer && v.IsNil() {
+		return nil
+	}
+	return err
 }

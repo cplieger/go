@@ -68,6 +68,14 @@ type Ops struct {
 	logger  *slog.Logger
 	release func() bool
 	cause   func() error
+	// listenErr reads the listen context's stable Err(), the only part of that
+	// context's outcome a message or a log line may be derived from: its cause
+	// is an arbitrary caller error (context/context.go:269-306).
+	listenErr func() error
+	// closeLn is the one close of ln, shared with the AfterFunc callback: a
+	// second Close loses internal/poll's increfAndClose and answers net.ErrClosed
+	// while the first is still unblocking I/O (internal/poll/fd_unix.go:91-118).
+	closeLn func() error
 	setting string
 	claimed atomic.Bool
 }
@@ -114,14 +122,47 @@ func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocrit
 		hostCheck))
 	srv.ReadTimeout = opsReadTimeout
 	srv.WriteTimeout = opsWriteTimeout
+	var once sync.Once
+	var closeErr error
+	closeOps := func() error {
+		once.Do(func() { closeErr = safeClose(ln) })
+		return closeErr
+	}
 	return &Ops{
-		srv:     srv,
-		ln:      ln,
-		logger:  c.Logger,
-		setting: c.Setting,
-		release: context.AfterFunc(ctx, func() { _ = ln.Close() }),
-		cause:   func() error { return context.Cause(ctx) },
+		srv:       srv,
+		ln:        ln,
+		logger:    c.Logger,
+		setting:   c.Setting,
+		release:   context.AfterFunc(doneCtx{done: ctx.Done()}, func() { _ = closeOps() }),
+		cause:     func() error { return ctxCause(ctx) },
+		listenErr: func() error { return ctxStop(ctx) },
+		closeLn:   closeOps,
 	}, nil
+}
+
+// doneCtx is the context the listener's cancellation watcher registers against.
+// It holds the caller context's Done channel, read once in ListenOps's own
+// goroutine, and answers every other method from the package's own values, so
+// the watcher goroutine calls nothing the caller wrote: a panic there reaches
+// the runtime, which renders the payload and ends the process
+// (runtime/panic.go:723-724), where no recover at the caller's call site can
+// catch it.
+type doneCtx struct{ done <-chan struct{} }
+
+func (doneCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c doneCtx) Done() <-chan struct{}     { return c.done }
+func (doneCtx) Value(any) any               { return nil }
+
+// Err answers the package's own sentinel once done is closed, which
+// context.AfterFunc's registration needs: an already-done parent reaches
+// cancelCtx.cancel, which panics on a nil error (context/context.go:326-330).
+func (c doneCtx) Err() error {
+	select {
+	case <-c.done:
+		return context.Canceled
+	default:
+		return nil
+	}
 }
 
 // Addr returns the bound address, which names the port the kernel chose for a
@@ -199,43 +240,59 @@ type Served struct {
 	Options  []RunOption
 }
 
-// RunWithOps serves every Served with Run, and ops beside them, until ctx ends
-// or one fails, which stops the rest; every error is joined. The ops listener
-// stops only after every product Run has returned, so /healthz answers through
-// their drain, then within its own 1 s grace, a request cut there logged at
-// WARN, not returned. Either side may be empty; with neither it returns nil.
-// It owns every listener given, closing them when ListenOps's context ended
-// first. It panics on a Served with a nil Server or Listener.
-func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
+// checkServed refuses a Served RunWithOps cannot serve. It panics in the
+// caller's own goroutine, where the panic is recoverable: a nil Listener would
+// otherwise panic inside Serve's goroutine and kill the process.
+func checkServed(served []Served) {
 	for i, s := range served {
 		if s.Server == nil || s.Listener == nil {
 			panic(fmt.Sprintf("httpserver: RunWithOps needs a non-nil Server and Listener in served[%d]", i))
 		}
 	}
+}
+
+// RunWithOps serves every Served with Run, and ops beside them, until ctx ends
+// or one fails, which stops the rest; every error is joined. The ops listener
+// stops only after every product Run has returned, within its own 1 s grace.
+// Either side may be empty; with neither it returns nil. It owns every listener
+// given and closes them whenever it will not serve them: when ListenOps's
+// context ended first, an error only while ctx is live and otherwise nil with
+// that reason at WARN, and on a second call for an Ops already served. A
+// listener it does serve is closed by net/http instead, with Run's boundary. It
+// panics on a Served with a nil Server or Listener. docs/server.md has the rest.
+func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
+	checkServed(served)
 	on := ops != nil && ops.ln != nil
 	if on {
 		if !ops.claimed.CompareAndSwap(false, true) {
-			closeServed(served)
-			return errors.New("httpserver: RunWithOps already served this Ops")
+			return errors.Join(closeServed(served), errors.New("httpserver: RunWithOps already served this Ops"))
 		}
-		if !ops.release() {
-			// AfterFunc closes ln in its own goroutine, so close it here to have it closed on return.
-			_ = ops.ln.Close()
-			closeServed(served)
-			return fmt.Errorf("httpserver: %s closed before serving: %w", ops.setting, ops.cause())
+		// A parent closes its Done channel before it cancels its children
+		// (context/context.go:562-573), so a goroutine woken by that channel can
+		// win the AfterFunc's once on a context that has already ended: the
+		// listen context is read once more here, the one point where ownership of
+		// the listener passes to this call.
+		if !ops.release() || ops.listenErr() != nil {
+			return errors.Join(closeFailure(ops.setting, ops.closeLn()), closeServed(served), ops.closedBeforeServing(ctx))
 		}
 	} else if len(served) == 0 {
 		return nil
 	}
 
-	productCtx, stopProducts := context.WithCancel(ctx)
+	// Both parents are this package's own. context.WithCancel starts a
+	// propagateCancel goroutine that calls its parent's Done, Err and Value
+	// (context/context.go:523-526), so a caller's context handed to it reaches
+	// the runtime when one of those panics and no recover here can catch it.
+	// Run reads only Done from what it is given, so doneCtx carries everything
+	// either side needs.
+	productCtx, stopProducts := context.WithCancel(doneCtx{done: ctx.Done()})
 	defer stopProducts()
-	opsCtx, stopOps := context.WithCancel(context.WithoutCancel(ctx))
+	opsCtx, stopOps := context.WithCancel(context.Background())
 	defer stopOps()
 	opsDone := make(chan error, 1)
 	if on {
 		go func() {
-			opsDone <- Run(opsCtx, ops.srv, ops.ln, WithShutdownGrace(opsShutdownGrace),
+			opsDone <- Run(opsCtx, ops.srv, safeAccept(ops.ln, ops.setting), WithShutdownGrace(opsShutdownGrace),
 				WithServeExit(func(context.Context) { stopProducts() }))
 		}()
 	}
@@ -258,23 +315,236 @@ func RunWithOps(ctx context.Context, ops *Ops, served ...Served) error {
 	return errors.Join(errs...)
 }
 
-func closeServed(served []Served) {
-	for _, s := range served {
-		_ = s.Listener.Close()
+func closeServed(served []Served) error {
+	errs := make([]error, 0, len(served))
+	for i, s := range served {
+		errs = append(errs, closeFailure(fmt.Sprintf("the listener of Served %d", i), safeClose(s.Listener)))
+	}
+	return errors.Join(errs...)
+}
+
+// errClosePanicked stands in for a Close that panicked, errCloseAbandoned for
+// one that ended without returning, and errCloseTimedOut for one still running
+// at closeWait. Each names an event the package observed in place of an error
+// the caller's Close would have given it; the panic value is the caller's own
+// data, so it is dropped. Each reason is a constant, so closeReason renders it
+// without calling Error on anything.
+const (
+	closePanickedReason  = "closing it panicked"
+	closeAbandonedReason = "closing it did not finish"
+	closeTimedOutReason  = "closing it did not finish in time"
+)
+
+var (
+	errClosePanicked  = errors.New(closePanickedReason)
+	errCloseAbandoned = errors.New(closeAbandonedReason)
+	errCloseTimedOut  = errors.New(closeTimedOutReason)
+)
+
+// closeWait bounds how long safeClose waits for one Close. Closing a listener
+// is a syscall, so a second is four orders of magnitude more than the work
+// takes, and a Close still running then is code that will not return: waiting
+// on it parks RunWithOps and the shared sync.Once of ListenOps for the life of
+// the process. It is a var so the test for the bound does not take a second.
+var closeWait = time.Second
+
+// safeClose closes one listener in a worker, because Close is code the caller
+// wrote. The result starts as a failure and travels by channel, so a Close that
+// panics, one that calls runtime.Goexit, which no recover catches
+// (runtime/panic.go:672-674), and one that never returns all leave a failed
+// result: the shared sync.Once in ListenOps cannot publish a false nil, the
+// owner is released at closeWait, and the listeners after this one are still
+// closed.
+func safeClose(ln net.Listener) error {
+	result := make(chan error, 1)
+	go func() {
+		err := errCloseAbandoned
+		defer func() { result <- err }()
+		defer func() {
+			if recover() != nil {
+				err = errClosePanicked
+			}
+		}()
+		err = ln.Close()
+	}()
+	t := time.NewTimer(closeWait)
+	defer t.Stop()
+	select {
+	case err := <-result:
+		return err
+	case <-t.C:
+		return errCloseTimedOut
 	}
 }
 
+// closeFailure reports a listener RunWithOps owns that would not close. subject
+// says which one, so a join over several listeners is actionable, and it holds
+// neither host nor port: net wraps a close failure in a *net.OpError whose text
+// quotes the bound address (net/tcpsock.go:396-404). The close error itself is
+// opaque, classified against a closed set and never rendered, because a
+// listener's Close answers whatever the caller wrote. A result that is solely
+// an already-closed condition is not a failure, which is the answer for a
+// second RunWithOps call and for a product listener the caller closed itself.
+func closeFailure(subject string, err error) error {
+	if err == nil || closedOnly(err) {
+		return nil
+	}
+	return &bindError{
+		msg:   fmt.Sprintf("httpserver: %s could not be closed: %s", clean(subject), clean(closeReason(err))),
+		cause: func() error { return err },
+	}
+}
+
+// closeReason names a close failure. A Close that panicked, ended without
+// returning or was still running at closeWait left no error of its own to
+// classify, so the package's own sentinel names the event it observed instead.
+func closeReason(err error) string {
+	switch err {
+	case errClosePanicked:
+		return closePanickedReason
+	case errCloseAbandoned:
+		return closeAbandonedReason
+	case errCloseTimedOut:
+		return closeTimedOutReason
+	}
+	return socketPhrase(err, "the close failed")
+}
+
+// closedOnly reports err as an already-closed condition and nothing else:
+// net.ErrClosed itself, or the *net.OpError or *os.SyscallError shape net
+// returns for a second close (net/tcpsock.go:396-404). A close error of any
+// other type is opaque and reported with the generic reason, because hiding a
+// real cleanup failure is worse than reporting a benign one.
+func closedOnly(err error) bool { return classify(err).closed }
+
+// safeAccept hands srv.Serve a listener whose accept failures carry no address.
+// net/http logs a temporary accept error itself, through the standard logger
+// when ErrorLog is nil (net/http/server.go:3583-3594), and net wraps every
+// accept failure in a *net.OpError quoting the bound address
+// (net/tcpsock.go:383-391). Addr and Close forward, so the claim and the close
+// paths keep reading the listener itself.
+func safeAccept(ln net.Listener, setting string) net.Listener {
+	return &safeAcceptListener{Listener: ln, setting: setting}
+}
+
+type safeAcceptListener struct {
+	net.Listener
+	setting string
+}
+
+func (l *safeAcceptListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		return c, nil
+	}
+	e := &acceptError{}
+	e.msg = fmt.Sprintf("httpserver: %s could not accept a connection: %s", clean(l.setting), clean(socketPhrase(err, "the accept failed")))
+	e.cause = func() error { return err }
+	if ne, ok := err.(net.Error); ok {
+		e.timeout = ne.Timeout()
+		//nolint:staticcheck // Temporary is what net/http's retry arm asks (net/http/server.go:3583); dropping it would end the serve loop on a recoverable accept failure.
+		e.temporary = ne.Temporary()
+	}
+	return nil, e
+}
+
+// acceptError keeps bindError's rendering, so no verb and no field walker
+// reaches the address, while answering net.Error as the wrapped failure did:
+// net/http retries a temporary accept error and returns on any other.
+type acceptError struct {
+	bindError
+	timeout   bool
+	temporary bool
+}
+
+func (e *acceptError) Timeout() bool { return e.timeout }
+
+func (e *acceptError) Temporary() bool { return e.temporary }
+
 // stopped turns the ops Run's result into RunWithOps's: a grace expiry closes
-// the connections it left and is warned about, never returned.
+// the connections it left and is warned about, never returned. Neither the
+// warning nor the error carries the bound address or its port, which Setting
+// is the operator's own name for: Setting's value can hold a credential, the
+// port can itself be that credential, and an operator who needs the address
+// reads it in their own configuration.
 func (o *Ops) stopped(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrShutdownGraceExpired):
+	case graceExpired(err):
 		_ = o.srv.Close()
 		orDefault(o.logger).Warn("httpserver: ops requests still in flight at the end of the ops listener's grace were cut off",
-			"setting", o.setting, "addr", o.ln.Addr().String(), "grace", opsShutdownGrace.String())
+			"setting", o.setting, "grace", opsShutdownGrace.String())
 		return nil
 	}
-	return fmt.Errorf("httpserver: %s on %s stopped: %w", o.setting, o.ln.Addr(), err)
+	return stopError(o.setting, err)
+}
+
+// graceExpired reports the ops Run's result as the grace expiry Run reports. It
+// is found by identity through the standard library's own wrappers alone, which
+// is every wrapper on this path, so no method of a value this package did not
+// build is invoked.
+func graceExpired(err error) bool {
+	if err == ErrShutdownGraceExpired {
+		return true
+	}
+	return slices.ContainsFunc(stdChildren(err), graceExpired)
+}
+
+// stopError reports an ops serve loop that ended in a failure as the setting's
+// name and the fixed reason cause classifies to. The cause stays reachable
+// through Unwrap but out of every rendering, exactly as Listen's error is: net
+// wraps an accept failure in a *net.OpError whose text quotes the address the
+// listener is bound to, and that address is Setting's value, whose port can
+// itself be the credential a miswiring put there (CWE-532).
+func stopError(setting string, cause error) error {
+	return &bindError{
+		msg:   fmt.Sprintf("httpserver: %s stopped: %s", clean(setting), clean(socketPhrase(cause, "the serve loop failed"))),
+		cause: func() error { return cause },
+	}
+}
+
+// closedBeforeServing answers an ops listener whose context ended before
+// RunWithOps took it. A stop that ended ctx too is a requested stop, so it
+// warns the listen context's own fixed reason and answers nil: every RunWithOps
+// caller that passes one signal context to both calls has that window, so no
+// caller should have to tell a stop from a failure with an errors.Is arm. A
+// live ctx means ListenOps's context alone ended, which is what the error is
+// for.
+func (o *Ops) closedBeforeServing(ctx context.Context) error {
+	stop := o.listenErr()
+	reason := closedReason(stop)
+	if ctxStop(ctx) != nil {
+		orDefault(o.logger).Warn("httpserver: the ops listener closed before it was served; the run context has ended",
+			"setting", o.setting, "reason", reason)
+		return nil
+	}
+	// The cause is read here, inside RunWithOps's own call, and stored as a
+	// value: a func reading it later would run context.Cause on the caller's
+	// context at the time a consumer unwraps this error, in that consumer's
+	// goroutine, which is the one place docs/server.md promises it cannot.
+	cause := o.cause()
+	return &bindError{
+		msg:         fmt.Sprintf("httpserver: %s closed before serving: %s", clean(o.setting), reason),
+		cause:       func() error { return cause },
+		stop:        func() error { return stop },
+		interrupted: true,
+	}
+}
+
+// closedReason names what ended the listen context, from its stable Err()
+// alone and out of a closed set: context.Cause returns an arbitrary caller
+// error (context/context.go:269-306), slog renders an error attribute through
+// its Error method or a LogValuer (log/slog/json_handler.go:128-134), and %w
+// renders it into the message (fmt/errors.go:35-49), so a cause that carries a
+// credential would reach a log either way. The switch compares values rather
+// than calling errors.Is, which would unwrap a custom context's error.
+func closedReason(err error) string {
+	switch err {
+	case context.Canceled:
+		return "its context was cancelled"
+	case context.DeadlineExceeded:
+		return "its context's deadline passed"
+	}
+	return "its context ended"
 }

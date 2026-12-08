@@ -3,8 +3,8 @@ package app
 import (
 	"net/http"
 
-	hs "github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest/testdata/codespecs/codes"
+	hs "github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest/testdata/codespecs/codes"
 )
 
 const (

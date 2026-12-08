@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 // FuzzKeyStaysInsideRoot holds that no key part, however hostile, names a

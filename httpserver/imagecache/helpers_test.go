@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 // The leading bytes WHATWG mimesniff section 6.1 matches for each image

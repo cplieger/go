@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
 )
 
 // Middleware is the standard net/http decorator shape: it wraps an http.Handler
@@ -144,15 +147,14 @@ func (c *recoverConfig) recoverPanic(w http.ResponseWriter, committed committedR
 	if v == http.ErrAbortHandler {
 		panic(v)
 	}
-	stack := debug.Stack()
 	requestID := RequestIDFromContext(r.Context())
 	orDefault(c.logger).Error("httpserver: recovered from panic",
-		"panic", v,
-		"stack", string(stack),
+		"panic_type", fmt.Sprintf("%T", v),
+		"stack", panicstack.Render(),
 		"request_id", requestID,
 	)
 	if c.hook != nil {
-		c.fireHook(v, stack, requestID)
+		c.fireHook(v, debug.Stack(), requestID)
 	}
 	// Only write the 500 when the response has not been committed. Writing onto
 	// an already-started response corrupts the body and, under an outer Logging,
@@ -165,10 +167,13 @@ func (c *recoverConfig) recoverPanic(w http.ResponseWriter, committed committedR
 // fireHook runs the caller-supplied panic hook in isolation: a panic inside it
 // is logged as a secondary failure (carrying the original request id) and
 // swallowed, so it cannot abort recovery before the 500 is written.
+//
+// v and stack reach the hook unredacted, so a hook that logs them puts the
+// panic value and the stack's argument words wherever it writes.
 func (c *recoverConfig) fireHook(v any, stack []byte, requestID string) {
 	defer func() {
 		if hv := recover(); hv != nil {
-			orDefault(c.logger).Error("httpserver: panic hook failed", "panic", hv, "stack", string(debug.Stack()), "request_id", requestID)
+			orDefault(c.logger).Error("httpserver: panic hook failed", "panic_type", fmt.Sprintf("%T", hv), "stack", panicstack.Render(), "request_id", requestID)
 		}
 	}()
 	c.hook(v, stack)
@@ -181,7 +186,7 @@ func (c *recoverConfig) fireHook(v any, stack []byte, requestID string) {
 func (c *recoverConfig) writeRecoverResponse(w http.ResponseWriter, r *http.Request, committed committedResponse, requestID string) {
 	defer func() {
 		if rv := recover(); rv != nil {
-			orDefault(c.logger).Error("httpserver: recover responder failed", "panic", rv, "stack", string(debug.Stack()), "request_id", requestID)
+			orDefault(c.logger).Error("httpserver: recover responder failed", "panic_type", fmt.Sprintf("%T", rv), "stack", panicstack.Render(), "request_id", requestID)
 			if !committed.Wrote() {
 				WriteError(w, r, http.StatusInternalServerError, "internal_error", internalErrorMsg)
 			}
@@ -331,6 +336,12 @@ func (h HSTS) header() string {
 // HTTPS, because a browser that sees the header will refuse plain-HTTP and
 // untrusted-certificate connections to the host for the whole max-age window.
 //
+// The header is sent only on an answer to a request this server received over
+// TLS (r.TLS is set). A plain request never carries it, so an HTTP port that
+// only redirects or refuses states no transport policy. Where a proxy
+// terminates TLS and reaches this server over plain HTTP, the proxy serves the
+// browser's connection and sends the header.
+//
 //	httpserver.SecurityHeaders(httpserver.WithHSTS(httpserver.HSTS{
 //		MaxAge:            365 * 24 * time.Hour,
 //		IncludeSubdomains: true,
@@ -405,7 +416,9 @@ func SecurityHeaders(opts ...SecurityOption) Middleware {
 			setIfNonEmpty(h, "Content-Security-Policy", c.csp)
 			setIfNonEmpty(h, "Permissions-Policy", c.permissionsPolicy)
 			setIfNonEmpty(h, "Cross-Origin-Opener-Policy", c.coop)
-			setIfNonEmpty(h, "Strict-Transport-Security", c.hsts)
+			if r.TLS != nil {
+				setIfNonEmpty(h, "Strict-Transport-Security", c.hsts)
+			}
 			next.ServeHTTP(w, r)
 		})
 	}

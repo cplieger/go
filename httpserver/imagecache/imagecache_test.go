@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 var keyA = imagecache.Key{Space: "radarr-1", ID: "42", File: "poster-250.jpg"}
@@ -413,8 +413,12 @@ func TestFetchPanicAnswersUnavailable(t *testing.T) {
 	if rec := serve(c, get(t.Context()), keyA); rec.Code != http.StatusServiceUnavailable || envelopeCode(rec) != "image_unavailable" {
 		t.Errorf("answer = %d %q, want 503 image_unavailable", rec.Code, envelopeCode(rec))
 	}
-	if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "bad callback") {
-		t.Errorf("log = %q, want an Error line naming the panic", out)
+	out := logs.String()
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "panic_type=string") {
+		t.Errorf("log = %q, want an Error line naming the panic's type", out)
+	}
+	if strings.Contains(out, "bad callback") {
+		t.Errorf("log holds the panic value: %q", out)
 	}
 	if rec := serve(c, get(t.Context()), keyA); rec.Code != http.StatusOK {
 		t.Errorf("after the panic: status = %d, want 200", rec.Code)

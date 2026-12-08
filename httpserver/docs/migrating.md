@@ -1,6 +1,24 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of httpserver/v2 asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
+This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
+
+## Upgrading to v3.0.0-dev.1
+
+The import path is now `github.com/cplieger/go/httpserver/v3`. Change every import of `github.com/cplieger/go/httpserver/v2` to it and run `go get github.com/cplieger/go/httpserver/v3@latest`; the package name stays `httpserver`, so no other line of your code changes for the path alone. The major moves because the v2 line's `.0.0` stable is already published and this release breaks behaviour; the rest of this section is what that behaviour change asks of you.
+
+A listener whose `Close` reports an already-closed condition through a wrapper of your own no longer has that close suppressed. Suppression now means the close error is `net.ErrClosed` itself, or a nest of `*net.OpError` and `*os.SyscallError` whose innermost `Err` field holds that sentinel, the shapes net returns for a second close, read up to eight levels deep. A wrapper of your own, an `errors.Join` included, is reported as a close failure with the generic reason `the close failed`. The original error stays reachable, so `errors.Is` and `errors.As` on the report read it, and a caller that wants its own classification reads it there.
+
+That is the deliberate direction, because the tree walk this replaces was hiding real failures. It discarded an `errors.Join(net.ErrClosed, syscall.EIO)` in full, and a wrapper reporting `EIO` through its own `Is`, either of which could make `RunWithOps` return nil with a genuine cleanup failure unreported. Reporting a benign close failure costs a log line; hiding a real one costs the file descriptor. Two further changes come with it:
+
+1. Rewrite any test or log alert that expects a nil return for a wrapped already-closed result. The ops listener and every `Served` listener are affected the same way.
+2. Read a grace expiry with `errors.Is(err, httpserver.ErrShutdownGraceExpired)` as before, but do not expect that mark on a `Close` error of your own that wraps `context.DeadlineExceeded`. `Run` identifies the expiry as the deadline it set and the clean stop as `http.ErrServerClosed` itself, both by identity, so neither classification calls a method your value owns.
+
+A panic diagnostic no longer carries the panic value, and its stack no longer carries argument words. That covers `Recoverer`, its panic hook's own failure, its responder's failure, the four `Logging` hooks (path transform, client-IP resolver, level policy and metric hook) and imagecache's `Fetch`. Each line replaces the `panic` field with `panic_type`, the value's Go type, and its `stack` field now holds function names, files and lines alone. A panic value is caller data: a transform that panics on a credential-bearing path put that path in the log, and a stack with argument words put the arguments there. Two edits:
+
+1. Rewrite any log alert, dashboard or test that reads the `panic` field. Read `panic_type` for the type and correlate on `request_id`.
+2. Take the panic value from a `WithPanicHook` callback, which still receives it and the raw `debug.Stack()` unchanged. What a hook writes is the hook's own to redact.
+
+`SecurityHeaders` sends `Strict-Transport-Security` only on an answer to a request this server received over TLS. An app that terminates TLS in front of this server and reaches it over plain HTTP no longer gets the header from here, and the proxy that serves the browser's connection sends it instead. An app serving HTTPS itself needs no change, and neither does an HTTP port that only redirects, which now states no transport policy of its own.
 
 ## Upgrading to v2.0.0-dev.16
 
