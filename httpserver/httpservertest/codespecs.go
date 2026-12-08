@@ -58,11 +58,8 @@ var rootWriters = map[string]bool{"WriteError": true, "NewErrorResponse": true}
 // (w, r, status, code, msg); a callee shaped otherwise, a non-constant status
 // and a code set in a struct literal are not status-checked.
 //
-// The errcode and httpserver types it looks for are the ones this package was
-// built with, so a code reaching dir through another major of either module is
-// a different type and is not seen as written. The failure for a key no writer
-// answers names that cause too, since such a code looks exactly like a code
-// nothing writes.
+// Types are matched as this package links them, so a code written through
+// another major of errcode or httpserver is not seen.
 func CheckCodeSpecs(t testing.TB, dir string, specs map[errcode.Code]errcode.Spec) {
 	t.Helper()
 	scan, err := scanCodes(t.Context(), dir)
@@ -82,7 +79,7 @@ func CheckCodeSpecs(t testing.TB, dir string, specs map[errcode.Code]errcode.Spe
 	}
 	for _, code := range slices.Sorted(maps.Keys(specs)) {
 		if _, ok := written[code]; !ok {
-			t.Errorf("CodeSpecs holds %q, which no writer in %s answers, either because nothing writes it or because a dependency pinned to another major of errcode or httpserver writes it as a code type this check does not match", code, dir)
+			t.Errorf("CodeSpecs holds %q, which no writer in %s answers; if %s writes it through another major of errcode or httpserver, that type is not matched", code, dir, dir)
 		}
 	}
 }

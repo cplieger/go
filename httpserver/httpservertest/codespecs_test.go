@@ -156,7 +156,7 @@ func TestCheckCodeSpecs(t *testing.T) {
 			t.Errorf("failures = %q, want one for const_code and one for never_written", r.errors)
 		}
 		if !strings.Contains(joined, "another major of errcode or httpserver") {
-			t.Errorf("failures = %q, want the unanswered key to name a dependency on another major as a cause", r.errors)
+			t.Errorf("failures = %q, want the unanswered key to name a write through another major as a cause", r.errors)
 		}
 	})
 	t.Run("a package that does not compile is fatal", func(t *testing.T) {
