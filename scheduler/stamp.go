@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -50,14 +49,18 @@ func NewStamp(path string) *Stamp {
 }
 
 // Record replaces the stamp with the current time and ok as the last
-// completed run. Single writer by contract: no lock, no fsync.
+// completed run. Single writer by contract: no lock, no fsync. A failure is
+// an *Error whose Path() answers the stamp's path.
 func (s *Stamp) Record(ok bool) error {
 	outcome := "failed"
 	if ok {
 		outcome = "ok"
 	}
 	line := time.Now().UTC().Format(time.RFC3339Nano) + " " + outcome + "\n"
-	return os.WriteFile(s.path, []byte(line), 0o600)
+	if err := os.WriteFile(s.path, []byte(line), 0o600); err != nil {
+		return pathFault("write stamp file", s.path, err)
+	}
+	return nil
 }
 
 // Last reads the most recent record. known is false when no run was ever
@@ -98,7 +101,7 @@ func (s *Stamp) Last() (rec RunRecord, known bool) {
 // FailurePolicy outside the declared constants.
 func (s *Stamp) qualifying(policy FailurePolicy) (RunRecord, bool) {
 	if policy != RetryFailed && policy != CountFailed {
-		panic(fmt.Sprintf("scheduler: unknown FailurePolicy %d", policy))
+		panic("scheduler: FailurePolicy outside the declared constants")
 	}
 	rec, known := s.Last()
 	if !known || (policy == RetryFailed && !rec.OK) {

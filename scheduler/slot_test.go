@@ -8,7 +8,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 func TestSlotOrder(t *testing.T) {

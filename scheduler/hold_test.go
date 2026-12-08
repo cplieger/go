@@ -8,8 +8,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 func TestQuietAllEndsQueuedInterrupted(t *testing.T) {
@@ -336,7 +336,7 @@ func TestShutdownCancelsAndWaits(t *testing.T) {
 // answers answered, beside a queued job.
 func shutdownCancelsAndWaits(t *testing.T, answered scheduler.Result) {
 	synctest.Test(t, func(t *testing.T) {
-		base := &rig{store: memrecords.New(), log: &runLog{}}
+		base := &rig{store: memstore.New(), log: &runLog{}}
 		returned := make(chan time.Time, 1)
 		scan := spec("scan", "heavy")
 		scan.Run = func(ctx context.Context, run *scheduler.Run[payload]) scheduler.End {
@@ -394,7 +394,7 @@ func shutdownCancelsAndWaits(t *testing.T, answered scheduler.Result) {
 // A job in its commit step at shutdown keeps its own end, and Run waits for it.
 func TestShutdownKeepsACommittingJobsEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		base := &rig{store: memrecords.New(), log: &runLog{}}
+		base := &rig{store: memstore.New(), log: &runLog{}}
 		gate := make(chan struct{})
 		full := spec("full", "passes")
 		full.Run = func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
@@ -436,7 +436,7 @@ func TestShutdownKeepsACommittingJobsEnd(t *testing.T) {
 // waits for the channel pause returned to close before answering them, so a
 // job can end while a read is in flight.
 type pausedEnds struct {
-	*memrecords.Store
+	*memstore.Store
 	release chan struct{}
 	mu      sync.Mutex
 }
@@ -478,7 +478,7 @@ func endDuringResumeRead(t *testing.T) (*rig, time.Time) {
 		}
 		return scheduler.End{Result: scheduler.ResultOK}
 	}
-	base := &rig{store: memrecords.New(), log: &runLog{}}
+	base := &rig{store: memstore.New(), log: &runLog{}}
 	store := &pausedEnds{Store: base.store}
 	r := base.open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{refresh}, Records: store})
 	synctest.Wait()
@@ -541,7 +541,7 @@ func TestQuietWaitsForRecordWrites(t *testing.T) {
 	t.Run("a hold ends a record being written interrupted", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s, r := gatedRig(t, 0)
-			g := s.gate(memrecords.OpInsert)
+			g := s.gate(memstore.OpInsert)
 			started := startAsync(t.Context(), r.ex, api("scan", "source:a", "alice", payload{}))
 			<-g.entered
 			h := s.quietWhile(t, g, holdAsync(t.Context(), r.ex), "Hold(all)")
@@ -566,7 +566,7 @@ func TestQuietWaitsForRecordWrites(t *testing.T) {
 			r.start(t, api("scan", "source:a", "alice", payload{Gate: make(chan struct{})}))
 			synctest.Wait()
 			r.start(t, api("scan", "source:b", "alice", payload{}))
-			g := s.gate(memrecords.OpInsert)
+			g := s.gate(memstore.OpInsert)
 			refused := startAsync(t.Context(), r.ex, api("scan", "source:c", "bob", payload{}))
 			<-g.entered
 			if h := s.quietWhile(t, g, holdAsync(t.Context(), r.ex), "Hold(all)"); h.err != nil {
@@ -585,7 +585,7 @@ func TestQuietWaitsForRecordWrites(t *testing.T) {
 			r.start(t, api("scan", "source:a", "alice", payload{Gate: make(chan struct{})}))
 			synctest.Wait()
 			q := r.start(t, api("scan", "source:b", "alice", payload{}))
-			g := s.gate(memrecords.OpEnd)
+			g := s.gate(memstore.OpEnd)
 			go func() { _, _ = r.ex.Cancel(t.Context(), q.Job) }()
 			<-g.entered
 			if h := s.quietWhile(t, g, holdAsync(t.Context(), r.ex), "Hold(all)"); h.err != nil {
@@ -603,7 +603,7 @@ func TestQuietWaitsForRecordWrites(t *testing.T) {
 				Kinds:   []scheduler.KindSpec[payload]{spec("scan", "heavy")},
 				Records: s,
 			})
-			g := s.gate(memrecords.OpInsert)
+			g := s.gate(memstore.OpInsert)
 			started := startAsync(t.Context(), r.ex, api("scan", "source:a", "alice", payload{}))
 			<-g.entered
 			s.quietWhile(t, g, stopAsync(stop), "Run")
@@ -626,7 +626,7 @@ func TestQuietWaitsForRecordWrites(t *testing.T) {
 			r.start(t, api("scan", "source:a", "alice", payload{Gate: make(chan struct{})}))
 			synctest.Wait()
 			q := r.start(t, api("scan", "source:b", "alice", payload{}))
-			g := s.gate(memrecords.OpEnd)
+			g := s.gate(memstore.OpEnd)
 			go func() { _, _ = r.ex.Cancel(t.Context(), q.Job) }()
 			<-g.entered
 			s.quietWhile(t, g, stopAsync(stop), "Run")
@@ -696,8 +696,8 @@ func TestQuietWaitsForRecordWrites(t *testing.T) {
 // gatedStore holds the next call of each gated op, or of a gated job's End,
 // until its gate's release closes.
 type gatedStore struct {
-	*memrecords.Store
-	gates  map[memrecords.Op]*storeGate
+	*memstore.Store
+	gates  map[memstore.Op]*storeGate
 	writes int // the record writes counted when quietWhile's call answered
 	mu     sync.Mutex
 }
@@ -708,7 +708,7 @@ type storeGate struct {
 }
 
 func newGatedStore() *gatedStore {
-	return &gatedStore{Store: memrecords.New(), gates: map[memrecords.Op]*storeGate{}}
+	return &gatedStore{Store: memstore.New(), gates: map[memstore.Op]*storeGate{}}
 }
 
 // gatedRig runs an executor of kind "scan" on slot "heavy" over a gated store
@@ -724,11 +724,11 @@ func gatedRig(t *testing.T, maxQueued int) (*gatedStore, *rig) {
 	return s, r
 }
 
-func (s *gatedStore) gate(op memrecords.Op) *storeGate { return s.gateFor(op, "") }
+func (s *gatedStore) gate(op memstore.Op) *storeGate { return s.gateFor(op, "") }
 
-func (s *gatedStore) gateEnd(id scheduler.ID) *storeGate { return s.gateFor(memrecords.OpEnd, id) }
+func (s *gatedStore) gateEnd(id scheduler.ID) *storeGate { return s.gateFor(memstore.OpEnd, id) }
 
-func (s *gatedStore) gateFor(op memrecords.Op, id scheduler.ID) *storeGate {
+func (s *gatedStore) gateFor(op memstore.Op, id scheduler.ID) *storeGate {
 	g := &storeGate{entered: make(chan struct{}), release: make(chan struct{}), id: id}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -736,7 +736,7 @@ func (s *gatedStore) gateFor(op memrecords.Op, id scheduler.ID) *storeGate {
 	return g
 }
 
-func (s *gatedStore) pass(op memrecords.Op, id scheduler.ID) {
+func (s *gatedStore) pass(op memstore.Op, id scheduler.ID) {
 	s.mu.Lock()
 	g, ok := s.gates[op]
 	if ok && (g.id == "" || g.id == id) {
@@ -752,17 +752,22 @@ func (s *gatedStore) pass(op memrecords.Op, id scheduler.ID) {
 }
 
 func (s *gatedStore) Insert(ctx context.Context, rec scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) {
-	s.pass(memrecords.OpInsert, rec.ID)
+	s.pass(memstore.OpInsert, rec.ID)
 	return s.Store.Insert(ctx, rec, key)
 }
 
+func (s *gatedStore) ByKey(ctx context.Context, credential, row, key string) (scheduler.Record, bool, error) {
+	s.pass(memstore.OpByKey, "")
+	return s.Store.ByKey(ctx, credential, row, key)
+}
+
 func (s *gatedStore) End(ctx context.Context, id scheduler.ID, end scheduler.End) (scheduler.Record, error) {
-	s.pass(memrecords.OpEnd, id)
+	s.pass(memstore.OpEnd, id)
 	return s.Store.End(ctx, id, end)
 }
 
 func (s *gatedStore) count() int {
-	return s.Count(memrecords.OpInsert) + s.Count(memrecords.OpPut) + s.Count(memrecords.OpEnd)
+	return s.Count(memstore.OpInsert) + s.Count(memstore.OpPut) + s.Count(memstore.OpEnd)
 }
 
 // quietWhile wants call to wait while g holds its write, releases g and
@@ -818,4 +823,60 @@ func stopAsync(stop func()) <-chan held {
 		out <- held{}
 	}()
 	return out
+}
+
+func TestQuietKeyedStartReadsNoKey(t *testing.T) {
+	cfg := scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "heavy")}}
+	// refused wants a resend of a stored key refused ErrQueueFull with no key read.
+	refused := func(t *testing.T, r *rig, name string) {
+		t.Helper()
+		reads := r.store.Count(memstore.OpByKey)
+		if _, err := r.ex.Start(t.Context(), keyed(api("scan", "source:a", "alice", payload{}), "k1")); !errors.Is(err, scheduler.ErrQueueFull) {
+			t.Errorf("a keyed resend %s = %v, want ErrQueueFull", name, err)
+		}
+		if n := r.store.Count(memstore.OpByKey) - reads; n != 0 {
+			t.Errorf("%d key reads by a keyed resend %s, want none", n, name)
+		}
+	}
+
+	t.Run("in a Hold(all) a stored key answers ErrQueueFull unread", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r := newRig(t, cfg)
+			r.start(t, keyed(api("scan", "source:a", "alice", payload{}), "k1"))
+			synctest.Wait()
+			resume, err := r.ex.Hold(t.Context(), true)
+			if err != nil {
+				t.Fatalf("Hold(all) = %v, want nil", err)
+			}
+			refused(t, r, "in the hold")
+			resume()
+		})
+	})
+
+	t.Run("after shutdown a stored key answers ErrQueueFull unread", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r, stop := (&rig{store: memstore.New(), log: &runLog{}}).openUntil(t, cfg)
+			r.start(t, keyed(api("scan", "source:a", "alice", payload{}), "k1"))
+			synctest.Wait()
+			stop()
+			refused(t, r, "after Run returned")
+		})
+	})
+
+	t.Run("a Hold(all) waits for a key read in flight", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, r := gatedRig(t, 0)
+			g := s.gate(memstore.OpByKey)
+			started := startAsync(t.Context(), r.ex, keyed(api("scan", "source:a", "alice", payload{}), "k1"))
+			<-g.entered
+			h := s.quietWhile(t, g, holdAsync(t.Context(), r.ex), "Hold(all)")
+			if h.err != nil {
+				t.Fatalf("Hold(all) = %v, want nil", h.err)
+			}
+			if a := <-started; !errors.Is(a.err, scheduler.ErrQueueFull) {
+				t.Errorf("the keyed start whose read the hold waited for = (%+v, %v), want ErrQueueFull", answerOf(a.s), a.err)
+			}
+			h.resume()
+		})
+	})
 }

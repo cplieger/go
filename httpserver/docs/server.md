@@ -1,6 +1,6 @@
 # Server and shutdown
 
-This page is for a developer starting and stopping a httpserver server. It covers the server defaults, routing `net/http`'s own errors into `slog`, the shutdown sequence `Run` follows and the ops listener that serves `/healthz` and `/metrics`.
+This page is for a developer starting and stopping a httpserver server. It covers the server defaults, routing `net/http`'s own errors into `slog`, the shutdown sequence `Run` follows and the ops listener that serves `/healthz`, `/readyz` and `/metrics`.
 
 ## New
 
@@ -57,7 +57,7 @@ Your `RunOption`s and your `WithPreDrain`, `WithTeardown` and `WithServeExit` ho
 
 ### The pre-drain hook
 
-`WithPreDrain(fn)` runs after `ctx` is cancelled and strictly before the drain starts. Use it to mark the instance unready so a load balancer stops sending traffic (the [health](https://github.com/cplieger/go/tree/main/health) library's `CheckHandler` serves that signal), and to end long-lived connections. That can mean cancelling the server's `BaseContext` or closing an SSE hub. Otherwise `Shutdown` waits the whole grace for those connections. A nil `fn` is ignored, here and in `WithTeardown` and `WithServeExit`, so a nil never clears a hook set earlier.
+`WithPreDrain(fn)` runs after `ctx` is cancelled and strictly before the drain starts. Use it to mark the instance unready so a load balancer stops sending traffic, and to end long-lived connections. The signal a load balancer reads is `/readyz` on [the ops listener](#the-ops-listener), so the hook clears what its `Readyz` handler reads; `/healthz` answers its draining 503 beside it, from the [health](https://github.com/cplieger/go/tree/main/health) library's `CheckHandler`. Ending long-lived connections can mean cancelling the server's `BaseContext` or closing an SSE hub. Otherwise `Shutdown` waits the whole grace for those connections. A nil `fn` is ignored, here and in `WithTeardown` and `WithServeExit`, so a nil never clears a hook set earlier.
 
 ### When Serve stops on its own
 
@@ -89,7 +89,7 @@ What to log, at which level, and what exit code to use stay your decisions for a
 
 ## The ops listener
 
-`/healthz` and `/metrics` live on a listener of their own, the ops listener, so they never share a port with the app's product routes or its API. An app with no product port uses the same listener alone.
+`/healthz`, `/readyz` and `/metrics` live on a listener of their own, the ops listener, so they never share a port with the app's product routes or its API. An app with no product port uses the same listener alone.
 
 ```go
 listenAddr := httpserver.ListenAddr(envx.String("LISTEN_ADDR"), ":9737")
@@ -100,11 +100,18 @@ if err := httpserver.CheckListenAddrs(
 ); err != nil {
 	return err
 }
+var ready atomic.Bool
+readyz := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	if !ready.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+})
 ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 	Setting:      "OPS_LISTEN_ADDR",
 	Addr:         opsAddr,
 	Metrics:      reg.Handler(),
 	Healthz:      health.CheckHandler(checks...),
+	Readyz:       readyz,
 	Hosts:        []string{"app.example.com", "prometheus.lan"},
 	HostsSetting: "ALLOWED_HOSTS",
 	Errors:       catalog.Responder(),
@@ -116,10 +123,14 @@ ln, err := httpserver.Listen(ctx, httpserver.ListenSetting{Name: "LISTEN_ADDR", 
 if err != nil {
 	return err
 }
+ready.Store(true) // the kernel queues connections from here, and Run serves them
 return httpserver.RunWithOps(ctx, ops, httpserver.Served{
 	Server:   httpserver.New(handler),
 	Listener: ln,
-	Options:  []httpserver.RunOption{httpserver.WithPreDrain(release)},
+	Options: []httpserver.RunOption{httpserver.WithPreDrain(func(ctx context.Context) {
+		ready.Store(false) // the drain stops the product listener next
+		release(ctx)
+	})},
 })
 ```
 
@@ -150,10 +161,11 @@ return httpserver.RunWithOps(ctx, ops, httpserver.Served{
   - A failure outside that set takes the sentence's own generic reason, and the original error stays reachable with `errors.Is` and `errors.As`. The error value your listener returns is never rendered, because its `Is`, `Unwrap`, `As` and `Error` are your code.
   - On the pre-serve paths, the close paths and the two serve-stop classifications this package calls no method of a value whose type it does not own. It also hands no context and no error of yours to standard-library code that will call one, and the only listener it hands over is the one you give `Run` to serve. Both halves are the promise. Every escape this replaced was the standard library calling your method for this package: a watcher registered against your context, a forwarded `Value`, a child context derived from yours. The first half covers the closed set of methods these paths touch: an error's `Is`, `Unwrap`, `As` and `Error`, a context's `Done`, `Err`, `Value` and `Deadline`, a `net.Error`'s `Timeout` and `Temporary`, a listener's `Accept`, `Close` and `Addr`, and a `net.Addr`'s `String`. The second half means every context this package derives from, watches, or gives to a bind is one it built itself, out of values read once in your goroutine. Your listener reaches `net/http`'s accept loop under the boundary stated above, which is the one handoff left. Classification is a type switch over the standard library's own concrete error structs that reads their fields. So a hostile method of yours is never invoked, and classification cannot be panicked out of. An error of any other type is opaque and takes the generic reason. The reads this package does make are listed above: your context, in your own goroutine, and the two calls a listener answers.
   - The one call that cannot be avoided is `Close` itself. It runs in a worker whose result starts as a failure, so a `Close` that panics reports `closing it panicked`, one that ends without returning reports `closing it did not finish`, and one still running after one second reports `closing it did not finish in time`. The cleanup still closes every listener left. The bound is one second because closing a listener is a syscall: waiting past it would park the call, and the one `sync.Once` of the ops listener, for the life of the process.
-- `ListenOps` binds through `Listen` before it returns, `Setting` naming the listener in its error. A nil `Metrics` or `Healthz` is an error even with the listener off. When `ctx` ends before `RunWithOps` takes the listener, the listener closes.
-- It answers `GET` and `HEAD` on `/healthz` and `/metrics` only. Another path answers `not_found` and another method `method_not_allowed` with `Allow: GET, HEAD`, both as the error envelope through `Errors` (nil is `WriteError`).
+- `ListenOps` binds through `Listen` before it returns, `Setting` naming the listener in its error. A nil `Metrics`, `Healthz` or `Readyz` is an error even with the listener off. When `ctx` ends before `RunWithOps` takes the listener, the listener closes.
+- `Readyz` answers 200 once the app's own prerequisites are open and, where the app has one, its product listener serves, which is why the example sets `ready` after the product `Listen`. It answers 503 again from the pre-drain hook, as the example's `WithPreDrain` does, because the product listener stops serving when the drain starts while the ops listener answers until every product `Run` returns. An app with nothing to wait on answers 200 at once. It never fails because an upstream the app calls is unreachable: a readiness probe that tracks an upstream flaps on an outage the app cannot fix and takes the app out of service for someone else's failure.
+- It answers `GET` and `HEAD` on `/healthz`, `/readyz` and `/metrics` only. Another path answers `not_found` and another method `method_not_allowed` with `Allow: GET, HEAD`, both as the error envelope through `Errors` (nil is `WriteError`).
 - The listener checks `Host` in one of three forms, described below.
-- Both routes log at Debug (`WithProbeLogLevel`) to `Logger`, and `Recoverer` answers a panic with `internal_error`. `ReadTimeout` is 10 s and `WriteTimeout` 30 s, since each route answers in one short response.
+- All three routes log at Debug (`WithProbeLogLevel`) to `Logger`, and `Recoverer` answers a panic with `internal_error`. `ReadTimeout` is 10 s and `WriteTimeout` 30 s, since each route answers in one short response.
 - `RunWithOps` serves each `Served` with `Run` and its `Options`, and the ops listener beside them, until `ctx` ends or one fails. A product listener's return, or an ops failure, stops the rest, and every error is returned, joined. The ops listener stops only after every product `Run` has returned, so `/healthz` answers through the drain (its draining 503 included). With no `Served`, it serves the ops listener alone.
   - Its own grace is then 1 s, and a request still running at its end is cut and logged at Warn, never returned.
   - One `Ops` serves once. The second call closes the listeners it was given and returns an error, so passing the same `Served` twice closes what the first call is serving.
@@ -174,7 +186,7 @@ return httpserver.RunWithOps(ctx, ops, httpserver.Served{
 
 ### The ops listener's host check
 
-A DNS rebinding page on the network can point its own name at the ops port and read what `/healthz` and `/metrics` answer. Pick the form that matches what those routes hold:
+A DNS rebinding page on the network can point its own name at the ops port and read what `/healthz`, `/readyz` and `/metrics` answer. Pick the form that matches what those routes hold:
 
 - **No check.** With no `Hosts` (nil, empty or all blank) and no `HostPolicy`, the listener answers every `Host`. This fits most apps: `/metrics` labels carry no secret and `/healthz` reasons are fixed sentences. Bind `Addr` to `127.0.0.1` to keep the port private.
 - **A fixed `Hosts` list.** A `Host` outside the list answers 403 `host_not_allowed`, as on every listener. An entry is a host name or an IP literal (`192.0.2.10`, `2001:db8::1` or `[2001:db8::1]`), compared exactly after `CanonicalHost`. An entry no `Host` can match fails `ListenOps`, naming `HostsSetting`, the setting the entries came from, so the operator sees the one to fix (`OpsConfig.Hosts` when it is blank).
@@ -188,6 +200,7 @@ ops, err := httpserver.ListenOps(ctx, httpserver.OpsConfig{
 	Addr:       opsAddr,
 	Metrics:    reg.Handler(),
 	Healthz:    health.CheckHandler(checks...),
+	Readyz:     readyz,
 	HostPolicy: live.Load,
 	Errors:     catalog.Responder(),
 })

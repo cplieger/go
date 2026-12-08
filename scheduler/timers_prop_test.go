@@ -13,17 +13,17 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 var errEndRefused = errors.New("end refused")
 
-// heldEnd is a memrecords store whose End can hold one job's end after
+// heldEnd is a memstore store whose End can hold one job's end after
 // writing it until release closes, so the executor notes it after later ones,
 // or refuse one job's end once, writing nothing.
 type heldEnd struct {
-	*memrecords.Store
+	*memstore.Store
 	release chan struct{}
 	refuse  map[scheduler.ID]bool // ends to refuse once
 	refused map[scheduler.ID]bool // ends refused
@@ -94,7 +94,7 @@ var errReadOnly = errors.New("read-only store")
 
 // readOnly reads a store and writes nothing, so a restarted executor that
 // only reads its timing leaves the store as it found it.
-type readOnly struct{ *memrecords.Store }
+type readOnly struct{ *memstore.Store }
 
 func (readOnly) Insert(context.Context, scheduler.Record, *scheduler.Key) (scheduler.Record, bool, error) {
 	return scheduler.Record{}, false, errReadOnly
@@ -270,7 +270,7 @@ func TestTimingMatchesRestart(t *testing.T) {
 }
 
 func runDiff(t *testing.T, seed uint64, bound bool) {
-	store := &heldEnd{Store: memrecords.New(), refuse: map[scheduler.ID]bool{}, refused: map[scheduler.ID]bool{}}
+	store := &heldEnd{Store: memstore.New(), refuse: map[scheduler.ID]bool{}, refused: map[scheduler.ID]bool{}}
 	d := &diffRun{
 		base:      &rig{store: store.Store, log: &runLog{}},
 		store:     store,

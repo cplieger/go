@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 func TestPhaseTimesKept(t *testing.T) {
@@ -37,13 +37,13 @@ func TestPhaseTimesKept(t *testing.T) {
 				defer close(ran)
 				entered = time.Now()
 				id = run.Job().ID
-				puts := r.store.Count(memrecords.OpPut)
+				puts := r.store.Count(memstore.OpPut)
 				look := func() {
 					rec, _, err := r.store.Get(t.Context(), id)
 					if err != nil {
 						t.Errorf("Get = %v", err)
 					}
-					during = append(during, seen{rec.Phase, rec.Step, r.store.Count(memrecords.OpPut) - puts})
+					during = append(during, seen{rec.Phase, rec.Step, r.store.Count(memstore.OpPut) - puts})
 				}
 				look()
 				time.Sleep(time.Second)
@@ -335,7 +335,7 @@ func TestExecutorReportsStoredEnd(t *testing.T) {
 			if len(trs) == 0 || trs[len(trs)-1].Result != scheduler.ResultOK {
 				t.Errorf("transitions %v, want the last to report ok", trs)
 			}
-			if n := r.store.Count(memrecords.OpInsert); n != 1 {
+			if n := r.store.Count(memstore.OpInsert); n != 1 {
 				t.Errorf("%d inserts, want 1", n)
 			}
 		})

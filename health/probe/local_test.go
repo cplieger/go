@@ -80,20 +80,26 @@ func TestLocalURLRefuses(t *testing.T) {
 	}
 }
 
-// The caller wraps the error with its own setting name, so a part named
-// twice here would print twice in the caller's message.
-func TestLocalURLErrorsNameTheAddressOnce(t *testing.T) {
+// The caller prints the error beside its own setting name, into a health log
+// anyone who can inspect the container reads, so an error that restated the
+// address would publish whatever a miswired setting held. Each is the fixed
+// sentinel itself: a wrapper showing the same text could still hand the
+// rejected value to errors.As.
+func TestLocalURLErrorsCarryNoValue(t *testing.T) {
 	tests := []struct {
 		name       string
 		listenAddr string
 		path       string
 		want       string
-		absent     []string
+		sentinel   error
 	}{
-		{"missing port", "8080", "/healthz", "8080", nil},
-		{"bad port", "myhost:http", "/healthz", `"http"`, []string{"myhost"}},
-		{"signed port", "myhost:+80", "/healthz", `"+80"`, []string{"myhost"}},
-		{"bad path", "myhost:8080", "healthz", `"healthz"`, []string{"myhost", "8080"}},
+		{"missing port", credential, "/healthz", "the listen address is not a host and a port", errListenAddr},
+		{"too many colons", "::" + credential, "/healthz", "the listen address is not a host and a port", errListenAddr},
+		{"bad port", credential + ":http", "/healthz", "the port is not a number from 1 to 65535", errPort},
+		{"signed port", credential + ":+80", "/healthz", "the port is not a number from 1 to 65535", errPort},
+		{"ephemeral port", credential + ":0", "/healthz", "the port is not a number from 1 to 65535", errPort},
+		{"bad path", credential + ":8080", credential, "the path does not start with a slash", errPath},
+		{"host gives no valid URL", "a " + credential + ":8080", "/healthz", "the listen address gives no valid URL", errNoURL},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,14 +107,16 @@ func TestLocalURLErrorsNameTheAddressOnce(t *testing.T) {
 			if err == nil {
 				t.Fatalf("LocalURL(%q, %q) error = nil, want one", tc.listenAddr, tc.path)
 			}
-			msg := err.Error()
-			if n := strings.Count(msg, tc.want); n != 1 {
-				t.Errorf("error %q holds %q %d times, want once", msg, tc.want, n)
+			if got := err.Error(); got != tc.want {
+				t.Errorf("LocalURL(%q, %q) error = %q, want %q", tc.listenAddr, tc.path, got, tc.want)
 			}
-			for _, a := range tc.absent {
-				if strings.Contains(msg, a) {
-					t.Errorf("error %q names %q, which did not fail", msg, a)
-				}
+			if strings.Contains(err.Error(), credential) {
+				t.Errorf("error %q holds the rejected value", err)
+			}
+			// Identity, not errors.Is: errors.Join(sentinel) keeps the text
+			// and passes errors.Is with any cause beside the sentinel.
+			if err != tc.sentinel {
+				t.Errorf("error %#v is not the sentinel %q itself", err, tc.sentinel)
 			}
 		})
 	}

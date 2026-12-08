@@ -61,8 +61,10 @@ Degraded mode is decided when `NewStatus` runs. It starts when the marker's fold
 
 | Cause | Message | Attributes |
 | --- | --- | --- |
-| The folder cannot be written | `health marker directory not writable, marker in degraded mode` | `dir`, `error`, `effect`, `hint` |
-| The path holds something a write cannot refresh | `health marker not writable, marker in degraded mode` | `path`, `error`, `effect`, `hint` |
+| The folder cannot be written | `health marker directory not writable, marker in degraded mode` | `reason`, `effect`, `hint` |
+| The path holds something a write cannot refresh | `health marker not writable, marker in degraded mode` | `reason`, `effect`, `hint` |
+
+`reason` is the operating system's own reason, such as `permission denied`. A link at the path gives `is a symlink, which the marker never follows`, and anything else a write can open but not refresh, such as a FIFO a reader holds open, gives `not a regular file`. No marker line carries the path or the folder. These lines go to your log pipeline, and a marker path derives from an app name the caller chose, so the library keeps it out and leaves the choice of recording it to you. You already hold the path, because you passed it to `WithMarker`.
 
 In degraded mode `RunProbe` reports healthy while the marker cannot be written. The service still works, and only its marker is broken, which a restart cannot fix while the obstacle stays. The in-memory verdict, `Fresh` and every HTTP endpoint over the Status keep reporting the verdict your code recorded.
 
@@ -79,6 +81,6 @@ A service that keeps calling `Set` needs no restart once the cause is fixed: the
 
 ## Write failures
 
-A write can fail outside degraded mode, for example when the process runs out of file descriptors. The Status logs `failed to create health marker` or `failed to remove health marker` at Warn, with `path`, `error` and `effect`, once for each distinct error in a run of failures. The first write that succeeds after one logs `health marker write recovered` at Info, with `path`, `healthy` and `duration`, how long the failures lasted.
+A write can fail outside degraded mode, for example when the process runs out of file descriptors. The Status logs `failed to create health marker` or `failed to remove health marker` at Warn, with `reason` and `effect`, once for each distinct error in a run of failures. The first write that succeeds after one logs `health marker write recovered` at Info, with `healthy` and `duration`, how long the failures lasted.
 
 A failed write never changes the verdict: memory is the record, and `/healthz` keeps reporting it. Until a write succeeds, the healthcheck may disagree with it. A failed refresh leaves the file stale or absent while the verdict is healthy, so `RunProbe` can fail while `/healthz` passes. A failed removal leaves the file present while the verdict is unhealthy.

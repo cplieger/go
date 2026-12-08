@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 // payload is the test app's request type. Gate holds a job's Run until it is
@@ -86,15 +86,15 @@ func slowWakes(kind scheduler.Kind, slot string) scheduler.KindSpec[payload] {
 
 type rig struct {
 	ex    *scheduler.Executor[payload]
-	store *memrecords.Store
+	store *memstore.Store
 	log   *runLog
 }
 
-// newRig builds an executor over a fresh memrecords store and runs it until
+// newRig builds an executor over a fresh memstore store and runs it until
 // the test ends. Call it inside a synctest bubble.
 func newRig(t *testing.T, cfg scheduler.Config[payload]) *rig {
 	t.Helper()
-	r := &rig{store: memrecords.New(), log: &runLog{}}
+	r := &rig{store: memstore.New(), log: &runLog{}}
 	return r.open(t, cfg)
 }
 
@@ -224,6 +224,17 @@ func jitterBand(d time.Duration) (lo, hi time.Duration) { return d - d/10, d + d
 func inBand(got, d time.Duration) bool {
 	lo, hi := jitterBand(d)
 	return got >= lo && got <= hi
+}
+
+// startedView is Started without its Record, which is not comparable.
+type startedView struct {
+	Job              scheduler.ID
+	Position         int
+	Joined, Replayed bool
+}
+
+func answerOf(s scheduler.Started) startedView {
+	return startedView{Job: s.Job, Position: s.Position, Joined: s.Joined, Replayed: s.Replayed}
 }
 
 // start answers Start's Started and fails the test on an error.

@@ -1,19 +1,25 @@
-// Package memrecords is an in-memory scheduler.Records for this module's
-// tests. Every write commits at once, so Crash answers the state a restart
-// would open. Fail, Capacity and EndIn drive the store's failure and
-// own-commit paths.
-package memrecords
+// Package memstore is the in-memory scheduler.Records behind memrecords,
+// with the controls this module's own tests drive: Fail and Count inject and
+// count a store's failures, Crash and Reopen answer what a restart would
+// open, and All reads every record held. It has no durability: every record,
+// history included, is lost when the process exits.
+package memstore
 
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // Op names one Records method, for Fail and Count.
@@ -33,10 +39,13 @@ const (
 )
 
 // ErrNotRunning is EndIn's answer for a record that is not running.
-var ErrNotRunning = errors.New("memrecords: record not running")
+var ErrNotRunning = errors.New("memstore: record not running")
 
-// ErrCursor is History's answer for a cursor it did not hand out.
-var ErrCursor = errors.New("memrecords: unknown cursor")
+// ErrLimit is History's answer for a Limit below 1.
+var ErrLimit = errors.New("memstore: a page limit is at least 1")
+
+// ErrID is Insert's answer for a record id outside scheduler.ID's grammar.
+var ErrID = errors.New("memstore: a record id is 32 lowercase hex digits")
 
 // The live view's bounds.
 const (
@@ -44,14 +53,31 @@ const (
 	liveMaxDone = 50
 )
 
+// maxLastEnds is how many scopes LastEnds keeps, the oldest end going first.
+const maxLastEnds = 10_000
+
+// idLen is scheduler.ID's width, and cursorLen the bound cursor's: a
+// direction byte, the store's own key, the query's digest and the anchor id.
+const (
+	idLen     = 32
+	keyLen    = 16
+	digestLen = 16
+	cursorLen = 1 + keyLen + digestLen + idLen
+)
+
+// storeGen numbers the stores this process opened, so each one's cursors
+// name it and no other store's token resolves against it.
+var storeGen atomic.Uint64
+
 // Store is the in-memory Records. The zero value is not usable; call New.
 type Store struct {
 	recs     map[scheduler.ID]scheduler.Record
 	fail     map[Op]error
 	calls    map[Op]int
+	lastEnds map[scheduler.ScheduledScope]scheduler.LastEnd
 	log      *slog.Logger
+	key      string
 	order    []scheduler.ID
-	ended    []scheduler.ID // in the order their ends were written
 	capacity int
 	mu       sync.Mutex
 }
@@ -61,15 +87,20 @@ var _ scheduler.Records = (*Store)(nil)
 // New answers an empty store with no bound.
 func New() *Store {
 	return &Store{
-		recs:  map[scheduler.ID]scheduler.Record{},
-		fail:  map[Op]error{},
-		calls: map[Op]int{},
-		log:   slog.Default(),
+		recs:     map[scheduler.ID]scheduler.Record{},
+		fail:     map[Op]error{},
+		calls:    map[Op]int{},
+		lastEnds: map[scheduler.ScheduledScope]scheduler.LastEnd{},
+		log:      slog.Default(),
+		key:      fmt.Sprintf("%0*x", keyLen, storeGen.Add(1)),
 	}
 }
 
-// Logger sets where EndIn logs, slog.Default until set.
+// Logger sets where EndIn logs; nil selects slog.Default.
 func (s *Store) Logger(l *slog.Logger) {
+	if l == nil {
+		l = slog.Default()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.log = l
@@ -116,32 +147,36 @@ func (s *Store) All() []scheduler.Record {
 
 // EndIn writes e as id's end closed by scheduler.CloseEnd, as a kind's own
 // commit does through its store, logging what it cut at ERROR:
-// ErrNotRunning for a record that is not running, writing nothing.
+// ErrNotRunning for a record that is not running, writing nothing. It logs
+// with the store's lock released, so the logger may read the store.
 func (s *Store) EndIn(id scheduler.ID, e scheduler.End) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	r, ok := s.recs[id]
 	if !ok || r.State != scheduler.StateRunning {
+		s.mu.Unlock()
 		return ErrNotRunning
 	}
 	var cut scheduler.Cut
 	r.Lines, e, cut = scheduler.CloseEnd(r.Lines, e)
+	s.end(&r, e)
+	log := s.log
+	s.mu.Unlock()
 	if cut != (scheduler.Cut{}) {
-		s.log.Error("job end cut to its bounds", "kind", r.Kind, "scope", r.Scope, "job", r.ID,
+		log.Error("job end cut to its bounds",
 			"reasons_dropped", cut.Reasons, "facts_bytes", cut.FactsBytes)
 	}
-	s.end(&r, e)
 	return nil
 }
 
-// Crash answers a new store holding a copy of every committed record, with
-// no failure or bound set: the file a restart opens.
+// Crash answers a new store holding a copy of every committed record and of
+// the last-end index, with no failure or bound set: the file a restart
+// opens. Its cursors are its own, so this store's are not its to resolve.
 func (s *Store) Crash() *Store {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := New()
 	c.order = slices.Clone(s.order)
-	c.ended = slices.Clone(s.ended)
+	c.lastEnds = maps.Clone(s.lastEnds)
 	for id := range s.recs {
 		r := s.recs[id]
 		c.recs[id] = clone(&r)
@@ -170,13 +205,17 @@ func (s *Store) Reopen() {
 }
 
 // Insert writes r holding key, stamping QueuedAt and the key's Until at the
-// wall time. A key some record already holds answers that record and true,
-// writing nothing.
+// wall time. A key some record already holds, whose window has not passed,
+// answers that record and true, writing nothing; a zero window never
+// passes. ErrID answers an id outside scheduler.ID's grammar.
 func (s *Store) Insert(_ context.Context, r scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) { //nolint:gocritic // hugeParam: the scheduler.Records signature
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.call(OpInsert); err != nil {
 		return scheduler.Record{}, false, err
+	}
+	if !validID(r.ID) {
+		return scheduler.Record{}, false, ErrID
 	}
 	if key != nil {
 		if old, ok := s.byKey(key.Credential, key.Row, key.Key); ok {
@@ -184,7 +223,7 @@ func (s *Store) Insert(_ context.Context, r scheduler.Record, key *scheduler.Key
 		}
 	}
 	if _, ok := s.recs[r.ID]; ok {
-		return scheduler.Record{}, false, errors.New("memrecords: duplicate id " + string(r.ID))
+		return scheduler.Record{}, false, errors.New("memstore: duplicate id")
 	}
 	if s.capacity > 0 && len(s.recs) >= s.capacity {
 		return scheduler.Record{}, false, scheduler.ErrCapacity
@@ -274,7 +313,8 @@ func (s *Store) Get(_ context.Context, id scheduler.ID) (scheduler.Record, bool,
 	return clone(&r), true, nil
 }
 
-// ByKey answers the record holding the idempotency key of credential on row.
+// ByKey answers the record holding the idempotency key of credential on row,
+// until that key's window has passed; a zero window never passes.
 func (s *Store) ByKey(_ context.Context, credential, row, key string) (scheduler.Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -339,14 +379,20 @@ func (s *Store) Live(_ context.Context, now time.Time) ([]scheduler.Record, erro
 	return append(live, ended...), nil
 }
 
-// History answers up to n ended records of kind ("" for every kind), newest
-// first, after the cursor after; the cursor is the last answered record's ID
-// and "" on the last page, and n below 1 answers an empty last page.
-func (s *Store) History(_ context.Context, kind scheduler.Kind, after string, n int) ([]scheduler.Record, string, error) {
+// History answers the page of kind's ended records ("" for every kind),
+// newest first. A cursor is opaque and bound to the store that answered it,
+// to kind and to the direction it was answered for;
+// scheduler.ErrCursorInvalid answers one bound otherwise, one naming no
+// ended record of kind, one naming kind's oldest, since no page resumes
+// after it, and one of the wrong shape; ErrLimit a Limit below 1.
+func (s *Store) History(_ context.Context, kind scheduler.Kind, page scheduler.Page) (scheduler.List[scheduler.Record], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.call(OpHistory); err != nil {
-		return nil, "", err
+		return scheduler.List[scheduler.Record]{}, err
+	}
+	if page.Limit < 1 {
+		return scheduler.List[scheduler.Record]{}, ErrLimit
 	}
 	var ended []scheduler.Record
 	for _, id := range s.order {
@@ -356,54 +402,108 @@ func (s *Store) History(_ context.Context, kind scheduler.Kind, after string, n 
 		}
 	}
 	sortNewest(ended)
-	start := 0
-	if after != "" {
-		i := slices.IndexFunc(ended, func(r scheduler.Record) bool { return string(r.ID) == after })
-		if i < 0 {
-			return nil, "", ErrCursor
+	start, err := s.pageStart(ended, kind, page)
+	if err != nil {
+		return scheduler.List[scheduler.Record]{}, err
+	}
+	end := start + min(page.Limit, len(ended)-start)
+	l := scheduler.List[scheduler.Record]{
+		Items:  make([]scheduler.Record, 0, end-start),
+		Offset: int64(start),
+		Total:  int64(len(ended)),
+	}
+	for i := start; i < end; i++ {
+		l.Items = append(l.Items, clone(&ended[i]))
+	}
+	if end < len(ended) {
+		l.NextCursor = s.cursor("n", kind, ended[end-1].ID)
+	}
+	if start > 0 {
+		l.PrevCursor = s.cursor("p", kind, ended[start].ID)
+	}
+	return l, nil
+}
+
+// cursor answers the position token for dir, the query kind and the anchor
+// record id. s.mu is held.
+func (s *Store) cursor(dir string, kind scheduler.Kind, anchor scheduler.ID) string {
+	return dir + s.key + queryDigest(kind) + string(anchor)
+}
+
+// pageStart answers the index of page's first record in ended. A cursor must
+// be this store's, for this kind and this direction, and must name a record
+// a page resumes from; nothing else is a position this read can use. s.mu is
+// held.
+func (s *Store) pageStart(ended []scheduler.Record, kind scheduler.Kind, page scheduler.Page) (int, error) {
+	if page.Cursor == "" {
+		return 0, nil
+	}
+	if len(page.Cursor) != cursorLen || !hexRun(page.Cursor[1:]) {
+		return 0, scheduler.ErrCursorInvalid
+	}
+	dir := page.Cursor[:1]
+	if dir != "n" && dir != "p" {
+		return 0, scheduler.ErrCursorInvalid
+	}
+	if page.Cursor[1:1+keyLen] != s.key {
+		return 0, scheduler.ErrCursorInvalid
+	}
+	if page.Cursor[1+keyLen:1+keyLen+digestLen] != queryDigest(kind) {
+		return 0, scheduler.ErrCursorInvalid
+	}
+	if (dir == "p") != page.Backward {
+		return 0, scheduler.ErrCursorInvalid
+	}
+	id := page.Cursor[1+keyLen+digestLen:]
+	at := slices.IndexFunc(ended, func(r scheduler.Record) bool { return string(r.ID) == id })
+	switch {
+	case at < 0:
+		return 0, scheduler.ErrCursorInvalid
+	case dir == "n" && at+1 >= len(ended):
+		// History answers a next cursor only for a page that ends before the
+		// last record, so one naming the last is a cursor it cannot use.
+		return 0, scheduler.ErrCursorInvalid
+	case dir == "n":
+		return at + 1, nil
+	default:
+		return max(at-page.Limit, 0), nil
+	}
+}
+
+// queryDigest answers the fixed-width digest of the exact query kind, "" its
+// own value, so no cursor resolves against another query.
+func queryDigest(kind scheduler.Kind) string {
+	sum := sha256.Sum256([]byte(kind))
+	return hex.EncodeToString(sum[:])[:digestLen]
+}
+
+// hexRun answers whether s is lowercase hex throughout.
+func hexRun(s string) bool {
+	for _, c := range []byte(s) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
 		}
-		start = i + 1
 	}
-	if n < 1 {
-		return []scheduler.Record{}, "", nil
-	}
-	page := ended[start:]
-	next := ""
-	if len(page) > n {
-		page = page[:n]
-		next = string(page[n-1].ID)
-	}
-	out := make([]scheduler.Record, 0, len(page))
-	for i := range page {
-		out = append(out, clone(&page[i]))
-	}
-	return out, next, nil
+	return true
+}
+
+// validID answers whether id keeps scheduler.ID's grammar.
+func validID(id scheduler.ID) bool {
+	return len(id) == idLen && hexRun(string(id))
 }
 
 // LastEnds answers each kind and scope's last moving end: of the ends of
 // records that started and did not end cancelled or interrupted, the one
 // scheduler.LastEnd.Supersedes puts last. It answers every scope, scheduled
-// or not, so the executor can apply covering.
+// or not, so the executor can apply covering, for up to 10,000 scopes, the
+// oldest end going first.
 func (s *Store) LastEnds(_ context.Context) (map[scheduler.ScheduledScope]scheduler.LastEnd, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.call(OpLastEnds); err != nil {
 		return nil, err
 	}
-	out := map[scheduler.ScheduledScope]scheduler.LastEnd{}
-	for _, id := range s.ended {
-		r := s.recs[id]
-		if r.StartedAt.IsZero() ||
-			r.End.Result == scheduler.ResultCancelled || r.End.Result == scheduler.ResultInterrupted {
-			continue
-		}
-		k := scheduler.ScheduledScope{Kind: r.Kind, Scope: r.Scope}
-		le := scheduler.LastEnd{At: r.EndedAt, Result: r.End.Result}
-		if old, ok := out[k]; !ok || le.Supersedes(old) {
-			out[k] = le
-		}
-	}
-	return out, nil
+	return maps.Clone(s.lastEnds), nil
 }
 
 // call counts op and answers its injected failure. s.mu is held.
@@ -412,7 +512,8 @@ func (s *Store) call(op Op) error {
 	return s.fail[op]
 }
 
-// end ends r with e at the wall time and stores it. s.mu is held.
+// end ends r with e at the wall time, stores it and files its scope's last
+// moving end. s.mu is held.
 func (s *Store) end(r *scheduler.Record, e scheduler.End) {
 	e.Reasons = slices.Clone(e.Reasons)
 	e.Facts = slices.Clone(e.Facts)
@@ -421,15 +522,55 @@ func (s *Store) end(r *scheduler.Record, e scheduler.End) {
 	r.EndedAt = time.Now()
 	r.Rev++
 	s.recs[r.ID] = *r
-	s.ended = append(s.ended, r.ID)
+	s.fileLastEnd(r)
 }
 
+// fileLastEnd holds r's scope's last moving end, dropping the oldest end
+// once the index would keep more than maxLastEnds scopes. s.mu is held.
+func (s *Store) fileLastEnd(r *scheduler.Record) {
+	if r.StartedAt.IsZero() ||
+		r.End.Result == scheduler.ResultCancelled || r.End.Result == scheduler.ResultInterrupted {
+		return
+	}
+	k := scheduler.ScheduledScope{Kind: r.Kind, Scope: r.Scope}
+	le := scheduler.LastEnd{At: r.EndedAt, Result: r.End.Result}
+	if old, ok := s.lastEnds[k]; ok && !le.Supersedes(old) {
+		return
+	}
+	s.lastEnds[k] = le
+	if len(s.lastEnds) <= maxLastEnds {
+		return
+	}
+	oldest, at := k, le.At
+	for scope, held := range s.lastEnds {
+		if held.At.Before(at) || (held.At.Equal(at) && scopeBefore(scope, oldest)) {
+			oldest, at = scope, held.At
+		}
+	}
+	delete(s.lastEnds, oldest)
+}
+
+// scopeBefore orders two scopes by Kind then Scope. It is the tie-break the
+// executor's own end bound uses, so at one instant every store drops the same
+// scope; ranging a map here would pick by iteration order instead.
+func scopeBefore(a, b scheduler.ScheduledScope) bool {
+	return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Scope, b.Scope)) < 0
+}
+
+// byKey answers the record holding the key of credential on row whose window
+// has not passed. s.mu is held.
 func (s *Store) byKey(credential, row, key string) (scheduler.Record, bool) {
+	now := time.Now()
 	for _, id := range s.order {
 		r := s.recs[id]
-		if k := r.Key; k != nil && k.Credential == credential && k.Row == row && k.Key == key {
-			return r, true
+		k := r.Key
+		if k == nil || k.Credential != credential || k.Row != row || k.Key != key {
+			continue
 		}
+		if k.Window > 0 && !k.Until.After(now) {
+			continue
+		}
+		return r, true
 	}
 	return scheduler.Record{}, false
 }

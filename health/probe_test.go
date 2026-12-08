@@ -38,6 +38,33 @@ func overlongName(t *testing.T) string {
 	return filepath.Join(t.TempDir(), strings.Repeat("a", 300))
 }
 
+// TestProbe_statFailureReasonHoldsNoPathPart pins L4 for the worst marker path
+// a caller can pass: the app name a service derives its marker from can hold a
+// credential, and the probe writes its reason to stderr, where a container
+// runtime records it. The reason names the operating system's cause and no part
+// of the path.
+func TestProbe_statFailureReasonHoldsNoPathPart(t *testing.T) {
+	t.Parallel()
+	const credential = "test-token-0123456789abcdef0123456789abcdef" // gitleaks:allow
+	// An overlong name fails Lstat with ENAMETOOLONG in a writable folder, so
+	// the reading is markerUnreadable rather than degraded, and it needs no
+	// unreadable folder: a permission fixture would silently pass as root.
+	p := filepath.Join(t.TempDir(), credential+strings.Repeat("a", 300))
+	code, reason := probeCheck(p)
+	if code != 1 {
+		t.Fatalf("probeCheck(overlong credential-shaped name) = %d, want 1", code)
+	}
+	if strings.Contains(reason, credential) {
+		t.Errorf("reason = %q, want the credential-shaped path segment absent", reason)
+	}
+	if strings.Contains(reason, p) || strings.Contains(reason, filepath.Dir(p)) {
+		t.Errorf("reason = %q, want no part of the marker path %q", reason, p)
+	}
+	if want := "unhealthy: marker stat failed: " + errnoText(t, lstatErr(t, p)); reason != want {
+		t.Errorf("reason = %q, want %q", reason, want)
+	}
+}
+
 func TestProbe_healthy(t *testing.T) {
 	t.Parallel()
 	if got := probeCode(markerAged(t, 0)); got != 0 {
@@ -60,8 +87,9 @@ func TestProbe_degraded(t *testing.T) {
 }
 
 // TestProbe_maxAge covers the opt-in freshness deadline: fresh markers pass,
-// stale ones fail with a reason naming the max-age, a non-positive deadline
-// disables the check, and absence keeps its own reason.
+// stale ones fail with a reason naming staleness and the marker's age and not
+// the deadline, a non-positive deadline disables the check, and absence keeps
+// its own reason.
 func TestProbe_maxAge(t *testing.T) {
 	t.Parallel()
 	t.Run("fresh_passes", func(t *testing.T) {
@@ -76,8 +104,11 @@ func TestProbe_maxAge(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("probeCheck(2h old, 1h deadline) = %d, want 1", code)
 		}
-		if !strings.Contains(reason, "stale") || !strings.Contains(reason, "1h0m0s") {
-			t.Errorf("reason = %q, want it to name staleness and the max-age", reason)
+		if !strings.Contains(reason, "stale") || !strings.Contains(reason, "2h0m0") || !strings.HasSuffix(reason, " old") {
+			t.Errorf("reason = %q, want it to name staleness and the marker's age", reason)
+		}
+		if strings.Contains(reason, "1h0m0s") || strings.Contains(reason, "max-age") {
+			t.Errorf("reason = %q, carries the deadline the caller set", reason)
 		}
 	})
 	t.Run("non_positive_disables", func(t *testing.T) {
@@ -123,7 +154,8 @@ func TestProbe_maxAge_boundary(t *testing.T) {
 }
 
 // TestProbe_statFailure_reason: a stat failure that is not absence exits 1
-// with a reason naming the stat error, never "marker absent".
+// with a reason naming the operating system's cause, never "marker absent",
+// and never the *fs.PathError text, which carries the marker path.
 func TestProbe_statFailure_reason(t *testing.T) {
 	t.Parallel()
 	p := overlongName(t)
@@ -135,8 +167,11 @@ func TestProbe_statFailure_reason(t *testing.T) {
 	if code != 1 {
 		t.Fatalf("probeCheck(overlong name) = %d, want 1", code)
 	}
-	if want := "unhealthy: marker stat failed: " + statErr.Error(); reason != want {
+	if want := "unhealthy: marker stat failed: " + errnoText(t, statErr); reason != want {
 		t.Errorf("reason = %q, want %q", reason, want)
+	}
+	if strings.Contains(reason, p) {
+		t.Errorf("reason = %q, want no part of the marker path %q: the probe writes it to stderr", reason, p)
 	}
 }
 
@@ -317,7 +352,7 @@ func TestInspectAndProbeCannotDisagree(t *testing.T) {
 		// prints 0.002s; truncating or rounding to nearest prints 0.001s.
 		"stale": {
 			marker: aged(2*time.Hour + 1200*time.Microsecond), opts: []ProbeOption{WithMaxAge(time.Hour)}, wantExit: 1,
-			wantReason: "unhealthy: marker stale: 2h0m0.002s old exceeds max-age 1h0m0s",
+			wantReason: "unhealthy: marker stale: 2h0m0.002s old",
 		},
 		"aged but unarmed": {marker: aged(100 * time.Hour)},
 		"absent": {
@@ -350,29 +385,29 @@ func TestInspectAndProbeCannotDisagree(t *testing.T) {
 	}
 }
 
-// A stale reading's reason prints the age rounded up to the millisecond and
-// the max-age as armed, so a stale marker never reads as two equal durations.
-func TestFreshness_ReasonStaleShowsAgeAboveMaxAge(t *testing.T) {
+// A stale reading's reason prints the marker's age rounded up to the
+// millisecond, and never the deadline the caller armed, which is its own
+// configuration.
+func TestFreshness_ReasonStalePrintsTheAgeAlone(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		want        string
-		age, maxAge time.Duration
+		want string
+		age  time.Duration
 	}{
-		"sub-second":                  {"unhealthy: marker stale: 1.7s old exceeds max-age 1.5s", 1700 * time.Millisecond, 1500 * time.Millisecond},
-		"sub-second over whole hours": {"unhealthy: marker stale: 13h0m0.4s old exceeds max-age 13h0m0s", 13*time.Hour + 400*time.Millisecond, 13 * time.Hour},
-		"one nanosecond over":         {"unhealthy: marker stale: 13h0m0.001s old exceeds max-age 13h0m0s", 13*time.Hour + time.Nanosecond, 13 * time.Hour},
-		"rounds up, not to nearest":   {"unhealthy: marker stale: 2h30m1.235s old exceeds max-age 2h0m0s", 2*time.Hour + 30*time.Minute + 1234321*time.Microsecond, 2 * time.Hour},
-		"sub-millisecond max-age":     {"unhealthy: marker stale: 1ms old exceeds max-age 500\u00b5s", 700 * time.Microsecond, 500 * time.Microsecond},
+		"sub-second":                  {"unhealthy: marker stale: 1.7s old", 1700 * time.Millisecond},
+		"sub-second over whole hours": {"unhealthy: marker stale: 13h0m0.4s old", 13*time.Hour + 400*time.Millisecond},
+		"one nanosecond over":         {"unhealthy: marker stale: 13h0m0.001s old", 13*time.Hour + time.Nanosecond},
+		"rounds up, not to nearest":   {"unhealthy: marker stale: 2h30m1.235s old", 2*time.Hour + 30*time.Minute + 1234321*time.Microsecond},
+		"sub-millisecond age":         {"unhealthy: marker stale: 1ms old", 700 * time.Microsecond},
 		// time.Time.Sub clamps an age past about 292 years to maxDuration,
 		// whose last partial millisecond has no whole one above it.
-		"saturated age does not wrap":      {"unhealthy: marker stale: 2562047h47m16.854775807s old exceeds max-age 1h0m0s", maxDuration, time.Hour},
-		"last partial millisecond":         {"unhealthy: marker stale: 2562047h47m16.854775807s old exceeds max-age 1h0m0s", maxDuration - maxDuration%time.Millisecond + 1, time.Hour},
-		"saturated age, saturated max-age": {"unhealthy: marker stale: 2562047h47m16.854775807s old exceeds max-age 2562047h47m16.854775806s", maxDuration, maxDuration - 1},
+		"saturated age does not wrap": {"unhealthy: marker stale: 2562047h47m16.854775807s old", maxDuration},
+		"last partial millisecond":    {"unhealthy: marker stale: 2562047h47m16.854775807s old", maxDuration - maxDuration%time.Millisecond + 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if got := (freshness{state: markerStale, age: tc.age, maxAge: tc.maxAge}).reason(); got != tc.want {
-				t.Errorf("reason(age %s, max-age %s) = %q, want %q", tc.age, tc.maxAge, got, tc.want)
+			if got := (freshness{state: markerStale, age: tc.age}).reason(); got != tc.want {
+				t.Errorf("reason(age %s) = %q, want %q", tc.age, got, tc.want)
 			}
 		})
 	}

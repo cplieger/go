@@ -2,17 +2,17 @@
 
 This guide is for the developer of an app that serves its HTTP API with httpwire and renders its clients with wiregen. It settles how that API layer is laid out. It covers where routes are declared, what a handler does and how error codes are declared. It also covers which writes need an idempotency key, how the HTTPS and HTTP ports treat a request, how host-only acts are served, which clients an app ships, how a second API is added and how the API is tested.
 
-It covers the mechanics only. Every security rule is a rule of the [security standard for apps built on access][std], cited here by its number, and this guide does not restate it. Rule numbers are those of access commit `7dfd6f6`. The binder's own contract is in [binder.md](binder.md), the wire's in [wire.md](wire.md) and the test helpers' in [testing.md](testing.md).
+It covers the mechanics only. Every security rule is a rule of the [security standard for apps built on access][std], cited here by its number, and this guide does not restate it. Rule numbers are those of access commit `446302f`. The binder's own contract is in [binder.md](binder.md), the wire's in [wire.md](wire.md) and the test helpers' in [testing.md](testing.md).
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as described in [BCP 14][rfc8174] when they appear in capitals. Each rule gives the instruction, its reason, the published practice it rests on, and the API that implements it. A rule that names no API is one the app carries out in its own code.
 
 ## Which tag carries what
 
-httpwire is in its v1.0.0 dev series, and several rules here depend on a tag that has not shipped yet. "This release" means the response-ownership tag, the next after `httpwire/v1.0.0-dev.20`, which an app adopts with the wiregen release that pins it. This guide names each unshipped tag by what it ships, not by a version it does not yet have, and each name gives way to its version once that tag ships. The tags this guide names are these:
+httpwire is in its v1.0.0 dev series, and several rules here depend on a tag that has not shipped yet. "This release" means the response-ownership tag, the next after `httpwire/v1.0.0-dev.22`, which an app adopts with the wiregen release that pins it. This guide names each unshipped tag by what it ships, not by a version it does not yet have, and each name gives way to its version once that tag ships. The tags this guide names are these:
 
-- **v1.0.0-dev.17**, the server half: strict request reading, each row's security schemes, and the expected-account check (`Account-Expect`, `Account-Hint`, `account_mismatch`). From it, `New` refuses every `Keyed` row. v1.0.0-dev.18 pins httpserver/v2 back to its v2.0.0-dev.16, and v1.0.0-dev.19 pins sealed v1.0.0-dev.6, whose commit names key-file durability, so an app on that series adopts dev.20, which keeps both pins, rather than dev.17. This release requires sealed v1.1.0-dev.1, which carries that fix and sorts above the sealed v1.0.0 that lacks it.
+- **v1.0.0-dev.17**, the server half: strict request reading, each row's security schemes, and the expected-account check (`Account-Expect`, `Account-Hint`, `account_mismatch`). From it, `New` refuses every `Keyed` row. v1.0.0-dev.18 pins httpserver/v2 back to its v2.0.0-dev.16, and v1.0.0-dev.19 pins sealed v1.0.0-dev.6, whose commit names key-file durability, so an app adopts dev.20, which keeps both pins, rather than dev.17. `go list -m github.com/cplieger/go/sealed` must report that version or a later dev release that carries it, such as v1.1.0-dev.1, which httpwire v1.0.0-dev.22 pins, since sealed v1.0.0 sorts above v1.0.0-dev.6 and lacks the fix.
 - **The response-ownership tag**, this release: the guard and the hold as values, the catalog built in one call from each library's code set and the app's, with each retryable code's delay, no outage gate, no per-row `HTTPS` flag, each row's own person-action names, `outcome_unknown` on any write that may have run, the If-Match tag as the store's opaque string, enum and union types that state their members in Go, a bodiless 202 on a JSON row, and one binder-owned writer.
-- **The Keyed tag**: `Keyed` rows start again, under the replay-record design 2.2 and 2.4 describe.
+- **The Keyed tag**: `Keyed` rows start again, under the replay-record design 2.2 and 2.4 describe, and the code `action_unresolved` (4.7) joins the built-in catalog.
 - **The person-actions-and-resend tag**: a write's resend class, and the wrapping binding.
 - **The upgrade tag**, an additive tag after the person-actions-and-resend tag: upgrade rows (section 11).
 
@@ -24,19 +24,42 @@ A rule that a later tag brings names that tag and names no API that is not yet o
 
 Every route of the app's product API MUST be one row of one `httpwire.Table`, declared in the package `internal/wirespec`. Each further contract, such as the admin socket (section 6) or a second API (section 11), MUST be a table of its own. A row is named `<area>.<verb>`, for example `jobs.start`, and httpwire binds the handlers to the table at run time. A read is a `GET` row and MUST NOT change state. A custom action with side effects is a `POST` row, and a write that replaces a resource's state is a `PUT` row.
 
-One declaration gives the router, the access checks, the document and the generated clients a single source, so they cannot disagree. The `<area>.<verb>` name is a design choice, and wiregen writes it into the document as the row's `operationId`.
+A row's name MUST be its area, any further dotted segments, then its verb, each segment in lowercase snake case, such as `runners.stop_now`. A row whose verb is reserved MUST have that verb's shape:
 
-- Rests on: [Zalando rule 100][z100], API first. [AIP-136][aip136] and [RFC 9110 section 9.2.1][rfc9110-safe] for the methods.
-- API: [`httpwire.Table`][Table], [`httpwire.Endpoint`][Endpoint] with `Name`, `Method` and `Path`, [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream].
+| Verb | Shape |
+| --- | --- |
+| `list` | a `GET` row with `List` set |
+| `get` | a `GET` row that answers one resource |
+| `create` | a `POST` row that answers 201 with `Location` |
+| `save` | a `PUT` row under `If-Match` (4.2) |
+| `delete` | a `DELETE` row |
+| `start` | a `POST` row that answers 202, with `409 job_running` in its error union |
+| `cancel` | a `POST` row |
+
+Any other verb makes the row a custom method: a `GET` row when it only reads, otherwise a `POST` row, never a `PUT` or `DELETE` row. A custom method's path MUST end in one segment that is its verb with each `_` written as `-`, so `runners.stop_now` is `POST /api/v1/runners/{id}/stop-now`. A `GET` custom method ends in its verb the same way.
+
+One declaration gives the router, the access checks, the document and the generated clients a single source, so they cannot disagree. The `<area>.<verb>` name is a design choice, and wiregen writes it into the document as the row's `operationId`. A reserved verb tells a client and a reviewer the row's method and answer from its name alone. AIP-136 ends a custom method's path in `:verb`; the path segment in its place is a design choice.
+
+- Rests on: [Zalando rule 100][z100], API first. [AIP-136][aip136] and [RFC 9110 section 9.2.1][rfc9110-safe] for the methods. [Zalando rule 129][z129] for kebab-case path segments.
+- API: [`httpwire.Table`][Table], [`httpwire.Endpoint`][Endpoint] with `Name`, `Method`, `Path` and `List`, [`httpwire.New`][New], [`httpwire.Bind`][Bind], [`httpwire.BindProducer`][BindProducer] for `Raw` and `Redirect` rows and [`httpwire.BindStream`][BindStream]. On this release [`httpwire.Derive`][Derive] refuses a name that is not two or more dotted segments of a lowercase letter then letters and digits, so it refuses a `_` and accepts a capital after a segment's first letter, and it checks no verb's shape. Until httpwire's Keyed tag accepts `_` and checks the shapes, each segment is one lowercase word.
 
 ### 1.2 Generate from the derived table, commit the document and let CI diff it
 
-wiregen MUST render the TypeScript client and the contract's OpenAPI document, `docs/openapi.json` for the product table, from the table as `httpwire.Derive` returns it. The app MUST commit both, and its CI MUST regenerate them and fail on any difference. The app MUST pass each table's own committed document to its `httpwire.New` through `httpwire.WithSchema`, never another table's document. A row MUST NOT declare custom request headers through `Endpoint.Headers` while wiregen cannot generate them: this wiregen release refuses such a row.
+wiregen MUST render the TypeScript client and the contract's OpenAPI document from the table as `httpwire.Derive` returns it. The product table's document is `docs/openapi.json`, and each other table's document, such as the admin socket's or a second API's, sits beside it in `docs/` under its own name. The TypeScript client goes in `web/src/api/`. The app MUST commit both, and its CI MUST regenerate them and fail on any difference. The app MUST pass each table's own committed document to its `httpwire.New` through `httpwire.WithSchema`, never another table's document. A row MUST NOT declare custom request headers through `Endpoint.Headers` while wiregen cannot generate them: this wiregen release refuses such a row.
 
 The document is rendered from the same Go types the handlers use, so a diff is the only way the two can drift, and CI catches it before release. wiregen refuses a table that has not been through `Derive`, since only the derived table carries the catalog and each row's error union.
 
 - Rests on: [Zalando rules 101][z101] and [192][z192], a specification kept in version control and published.
-- API: [`httpwire.Derive`][Derive], [`wiregen.Registry`][Registry] with `Table` and `OpenAPI`, [`Registry.Generate`][Generate], [`wiregen.WithTSDir`][WithTSDir], [`wiregen.WithOpenAPIFiles`][WithOpenAPIFiles], [`httpwire.WithSchema`][WithSchema].
+- API: [`httpwire.Derive`][Derive], [`wiregen.Registry`][Registry] with `Table` and `OpenAPI`, [`Registry.Generate`][Generate], [`wiregen.WithTSDir`][WithTSDir] set to `web/src/api`, [`wiregen.WithOpenAPIFiles`][WithOpenAPIFiles], [`httpwire.WithSchema`][WithSchema].
+
+### 1.3 Serve the product API under `/api/v1` and carry its version in `Wire-Version`
+
+The product table's `Prefix` MUST be `/api/v1`, unchanged across the app's major versions, and the API's version MUST travel only in `Wire-Version` (10.2), never in the path. An answer that a cache may store and whose content depends on the request's `Wire-Version` MUST carry `Vary: Wire-Version`. A reverse proxy in front of the app MUST pass `Wire-Version` through unchanged in both directions.
+
+A fixed prefix keeps every link and stored URL valid across a major change, for the reason section 11 gives. Without `Vary`, a cache could serve an answer built for one document to a client built against another. A proxy that drops the header makes every keyed write answer `wire_mismatch` (409).
+
+- Rests on: [Zalando rules 113][z113] and [115][z115], no URL versioning. [RFC 9110 section 12.5.5][rfc9110-vary] for `Vary`.
+- API: [`Table.Prefix`][Table] and [`httpwire.WireVersion`][WireVersion]. httpwire sets `Wire-Version` and `Cache-Control: no-store` on every answer of a table, so no row's answer is stored by a cache and none needs `Vary`. The `Vary` rule binds an answer the app serves outside its tables.
 
 ## 2. Handlers and the domain owner
 
@@ -68,7 +91,7 @@ For a write whose effect lands outside the app and whose repeat would create a s
 
 The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8. When a job carries the outside write, the job's record holds the confirmed or unresolved outcome with its recovery action, and the start answers as the [jobs guide][jobs] says.
 
-A resend MUST NOT send that intent again, and a resend of an unresolved flow returns its recorded state and recovery action. After a restart, the app MUST resume outstanding work from its committed state.
+A resend MUST NOT send that intent again, and a resend of an unresolved flow returns its recorded state and recovery action. Where the write is a person's press that 4.7 covers, a further press under a new intent is refused `action_unresolved`, whose `action_id` names the row that holds that state and its recovery action. A same-key resend on a `Keyed` row is answered by httpwire from its key and never reaches the domain owner: it replays the kept answer when the first run kept one (2.2), such as a job start's receipt, waits for a first run still in flight (2.4), and otherwise answers `outcome_unknown` again. After a restart, the app MUST resume outstanding work from its committed state.
 
 The upstream can act before the app records anything, so a kept answer alone cannot make an outside write safe to repeat.
 
@@ -81,7 +104,7 @@ On a `Keyed` row, the replay record MUST be bound to the credential identity the
 
 A new sign-in or a restarted command is a new intent. A client that cannot reproduce the first attempt, with the same credential, key and request, MUST read the outcome before it acts again, never resend under another credential.
 
-A `Keyed` row's kept answer MUST be a receipt or a kept refusal ([security standard rule 3.15][std]). A success answer's receipt is the new item's ids, its status and its revision, never the object's data. A job start's receipt is the job at admission, as the [jobs guide][jobs] defines it. The client reads the object through its read row. A refusal of a resend discloses no kept data and performs no write. A replay skips the handler, so the owner's object check is not repeated for a resend inside the row's window: an app whose object access must end inside the window revokes the credential or its scope. An answer that carries one-time material is marked `ShownOnce` and is never `Keyed`, and access's resend class for its row applies (4.6).
+A `Keyed` row's kept answer MUST be a receipt or a kept refusal ([security standard rule 3.15][std]). A success answer's receipt is the new item's ids, its status and its revision, never the object's data. A job start's receipt is the job at admission, as the [jobs guide][jobs] defines it. The client reads the object through its read row. A refusal of a resend discloses no kept data and performs no write. A replay skips the handler, so the owner's object check is not repeated for a resend inside the row's window: an app whose object access must end inside the window revokes the credential or its scope. An answer that carries one-time material is marked `ShownOnce` and is never `Keyed` ([security standard rule 3.15][std]), and access's resend class for its row applies (4.6).
 
 A record keyed by the row and key alone would hand one caller's result to another caller, or one request's result to a different request. A kept answer holding object data could show a caller data their current rights no longer allow. A receipt shows that credential nothing beyond what it already received for that request.
 
@@ -94,9 +117,11 @@ A record keyed by the row and key alone would hand one caller's result to anothe
 
 Each owner package MUST declare its sentinel errors and their codes as one `httpwire.Owner`. `internal/wirespec` imports the owners and assembles the rows. An owner package MUST NOT import `internal/wirespec` or `internal/wire`. It imports httpwire for its `Owner` declaration and its code types.
 
-A code then lives beside the error that causes it, and the domain stays free of routes and handlers.
+A code MUST be `<area>_<condition>` in lowercase snake case, where the area is the owning package or domain noun and the condition is a state, such as `job_running`. No code carries the app's name as a prefix. A library's codes carry its area, such as `auth_` and `job_`. httpwire's own transport codes, such as `wire_mismatch` and `idempotency_key_invalid`, carry no `httpwire_` area.
 
-- API: [`httpwire.Owner`][Owner] with `Name`, `Sentinels`, `Outside` and `Codes`, [`httpwire.OwnerCode`][OwnerCode]. [`httpwiretest.Sentinels`][Sentinels] fails the owner's test when a sentinel has no code.
+A code then lives beside the error that causes it, and the domain stays free of routes and handlers. A code named for its owner and state reads the same in every app that answers it.
+
+- API: [`httpwire.Owner`][Owner] with `Name`, `Sentinels`, `Outside` and `Codes`, [`httpwire.OwnerCode`][OwnerCode]. The catalog refuses a code that is not one or more of `a` to `z`, `0` to `9` and `_`; the area and the condition are the app's to choose. [`httpwiretest.Sentinels`][Sentinels] fails the owner's test when a sentinel has no code.
 
 ### 3.2 List the owners each row reaches, and give every retryable 503 its delay
 
@@ -132,6 +157,8 @@ Every error answer MUST be httpwire's envelope, served as `application/json`. A 
 | `reason`, `fields`, `retry_after_ms`, `upstream`, `detail` | extension members |
 
 A code whose refusal carries facts, such as the ids of the accounts a credential is in use by, MUST declare one struct type as its detail in the catalog. httpwire then refuses to answer that code with a detail of another type, and the envelope carries the value as `detail`.
+
+Each entry of `fields` carries a field code in `code`, a vocabulary of its own that httpwire owns, never a wire code from the catalog. On this release the binder and the schema check answer `malformed`, `required`, `unknown`, `enum`, `union`, `range` and `pattern`, and a wire type's `Refusal` method names its own ([binder.md](binder.md)). From the response-ownership tag `pattern` is answered only for a declared header value outside visible ASCII and spaces, and a `,string` integer or an integer map key that is not one decimal spelling answers `malformed`. A length bound answers `range`.
 
 One envelope for every answer lets a client decode any refusal with one function, and a declared detail type gives the document and the tests a shape to check.
 
@@ -187,7 +214,7 @@ A server-assigned create whose duplicate the owner can see and remove, that expi
 
 ### 4.4 Never resend a write automatically
 
-A client MUST NOT resend a write on its own, except the one retry 10.2 allows a command a person or a client ran. A write that may have run, because no answer came or the answer is `outcome_unknown`, MUST be shown to the person once as "may have run". A resend is the choice of the person or client, and it MUST reuse the same credential, key and request, inside the row's window. After the window has passed, a client MUST NOT resend it silently. The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8.
+A client MUST NOT resend a write on its own, except the one retry 10.2 allows a command a person or a client ran. A write that may have run, because no answer came or the answer is `outcome_unknown`, MUST be shown to the person once as "may have run". A person's act that 4.7 covers is shown as in progress instead. A same-key resend of it is answered from its key (2.3) and sends nothing, and a further press is refused `action_unresolved` (4.7) until the act settles or its bound passes. A resend is the choice of the person or client, and it MUST reuse the same credential, key and request, inside the row's window. After the window has passed, a client MUST NOT resend it silently. The gate's half of the call, judging the write's result apart from the gate's health and the two kinds of write that need no intent, is the [callgate guide][upstreams]'s section 8.
 
 A key makes an automatic resend safe on paper, but a person who sees "may have run" can check first, and a resend after the window would run the write again.
 
@@ -209,6 +236,15 @@ Each of access's account rows has one of five resend classes: `replaces_secret`,
 A resend of a single-use answer or of a session rotation would hand out one-time material twice.
 
 - API: none in this release. From the person-actions-and-resend tag a row declares its resend class, and the document publishes it.
+
+### 4.7 Refuse a further press while an outside act is unresolved
+
+While an object has an outside act whose outcome is unresolved, as the [callgate guide][upstreams]'s rule 8 defines it, the domain owner MUST answer `action_unresolved` (409) to a further press on that object of any act that keeps a row, and send nothing. The code is answered with no effect. Its detail carries `action_id`, the unresolved act's row, and `since`, the time of the press the row waits on. The answer MAY carry `Retry-After`, set to the time left in the act's bound, after which the block ends. The client reads the act's row and shows the act as in progress, never as an error, in the web UI's own words (3.5). The callgate guide's rule 8 lists what that line says. A same-key resend on a `Keyed` row never reaches the domain owner: httpwire answers it from its key (2.3).
+
+A person who sees no answer presses again, and a second send of a write that takes no key can make a second effect. The refusal sends nothing, so a second tab or a reload cannot repeat the write. A 409 says the request conflicts with the target's current state, and the unresolved act is that state.
+
+- Rests on: [RFC 9110 section 15.5.10][rfc9110-409], 409 Conflict. The block itself is a design choice, the callgate guide's.
+- API: none in this release. From the Keyed tag the code `action_unresolved` (409) is in httpwire's built-in catalog with its `NoEffect` flag and its detail `action_id` and `since`.
 
 ## 5. Who a row admits
 
@@ -330,13 +366,13 @@ The protocol's clients cannot be changed to send httpwire's headers or read its 
 
 ## 9. Wire types
 
-Wire types, the request and response types of the rows, MUST live in a leaf package, `internal/wire`, which imports no other package of the app. Owners and rows are assembled in `internal/wirespec` (3.1). A second table's wire types MUST live in that contract's own package.
+Wire types, the request and response types of the rows, MUST live in a leaf package, `internal/wire`, which imports no other package of the app. Owners and rows are assembled in `internal/wirespec` (3.1). A second table's wire types MUST live in that contract's own package. Every JSON member and query parameter MUST be snake_case, such as `retry_after_ms`. An HTTP header name keeps its HTTP case, such as `Wire-Version`.
 
-wiregen reads registered types from source and cannot load `package main`, so the types must sit in an importable package, and `internal/` keeps them private to the module.
+wiregen reads registered types from source and cannot load `package main`, so the types must sit in an importable package, and `internal/` keeps them private to the module. One case for every member lets each client read every answer the same way.
 
 An enum type MUST list its members in `Values() []string`, and a tagged union's struct MUST name its tag and each case's type in `Cases()`. The binder checks a value against them, answering the field codes `enum` (in a path, `invalid_path`) and `union`, and `Derive` refuses a `Values` or `Cases` its type cannot decode. The Go type and its methods are the only request check, and the document's `enum` and `oneOf` come from them.
 
-- Rests on: [Organizing a Go module][golayout] for `internal/`.
+- Rests on: [Organizing a Go module][golayout] for `internal/`. [Zalando rules 118][z118] and [130][z130] for snake_case members and query parameters, and [132][z132] for header names.
 - API: [`wiregen.Registry`][Registry]. A `,string` integer member or an integer map key that is not one decimal spelling answers the field code `malformed`.
 
 ## 10. Clients outside the browser
@@ -457,19 +493,22 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 
 ## Reviewer checklist
 
-- Every route is a row of its contract's table, the product table in `internal/wirespec`, named `<area>.<verb>`, and no `GET` row changes state (1.1).
-- wiregen generates from `httpwire.Derive`'s table, CI regenerates the TypeScript client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema`, and no row declares `Headers` (1.2).
+- Every route is a row of its contract's table, the product table in `internal/wirespec`, and no `GET` row changes state (1.1).
+- Each row is named area, further segments, then verb, in lowercase snake case, a reserved verb has its shape, any other verb is a `GET` or `POST` custom method, and a custom method's path ends in its verb with `-` for `_` (1.1).
+- wiregen generates from `httpwire.Derive`'s table, the product document is `docs/openapi.json` with each other table's document beside it under its own name, the TypeScript client is in `web/src/api/`, CI regenerates the client and each document and fails on a difference, each `New` gets its own table's document through `WithSchema`, and no row declares `Headers` (1.2).
+- The product table's prefix is `/api/v1`, the version travels only in `Wire-Version`, a cacheable answer outside the tables that depends on it carries `Vary: Wire-Version`, and the proxy passes the header through unchanged (1.3).
 - No handler opens a transaction or calls an upstream, and every adapter error is translated before it leaves the owner (2.1).
 - A keyed write's replay record commits in the effect's transaction through `KeepAnswer` and is kept for the row's window across a restart, unless each row's own state refuses a resend after one, and the app passes its own store (2.2).
 - A replay record is bound to the credential identity, row, key and request, each key and session is named by its id prefixed by its kind, never a secret, a resend passes the guard, class and scope and expected-account checks before a replay, a kept answer is a receipt or a kept refusal, object access that must end inside the window ends by revoking the credential or its scope, and no `ShownOnce` row is keyed (2.4).
 - An outside write whose repeat makes a second effect commits its intent before dispatch, never dispatches it twice, answers `outcome_unknown` on a keyed row or after an unknown store commit, or records an unresolved state on its own row or job when it cannot tell, and resumes from committed state after a restart (2.3).
-- Each owner package declares its own codes and imports neither `internal/wirespec` nor `internal/wire` (3.1).
+- Each owner package declares its own codes, named `<area>_<condition>` with no app prefix, and imports neither `internal/wirespec` nor `internal/wire` (3.1).
 - Each row lists the owners it reaches, a store outage reaches the wire through `Owners`, every retryable 503 the app's own code answers has its delay in its catalog entry, and the tests check `Retry-After` on every retryable 503 the rows can answer (3.2). The app has one catalog, built in one `NewCatalog` call (3.3).
 - Refusals are read with `DecodeEnvelope`, no client branches on `message`, a code that carries facts declares its detail type, and the web UI words each code itself (3.4, 3.5).
 - Each write states what a repeat can change (4.1) and is safe by shape unless 4.3 keys it, and a job start is keyed as its kind declares (4.2, 4.3). A save under a revision compares `Call.IfMatch` in its transaction and answers `stale_version` (4.2).
 - No client resends a write automatically beyond 10.2's one retry, and a "may have run" write is shown once (4.4).
 - A start's client reads the job list, or the row that records the outcome, after an ambiguous answer (4.5).
 - access's rows keep their resend classes (4.6).
+- A further press on an object with an unresolved outside act answers `action_unresolved` (409) with `action_id` and `since` and sends nothing, and the web UI shows the act as in progress, never as an error (4.7).
 - Each row declares its route kind; a whole-row person action sets `PersonOnly` and `RecentAuth`, a mixed row lists `PersonActions` and calls `RequirePerson`, and a person-only row says why (5.1).
 - The app serves the HTTPS port and the HTTP port. Each trusted-proxy entry is one address only the proxy sends from, never a range or a gateway, and never loopback in an app that runs jobs or commands for a person; an entry equal to the app's default gateway, compared unmapped, is refused at each save, and at start or after an interface change makes the whole setting broken, so no proxy is trusted. On the HTTP port a credential counts only from a trusted peer with one `X-Forwarded-Proto: https` field, save a protocol surface's own credential from a direct private or loopback peer (8.2), any other credential is refused, a `GET` or `HEAD` from a direct peer with no body, no `Authorization`, none of the app's cookies and no credential query parameter is redirected with 308 to the matched authority-list entry at the HTTPS port, a request from a trusted peer that counts as plain gets 400 naming the `X-Forwarded-Proto` fix, no answer to a plain request carries HSTS, a plain write gets 403 `auth_https_required`, every other request is refused, and the app's documentation describes both proxy setups and the break-glass fingerprint check (5.2).
 - A third party's return, other than access's sign-on callback, is a `Public` `GET` landing plus a same-origin `POST` (5.3).
@@ -477,7 +516,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - No row writes a reconciler's object, and secret responses follow the standard (7).
 - Everything the UI does is a row with its real principal, the only surfaces outside the tables are those 8.1 lists, and each offline command says why it is offline (8.1).
 - A surface whose wire an outside protocol fixes sits on the product listener behind the API's ingress controls, takes only its own credential, sets its two headers and pins its bad-credential answer (8.2).
-- Wire types are in `internal/wire`, owners and rows are assembled in `internal/wirespec`, and a second table's types are in its own package (9).
+- Wire types are in `internal/wire`, owners and rows are assembled in `internal/wirespec`, a second table's types are in its own package, and every JSON member and query parameter is snake_case (9).
 - The CLI is hand-written and decodes errors with `DecodeEnvelope` (10.1).
 - A Go client of keyed writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and retries at most once before any answer.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, the CLI and other clients the app ships send their version in the client header, and an app with clients it does not ship never requires that header (10.3).
@@ -487,7 +526,7 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
 - The tests run `Contract` on each table and `Sentinels` in each owner package (13.3).
 
-[std]: https://github.com/cplieger/access/blob/7dfd6f6/docs/app-security-standard.md
+[std]: https://github.com/cplieger/access/blob/446302f/docs/app-security-standard.md
 [jobs]: https://github.com/cplieger/go/blob/dev/scheduler/docs/app-jobs.md
 [store]: https://github.com/cplieger/bolttable/blob/dev/docs/app-store.md
 [upstreams]: https://github.com/cplieger/go/blob/dev/callgate/docs/app-upstreams.md
@@ -498,8 +537,10 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [rfc9110-safe]: https://www.rfc-editor.org/rfc/rfc9110#section-9.2.1
 [rfc9110-idem]: https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2
 [rfc9110-ra]: https://www.rfc-editor.org/rfc/rfc9110#section-10.2.3
+[rfc9110-409]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.10
 [rfc9110-412]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.13
 [rfc9110-426]: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.22
+[rfc9110-vary]: https://www.rfc-editor.org/rfc/rfc9110#section-12.5.5
 [rfc9110-host]: https://www.rfc-editor.org/rfc/rfc9110#section-7.2
 [rfc7239]: https://www.rfc-editor.org/rfc/rfc7239#section-8.1
 [mdn-xfp]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-Proto
@@ -516,6 +557,10 @@ An unkeyed write whose store commit is unknown answers `outcome_unknown` through
 [z101]: https://opensource.zalando.com/restful-api-guidelines/#101
 [z113]: https://opensource.zalando.com/restful-api-guidelines/#113
 [z115]: https://opensource.zalando.com/restful-api-guidelines/#115
+[z118]: https://opensource.zalando.com/restful-api-guidelines/#118
+[z129]: https://opensource.zalando.com/restful-api-guidelines/#129
+[z130]: https://opensource.zalando.com/restful-api-guidelines/#130
+[z132]: https://opensource.zalando.com/restful-api-guidelines/#132
 [z151]: https://opensource.zalando.com/restful-api-guidelines/#151
 [z192]: https://opensource.zalando.com/restful-api-guidelines/#192
 [z229]: https://opensource.zalando.com/restful-api-guidelines/#229

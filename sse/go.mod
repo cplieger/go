@@ -1,9 +1,10 @@
-module github.com/cplieger/go/sse/v2
+module github.com/cplieger/go/sse/v3
 
 go 1.27.4
 
 require (
-	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16
+	github.com/cplieger/go/errcode v1.0.0-dev.2
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.2
 	github.com/cplieger/go/textsafe v1.1.0
 	pgregory.net/rapid v1.3.0
 )

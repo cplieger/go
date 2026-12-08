@@ -47,7 +47,7 @@ final, err := trigger.Submit(ctx, "/run/myapp/trigger.sock", payload{Repos: repo
 ## Guarantees
 
 - The queue rejects a request at once when it is full or closing, with `ErrFull` or `ErrClosed`. Their messages travel the wire as the rejection reason.
-- An accepted job gets exactly one result. `Execute` finishes jobs received after shutdown with `CancelledReason` instead of dropping them. It also delivers a panicking run's failure result before the panic continues, so a waiting client is never stranded.
+- An accepted job gets exactly one result. `Execute` finishes jobs received after shutdown with `CancelledReason` instead of dropping them. It also delivers a panicking run's failure result, `PanickedReason`, before it panics with a `*PanicError`, so a waiting client is never stranded. The `*PanicError` message is fixed, so crash output renders no part of a payload. A caller that recovers reads the run's own panic value with `PanicError.Value()`.
 - `Execute` is optional. A daemon whose executor policy differs writes its own loop of about 7 lines. Examples are running jobs outside the shutdown context, halting admission on an app state, or using its own cancellation wording.
 - The server never logs payload contents, because a forwarded environment can carry secrets. The `OnAccepted` and `OnRejected` hooks let your app log acceptance and rejection in its own words.
 - What a job does, how its result maps to health and the wording of lifecycle log lines stay in your app.
@@ -69,7 +69,7 @@ A request line is capped at 8 MiB, and a client has 30 seconds after connecting 
 
 ## Client errors
 
-`Submit` blocks for the whole queue wait plus the run, and has no read deadline. Cancel its context to stop waiting. A non-nil error wraps one of these values, or is the context's own error:
+`Submit` blocks for the whole queue wait plus the run, and has no read deadline. Cancel its context to stop waiting. A non-nil error is the context's own error, or an `*Error` that wraps one of these values. Its message names the operation and the operating system's reason, never the socket path, which `Error.Path()` answers:
 
 - `ErrUnreachable` means no daemon accepted within 5 seconds. The container may be down, or the exec user cannot open the socket's private directory.
 - `ErrSend` means the request could not be written.

@@ -2,6 +2,12 @@
 
 This page lists, newest first, what each breaking release of httpserver asks you to change. Do the edits of every release between your version and the new one, oldest first. The move from v1 is the README's [Moving from v1](../README.md#moving-from-v1) list.
 
+## Upgrading to v3.0.0-dev.4
+
+`OpsConfig` has a third required handler, `Readyz`, which answers `GET` and `HEAD` on `/readyz` beside `/healthz` and `/metrics` and logs at Debug as they do. `ListenOps` refuses a nil `Readyz` as it refuses a nil `Metrics` or `Healthz`, even with the listener off, so an alert rule or an orchestrator probe reading `/readyz` never meets a 404. One edit:
+
+1. Set `OpsConfig.Readyz` in every `ListenOps` call. It answers 200 once your app's own prerequisites are open and, where the app has one, its product listener serves, and 503 again from that listener's `WithPreDrain` hook, because the product listener stops serving when the drain starts while `/readyz` still answers; an app with nothing to wait on passes a handler that answers 200, such as `http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})`. Do not fail it when an upstream your app calls is unreachable: a readiness probe that tracks an upstream flaps on an outage your app cannot fix and takes it out of service for someone else's failure. [The ops listener](server.md#the-ops-listener) has an example.
+
 ## Upgrading to v3.0.0-dev.2
 
 The error-code types now come from [`errcode`](https://pkg.go.dev/github.com/cplieger/go/errcode), so a worker, a chart reader or any other non-HTTP holder can carry a code without depending on this module, and every service that answers one agrees on which tokens are codes. Nothing changes about which codes httpserver accepts, about any code string or about the wire format. Every symbol keeps its name and its value, so a call site that passes a string literal needs no edit. Three edits:
@@ -10,7 +16,7 @@ The error-code types now come from [`errcode`](https://pkg.go.dev/github.com/cpl
 2. Rewrite `httpserver.ErrorCode` as `errcode.Code`. It is a defined string type with the same grammar, so a raw string converts with `errcode.Code(s)` at no run-time cost.
 3. Rewrite `httpserver.CodeSpec` as `errcode.Spec`, which keeps the same `Remediation`, `Status` and `NoEffect` fields. A `map[httpserver.ErrorCode]httpserver.CodeSpec` becomes a `map[errcode.Code]errcode.Spec`, which is what `CodeSpecs`, `imagecache.CodeSpecs` and `httpservertest.CheckCodeSpecs` now take.
 
-Two further changes ask for no mechanical edit. `errcode.Code.Valid` is now the one copy of the code grammar, and it accepts a digit or an underscore in any position, so a hand-written copy of your own can go in favour of it. And `httpservertest.CheckCodeSpecs` counts any `errcode.Code` a package writes rather than only httpserver's former type, so a service whose own code type is already `errcode.Code` has those codes counted where the check did not see them before, and its spec map has to answer them.
+Two further changes ask for no mechanical edit. `errcode.Code.Valid` now exports the grammar httpserver already applied, so a hand-written copy of your own can go in favour of it. And `httpservertest.CheckCodeSpecs` counts any `errcode.Code` a package writes rather than only httpserver's former type, so a service whose own code type is already `errcode.Code` has those codes counted where the check did not see them before, and its spec map has to answer them. A constant passed to any function or method the package declares that takes an `errcode.Code` counts as written, a predicate or log helper included, so pass such a helper a variable or type its parameter as a plain string.
 
 ## Upgrading to v3.0.0-dev.1
 

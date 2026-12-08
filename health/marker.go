@@ -18,7 +18,7 @@ import (
 // dot, or holds a slash or a NUL byte.
 func MarkerPath(app string) string {
 	if app == "" || app[0] == '.' || strings.ContainsAny(app, "/\x00") {
-		panic(fmt.Sprintf("health: MarkerPath(%q): want a name that is not empty, does not start with a dot and holds no slash or NUL byte", app))
+		panic("health: MarkerPath: want a name that is not empty, does not start with a dot and holds no slash or NUL byte")
 	}
 	return "/dev/shm/" + app + ".healthy"
 }
@@ -54,13 +54,13 @@ func (m *marker) open() {
 	if err := probeHealthDir(m.path); err != nil {
 		m.degrade()
 		m.log().Warn("health marker directory not writable, marker in degraded mode",
-			"dir", filepath.Dir(m.path), "error", err, "effect", degradedEffect, "hint", dirHint)
+			"reason", markerReason(err), "effect", degradedEffect, "hint", dirHint)
 		return
 	}
 	if err := markerWritable(m.path); err != nil {
 		m.degrade()
 		m.log().Warn("health marker not writable, marker in degraded mode",
-			"path", m.path, "error", err, "effect", degradedEffect, "hint", markerHint)
+			"reason", markerReason(err), "effect", degradedEffect, "hint", markerHint)
 		return
 	}
 	if err := removeMarker(m.path); err != nil {
@@ -84,7 +84,7 @@ func (m *marker) write(ok bool) {
 		}
 		m.degraded = false
 		m.log().Info("health marker writable again, leaving degraded mode",
-			"path", m.path, "duration", since(m.degradedSince))
+			"duration", since(m.degradedSince))
 	}
 	if msg, err := applyMarker(m.path, ok); err != nil {
 		m.fail(msg, err)
@@ -92,7 +92,7 @@ func (m *marker) write(ok bool) {
 	}
 	if m.failed {
 		m.log().Info("health marker write recovered",
-			"path", m.path, "healthy", ok, "duration", since(m.failSince))
+			"healthy", ok, "duration", since(m.failSince))
 		m.failed = false
 	}
 }
@@ -119,11 +119,23 @@ func (m *marker) fail(msg string, err error) {
 		return
 	}
 	m.loggedFailSigs = append(m.loggedFailSigs, sig)
-	m.log().Warn(msg, "path", m.path, "error", err, "effect", writeFailEffect)
+	m.log().Warn(msg, "reason", markerReason(err), "effect", writeFailEffect)
 }
 
 // errSymlink is the error for a symlink at the marker path.
 var errSymlink = errors.New("is a symlink, which the marker never follows")
+
+// markerReason returns why the marker path cannot be written, in words that
+// name no path: the text of this package's own refusal, errSymlink or
+// errNotRegular, and the operating system's reason otherwise.
+func markerReason(err error) string {
+	for _, own := range [...]error{errSymlink, errNotRegular} {
+		if errors.Is(err, own) {
+			return own.Error()
+		}
+	}
+	return osReason(err)
+}
 
 // markerWritable returns why a write could not refresh the marker at path, or
 // nil when it can. It opens the marker as writeMarker does, without O_TRUNC,

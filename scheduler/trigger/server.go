@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -94,6 +96,101 @@ func (s *Server[P]) log() *slog.Logger {
 	return slog.Default()
 }
 
+// osReason returns the operating system's own reason for err, "" when err
+// holds none. A syscall.Errno's text is a fixed table entry, so it names no
+// path, unlike the *fs.PathError or *os.LinkError around it.
+func osReason(err error) string {
+	errno, ok := errors.AsType[syscall.Errno](err)
+	if !ok {
+		return ""
+	}
+	return errnoReason(errno)
+}
+
+// errnoReasons is this package's own text for each errno it names.
+// syscall.Errno.Error() formats an unlisted number into its text, which a
+// caller choosing the number then publishes, so the reason is read here
+// rather than from it.
+var errnoReasons = map[syscall.Errno]string{
+	syscall.EACCES:       "permission denied",
+	syscall.EPERM:        "operation not permitted",
+	syscall.ENOENT:       "no such file or directory",
+	syscall.EEXIST:       "file exists",
+	syscall.ENOTDIR:      "not a directory",
+	syscall.EISDIR:       "is a directory",
+	syscall.ENOSPC:       "no space left on device",
+	syscall.EROFS:        "read-only file system",
+	syscall.EIO:          "input/output error",
+	syscall.EMFILE:       "too many open files",
+	syscall.ENFILE:       "too many open files in system",
+	syscall.EAGAIN:       "resource temporarily unavailable",
+	syscall.EINTR:        "interrupted system call",
+	syscall.EPIPE:        "broken pipe",
+	syscall.ECONNREFUSED: "connection refused",
+	syscall.ECONNRESET:   "connection reset by peer",
+	syscall.EADDRINUSE:   "address already in use",
+	syscall.ENOTEMPTY:    "directory not empty",
+	syscall.ETIMEDOUT:    "connection timed out",
+	syscall.EBADF:        "bad file descriptor",
+	syscall.EBUSY:        "device or resource busy",
+	syscall.EINVAL:       "invalid argument",
+	syscall.ENOMEM:       "cannot allocate memory",
+	syscall.ELOOP:        "too many levels of symbolic links",
+	syscall.ENAMETOOLONG: "file name too long",
+	syscall.EDQUOT:       "disk quota exceeded",
+	syscall.ENODEV:       "no such device",
+	syscall.EXDEV:        "invalid cross-device link",
+	syscall.ENOSYS:       "function not implemented",
+	syscall.EMSGSIZE:     "message too long",
+	syscall.ENETUNREACH:  "network is unreachable",
+	syscall.EHOSTUNREACH: "no route to host",
+	syscall.ENOTCONN:     "transport endpoint is not connected",
+	syscall.ESPIPE:       "illegal seek",
+	syscall.EOPNOTSUPP:   "operation not supported",
+	syscall.EFBIG:        "file too large",
+	syscall.EMLINK:       "too many links",
+}
+
+// errnoReason is this package's own text for errno, a fixed fallback for one
+// it does not name.
+func errnoReason(errno syscall.Errno) string {
+	if reason, ok := errnoReasons[errno]; ok {
+		return reason
+	}
+	// ENOTSUP holds EOPNOTSUPP's value on Linux, so it cannot be a second key.
+	if errno == syscall.ENOTSUP {
+		return "operation not supported"
+	}
+	return "operating system error"
+}
+
+// socketReason is what a socket failure logs: the operating system's reason
+// where it has one, the deadline this package set, or a fixed phrase. The
+// *net.OpError around the cause renders the socket path, so it never reaches
+// a line.
+func socketReason(err error) string {
+	if reason := osReason(err); reason != "" {
+		return reason
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return "deadline exceeded"
+	}
+	return "no operating system reason"
+}
+
+// rejectReason is what a refused submission logs: the queue's own fixed
+// reason. The rejected error's text is not the server's to publish, since
+// Queue.Submit's errors are the queue's.
+func rejectReason(err error) string {
+	switch {
+	case errors.Is(err, ErrFull):
+		return "queue full"
+	case errors.Is(err, ErrClosed):
+		return "shutting down"
+	}
+	return "submission refused"
+}
+
 // serve accepts connections until the listener is closed.
 func (s *Server[P]) serve(ln net.Listener) {
 	for {
@@ -102,7 +199,7 @@ func (s *Server[P]) serve(ln net.Listener) {
 			if errors.Is(err, net.ErrClosed) {
 				return
 			}
-			s.log().Warn("trigger socket accept failed", "error", err)
+			s.log().Warn("trigger socket accept failed", "reason", socketReason(err))
 			// A persistent accept error (e.g. fd exhaustion) must not
 			// hot-spin: pace retries so the log gets one warn per second, not
 			// a flood. Shutdown still exits promptly: ln.Close() makes the
@@ -117,11 +214,21 @@ func (s *Server[P]) serve(ln net.Listener) {
 	}
 }
 
+// decodeRequest reads one request off conn, answering returned false when the
+// payload type's UnmarshalJSON panicked. Whether Decode returned chooses the
+// path, never the recovered value, which holds the client's own request data
+// and so reaches neither a log line nor the wire.
+func decodeRequest[P any](conn net.Conn) (payload P, returned bool, err error) {
+	defer func() { _ = recover() }()
+	err = json.NewDecoder(io.LimitReader(conn, maxRequestBytes)).Decode(&payload)
+	return payload, true, err
+}
+
 // handle serves one connection: decode the request, submit it, stream events.
 func (s *Server[P]) handle(conn net.Conn) {
-	var payload P
 	_ = conn.SetReadDeadline(time.Now().Add(requestReadTimeout))
-	if err := json.NewDecoder(io.LimitReader(conn, maxRequestBytes)).Decode(&payload); err != nil {
+	payload, returned, err := decodeRequest[P](conn)
+	if !returned || err != nil {
 		// A bare io.EOF means nothing was sent: a second start's liveness probe
 		// (ownersock.Listen dials a contested path) and a client killed before
 		// its write both connect and close without writing. Nothing was lost, so
@@ -131,7 +238,7 @@ func (s *Server[P]) handle(conn net.Conn) {
 			s.log().Debug("trigger connection closed without sending a request")
 			return
 		}
-		s.log().Warn("trigger request rejected: undecodable", "error", err)
+		s.log().Warn("trigger request rejected: undecodable")
 		writeEvent(s.log(), conn, Event{Kind: EventDone, OK: false, Reason: "undecodable request"})
 		return
 	}
@@ -140,7 +247,7 @@ func (s *Server[P]) handle(conn net.Conn) {
 		if s.OnRejected != nil {
 			s.OnRejected(payload, err)
 		} else {
-			s.log().Warn("trigger request rejected", "reason", err)
+			s.log().Warn("trigger request rejected", "reason", rejectReason(err))
 		}
 		writeEvent(s.log(), conn, Event{Kind: EventDone, OK: false, Reason: err.Error()})
 		return
@@ -194,6 +301,6 @@ func relayEvents[P any](l *slog.Logger, conn net.Conn, j *Job[P]) {
 func writeEvent(l *slog.Logger, conn net.Conn, ev Event) {
 	_ = conn.SetWriteDeadline(time.Now().Add(eventWriteTimeout))
 	if err := json.NewEncoder(conn).Encode(ev); err != nil {
-		l.Debug("trigger event write failed (client gone?)", "event", ev.Kind, "error", err)
+		l.Debug("trigger event write failed (client gone?)", "event", ev.Kind, "reason", socketReason(err))
 	}
 }

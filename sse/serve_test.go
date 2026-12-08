@@ -486,8 +486,54 @@ func TestServe_hookErrorEndsAfterHello(t *testing.T) {
 		if got := h.ClientCount(); got != 0 {
 			t.Errorf("ClientCount() after the hook failed = %d, want 0", got)
 		}
-		if !strings.Contains(logged.String(), "sse: connect hook failed") || !strings.Contains(logged.String(), "error=boom") {
-			t.Errorf("log = %q, want the connect hook failure with error=boom", logged)
+		if !strings.Contains(logged.String(), "sse: connect hook failed") || !strings.Contains(logged.String(), "client_id=1") {
+			t.Errorf("log = %q, want the connect hook failure with client_id=1", logged)
+		}
+		// The hook is the application's, so its error is the application's
+		// text: the line reports the failure, not what the hook said.
+		if strings.Contains(logged.String(), "error=") || strings.Contains(logged.String(), "boom") {
+			t.Errorf("log = %q, carries the hook's own error", logged)
+		}
+	})
+}
+
+// TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog drives the branch where
+// a failed hook write passes the application's error to the write-failure
+// path; that error must stay out of the log. The line reports the write phase,
+// the timeout flag and the client.
+func TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logger, logged := captureLog()
+		h := mustNew(t, WithLogger(logger), withEpoch(testEpoch))
+		var fail atomic.Bool
+		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.Serve(&failingWriter{ResponseWriter: w, fail: &fail}, r, WithOnConnect(func(sw *Writer, _ Hello) error {
+				fail.Store(true)
+				if err := sw.Event("state", []byte("x")); err != nil {
+					return fmt.Errorf("hook on topic tenant-marker: %w", err)
+				}
+				return nil
+			}))
+		}))
+		_ = srv.Client()
+		resp, sc := openStream(t, srv, srv.URL, nil)
+		defer resp.Body.Close()
+		readHello(t, sc)
+		synctest.Wait()
+
+		if got := h.ClientCount(); got != 0 {
+			t.Errorf("ClientCount() after the hook's write failed = %d, want 0", got)
+		}
+		if !strings.Contains(logged.String(), "sse: stream write failed") ||
+			!strings.Contains(logged.String(), "write=hook") ||
+			!strings.Contains(logged.String(), "write_timeout=false") ||
+			!strings.Contains(logged.String(), "client_id=1") {
+			t.Errorf("log = %q, want the write failure with the hook phase, the timeout flag and the client", logged)
+		}
+		for _, leak := range []string{"tenant-marker", "error=", errInjectedWrite.Error()} {
+			if strings.Contains(logged.String(), leak) {
+				t.Errorf("log = %q, carries %q", logged, leak)
+			}
 		}
 	})
 }

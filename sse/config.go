@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // ErrConfig is wrapped by every construction-time refusal New returns; the
@@ -39,7 +39,7 @@ type config struct {
 	logger          *slog.Logger
 	now             func() time.Time
 	presence        func(PresenceEvent)
-	errs            httpserver.ErrorResponder
+	errs            ErrorResponder
 	keepaliveEvent  string
 	epoch           string
 	build           string
@@ -79,7 +79,7 @@ type Option func(*config) error
 func WithReplay(n int) Option {
 	return func(c *config) error {
 		if n < 0 {
-			return fmt.Errorf("%w: WithReplay(%d) is negative", ErrConfig, n)
+			return fmt.Errorf("%w: WithReplay is negative", ErrConfig)
 		}
 		c.ringSize = n
 		return nil
@@ -93,7 +93,7 @@ func WithReplay(n int) Option {
 func WithReplayTTL(d time.Duration) Option {
 	return func(c *config) error {
 		if d <= 0 {
-			return fmt.Errorf("%w: WithReplayTTL(%v) is not positive", ErrConfig, d)
+			return fmt.Errorf("%w: WithReplayTTL is not positive", ErrConfig)
 		}
 		c.ttl = d
 		return nil
@@ -106,7 +106,7 @@ func WithReplayTTL(d time.Duration) Option {
 func WithReplayMaxBytes(n int) Option {
 	return func(c *config) error {
 		if n < MaxFrameBytes {
-			return fmt.Errorf("%w: WithReplayMaxBytes(%d) is below MaxFrameBytes (%d)", ErrConfig, n, MaxFrameBytes)
+			return fmt.Errorf("%w: WithReplayMaxBytes is below MaxFrameBytes (%d)", ErrConfig, MaxFrameBytes)
 		}
 		c.maxBytes = n
 		return nil
@@ -119,7 +119,7 @@ func WithReplayMaxBytes(n int) Option {
 func WithReplyMaxEvents(n int) Option {
 	return func(c *config) error {
 		if n < 0 {
-			return fmt.Errorf("%w: WithReplyMaxEvents(%d) is negative", ErrConfig, n)
+			return fmt.Errorf("%w: WithReplyMaxEvents is negative", ErrConfig)
 		}
 		c.replyMax = n
 		c.replyMaxSet = true
@@ -133,7 +133,7 @@ func WithReplyMaxEvents(n int) Option {
 func WithClientBuffer(n int) Option {
 	return func(c *config) error {
 		if n <= 0 {
-			return fmt.Errorf("%w: WithClientBuffer(%d) is not positive", ErrConfig, n)
+			return fmt.Errorf("%w: WithClientBuffer is not positive", ErrConfig)
 		}
 		c.clientBuffer = n
 		c.clientBufferSet = true
@@ -155,7 +155,7 @@ func WithMaxClients(n int) Option {
 func WithKeepalive(d time.Duration) Option {
 	return func(c *config) error {
 		if d < time.Millisecond {
-			return fmt.Errorf("%w: WithKeepalive(%v) is below 1ms", ErrConfig, d)
+			return fmt.Errorf("%w: WithKeepalive is below 1ms", ErrConfig)
 		}
 		c.keepalive = d
 		return nil
@@ -195,7 +195,7 @@ func WithBuild(id string) Option {
 func WithReconnectDelay(d time.Duration) Option {
 	return func(c *config) error {
 		if d < time.Millisecond {
-			return fmt.Errorf("%w: WithReconnectDelay(%v) is below 1ms", ErrConfig, d)
+			return fmt.Errorf("%w: WithReconnectDelay is below 1ms", ErrConfig)
 		}
 		c.reconnectDelay = d
 		return nil
@@ -246,20 +246,20 @@ func replayTTLFloor(keepalive time.Duration) time.Duration {
 // on another option, after every option has run.
 func validate(c *config) error {
 	if c.ringSize > 0 && c.ttl == 0 {
-		return fmt.Errorf("%w: WithReplay(%d) requires WithReplayTTL", ErrConfig, c.ringSize)
+		return fmt.Errorf("%w: WithReplay requires WithReplayTTL", ErrConfig)
 	}
 	if floor := replayTTLFloor(c.keepalive); c.ttl != 0 && c.ttl < floor {
-		return fmt.Errorf("%w: WithReplayTTL(%v) is below %v, the client's watchdog window plus backoff cap at WithKeepalive(%v)", ErrConfig, c.ttl, floor, c.keepalive)
+		return fmt.Errorf("%w: WithReplayTTL is below the client's watchdog window plus backoff cap at WithKeepalive", ErrConfig)
 	}
 	if !c.writeTimeoutSet {
 		c.writeTimeout = writeTimeoutBeats * c.keepalive
 	} else if c.writeTimeout <= c.keepalive {
-		return fmt.Errorf("%w: WithWriteTimeout(%v) must exceed WithKeepalive(%v)", ErrConfig, c.writeTimeout, c.keepalive)
+		return fmt.Errorf("%w: WithWriteTimeout must exceed WithKeepalive", ErrConfig)
 	}
 	if !c.replyMaxSet {
 		c.replyMax = min(c.ringSize, replyMaxCeiling)
 	} else if c.replyMax > c.ringSize {
-		return fmt.Errorf("%w: WithReplyMaxEvents(%d) exceeds WithReplay(%d)", ErrConfig, c.replyMax, c.ringSize)
+		return fmt.Errorf("%w: WithReplyMaxEvents exceeds WithReplay", ErrConfig)
 	}
 	if !c.clientBufferSet {
 		c.clientBuffer = max(c.ringSize, clientBufferFloor)
@@ -285,7 +285,7 @@ func checkHelloSize(c *config) error {
 	}
 	data, _ := json.Marshal(widest) // a Hello holds only strings, numbers and a bool, which always encode
 	if size := frameSize(len(helloEvent), [][]byte{data}, 0); size > MaxFrameBytes {
-		return fmt.Errorf("%w: the hello can reach %d bytes with WithBuild and WithKeepaliveEvent as set, above MaxFrameBytes (%d)", ErrConfig, size, MaxFrameBytes)
+		return fmt.Errorf("%w: the hello with WithBuild and WithKeepaliveEvent as set can reach above MaxFrameBytes (%d)", ErrConfig, MaxFrameBytes)
 	}
 	return nil
 }

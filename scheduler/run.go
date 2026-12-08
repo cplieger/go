@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"runtime/debug"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -31,7 +32,7 @@ func (r *Run[P]) Class() Class { return r.en.class }
 func (r *Run[P]) Reached(p Phase) {
 	n := slices.Index(r.en.spec.Phases, p)
 	if n < 0 {
-		panic(fmt.Sprintf("scheduler: kind %s reached phase %q, which is not in its Phases", r.en.j.Kind, p))
+		panic("scheduler: Reached a phase that is not in its kind's Phases")
 	}
 	r.e.mu.Lock()
 	stopped := r.en.stopped
@@ -91,16 +92,44 @@ func (e *Executor[P]) reach(en *job[P], p Phase, n int) {
 }
 
 // guarded runs en's Run, ending the job failed with run_panicked when it
-// panics, so one job's programming error never stops the process.
+// panics, so one job's programming error never stops the process. The log
+// line carries the panic's frames and never the panic value, which can hold a
+// request's payload. Whether Run returned chooses the path, never the
+// recovered value, which is nil for a panic(nil) under GODEBUG=panicnil=1.
 func (e *Executor[P]) guarded(ctx context.Context, en *job[P]) (end End) {
+	returned := false
 	defer func() {
-		if v := recover(); v != nil {
-			e.log.Error("job panicked", "kind", en.j.Kind, "scope", en.j.Scope, "job", en.j.ID,
-				"panic", v, "stack", string(debug.Stack()))
-			end = End{Result: ResultFailed, Reasons: []Reason{{Code: ReasonRunPanicked}}}
+		if returned {
+			return
 		}
+		_ = recover()
+		e.log.Error("job panicked", "job", en.j.ID, "frames", panicFrames())
+		end = End{Result: ResultFailed, Reasons: []Reason{{Code: ReasonRunPanicked}}}
 	}()
-	return en.spec.Run(ctx, &Run[P]{e: e, en: en})
+	end = en.spec.Run(ctx, &Run[P]{e: e, en: en})
+	returned = true
+	return end
+}
+
+// maxFrames is how many frames a panic line carries.
+const maxFrames = 32
+
+// panicFrames answers the frames under a recover as "function file:line"
+// entries. debug.Stack is not used: it renders each frame's argument words,
+// where a numeric credential passed to a non-inlined helper appears in
+// hexadecimal.
+func panicFrames() []string {
+	pcs := make([]uintptr, maxFrames)
+	n := runtime.Callers(3, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	out := make([]string, 0, n)
+	for {
+		f, more := frames.Next()
+		out = append(out, f.Function+" "+filepath.Base(f.File)+":"+strconv.Itoa(f.Line))
+		if !more {
+			return out
+		}
+	}
 }
 
 // The bounds of an end and a line.
@@ -111,7 +140,7 @@ const (
 
 // Cut is what CloseEnd dropped from an end, zero when nothing was: Reasons
 // counts the end's reasons not kept and FactsBytes the length of its facts
-// dropped. Its caller logs a non-zero Cut at ERROR with the job's fields.
+// dropped. Its caller logs a non-zero Cut at ERROR with the job's id.
 type Cut struct{ Reasons, FactsBytes int }
 
 // CloseEnd is the one close of an end, its bounds included. Each line still

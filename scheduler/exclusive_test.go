@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"log/slog"
 	"os"
@@ -86,10 +87,28 @@ func TestExclusiveRunFree(t *testing.T) {
 	}
 }
 
+// TestExclusiveRunMissingDirOmitsPath pins the returned error's contract: a
+// directory that cannot hold the lock file fails Run with an *Error whose
+// message names no path, while Path and the cause stay reachable.
+func TestExclusiveRunMissingDirOmitsPath(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "run", "secrets", "tok3n-abc123", "cycle")
+	out, err := NewExclusive(dir).Run(func() error { return nil })
+	if err == nil {
+		t.Fatal("Run under a missing directory err = nil, want an error")
+	}
+	if out != OutcomeNone {
+		t.Errorf("Run outcome = %s, want none", out)
+	}
+	wantPathError(t, err, filepath.Join(dir, ExclusiveLockName), fs.ErrNotExist)
+}
+
 func TestExclusiveRunJobErrorPassthrough(t *testing.T) {
 	t.Parallel()
-	jobErr := errors.New("cycle failed")
-	e := NewExclusive(t.TempDir(), WithLogger(silentLogger()))
+	const marker = "tok3n-abc123"
+	jobErr := errors.New("cycle failed: " + marker)
+	logger, buf := captureLogger()
+	e := NewExclusive(t.TempDir(), WithLogger(logger))
 
 	out, err := e.Run(func() error { return jobErr })
 	if !errors.Is(err, jobErr) {
@@ -97,6 +116,11 @@ func TestExclusiveRunJobErrorPassthrough(t *testing.T) {
 	}
 	if out != OutcomeRan {
 		t.Errorf("Run outcome = %s, want ran (the job did run, and failed)", out)
+	}
+	// The callback's error is returned to the caller that supplied the
+	// callback and to nobody else: a value inside it must not reach the log.
+	if strings.Contains(buf.String(), marker) {
+		t.Errorf("log = %q, must not render %q from the callback's own error", buf.String(), marker)
 	}
 }
 

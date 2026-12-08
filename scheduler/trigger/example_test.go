@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2/trigger"
+	"github.com/cplieger/go/scheduler/v3/trigger"
 )
 
 // payload is an app's request type: the arguments one triggered run carries.
@@ -47,7 +47,7 @@ func Example() {
 	// directory keeps this example on the standard library.
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
-		fmt.Println("listen:", err)
+		fmt.Println("listen trigger socket failed")
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background()) // in an app, the signal context

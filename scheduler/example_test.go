@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 func ExampleParseInterval() {
@@ -105,10 +105,10 @@ func ExampleNewExecutor() {
 		}},
 		Observer: scheduler.Observer{Transition: func(t scheduler.Transition) {
 			if t.Result == "" {
-				fmt.Println(t.Scope, t.Phase)
+				fmt.Println(t.Phase)
 				return
 			}
-			fmt.Println(t.Scope, "ended", t.Result)
+			fmt.Println("ended", t.Result)
 			close(ended)
 		}},
 	})
@@ -133,12 +133,12 @@ func ExampleNewExecutor() {
 	stop()
 	<-stopped
 	// Output:
-	// connection:3 queued
-	// connection:3 started
-	// connection:3 fetch
-	// connection:3 write
-	// connection:3 committing
-	// connection:3 ended ok
+	// queued
+	// started
+	// fetch
+	// write
+	// committing
+	// ended ok
 	// all connections fresh: true
 }
 

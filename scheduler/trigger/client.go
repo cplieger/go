@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"time"
@@ -39,16 +38,16 @@ var (
 // Submit performs one triggered run via the daemon at socketPath: it sends
 // payload as the request line, relays each intermediate lifecycle event to
 // onEvent (nil skips relaying; unknown kinds are ignored for forward
-// compatibility), and returns the final done event. A non-nil error wraps
-// ErrUnreachable, ErrSend or ErrConnectionLost, or is ctx's own error; the Event
-// is meaningful only when the error is nil. Submit blocks for the run's full
-// queue-wait plus execution — triggered runs are synchronous by contract — so
-// there is deliberately no read deadline, and ctx is how a caller bounds it.
+// compatibility), and returns the final done event. A non-nil error is an
+// *Error wrapping ErrUnreachable, ErrSend or ErrConnectionLost, or is ctx's
+// own error; the Event is meaningful only when the error is nil. Triggered
+// runs are synchronous by contract, so Submit blocks for the whole queue-wait
+// plus execution, sets no read deadline, and leaves ctx to bound the wait.
 func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent func(Event)) (Event, error) {
 	dialer := net.Dialer{Timeout: dialTimeout}
 	conn, err := dialer.DialContext(ctx, "unix", socketPath)
 	if err != nil {
-		return Event{}, classify(ctx, ErrUnreachable, err)
+		return Event{}, classify(ctx, ErrUnreachable, "dial", socketPath, err)
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -60,34 +59,95 @@ func Submit[P any](ctx context.Context, socketPath string, payload P, onEvent fu
 	defer stopOnCancel()
 
 	if err := json.NewEncoder(conn).Encode(payload); err != nil {
-		return Event{}, classify(ctx, ErrSend, err)
+		return Event{}, classify(ctx, ErrSend, "write request", socketPath, err)
 	}
-	return awaitDone(ctx, json.NewDecoder(conn), onEvent)
+	return awaitDone(ctx, socketPath, json.NewDecoder(conn), onEvent)
 }
 
-// classify returns ctx's own error when the caller cancelled, and otherwise wraps
-// cause under its transport class, so a caller can tell "I gave up" from "the
-// daemon died mid-run". Both arms need it and neither is fixable at the call
+// Error is a Submit failure under its transport class. Its message holds the
+// class, the fixed operation and the operating system's reason, never the
+// socket path the *net.OpError cause renders, so it is safe to log as is.
+type Error struct {
+	Class error   // ErrUnreachable, ErrSend or ErrConnectionLost
+	cause *cause  // the cause, behind Unwrap, so no rendering of this struct carries it
+	path  *string // behind Path(), so no rendering of this struct carries it
+	Op    string  // the fixed operation: "dial", "write request" or "read event"
+}
+
+// cause holds a failed operation's cause behind a pointer. fmt renders an
+// interface field's contents, so a cause kept in the error struct itself
+// reaches %#v on the pointer, %+v on the dereferenced value and a slog
+// handler given either; behind this holder each renders an address.
+type cause struct{ err error }
+
+// holdCause puts err behind a cause, nil for a nil err.
+func holdCause(err error) *cause {
+	if err == nil {
+		return nil
+	}
+	return &cause{err: err}
+}
+
+// causeOf is the error c holds, nil for a nil c.
+func causeOf(c *cause) error {
+	if c == nil {
+		return nil
+	}
+	return c.err
+}
+
+// Path returns the socket path the failed operation used, "" for a failure
+// that names none. The path is the caller's own text and must not be logged.
+func (e *Error) Path() string {
+	if e.path == nil {
+		return ""
+	}
+	return *e.path
+}
+
+func (e *Error) Error() string {
+	if e.Class == nil {
+		return "trigger: no failure recorded"
+	}
+	return e.Class.Error() + ": " + e.Op + ": " + socketReason(causeOf(e.cause))
+}
+
+// Unwrap returns the class and the cause, so errors.Is matches the class and
+// the cause's sentinels, and errors.As reaches the *net.OpError.
+func (e *Error) Unwrap() []error {
+	out := make([]error, 0, 2)
+	if e.Class != nil {
+		out = append(out, e.Class)
+	}
+	if err := causeOf(e.cause); err != nil {
+		out = append(out, err)
+	}
+	return out
+}
+
+// classify returns ctx's own error when the caller cancelled, and otherwise
+// wraps cause in an *Error under its transport class, so a caller can tell "I
+// gave up" from "the daemon died mid-run". Neither arm is fixable at the call
 // site: a cancelled DialContext error satisfies errors.Is for context.Canceled
 // AND for its wrapping class, so a caller testing the transport sentinel first
 // misreads a Ctrl-C as an unreachable daemon; a cancelled write fails with
-// net.ErrClosed and carries no context error at all. A genuine failure landing in
-// the same instant as a cancellation is reported as the cancellation.
-func classify(ctx context.Context, class, cause error) error {
+// net.ErrClosed and carries no context error at all. A genuine failure landing
+// in the same instant as a cancellation is reported as the cancellation.
+func classify(ctx context.Context, class error, op, path string, cause error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
-	return fmt.Errorf("%w: %w", class, cause)
+	return &Error{Op: op, path: &path, Class: class, cause: holdCause(cause)}
 }
 
 // awaitDone consumes the daemon's event stream until the final done event.
-func awaitDone(ctx context.Context, dec *json.Decoder, onEvent func(Event)) (Event, error) {
+func awaitDone(ctx context.Context, socketPath string, dec *json.Decoder, onEvent func(Event)) (Event, error) {
 	for {
 		var ev Event
 		if err := dec.Decode(&ev); err != nil {
 			// Cancellation reaches this read by closing the connection, so the
 			// decode error is only ever the symptom; classify reports the cause.
-			return Event{}, classify(ctx, ErrConnectionLost, err)
+			return Event{}, classify(ctx, ErrConnectionLost, "read event", socketPath, err)
 		}
 		switch ev.Kind {
 		case EventQueued, EventStarted:
@@ -97,7 +157,7 @@ func awaitDone(ctx context.Context, dec *json.Decoder, onEvent func(Event)) (Eve
 		case EventDone:
 			return ev, nil
 		default:
-			slog.Debug("ignoring unknown event", "event", ev.Kind)
+			slog.Debug("ignoring unknown event")
 		}
 	}
 }

@@ -35,7 +35,7 @@ The replay size is the `WithReplay` capacity. A client that falls `WithClientBuf
 
 ## Error answers
 
-Every refusal the hub writes goes through one `httpserver.ErrorResponder`: `Serve`'s `streaming_unsupported`, `sse_unavailable` and `sse_scope`, `ScopeHandler`'s `scope_*` codes and `DigestHandler`'s `digest_*` codes. `WithErrors(r)` sets it, so an application with its own error catalog answers in its own words and with its own request id. With none, `httpserver.WriteError` writes the envelope.
+Every refusal the hub writes goes through one `ErrorResponder`, a function of the same shape as `httpserver.WriteError` with its code typed `errcode.Code`: `Serve`'s `streaming_unsupported`, `sse_unavailable` and `sse_scope`, `ScopeHandler`'s `scope_*` codes and `DigestHandler`'s `digest_*` codes. `WithErrors(r)` sets it, so an application with its own error catalog answers in its own words and with its own request id. With none, `httpserver.WriteError` writes the envelope.
 
 `CodeSpecs()` returns each of those codes with the status the hub answers it with, a default remediation line and whether the refused request changed nothing (`NoEffect`, true only for `sse_unavailable`). It holds exactly the codes the package writes, so adding it to your catalog declares every code the hub can answer.
 
@@ -61,7 +61,7 @@ When the `ResponseWriter` supports write deadlines, every write runs under `With
 - `WithScope(s)` receives a scope the server chooses: `sse.All()` (or the zero `Scope`), `sse.Topics()` for broadcasts only, or `sse.Topics("a", "b")`. The client cannot change it.
 - `WithRequestScope(owner)` takes the scope from the client's `SSE-Topics` header, and lets the scope endpoint replace it while the connection lives. The hello carries the `conn` that names it. `owner`, typically the principal, is what the scope endpoint's `authorize` receives. The client may ask for any topic on the hub, so an application that must keep a topic from a principal does not publish it on a hub that principal reads.
 - `WithOnConnect(fn func(w *Writer, h Hello) error)` runs after the `retry:` field, the hello and the replay have been flushed, so the client's connect deadline never measures the hook. It receives the `Hello` the client received. It writes initial-state frames with `Writer.Event(name, data)`, each its own bounded write and flush, and none carries an id. An error from the hook ends the connection.
-- `WithClientTag(tag)` sets the key your application groups clients by, carried on `PresenceEvent.Tag`. The empty string means no tag, so `r.Header.Get("SSE-Client")` can be passed through unconditionally. Any other value outside `[A-Za-z0-9_-]{1,64}` is treated as absent, with one Warn log line.
+- `WithClientTag(tag)` sets the key your application groups clients by, carried on `PresenceEvent.Tag`. The empty string means no tag, so `r.Header.Get("SSE-Client")` can be passed through unconditionally. Any other value outside `[A-Za-z0-9_-]{1,64}` is treated as absent, with one Warn log line carrying the rejected value's length and class, never the value. A tag taken from a header is the client's own text, and it groups connections, so no log line of this package renders it. The same holds for the topic, which selects what a connection receives. A line names the connection by the client id the hub generated.
 
 ### Replacing a scope
 
@@ -96,7 +96,7 @@ Per client, the `Shutdown` wait is the rest of a running `WithOnConnect` hook pl
 
 ## Presence
 
-`WithPresence(fn func(PresenceEvent))` installs one hook. It sees each arrival after its hello was flushed, and exactly one departure per arrival. It runs on the stream's own goroutine and never under the hub lock, so a slow hook delays only that stream. A panic in it is recovered and logged.
+`WithPresence(fn func(PresenceEvent))` installs one hook. It sees each arrival after its hello was flushed, and exactly one departure per arrival. It runs on the stream's own goroutine and never under the hub lock, so a slow hook delays only that stream. A panic in it is recovered and logged with the event's diagnostics. The panic value is never written to the log.
 
 A `PresenceEvent` carries `At`, `Kind`, `Topic`, `Verdict`, `Cause`, `Write`, `Epoch`, `Tag`, `ClientID`, `Scoped` and `TopicCount`. `Topic` is the `WithTopic` value. `Scoped` is false for a connection that receives everything, and `TopicCount` counts the topics its scope names. All three describe the scope at connect and do not follow a later scope request. `Kind` is `PresenceConnected` or `PresenceDisconnected`, the strings `connected` and `disconnected`. An arrival carries the hello's `Verdict`. A departure's `Cause` is one of five values:
 
@@ -114,7 +114,7 @@ On an `evicted` or `shutdown` departure whose reset frame could not be written, 
 
 ## Testing against the hub
 
-`github.com/cplieger/go/sse/v2/ssetest` holds test helpers for code that uses the hub:
+`github.com/cplieger/go/sse/v3/ssetest` holds test helpers for code that uses the hub:
 
 - `Serve(t, hub, opts...)` starts an `httptest` server for a hub and returns its URL.
 - `ReadFrames(r, n)` parses dispatched frames off the wire in one call. A `retry:` field comes back as a frame whose `Event` is `RetryEvent` (`sse:retry`), a name no hub can publish.

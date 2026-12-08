@@ -3,8 +3,8 @@ module github.com/cplieger/go/callwire
 go 1.27.4
 
 require (
-	github.com/cplieger/go/callgate v1.0.0-dev.5
-	github.com/cplieger/go/errcode v1.0.0-dev.1
+	github.com/cplieger/go/callgate v1.0.0-dev.6
+	github.com/cplieger/go/errcode v1.0.0-dev.2
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16
 	github.com/cplieger/go/httpwire v1.0.0-dev.19
 	github.com/cplieger/go/masked v1.0.0

@@ -3,19 +3,23 @@ package sse
 import (
 	"context"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest"
 )
 
 func TestCodeSpecs_matchesSource(t *testing.T) {
@@ -25,7 +29,7 @@ func TestCodeSpecs_matchesSource(t *testing.T) {
 func TestCodeSpecs_hubRefusals(t *testing.T) {
 	specs := CodeSpecs()
 	tests := []struct {
-		code       httpserver.ErrorCode
+		code       errcode.Code
 		wantStatus int
 		wantNoEff  bool
 	}{
@@ -49,7 +53,7 @@ func TestCodeSpecs_hubRefusals(t *testing.T) {
 }
 
 func TestCodeSpecs_returnsACopy(t *testing.T) {
-	CodeSpecs()["sse_unavailable"] = httpserver.CodeSpec{}
+	CodeSpecs()["sse_unavailable"] = errcode.Spec{}
 	if CodeSpecs()["sse_unavailable"].Status != http.StatusServiceUnavailable {
 		t.Error("a write to CodeSpecs()'s map reached the next call")
 	}
@@ -58,13 +62,13 @@ func TestCodeSpecs_returnsACopy(t *testing.T) {
 // refusal is one call a recordingResponder saw.
 type refusal struct {
 	r      *http.Request
-	code   httpserver.ErrorCode
+	code   errcode.Code
 	status int
 }
 
 type recordingResponder struct{ calls []refusal }
 
-func (rr *recordingResponder) respond(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, _ string) {
+func (rr *recordingResponder) respond(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, _ string) {
 	rr.calls = append(rr.calls, refusal{r: r, code: code, status: status})
 	w.WriteHeader(status)
 }
@@ -73,7 +77,7 @@ func (rr *recordingResponder) respond(w http.ResponseWriter, r *http.Request, st
 // writes before a stream upgrades.
 type hubRefusal struct {
 	serve func(t *testing.T, h *Hub, r *http.Request) *httptest.ResponseRecorder
-	code  httpserver.ErrorCode
+	code  errcode.Code
 }
 
 var quiet = WithLogger(slog.New(slog.DiscardHandler))
@@ -144,7 +148,7 @@ func TestWithErrors_absentOrNilAnswersWriteError(t *testing.T) {
 	}
 }
 
-var wantMessage = map[httpserver.ErrorCode]string{
+var wantMessage = map[errcode.Code]string{
 	"streaming_unsupported": "streaming not supported",
 	"sse_unavailable":       "sse unavailable",
 }
@@ -184,7 +188,7 @@ func TestWithErrors_noWriterBypassesTheResponder(t *testing.T) {
 		writers map[string]bool
 	}
 	banned := map[string]writerPkg{
-		"github.com/cplieger/go/httpserver/v2": {name: "httpserver", writers: map[string]bool{"WriteError": true, "NewErrorResponse": true, "ErrorResponse": true}},
+		"github.com/cplieger/go/httpserver/v3": {name: "httpserver", writers: map[string]bool{"WriteError": true, "NewErrorResponse": true, "ErrorResponse": true}},
 		"net/http":                             {name: "http", writers: map[string]bool{"Error": true}},
 	}
 	allowed := map[string]bool{"errors.go": true, "config.go": true}
@@ -228,5 +232,107 @@ func TestWithErrors_noWriterBypassesTheResponder(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+// An httpserver type in an exported signature ties every sse release to
+// httpserver's major, so the exported surface of sse and its public packages
+// names errcode and sse's own types instead.
+func TestExportedSurface_namesNoHTTPServerType(t *testing.T) {
+	const own = "github.com/cplieger/go/sse/v3"
+	const httpserverPath = "github.com/cplieger/go/httpserver/v3"
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	imp := importer.ForCompiler(fset, "source", nil).(types.ImporterFrom)
+	for _, path := range []string{own, own + "/feedwire", own + "/ssetest"} {
+		pkg, err := imp.ImportFrom(path, dir, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[*types.Named]bool{}
+		for _, name := range pkg.Scope().Names() {
+			if !token.IsExported(name) {
+				continue
+			}
+			obj := pkg.Scope().Lookup(name)
+			reachedTypes(obj.Type(), own, seen, func(hit *types.TypeName) {
+				if p := hit.Pkg(); p != nil && (p.Path() == httpserverPath || strings.HasPrefix(p.Path(), httpserverPath+"/")) {
+					t.Errorf("%s: exported %s.%s reaches %s.%s", fset.Position(obj.Pos()), pkg.Name(), name, p.Path(), hit.Name())
+				}
+			})
+		}
+	}
+}
+
+// reachedTypes calls hit for every named type a caller of typ can name: the
+// components of composite types and, inside the module own, the exported
+// fields, embedded fields and exported methods of each named type, so a
+// promoted member counts and an unexported field does not.
+func reachedTypes(typ types.Type, own string, seen map[*types.Named]bool, hit func(*types.TypeName)) {
+	walk := func(t types.Type) { reachedTypes(t, own, seen, hit) }
+	switch t := typ.(type) {
+	case *types.Alias:
+		hit(t.Obj())
+		walk(t.Rhs())
+	case *types.Named:
+		hit(t.Obj())
+		for a := range t.TypeArgs().Types() {
+			walk(a)
+		}
+		origin := t.Origin()
+		p := origin.Obj().Pkg()
+		if seen[origin] || p == nil || (p.Path() != own && !strings.HasPrefix(p.Path(), own+"/")) {
+			return
+		}
+		seen[origin] = true
+		walk(origin.Underlying())
+		for m := range origin.Methods() {
+			if m.Exported() {
+				walk(m.Type())
+			}
+		}
+	case *types.Struct:
+		for f := range t.Fields() {
+			if f.Exported() || f.Embedded() {
+				walk(f.Type())
+			}
+		}
+	case *types.Interface:
+		for m := range t.Methods() {
+			if m.Exported() {
+				walk(m.Type())
+			}
+		}
+		for e := range t.EmbeddedTypes() {
+			walk(e)
+		}
+	case *types.Signature:
+		walk(t.Params())
+		walk(t.Results())
+		for tp := range t.TypeParams().TypeParams() {
+			walk(tp.Constraint())
+		}
+	case *types.Tuple:
+		for v := range t.Variables() {
+			walk(v.Type())
+		}
+	case *types.Pointer:
+		walk(t.Elem())
+	case *types.Slice:
+		walk(t.Elem())
+	case *types.Array:
+		walk(t.Elem())
+	case *types.Chan:
+		walk(t.Elem())
+	case *types.Map:
+		walk(t.Key())
+		walk(t.Elem())
+	case *types.Union:
+		for term := range t.Terms() {
+			walk(term.Type())
+		}
 	}
 }
