@@ -3,7 +3,7 @@ module github.com/cplieger/go/webbundle
 go 1.27.4
 
 require (
-	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.2
+	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.3
 	github.com/evanw/esbuild v0.28.2
 	golang.org/x/net v0.63.0
 )
