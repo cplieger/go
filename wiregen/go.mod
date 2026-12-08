@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/cplieger/go/filesafe v1.3.0-dev.1
 	github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16
-	github.com/cplieger/go/httpwire v1.0.0-dev.20
+	github.com/cplieger/go/httpwire v1.0.0-dev.22
 	github.com/cplieger/go/sealed v1.1.0-dev.1
 	github.com/cplieger/go/sse/v2 v2.3.0-dev.28
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
