@@ -40,6 +40,9 @@ func wideBindings(answer wide.Counter) []httpwire.Binding {
 			return wide.Counter{UBig: c.Params.ID, Big: int64(c.Query.After % (1 << 62))}, nil
 		}),
 		stub[none, none, wide.Order, wide.Counter]("orders.place"),
+		httpwire.Bind("tallies.put", func(_ context.Context, c httpwire.Call[none, none, wide.Tally, none]) (wide.Tally, error) {
+			return c.Body, nil
+		}),
 	}
 }
 
@@ -344,4 +347,93 @@ func TestEnvelopePerStatus(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWideTextIntegers: a ,string integer is decimal text a JavaScript
+// string holds whole, so the client checks its spelling and its Go kind's
+// range (a signed one's Range too) when it decodes and before it sends,
+// and the binder refuses the same values; wide collections cross through
+// an element type of their own.
+func TestWideTextIntegers(t *testing.T) {
+	const (
+		u64Max  = "18446744073709551615"
+		u64Past = "18446744073709551616"
+		i64Min  = "-9223372036854775808"
+		i64Past = "-9223372036854775809"
+		dayMax  = "1152921504606846976"
+		dayPast = "1152921504606846977"
+	)
+	tally := func(big, ubig, day, elem string) string {
+		return `{"values":{"a":{"v":"` + elem + `"}},"list":[{"v":"` + elem + `"}],"big":"` + big + `","ubig":"` + ubig + `","day":"` + day + `"}`
+	}
+	cases := []struct {
+		name, body string
+		ok         bool
+	}{
+		{"every extreme", tally(i64Min, u64Max, dayMax, u64Max), true},
+		{"the lowest values", tally("9223372036854775807", "0", "-"+dayMax, "0"), true},
+		{"int64 one below its kind", tally(i64Past, "0", "0", "0"), false},
+		{"uint64 one past its kind", tally("0", u64Past, "0", "0"), false},
+		{"a Range one past its top", tally("0", "0", dayPast, "0"), false},
+		{"a Range one below its bottom", tally("0", "0", "-"+dayPast, "0"), false},
+		{"a collection element one past its kind", tally("0", "0", "0", u64Past), false},
+		{"a leading zero", tally("0", "042", "0", "0"), false},
+	}
+	r := wideRegistry(t)
+	doc := mustGen(t, r.openapiFile)
+	api := startAPI(t, wide.Table(), wideBindings(wide.Counter{}), []byte(doc))
+	bodies := make([]string, len(cases))
+	for i, c := range cases {
+		bodies[i] = c.body
+	}
+	decoded := decodeVerdicts(t, r, "decodeTally", bodies)
+	var main strings.Builder
+	main.WriteString("import { talliesPutEndpoint, countersGetEndpoint } from \"./client.gen.ts\";\n")
+	for _, c := range cases {
+		main.WriteString("console.log(talliesPutEndpoint.request({ body: " + c.body + " }) === undefined ? \"refused\" : \"sent\");\n")
+	}
+	urls := []struct {
+		id, after string
+		ok        bool
+	}{{u64Max, "0", true}, {u64Past, "0", false}, {"1", u64Past, false}, {"1", "-1", false}}
+	for _, u := range urls {
+		main.WriteString("console.log(countersGetEndpoint.request({ id: \"" + u.id + "\", after: \"" + u.after + "\" }) === undefined ? \"refused\" : \"sent\");\n")
+	}
+	sent := runClient(t, r, main.String())
+	if len(sent) != len(cases)+len(urls) {
+		t.Fatalf("node printed %d lines, want %d:\n%s", len(sent), len(cases)+len(urls), strings.Join(sent, "\n"))
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := send(t, api, http.MethodPost, "/api/tallies", c.body)
+			if got := w.Code == http.StatusOK; got != c.ok {
+				t.Errorf("the binder answered %d %s, want ok %v", w.Code, w.Body, c.ok)
+			}
+			if got := decoded[i] == "ok"; got != c.ok {
+				t.Errorf("decodeTally = %q, want ok %v", decoded[i], c.ok)
+			}
+			if want := map[bool]string{true: "sent", false: "refused"}[c.ok]; sent[i] != want {
+				t.Errorf("talliesPutEndpoint.request = %s, want %s", sent[i], want)
+			}
+		})
+	}
+	for i, u := range urls {
+		t.Run("counters.get "+u.id+" after "+u.after, func(t *testing.T) {
+			if want := map[bool]string{true: "sent", false: "refused"}[u.ok]; sent[len(cases)+i] != want {
+				t.Errorf("countersGetEndpoint.request = %s, want %s", sent[len(cases)+i], want)
+			}
+		})
+	}
+	t.Run("arbitraries draw within each kind", func(t *testing.T) {
+		arbs := mustGen(t, r.arbitrariesFile)
+		for _, want := range []string{
+			`fc.bigInt({ min: globalThis.BigInt("0"), max: globalThis.BigInt("` + u64Max + `") }).map(globalThis.String)`,
+			`fc.bigInt({ min: globalThis.BigInt("` + i64Min + `"), max: globalThis.BigInt("9223372036854775807") }).map(globalThis.String)`,
+			`fc.bigInt({ min: globalThis.BigInt("-` + dayMax + `"), max: globalThis.BigInt("` + dayMax + `") }).map(globalThis.String)`,
+		} {
+			if !strings.Contains(arbs, want) {
+				t.Errorf("arbitraries.gen.ts has no %s", want)
+			}
+		}
+	})
 }

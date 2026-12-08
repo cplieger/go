@@ -1036,17 +1036,32 @@ func (e *astEngine) applyConst(tag string, fi *fieldInfo) {
 
 // quote plans fi under the ,string option, which encoding/json applies to
 // the scalar it resolved to: the value crosses as the text of its JSON
-// encoding, held to that encoding's grammar.
+// encoding, held to that encoding's grammar. A signed integer keeps its
+// Range, which the binder checks on the number the text carries.
 func (fi *fieldInfo) quote() {
 	switch {
-	case fi.Bounds != nil:
+	case fi.Bounds != nil && (fi.Kind != kindInt || !fi.Bounds.hasRange):
 		fi.refuse("is bounded, and a ,string field crosses as text its bounds do not describe")
 	case fi.Kind != kindRefused:
 		plain := *fi
 		fi.Quoted = &plain
-		fi.Bounds = &bounds{pattern: quotedPatterns[fi.Kind]}
+		fi.Bounds = &bounds{pattern: quotedPatterns[fi.Kind], decimal: plain.decimalRange()}
 		fi.Kind, fi.TSType = kindQuoted, tsString
 	}
+}
+
+// decimalRange is integer fi's checked range as decimal text, a 64-bit
+// unsigned kind's top past the int64 one IntRange holds; nil for any other
+// kind.
+func (fi *fieldInfo) decimalRange() *[2]string {
+	c := fi.checkedBounds()
+	switch {
+	case fi.Kind == kindUint && c.max == math.MaxInt64:
+		return &[2]string{"0", strconv.FormatUint(math.MaxUint64, 10)}
+	case fi.Kind == kindInt || fi.Kind == kindUint:
+		return &[2]string{strconv.FormatInt(c.min, 10), strconv.FormatInt(c.max, 10)}
+	}
+	return nil
 }
 
 // quotedPatterns are the texts encoding/json writes under ,string, by the

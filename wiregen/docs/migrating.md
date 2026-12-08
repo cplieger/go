@@ -9,7 +9,7 @@ v3.0.0-dev.19 carries v3.0.0-dev.18's API with a newer dependency, so these step
 ### Source
 
 - Update an annotation naming as `ClientResult<…>` the result of a row whose error union holds a code with a detail type (`httpwire.SetDetail`): it is now `Detailed<ClientResult<…>>`, whose `http` arm carries `detail?` typed by its code, and a detail that breaks its type answers `decode` ([Typed error detail](http-client.md#typed-error-detail)). Such a client claims `ErrorDetails`, `Detailed`, `DetailArm` and `withDetail`; rename an app type of one of those names.
-- Give every integer field whose range can pass ±(2^53-1) a type with a `Range` within it, or tag it `json:",string"`: an `int64` or `uint64` with no `Range`, and an `int`, `uint` or `uintptr` on a 64-bit target, are refused, since a JavaScript number past 2^53-1 is not exact. A `,string` field is a TypeScript `string` holding the decimal text ([Type mapping](type-mapping.md#field-rules)).
+- Give every integer field whose range can pass ±(2^53-1) a type with a `Range` within it, or tag it `json:",string"`: an `int64` or `uint64` with no `Range`, and an `int`, `uint` or `uintptr` on a 64-bit target, are refused, since a JavaScript number past 2^53-1 is not exact. Only a signed type takes a `Range`, as httpwire's `Derive` requires: move an unsigned type with a `Range` to its signed kind. A `,string` field is a TypeScript `string` holding the decimal text, checked against its kind's range and a signed type's `Range`, which it keeps. Give a wide slice element or map value a struct of its own holding a `,string` member, since `,string` does not reach into a collection ([Type mapping](type-mapping.md#field-rules)).
 
 ### Wire
 

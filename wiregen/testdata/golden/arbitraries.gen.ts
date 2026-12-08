@@ -77,7 +77,7 @@ const arbModel = fc.letrec<{
   ),
   HasJSONString: fc.record(
     {
-      big_id: fc.stringMatching(new globalThis.RegExp("^-?(?:0|[1-9][0-9]*)$", "u")),
+      big_id: fc.bigInt({ min: globalThis.BigInt("-9223372036854775808"), max: globalThis.BigInt("9223372036854775807") }).map(globalThis.String),
       name: fc.string(),
     },
     { requiredKeys: ["big_id", "name"] },

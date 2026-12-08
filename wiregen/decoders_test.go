@@ -212,7 +212,7 @@ func TestIntegerDecoders(t *testing.T) {
 		for name, want := range map[string]string{
 			"i":      `{"maximum":` + itoa(hi) + `,"minimum":` + itoa(lo) + `,"type":"integer"}`,
 			"i64":    `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`,
-			"u64":    `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`,
+			"u32":    `{"maximum":4294967295,"minimum":0,"type":"integer"}`,
 			"i8":     `{"maximum":127,"minimum":-128,"type":"integer"}`,
 			"u8":     `{"maximum":255,"minimum":0,"type":"integer"}`,
 			"small":  `{"maximum":3,"minimum":-3,"type":"integer"}`,
@@ -231,7 +231,7 @@ func TestIntegerDecoders(t *testing.T) {
 	t.Run("decoder", func(t *testing.T) {
 		base := map[string]any{
 			"values": map[string]any{"a": 1}, "inner": map[string]any{"n": 1}, "list": []any{1},
-			"i": 1, "i64": 1, "u64": 1, "f": 1.5, "i8": 1, "u8": 1, "small": 1,
+			"i": 1, "i64": 1, "u32": 1, "f": 1.5, "i8": 1, "u8": 1, "small": 1,
 		}
 		with := func(key, raw string) string {
 			b, err := json.Marshal(base)
@@ -258,8 +258,8 @@ func TestIntegerDecoders(t *testing.T) {
 			{"int64 at -(2^53-1)", with("i64", "-"+safe), "ok"},
 			{"int64 at 2^53", with("i64", "9007199254740992"), "$.counts.i64: expected an integer"},
 			{"int64 at -2^53", with("i64", "-9007199254740992"), "$.counts.i64: expected an integer"},
-			{"uint64 below zero", with("u64", "-1"), "$.counts.u64: expected an integer from 0 to " + safe},
-			{"uint64 at 2^53-1", with("u64", safe), "ok"},
+			{"uint32 below zero", with("u32", "-1"), "$.counts.u32: expected an integer from 0 to 4294967295"},
+			{"uint32 at its top", with("u32", "4294967295"), "ok"},
 			{"uint8 at 255", with("u8", "255"), "ok"},
 			{"uint8 at 256", with("u8", "256"), "expected an integer from 0 to 255, got 256"},
 			{"int8 at -128", with("i8", "-128"), "ok"},
@@ -290,7 +290,8 @@ func TestIntegerDecoders(t *testing.T) {
 }
 
 // A Range no value of its kind meets is refused, as no value could decode,
-// and so is one past the safe integers.
+// and so is one past the safe integers, and one on an unsigned type, which
+// httpwire's Derive refuses on every table type.
 func TestIntegerRangeOutsideKind(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Outside]()}
@@ -300,7 +301,8 @@ func TestIntegerRangeOutsideKind(t *testing.T) {
 	}
 	for _, want := range []string{
 		integersPkg + ".Outside.U: can pass ±(2^53 - 1)",
-		integersPkg + ".Outside.N: " + integersPkg + ".Narrow Range 300 to 400 lies outside 0 to 255",
+		integersPkg + ".Outside.N: " + integersPkg + ".Narrow Range 300 to 400 lies outside -128 to 127",
+		integersPkg + ".Outside.US: " + integersPkg + ".USafe declares Range, which only a signed integer type takes",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not contain %q:\n%v", want, err)

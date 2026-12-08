@@ -14,7 +14,8 @@ type Safe int64
 // Range bounds a Safe to ±(2^53 - 1).
 func (Safe) Range() (lo, hi int64) { return -(1<<53 - 1), 1<<53 - 1 }
 
-// USafe is a uint64 within JavaScript's safe integers.
+// USafe is a uint64 declaring a Range, which httpwire takes only on a
+// signed integer type.
 type USafe uint64
 
 // Range bounds a USafe to 0 to 2^53 - 1.
@@ -32,7 +33,7 @@ type Counts struct {
 	Inner  Inner            `json:"inner"`
 	List   []Safe           `json:"list"`
 	I64    Safe             `json:"i64"`
-	U64    USafe            `json:"u64"`
+	U32    uint32           `json:"u32"`
 	F      float64          `json:"f"`
 	I      int32            `json:"i"`
 	I8     int8             `json:"i8"`
@@ -53,15 +54,16 @@ type Unreachable int64
 func (Unreachable) Range() (lo, hi int64) { return 1 << 60, 1 << 61 }
 
 // Narrow declares a range past its kind's.
-type Narrow uint8
+type Narrow int8
 
 // Range bounds a Narrow.
 func (Narrow) Range() (lo, hi int64) { return 300, 400 }
 
-// Outside holds the integer types whose Range nothing can satisfy.
+// Outside holds the integer types whose Range wiregen refuses.
 type Outside struct {
-	U Unreachable `json:"u"`
-	N Narrow      `json:"n"`
+	U  Unreachable `json:"u"`
+	N  Narrow      `json:"n"`
+	US USafe       `json:"us"`
 }
 
 // Machine holds the integer kinds whose width is the target's.

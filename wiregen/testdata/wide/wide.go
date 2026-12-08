@@ -40,6 +40,29 @@ type Order struct {
 	Tag  Tag    `json:"tag"`
 }
 
+// Tally is a request and an answer whose wide integers cross as decimal
+// text: a ,string member each, a signed one keeping its Range, and wide
+// collections through an element and a value type of their own.
+type Tally struct {
+	Values map[string]Wide64 `json:"values"`
+	List   []Wide64          `json:"list"`
+	Big    int64             `json:"big,string"`
+	UBig   uint64            `json:"ubig,string"`
+	Day    Day               `json:"day,string"`
+}
+
+// Wide64 carries a uint64 inside a slice or map, where ,string does not
+// reach.
+type Wide64 struct {
+	V uint64 `json:"v,string"`
+}
+
+// Day is a signed integer whose Range passes ±(2^53 - 1), sent as text.
+type Day int64
+
+// Range bounds a Day.
+func (Day) Range() (lo, hi int64) { return -1 << 60, 1 << 60 }
+
 // CounterKey names a counter by a full-width id in the path and the query.
 type CounterKey struct {
 	ID uint64 `json:"id,string"`
@@ -72,7 +95,7 @@ type Unbounded struct {
 
 var public = httpwire.Access{Class: httpwire.Public}
 
-// Table answers a fresh, underived table of the four rows.
+// Table answers a fresh, underived table of the five rows.
 func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: httpwire.NewCatalog(),
@@ -92,6 +115,11 @@ func Table() *httpwire.Table {
 				Name: "items.put", Method: http.MethodPost, Path: "/items", Access: public,
 				Summary: "Save an item", Description: "Saves the item and answers it.",
 				Request: reflect.TypeFor[Item](), Response: reflect.TypeFor[Item](),
+			},
+			{
+				Name: "tallies.put", Method: http.MethodPost, Path: "/tallies", Access: public,
+				Summary: "Save a tally", Description: "Saves the tally and answers it.",
+				Request: reflect.TypeFor[Tally](), Response: reflect.TypeFor[Tally](),
 			},
 			{
 				Name: "orders.place", Method: http.MethodPost, Path: "/orders", Access: public,

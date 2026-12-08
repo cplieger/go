@@ -18,6 +18,9 @@ import (
 // generated validator checks have one source. pattern is never an app's: only
 // the ,string option sets it, to one of httpwire's fixed patterns.
 type bounds struct {
+	// decimal is a ,string integer's lowest and highest value as decimal
+	// text, which a uint64's top needs; nil for any other field.
+	decimal  *[2]string
 	pattern  string
 	min, max int64
 	maxBytes int
@@ -233,7 +236,10 @@ func (b *bounds) misfit(fi *fieldInfo) string {
 	switch {
 	case b.list && fi.Kind != kindSlice:
 		return "declares MaxItems, which bounds a query list, a slice type"
-	case b.hasRange && fi.Kind != kindInt && fi.Kind != kindUint:
+	case b.hasRange && fi.Kind == kindUint:
+		// httpwire refuses it on every table type (typeRangeProblem).
+		return "declares Range, which only a signed integer type takes"
+	case b.hasRange && fi.Kind != kindInt:
 		return "declares Range, which bounds an integer type"
 	case b.maxBytes > 0 && fi.Kind != kindString:
 		return "declares MaxBytes, which bounds a string type"
@@ -342,6 +348,10 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 	if b.pattern != "" {
 		used.helper("checkPattern")
 		expr = "checkPattern(" + expr + ", " + jsString(b.pattern) + ", " + path + ")"
+	}
+	if b.decimal != nil {
+		used.helper("checkDecimal")
+		expr = "checkDecimal(" + expr + ", \"" + b.decimal[0] + "\", \"" + b.decimal[1] + "\", " + path + ")"
 	}
 	if b.hasCount {
 		used.helper("checkCount")

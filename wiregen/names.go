@@ -239,7 +239,7 @@ func enumNamesSlice(m map[string]enumDef) []string {
 var validatorsExports = []string{
 	"Decoder", "own", "asObject", "asArray", helperReqStr, helperReqNum, helperReqBool,
 	helperReqRaw, "optStr", "optNum", "optBool", "reqOneOf", helperDecodeArray, helperDecodeRecord,
-	"checkRange", "checkBytes", "checkPattern", "checkCount",
+	"checkRange", "checkBytes", "checkPattern", "checkDecimal", "checkCount",
 }
 
 // enumValuesIdent is the types module's one value export: every enum's

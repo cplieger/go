@@ -196,6 +196,17 @@ export function checkPattern<T extends string>(s: T, pattern: string, path = "$"
   return s;
 }
 
+/** Checks s, decimal text checkPattern already matched, names an integer
+ *  from lo to hi, given as decimal text: a 64-bit integer passes the
+ *  numbers a JavaScript number holds exactly. */
+export function checkDecimal<T extends string>(s: T, lo: string, hi: string, path = "$"): T {
+  const n = globalThis.BigInt(s);
+  if (n < globalThis.BigInt(lo) || n > globalThis.BigInt(hi)) {
+    fail(path, `expected an integer from ${lo} to ${hi}, got ${s}`);
+  }
+  return s;
+}
+
 /** Checks a holds lo to hi items. */
 export function checkCount<T>(a: T[], lo: number, hi: number, path = "$"): T[] {
   if (a.length < lo || a.length > hi) {

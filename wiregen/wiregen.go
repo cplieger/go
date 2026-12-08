@@ -509,7 +509,7 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 		"validators":  generateValidators,
 		"events":      g.generateEvents,
 		"constants":   g.generateConstants,
-		"client":      func(b *strings.Builder) { g.generateClient(b, args) },
+		"client":      func(b *strings.Builder) { g.generateClient(b, args, engine) },
 		"arbitraries": func(b *strings.Builder) { g.generateArbitraries(b, engine) },
 		roleOpenAPI:   func(b *strings.Builder) { b.WriteString(doc) },
 	}

@@ -817,6 +817,8 @@ func arbBoundedPrim(tsType string, b *bounds) string {
 	}
 	expr := arbString
 	switch {
+	case b.decimal != nil:
+		return "fc.bigInt({ min: globalThis.BigInt(\"" + b.decimal[0] + "\"), max: globalThis.BigInt(\"" + b.decimal[1] + "\") }).map(globalThis.String)"
 	case b.pattern != "":
 		expr = "fc.stringMatching(new globalThis.RegExp(" + jsString(b.pattern) + ", \"u\"))"
 	case b.maxBytes > 0:
@@ -1118,6 +1120,17 @@ export function checkPattern<T extends string>(s: T, pattern: string, path = "$"
   }
   if (!re.test(s)) {
     fail(path, ` + "`expected a match of ${pattern}`" + `);
+  }
+  return s;
+}
+
+/** Checks s, decimal text checkPattern already matched, names an integer
+ *  from lo to hi, given as decimal text: a 64-bit integer passes the
+ *  numbers a JavaScript number holds exactly. */
+export function checkDecimal<T extends string>(s: T, lo: string, hi: string, path = "$"): T {
+  const n = globalThis.BigInt(s);
+  if (n < globalThis.BigInt(lo) || n > globalThis.BigInt(hi)) {
+    fail(path, ` + "`expected an integer from ${lo} to ${hi}, got ${s}`" + `);
   }
   return s;
 }
