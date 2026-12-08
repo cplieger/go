@@ -2,9 +2,9 @@
 
 Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
 
-## Upgrading to v3.0.0-dev.17
+## Upgrading to v3.0.0-dev.18
 
-v3.0.0-dev.2 to v3.0.0-dev.16 carry v3.0.0-dev.1's API with newer dependencies, so these steps apply from any earlier v3 tag. This release builds on httpwire v1.0.0-dev.20.
+v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, so these steps apply from any earlier v3 tag. This release builds on httpwire v1.0.0-dev.20.
 
 ### Source
 
