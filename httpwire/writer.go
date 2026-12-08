@@ -141,6 +141,7 @@ func (w *wireWriter) take(code int) {
 	w.whole = w.whole || code/100 == 3
 	if n, err := strconv.ParseInt(h.Get("Content-Length"), 10, 64); err == nil && n >= 0 && !w.head && bodyAllowed(code) {
 		w.left, w.declared = n, true
+		w.over = w.whole && n > maxHeldWhole
 	}
 }
 
@@ -151,6 +152,9 @@ func (w *wireWriter) Write(p []byte) (int, error) {
 	switch {
 	case w.dropped || w.head:
 		return len(p), nil
+	case len(p) == 0:
+		// net/http's own writer takes an empty write as nothing written.
+		return 0, nil
 	case !w.hold:
 		return w.out(p)
 	case !bodyAllowed(w.status):
@@ -219,7 +223,11 @@ func (w *wireWriter) send() {
 	// A producer's Transfer-Encoding could make the answer close-delimited,
 	// whose abort reads as a clean end; net/http chunks it instead.
 	deleteFold(h, "Transfer-Encoding")
-	if w.whole && !w.head {
+	switch {
+	case w.status == http.StatusNoContent:
+		// RFC 9110 section 8.6: a 204 carries no Content-Length.
+		deleteFold(h, "Content-Length")
+	case w.whole && !w.head && bodyAllowed(w.status):
 		h.Set("Content-Length", strconv.Itoa(w.held.Len()+len(w.last)))
 	}
 	w.w.WriteHeader(w.status)

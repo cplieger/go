@@ -44,9 +44,9 @@ type Handler[P, Q, B, H, R any] func(context.Context, Call[P, Q, B, H]) (R, erro
 // 204 or a 202).
 type None struct{}
 
-// Status is the answer of a JSON row that declares Successes: one of the
-// row's declared success statuses, its body and the Location and ETag it
-// sends, each on any declared status when set.
+// Status is a JSON row's answer with its status, body and the Location and
+// ETag it sends, each on any declared status when set: required on a row
+// that declares Successes, and allowed on one that does not.
 type Status[T any] struct {
 	// Body is written as JSON when Code declares a body, and never on a
 	// bodiless status.
@@ -160,7 +160,8 @@ type sent struct {
 
 // Bind binds a JSON row: P, Q, B and H are its Params, Query, Request and
 // Headers types (None where it has none), and R its Response type, None
-// when it has none, or Status[T] when it declares Successes.
+// when it has none, or Status[T] of it; Status[T] when it declares
+// Successes.
 func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 	b := Binding{
 		name: name, kind: bindJSON, nilHandler: h == nil,
@@ -307,9 +308,9 @@ func resultProblem(ep *Endpoint, r reflect.Type) string {
 		return fmt.Sprintf("the row declares Successes, so the binding's R is httpwire.Status[T] with T the row's body %s, not %s", typeName(body), r)
 	case len(ep.Successes) > 0 && !declares(inner, body):
 		return fmt.Sprintf("the binding's Status body is %s, but the row's body is %s", inner, typeName(body))
-	case len(ep.Successes) == 0 && isStatus:
-		return fmt.Sprintf("the row declares no Successes, so the binding's R is its Response %s, not a Status", typeName(ep.Response))
-	case len(ep.Successes) == 0 && !declares(r, ep.Response):
+	case len(ep.Successes) == 0 && isStatus && !declares(inner, ep.Response):
+		return fmt.Sprintf("the binding's Status body is %s, but the row's Response is %s", inner, typeName(ep.Response))
+	case len(ep.Successes) == 0 && !isStatus && !declares(r, ep.Response):
 		return fmt.Sprintf("the binding's R is %s, but the row's Response is %s", r, typeName(ep.Response))
 	}
 	return ""

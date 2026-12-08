@@ -139,12 +139,12 @@ func writerCases(t *testing.T) []writerCase {
 		{
 			name: "catalog-internal-error", status: 500,
 			write: catalogWrites(t, &httpwire.Error{Code: "internal_error", Message: "open /var/lib/app/store.db: permission denied"}),
-			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: server["internal_error"].Remediation, RequestID: "req-1"},
+			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: internalWords, RequestID: "req-1"},
 		},
 		{
 			name: "catalog-unlisted-code", status: 500,
 			write: catalogWrites(t, &httpwire.Error{Code: "no_such_code", Message: "This never crosses."}),
-			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: server["internal_error"].Remediation, RequestID: "req-1"},
+			want:  httpwire.Envelope{Code: "internal_error", Message: "internal error", Remediation: internalWords, RequestID: "req-1"},
 		},
 		{
 			name: "catalog-remediation-replaced", status: 404,
@@ -513,3 +513,7 @@ func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
 		t.Errorf("%d bytes, %v, code %q, %d fields; want bad_body within the budget, its fields cut", rec.Body.Len(), err, env.Code, len(env.Fields))
 	}
 }
+
+// internalWords are internal_error's words inside an API, which never ask
+// for a plain retry.
+const internalWords = "The request may have run: check its result before sending it again; if it fails again, report its request id."

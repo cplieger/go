@@ -105,6 +105,10 @@ func TestNewCatalogHoldsLibraryAndServerCodes(t *testing.T) {
 				t.Fatalf("%q is owned by both httpserver and httpwire", code)
 			}
 			got, ok := c.Lookup(code)
+			if code == "internal_error" {
+				// httpwire gives it its own words (TestInternalErrorDoesNotAskForARetry).
+				want.Remediation = got.Remediation
+			}
 			if !ok || got != want {
 				t.Errorf("Lookup(%q) = %+v, %v; want httpserver's %+v", code, got, ok, want)
 			}
@@ -551,4 +555,19 @@ func TestResponder(t *testing.T) {
 			t.Errorf("answered %d %+v, %v; want 500 internal_error", rec.Code, env, err)
 		}
 	})
+}
+
+// internal_error is answered when a handler may have acted, so its words
+// never ask for a plain retry, while internal_not_run, which ran nothing,
+// does.
+func TestInternalErrorDoesNotAskForARetry(t *testing.T) {
+	c := newCatalog(t)
+	internal, _ := c.Lookup("internal_error")
+	notRun, _ := c.Lookup("internal_not_run")
+	if strings.HasPrefix(internal.Remediation, "Retry") || !strings.Contains(internal.Remediation, "before") {
+		t.Errorf("internal_error's remediation %q asks for a retry, want a check of the result first", internal.Remediation)
+	}
+	if !strings.Contains(notRun.Remediation, "Retry") {
+		t.Errorf("internal_not_run's remediation %q, want a retry", notRun.Remediation)
+	}
 }

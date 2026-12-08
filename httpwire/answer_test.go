@@ -96,6 +96,48 @@ func TestUndeclaredSuccessStatusIsInternalError(t *testing.T) {
 	}
 }
 
+// A row declaring one status may answer Status[T] to send Location and
+// ETag (RFC 9110 section 15.3.2): FW-4 ties neither header to Successes.
+func TestASingleStatusRowSendsLocation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		answer httpwire.Status[job]
+	}{
+		"a 201 with its body":   {http.StatusCreated, httpwire.Status[job]{Body: job{ID: "new"}, Location: "/api/jobs/new", ETag: `"r1"`}},
+		"a 201 naming its code": {http.StatusCreated, httpwire.Status[job]{Code: http.StatusCreated, Body: job{ID: "new"}, Location: "/api/jobs/new"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newCase(t)
+			ep := row(c.tb, "jobs.start")
+			ep.Keyed, ep.Window, ep.Result = false, 0, ""
+			ep.Status = tc.status
+			if tc.status == http.StatusAccepted {
+				ep.Response = nil
+			}
+			c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[job], error) {
+				return tc.answer, nil
+			})
+			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+			if rec.Code != tc.status || rec.Header().Get("Location") != tc.answer.Location || rec.Header().Get("ETag") != tc.answer.ETag {
+				t.Errorf("answered %d Location %q ETag %q, want %d with the answer's", rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"), tc.status)
+			}
+		})
+	}
+}
+
+func TestASingleBodilessStatusRowSendsLocation(t *testing.T) {
+	c := newCase(t)
+	ep := row(c.tb, "jobs.start")
+	ep.Keyed, ep.Window, ep.Result, ep.Response = false, 0, "", nil
+	c.binds["jobs.start"] = httpwire.Bind("jobs.start", func(context.Context, httpwire.Call[noP, noQ, startRequest, noH]) (httpwire.Status[httpwire.None], error) {
+		return httpwire.Status[httpwire.None]{Location: "/api/jobs/new", ETag: `"r1"`}, nil
+	})
+	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/jobs", `{"kind":"x"}`, "Wire-Version", httpwire.WireVersion(apiDoc(t))))
+	if rec.Code != http.StatusAccepted || rec.Header().Get("Location") != "/api/jobs/new" || rec.Header().Get("ETag") != `"r1"` {
+		t.Errorf("answered %d Location %q ETag %q, want 202 with both", rec.Code, rec.Header().Get("Location"), rec.Header().Get("ETag"))
+	}
+}
+
 // response-ownership.md test 8, its unkeyed cases: a JSON answer's
 // Location (RFC 9110 section 10.2.2, a path on this origin) and ETag
 // (section 8.8.3) go out on any declared status, and a value breaking

@@ -24,6 +24,7 @@ const (
 // handlerMark is a request's stage, one cell per request that ServeHTTP
 // installs before any check, so every derived request shares it.
 type handlerMark struct {
+	writer *wireWriter // the request's one writer
 	// person is the code RequirePerson refused with, which the row's
 	// handler answers before any effect.
 	person  httpserver.ErrorCode

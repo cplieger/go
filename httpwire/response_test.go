@@ -2,6 +2,7 @@ package httpwire_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -161,6 +163,70 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 				return nil
 			},
 			check: func(f fetched) bool { return f.err != nil }, wantErr: http.ErrContentLength,
+		},
+		"an empty file is a whole empty answer": {
+			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			p: func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				w.Header().Set("Content-Length", "0")
+				_, err := w.Write(nil)
+				return err
+			},
+			check: func(f fetched) bool { return f.whole(http.StatusOK) && f.body == "" },
+		},
+		"an empty write after an exact payload keeps it whole": {
+			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			p: func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				w.Header().Set("Content-Length", "2")
+				if _, err := w.Write([]byte("PK")); err != nil {
+					return err
+				}
+				_, err := w.Write([]byte{})
+				return err
+			},
+			check: func(f fetched) bool { return f.whole(http.StatusOK) && f.body == "PK" },
+		},
+		"a refusal after a planned length is whole": {
+			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			p: func(w http.ResponseWriter, r *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				w.Header().Set("Content-Length", "4096")
+				catalogOf(r).WriteError(w, r, &httpwire.Error{Code: "not_found", Message: "the source is gone"})
+				return nil
+			},
+			check: func(f fetched) bool { return f.whole(http.StatusNotFound) && strings.Contains(f.body, `"not_found"`) },
+		},
+		"a refusal through an opaque writer after a prefix is aborted": {
+			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			p: func(w http.ResponseWriter, r *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				_, _ = w.Write([]byte("PK"))
+				_ = http.NewResponseController(w).Flush()
+				catalogOf(r).WriteError(opaqueWriter{w}, r, &httpwire.Error{Code: "not_found", Message: "the source is gone"})
+				return nil
+			},
+			check: func(f fetched) bool { return f.err != nil },
+		},
+		"a refusal through an opaque writer after a held redirect replaces it": {
+			row: "auth.sso", method: http.MethodGet, path: "/api/sso",
+			p: func(w http.ResponseWriter, r *http.Request) error {
+				http.Redirect(w, r, "/signed-in", http.StatusFound)
+				catalogOf(r).WriteError(opaqueWriter{w}, r, &httpwire.Error{Code: "not_found", Message: "the flow is gone"})
+				return nil
+			},
+			check: func(f fetched) bool { return f.refused() && f.header.Get("Location") == "" },
+		},
+		"a held answer declared one byte past 1 MiB is internal_error": {
+			row: "auth.sso", method: http.MethodGet, path: "/api/sso",
+			p: func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("Location", "/signed-in")
+				w.Header().Set("Content-Length", strconv.Itoa(1<<20+1))
+				w.WriteHeader(http.StatusFound)
+				_, err := w.Write(bytes.Repeat([]byte("x"), 1<<20+1))
+				return err
+			},
+			check: fetched.refused,
 		},
 		"a held short length is internal_error": {
 			row: "auth.sso", method: http.MethodGet, path: "/api/sso",
@@ -628,4 +694,54 @@ func TestAListHandlerNeverAnswersCursorInvalid(t *testing.T) {
 	if got := codeOf(t, rec); got != "internal_error" {
 		t.Errorf("answered %d %s, want internal_error", rec.Code, rec.Body)
 	}
+}
+
+// sharedCatalog is the fixture's catalog for a producer's own refusal: a
+// catalog built from the same sets answers as the API's does.
+var sharedCatalog = sync.OnceValue(func() *httpwire.Catalog {
+	c, err := httpwire.NewCatalog(fixtureSpecs())
+	if err != nil {
+		panic(err)
+	}
+	return c
+})
+
+func catalogOf(*http.Request) *httpwire.Catalog { return sharedCatalog() }
+
+// A producer's WriteError with a nil request writes the request id the
+// header carries into the body, so the two name one request.
+func TestAWriteErrorWithNoRequestNamesTheRequestsID(t *testing.T) {
+	c := newCase(t)
+	c.binds["archive.export"] = httpwire.BindProducer("archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+		c.tb.Catalog.WriteError(w, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
+		return nil
+	})
+	rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", ""))
+	if env := envelopeOf(t, rec); rec.Code != http.StatusNotFound || env.RequestID != rec.Header().Get("X-Request-Id") {
+		t.Errorf("answered %d with body id %q and header id %q, want 404 and one id", rec.Code, env.RequestID, rec.Header().Get("X-Request-Id"))
+	}
+}
+
+// A bodiless status carries no synthesized length: RFC 9110 section 8.6
+// forbids Content-Length on a 204.
+func TestABodilessHeldAnswerHasNoLength(t *testing.T) {
+	h := producing(t, setsCredential("archive.export"), "archive.export", func(w http.ResponseWriter, _ *http.Request) error {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	})
+	overEach(t, h, func(t *testing.T, srv *httptest.Server) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/archive", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectSession(req)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent || len(resp.Header.Values("Content-Length")) != 0 {
+			t.Errorf("answered %d with Content-Length %q, want 204 and none", resp.StatusCode, resp.Header.Values("Content-Length"))
+		}
+	})
 }

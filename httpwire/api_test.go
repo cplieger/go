@@ -164,11 +164,11 @@ func TestNewRefusesBindingTypes(t *testing.T) {
 		"plain R on a row with Successes": {func(_ *testing.T, c *apiCase) {
 			c.binds["events.wait"] = httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (nudge, error) { return nudge{}, nil })
 		}, []string{`row "events.wait": the row declares Successes, so the binding's R is httpwire.Status[T] with T the row's body httpwire_test.nudge, not httpwire_test.nudge`}},
-		"Status on a one-status row": {func(_ *testing.T, c *apiCase) {
-			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (httpwire.Status[job], error) {
-				return httpwire.Answer(http.StatusOK, job{}), nil
+		"Status of another body on a one-status row": {func(_ *testing.T, c *apiCase) {
+			c.binds["jobs.get"] = httpwire.Bind("jobs.get", func(context.Context, httpwire.Call[jobParams, noQ, noB, noH]) (httpwire.Status[nudge], error) {
+				return httpwire.Status[nudge]{}, nil
 			})
-		}, []string{`row "jobs.get": the row declares no Successes, so the binding's R is its Response httpwire_test.job, not a Status`}},
+		}, []string{`row "jobs.get": the binding's Status body is httpwire_test.nudge, but the row's Response is httpwire_test.job`}},
 		"Status of another body": {func(_ *testing.T, c *apiCase) {
 			c.binds["events.wait"] = httpwire.Bind("events.wait", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.Status[job], error) {
 				return httpwire.Answer(http.StatusOK, job{}), nil

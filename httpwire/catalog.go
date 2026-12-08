@@ -206,8 +206,16 @@ func builtinSpecs() map[httpserver.ErrorCode]Spec {
 			}
 		}
 	}
+	internal := out[codeInternal]
+	internal.Remediation = internalRemediation
+	out[codeInternal] = internal
 	return out
 }
+
+// internalRemediation replaces httpserver's words: inside an API an
+// internal_error can follow a handler that acted, so a plain retry could
+// repeat the action.
+const internalRemediation = "The request may have run: check its result before sending it again; if it fails again, report its request id."
 
 // PreLookup reports whether code is answered before the binder reads a
 // Keyed row's idempotency slot, so it says nothing about the slot: a
@@ -281,21 +289,28 @@ func checkLine(s string) error {
 // (no-store) and, with a wait, Retry-After: the code's Spec.RetryAfter when
 // it has one, else e's own. The body always decodes with DecodeEnvelope.
 // What breaks the wire rules is answered internal_error or left out, logged
-// at ERROR; r may be nil, w's row then judging the stage.
-// Inside an API, a code saying nothing ran after an unkeyed row's handler
-// ran answers internal_error, and a refusal on a started answer aborts it.
+// at ERROR; r may be nil, w's row then judging the stage, and a
+// Content-Length w holds is dropped. Inside an API the row's writer, found
+// through w or r's mark, judges the stage and names the request id: a code
+// saying nothing ran after an unkeyed row's handler ran answers
+// internal_error, and a refusal on a started answer aborts it. Behind a
+// writer with no Unwrap, pass the row's request.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {
 	aw := rowWriter(w)
+	if m := markOf(r); aw == nil && m != nil {
+		aw = m.writer
+	}
 	if aw != nil && aw.ep != nil && aw.status != 0 && !aw.dropped {
 		aw.a.failRow(aw, "httpwire: a handler wrote a refusal after its answer started")
 		return
 	}
+	if aw != nil && aw.r != nil {
+		r = aw.r
+	}
 	h := w.Header()
+	deleteFold(h, "Content-Length")
 	env, status := c.envelope(r, e)
 	m := markOf(r)
-	if m == nil && aw != nil {
-		m = markOf(aw.r)
-	}
 	switch {
 	case m.mayHaveRun(c, env.Code):
 		logError(r, "httpwire: a row whose handler ran answered a code saying nothing ran, answered internal_error", "code", env.Code)

@@ -98,6 +98,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r, id := requestIDOf(r)
 	r = withMark(r)
 	cw := &wireWriter{w: w, hint: &hintCell{}, version: a.version, id: id}
+	markOf(r).writer = cw
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
