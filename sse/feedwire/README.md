@@ -1,6 +1,6 @@
 # feedwire
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sse/v2/feedwire.svg)](https://pkg.go.dev/github.com/cplieger/go/sse/v2/feedwire)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/sse/v3/feedwire.svg)](https://pkg.go.dev/github.com/cplieger/go/sse/v3/feedwire)
 
 feedwire is the wire of the change feed: the `changed` and `listening` frames and the `Feed-Position` header. A server writes every frame and header value through its encoders, and `@cplieger/sse/feed` in this module's `web/` tree reads them. It uses only the standard library.
 

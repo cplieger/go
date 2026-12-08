@@ -226,8 +226,33 @@ func TestDigest_epochMismatchMustRefetch(t *testing.T) {
 	if called {
 		t.Error("the resolver ran on an epoch mismatch, want it skipped")
 	}
-	if !strings.Contains(logged.String(), "request_epoch="+other) || !strings.Contains(logged.String(), "epoch="+testEpoch) {
-		t.Errorf("log = %q, want a Debug line with both epochs", logged)
+	// The request epoch is the peer's own value, so the Debug line reports the
+	// mismatch with the hub's epoch alone.
+	if !strings.Contains(logged.String(), "sse: digest epoch mismatch") || !strings.Contains(logged.String(), "epoch="+testEpoch) {
+		t.Errorf("log = %q, want a Debug line naming the mismatch and the hub's epoch", logged)
+	}
+	if strings.Contains(logged.String(), "request_epoch") || strings.Contains(logged.String(), other) {
+		t.Errorf("log = %q, carries the request's own epoch", logged)
+	}
+}
+
+// TestDigest_refusedMethodKeepsThePeersMethodOutOfTheLog pins the method
+// refusal: an extension method is the peer's own text, so the Debug line
+// reports the refusal alone.
+func TestDigest_refusedMethodKeepsThePeersMethodOutOfTheLog(t *testing.T) {
+	logger, logged := captureLog()
+	h := mustNew(t, WithLogger(logger), withEpoch(testEpoch))
+	handler := mustDigestHandler(t, h, staticResolver(nil))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("TENANTMARKER", "/digest", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("status = %d, want 405", rec.Code)
+	}
+	if !strings.Contains(logged.String(), "sse: digest method refused") {
+		t.Errorf("log = %q, want the refusal line", logged)
+	}
+	if strings.Contains(logged.String(), "TENANTMARKER") || strings.Contains(logged.String(), "method=") {
+		t.Errorf("log = %q, carries the peer's method", logged)
 	}
 }
 
@@ -241,8 +266,13 @@ func TestDigest_resolverErrorMustRefetch(t *testing.T) {
 	if rec.Code != http.StatusOK || got["must_refetch"] != true {
 		t.Errorf("status %d response %v, want 200 must_refetch", rec.Code, got)
 	}
-	if !strings.Contains(logged.String(), "level=WARN") || !strings.Contains(logged.String(), "store locked") || !strings.Contains(logged.String(), "subjects=2") {
-		t.Errorf("log = %q, want a Warn with the error and subjects=2", logged)
+	if !strings.Contains(logged.String(), "level=WARN") || !strings.Contains(logged.String(), "subjects=2") {
+		t.Errorf("log = %q, want a Warn with subjects=2", logged)
+	}
+	// The resolver is the application's, so its error is the application's
+	// text and the record counts the subjects instead.
+	if strings.Contains(logged.String(), "store locked") || strings.Contains(logged.String(), "error=") {
+		t.Errorf("log = %q, carries the resolver's own error", logged)
 	}
 }
 
@@ -276,16 +306,25 @@ func TestDigest_keyMismatchClasses(t *testing.T) {
 			if tc.name == "status" && (strings.Contains(log, "archived") || strings.Contains(rec.Body.String(), "archived")) {
 				t.Errorf("the out-of-set status was echoed: log %q, body %q", log, rec.Body.String())
 			}
-			for _, want := range []string{"level=ERROR", "class=" + tc.wantClass, "request_subjects=2", fmt.Sprintf("resolver_states=%d", tc.wantCount), "kind=chat", "ref=" + tc.wantRef} {
+			for _, want := range []string{"level=ERROR", "class=" + tc.wantClass, "request_subjects=2", fmt.Sprintf("resolver_states=%d", tc.wantCount)} {
 				if !strings.Contains(log, want) {
 					t.Errorf("log = %q, want %q", log, want)
+				}
+			}
+			// A subject's kind and ref are the caller's routing operands, so
+			// the mismatch record carries its class and counts alone.
+			for _, leak := range []string{"kind=", "ref=", tc.wantRef} {
+				if strings.Contains(log, leak) {
+					t.Errorf("log = %q, carries %q", log, leak)
 				}
 			}
 		})
 	}
 }
 
-func TestDigest_unrequestedKeyIsSanitisedInLog(t *testing.T) {
+// A subject's ref is the caller's own routing text, so no part of it reaches
+// the mismatch record, however long or hostile.
+func TestDigest_unrequestedKeyNeverReachesTheLog(t *testing.T) {
 	logger, logged := captureLog()
 	h := mustNew(t, WithLogger(logger), withEpoch(testEpoch))
 	hostile := "evil\r\n\u202e" + strings.Repeat("A", 200)
@@ -297,11 +336,13 @@ func TestDigest_unrequestedKeyIsSanitisedInLog(t *testing.T) {
 		t.Errorf("status %d response %v, want 200 must_refetch", rec.Code, got)
 	}
 	log := logged.String()
-	if strings.Contains(log, "\u202e") || strings.Contains(log, "evil\r") || strings.Contains(log, "evil\n") {
-		t.Errorf("log = %q, want CR, LF and U+202E stripped", log)
+	if !strings.Contains(log, "class=unrequested") {
+		t.Errorf("log = %q, want the mismatch class", log)
 	}
-	if strings.Contains(log, strings.Repeat("A", 125)) || !strings.Contains(log, "ref=evil"+strings.Repeat("A", 100)) {
-		t.Errorf("log = %q, want the ref truncated at the %d-byte cap", log, maxLogValueBytes)
+	for _, leak := range []string{"ref=", "evil", "AAAA", "\u202e"} {
+		if strings.Contains(log, leak) {
+			t.Errorf("log = %q, carries %q from the unrequested key", log, leak)
+		}
 	}
 }
 
@@ -387,34 +428,6 @@ func TestDigest_worstCaseBatchFitsDefaultCap(t *testing.T) {
 	t.Logf("worst-case batch: %d bytes of %d", len(body), defaultDigestMaxBody)
 }
 
-func TestSanitizeLogValue_behavior(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"plain", "chat/c1", "chat/c1"},
-		{"controls stripped", "a\x00b\x1fc\x7fd\u0085e", "abcde"},
-		{"newlines stripped", "one\r\ntwo", "onetwo"},
-		{"bidi stripped", "a\u202eb\u2066c\u061cd\u200ee", "abcde"},
-		{"line separators stripped", "a\u2028b\u2029c", "abc"},
-		{"invalid utf8 dropped", "a\xffb", "ab"},
-		{"cap on rune boundary", strings.Repeat("x", 126) + "\u00e9\u00e9", strings.Repeat("x", 126) + "\u00e9"},
-		{"cap exact", strings.Repeat("y", 128), strings.Repeat("y", 128)},
-		{"cap over", strings.Repeat("z", 129), strings.Repeat("z", 128)},
-		{"cap backs off a rune split at the cap", strings.Repeat("x", 127) + "\u00e9tail", strings.Repeat("x", 127)},
-		{"cut keeps an earlier replacement character", "\ufffd" + strings.Repeat("x", 124) + "\u00e9z", "\ufffd" + strings.Repeat("x", 124)},
-		{"cap over continuation bytes only", strings.Repeat("\x80", 200), ""},
-	}
-	for _, tc := range tests {
-		t.Run(strings.ReplaceAll(tc.name, " ", "_"), func(t *testing.T) {
-			if got := sanitizeLogValue(tc.in); got != tc.want {
-				t.Errorf("sanitizeLogValue(%q) = %q, want %q", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
 // TestDigestHandler_refusesBadConfiguration pins that a nil resolver and every
 // non-positive cap are ErrConfig at construction, with no handler.
 func TestDigestHandler_refusesBadConfiguration(t *testing.T) {
@@ -430,6 +443,25 @@ func TestDigestHandler_refusesBadConfiguration(t *testing.T) {
 	} {
 		if handler, err := build(); !errors.Is(err, ErrConfig) || handler != nil {
 			t.Errorf("%s: DigestHandler = (%v, %v), want (nil, ErrConfig)", name, handler, err)
+		}
+	}
+}
+
+// A digest option refusal names the option and the rule, never the value
+// passed, since the error is text an application may log.
+func TestDigestHandler_refusalsCarryNoOperand(t *testing.T) {
+	h := mustNew(t, withEpoch(testEpoch))
+	for name, opt := range map[string]DigestOption{
+		"max subjects": WithDigestMaxSubjects(-4242),
+		"max body":     WithDigestMaxBody(-4242),
+	} {
+		_, err := h.DigestHandler(staticResolver(nil), opt)
+		if !errors.Is(err, ErrConfig) {
+			t.Errorf("%s: DigestHandler error = %v, want ErrConfig", name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "4242") {
+			t.Errorf("%s: DigestHandler error = %q, renders the value passed", name, err)
 		}
 	}
 }

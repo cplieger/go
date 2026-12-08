@@ -205,7 +205,7 @@ func (h *Hub) Publish(ev Event) (uint64, error) {
 	h.mu.Unlock()
 
 	for _, c := range evicted {
-		h.logger.Warn("sse: evicting slow client", "topic", c.topic, "queued", len(c.ch), "head", head)
+		h.logger.Warn("sse: evicting slow client", "client_id", c.id, "queued", len(c.ch), "head", head)
 	}
 	return head, nil
 }
@@ -350,7 +350,7 @@ func (h *Hub) subscribe(req subRequest, cur Cursor, present bool) (*subscription
 
 	h.logger.Debug("sse: client connected",
 		"epoch", h.epoch, "verdict", verdict, "head", head, "floor", floor,
-		"replayed", len(replay), "topic", req.topic, "scoped", c.scoped, "topic_count", c.topicCount, "clients", n)
+		"replayed", len(replay), "client_id", c.id, "scoped", c.scoped, "topic_count", c.topicCount, "clients", n)
 	return sub, nil
 }
 
@@ -361,5 +361,5 @@ func (h *Hub) unsubscribe(c *client) {
 	delete(h.byConn, c.conn)
 	n := len(h.clients)
 	h.mu.Unlock()
-	h.logger.Debug("sse: client disconnected", "topic", c.topic, "clients", n)
+	h.logger.Debug("sse: client disconnected", "client_id", c.id, "clients", n)
 }

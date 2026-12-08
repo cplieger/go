@@ -88,9 +88,10 @@ func TestTiming_goConstantsMatchContract(t *testing.T) {
 	}
 }
 
-// TestTiming_goModRequires pins the module's direct requires: httpserver and
-// textsafe at runtime and rapid for the property tests. Indirect requires are
-// left out, since they follow httpserver's own and are not sse's to choose.
+// TestTiming_goModRequires pins the module's direct requires: errcode for the
+// code grammar, httpserver and textsafe at runtime and rapid for the property
+// tests. Indirect requires are left out, since they follow httpserver's own and
+// are not sse's to choose.
 func TestTiming_goModRequires(t *testing.T) {
 	raw, err := os.ReadFile("go.mod")
 	if err != nil {
@@ -113,7 +114,8 @@ func TestTiming_goModRequires(t *testing.T) {
 	}
 	slices.Sort(got)
 	want := []string{
-		"github.com/cplieger/go/httpserver/v2",
+		"github.com/cplieger/go/errcode",
+		"github.com/cplieger/go/httpserver/v3",
 		"github.com/cplieger/go/textsafe",
 		"pgregory.net/rapid",
 	}
