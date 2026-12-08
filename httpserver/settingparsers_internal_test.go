@@ -125,6 +125,7 @@ func TestListenOpsRefusalCarriesNoEntryText(t *testing.T) {
 	o, err := ListenOps(t.Context(), OpsConfig{
 		Metrics:      h,
 		Healthz:      h,
+		Readyz:       h,
 		Addr:         "127.0.0.1:0",
 		Setting:      "OPS_LISTEN_ADDR",
 		HostsSetting: "ALLOWED_HOSTS",
@@ -212,6 +213,7 @@ func TestSettingParsersWriteNoLogOnRefusal(t *testing.T) {
 	if o, err := ListenOps(t.Context(), OpsConfig{
 		Metrics:      h,
 		Healthz:      h,
+		Readyz:       h,
 		Addr:         "127.0.0.1:0",
 		Logger:       logger,
 		HostsSetting: "ALLOWED_HOSTS",

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// The ops listener's fixed tunables. Its two routes each answer one short
+// The ops listener's fixed tunables. Its three routes each answer one short
 // response, so the whole request is bounded, unlike New's streaming-safe
 // defaults.
 const (
@@ -35,6 +35,13 @@ type OpsConfig struct {
 	Metrics http.Handler
 	// Healthz answers GET /healthz; required.
 	Healthz http.Handler
+	// Readyz answers GET /readyz; required. It answers 200 once the app's own
+	// prerequisites are open and, where the app has one, its product listener
+	// serves; an app with nothing to wait on answers 200. It never fails because
+	// an upstream the app calls is unreachable: a probe that tracks an upstream
+	// flaps on an outage the app cannot fix and takes the app out of service
+	// for someone else's failure.
+	Readyz http.Handler
 	// Errors writes every refusal; nil is WriteError.
 	Errors ErrorResponder
 	// HostPolicy, when set, is called on each request, concurrently, for the
@@ -81,15 +88,15 @@ type Ops struct {
 }
 
 // ListenOps binds the ops listener with Listen, Setting naming Addr, before it
-// returns: GET and HEAD on /healthz and /metrics only, under WithProbeLogLevel
-// and Recoverer, with a 10 s read and 30 s write timeout, and refusals through
-// Errors. HostPolicy or Hosts decides which Host it answers. A nil handler, or
-// HostPolicy beside a non-blank Hosts, is an error even with the listener off.
-// The listener closes when ctx ends before RunWithOps takes it.
+// returns: GET and HEAD on /healthz, /readyz and /metrics only, under
+// WithProbeLogLevel and Recoverer, with a 10 s read and 30 s write timeout, and
+// refusals through Errors. HostPolicy or Hosts decides which Host it answers. A
+// nil handler, or HostPolicy beside a non-blank Hosts, is an error even with the
+// listener off. The listener closes when ctx ends before RunWithOps takes it.
 // docs/server.md has the rest.
 func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocritic // hugeParam: read once at construction, and a value keeps the caller's config unshared
-	if c.Metrics == nil || c.Healthz == nil {
-		return nil, errors.New("httpserver: ListenOps needs non-nil Metrics and Healthz handlers")
+	if c.Metrics == nil || c.Healthz == nil || c.Readyz == nil {
+		return nil, errors.New("httpserver: ListenOps needs non-nil Metrics, Healthz and Readyz handlers")
 	}
 	if c.HostPolicy != nil && slices.ContainsFunc(c.Hosts, func(h string) bool { return strings.TrimSpace(h) != "" }) {
 		return nil, fmt.Errorf("httpserver: OpsConfig.HostPolicy and OpsConfig.Hosts%s are both set; set one", hostsFrom(c.HostsSetting))
@@ -116,8 +123,8 @@ func ListenOps(ctx context.Context, c OpsConfig) (*Ops, error) { //nolint:gocrit
 	if err != nil {
 		return nil, err
 	}
-	srv := New(Chain(opsRoutes(c.Metrics, c.Healthz, errs),
-		Logging(WithLogger(c.Logger), WithProbeLogLevel("/healthz", "/metrics")),
+	srv := New(Chain(opsRoutes(c.Metrics, c.Healthz, c.Readyz, errs),
+		Logging(WithLogger(c.Logger), WithProbeLogLevel("/healthz", "/readyz", "/metrics")),
 		Recoverer(WithRecoverLogger(c.Logger), WithRecoverResponder(errs)),
 		hostCheck))
 	srv.ReadTimeout = opsReadTimeout
@@ -175,8 +182,8 @@ func (o *Ops) Addr() net.Addr {
 }
 
 // opsHostPolicy is the ops listener's host check, inactive over no non-blank
-// entry: /healthz and /metrics hold no secret a DNS-rebinding page could read,
-// and binding Addr to loopback is what keeps the port private.
+// entry: /healthz, /readyz and /metrics hold no secret a DNS-rebinding page
+// could read, and binding Addr to loopback is what keeps the port private.
 func opsHostPolicy(hosts []string, errs ErrorResponder, logger *slog.Logger) (*HostPolicy, error) {
 	p, invalidIndexes := ParseHostList(hosts, WithLoopbackExempt(true), WithHostResponder(errs), WithHostAllowlistLogger(logger))
 	if len(invalidIndexes) > 0 {
@@ -212,7 +219,7 @@ func liveHostCheck(policy func() *HostPolicy, errs ErrorResponder, logger *slog.
 	}
 }
 
-func opsRoutes(metrics, healthz http.Handler, errs ErrorResponder) http.Handler {
+func opsRoutes(metrics, healthz, readyz http.Handler, errs ErrorResponder) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var h http.Handler
 		switch r.URL.Path {
@@ -220,6 +227,8 @@ func opsRoutes(metrics, healthz http.Handler, errs ErrorResponder) http.Handler 
 			h = metrics
 		case "/healthz":
 			h = healthz
+		case "/readyz":
+			h = readyz
 		default:
 			errs(w, r, http.StatusNotFound, "not_found", "not found")
 			return
