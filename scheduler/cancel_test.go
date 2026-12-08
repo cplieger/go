@@ -10,8 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 func TestCancel(t *testing.T) {
@@ -72,9 +72,28 @@ func TestCancel(t *testing.T) {
 				t.Error("Commit() = true after Cancel, want false")
 			}
 			r.wantEnd(t, next.Job, scheduler.ResultOK)
-			if stopping, err := r.ex.Cancel(t.Context(), running.Job); err != nil || !stopping {
-				t.Errorf("a repeat after the end = (%t, %v), want the first answer (true, nil)", stopping, err)
+			if stopping, err := r.ex.Cancel(t.Context(), running.Job); err != nil || stopping {
+				t.Errorf("a repeat after the end = (%t, %v), want (false, nil): the job has nothing left to return", stopping, err)
 			}
+		})
+	})
+
+	t.Run("a repeat once Run returned answers not stopping", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s, r := gatedRig(t, 0)
+			running := r.start(t, api("scan", "source:a", "alice", payload{Gate: make(chan struct{})}))
+			synctest.Wait()
+			g := s.gateEnd(running.Job)
+			if stopping, err := r.ex.Cancel(t.Context(), running.Job); err != nil || !stopping {
+				t.Fatalf("cancel of a running job = (%t, %v), want (true, nil)", stopping, err)
+			}
+			<-g.entered
+			if stopping, err := r.ex.Cancel(t.Context(), running.Job); err != nil || stopping {
+				t.Errorf("a repeat while its end is written = (%t, %v), want (false, nil): its Run returned", stopping, err)
+			}
+			close(g.release)
+			synctest.Wait()
+			r.wantEnd(t, running.Job, scheduler.ResultCancelled)
 		})
 	})
 
@@ -101,7 +120,7 @@ func TestCancel(t *testing.T) {
 					r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "")}})
 					done := r.start(t, api("scan", "", "alice", payload{}))
 					synctest.Wait()
-					r.store.Fail(memrecords.OpGet, tc.cause)
+					r.store.Fail(memstore.OpGet, tc.cause)
 					_, err := r.ex.Cancel(t.Context(), done.Job)
 					if !errors.Is(err, tc.want) || (tc.notWant != nil && errors.Is(err, tc.notWant)) {
 						t.Errorf("Cancel(an ended job) with its record read failing on %v = %v, want %v and not %v", tc.cause, err, tc.want, tc.notWant)
@@ -187,7 +206,7 @@ func TestCredentialEndedStopsOnBehalfOnly(t *testing.T) {
 // runs: its admission ends it as the credential's end would have.
 func TestCredentialEndedDuringAdmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := &heldRecords{Store: memrecords.New(), entered: make(chan struct{}), hold: make(chan struct{})}
+		g := &heldRecords{Store: memstore.New(), entered: make(chan struct{}), hold: make(chan struct{})}
 		grab := spec("grab", "arr")
 		grab.OnBehalf = true
 		r := (&rig{store: g.Store, log: &runLog{}}).open(t, scheduler.Config[payload]{
@@ -222,14 +241,14 @@ func TestCredentialEndedDuringAdmission(t *testing.T) {
 // storedRecords stores the first record inserted, hands its id to stored and
 // holds that Insert's answer until hold closes.
 type storedRecords struct {
-	*memrecords.Store
+	*memstore.Store
 	stored chan scheduler.ID
 	hold   chan struct{}
 	once   sync.Once
 }
 
 func newStoredRecords() *storedRecords {
-	return &storedRecords{Store: memrecords.New(), stored: make(chan scheduler.ID, 1), hold: make(chan struct{})}
+	return &storedRecords{Store: memstore.New(), stored: make(chan scheduler.ID, 1), hold: make(chan struct{})}
 }
 
 func (g *storedRecords) Insert(ctx context.Context, rec scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) {

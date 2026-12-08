@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 // injected is the panic faults raises, naming the call it raised it in.
@@ -112,10 +112,10 @@ func (f *faults) observer(seen *transitions) scheduler.Observer {
 	}
 }
 
-// faultStore is a memrecords store whose methods the executor calls go
+// faultStore is a memstore store whose methods the executor calls go
 // through faults first.
 type faultStore struct {
-	*memrecords.Store
+	*memstore.Store
 	f *faults
 }
 
@@ -215,7 +215,7 @@ func faultRun(t *testing.T, n int) []string {
 	t.Helper()
 	f := &faults{n: n}
 	seen := &transitions{}
-	store := memrecords.New()
+	store := memstore.New()
 	ex, err := scheduler.NewExecutor(scheduler.Config[payload]{
 		Kinds: faultKinds(f), Records: faultStore{Store: store, f: f},
 		Observer: f.observer(seen), MaxQueued: 4,
@@ -253,14 +253,14 @@ func faultRun(t *testing.T, n int) []string {
 	}()
 	synctest.Wait()
 
-	followUp := start(api("hold", "h", "dave", payload{}))
+	queued := start(api("hold", "h2", "dave", payload{}))
 	start(api("pipe", "p", "alice", payload{}))
 	start(api("nap", "", "erin", payload{}))
 	start(api("full", "", "bob", payload{}))
 	start(api("part", "", "bob", payload{}))
-	start(api("grab", "", "bob", payload{N: 1})) // past MaxQueued
-	f.try(t, func() { _, _ = ex.Cancel(t.Context(), followUp) })
-	f.try(t, func() { _, _ = ex.Cancel(t.Context(), followUp) })
+	start(api("grab", "b", "bob", payload{N: 1})) // past MaxQueued
+	f.try(t, func() { _, _ = ex.Cancel(t.Context(), queued) })
+	f.try(t, func() { _, _ = ex.Cancel(t.Context(), queued) })
 	f.try(t, func() { ex.CredentialEnded("bob") })
 	start(api("full", "", "carol", payload{})) // its end is one tock counts from
 	f.try(t, func() { _ = ex.Schedule("part", "tick", scheduler.Scheduled(time.Hour), time.Time{}) })

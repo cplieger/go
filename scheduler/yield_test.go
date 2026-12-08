@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // publishSuperseded is the app's own end for a yielded publish a newer pass

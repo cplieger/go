@@ -10,8 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 // grab is a batch kind of up to 500 items in slot "arr", Payload.N items per
@@ -335,7 +335,7 @@ func TestBatchMaxItems(t *testing.T) {
 					t.Errorf("Start(%d items) = %v, want ErrBatchSize", n, err)
 				}
 			}
-			if n := r.store.Count(memrecords.OpInsert); n != 0 {
+			if n := r.store.Count(memstore.OpInsert); n != 0 {
 				t.Errorf("%d inserts for refused batches, want 0", n)
 			}
 			s := r.start(t, api("grab", "", "alice", payload{N: 500}))
@@ -350,7 +350,7 @@ func TestBatchMaxItems(t *testing.T) {
 	t.Run("NewExecutor refuses 501 items", func(t *testing.T) {
 		k := grab(done)
 		k.MaxItems = 501
-		if ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k}, Records: memrecords.New()}); err == nil || ex != nil {
+		if ex, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k}, Records: memstore.New()}); err == nil || ex != nil {
 			t.Errorf("NewExecutor(MaxItems 501) = (executor %t, %v), want a refusal", ex != nil, err)
 		}
 	})

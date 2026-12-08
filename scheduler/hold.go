@@ -14,7 +14,7 @@ const holdWait = 10 * time.Second
 // Hold quiets the executor for maintenance. With all, it stops the timers,
 // ends queued jobs interrupted, drops the held proposals and cancels each
 // running or yielded job (interrupted unless committing), answering once they
-// and each record write in flight ended, or 10 seconds passed. Until resume,
+// and each record write or key read in flight ended, or 10 seconds passed. Until resume,
 // Start answers ErrQueueFull with no record; resume, safe to call twice,
 // re-reads Records.LastEnds (retried as at Run's start) and counts each Fresh
 // window and scheduled scope from it or a later cadence change. Without all
@@ -175,7 +175,7 @@ func (e *Executor[P]) untaken(ctx context.Context, gen uint64) {
 // checks each deadline meanwhile.
 func (e *Executor[P]) readFailedLocked(ctx context.Context, err error) {
 	e.stale = true
-	e.log.Error("last job ends not read at resume; scheduled scopes wait for a read", "err", err, "retry_in", readBackoff(1))
+	e.log.Error("last job ends not read at resume; scheduled scopes wait for a read", "reason", logReason(err), "retry_in", readBackoff(1))
 	for key, t := range e.scheduled {
 		e.watchLocked(key, t)
 	}
@@ -197,7 +197,7 @@ func (e *Executor[P]) retryResume(ctx context.Context, gen uint64) {
 		if !e.retried(gen, ends, err) {
 			return
 		}
-		e.log.Error("last job ends not read at resume; scheduled scopes wait for a read", "err", err, "retry_in", readBackoff(n+1))
+		e.log.Error("last job ends not read at resume; scheduled scopes wait for a read", "reason", logReason(err), "retry_in", readBackoff(n+1))
 	}
 }
 

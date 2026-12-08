@@ -11,8 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 func TestRecordFollowsItsJob(t *testing.T) {
@@ -36,7 +36,7 @@ func TestRecordFollowsItsJob(t *testing.T) {
 					rec.QueuedAt, rec.StartedAt, rec.EndedAt, queued)
 			}
 			r.wantEnd(t, s.Job, scheduler.ResultOK)
-			for op, want := range map[memrecords.Op]int{memrecords.OpInsert: 1, memrecords.OpPut: 1, memrecords.OpEnd: 1} {
+			for op, want := range map[memstore.Op]int{memstore.OpInsert: 1, memstore.OpPut: 1, memstore.OpEnd: 1} {
 				if n := r.store.Count(op); n != want {
 					t.Errorf("%d %s calls, want %d: queued, started and ended are one write each", n, op, want)
 				}
@@ -122,7 +122,7 @@ func TestUnrecordedEndFreesTheJob(t *testing.T) {
 			t.Fatalf("LastEnds = %v", err)
 		}
 
-		r.store.Fail(memrecords.OpEnd, errors.New("disk full"))
+		r.store.Fail(memstore.OpEnd, errors.New("disk full"))
 		time.Sleep(time.Hour)
 		lost := r.start(t, api("full_check", "", "alice", payload{}))
 		synctest.Wait()
@@ -142,7 +142,7 @@ func TestUnrecordedEndFreesTheJob(t *testing.T) {
 			t.Errorf("LastEnds = (%v, %v), want %v", got, err, ends)
 		}
 
-		r.store.Fail(memrecords.OpEnd, nil)
+		r.store.Fail(memstore.OpEnd, nil)
 		next := r.start(t, api("full_check", "", "alice", payload{}))
 		synctest.Wait()
 		r.wantEnd(t, next.Job, scheduler.ResultOK)
@@ -177,7 +177,7 @@ func TestUnwrittenLinesLeaveTheEndUnwritten(t *testing.T) {
 			})
 			s := r.start(t, api("grab", "", "alice", payload{N: 3}))
 			synctest.Wait()
-			r.store.Fail(memrecords.OpPut, errors.New("disk full"))
+			r.store.Fail(memstore.OpPut, errors.New("disk full"))
 			close(gate)
 			synctest.Wait()
 
@@ -185,7 +185,7 @@ func TestUnwrittenLinesLeaveTheEndUnwritten(t *testing.T) {
 				t.Errorf("record %s %v after an unwritten close, want it running with no end", rec.State, rec.End)
 			}
 			r.wantLines(t, s.Job, lineDone, queued, queued)
-			if n := r.store.Count(memrecords.OpEnd); n != 0 {
+			if n := r.store.Count(memstore.OpEnd); n != 0 {
 				t.Errorf("End called %d times, want none after the lines' write failed", n)
 			}
 			if got := lines.text(slog.LevelError); len(got) != 1 {
@@ -217,11 +217,11 @@ func TestUnwrittenLinesLeaveTheEndUnwritten(t *testing.T) {
 			r := newRig(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k}, Logger: slog.New(&logLines{})})
 			s := r.start(t, api("grab", "", "alice", payload{N: 2}))
 			synctest.Wait()
-			r.store.Fail(memrecords.OpPut, errors.New("disk full"))
+			r.store.Fail(memstore.OpPut, errors.New("disk full"))
 			close(faulted)
 			synctest.Wait()
 			r.wantLines(t, s.Job, lineDone, queued)
-			r.store.Fail(memrecords.OpPut, nil)
+			r.store.Fail(memstore.OpPut, nil)
 			close(cleared)
 			synctest.Wait()
 
@@ -234,7 +234,7 @@ func TestUnwrittenLinesLeaveTheEndUnwritten(t *testing.T) {
 // heldRecords holds the first Insert until hold closes, answering fail
 // from it when fail is set.
 type heldRecords struct {
-	*memrecords.Store
+	*memstore.Store
 	entered chan struct{}
 	hold    chan struct{}
 	fail    error
@@ -294,7 +294,7 @@ func startAsync(ctx context.Context, ex *scheduler.Executor[payload], j schedule
 // waits for that write and joins the one job: one record, one run.
 func TestStartBehindARecordWriteJoinsIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := &heldRecords{Store: memrecords.New(), entered: make(chan struct{}), hold: make(chan struct{})}
+		g := &heldRecords{Store: memstore.New(), entered: make(chan struct{}), hold: make(chan struct{})}
 		log := &runLog{}
 		ex := heldRig(t, g, log)
 		first := startAsync(t.Context(), ex, api("quick_check", "", "alice", payload{}))
@@ -325,7 +325,7 @@ func TestStartBehindARecordWriteJoinsIt(t *testing.T) {
 // (TestTimerStoreUnavailableWakesAfterRetry).
 func TestFailedAdmissionLeavesTheWaiterItsOwnRecord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := &heldRecords{Store: memrecords.New(), entered: make(chan struct{}), hold: make(chan struct{}), fail: errors.New("disk full")}
+		g := &heldRecords{Store: memstore.New(), entered: make(chan struct{}), hold: make(chan struct{}), fail: errors.New("disk full")}
 		log := &runLog{}
 		ex := heldRig(t, g, log)
 		first := startAsync(t.Context(), ex, api("quick_check", "", "alice", payload{}))
@@ -388,6 +388,92 @@ func TestEveryRunEndMovesTheScope(t *testing.T) {
 	}
 }
 
+// Of a scope's ends at one instant the last is the one whose work was not
+// done, failed then skipped then partial then ok, so the order the ends were
+// written or noted in never decides (docs/executor.md's deadline section).
+func TestLastEndSupersedesAtOneInstant(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	ranked := []scheduler.Result{ // last first
+		scheduler.ResultFailed, scheduler.ResultSkipped, scheduler.ResultPartial, scheduler.ResultOK,
+	}
+	for i, last := range ranked {
+		for j, have := range ranked {
+			t.Run(string(last)+" over "+string(have), func(t *testing.T) {
+				t.Parallel()
+				le := scheduler.LastEnd{At: at, Result: last}
+				got := le.Supersedes(scheduler.LastEnd{At: at, Result: have})
+				if want := i < j; got != want {
+					t.Errorf("LastEnd{%s}.Supersedes(LastEnd{%s}) = %v, want %v, both at %v",
+						last, have, got, want, at)
+				}
+			})
+		}
+	}
+}
+
+// foldEnds folds ends taken at one instant the way a store's LastEnds does,
+// so a case can name the winner of a set rather than one pair.
+func foldEnds(at time.Time, ends []scheduler.Result) scheduler.Result {
+	var last scheduler.LastEnd
+	for i, r := range ends {
+		le := scheduler.LastEnd{At: at, Result: r}
+		if i == 0 || le.Supersedes(last) {
+			last = le
+		}
+	}
+	return last.Result
+}
+
+// The winner of a set of ends sharing one stamp, named literally and asserted
+// in both write orders.
+func TestLastEndSupersedesPicksTheSetsWinner(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		want scheduler.Result
+		ends []scheduler.Result
+	}{
+		{
+			name: "all four results", want: scheduler.ResultFailed,
+			ends: []scheduler.Result{
+				scheduler.ResultOK, scheduler.ResultSkipped,
+				scheduler.ResultFailed, scheduler.ResultPartial,
+			},
+		},
+		{
+			name: "skipped over partial and ok", want: scheduler.ResultSkipped,
+			ends: []scheduler.Result{
+				scheduler.ResultPartial, scheduler.ResultOK, scheduler.ResultSkipped,
+			},
+		},
+		{
+			name: "partial over ok", want: scheduler.ResultPartial,
+			ends: []scheduler.Result{
+				scheduler.ResultOK, scheduler.ResultPartial, scheduler.ResultOK,
+			},
+		},
+		{
+			name: "one end only", want: scheduler.ResultOK,
+			ends: []scheduler.Result{scheduler.ResultOK},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reversed := slices.Clone(tc.ends)
+			slices.Reverse(reversed)
+			if got := foldEnds(at, tc.ends); got != tc.want {
+				t.Errorf("the ends %v at one instant fold to %s, want %s", tc.ends, got, tc.want)
+			}
+			if got := foldEnds(at, reversed); got != tc.want {
+				t.Errorf("the ends %v at one instant fold to %s, want %s: the same winner whatever "+
+					"order they were written in", reversed, got, tc.want)
+			}
+		})
+	}
+}
+
 // Each way a job ends tells the Observer of that end exactly once.
 func TestEveryJobEndIsReportedOnce(t *testing.T) {
 	type script func(t *testing.T, r *rig) scheduler.ID
@@ -417,7 +503,7 @@ func TestEveryJobEndIsReportedOnce(t *testing.T) {
 		"an end that cannot be written": {
 			do: func(t *testing.T, r *rig) scheduler.ID {
 				t.Helper()
-				r.store.Fail(memrecords.OpEnd, errors.New("disk full"))
+				r.store.Fail(memstore.OpEnd, errors.New("disk full"))
 				return r.start(t, api("work", "", "alice", payload{})).Job
 			},
 			want: scheduler.ResultOK,
@@ -497,7 +583,7 @@ func TestEveryJobEndIsReportedOnce(t *testing.T) {
 	t.Run("interrupted at shutdown", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			seen := &transitions{}
-			r, stop := (&rig{store: memrecords.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{
+			r, stop := (&rig{store: memstore.New(), log: &runLog{}}).openUntil(t, scheduler.Config[payload]{
 				Kinds:    []scheduler.KindSpec[payload]{spec("work", "passes")},
 				Observer: seen.observer(),
 			})
@@ -659,7 +745,7 @@ func TestPipelinesStepNOfM(t *testing.T) {
 		full := spec("full_check", "passes")
 		full.Phases = []scheduler.Phase{"walking", "matching", "walking"}
 		full.Run = func(context.Context, *scheduler.Run[payload]) scheduler.End { return scheduler.End{} }
-		if _, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{full}, Records: memrecords.New()}); err == nil {
+		if _, err := scheduler.NewExecutor(scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{full}, Records: memstore.New()}); err == nil {
 			t.Error("NewExecutor = nil error, want one: step N of M is ambiguous for a repeated phase")
 		}
 	})
@@ -668,7 +754,7 @@ func TestPipelinesStepNOfM(t *testing.T) {
 // slowRecords takes a second over each Insert and Put before writing, as a
 // store waiting on its disk, so its stamps fall a second after the
 // executor's own clock reading.
-type slowRecords struct{ *memrecords.Store }
+type slowRecords struct{ *memstore.Store }
 
 func (s slowRecords) Insert(ctx context.Context, rec scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) {
 	time.Sleep(time.Second)
@@ -691,7 +777,7 @@ func TestRecordTimesAreTheStores(t *testing.T) {
 			return scheduler.End{Result: scheduler.ResultOK}
 		}
 		seen := &transitions{}
-		store := memrecords.New()
+		store := memstore.New()
 		r := newRig(t, scheduler.Config[payload]{
 			Kinds:    []scheduler.KindSpec[payload]{full},
 			Records:  slowRecords{store},
@@ -722,7 +808,7 @@ func TestRecordTimesAreTheStores(t *testing.T) {
 // is admitted with its own job while the first write is held.
 func TestStartOfAnotherScopeBesideARecordWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		g := &heldRecords{Store: memrecords.New(), entered: make(chan struct{}), hold: make(chan struct{})}
+		g := &heldRecords{Store: memstore.New(), entered: make(chan struct{}), hold: make(chan struct{})}
 		log := &runLog{}
 		ex := heldRig(t, g, log)
 		first := startAsync(t.Context(), ex, api("quick_check", "source:a", "alice", payload{}))

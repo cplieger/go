@@ -26,6 +26,7 @@ type proposal struct {
 	v     any
 	key   proposalKey
 	id    ProposalID
+	src   recorder // the proposing job, whose record a join answers
 	job   ID
 }
 
@@ -47,7 +48,7 @@ func keyOf[P any](j *Job[P]) proposalKey {
 func (r *Run[P]) Propose(v any) (ProposalID, error) {
 	e, en := r.e, r.en
 	if !en.spec.Proposes {
-		panic(fmt.Sprintf("scheduler: kind %s proposed, and its KindSpec does not set Proposes", en.j.Kind))
+		panic("scheduler: Propose on a kind whose KindSpec does not set Proposes")
 	}
 	e.mu.Lock()
 	switch {
@@ -58,7 +59,7 @@ func (r *Run[P]) Propose(v any) (ProposalID, error) {
 		e.mu.Unlock()
 		return "", context.Canceled
 	}
-	p := &proposal{id: ProposalID(newID()), job: en.j.ID, key: keyOf(&en.j), v: v}
+	p := &proposal{id: ProposalID(newID()), job: en.j.ID, src: en, key: keyOf(&en.j), v: v}
 	en.proposal = p
 	e.proposals[p.id] = p
 	e.mu.Unlock()
@@ -103,27 +104,40 @@ func (e *Executor[P]) Proposal(owner string, id ProposalID) (v any, ok bool) {
 	return p.v, true
 }
 
-// heldLocked answers j, of a proposing kind, from its owner's held proposal
-// of its kind and scope.
-func (e *Executor[P]) heldLocked(spec *KindSpec[P], j *Job[P]) (Started, bool) {
+// heldLocked answers the held proposal of j's owner, kind and scope, nil for
+// none or a kind that does not propose.
+func (e *Executor[P]) heldLocked(spec *KindSpec[P], j *Job[P]) *proposal {
 	if !spec.Proposes {
-		return Started{}, false
+		return nil
 	}
 	e.expireLocked(time.Now())
 	k := keyOf(j)
 	for _, p := range e.proposals {
 		if p.key == k {
-			return Started{Job: p.job, Joined: true}, true
+			return p
 		}
 	}
-	return Started{}, false
+	return nil
+}
+
+// joinUntilLocked answers when a join of p's job stops once it has ended: the
+// later of p's expiry and its scope's Fresh window, since a start after the
+// expiry inside the window is refused. Zero while its job runs.
+func (e *Executor[P]) joinUntilLocked(p *proposal) time.Time {
+	if p.until.IsZero() {
+		return time.Time{}
+	}
+	if fresh := e.recent[ScheduledScope{Kind: p.key.kind, Scope: p.key.scope}]; fresh.After(p.until) {
+		return fresh
+	}
+	return p.until
 }
 
 // endedProposalLocked answers the job of j's held proposal when that job has
 // ended, else "".
 func (e *Executor[P]) endedProposalLocked(j *Job[P]) ID {
-	if s, ok := e.heldLocked(e.kinds[j.Kind], j); ok && e.findLocked(s.Job) == nil {
-		return s.Job
+	if p := e.heldLocked(e.kinds[j.Kind], j); p != nil && e.findLocked(p.job) == nil {
+		return p.job
 	}
 	return ""
 }
@@ -177,7 +191,7 @@ func (e *Executor[P]) expireLocked(now time.Time) {
 // or over 63 bytes panics.
 func DigestScope(prefix string, parts ...[]byte) string {
 	if len(prefix) > maxDigestPrefix || !validScope(prefix) {
-		panic(fmt.Sprintf("scheduler: DigestScope prefix %q outside the scope grammar or over %d bytes", prefix, maxDigestPrefix))
+		panic(fmt.Sprintf("scheduler: DigestScope prefix outside the scope grammar or over %d bytes", maxDigestPrefix))
 	}
 	h := sha256.New()
 	var n [binary.MaxVarintLen64]byte

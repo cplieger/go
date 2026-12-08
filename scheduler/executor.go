@@ -17,11 +17,10 @@ import (
 // KindSpec declares one kind of job: where it runs, what it records and the
 // work it does.
 type KindSpec[P any] struct {
-	// Fresh is optional: a new request for the scope joins a run that started
-	// less than Fresh(scope) ago, and is refused with *RecentError after a
-	// run that ended less than that ago, cancelled and interrupted runs
-	// aside. The executor calls it holding its lock, so it must not call the
-	// executor.
+	// Fresh is optional: a new request for the scope is refused with
+	// *RecentError after a run that ended less than Fresh(scope) ago,
+	// cancelled and interrupted runs aside. The executor calls it holding its
+	// lock, so it must not call the executor.
 	Fresh func(scope string) time.Duration
 	// Covers is optional: when a job of this kind starts, each queued or
 	// yielded job it covers, its record being written included, ends without
@@ -43,9 +42,9 @@ type KindSpec[P any] struct {
 	Run  func(ctx context.Context, r *Run[P]) End
 	Kind Kind
 	// Slot "" runs beside any other job; a named slot runs one job at a time,
-	// in class order. Either way a follow-up starts once the running job of its
-	// scope ends or yields; once that job is stopped, it starts at once with no
-	// slot or for a batch, and on a named slot when the stopped Run returns.
+	// in class order. Either way a job of a scope another job runs starts once
+	// that job ends or yields; once that job is stopped, it starts at once with
+	// no slot or for a batch, and on a named slot when the stopped Run returns.
 	Slot   string
 	Phases []Phase // the pipeline, for step N of M; each phase once, at most 32
 	// Kept is how long an ended record is kept: 0 writes no record, else 15
@@ -115,11 +114,22 @@ type Transition struct {
 	Result Result // "" until the end
 }
 
-// Started is Start's answer.
+// Started is Start's answer. Record is a copy of the answered job's record:
+// the one Records.Insert stored for a new job, one a Hold(all) or shutdown
+// ended during the write included; the stored one a key replayed; the
+// joined job's as it stands. A kind that keeps no record answers the
+// executor's own.
 type Started struct {
-	Job      ID
-	Position int  // jobs queued ahead of it, 0 once it runs
-	Joined   bool // a job already queued or running answered the request
+	Job ID
+	// JoinUntil is set only on a join of an ended job, a proposing kind's held
+	// proposal: the instant that join stops, the later of the proposal's expiry
+	// and its scope's Fresh window. Zero means any other answer (a live job, a
+	// new job, a replay), never a join that stops now.
+	JoinUntil time.Time
+	Record    Record
+	Position  int  // jobs queued ahead of it, 0 once it runs
+	Joined    bool // an existing job answered the request instead of a new one
+	Replayed  bool // the request's own Key answered its stored job; Joined is set too
 }
 
 // The bounds NewExecutor checks.
@@ -161,7 +171,7 @@ type Executor[P any] struct {
 	stop      chan struct{} // closed once Run's context ended
 	kick      chan struct{} // a Live count changed; relayMoves drains it
 	freed     chan struct{} // closed and replaced by freeLocked
-	// idle closes once no record write writeLocked counted is in flight; a
+	// idle closes once no record write or key read writeLocked counted is in flight; a
 	// hold and a shutdown wait on it, since those writes run off any job's run.
 	idle     chan struct{}
 	observer Observer
@@ -183,7 +193,10 @@ type Executor[P any] struct {
 // It refuses a duplicate or ill-formed Kind, Kept outside its bound, a batch
 // MaxItems outside 1 to 500, MaxItems without Items or Items without
 // MaxItems, more than 32 phases or a phase listed twice, a queue bound
-// outside its range, and a missing Records when a kind keeps records.
+// outside its range, and a missing Records when a kind keeps records. A
+// refusal names the offending declaration's position and the number the
+// caller supplied (MaxQueued, MaxQueuedPerOwner, Kept, MaxItems or a phase
+// count) back to that caller, never the kind or phase itself.
 func NewExecutor[P any](cfg Config[P]) (*Executor[P], error) {
 	maxQueued := cmp.Or(cfg.MaxQueued, defaultMaxQueued)
 	if maxQueued < 1 || maxQueued > maxMaxQueued {
@@ -216,13 +229,13 @@ func NewExecutor[P any](cfg Config[P]) (*Executor[P], error) {
 	for i := range cfg.Kinds {
 		k := cfg.Kinds[i]
 		if err := k.check(); err != nil {
-			return nil, fmt.Errorf("scheduler: kind %q: %w", k.Kind, err)
+			return nil, fmt.Errorf("scheduler: Kinds[%d]: %w", i, err)
 		}
 		if _, dup := e.kinds[k.Kind]; dup {
-			return nil, fmt.Errorf("scheduler: kind %q declared twice", k.Kind)
+			return nil, fmt.Errorf("scheduler: Kinds[%d] repeats an earlier kind", i)
 		}
 		if k.Kept > 0 && cfg.Records == nil {
-			return nil, fmt.Errorf("scheduler: kind %q keeps records and Config.Records is nil", k.Kind)
+			return nil, fmt.Errorf("scheduler: Kinds[%d] keeps records and Config.Records is nil", i)
 		}
 		k.Phases = slices.Clone(k.Phases)
 		e.kinds[k.Kind] = &k
@@ -258,10 +271,10 @@ func checkPhases(phases []Phase) error {
 	}
 	for i, p := range phases {
 		if !validCode(string(p)) {
-			return fmt.Errorf("phase %q outside code grammar", p)
+			return fmt.Errorf("phase at Phases[%d] outside code grammar", i)
 		}
 		if slices.Contains(phases[:i], p) {
-			return fmt.Errorf("phase %q listed twice", p)
+			return fmt.Errorf("phase at Phases[%d] repeats an earlier one", i)
 		}
 	}
 	return nil
@@ -363,6 +376,15 @@ type job[P any] struct {
 	unwritten   bool // its last record write failed
 }
 
+// recorder answers a copy of a job's record.
+type recorder interface{ record() Record }
+
+func (en *job[P]) record() Record {
+	en.recMu.Lock()
+	defer en.recMu.Unlock()
+	return en.rec.clone()
+}
+
 // stopLocked cancels a running job's ctx; it then commits nothing and ends
 // with end, whatever its Run returns.
 func (e *Executor[P]) stopLocked(en *job[P], end End) {
@@ -379,17 +401,17 @@ func (en *job[P]) serves(j *Job[P]) bool {
 	return en.state == stateRunning && !en.stopped && (en.yield == nil || en.spec.Proposes) && en.sameScope(j)
 }
 
-// freeLocked wakes each follow-up waiting in begin; it is called whenever a
-// job stops serving its scope: it yields, is stopped or ends.
+// freeLocked wakes each job waiting in begin behind a running one of its
+// scope; it is called whenever a job stops serving its scope: it yields, is
+// stopped or ends.
 func (e *Executor[P]) freeLocked() {
 	close(e.freed)
 	e.freed = make(chan struct{})
 }
 
 // behindLocked answers the channel to wait on while a running job serves
-// en's scope, which en, its follow-up (rule 3), runs after; nil when none
-// does. A named slot already orders them; a batch or a kind with no slot does
-// not.
+// en's scope, which en runs after; nil when none does. A named slot already
+// orders them; a batch or a kind with no slot does not.
 func (e *Executor[P]) behindLocked(en *job[P]) <-chan struct{} {
 	for _, q := range e.live {
 		if q.serves(&en.j) {
@@ -576,13 +598,21 @@ func (e *Executor[P]) end(ctx context.Context, en *job[P], end End) (stored End,
 		return end, time.Now(), false
 	}
 	if en.spec.Kept == 0 {
-		return end, time.Now(), true
+		at := time.Now()
+		en.recMu.Lock()
+		en.rec.State, en.rec.End, en.rec.EndedAt = StateEnded, &end, at
+		en.recMu.Unlock()
+		return end, at, true
 	}
 	rec, err := e.records.End(context.WithoutCancel(ctx), en.j.ID, end)
 	if err != nil || rec.End == nil {
-		e.log.Error("job end not recorded", "kind", en.j.Kind, "scope", en.j.Scope, "job", en.j.ID, "err", err)
+		e.log.Error("job end not recorded", "job", en.j.ID, "reason", logReason(err))
 		return end, time.Now(), false
 	}
+	// A join of its held proposal answers this record.
+	en.recMu.Lock()
+	en.rec = rec
+	en.recMu.Unlock()
 	return *rec.End, rec.EndedAt, true
 }
 
@@ -614,7 +644,7 @@ func (e *Executor[P]) put(en *job[P]) {
 	err := e.records.Put(context.Background(), en.rec)
 	en.unwritten = err != nil
 	if err != nil {
-		e.log.Error("job record not written", "kind", en.j.Kind, "scope", en.j.Scope, "job", en.j.ID, "err", err)
+		e.log.Error("job record not written", "job", en.j.ID, "reason", logReason(err))
 	}
 }
 

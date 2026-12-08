@@ -149,7 +149,7 @@ func (e *Executor[P]) unsetLocked(key ScheduledScope, again bool) {
 func (e *Executor[P]) unscheduleLocked(key ScheduledScope) {
 	if t := e.scheduled[key]; t != nil {
 		e.stopTimerLocked(t)
-		e.unwatchLocked(key, t)
+		e.unwatchLocked(t)
 		delete(e.scheduled, key)
 	}
 }
@@ -174,7 +174,7 @@ func (e *Executor[P]) readEnds(ctx context.Context, start time.Time) {
 		if n == 1 {
 			e.countFromStart(start)
 		}
-		e.log.Error("last job ends not read; scheduled scopes wait for a read", "err", err, "retry_in", readBackoff(n))
+		e.log.Error("last job ends not read; scheduled scopes wait for a read", "reason", logReason(err), "retry_in", readBackoff(n))
 		if !pause(ctx.Done(), readBackoff(n)) {
 			return
 		}
@@ -453,7 +453,7 @@ func (e *Executor[P]) wake(key ScheduledScope, t *timed, gen uint64) {
 	case errors.Is(err, ErrQueueFull), errors.Is(err, ErrStoreUnavailable), errors.Is(err, ErrCapacity):
 		e.armAtLocked(key, t, now.Add(JitteredDelay(t.cadence.wait(false), jitter)))
 	default:
-		e.log.Error("scheduled job not started", "kind", key.Kind, "scope", key.Scope, "err", err)
+		e.log.Error("scheduled job not started", "reason", logReason(err))
 		e.armAtLocked(key, t, now.Add(JitteredDelay(t.cadence.wait(false), jitter)))
 	}
 }

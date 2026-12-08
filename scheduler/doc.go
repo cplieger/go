@@ -8,8 +8,10 @@
 // last-run time, TryLock guards overlap with an advisory flock, Exclusive
 // coalesces whole cycles across processes, and NewCommandRunner builds
 // subprocesses that shut down gracefully. The trigger subpackage is the
-// in-process alternative for a single-owner daemon. The flock-based
-// primitives are Unix-only.
+// in-process alternative for a single-owner daemon and builds on any target.
+// The root package needs a target that provides syscall.Flock, so it is
+// Unix-only as a whole, and so is any import that reaches it, including one
+// through memrecords.
 //
 // # The executor
 //

@@ -54,12 +54,11 @@ type Schedule struct {
 
 // intervalConfig is the resolved set of ParseInterval options.
 type intervalConfig struct {
-	logger      *slog.Logger
-	name        string
-	low         time.Duration
-	high        time.Duration
-	zeroAsOnce  bool
-	redactValue bool
+	logger     *slog.Logger
+	name       string
+	low        time.Duration
+	high       time.Duration
+	zeroAsOnce bool
 }
 
 // IntervalOption configures ParseInterval.
@@ -94,18 +93,6 @@ func WithBounds(low, high time.Duration) IntervalOption {
 // rejected. It defaults to "interval".
 func WithName(name string) IntervalOption {
 	return func(c *intervalConfig) { c.name = name }
-}
-
-// WithRedactedValue selects whether ParseInterval's warnings echo the raw
-// interval value: true keeps it out, making them field-name-only; false is the
-// default echo. Repeated applications resolve last-wins. Pass true when the
-// value passes through secret-capable config expansion (a YAML ${VAR}), where a
-// typo can place an expanded secret in the interval field and the unparseable
-// warning would ship it to the startup log. Only that warning can carry such a
-// value, but true omits the supplied value from every warning so the contract is
-// uniform rather than per-branch.
-func WithRedactedValue(redacted bool) IntervalOption {
-	return func(c *intervalConfig) { c.redactValue = redacted }
 }
 
 // WithIntervalLogger routes ParseInterval's warnings to a specific logger
@@ -156,7 +143,7 @@ func ParseInterval(raw string, def time.Duration, opts ...IntervalOption) Schedu
 
 	d, err := time.ParseDuration(trimmed)
 	if err != nil {
-		c.warnFallback("cannot parse interval, using default", raw, def)
+		c.warnFallback("cannot parse interval, using default", def)
 		return Schedule{Interval: def, Mode: ModeBuiltin}
 	}
 	switch {
@@ -168,28 +155,25 @@ func ParseInterval(raw string, def time.Duration, opts ...IntervalOption) Schedu
 		}
 		return Schedule{Interval: def, Mode: ModeExternal}
 	default:
-		c.warnFallback("interval is negative, using default", raw, def)
+		c.warnFallback("interval is negative, using default", def)
 		return Schedule{Interval: def, Mode: ModeBuiltin}
 	}
 }
 
-// warnFallback logs a fallback-to-default warning, echoing the supplied raw
-// value unless WithRedactedValue(true) is in effect (an expanded secret
-// misplaced in the interval field must never reach the log).
-func (c *intervalConfig) warnFallback(msg, raw string, def time.Duration) {
-	if c.redactValue {
-		c.logger.Warn(msg, "name", c.name, "default", def.String())
-		return
-	}
-	c.logger.Warn(msg, "name", c.name, "value", raw, "default", def.String())
+// warnFallback logs a fallback-to-default warning naming the field and the
+// default it applied. default is a published measurement: it is this call's
+// own time.Duration argument, so it cannot carry the supplied value, which is
+// never echoed because the interval field can be fed by secret-capable config
+// expansion (a YAML ${VAR}), where a typo places an expanded secret in it and
+// this warning would ship it to the startup log.
+func (c *intervalConfig) warnFallback(msg string, def time.Duration) {
+	c.logger.Warn(msg, "name", c.name, "default", def.String())
 }
 
 // clamp bounds a positive interval to the configured [low, high], logging when
-// it adjusts. A non-positive bound is treated as unset. Under
-// WithRedactedValue(true) the warning omits the requested duration and keeps
-// only the applied bound (the requested value parsed as a duration so it
-// cannot be a secret, but the option's contract is that no supplied value is
-// echoed).
+// it adjusts. A non-positive bound is treated as unset. clamped_to is a
+// published measurement: the line is written only when the bound changed d, so
+// it holds one of the configured bounds and never the parsed interval.
 func (c *intervalConfig) clamp(d time.Duration) time.Duration {
 	clamped := d
 	if c.low > 0 && clamped < c.low {
@@ -199,12 +183,7 @@ func (c *intervalConfig) clamp(d time.Duration) time.Duration {
 		clamped = c.high
 	}
 	if clamped != d {
-		if c.redactValue {
-			c.logger.Warn("interval clamped", "name", c.name, "clamped_to", clamped.String())
-		} else {
-			c.logger.Warn("interval clamped",
-				"name", c.name, "requested", d.String(), "clamped_to", clamped.String())
-		}
+		c.logger.Warn("interval clamped", "name", c.name, "clamped_to", clamped.String())
 	}
 	return clamped
 }

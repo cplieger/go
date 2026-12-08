@@ -23,9 +23,10 @@ The default must be positive, and `ParseInterval` panics otherwise. A `ModeBuilt
 - `WithBounds(low, high)` clamps a positive cadence and logs a warning when it changes the value. A non-positive bound is ignored, so `WithBounds(time.Minute, 0)` sets only a floor. Bounds given in the wrong order are swapped.
 - `WithName(env)` names the variable in warnings. It defaults to `interval`.
 - `WithIntervalLogger(l)` sends warnings to a specific logger instead of `slog.Default()`.
-- `WithRedactedValue(true)` keeps the raw value out of every warning. `false` keeps the default, which echoes it.
 
-When a bool option is passed more than once, the last one wins. Pass `WithRedactedValue(true)` when the interval passes through config expansion that can hold secrets, where a typo could place an expanded secret in the field. A plain environment variable read should keep the default echo, because the value helps diagnose a typo.
+When a bool option is passed more than once, the last one wins.
+
+No `ParseInterval` warning renders the value it was given. The interval field can be fed by config expansion that holds secrets, and a typo there places an expanded secret in the field. A warning names the field and the default it applied instead, and the clamp warning names the field and the bound it applied.
 
 ## The run loop
 

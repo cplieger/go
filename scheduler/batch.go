@@ -41,10 +41,10 @@ func (r *Run[P]) Item(ctx context.Context, i int, fn func(ctx context.Context) L
 	e.setLine(en, i, Line{State: LineRunning})
 	l := fn(ctx)
 	if l.State != LineDone && l.State != LineSkipped && l.State != LineReview {
-		panic(fmt.Sprintf("scheduler: kind %s item %d answered line state %q, which is not an end", en.j.Kind, i, l.State))
+		panic(fmt.Sprintf("scheduler: item %d answered a line state that is not an end", i))
 	}
 	if len(l.Facts) > 0 && !validFacts(l.Facts) {
-		e.log.Error("job line facts dropped", "kind", en.j.Kind, "scope", en.j.Scope, "job", en.j.ID,
+		e.log.Error("job line facts dropped", "job", en.j.ID,
 			"line", i, "bytes", len(l.Facts))
 		l.Facts = nil
 	}
@@ -167,7 +167,7 @@ func (e *Executor[P]) closeEnd(en *job[P], end End) (_ End, written bool) {
 	defer en.recMu.Unlock()
 	closed, end, cut := CloseEnd(en.rec.Lines, end)
 	if cut != (Cut{}) {
-		e.log.Error("job run end cut to its bounds", "kind", en.j.Kind, "scope", en.j.Scope, "job", en.j.ID,
+		e.log.Error("job run end cut to its bounds", "job", en.j.ID,
 			"reasons_dropped", cut.Reasons, "facts_bytes", cut.FactsBytes)
 	}
 	if !slices.ContainsFunc(en.rec.Lines, lineOpen) && !en.unwritten {

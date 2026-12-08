@@ -7,8 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // EndInFunc is a store's own-commit end: the job's end written in the app's transaction.
@@ -16,8 +17,9 @@ type EndInFunc func(ctx context.Context, id scheduler.ID, e scheduler.End) error
 
 // EndIn runs the own-commit end's contract against the stores open answers,
 // one new empty store per case: the end is closed by scheduler.CloseEnd, its
-// batch's open lines and its bounds alike, a later Records.End keeps it, and
-// a record that is not running is refused with nothing written.
+// batch's open lines and its bounds alike, a later Records.End keeps it, two
+// ends in one transaction tie on their stamp, and a record that is not running
+// is refused with nothing written.
 func EndIn(t *testing.T, open func() (scheduler.Records, EndInFunc)) {
 	t.Helper()
 	t.Run("an end closes the open lines", func(t *testing.T) { endInCloses(t, open) })
@@ -26,6 +28,12 @@ func EndIn(t *testing.T, open func() (scheduler.Records, EndInFunc)) {
 	t.Run("a later end keeps it", func(t *testing.T) {
 		r, endIn := open()
 		endInKept(t, r, endIn)
+	})
+	t.Run("of two ends sharing a stamp the one whose work was not done is last", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r, endIn := open()
+			endInLastEndsTie(t, r, endIn)
+		})
 	})
 	t.Run("a record not running is refused", func(t *testing.T) {
 		r, endIn := open()
@@ -152,5 +160,40 @@ func endInRefused(t *testing.T, r scheduler.Records, endIn EndInFunc) {
 	}
 	if got := f.get(ended.ID); got.End == nil || got.End.Result != scheduler.ResultFailed || got.Rev != ended.Rev {
 		t.Errorf("the refused ended record: end %+v rev %d; want failed at rev %d", got.End, got.Rev, ended.Rev)
+	}
+}
+
+// endInLastEndsTie ends two jobs of one scope with two own-commit ends, which
+// land in one transaction and so carry one stamp, and wants of their ends the
+// one scheduler.LastEnd.Supersedes puts last: at one stamp the one whose work
+// was not done, whatever order they were written in. The failed end is written
+// first, so under one stamp only the tie order can put it last. The
+// expectation is folded from the stamps the store answered.
+func endInLastEndsTie(t *testing.T, r scheduler.Records, endIn EndInFunc) {
+	f := &fixture{t: t, r: r}
+	done := scheduler.Line{State: scheduler.LineDone}
+	first, second := f.running(done), f.running(done)
+	var want scheduler.LastEnd
+	for i, e := range []struct {
+		id  scheduler.ID
+		res scheduler.Result
+	}{{first.ID, scheduler.ResultFailed}, {second.ID, scheduler.ResultOK}} {
+		ended := f.endIn(endIn, e.id, scheduler.End{Result: e.res})
+		if ended.End == nil {
+			t.Fatalf("EndIn(%s, %s) stored no end", e.id, e.res)
+		}
+		le := scheduler.LastEnd{At: ended.EndedAt, Result: ended.End.Result}
+		if i == 0 || le.Supersedes(want) {
+			want = le
+		}
+	}
+	got, err := r.LastEnds(t.Context())
+	if err != nil {
+		t.Fatalf("LastEnds = %v", err)
+	}
+	le, found := got[scheduler.ScheduledScope{Kind: "grab"}]
+	if !found || le.Result != want.Result || !le.At.Equal(want.At) {
+		t.Errorf("LastEnds[grab] = %+v found %v; want %s at %v, the end Supersedes puts last",
+			le, found, want.Result, want.At)
 	}
 }

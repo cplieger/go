@@ -1,9 +1,15 @@
 package scheduler
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -45,12 +51,62 @@ func TestTryLockMutualExclusion(t *testing.T) {
 func TestTryLockOpenError(t *testing.T) {
 	t.Parallel()
 	// A path whose parent does not exist cannot be created or opened.
-	_, ok, err := TryLock(filepath.Join(t.TempDir(), "missing-dir", ".lock"))
+	path := filepath.Join(t.TempDir(), "tok3n-abc123", ".lock")
+	_, ok, err := TryLock(path)
 	if err == nil {
 		t.Fatal("TryLock on an uncreatable path err = nil, want an error")
 	}
 	if ok {
 		t.Fatal("TryLock on an uncreatable path ok = true, want false")
+	}
+	wantPathError(t, err, path, fs.ErrNotExist)
+}
+
+// wantPathError fails the test unless err's message omits path while
+// errors.As reaches it on *Error.Path() and errors.Is still matches cause.
+func wantPathError(t *testing.T, err error, path string, cause error) {
+	t.Helper()
+	if strings.Contains(err.Error(), "tok3n-abc123") {
+		t.Errorf("error = %q, must not render the path", err)
+	}
+	se, ok := errors.AsType[*Error](err)
+	if !ok {
+		t.Fatalf("error %v is not an *Error", err)
+	}
+	if se.Path() != path {
+		t.Errorf("Error.Path() = %q, want %q", se.Path(), path)
+	}
+	if !errors.Is(err, cause) {
+		t.Errorf("errors.Is(%v, %v) = false, want the cause kept", err, cause)
+	}
+}
+
+// TestErrorRendersNoPath pins where the path sits, not only what the message
+// says: the operand behind Path() and the cause behind Unwrap, so no rendering
+// of the struct reaches either. The cause is the one os.OpenFile answers with
+// at lock.go's call site, whose own exported Path field holds that operand.
+func TestErrorRendersNoPath(t *testing.T) {
+	t.Parallel()
+	const path = "/srv/state/tok3n-abc123/.lock"
+	cause := &fs.PathError{Op: "open", Path: path, Err: syscall.ENOENT}
+	err := pathFault("open lock file", path, cause)
+
+	if got := fmt.Sprintf("%#v", err); strings.Contains(got, path) {
+		t.Errorf("%%#v of the error = %s, must not render the path", got)
+	}
+	if got := fmt.Sprintf("%+v", *err); strings.Contains(got, path) {
+		t.Errorf("%%+v of the dereferenced error = %s, must not render the path", got)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Error("lock not taken", "err", *err)
+	if strings.Contains(buf.String(), path) {
+		t.Errorf("log record %s, must not render the path", buf.String())
+	}
+	if err.Path() != path {
+		t.Errorf("Error.Path() = %q, want %q", err.Path(), path)
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe != cause {
+		t.Errorf("errors.As to *fs.PathError = (%v, %v), want the cause the call site passed", pe, ok)
 	}
 }
 

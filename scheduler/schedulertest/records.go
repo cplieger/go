@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
+	"github.com/cplieger/go/scheduler/v3"
 )
 
 // Records runs the Records contract against the stores open answers, one
@@ -25,6 +26,9 @@ func Records(t *testing.T, open func() scheduler.Records, prune func(scheduler.R
 	t.Helper()
 	t.Run("insert then get", func(t *testing.T) { insertThenGet(t, open()) })
 	t.Run("a keyed resend answers the stored record", func(t *testing.T) { keyedResend(t, open()) })
+	t.Run("a key past its Until is absent", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { keyExpires(t, open()) })
+	})
 	t.Run("put writes at the stored rev plus one", func(t *testing.T) { putNextRev(t, open()) })
 	t.Run("put keeps a dismissed line skipped", func(t *testing.T) { putKeepsDismissed(t, open()) })
 	t.Run("the store stamps the record's times", func(t *testing.T) {
@@ -35,11 +39,17 @@ func Records(t *testing.T, open func() scheduler.Records, prune func(scheduler.R
 	t.Run("dismiss", func(t *testing.T) { dismiss(t, open) })
 	t.Run("live", func(t *testing.T) { synctest.Test(t, func(t *testing.T) { live(t, open()) }) })
 	t.Run("history pages newest first", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) { history(t, open()) })
+		synctest.Test(t, func(t *testing.T) { history(t, open) })
 	})
 	t.Run("last ends answer every scope", func(t *testing.T) { synctest.Test(t, func(t *testing.T) { lastEnds(t, open()) }) })
-	t.Run("of ends at one instant the one whose work was not done is last", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) { lastEndsTie(t, open()) })
+	t.Run("last ends keep to their bound", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { lastEndsBound(t, open()) })
+	})
+	t.Run("the bound drops the lesser scope of ends at one instant", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { lastEndsBoundTie(t, open()) })
+	})
+	t.Run("each scope answers the end Supersedes puts last", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) { lastEndsSupersedes(t, open()) })
 	})
 	t.Run("a scope whose only record Prune removed still answers its end", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) { prunedLastEnd(t, open(), prune) })
@@ -53,6 +63,10 @@ const (
 	phaseFetch = scheduler.Phase("fetch")
 	rejected   = "arr_rejected"
 	unknownID  = scheduler.ID("000000000000000000000000000003e7")
+
+	// The two kinds the cases use.
+	kindScan    = scheduler.Kind("scan")
+	kindRefresh = scheduler.Kind("refresh")
 )
 
 // fixture builds records with distinct IDs.
@@ -130,7 +144,7 @@ func (f *fixture) ran(kind scheduler.Kind, scope string, res scheduler.Result) *
 
 func insertThenGet(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
-	want := f.record("scan", "source:a")
+	want := f.record(kindScan, "source:a")
 	got := f.insert(want, nil)
 	if got.ID != want.ID || got.State != scheduler.StateQueued || got.QueuedAt.IsZero() {
 		t.Errorf("Insert answered id %s state %q queued at %v; want id %s, queued, a queued time",
@@ -152,7 +166,7 @@ func keyedResend(t *testing.T, r scheduler.Records) {
 		Credential: credential, Row: row, Key: "k1", Fingerprint: [32]byte{1}, Window: 24 * time.Hour,
 		Until: time.Now().Add(-time.Hour),
 	}
-	sent := f.record("scan", "")
+	sent := f.record(kindScan, "")
 	sent.QueuedAt = key.Until
 	first := f.insert(sent, key)
 	stored := f.get(first.ID)
@@ -170,7 +184,7 @@ func keyedResend(t *testing.T, r scheduler.Records) {
 		t.Errorf("the stored key = %+v, want %+v", held, want)
 	}
 
-	resend := f.record("scan", "")
+	resend := f.record(kindScan, "")
 	got, replayed, err := r.Insert(t.Context(), *resend, key)
 	if err != nil || !replayed || got.ID != first.ID {
 		t.Errorf("a resend with the same key = id %s replayed %v, %v; want id %s, true, nil", got.ID, replayed, err, first.ID)
@@ -180,6 +194,22 @@ func keyedResend(t *testing.T, r scheduler.Records) {
 	}
 
 	byKey(t, r, first.ID)
+}
+
+// keyExpires inserts under a one-minute window, waits past its Until, and
+// wants ByKey to answer false and Insert to write a new record.
+func keyExpires(t *testing.T, r scheduler.Records) {
+	f := &fixture{t: t, r: r}
+	key := &scheduler.Key{Credential: credential, Row: row, Key: "k1", Window: time.Minute}
+	first := f.insert(f.record(kindScan, ""), key)
+	time.Sleep(2 * time.Minute)
+	if got, ok, err := r.ByKey(t.Context(), credential, row, "k1"); ok || err != nil {
+		t.Errorf("ByKey past the key's Until = id %s found %v, %v; want not found, nil", got.ID, ok, err)
+	}
+	again := f.insert(f.record(kindScan, ""), key)
+	if again.ID == first.ID {
+		t.Errorf("Insert past the key's Until answered the old record %s, want a new one", first.ID)
+	}
 }
 
 func byKey(t *testing.T, r scheduler.Records, id scheduler.ID) {
@@ -202,7 +232,7 @@ func byKey(t *testing.T, r scheduler.Records, id scheduler.ID) {
 // and the stored Rev moves by one.
 func putNextRev(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
-	queued := f.insert(f.record("scan", ""), nil)
+	queued := f.insert(f.record(kindScan, ""), nil)
 	rec := f.start(queued)
 	if rec.State != scheduler.StateRunning || rec.Phase != scheduler.PhaseStarted || rec.StartedAt.IsZero() {
 		t.Errorf("after a Put: state %q phase %q started %v; want running, started, a start time",
@@ -252,7 +282,7 @@ func storeStamps(t *testing.T, r scheduler.Records) {
 	off := time.Now().Add(-time.Hour)
 	near := func(at time.Time) bool { d := time.Since(at); return d > -time.Minute && d < time.Minute }
 
-	rec := f.record("scan", "")
+	rec := f.record(kindScan, "")
 	rec.QueuedAt = off
 	queued := f.insert(rec, nil)
 	if !near(queued.QueuedAt) {
@@ -299,7 +329,7 @@ func storeStamps(t *testing.T, r scheduler.Records) {
 
 func endOnce(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
-	rec := f.start(f.insert(f.record("scan", ""), nil))
+	rec := f.start(f.insert(f.record(kindScan, ""), nil))
 	first := scheduler.End{Result: scheduler.ResultOK, Facts: json.RawMessage(`{"found":2}`)}
 	got := f.end(rec.ID, first)
 	if got.State != scheduler.StateEnded || got.End == nil || got.End.Result != scheduler.ResultOK || got.EndedAt.IsZero() {
@@ -322,7 +352,7 @@ func endOnce(t *testing.T, r scheduler.Records) {
 
 func putAfterEnd(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
-	rec := f.start(f.insert(f.record("scan", ""), nil))
+	rec := f.start(f.insert(f.record(kindScan, ""), nil))
 	ended := f.end(rec.ID, scheduler.End{Result: scheduler.ResultOK})
 
 	late := *rec
@@ -428,7 +458,7 @@ func dismissRepeat(t *testing.T, r scheduler.Records) {
 func dismissUnknown(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
 	rec := f.batch()
-	plain := f.ran("scan", "", scheduler.ResultOK)
+	plain := f.ran(kindScan, "", scheduler.ResultOK)
 	for name, c := range map[string]struct {
 		want error
 		id   scheduler.ID
@@ -451,13 +481,13 @@ func sameLine(a, b scheduler.Line) bool {
 
 func live(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
-	queued := f.insert(f.record("scan", "a"), nil)
-	running := f.start(f.insert(f.record("scan", "b"), nil))
-	old := f.ran("scan", "c", scheduler.ResultOK)
+	queued := f.insert(f.record(kindScan, "a"), nil)
+	running := f.start(f.insert(f.record(kindScan, "b"), nil))
+	old := f.ran(kindScan, "c", scheduler.ResultOK)
 	time.Sleep(time.Minute)
 	ended := make([]scheduler.ID, 0, 51)
 	for range 51 {
-		ended = append(ended, f.ran("scan", "d", scheduler.ResultOK).ID)
+		ended = append(ended, f.ran(kindScan, "d", scheduler.ResultOK).ID)
 		time.Sleep(time.Second)
 	}
 
@@ -492,62 +522,218 @@ func live(t *testing.T, r scheduler.Records) {
 	}
 }
 
-func history(t *testing.T, r scheduler.Records) {
+func history(t *testing.T, open func() scheduler.Records) {
+	r := open()
 	f := &fixture{t: t, r: r}
 	scans := make([]scheduler.ID, 0, 5)
 	for i := range 5 {
-		scans = append(scans, f.ran("scan", "", scheduler.ResultOK).ID)
+		scans = append(scans, f.ran(kindScan, "", scheduler.ResultOK).ID)
 		time.Sleep(time.Second)
 		if i == 2 {
-			f.ran("refresh", "", scheduler.ResultOK)
+			f.ran(kindRefresh, "", scheduler.ResultOK)
 			time.Sleep(time.Second)
 		}
 	}
-	f.start(f.insert(f.record("scan", ""), nil))
+	f.start(f.insert(f.record(kindScan, ""), nil))
 	slices.Reverse(scans)
 
 	var pages [][]scheduler.ID
-	after := ""
+	var offsets []int64
+	var first, last scheduler.List[scheduler.Record]
+	page := scheduler.Page{Limit: 2}
 	for range 4 {
-		page, next, err := r.History(t.Context(), "scan", after, 2)
-		if err != nil {
-			t.Fatalf("History(after %q) = %v", after, err)
+		l := historyPage(t, r, kindScan, page, 5)
+		pages = append(pages, idsOf(l.Items))
+		offsets = append(offsets, l.Offset)
+		if len(pages) == 1 {
+			first = l
 		}
-		pages = append(pages, idsOf(page))
-		if next == "" {
+		last = l
+		if l.NextCursor == "" {
 			break
 		}
-		after = next
+		page.Cursor = l.NextCursor
 	}
 	want := [][]scheduler.ID{scans[:2], scans[2:4], scans[4:]}
-	if !slices.EqualFunc(pages, want, slices.Equal[[]scheduler.ID]) {
-		t.Errorf("History(scan) in pages of 2 = %v, want newest first %v", pages, want)
+	if !slices.EqualFunc(pages, want, slices.Equal[[]scheduler.ID]) || !slices.Equal(offsets, []int64{0, 2, 4}) {
+		t.Errorf("History(scan) in pages of 2 = %v at offsets %v, want newest first %v at 0, 2 and 4", pages, offsets, want)
 	}
 
-	all, next, err := r.History(t.Context(), "", "", 10)
-	if err != nil || next != "" || len(all) != 6 {
-		t.Errorf("History(every kind) = %d records, next %q, %v; want the 6 ended, the last page", len(all), next, err)
+	historyBack(t, r, scans, last)
+	historyCursors(t, r, &cursors{
+		next:       first.NextCursor,
+		prev:       last.PrevCursor,
+		oldest:     endsAtRefresh(t, r),
+		everyKind:  historyPage(t, r, "", scheduler.Page{Limit: 1}, 6).NextCursor,
+		otherStore: otherStoreCursor(t, open, scans),
+	})
+
+	all := historyPage(t, r, "", scheduler.Page{Limit: 10}, 6)
+	if len(all.Items) != 6 || all.NextCursor != "" || all.PrevCursor != "" {
+		t.Errorf("History(every kind) = %d records, cursors %q and %q; want the 6 ended on one page", len(all.Items), all.NextCursor, all.PrevCursor)
 	}
 
-	none, next, err := r.History(t.Context(), "", "", 0)
-	if err != nil || next != "" || len(none) != 0 {
-		t.Errorf("History(n 0) = %d records, next %q, %v; want an empty last page", len(none), next, err)
+	if _, err := r.History(t.Context(), "", scheduler.Page{}); err == nil {
+		t.Error("History(Limit 0) answered no error")
 	}
+
+	historyMaxLimit(t, f)
+}
+
+// historyMaxLimit reads the first of two ended records of its own kind with
+// Limit 1, then sends that page's next cursor with the largest limit a
+// caller can ask for: the page is the one record left, at offset 1 of 2.
+func historyMaxLimit(t *testing.T, f *fixture) {
+	t.Helper()
+	const kind = scheduler.Kind("trim")
+	f.ran(kind, "", scheduler.ResultOK)
+	time.Sleep(time.Second)
+	newest := f.ran(kind, "", scheduler.ResultOK)
+	first := historyPage(t, f.r, kind, scheduler.Page{Limit: 1}, 2)
+	if !slices.Equal(idsOf(first.Items), []scheduler.ID{newest.ID}) {
+		t.Errorf("History(%q, Limit 1) = %v, want the newest record %s alone", kind, idsOf(first.Items), newest.ID)
+	}
+	rest, err := f.r.History(t.Context(), kind, scheduler.Page{Cursor: first.NextCursor, Limit: math.MaxInt})
+	if err != nil {
+		t.Fatalf("History(that page's next cursor, Limit math.MaxInt) = %v", err)
+	}
+	if len(rest.Items) != 1 || rest.Offset != 1 || rest.Total != 2 {
+		t.Errorf("History(that page's next cursor, Limit math.MaxInt) = %v at offset %d of %d; want the one record left at offset 1 of 2",
+			idsOf(rest.Items), rest.Offset, rest.Total)
+	}
+}
+
+// otherStoreCursor answers a next cursor from an independent store holding
+// the same ended records in the same order, so only the store it came from
+// tells it apart from one of r's own.
+func otherStoreCursor(t *testing.T, open func() scheduler.Records, scans []scheduler.ID) string {
+	t.Helper()
+	other := open()
+	f := &fixture{t: t, r: other}
+	for _, id := range slices.Backward(scans) {
+		rec := f.record(kindScan, "")
+		rec.ID = id
+		started := f.start(f.insert(rec, nil))
+		f.end(started.ID, scheduler.End{Result: scheduler.ResultOK})
+		time.Sleep(time.Second)
+	}
+	return historyPage(t, other, kindScan, scheduler.Page{Limit: 2}, int64(len(scans))).NextCursor
+}
+
+// historyBack pages back from last, the last of the 5 scans' pages of 2,
+// scans newest first.
+func historyBack(t *testing.T, r scheduler.Records, scans []scheduler.ID, last scheduler.List[scheduler.Record]) {
+	t.Helper()
+	back := historyPage(t, r, kindScan, scheduler.Page{Cursor: last.PrevCursor, Limit: 2, Backward: true}, 5)
+	if !slices.Equal(idsOf(back.Items), scans[2:4]) || back.Offset != 2 {
+		t.Errorf("History(the last page's prev cursor) = %v at offset %d, want %v at 2", idsOf(back.Items), back.Offset, scans[2:4])
+	}
+	back = historyPage(t, r, kindScan, scheduler.Page{Cursor: back.PrevCursor, Limit: 2, Backward: true}, 5)
+	if !slices.Equal(idsOf(back.Items), scans[:2]) || back.Offset != 0 {
+		t.Errorf("History(the middle page's prev cursor) = %v at offset %d, want the first page %v", idsOf(back.Items), back.Offset, scans[:2])
+	}
+
+	one := historyPage(t, r, kindScan, scheduler.Page{Limit: 1}, 5)
+	two := historyPage(t, r, kindScan, scheduler.Page{Cursor: one.NextCursor, Limit: 1}, 5)
+	first := historyPage(t, r, kindScan, scheduler.Page{Cursor: two.PrevCursor, Limit: 3, Backward: true}, 5)
+	if !slices.Equal(idsOf(first.Items), scans[:3]) || first.Offset != 0 {
+		t.Errorf("History(back 3 from offset 1) = %v at offset %d, want the first page %v", idsOf(first.Items), first.Offset, scans[:3])
+	}
+}
+
+// endsAtRefresh answers the every-kind next cursor whose page ends at the one
+// ended refresh record. Sent for kind refresh it names that kind's oldest
+// record, so no page resumes after it.
+func endsAtRefresh(t *testing.T, r scheduler.Records) string {
+	t.Helper()
+	page := scheduler.Page{Limit: 1}
+	for range 6 {
+		l := historyPage(t, r, "", page, 6)
+		if len(l.Items) == 1 && l.Items[0].Kind == kindRefresh {
+			return l.NextCursor
+		}
+		if l.NextCursor == "" {
+			break
+		}
+		page.Cursor = l.NextCursor
+	}
+	t.Fatal("History(every kind) answered no page ending at the ended refresh record")
+	return ""
+}
+
+// cursors holds the tokens historyCursors sends back: the scan query's first
+// next cursor and its last page's prev cursor, the every-kind next cursor
+// naming refresh's oldest record, the every-kind next cursor whose anchor is
+// the newest scan, and an independent store's next cursor.
+type cursors struct {
+	next, prev, oldest, everyKind, otherStore string
+}
+
+// historyCursors checks that History refuses, with ErrCursorInvalid, a
+// malformed cursor, each cursor sent for another query or in the other
+// direction, a next cursor naming its kind's oldest record, past which no
+// page resumes, and a cursor another store answered. The two query switches
+// are anchored where the query they are sent for has a record after the
+// anchor, so only the query the cursor was answered for refuses them.
+func historyCursors(t *testing.T, r scheduler.Records, c *cursors) {
+	t.Helper()
+	for _, row := range []struct {
+		name string
+		kind scheduler.Kind
+		page scheduler.Page
+	}{
+		{"a malformed cursor", kindScan, scheduler.Page{Cursor: "not a cursor", Limit: 2}},
+		{"a scan cursor for refresh", kindRefresh, scheduler.Page{Cursor: c.next, Limit: 2}},
+		{"a next cursor sent backward", kindScan, scheduler.Page{Cursor: c.next, Limit: 2, Backward: true}},
+		{"a prev cursor sent forward", kindScan, scheduler.Page{Cursor: c.prev, Limit: 2}},
+		{"a next cursor naming refresh's oldest record", kindRefresh, scheduler.Page{Cursor: c.oldest, Limit: 2}},
+		{"an every-kind cursor sent for scan at a non-boundary anchor", kindScan, scheduler.Page{Cursor: c.everyKind, Limit: 2}},
+		{"a scan cursor sent for every kind at a non-boundary anchor", "", scheduler.Page{Cursor: c.next, Limit: 2}},
+		{"another store's cursor", kindScan, scheduler.Page{Cursor: c.otherStore, Limit: 2}},
+	} {
+		if _, err := r.History(t.Context(), row.kind, row.page); !errors.Is(err, scheduler.ErrCursorInvalid) {
+			t.Errorf("History(%s) = %v, want an error matching ErrCursorInvalid", row.name, err)
+		}
+	}
+}
+
+// historyPage answers History's page and checks its counts and cursors
+// against total, the records kind matches.
+func historyPage(t *testing.T, r scheduler.Records, kind scheduler.Kind, page scheduler.Page, total int64) scheduler.List[scheduler.Record] {
+	t.Helper()
+	l, err := r.History(t.Context(), kind, page)
+	if err != nil {
+		t.Fatalf("History(%q, %+v) = %v", kind, page, err)
+	}
+	end := l.Offset + int64(len(l.Items))
+	switch {
+	case l.Total != total:
+		t.Errorf("History(%q, %+v) total = %d, want %d", kind, page, l.Total, total)
+	case len(l.Items) > page.Limit:
+		t.Errorf("History(%q, %+v) answered %d items, over the limit", kind, page, len(l.Items))
+	case (l.NextCursor == "") != (end == l.Total):
+		t.Errorf("History(%q, %+v) next cursor %q for a page ending at %d of %d", kind, page, l.NextCursor, end, l.Total)
+	case (l.PrevCursor == "") != (l.Offset == 0):
+		t.Errorf("History(%q, %+v) prev cursor %q at offset %d", kind, page, l.PrevCursor, l.Offset)
+	case len(l.NextCursor) > 1024 || len(l.PrevCursor) > 1024:
+		t.Errorf("History(%q, %+v) cursor over 1,024 bytes", kind, page)
+	}
+	return l
 }
 
 // lastEnds runs with no executor, so no scope here is scheduled: a store that
 // answered scheduled scopes only would fail every check.
 func lastEnds(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
-	f.ran("scan", "a", scheduler.ResultOK)
+	f.ran(kindScan, "a", scheduler.ResultOK)
 	time.Sleep(time.Second)
-	failed := f.ran("scan", "a", scheduler.ResultFailed)
+	failed := f.ran(kindScan, "a", scheduler.ResultFailed)
 	time.Sleep(time.Second)
-	f.ran("scan", "a", scheduler.ResultCancelled)
+	f.ran(kindScan, "a", scheduler.ResultCancelled)
 	time.Sleep(time.Second)
-	f.ran("scan", "a", scheduler.ResultInterrupted)
+	f.ran(kindScan, "a", scheduler.ResultInterrupted)
 	time.Sleep(time.Second)
-	never := f.insert(f.record("scan", "a"), nil)
+	never := f.insert(f.record(kindScan, "a"), nil)
 	f.end(never.ID, scheduler.End{Result: scheduler.ResultSkipped, Reasons: []scheduler.Reason{{Code: scheduler.ReasonCovered}}})
 
 	skipped := f.ran("check", "", scheduler.ResultSkipped)
@@ -558,7 +744,7 @@ func lastEnds(t *testing.T, r scheduler.Records) {
 	if err != nil {
 		t.Fatalf("LastEnds = %v", err)
 	}
-	if le, ok := got[scheduler.ScheduledScope{Kind: "scan", Scope: "a"}]; !ok || le.Result != scheduler.ResultFailed || !le.At.Equal(failed.EndedAt) {
+	if le, ok := got[scheduler.ScheduledScope{Kind: kindScan, Scope: "a"}]; !ok || le.Result != scheduler.ResultFailed || !le.At.Equal(failed.EndedAt) {
 		t.Errorf("LastEnds[scan a] = %+v found %v; want the failed end at %v, past the cancelled, interrupted and never-started ends",
 			le, ok, failed.EndedAt)
 	}
@@ -570,28 +756,108 @@ func lastEnds(t *testing.T, r scheduler.Records) {
 	}
 }
 
-// lastEndsTie ends jobs of each scope at one instant in the order given, so
-// a store that keeps the first or the last written end is caught: the last
-// end is the failed one, else the skipped, else the partial, else ok.
-func lastEndsTie(t *testing.T, r scheduler.Records) {
+// lastEndsBound writes a moving end in 10,001 distinct scopes, each a second
+// after the one before: LastEnds keeps 10,000 of them, the oldest end going
+// first.
+func lastEndsBound(t *testing.T, r scheduler.Records) {
+	f := &fixture{t: t, r: r}
+	const scopes = 10_001
+	for i := range scopes {
+		f.ran(kindScan, fmt.Sprintf("scope-%05d", i), scheduler.ResultOK)
+		time.Sleep(time.Second)
+	}
+	got, err := r.LastEnds(t.Context())
+	if err != nil {
+		t.Fatalf("LastEnds = %v", err)
+	}
+	if len(got) != scopes-1 {
+		t.Errorf("LastEnds after moving ends in %d scopes = %d scopes, want %d", scopes, len(got), scopes-1)
+	}
+	oldest := scheduler.ScheduledScope{Kind: kindScan, Scope: fmt.Sprintf("scope-%05d", 0)}
+	if le, ok := got[oldest]; ok {
+		t.Errorf("LastEnds holds %+v for the oldest end's scope %q, want it dropped first", le, oldest.Scope)
+	}
+	newest := scheduler.ScheduledScope{Kind: kindScan, Scope: fmt.Sprintf("scope-%05d", scopes-1)}
+	if _, ok := got[newest]; !ok {
+		t.Errorf("LastEnds misses the newest end's scope %q", newest.Scope)
+	}
+}
+
+// lastEndsBoundTie writes two scopes' ends at one instant, then enough later
+// ends to pass the bound, so a store must drop the tied pair's lesser scope by
+// Kind then Scope rather than whichever its map yields first. That is the
+// executor's own tie order, so every store answers the same scope.
+//
+// A store that stamps each commit after the last cannot produce the tie. The
+// case reads the pair back before it fills the bound to find out, and then only
+// checks that one of the two went.
+func lastEndsBoundTie(t *testing.T, r scheduler.Records) {
+	f := &fixture{t: t, r: r}
+	const scopes = 10_001
+	lo := scheduler.ScheduledScope{Kind: kindScan, Scope: "scope-00000"}
+	hi := scheduler.ScheduledScope{Kind: kindScan, Scope: "scope-00001"}
+	f.ran(kindScan, lo.Scope, scheduler.ResultOK)
+	f.ran(kindScan, hi.Scope, scheduler.ResultOK)
+	before, err := r.LastEnds(t.Context())
+	if err != nil {
+		t.Fatalf("LastEnds = %v", err)
+	}
+	tied := before[lo].At.Equal(before[hi].At)
+	for i := 2; i < scopes; i++ {
+		time.Sleep(time.Second)
+		f.ran(kindScan, fmt.Sprintf("scope-%05d", i), scheduler.ResultOK)
+	}
+	got, err := r.LastEnds(t.Context())
+	if err != nil {
+		t.Fatalf("LastEnds = %v", err)
+	}
+	if len(got) != scopes-1 {
+		t.Fatalf("LastEnds after ends in %d scopes = %d scopes, want %d", scopes, len(got), scopes-1)
+	}
+	_, keptLo := got[lo]
+	_, keptHi := got[hi]
+	if !tied {
+		if keptLo && keptHi {
+			t.Errorf("LastEnds kept both %q and %q, want the oldest end dropped", lo.Scope, hi.Scope)
+		}
+		return
+	}
+	if keptLo {
+		t.Errorf("LastEnds kept %q, want the tied pair's lesser scope dropped", lo.Scope)
+	}
+	if !keptHi {
+		t.Errorf("LastEnds dropped %q, want only the tied pair's lesser scope dropped", hi.Scope)
+	}
+}
+
+// lastEndsSupersedes writes several ends per scope and wants, of each scope's
+// ends, the one scheduler.LastEnd.Supersedes puts last, so a store that keeps
+// the first or the last written end is caught. Each expectation is folded from
+// the stamps the store answered, so a store that stamps every commit after the
+// last reads as correct here and one whose ends share a stamp is held to the
+// tie order.
+func lastEndsSupersedes(t *testing.T, r scheduler.Records) {
 	f := &fixture{t: t, r: r}
 	ok, partial := scheduler.ResultOK, scheduler.ResultPartial
 	failed, skipped := scheduler.ResultFailed, scheduler.ResultSkipped
 	cases := []struct {
 		scope   string
-		want    scheduler.Result
 		written []scheduler.Result
 	}{
-		{"a", failed, []scheduler.Result{failed, ok, ok, ok}},
-		{"b", partial, []scheduler.Result{ok, partial, ok}},
-		{"c", skipped, []scheduler.Result{skipped, partial, ok}},
-		{"d", failed, []scheduler.Result{ok, skipped, failed, partial}},
-		{"e", partial, []scheduler.Result{partial, ok}},
+		{"a", []scheduler.Result{failed, ok, ok, ok}},
+		{"b", []scheduler.Result{ok, partial, ok}},
+		{"c", []scheduler.Result{skipped, partial, ok}},
+		{"d", []scheduler.Result{ok, skipped, failed, partial}},
+		{"e", []scheduler.Result{partial, ok}},
 	}
-	at := map[string]time.Time{}
+	want := map[string]scheduler.LastEnd{}
 	for _, c := range cases {
 		for _, res := range c.written {
-			at[c.scope] = f.ran("scan", c.scope, res).EndedAt
+			ended := f.ran(kindScan, c.scope, res)
+			le := scheduler.LastEnd{At: ended.EndedAt, Result: ended.End.Result}
+			if have, seen := want[c.scope]; !seen || le.Supersedes(have) {
+				want[c.scope] = le
+			}
 		}
 	}
 	got, err := r.LastEnds(t.Context())
@@ -599,9 +865,11 @@ func lastEndsTie(t *testing.T, r scheduler.Records) {
 		t.Fatalf("LastEnds = %v", err)
 	}
 	for _, c := range cases {
-		le, found := got[scheduler.ScheduledScope{Kind: "scan", Scope: c.scope}]
-		if !found || le.Result != c.want || !le.At.Equal(at[c.scope]) {
-			t.Errorf("LastEnds[scan %s] written %v at one instant = %+v found %v; want %s at %v", c.scope, c.written, le, found, c.want, at[c.scope])
+		w := want[c.scope]
+		le, found := got[scheduler.ScheduledScope{Kind: kindScan, Scope: c.scope}]
+		if !found || le.Result != w.Result || !le.At.Equal(w.At) {
+			t.Errorf("LastEnds[scan %s] written %v = %+v found %v; want %s at %v, the end Supersedes puts last",
+				c.scope, c.written, le, found, w.Result, w.At)
 		}
 	}
 }

@@ -2,31 +2,85 @@ package scheduler_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/scheduler/v2"
-	"github.com/cplieger/go/scheduler/v2/internal/memrecords"
+	"github.com/cplieger/go/scheduler/v3"
+	"github.com/cplieger/go/scheduler/v3/internal/memstore"
 )
 
 var panicked = scheduler.Reason{Code: scheduler.ReasonRunPanicked}
 
-// wantPanicLogged fails the test unless exactly one ERROR line was logged and
-// it holds each of want: the panic's value and a frame of its stack.
-func wantPanicLogged(t *testing.T, lines *logLines, want ...string) {
+// scopeMarker is the scope a panicking job runs in: a valid scope whose own
+// word no line may render.
+const scopeMarker = "tenant/secret42"
+
+// wantPanicLogged fails the test unless exactly one ERROR line was logged, it
+// holds each of frames from the panic's stack, and it renders neither a panic
+// attribute nor value, the panic's own text, which can hold a payload. The
+// line names no scope, and each frame holds a function name and a line number
+// only: an argument word or a source path would carry a value again.
+func wantPanicLogged(t *testing.T, lines *logLines, value string, frames ...string) {
 	t.Helper()
 	got := lines.text(slog.LevelError)
 	if len(got) != 1 {
 		t.Fatalf("ERROR lines %q, want exactly 1", got)
 	}
-	for _, w := range want {
+	if strings.Contains(got[0], "panic=") || strings.Contains(got[0], value) {
+		t.Errorf("ERROR line %q, must not render the panic value %q", got[0], value)
+	}
+	if strings.Contains(got[0], "scope=") || strings.Contains(got[0], scopeMarker) {
+		t.Errorf("ERROR line %q, must not render the scope", got[0])
+	}
+	if strings.Contains(got[0], "0x") {
+		t.Errorf("ERROR line %q, must not render a frame's argument words", got[0])
+	}
+	for word := range strings.FieldsSeq(got[0]) {
+		if strings.HasPrefix(word, "/") {
+			t.Errorf("ERROR line %q, must not render the absolute source path %q", got[0], word)
+		}
+	}
+	for _, w := range frames {
 		if !strings.Contains(got[0], w) {
 			t.Errorf("ERROR line %q, want it to hold %q", got[0], w)
 		}
+	}
+}
+
+// catchPanic wraps run so the panic it raises is read before the executor
+// recovers it: no string in absent may appear in the panic's text, and every
+// string in present must.
+func catchPanic(t *testing.T, run func(context.Context, *scheduler.Run[payload]) scheduler.End,
+	absent, present []string,
+) func(context.Context, *scheduler.Run[payload]) scheduler.End {
+	t.Helper()
+	return func(ctx context.Context, r *scheduler.Run[payload]) scheduler.End {
+		defer func() {
+			v := recover()
+			if v == nil {
+				t.Error("the run returned, want the library's panic")
+				return
+			}
+			text := fmt.Sprint(v)
+			for _, s := range absent {
+				if strings.Contains(text, s) {
+					t.Errorf("panic %q, must not render %q", text, s)
+				}
+			}
+			for _, s := range present {
+				if !strings.Contains(text, s) {
+					t.Errorf("panic %q, want it to hold %q", text, s)
+				}
+			}
+			panic(v)
+		}()
+		return run(ctx, r)
 	}
 }
 
@@ -64,16 +118,56 @@ func TestRunPanicEndsJobFailed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		full := spec("full", "passes")
 		full.Run = func(context.Context, *scheduler.Run[payload]) scheduler.End {
-			panic("judge index out of range")
+			panic("api-key-s3cr3t")
 		}
 		r, lines, seen := panicRig(t, full)
-		s := r.start(t, timer("full", "", payload{}))
+		s := r.start(t, timer("full", scopeMarker, payload{}))
 		synctest.Wait()
 		r.wantEnd(t, s.Job, scheduler.ResultFailed, panicked)
 		if rec := r.rec(t, s.Job); rec.EndedAt.IsZero() {
 			t.Error("EndedAt is zero, want the panic's time")
 		}
-		wantPanicLogged(t, lines, "judge index out of range", "TestRunPanicEndsJobFailed")
+		wantPanicLogged(t, lines, "api-key-s3cr3t", "TestRunPanicEndsJobFailed")
+		if got := lines.text(slog.LevelError); len(got) == 1 && !strings.Contains(got[0], "job="+string(s.Job)) {
+			t.Errorf("ERROR line %q, want it to correlate the job by its id %q", got[0], s.Job)
+		}
+		wantLastResult(t, seen, s.Job, scheduler.ResultFailed)
+		r.wantSlotFreed(t)
+	})
+}
+
+// numericCredential is a credential in the shape that only a frame's argument
+// words leak: debug.Stack rendered a non-inlined helper's int64 argument in
+// hexadecimal beside its function name.
+const numericCredential int64 = 1234567890123456
+
+//go:noinline
+func panicTakingCredential(int64) {
+	panic("fetch failed")
+}
+
+// TestRunPanicOmitsAHelpersNumericArgument pins the panic line against the
+// leak that drove the frames shape: a credential a panicking helper took as
+// an argument, in either base.
+func TestRunPanicOmitsAHelpersNumericArgument(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		full := spec("full", "passes")
+		full.Run = func(context.Context, *scheduler.Run[payload]) scheduler.End {
+			panicTakingCredential(numericCredential)
+			return scheduler.End{Result: scheduler.ResultOK}
+		}
+		r, lines, seen := panicRig(t, full)
+		s := r.start(t, timer("full", scopeMarker, payload{}))
+		synctest.Wait()
+		r.wantEnd(t, s.Job, scheduler.ResultFailed, panicked)
+		wantPanicLogged(t, lines, "fetch failed", "panicTakingCredential")
+		got := lines.text(slog.LevelError)
+		for _, base := range []int{10, 16} {
+			form := strconv.FormatInt(numericCredential, base)
+			if len(got) == 1 && strings.Contains(got[0], form) {
+				t.Errorf("ERROR line %q, must not render the credential %q its helper took", got[0], form)
+			}
+		}
 		wantLastResult(t, seen, s.Job, scheduler.ResultFailed)
 		r.wantSlotFreed(t)
 	})
@@ -81,9 +175,12 @@ func TestRunPanicEndsJobFailed(t *testing.T) {
 
 func TestItemPanicEndsBatch(t *testing.T) {
 	for _, tc := range []struct {
-		lineOf func(int) scheduler.Line
-		name   string
-		want   []string
+		lineOf  func(int) scheduler.Line
+		name    string
+		value   string
+		frames  []string
+		absent  []string
+		present []string
 	}{
 		{
 			name: "a panic in an item's fn",
@@ -93,7 +190,7 @@ func TestItemPanicEndsBatch(t *testing.T) {
 				}
 				return scheduler.Line{State: scheduler.LineDone}
 			},
-			want: []string{"offer without a title", "TestItemPanicEndsBatch"},
+			value: "offer without a title", frames: []string{"TestItemPanicEndsBatch"},
 		},
 		{
 			name: "an item's fn answering a line that is not an end",
@@ -103,7 +200,8 @@ func TestItemPanicEndsBatch(t *testing.T) {
 				}
 				return scheduler.Line{State: scheduler.LineDone}
 			},
-			want: []string{string(scheduler.LineRunning)},
+			value: "answered a line state", frames: []string{"batch.go"},
+			absent: []string{string(scheduler.LineRunning)}, present: []string{"item 1"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -116,6 +214,9 @@ func TestItemPanicEndsBatch(t *testing.T) {
 					return tc.lineOf(i)
 				})
 				k.Slot = "passes"
+				if len(tc.absent)+len(tc.present) > 0 {
+					k.Run = catchPanic(t, k.Run, tc.absent, tc.present)
+				}
 				r, lines, seen := panicRig(t, k)
 				s := r.start(t, api("grab", "", "alice", payload{N: 3}))
 				synctest.Wait()
@@ -141,7 +242,13 @@ func TestItemPanicEndsBatch(t *testing.T) {
 				if l := rec.Lines[2]; l.State != scheduler.LineReview || l.Reason != scheduler.ReasonNotRun {
 					t.Errorf("line 2 = %v, want review not_run", l)
 				}
-				wantPanicLogged(t, lines, tc.want...)
+				wantPanicLogged(t, lines, tc.value, tc.frames...)
+				// The stack renders the goroutine's own state bare, so a leaked
+				// line state is the quoted one.
+				state := `"` + string(scheduler.LineRunning) + `"`
+				if got := lines.text(slog.LevelError); len(got) == 1 && strings.Contains(got[0], state) {
+					t.Errorf("ERROR line %q, must not render the line state", got[0])
+				}
 				wantLastResult(t, seen, s.Job, scheduler.ResultFailed)
 				r.wantSlotFreed(t)
 			})
@@ -154,12 +261,12 @@ func TestReachedUnknownPhaseEndsJob(t *testing.T) {
 		var past atomic.Bool
 		full := spec("full", "passes")
 		full.Phases = []scheduler.Phase{"fetched", "published"}
-		full.Run = func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
+		full.Run = catchPanic(t, func(_ context.Context, run *scheduler.Run[payload]) scheduler.End {
 			run.Reached("fetched")
 			run.Reached("judged")
 			past.Store(true)
 			return scheduler.End{Result: scheduler.ResultOK}
-		}
+		}, []string{"judged", "full"}, nil)
 		r, lines, seen := panicRig(t, full)
 		s := r.start(t, timer("full", "", payload{}))
 		synctest.Wait()
@@ -297,7 +404,7 @@ func TestObserverPanicInRunEndsJob(t *testing.T) {
 // proposalPutPanics is a store whose Put panics once, in the first write of
 // a record that names a proposal.
 type proposalPutPanics struct {
-	*memrecords.Store
+	*memstore.Store
 	fired atomic.Bool
 }
 
@@ -323,7 +430,7 @@ func TestProposeRecordPanicHoldsNoProposal(t *testing.T) {
 			return scheduler.End{Result: scheduler.ResultOK}
 		}
 		seen := &transitions{}
-		inner := memrecords.New()
+		inner := memstore.New()
 		r := (&rig{store: inner, log: &runLog{}}).open(t, scheduler.Config[payload]{
 			Kinds:   []scheduler.KindSpec[payload]{pipe},
 			Records: &proposalPutPanics{Store: inner}, Observer: seen.observer(),
