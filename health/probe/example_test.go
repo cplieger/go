@@ -23,8 +23,24 @@ func ExampleCheck() {
 	// exit code: 0
 }
 
-// A listener on every address is probed on loopback; a missing port is an
-// error the caller wraps with the name of its own setting.
+// ExampleCheckSetting shows the mode a service's own health subcommand uses:
+// it builds the URL from the listen address and reports a failure by the name
+// of the setting that address came from, so no part of the value is printed.
+func ExampleCheckSetting() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	code := probe.CheckSetting(os.Stdout, probe.DefaultTimeout, "LISTEN_ADDR", srv.Listener.Addr().String(), "/healthz")
+	fmt.Println("exit code:", code)
+	// Output:
+	// unhealthy: LISTEN_ADDR: answered 503 Service Unavailable
+	// exit code: 1
+}
+
+// A listener on every address is probed on loopback; an address that makes no
+// URL gives an error the caller prints beside the name of its own setting.
 func ExampleLocalURL() {
 	for _, addr := range []string{":8080", "[::1]:8080", "8080"} {
 		u, err := probe.LocalURL(addr, "/healthz")
@@ -37,5 +53,5 @@ func ExampleLocalURL() {
 	// Output:
 	// http://127.0.0.1:8080/healthz
 	// http://[::1]:8080/healthz
-	// error: address 8080: missing port in address
+	// error: the listen address is not a host and a port
 }

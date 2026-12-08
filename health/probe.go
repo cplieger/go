@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"syscall"
 	"time"
 )
 
@@ -128,10 +129,9 @@ const (
 type freshness struct {
 	// err is the stat error for markerUnreadable.
 	err error
-	// age and maxAge are set for markerStale.
-	age    time.Duration
-	maxAge time.Duration
-	state  markerState
+	// age is set for markerStale.
+	age   time.Duration
+	state markerState
 }
 
 func (f freshness) healthy() bool {
@@ -153,14 +153,17 @@ func ceilMillisecond(d time.Duration) time.Duration {
 func (f freshness) reason() string {
 	switch f.state {
 	case markerStale:
-		// The age rounds up and the max-age prints as armed, so a stale age
-		// never prints as equal to or below the max-age.
-		return fmt.Sprintf("unhealthy: marker stale: %s old exceeds max-age %s",
-			ceilMillisecond(f.age), f.maxAge)
+		// The deadline is the caller's own WithMaxAge, so the line carries the
+		// marker's age alone. The age rounds up, so it never prints as equal to
+		// or below a deadline the operator set.
+		return fmt.Sprintf("unhealthy: marker stale: %s old", ceilMillisecond(f.age))
 	case markerAbsent:
 		return "unhealthy: marker absent"
 	case markerUnreadable:
-		return "unhealthy: marker stat failed: " + f.err.Error()
+		if reason := osReason(f.err); reason != "" {
+			return "unhealthy: marker stat failed: " + reason
+		}
+		return "unhealthy: marker stat failed"
 	case markerFresh, markerDegraded:
 		return ""
 	}
@@ -189,7 +192,7 @@ func inspect(path string, opts ...ProbeOption) freshness {
 		if cannotSignal(path) != nil {
 			return freshness{state: markerDegraded}
 		}
-		return freshness{state: markerStale, age: age, maxAge: cfg.maxAge}
+		return freshness{state: markerStale, age: age}
 	}
 	// A folder nothing can write to explains absence without implicating the
 	// service, so it is checked before the stat error is classified.
@@ -200,4 +203,14 @@ func inspect(path string, opts ...ProbeOption) freshness {
 		return freshness{state: markerAbsent}
 	}
 	return freshness{state: markerUnreadable, err: statErr}
+}
+
+// osReason returns the operating system's own reason for err, "" when err
+// holds none. A syscall.Errno's text is a fixed table entry, so it names no
+// path, unlike the *fs.PathError or *os.LinkError around it.
+func osReason(err error) string {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno.Error()
+	}
+	return ""
 }

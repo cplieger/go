@@ -128,7 +128,10 @@ func TestMirrorFailureWarnsOncePerStreak(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "app.healthy")
 	st := NewStatus(WithLogger(l), WithMarker(p))
 	blockMarker(t, p)
-	wantErr := map[string]string{msgCreateFailed: openErr(t, p).Error(), msgRemoveFailed: removeErr(t, p).Error()}
+	wantReason := map[string]string{
+		msgCreateFailed: errnoText(t, openErr(t, p)),
+		msgRemoveFailed: errnoText(t, removeErr(t, p)),
+	}
 	for _, ok := range []bool{true, true, false, true, false, false} {
 		st.Set(ok)
 		if st.Healthy() != ok {
@@ -142,9 +145,10 @@ func TestMirrorFailureWarnsOncePerStreak(t *testing.T) {
 			continue
 		}
 		r := got[0]
-		if r["level"] != "WARN" || r["path"] != p || r["effect"] != wantWriteEffect || r["error"] != wantErr[msg] {
-			t.Errorf("%q line = %v, want WARN with path, error %q and effect %q", msg, r, wantErr[msg], wantWriteEffect)
+		if r["level"] != "WARN" || r["effect"] != wantWriteEffect || r["reason"] != wantReason[msg] {
+			t.Errorf("%q line = %v, want WARN with reason %q and effect %q", msg, r, wantReason[msg], wantWriteEffect)
 		}
+		assertNoPathAttrs(t, msg, r, p)
 	}
 }
 
@@ -186,6 +190,41 @@ func TestMirrorFailureRecoveryLogsInfo(t *testing.T) {
 	})
 }
 
+// TestMarkerLinesHoldNoPathPart pins the marker log contract against the worst
+// path a caller can pass: a service derives its marker from an app name that
+// can hold a credential, and these lines go to an operator's log pipeline. No
+// record from a degraded start or a failed write names any part of the path.
+func TestMarkerLinesHoldNoPathPart(t *testing.T) {
+	t.Parallel()
+	const credential = "test-token-0123456789abcdef0123456789abcdef" // gitleaks:allow
+	for name, build := range map[string]func(t *testing.T) string{
+		"missing folder": func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), credential+"-dir", credential+".healthy")
+		},
+		"blocked marker": func(t *testing.T) string {
+			p := filepath.Join(t.TempDir(), credential+".healthy")
+			blockMarker(t, p)
+			return p
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l, buf := jsonLog()
+			p := build(t)
+			st := NewStatus(WithLogger(l), WithMarker(p))
+			for _, ok := range []bool{true, false, true} {
+				st.Set(ok)
+			}
+			if logs := buf.String(); strings.Contains(logs, credential) {
+				t.Errorf("records = %q, want the credential-shaped path segment absent", logs)
+			}
+			for _, r := range records(t, buf) {
+				assertNoPathAttrs(t, name, r, p)
+			}
+		})
+	}
+}
+
 func TestDegradedStartOnAMissingFolder(t *testing.T) {
 	t.Parallel()
 	l, buf := jsonLog()
@@ -195,9 +234,10 @@ func TestDegradedStartOnAMissingFolder(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%q lines = %d, want 1: %q", msgDirDegraded, len(got), buf.String())
 	}
-	if r := got[0]; r["level"] != "WARN" || r["dir"] != filepath.Dir(p) || r["effect"] != wantDegradedEffect || r["hint"] != wantDirHint {
-		t.Errorf("degraded line = %v, want WARN with dir %q, effect %q and hint %q", r, filepath.Dir(p), wantDegradedEffect, wantDirHint)
+	if r := got[0]; r["level"] != "WARN" || r["reason"] != errnoText(t, dirErr(t, p)) || r["effect"] != wantDegradedEffect || r["hint"] != wantDirHint {
+		t.Errorf("degraded line = %v, want WARN with reason %q, effect %q and hint %q", r, errnoText(t, dirErr(t, p)), wantDegradedEffect, wantDirHint)
 	}
+	assertNoPathAttrs(t, msgDirDegraded, got[0], p)
 	buf.Reset()
 	st.Set(true)
 	if !st.Healthy() {
@@ -230,9 +270,10 @@ func TestDegradedStartOnADirectoryAtTheMarkerPath(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%q lines = %d, want 1: %q", msgMarkerDegraded, len(got), buf.String())
 	}
-	if r := got[0]; r["level"] != "WARN" || r["path"] != p || r["effect"] != wantDegradedEffect || r["hint"] != wantMarkerHint {
-		t.Errorf("degraded line = %v, want WARN with path %q, effect %q and hint %q", r, p, wantDegradedEffect, wantMarkerHint)
+	if r := got[0]; r["level"] != "WARN" || r["reason"] != errnoText(t, openErr(t, p)) || r["effect"] != wantDegradedEffect || r["hint"] != wantMarkerHint {
+		t.Errorf("degraded line = %v, want WARN with reason %q, effect %q and hint %q", r, errnoText(t, openErr(t, p)), wantDegradedEffect, wantMarkerHint)
 	}
+	assertNoPathAttrs(t, msgMarkerDegraded, got[0], p)
 	if got := probeCode(p); got != 0 {
 		t.Errorf("probe on a directory at the marker path = %d, want 0 (degraded)", got)
 	}
@@ -262,8 +303,11 @@ func TestDegradedModeRecoversOnTheFirstWritableSet(t *testing.T) {
 	c.advance(7 * time.Second)
 	st.Set(true)
 	got := withMsg(t, buf, msgLeftDegraded)
-	if len(got) != 1 || got[0]["level"] != "INFO" || got[0]["path"] != p || got[0]["duration"] != float64(7*time.Second) {
-		t.Errorf("%q lines = %v, want one INFO with path and duration 7s", msgLeftDegraded, got)
+	if len(got) != 1 || got[0]["level"] != "INFO" || got[0]["duration"] != float64(7*time.Second) {
+		t.Errorf("%q lines = %v, want one INFO with duration 7s and no path", msgLeftDegraded, got)
+	}
+	if len(got) == 1 {
+		assertNoPathAttrs(t, msgLeftDegraded, got[0], p)
 	}
 	if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
 		t.Errorf("after leaving degraded mode: %v, %v; want a regular marker", info, err)
@@ -524,6 +568,7 @@ func TestMarkerPath(t *testing.T) {
 	for name, app := range map[string]string{
 		"empty": "", "hidden": ".hidden", "dot": ".", "dot dot": "..",
 		"inner slash": "a/b", "absolute": "/abs", "trailing slash": "a/", "NUL": "a\x00b",
+		"secret after a slash": "app/run/secrets/tok3n-abc123",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -532,8 +577,12 @@ func TestMarkerPath(t *testing.T) {
 				if r == nil {
 					t.Fatalf("MarkerPath(%q) returned, want a panic", app)
 				}
-				if msg := fmt.Sprint(r); !strings.Contains(msg, fmt.Sprintf("%q", app)) {
-					t.Errorf("panic %q does not name the argument %q", msg, app)
+				msg := fmt.Sprint(r)
+				if !strings.Contains(msg, "not empty, does not start with a dot and holds no slash or NUL byte") {
+					t.Errorf("panic %q does not state the rule", msg)
+				}
+				if app != "" && strings.Contains(msg, fmt.Sprintf("%q", app)) || strings.Contains(msg, "tok3n-abc123") {
+					t.Errorf("panic %q carries the argument %q", msg, app)
 				}
 			}()
 			MarkerPath(app)

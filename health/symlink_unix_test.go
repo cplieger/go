@@ -55,9 +55,10 @@ func TestSymlinkAtTheMarkerPathIsDegraded(t *testing.T) {
 			l, buf := jsonLog()
 			st := NewStatus(WithLogger(l), WithMarker(p))
 			got := withMsg(t, buf, msgMarkerDegraded)
-			if len(got) != 1 || !strings.Contains(got[0]["hint"].(string), "a symlink") || !strings.Contains(got[0]["error"].(string), "is a symlink") {
-				t.Fatalf("degraded lines = %v, want one whose hint and error name a symlink", got)
+			if len(got) != 1 || !strings.Contains(got[0]["hint"].(string), "a symlink") || !strings.Contains(got[0]["reason"].(string), "is a symlink") {
+				t.Fatalf("degraded lines = %v, want one whose hint and reason name a symlink", got)
 			}
+			assertNoPathAttrs(t, msgMarkerDegraded, got[0], p)
 			for _, ok := range []bool{true, false, true} {
 				st.Set(ok)
 				if st.Healthy() != ok {

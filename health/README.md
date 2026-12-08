@@ -30,7 +30,7 @@ go get github.com/cplieger/go/health/v2@latest
 
 | Your image | Verdict | The `health` subcommand or `HEALTHCHECK` |
 | --- | --- | --- |
-| Your service always listens | `health.NewStatus()` | GETs `/healthz` with `probe.Run` at the URL `probe.LocalURL` derives from the listen address |
+| Your service always listens | `health.NewStatus()` | GETs `/healthz` with `probe.CheckSetting`, which derives the URL from the listen address |
 | Your service opens no port by default | `health.NewStatus(health.WithMarker(health.MarkerPath("<name>")))` | Runs `health.RunProbe` on the same path, with the same lease |
 | The image runs a server you did not write | none | The `probe` binary against that server's own endpoint |
 
@@ -45,12 +45,8 @@ const listenAddr = ":8080"
 
 func main() {
     if len(os.Args) > 1 && os.Args[1] == "health" {
-        u, err := probe.LocalURL(listenAddr, "/healthz")
-        if err != nil {
-            fmt.Fprintln(os.Stderr, "health:", err)
-            os.Exit(1)
-        }
-        probe.Run(probe.DefaultTimeout, u) // exits 0 or 1
+        log.SetOutput(io.Discard)
+        os.Exit(probe.CheckSetting(os.Stderr, probe.DefaultTimeout, "LISTEN_ADDR", listenAddr, "/healthz"))
     }
 
     st := health.NewStatus()
@@ -66,6 +62,8 @@ func main() {
     st.BeginDrain()
 }
 ```
+
+The `log.SetOutput` line keeps the standard library's default logger out of the health log: `net/http` writes the bytes it read on a connection with no request pending through that logger. The [HTTP probe](docs/http-probe.md) page covers what the no-value guarantee covers.
 
 Point the image's healthcheck at the same binary by its absolute path:
 
@@ -124,14 +122,14 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD ["/probe", "-timeout", "4s", "http://127.0.0.1:2019/config/"]
 ```
 
-Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write its failure line before Docker stops the check.
+Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write its verdict before Docker stops the check. The binary writes every failure line at the end of the run, so a check Docker stops loses them all.
 
 ## API
 
 - The verdict: `Status` from `NewStatus`, with the `WithLogger` and `WithMarker` options (`StatusOption`), and the `Set`, `BeginDrain`, `Healthy` and `Fresh` methods. `Signal` is the one-method interface a check reads, and `SignalFunc` adapts a function to it.
 - The endpoint: `CheckHandler` with `Check`.
 - The marker side: `MarkerPath`, `RunProbe` and its `WithMaxAge` option (`ProbeOption`), with `Lease` to build the deadline.
-- The HTTP probe package: `probe.Check`, `probe.Run`, `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary.
+- The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason, which never holds the address, the route or the text the answering server wrote. The one value the server picks is a validated status code from 300 to 599. By design, a native build of the probe refuses any informational (`1xx`) response and any redirect to another scheme, host or port. It speaks HTTP/1.1 only and makes one attempt per URL, leaving retries to the orchestrator. The [HTTP probe](docs/http-probe.md) page lists the reasons and the rule for your own setting label.
 
 The full reference is on pkg.go.dev for [health](https://pkg.go.dev/github.com/cplieger/go/health/v2) and [health/probe](https://pkg.go.dev/github.com/cplieger/go/health/v2/probe). Its `Example` functions are runnable, and `go test` keeps them true.
 
@@ -160,6 +158,7 @@ health leaves these out on purpose. The [non-goals](docs/non-goals.md) page give
 - [Freshness deadline](docs/freshness.md) covers arming one lease for `Fresh` and `WithMaxAge`, building it with `Lease`, and when to leave it off.
 - [HTTP probe](docs/http-probe.md) covers your own service's `health` subcommand and the `probe` binary for a server you did not write.
 - [Non-goals](docs/non-goals.md) lists what the library leaves out and why.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Contributing
 
