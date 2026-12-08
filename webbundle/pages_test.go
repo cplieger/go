@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/webbundle"
 )
 
 func TestRenderPages(t *testing.T) {
 	t.Parallel()
-	pages := []httpserver.Page{
+	pages := []webbundle.Page{
 		{Name: "library", Pattern: "/library"},
 		{Name: "entry", Pattern: "/library/{id}"},
 		{Name: "settings", Pattern: "/settings/{part...}"},
@@ -41,13 +41,13 @@ func TestRenderRefusesPages(t *testing.T) {
 	cases := []struct {
 		name      string
 		apiPrefix string
-		pages     []httpserver.Page
+		pages     []webbundle.Page
 	}{
-		{name: "Conflict", apiPrefix: "/api", pages: []httpserver.Page{{Name: "a", Pattern: "/a/{x}"}, {Name: "b", Pattern: "/{y}/b"}}},
-		{name: "NameNotIdentifier", apiPrefix: "/api", pages: []httpserver.Page{{Name: "two-words", Pattern: "/a"}}},
-		{name: "UnderAPIPrefix", apiPrefix: "/api", pages: []httpserver.Page{{Name: "a", Pattern: "/api/a"}}},
-		{name: "NoAPIPrefix", apiPrefix: "", pages: []httpserver.Page{{Name: "a", Pattern: "/a"}}},
-		{name: "ProtoName", apiPrefix: "/api", pages: []httpserver.Page{{Name: "__proto__", Pattern: "/a"}}},
+		{name: "Conflict", apiPrefix: "/api", pages: []webbundle.Page{{Name: "a", Pattern: "/a/{x}"}, {Name: "b", Pattern: "/{y}/b"}}},
+		{name: "NameNotIdentifier", apiPrefix: "/api", pages: []webbundle.Page{{Name: "two-words", Pattern: "/a"}}},
+		{name: "UnderAPIPrefix", apiPrefix: "/api", pages: []webbundle.Page{{Name: "a", Pattern: "/api/a"}}},
+		{name: "NoAPIPrefix", apiPrefix: "", pages: []webbundle.Page{{Name: "a", Pattern: "/a"}}},
+		{name: "ProtoName", apiPrefix: "/api", pages: []webbundle.Page{{Name: "__proto__", Pattern: "/a"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -71,7 +71,7 @@ type corpusCase struct {
 	ServerOnly bool              `json:"serverOnly"`
 }
 
-func renderCorpus(t testing.TB, pages []httpserver.Page, apiPrefix string) []corpusCase {
+func renderCorpus(t testing.TB, pages []webbundle.Page, apiPrefix string) []corpusCase {
 	t.Helper()
 	raw, err := webbundle.RenderPageCorpus(pages, apiPrefix)
 	if err != nil {
@@ -90,7 +90,7 @@ func renderCorpus(t testing.TB, pages []httpserver.Page, apiPrefix string) []cor
 	return cases
 }
 
-var corpusPages = []httpserver.Page{
+var corpusPages = []webbundle.Page{
 	{Name: "library", Pattern: "/library"},
 	{Name: "entry", Pattern: "/library/{id}"},
 	{Name: "docs", Pattern: "/docs/"},
@@ -99,7 +99,7 @@ var corpusPages = []httpserver.Page{
 
 func TestRenderPageCorpusAgreesWithPageMatcher(t *testing.T) {
 	t.Parallel()
-	m, err := httpserver.NewPageMatcher(corpusPages, "/api")
+	m, err := httpserver.NewPageMatcher(spaPages(corpusPages), "/api")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,20 +167,20 @@ func TestRenderPageCorpusMarksServerOnlyExactlyOnDotSegments(t *testing.T) {
 func TestRenderPageCorpusCoversEachPattern(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		page      httpserver.Page
+		page      webbundle.Page
 		sample    string
 		wildcards int
 	}{
-		{page: httpserver.Page{Name: "library", Pattern: "/library"}, sample: "/library"},
-		{page: httpserver.Page{Name: "entry", Pattern: "/library/{id}"}, sample: "/library/a", wildcards: 1},
-		{page: httpserver.Page{Name: "docs", Pattern: "/docs/"}, sample: "/docs/"},
-		{page: httpserver.Page{Name: "settings", Pattern: "/settings/{part...}"}, sample: "/settings/a/b", wildcards: 1},
-		{page: httpserver.Page{Name: "pair", Pattern: "/shows/{show}/seasons/{season}"}, sample: "/shows/a/seasons/a", wildcards: 2},
+		{page: webbundle.Page{Name: "library", Pattern: "/library"}, sample: "/library"},
+		{page: webbundle.Page{Name: "entry", Pattern: "/library/{id}"}, sample: "/library/a", wildcards: 1},
+		{page: webbundle.Page{Name: "docs", Pattern: "/docs/"}, sample: "/docs/"},
+		{page: webbundle.Page{Name: "settings", Pattern: "/settings/{part...}"}, sample: "/settings/a/b", wildcards: 1},
+		{page: webbundle.Page{Name: "pair", Pattern: "/shows/{show}/seasons/{season}"}, sample: "/shows/a/seasons/a", wildcards: 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.page.Name, func(t *testing.T) {
 			t.Parallel()
-			corpus := renderCorpus(t, []httpserver.Page{tc.page}, "/api")
+			corpus := renderCorpus(t, []webbundle.Page{tc.page}, "/api")
 			paths := map[string]bool{}
 			for _, c := range corpus {
 				paths[c.Path] = true
@@ -238,7 +238,7 @@ func TestRenderPageCorpusRootPatterns(t *testing.T) {
 	for name, pattern := range map[string]string{"Subtree": "/", "Exact": "/{$}"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			for _, c := range renderCorpus(t, []httpserver.Page{{Name: "home", Pattern: pattern}}, "/api") {
+			for _, c := range renderCorpus(t, []webbundle.Page{{Name: "home", Pattern: pattern}}, "/api") {
 				if !strings.HasPrefix(c.Path, "/") {
 					t.Errorf("case path %q is not an absolute path", c.Path)
 				}
@@ -269,7 +269,7 @@ func TestBuildRefusesStalePageFiles(t *testing.T) {
 		{
 			name: "PageAdded",
 			edit: func(t testing.TB, c *webbundle.Config) {
-				c.Pages = append(c.Pages, httpserver.Page{Name: "settings", Pattern: "/settings"})
+				c.Pages = append(c.Pages, webbundle.Page{Name: "settings", Pattern: "/settings"})
 			},
 			want: []string{"pages.gen.ts", "go generate"},
 		},
@@ -286,7 +286,7 @@ func TestBuildRefusesStalePageFiles(t *testing.T) {
 		{
 			name: "ConflictingPages",
 			edit: func(t testing.TB, c *webbundle.Config) {
-				c.Pages = []httpserver.Page{{Name: "a", Pattern: "/a/{x}"}, {Name: "b", Pattern: "/{y}/b"}}
+				c.Pages = []webbundle.Page{{Name: "a", Pattern: "/a/{x}"}, {Name: "b", Pattern: "/{y}/b"}}
 			},
 			want: []string{"/a/{x}"},
 		},

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/webbundle"
 )
 
@@ -37,7 +37,7 @@ const fixtureShell = `<!doctype html>
 </html>
 `
 
-var fixturePages = []httpserver.Page{
+var fixturePages = []webbundle.Page{
 	{Name: "library", Pattern: "/library"},
 	{Name: "entry", Pattern: "/library/{id}"},
 }
@@ -175,6 +175,15 @@ func buildRefused(t testing.TB, c webbundle.Config, want ...string) {
 			t.Errorf("Build error %q does not name %q", err, w)
 		}
 	}
+}
+
+// spaPages is pages as the UI package gives them to httpserver.SPA.
+func spaPages(pages []webbundle.Page) []httpserver.Page {
+	sp := make([]httpserver.Page, len(pages))
+	for i, p := range pages {
+		sp[i] = httpserver.Page(p)
+	}
+	return sp
 }
 
 // readBundle reads out's manifest the way httpserver.SPA does.

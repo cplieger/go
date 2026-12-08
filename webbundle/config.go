@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 const (
@@ -47,7 +47,7 @@ type build struct {
 	shells     []string
 	entries    []Entry
 	rules      []closureRules // each entry's Forbid and Allow, by index
-	pages      []httpserver.Page
+	pages      []Page
 	packages   []string
 }
 
@@ -313,7 +313,7 @@ func checkDefine(define map[string]string) error {
 	return nil
 }
 
-func (b *build) checkShells(pages []httpserver.Page) error {
+func (b *build) checkShells(pages []Page) error {
 	if !slices.Contains(b.shells, httpserver.DefaultShell) {
 		return fmt.Errorf("webbundle: Config.Shells has no %s, the shell httpserver.SPA answers a path that is no page with", httpserver.DefaultShell)
 	}

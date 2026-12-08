@@ -9,7 +9,7 @@ import (
 	"path"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"golang.org/x/net/html"
 )
 
@@ -36,8 +36,8 @@ type Config struct {
 	Manifest       string   // the web app manifest, a JSON file under Src; "" writes none
 	Shells         []string // the shells under Src; nil is ["index.html"]
 	Entries        []Entry
-	Pages          []httpserver.Page // the UI package's pages
-	Packages       []string          // npm packages a bundle may include; nil is ["@cplieger/*"]
+	Pages          []Page   // the UI package's pages
+	Packages       []string // npm packages a bundle may include; nil is ["@cplieger/*"]
 }
 
 // IconPNG keys one committed PNG of Config.IconPNGs. PurposeAny needs one
