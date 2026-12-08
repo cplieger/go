@@ -832,7 +832,7 @@ type redactingError struct{ secret string }
 
 func (e redactingError) Error() string { return e.secret }
 
-func (e redactingError) LogValue() slog.Value { return slog.StringValue("REDACTED") }
+func (redactingError) LogValue() slog.Value { return slog.StringValue("REDACTED") }
 
 // TestKeepCauseNeverLogged pins that an Emitter.Keep cause reaches no attribute
 // of the kept warning under either standard handler: the record carries the

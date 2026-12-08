@@ -551,7 +551,7 @@ func (c *Collector) run(ctx context.Context) ([]Family, error) {
 	}
 	c.mu.Unlock()
 	c.logTransitions(e.problems, nil)
-	return fams, c.droppedErr(e.problems)
+	return fams, droppedErr(e.problems)
 }
 
 // serveKept answers a run that called Keep: a copy of the latest-started
@@ -574,7 +574,7 @@ func (c *Collector) serveKept(cause error) ([]Family, error) {
 	}
 	problems[problemKey{0, problemKept}] = 1
 	c.logTransitions(problems, cause)
-	return fams, c.droppedErr(problems)
+	return fams, droppedErr(problems)
 }
 
 // droppedErr joins one error per family and kind of problem that dropped
@@ -583,7 +583,7 @@ func (c *Collector) serveKept(cause error) ([]Family, error) {
 // caller's series, and this error reaches whatever log a caller of Gather
 // writes it to. The caller reads the position against the descs it passed to
 // NewCollector.
-func (c *Collector) droppedErr(problems map[problemKey]int) error {
+func droppedErr(problems map[problemKey]int) error {
 	var errs []error
 	for k, n := range problems {
 		if k.kind.dropped() {
