@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/chartdata"
+	"github.com/cplieger/go/chartdata/v2"
 	"github.com/cplieger/go/wiregen/v3"
 )
 

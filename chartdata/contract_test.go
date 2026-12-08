@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/chartdata"
+	"github.com/cplieger/go/chartdata/v2"
 	"github.com/cplieger/go/measure/v2"
 )
 

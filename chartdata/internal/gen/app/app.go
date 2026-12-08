@@ -2,7 +2,7 @@
 // writes it: payloads that carry chartdata's frames beside its own types.
 package app
 
-import "github.com/cplieger/go/chartdata"
+import "github.com/cplieger/go/chartdata/v2"
 
 // Event is the app's own event, whose bare name chartdata's wire leaves free.
 type Event struct {

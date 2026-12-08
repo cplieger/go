@@ -8,7 +8,7 @@ package gen
 import (
 	"context"
 
-	"github.com/cplieger/go/chartdata"
+	"github.com/cplieger/go/chartdata/v2"
 	"github.com/cplieger/go/wiregen/v3"
 )
 

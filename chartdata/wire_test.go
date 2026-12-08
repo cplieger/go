@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/chartdata"
+	"github.com/cplieger/go/chartdata/v2"
 )
 
 // TestWireTypesListEveryTypeOnTheWire walks the fields of FrameEvent, which

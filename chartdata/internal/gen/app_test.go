@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/cplieger/go/chartdata"
-	"github.com/cplieger/go/chartdata/internal/gen/app"
+	"github.com/cplieger/go/chartdata/v2"
+	"github.com/cplieger/go/chartdata/v2/internal/gen/app"
 	"github.com/cplieger/go/wiregen/v3"
 )
 

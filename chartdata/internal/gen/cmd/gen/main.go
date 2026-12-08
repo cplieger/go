@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/cplieger/go/chartdata/internal/gen"
+	"github.com/cplieger/go/chartdata/v2/internal/gen"
 	// cplieger/ci's wiregen drift step runs each package main that imports
 	// wiregen itself (go-ci.yaml "Wiregen drift"); gen.Generate alone hides it.
 	_ "github.com/cplieger/go/wiregen/v3"
@@ -70,7 +70,7 @@ func isChartdata(dir string) error {
 }
 
 // chartdataModule is the module the contract belongs to.
-const chartdataModule = "github.com/cplieger/go/chartdata"
+const chartdataModule = "github.com/cplieger/go/chartdata/v2"
 
 // copyOut copies the committed files from tmp into dir.
 func copyOut(tmp, dir string) error {
