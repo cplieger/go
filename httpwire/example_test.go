@@ -62,7 +62,7 @@ const itemDoc = `{
 // its type, and a value outside its bounds names no resource, so it answers
 // invalid_path without running the handler.
 func ExampleNew() {
-	catalog, err := httpwire.NewCatalog(nil)
+	catalog, err := httpwire.NewCatalog()
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -116,7 +116,7 @@ type adminStatus struct {
 // an app the listener is ownersock.Listen's, which admits only the server's
 // own user, so the rows are Public: the socket is their admission.
 func ExampleNew_adminSocket() {
-	catalog, err := httpwire.NewCatalog(nil)
+	catalog, err := httpwire.NewCatalog()
 	if err != nil {
 		fmt.Println(err)
 		return

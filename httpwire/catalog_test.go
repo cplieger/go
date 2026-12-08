@@ -63,7 +63,7 @@ var libraryCodes = map[httpserver.ErrorCode]struct {
 // section 2.7).
 func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 	want := "This key was used for a different request. Correct the request and resend it under its own key, or use a new key only for a different action."
-	if got, _ := newCatalog(t, nil).Lookup("idempotency_key_reused"); got.Remediation != want {
+	if got, _ := newCatalog(t).Lookup("idempotency_key_reused"); got.Remediation != want {
 		t.Errorf("remediation = %q, want %q", got.Remediation, want)
 	}
 }
@@ -73,7 +73,7 @@ func TestKeyReusedAsksForACorrectedRequest(t *testing.T) {
 // an unkeyed write answers it too.
 func TestOutcomeUnknownIsTheLibrarysCode(t *testing.T) {
 	want := httpserver.CodeSpec{Status: http.StatusBadGateway, Remediation: "The request may have run. Read its result before you send it again."}
-	if got, ok := newCatalog(t, nil).Lookup("outcome_unknown"); !ok || got != want {
+	if got, ok := newCatalog(t).Lookup("outcome_unknown"); !ok || got != want {
 		t.Errorf("Lookup = %+v, %v; want %+v", got, ok, want)
 	}
 	words := "Check the arr's queue or history before retrying; the command may have run."
@@ -84,7 +84,7 @@ func TestOutcomeUnknownIsTheLibrarysCode(t *testing.T) {
 }
 
 func TestNewCatalogHoldsLibraryAndServerCodes(t *testing.T) {
-	c := newCatalog(t, nil)
+	c := newCatalog(t)
 	for code, want := range libraryCodes {
 		t.Run(string(code), func(t *testing.T) {
 			got, ok := c.Lookup(code)
@@ -216,6 +216,76 @@ func TestNewCatalogTakesEntries(t *testing.T) {
 	}
 }
 
+// Entries a library's or an app's code set gives NewCatalog.
+var (
+	arrSpec   = httpwire.Spec{Status: http.StatusBadGateway, Remediation: "Check the Sonarr connection in Settings."}
+	queueSpec = httpwire.Spec{Status: http.StatusServiceUnavailable, Remediation: "Retry later.", NoEffect: true}
+	staleSpec = httpwire.Spec{Status: http.StatusPreconditionFailed, Remediation: "Reload the row, then save again.", NoEffect: true}
+	nfSpec    = httpwire.Spec{Status: http.StatusNotFound, Remediation: "No such row.", NoEffect: httpserver.CodeSpecs()["not_found"].NoEffect}
+)
+
+// TestNewCatalogRefusesASharedCode holds NewCatalog to refusing a code two
+// of its sets give, equal specs and built-in codes included, naming the code
+// and both positions in the one joined error.
+func TestNewCatalogRefusesASharedCode(t *testing.T) {
+	type set = map[httpserver.ErrorCode]httpwire.Spec
+	for _, tc := range []struct {
+		name  string
+		sets  []set
+		named []string
+	}{
+		{"equal_specs", []set{{"arr_refused": arrSpec}, {"arr_refused": arrSpec}}, []string{`"arr_refused"`, "sets[0]", "sets[1]"}},
+		{"a_built_in_code", []set{{"not_found": nfSpec}, {"queue_full": queueSpec}, {"not_found": nfSpec}}, []string{`"not_found"`, "sets[0]", "sets[2]"}},
+		{"beside_another_refusal", []set{{"arr_refused": arrSpec}, {"bad_status": {Status: 200, Remediation: "x"}}, {"arr_refused": arrSpec}}, []string{`"arr_refused"`, "sets[0]", "sets[2]", `"bad_status"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := httpwire.NewCatalog(tc.sets...)
+			if err == nil || c != nil {
+				t.Fatalf("NewCatalog = %v, %v; want a refusal and no catalog", c, err)
+			}
+			for _, s := range tc.named {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("error %q does not name %s", err, s)
+				}
+			}
+		})
+	}
+}
+
+// TestNewCatalogBuildsFromSets holds what disjoint sets give: one catalog
+// holding every set's entries, a set's own words for a built-in code kept.
+func TestNewCatalogBuildsFromSets(t *testing.T) {
+	type set = map[httpserver.ErrorCode]httpwire.Spec
+	for _, tc := range []struct {
+		name string
+		sets []set
+		want map[httpserver.ErrorCode]string
+	}{
+		{
+			"three_disjoint_sets",
+			[]set{{"arr_refused": arrSpec}, {"queue_full": queueSpec}, {"not_found": nfSpec}},
+			map[httpserver.ErrorCode]string{"arr_refused": arrSpec.Remediation, "queue_full": queueSpec.Remediation, "not_found": nfSpec.Remediation},
+		},
+		{
+			"a_set_restates_a_built_in_remediation",
+			[]set{{"arr_refused": arrSpec}, {"stale_version": staleSpec}},
+			map[httpserver.ErrorCode]string{"arr_refused": arrSpec.Remediation, "stale_version": staleSpec.Remediation},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := httpwire.NewCatalog(tc.sets...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for code, words := range tc.want {
+				if got, ok := c.Lookup(code); !ok || got.Remediation != words {
+					t.Errorf("Lookup(%q) = %+v, %v; want remediation %q", code, got, ok, words)
+				}
+			}
+		})
+	}
+}
+
 // writeOne answers e through a fresh catalog and returns the recorder and the
 // decoded body.
 func writeOne(t *testing.T, c *httpwire.Catalog, r *http.Request, e *httpwire.Error) (*httptest.ResponseRecorder, httpwire.Envelope) {
@@ -237,7 +307,7 @@ func requestWithID(t *testing.T, id string) *http.Request {
 
 func TestWriteError(t *testing.T) {
 	t.Run("catalog_status_and_words", func(t *testing.T) {
-		c := newCatalog(t, nil)
+		c := newCatalog(t)
 		rec, env := writeOne(t, c, requestWithID(t, "req-1"), &httpwire.Error{Code: "stale_version", Message: "Another tab saved this row first.", Reason: "row_changed"})
 		spec, _ := c.Lookup("stale_version")
 		if rec.Code != spec.Status {
@@ -255,7 +325,7 @@ func TestWriteError(t *testing.T) {
 		}
 	})
 	t.Run("keeps_caller_headers", func(t *testing.T) {
-		c := newCatalog(t, nil)
+		c := newCatalog(t)
 		rec := httptest.NewRecorder()
 		rec.Header().Set("WWW-Authenticate", `Bearer realm="app"`)
 		rec.Header().Set("Cache-Control", "no-store")
@@ -278,7 +348,7 @@ func TestWriteError(t *testing.T) {
 		{1001 * time.Microsecond, "1", 2},
 	} {
 		t.Run("retry_after_"+tc.after.String(), func(t *testing.T) {
-			rec, env := writeOne(t, newCatalog(t, nil), requestWithID(t, "req-1"), &httpwire.Error{Code: "rate_limited", Message: "Slow down.", RetryAfter: tc.after})
+			rec, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{Code: "rate_limited", Message: "Slow down.", RetryAfter: tc.after})
 			if got := rec.Header().Get("Retry-After"); got != tc.header {
 				t.Errorf("Retry-After = %q; want %q", got, tc.header)
 			}
@@ -289,14 +359,14 @@ func TestWriteError(t *testing.T) {
 	}
 	t.Run("no_retry_after_when_unset_or_negative", func(t *testing.T) {
 		for _, d := range []time.Duration{0, -time.Second} {
-			rec, env := writeOne(t, newCatalog(t, nil), requestWithID(t, "req-1"), &httpwire.Error{Code: "rate_limited", Message: "Slow down.", RetryAfter: d})
+			rec, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{Code: "rate_limited", Message: "Slow down.", RetryAfter: d})
 			if got, ok := rec.Header()["Retry-After"]; ok || env.RetryAfterMS != 0 {
 				t.Errorf("RetryAfter %v wrote Retry-After %q and retry_after_ms %d", d, got, env.RetryAfterMS)
 			}
 		}
 	})
 	t.Run("internal_error_says_internal_error", func(t *testing.T) {
-		rec, env := writeOne(t, newCatalog(t, nil), requestWithID(t, "req-1"), &httpwire.Error{Code: "internal_error", Message: "open /var/lib/app/store.db: permission denied", Reason: "disk"})
+		rec, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{Code: "internal_error", Message: "open /var/lib/app/store.db: permission denied", Reason: "disk"})
 		if rec.Code != 500 || env.Message != "internal error" || env.Reason != "" {
 			t.Errorf("internal_error answered %d %+v; want 500 with the message \"internal error\" and no reason", rec.Code, env)
 		}
@@ -306,7 +376,7 @@ func TestWriteError(t *testing.T) {
 		for i := range fields {
 			fields[i] = httpwire.FieldError{Path: "items[" + strconv.Itoa(i) + "]", Code: "required", Message: "Name it."}
 		}
-		_, env := writeOne(t, newCatalog(t, nil), requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "Fix the body.", Fields: fields})
+		_, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "Fix the body.", Fields: fields})
 		if len(env.Fields) != 100 {
 			t.Fatalf("wrote %d fields; want the first 100", len(env.Fields))
 		}
@@ -316,7 +386,7 @@ func TestWriteError(t *testing.T) {
 	})
 	t.Run("long_and_invalid_text_capped", func(t *testing.T) {
 		long := strings.Repeat("\xff", 5000)
-		_, env := writeOne(t, newCatalog(t, nil), requestWithID(t, "req-1"), &httpwire.Error{
+		_, env := writeOne(t, newCatalog(t), requestWithID(t, "req-1"), &httpwire.Error{
 			Code: "bad_body", Message: long,
 			Fields: []httpwire.FieldError{{Path: long, Code: long, Message: long}},
 		})
@@ -336,7 +406,7 @@ func TestWriteError(t *testing.T) {
 			"invalid_id":  requestWithID(t, "bad id\n"),
 		} {
 			t.Run(name, func(t *testing.T) {
-				rec, env := writeOne(t, newCatalog(t, nil), r, &httpwire.Error{Code: "not_found", Message: "No such row."})
+				rec, env := writeOne(t, newCatalog(t), r, &httpwire.Error{Code: "not_found", Message: "No such row."})
 				if !httpserver.ValidRequestID(env.RequestID) {
 					t.Errorf("request_id = %q; want a fresh valid id", env.RequestID)
 				}
@@ -349,7 +419,7 @@ func TestWriteError(t *testing.T) {
 	t.Run("request_id_from_response_header", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		rec.Header().Set(httpserver.HeaderRequestID, "set-upstream")
-		newCatalog(t, nil).WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), &httpwire.Error{Code: "not_found"})
+		newCatalog(t).WriteError(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody), &httpwire.Error{Code: "not_found"})
 		env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 		if err != nil || env.RequestID != "set-upstream" {
 			t.Errorf("request_id = %q, %v; want the response header's set-upstream", env.RequestID, err)
@@ -358,7 +428,7 @@ func TestWriteError(t *testing.T) {
 	t.Run("request_id_context_wins_over_header", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		rec.Header().Set(httpserver.HeaderRequestID, "stale")
-		newCatalog(t, nil).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "not_found"})
+		newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "not_found"})
 		env, _ := httpwire.DecodeEnvelope(rec.Body.Bytes())
 		if env.RequestID != "req-1" || rec.Header().Get(httpserver.HeaderRequestID) != "req-1" {
 			t.Errorf("body %q, header %q; want req-1 on both", env.RequestID, rec.Header().Get(httpserver.HeaderRequestID))
@@ -368,7 +438,7 @@ func TestWriteError(t *testing.T) {
 
 func TestRequestIDGenerator(t *testing.T) {
 	rec := httptest.NewRecorder()
-	newCatalog(t, nil).WriteError(rec, nil, &httpwire.Error{Code: "not_found"})
+	newCatalog(t).WriteError(rec, nil, &httpwire.Error{Code: "not_found"})
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if err != nil {
 		t.Fatal(err)
@@ -400,7 +470,7 @@ func TestWriteErrorUsesLogger(t *testing.T) {
 // TestWriteErrorWiringBugsLogToDefault swaps slog's default, so it is not
 // parallel.
 func TestWriteErrorWiringBugsLogToDefault(t *testing.T) {
-	c := newCatalog(t, nil)
+	c := newCatalog(t)
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))

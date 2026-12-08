@@ -2,7 +2,6 @@ package httpwire_test
 
 import (
 	"encoding/json"
-	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -56,10 +55,10 @@ func rangeEqual(a, b httpwire.FieldRange) bool {
 	return a.Of == b.Of && same(a.Min, b.Min) && same(a.Max, b.Max)
 }
 
-// newCatalog is NewCatalog(specs), failing t on a refusal.
-func newCatalog(t testing.TB, specs map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+// newCatalog is NewCatalog(sets...), failing t on a refusal.
+func newCatalog(t testing.TB, sets ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
-	c, err := httpwire.NewCatalog(specs)
+	c, err := httpwire.NewCatalog(sets...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,25 +67,16 @@ func newCatalog(t testing.TB, specs map[httpserver.ErrorCode]httpwire.Spec) *htt
 
 // builtins is the catalog of only httpwire's and httpserver's codes, for a
 // table built outside a test; a catalog never changes, so one is shared.
-var builtins = mustCatalog(nil)
+var builtins = mustCatalog()
 
-// mustCatalog is NewCatalog(specs), panicking on a refusal, for a table
+// mustCatalog is NewCatalog(sets...), panicking on a refusal, for a table
 // built where no test is in scope.
-func mustCatalog(specs map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
-	c, err := httpwire.NewCatalog(specs)
+func mustCatalog(sets ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+	c, err := httpwire.NewCatalog(sets...)
 	if err != nil {
 		panic(err)
 	}
 	return c
-}
-
-// merged is ms in one map, a later map's entry replacing an earlier one's.
-func merged(ms ...map[httpserver.ErrorCode]httpwire.Spec) map[httpserver.ErrorCode]httpwire.Spec {
-	out := map[httpserver.ErrorCode]httpwire.Spec{}
-	for _, m := range ms {
-		maps.Copy(out, m)
-	}
-	return out
 }
 
 // builtinSpec is a built-in code's entry with remediation words and detail

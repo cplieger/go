@@ -152,35 +152,48 @@ type Catalog struct {
 }
 
 // NewCatalog returns the catalog of httpwire's and httpserver's codes plus
-// specs: the app's and its libraries' codes, and new words or a detail type
-// for a built-in one. It refuses a code outside the grammar, a status
-// outside 400 to 599, a remediation empty, over 4 KiB or not one line of
-// valid UTF-8, PreLookup without NoEffect, a Detail that is no struct or
-// sits on internal_error, a RetryAfter under a second or off a NoEffect 503,
-// and a built-in code given other flags, status or delay, all in one error.
-func NewCatalog(specs map[httpserver.ErrorCode]Spec) (*Catalog, error) {
+// sets: each library's code set and the app's own, passed separately, each
+// giving codes and new words or a detail type for a built-in one. It refuses
+// a code two sets give, a code outside the grammar, a status outside 400 to
+// 599, a remediation empty, over 4 KiB or not one line of valid UTF-8,
+// PreLookup without NoEffect, a Detail that is no struct or sits on
+// internal_error, a RetryAfter under a second or off a NoEffect 503, and a
+// built-in code given other flags, status or delay, all in one error.
+func NewCatalog(sets ...map[httpserver.ErrorCode]Spec) (*Catalog, error) {
 	c := &Catalog{specs: builtinSpecs()}
 	var errs []error
-	for _, code := range slices.Sorted(maps.Keys(specs)) {
-		s := specs[code]
-		if err := checkSpec(code, s); err != nil {
-			errs = append(errs, err)
-			continue
+	given := map[httpserver.ErrorCode]int{}
+	for i, set := range sets {
+		for _, code := range slices.Sorted(maps.Keys(set)) {
+			if j, ok := given[code]; ok {
+				errs = append(errs, fmt.Errorf("httpwire: code %q is given by sets[%d] and sets[%d]", textsafe.SanitizeSingleLineBounded(string(code), maxReason), j, i))
+				continue
+			}
+			given[code] = i
+			if err := c.add(code, set[code]); err != nil {
+				errs = append(errs, err)
+			}
 		}
-		have, ok := c.specs[code]
-		if ok && (have.Status != s.Status || have.NoEffect != s.NoEffect || have.PreLookup != s.PreLookup || s.RetryAfter != 0 && s.RetryAfter != have.RetryAfter) {
-			errs = append(errs, fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v, RetryAfter %v", code, have.Status, have.NoEffect, have.PreLookup, have.RetryAfter))
-			continue
-		}
-		if ok {
-			s.RetryAfter = have.RetryAfter
-		}
-		c.specs[code] = s
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
 	return c, nil
+}
+
+func (c *Catalog) add(code httpserver.ErrorCode, s Spec) error {
+	if err := checkSpec(code, s); err != nil {
+		return err
+	}
+	have, ok := c.specs[code]
+	if ok && (have.Status != s.Status || have.NoEffect != s.NoEffect || have.PreLookup != s.PreLookup || s.RetryAfter != 0 && s.RetryAfter != have.RetryAfter) {
+		return fmt.Errorf("httpwire: code %q is httpwire's or httpserver's, fixed at status %d, NoEffect %v, PreLookup %v, RetryAfter %v", code, have.Status, have.NoEffect, have.PreLookup, have.RetryAfter)
+	}
+	if ok {
+		s.RetryAfter = have.RetryAfter
+	}
+	c.specs[code] = s
+	return nil
 }
 
 func builtinSpecs() map[httpserver.ErrorCode]Spec {
@@ -266,8 +279,9 @@ func checkLine(s string) error {
 // WriteError answers e as the error envelope at its code's catalog status,
 // keeping the caller's headers but Content-Type, X-Request-Id, Cache-Control
 // (no-store) and, with a wait, Retry-After: the code's Spec.RetryAfter when
-// it has one, else e's own. The body always decodes with DecodeEnvelope. What breaks the wire rules is answered internal_error or
-// left out, logged at ERROR; r may be nil, w's row then judging the stage.
+// it has one, else e's own. The body always decodes with DecodeEnvelope.
+// What breaks the wire rules is answered internal_error or left out, logged
+// at ERROR; r may be nil, w's row then judging the stage.
 // Inside an API, a code saying nothing ran after an unkeyed row's handler
 // ran answers internal_error, and a refusal on a started answer aborts it.
 func (c *Catalog) WriteError(w http.ResponseWriter, r *http.Request, e *Error) {

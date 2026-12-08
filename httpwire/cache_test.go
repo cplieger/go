@@ -118,7 +118,7 @@ func TestJSONAndRefusalsAreNoStore(t *testing.T) {
 func TestWriteErrorIsNoStore(t *testing.T) {
 	rec := httptest.NewRecorder()
 	rec.Header().Set("Cache-Control", "public, max-age=60")
-	newCatalog(t, nil).WriteError(rec, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
+	newCatalog(t).WriteError(rec, nil, &httpwire.Error{Code: "not_found", Message: "gone"})
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", got)
 	}

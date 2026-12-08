@@ -65,7 +65,7 @@ func jobOwner() *httpwire.Owner {
 // fixtureCatalog holds fixtureSpecs and more.
 func fixtureCatalog(t testing.TB, more ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
-	return newCatalog(t, merged(append([]map[httpserver.ErrorCode]httpwire.Spec{fixtureSpecs()}, more...)...))
+	return newCatalog(t, append([]map[httpserver.ErrorCode]httpwire.Spec{fixtureSpecs()}, more...)...)
 }
 
 // fixtureSpecs is the fixture table's own codes.
@@ -865,7 +865,7 @@ func TestDeriveRefusesCodesOutsideTheCatalog(t *testing.T) {
 	runRefusals(t, map[string]refusal{
 		"own code": {edit("jobs.start", func(e *httpwire.Endpoint) { e.Codes = []httpserver.ErrorCode{"job_gone"} }), []string{`row "jobs.start"`, `"job_gone"`, "catalog"}},
 		"guard code": {
-			func(tb *httpwire.Table) { tb.Catalog = newCatalog(t, nil) },
+			func(tb *httpwire.Table) { tb.Catalog = newCatalog(t) },
 			[]string{`row "jobs.list"`, `"auth_required"`, "catalog"},
 		},
 	})

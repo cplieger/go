@@ -39,7 +39,7 @@ var serverPreLookupWant = map[httpserver.ErrorCode]bool{
 // catalog holds, httpserver's included: a chain code httpserver does not
 // flag NoEffect is not PreLookup.
 func TestPreLookupImpliesNoEffect(t *testing.T) {
-	c := newCatalog(t, nil)
+	c := newCatalog(t)
 	for _, code := range httpwire.CatalogCodes(c) {
 		if spec, _ := c.Lookup(code); c.PreLookup(code) && !spec.NoEffect {
 			t.Errorf("%q is PreLookup but not NoEffect", code)
@@ -48,7 +48,7 @@ func TestPreLookupImpliesNoEffect(t *testing.T) {
 }
 
 func TestEveryServerCodeIsClassified(t *testing.T) {
-	c := newCatalog(t, nil)
+	c := newCatalog(t)
 	for code := range httpserver.CodeSpecs() {
 		if _, ok := httpwire.ServerPreLookup[code]; !ok {
 			t.Errorf("httpserver's code %q has no PreLookup classification in httpwire", code)
@@ -85,7 +85,7 @@ func TestLibraryCodesPreLookup(t *testing.T) {
 		"idempotency_record_expired": false, "idempotency_in_flight": false, "outcome_unknown": false,
 		"stale_version": false, "upload_over_cap": false,
 	}
-	c := newCatalog(t, nil)
+	c := newCatalog(t)
 	for _, code := range httpwire.CatalogCodes(c) {
 		if _, server := httpserver.CodeSpecs()[code]; server {
 			continue

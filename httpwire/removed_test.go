@@ -31,7 +31,7 @@ func TestKeyedRawAndOversizeAreGone(t *testing.T) {
 			t.Errorf("KeptAnswer still has %s", field)
 		}
 	}
-	if slices.Contains(httpwire.CatalogCodes(newCatalog(t, nil)), "idempotency_answer_too_large") {
+	if slices.Contains(httpwire.CatalogCodes(newCatalog(t)), "idempotency_answer_too_large") {
 		t.Error("the catalog still holds idempotency_answer_too_large")
 	}
 }
@@ -244,7 +244,7 @@ func TestQuiesceIsGone(t *testing.T) {
 	if _, ok := reflect.TypeFor[httpwire.API]().FieldByName("quiet"); ok {
 		t.Error("API still has quiet")
 	}
-	cat, err := httpwire.NewCatalog(nil)
+	cat, err := httpwire.NewCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}

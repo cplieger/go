@@ -32,7 +32,7 @@ func storeOwner() *httpwire.Owner {
 // store_unavailable and accounts_unavailable 5 s, idempotency_store_full a
 // minute, and the keyless sealer's 503 5 s).
 func TestWriteErrorRetryDelay(t *testing.T) {
-	c := newCatalog(t, nil)
+	c := newCatalog(t)
 	for _, tc := range []struct {
 		name   string
 		code   httpserver.ErrorCode

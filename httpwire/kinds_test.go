@@ -268,7 +268,7 @@ func TestStreamWithoutFeed(t *testing.T) {
 	const doc = `{"openapi": "3.1.0", "info": {"title": "stream fixture", "version": "1"}, "paths": {
   "/api/watch": {"get": {"operationId": "agents.watch", "summary": "Watch the agent", "description": "Streams the agent's events.",
     "responses": {"200": {"description": "OK", "content": {"text/event-stream": {"schema": {}}}}}}}}}`
-	tb := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t, nil), Endpoints: []httpwire.Endpoint{{
+	tb := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t), Endpoints: []httpwire.Endpoint{{
 		Name: "agents.watch", Method: http.MethodGet, Path: "/watch", Summary: "Watch the agent", Description: "Streams the agent's events.",
 		Kind: httpwire.Stream, Access: public, Events: []httpwire.Event{{Name: "seen", Data: reflect.TypeFor[seenEvent]()}},
 	}}}

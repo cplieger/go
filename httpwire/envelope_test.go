@@ -58,7 +58,7 @@ func catalogWrites(t *testing.T, e *httpwire.Error) func(http.ResponseWriter, *h
 func writerCases(t *testing.T) []writerCase {
 	t.Helper()
 	server := httpserver.CodeSpecs()
-	library := newCatalog(t, nil)
+	library := newCatalog(t)
 	words := func(code httpserver.ErrorCode) string {
 		s, _ := library.Lookup(code)
 		return s.Remediation
@@ -507,7 +507,7 @@ func TestWriteErrorFitsTheEnvelopeBudget(t *testing.T) {
 		fields[i] = httpwire.FieldError{Path: "p", Code: "required", Message: strings.Repeat("<", 4096)}
 	}
 	rec := httptest.NewRecorder()
-	newCatalog(t, nil).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})
+	newCatalog(t).WriteError(rec, requestWithID(t, "req-1"), &httpwire.Error{Code: "bad_body", Message: "x", Fields: fields})
 	env, err := httpwire.DecodeEnvelope(rec.Body.Bytes())
 	if rec.Body.Len() > httpwire.MaxEnvelopeBytes || err != nil || env.Code != "bad_body" || len(env.Fields) == 0 || len(env.Fields) == 100 {
 		t.Errorf("%d bytes, %v, code %q, %d fields; want bad_body within the budget, its fields cut", rec.Body.Len(), err, env.Code, len(env.Fields))

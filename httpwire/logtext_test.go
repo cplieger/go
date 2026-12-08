@@ -76,16 +76,16 @@ func TestBinderLogsNoErrorText(t *testing.T) {
 			return catalogLines(t, detailCatalog(t), &httpwire.Error{Code: "arr_raw", Message: "x", Detail: rawDetail{raw: `{"hunter2\n":1,"hunter2\r":2}`}})
 		}, []string{"ERROR", "code=arr_raw", "problem="}},
 		"a code with no catalog row": {func(t *testing.T) []string {
-			return catalogLines(t, newCatalog(t, nil), &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: httpserver.ErrorCode(secretText)})
 		}, []string{"ERROR", "no catalog row", "code_bytes=34"}},
 		"a reason outside the code grammar": {func(t *testing.T) []string {
-			return catalogLines(t, newCatalog(t, nil), &httpwire.Error{Code: "bad_query", Reason: secretText})
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Reason: secretText})
 		}, []string{"ERROR", "code=bad_query", "reason_bytes=34"}},
 		"an upstream service outside the code grammar": {func(t *testing.T) []string {
-			return catalogLines(t, newCatalog(t, nil), &httpwire.Error{Code: "bad_query", Upstream: &httpwire.Upstream{Service: secretText}})
+			return catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Upstream: &httpwire.Upstream{Service: secretText}})
 		}, []string{"ERROR", "code=bad_query", "service_bytes=34"}},
 		"a field range breaking the wire rules": {func(t *testing.T) []string {
-			lines := catalogLines(t, newCatalog(t, nil), &httpwire.Error{Code: "bad_query", Fields: []httpwire.FieldError{
+			lines := catalogLines(t, newCatalog(t), &httpwire.Error{Code: "bad_query", Fields: []httpwire.FieldError{
 				{Path: secretText, Code: secretText, Message: "x", Range: &httpwire.FieldRange{Of: httpwire.RangeValue}},
 				{Path: secretText, Code: httpwire.FieldCodeRange, Message: "x", Range: &httpwire.FieldRange{Of: secretText}},
 			}})

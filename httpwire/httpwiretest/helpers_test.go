@@ -543,10 +543,10 @@ func bindHandler(name string, h http.Handler) httpwire.Binding {
 	})
 }
 
-// newCatalog is httpwire.NewCatalog(specs), failing t on a refusal.
-func newCatalog(t testing.TB, specs map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
+// newCatalog is httpwire.NewCatalog(sets...), failing t on a refusal.
+func newCatalog(t testing.TB, sets ...map[httpserver.ErrorCode]httpwire.Spec) *httpwire.Catalog {
 	t.Helper()
-	c, err := httpwire.NewCatalog(specs)
+	c, err := httpwire.NewCatalog(sets...)
 	if err != nil {
 		t.Fatal(err)
 	}

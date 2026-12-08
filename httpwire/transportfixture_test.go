@@ -266,7 +266,7 @@ func TestTransportFixtureHeadersParse(t *testing.T) {
 
 func TestTransportFixtureCodesAreTheCatalogs(t *testing.T) {
 	f, _ := readTransport(t)
-	cat := newCatalog(t, nil)
+	cat := newCatalog(t)
 	for code, spec := range f.ErrorCodes {
 		got, ok := cat.Lookup(httpserver.ErrorCode(code))
 		if !ok || got.Status != spec.Status || got.Remediation != spec.Remediation {
@@ -374,7 +374,7 @@ func TestTransportFixtureUnexpectedEnvelopesAreRefused(t *testing.T) {
 // a code every row may answer would leave the case untested.
 func TestTransportFixtureOffUnionCodesAreOffTheDerivedUnion(t *testing.T) {
 	f, _ := readTransport(t)
-	table := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t, nil)}
+	table := &httpwire.Table{Prefix: "/api", Catalog: newCatalog(t)}
 	derived := map[string]*httpwire.Endpoint{
 		"users.register": {
 			Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register a user", Description: "Register a user.",
@@ -743,7 +743,7 @@ func TestTransportFixtureAnswersAreTheBinders(t *testing.T) {
 	if !wireVersionGrammar.MatchString(f.WireVersion) {
 		t.Fatalf("the fixture's wireVersion %q is not a Wire-Version", f.WireVersion)
 	}
-	cat := newCatalog(t, nil)
+	cat := newCatalog(t)
 	served, skipped := 0, map[string]bool{}
 	for i := range f.Cases {
 		c := &f.Cases[i]
