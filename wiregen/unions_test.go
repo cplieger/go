@@ -98,13 +98,10 @@ func TestUnion_Decoder(t *testing.T) {
 		"export const decodeTiming: Decoder<Timing> = (v) => {",
 		`const tag = reqOneOf(o, "kind", ["identity", "shift", "linear"] as const, "$.timing");`,
 		`    case "identity": {`,
-		`      refuseKeys(o, ["ms", "scale", "offset_ms"], "$.timing");`,
 		`      const out: globalThis.Extract<Timing, { kind: "identity" }> = {`,
 		`        kind: tag,`,
-		`      refuseKeys(o, ["scale", "offset_ms"], "$.timing");`,
 		`      const out: globalThis.Extract<Timing, { kind: "shift" }> = {`,
-		`      refuseKeys(o, ["side"], "$.shape");`,
-		"import { own, asObject, reqNum, reqRaw, reqOneOf, decodeArray, refuseKeys, checkRange, type Decoder }",
+		"import { own, asObject, reqNum, reqRaw, reqOneOf, decodeArray, checkRange, type Decoder }",
 		`timing: decodeTiming(reqRaw(o, "timing", "$.holder")),`,
 	} {
 		if !strings.Contains(out, want) {
@@ -271,8 +268,6 @@ func TestUnion_PayloadTypes(t *testing.T) {
 	decoders := mustGen(t, commandReg().decodersFile)
 	for _, want := range []string{
 		`    case "close": {`,
-		`      refuseKeys(o, ["payload"], "$.command");`,
-		`      refuseKeys(o, ["chat_id"], "$.command");`,
 		"decodeCreateChat(",
 		"decodeRename(",
 	} {

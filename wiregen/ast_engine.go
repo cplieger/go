@@ -59,6 +59,9 @@ type fieldInfo struct {
 	// IntRange is an integer value's Go kind range, a uint64's top held at
 	// the int64 one; checkedBounds narrows it by a declared Range.
 	IntRange *[2]int64
+	// Quoted is the field as planned without its ,string option: the scalar
+	// a path or query value carries, since the binder parses it unquoted.
+	Quoted *fieldInfo
 	// Refusals are why this field cannot cross the wire; Generate fails
 	// listing every one.
 	Refusals []string
@@ -1039,6 +1042,8 @@ func (fi *fieldInfo) quote() {
 	case fi.Bounds != nil:
 		fi.refuse("is bounded, and a ,string field crosses as text its bounds do not describe")
 	case fi.Kind != kindRefused:
+		plain := *fi
+		fi.Quoted = &plain
 		fi.Bounds = &bounds{pattern: quotedPatterns[fi.Kind]}
 		fi.Kind, fi.TSType = kindQuoted, tsString
 	}

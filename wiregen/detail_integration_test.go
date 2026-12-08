@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -122,5 +123,30 @@ func TestErrorDetailRoundTrip(t *testing.T) {
 	}, "\n") + "\n"
 	if out != wantOut {
 		t.Errorf("node output:\n%s\nwant:\n%s", out, wantOut)
+	}
+}
+
+// TestDetailOnlyOffFunctions: a table whose only detailed code sits on a
+// Redirect and a Stream row, which get no client function, compiles under
+// the strict tsconfig, noUnusedLocals included, and still exports the
+// detail's type for a descriptor's reader.
+func TestDetailOnlyOffFunctions(t *testing.T) {
+	d := derivedTable(t, func(tbl *httpwire.Table) {
+		for i := range tbl.Endpoints {
+			ep := &tbl.Endpoints[i]
+			switch ep.Name {
+			case "jobs.start":
+				ep.Codes = []httpserver.ErrorCode{"job_busy"}
+			case "auth.sso", "events.stream":
+				ep.Codes = append(ep.Codes, "arr_failure")
+			}
+		}
+	})
+	main := `import type { ErrorDetails } from "./client.gen.js";
+const app: ErrorDetails["arr_failure"]["app"] = "sonarr";
+console.log(app);
+`
+	if out := runHTTPWireTS(t, tableRegistry(t, d), map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": main}); out != "sonarr\n" {
+		t.Errorf("node output %q, want sonarr", out)
 	}
 }

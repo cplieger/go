@@ -76,7 +76,6 @@ A failed check throws a `TypeError` whose message starts with the JSON path, suc
 - `reqOneOf<T extends string>(o, key, vals: readonly T[], path = "$"): T`
 - `decodeArray<T>(v: unknown, decode: Decoder<T>, path = "$"): T[]`
 - `decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): globalThis.Record<string, T>`, whose every key, `__proto__` included, is an own property
-- `refuseKeys(o, keys: readonly string[], path = "$"): void`, which refuses a present, non-null value at any of `keys`
 - `checkRange(v: number, lo, hi, path = "$")`, `checkBytes(s: string, max, path = "$")`, `checkPattern(s: string, pattern, path = "$")` and `checkCount(a: T[], lo, hi, path = "$")`, each returning its value or throwing
 
 ## Events module

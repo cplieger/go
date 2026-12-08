@@ -36,6 +36,9 @@ func wideBindings(answer wide.Counter) []httpwire.Binding {
 		httpwire.Bind("items.put", func(_ context.Context, c httpwire.Call[none, none, wide.Item, none]) (wide.Item, error) {
 			return c.Body, nil
 		}),
+		httpwire.Bind("counters.get", func(_ context.Context, c httpwire.Call[wide.CounterKey, wide.CounterSince, none, none]) (wide.Counter, error) {
+			return wide.Counter{UBig: c.Params.ID, Big: int64(c.Query.After % (1 << 62))}, nil
+		}),
 		stub[none, none, wide.Order, wide.Counter]("orders.place"),
 	}
 }
@@ -161,6 +164,32 @@ func TestWideIntegers(t *testing.T) {
 				t.Errorf("decodeCounter(%s) = %q, want %q", c.body, got[i], c.want)
 			}
 		})
+	}
+}
+
+// TestWideURLArguments: the binder parses a ,string uint64 path or query
+// value as the number it names, without the quotes a body carries, and
+// checks that number against the parameter's schema, so both read at 42
+// and at 2^64-1.
+func TestWideURLArguments(t *testing.T) {
+	doc := mustGen(t, wideRegistry(t).openapiFile)
+	get := operationOf(decodeDoc(t, doc), &httpwire.Endpoint{Name: "counters.get", Method: http.MethodGet})
+	for _, p := range get["parameters"].([]any) {
+		if got := obj(obj(p)["schema"]); got["type"] != "integer" || got["minimum"] != float64(0) || got["pattern"] != nil {
+			t.Errorf("parameter %v schema %v, want an integer from 0", obj(p)["name"], got)
+		}
+	}
+	api := startAPI(t, wide.Table(), wideBindings(wide.Counter{}), []byte(doc))
+	for _, id := range []string{"42", "18446744073709551615"} {
+		w := answerOf(t, api, "/api/counters/"+id+"?after="+id)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"ubig":"`+id+`"`) {
+			t.Errorf("GET /api/counters/%s?after=%s answered %d %s, want 200 naming it", id, id, w.Code, w.Body)
+		}
+	}
+	for _, path := range []string{"/api/counters/18446744073709551616?after=1", "/api/counters/1?after=-1", "/api/counters/042?after=1"} {
+		if w := answerOf(t, api, path); w.Code == http.StatusOK {
+			t.Errorf("GET %s answered 200, want a refusal", path)
+		}
 	}
 }
 

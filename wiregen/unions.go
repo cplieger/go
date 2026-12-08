@@ -446,19 +446,6 @@ func (ti *typeInfo) graphFields() []*fieldInfo {
 	return out
 }
 
-// otherFields returns the wire names of ti's non-tag fields uc does not
-// allow.
-func (ti *typeInfo) otherFields(uc *unionCase) []string {
-	var out []string
-	for i := range ti.Fields {
-		name := ti.Fields[i].WireName
-		if name != ti.Union.tag && !slices.Contains(uc.fields, name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
 // isComponentNamePart reports whether s may appear in an OpenAPI component
 // name (https://spec.openapis.org/oas/v3.1.0#components-object).
 func isComponentNamePart(s string) bool {
@@ -513,15 +500,9 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		lit := "\"" + tsStringLiteral(uc.value) + "\""
+		// The case reads only its own fields: an answer is open, so another
+		// case's member a newer server added is dropped, never refused.
 		var body strings.Builder
-		if others := ti.otherFields(uc); len(others) > 0 {
-			used.helper("refuseKeys")
-			quoted := make([]string, 0, len(others))
-			for _, o := range others {
-				quoted = append(quoted, "\""+tsStringLiteral(o)+"\"")
-			}
-			body.WriteString("  refuseKeys(o, [" + strings.Join(quoted, ", ") + "], \"" + path + "\");\n")
-		}
 		outType := "globalThis.Extract<" + tn + ", { " + tsPropName(ti.Union.tag) + ": " + lit + " }>"
 		g.emitFieldDecodes(&body, outType, tsLiteralKey(ti.Union.tag)+": tag", ti.caseFields(uc)[1:], path, used)
 		w.WriteString("    case " + lit + ": {\n")

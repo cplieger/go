@@ -17,7 +17,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 - `time.Time` maps to `string`, and `json.Number` to `number`. A slice of `byte`, or of any other `uint8` type without a marshaler, maps to `string`, because JSON encodes it as base64.
 - `json.RawMessage` (and `jsontext.Value`, which it aliases from Go 1.27) maps to `unknown`. It is the one opaque type wiregen lets cross the wire.
 - A type implementing `encoding.TextMarshaler` with a value receiver maps to `string`, a fixed-size array included. Marshalers are found by their method signatures, promoted methods included, as `encoding/json` finds them.
-- `json:",string"` types the field as `string`, as `encoding/json` writes the value's JSON encoding as text. It applies to a boolean, number or string with no marshaler, under at most one pointer. The decoder and the schema's `pattern` (httpwire's `PatternJSONString`, `PatternJSONNumber`, `PatternJSONInt`, `PatternJSONUint` or `PatternJSONBool`) hold the text to that encoding's grammar: `"5"` for an integer, `"true"` for a boolean, `"\"a\""` for a string.
+- `json:",string"` types the field as `string`, as `encoding/json` writes the value's JSON encoding as text. It applies to a boolean, number or string with no marshaler, under at most one pointer. The decoder and the schema's `pattern` (httpwire's `PatternJSONString`, `PatternJSONNumber`, `PatternJSONInt`, `PatternJSONUint` or `PatternJSONBool`) hold the text to that encoding's grammar: `"5"` for an integer, `"true"` for a boolean, `"\"a\""` for a string. A path or query field carries no JSON quotes, and the binder parses it as its scalar, so its parameter's schema is the scalar's: a `,string` `uint64` path id is an `integer` from 0 to 2^64-1, which the TypeScript argument sends as its decimal `string`.
 - A map is `{ [key: string]: V }` in the TypeScript, because JSON object keys are strings.
 - Nested collections are checked at every level, and a malformed inner array or map throws with the element's path.
 
@@ -144,7 +144,7 @@ wiregen.Union{
     | ...
   ```
 
-- `decodeTiming` reads the tag, refuses a present field another case owns, and decodes the case's fields.
+- `decodeTiming` reads the tag and decodes the case's own fields. A member only another case carries is dropped, as any member an open answer adds is.
 - The document carries a `oneOf` with a `discriminator` over one component per case, `Timing.shift` say, closed in a request and open in a response.
 
 A union whose tag also selects the type of a `json.RawMessage` field names it in `Payload`, and maps every case to that field's type in `PayloadTypes`, the zero `Type` for a case with no payload:
@@ -163,10 +163,10 @@ wiregen.Union{
 }
 ```
 
-The payload field is listed in no case. It belongs to each case with a payload type, with its own omit options, and is refused in the others. A `json.RawMessage` can be `null` on the wire in two ways: encoding/json writes a nil one as `null` unless an omit option drops it, and writes one holding the bytes `null`, such as a request `null` decoded into it, whatever the options. So the payload is a pointer field: optional with an omit option, `null` read as absent, and required and nullable with none. Each payload type is a struct or a named map, as every registered type is, and joins the registry's types. `Generate` refuses a `Payload` that names no field, a payload field that is not a `json.RawMessage`, `PayloadTypes` set without `Payload`, `PayloadTypes` keys that are not exactly the case values, a case that lists the payload field, and a union where no case has a payload type.
+The payload field is listed in no case. It belongs to each case with a payload type, with its own omit options. The other cases' request components refuse it, and their decoders drop it. A `json.RawMessage` can be `null` on the wire in two ways: encoding/json writes a nil one as `null` unless an omit option drops it, and writes one holding the bytes `null`, such as a request `null` decoded into it, whatever the options. So the payload is a pointer field: optional with an omit option, `null` read as absent, and required and nullable with none. Each payload type is a struct or a named map, as every registered type is, and joins the registry's types. `Generate` refuses a `Payload` that names no field, a payload field that is not a `json.RawMessage`, `PayloadTypes` set without `Payload`, `PayloadTypes` keys that are not exactly the case values, a case that lists the payload field, and a union where no case has a payload type.
 
 - The types file types `payload` per case, `payload?: CreateChat` in the create case, or `payload: CreateChat | null` with no omit option.
-- The decoder decodes `payload` with that case's decoder, reads `null` as absent, or as `null` with no omit option, and refuses a present payload in a case that has none.
+- The decoder decodes `payload` with that case's decoder, reads `null` as absent, or as `null` with no omit option, and drops a payload in a case that has none.
 - In each case's component, `payload` is that type's `$ref` or `null`, or absent.
 
 A field several cases share has one presence rule, so when one case always sends it and another may not, the field is tagged `omitempty` or `omitzero` and `Required` names the cases that always send it, keyed by case value:

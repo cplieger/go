@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"reflect"
 	"slices"
@@ -542,14 +543,14 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 	if e.Params != (Type{}) {
 		ti := b.engine.byName[e.Params.Name]
 		for _, name := range pathParams(e.Path) {
-			out = append(out, map[string]any{kwName: name, "in": "path", kwRequired: true, kwSchema: b.valueSchema(ti.field(name), dirRequest)})
+			out = append(out, map[string]any{kwName: name, "in": "path", kwRequired: true, kwSchema: b.urlSchema(ti.field(name))})
 		}
 	}
 	if e.Query != (Type{}) {
 		ti := b.engine.byName[e.Query.Name]
 		for i := range ti.Fields {
 			f := &ti.Fields[i]
-			p := map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.valueSchema(f, dirRequest)}
+			p := map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.urlSchema(f)}
 			if f.Kind == kindSlice {
 				// The client sends a list as one name=value per element,
 				// which httpwire.New requires the parameter to state.
@@ -562,6 +563,21 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 		out = append(out, omitEmpty(map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema, kwDescription: h.description}))
 	}
 	return out
+}
+
+// urlSchema is the schema of a path or query field's value as the binder
+// checks it: the parsed scalar, since a URL value carries no JSON quotes and
+// the binder reads no ,string option there.
+func (b *docBuilder) urlSchema(f *fieldInfo) map[string]any {
+	if f.Quoted == nil {
+		return b.valueSchema(f, dirRequest)
+	}
+	s := b.valueSchema(f.Quoted, dirRequest)
+	if f.Quoted.Kind == kindUint && f.Quoted.IntRange[1] == math.MaxInt64 {
+		// A 64-bit unsigned kind, whose IntRange stops at the int64 top.
+		s["maximum"] = uint64(math.MaxUint64)
+	}
+	return s
 }
 
 // successResponse renders one of e's 2xx or redirect responses: a JSON body,

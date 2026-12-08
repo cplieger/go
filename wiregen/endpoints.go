@@ -888,6 +888,7 @@ type clientState struct {
 	blob        bool
 	segments    bool
 	headerText  bool
+	withDetail  bool // a client function decodes a typed detail
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -954,7 +955,7 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("}\n\n")
 	}
 	if len(details) > 0 {
-		emitDetailNarrowing(w, details)
+		emitDetailNarrowing(w, details, st.withDetail)
 	}
 	w.WriteString(body.String())
 	g.emitEndpointsMap(w)
@@ -1033,6 +1034,7 @@ func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clien
 	}
 	st.functions = true
 	st.notModified = st.notModified || e.validator
+	st.withDetail = st.withDetail || detailed(e.Errors)
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
@@ -1598,8 +1600,9 @@ var detailIdents = []string{"ErrorDetails", "DetailArm", "Detailed", "withDetail
 // emitDetailNarrowing writes ErrorDetails, each detailed code's type; the
 // Detailed result type, whose http arm carries detail as its code's type;
 // and withDetail, which decodes an http failure's detail with its
-// ERROR_CODES entry's decoder and answers decode when it does not hold.
-func emitDetailNarrowing(w *strings.Builder, details []errorRef) {
+// ERROR_CODES entry's decoder and answers decode when it does not hold,
+// only when a client function calls it, as noUnusedLocals refuses it unused.
+func emitDetailNarrowing(w *strings.Builder, details []errorRef, withDetail bool) {
 	w.WriteString("/** Each error code's typed detail, for the codes that declare one. */\n")
 	w.WriteString("export interface ErrorDetails {\n")
 	for _, d := range details {
@@ -1611,7 +1614,9 @@ func emitDetailNarrowing(w *strings.Builder, details []errorRef) {
 	w.WriteString("  : globalThis.Omit<R, \"code\"> & { readonly code: C };\n\n")
 	w.WriteString("/** R with an http failure's detail typed by its code. */\n")
 	w.WriteString("export type Detailed<R> = R extends { readonly failure: \"http\"; readonly code: infer C } ? DetailArm<R, C> : R;\n\n")
-	w.WriteString(withDetailFunc)
+	if withDetail {
+		w.WriteString(withDetailFunc)
+	}
 }
 
 const withDetailFunc = `async function withDetail<R>(answer: globalThis.Promise<R>): globalThis.Promise<Detailed<R>> {

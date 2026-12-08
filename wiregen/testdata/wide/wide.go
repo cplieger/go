@@ -40,6 +40,16 @@ type Order struct {
 	Tag  Tag    `json:"tag"`
 }
 
+// CounterKey names a counter by a full-width id in the path and the query.
+type CounterKey struct {
+	ID uint64 `json:"id,string"`
+}
+
+// CounterSince filters a counter read by a full-width id.
+type CounterSince struct {
+	After uint64 `json:"after,string"`
+}
+
 // Wide declares a range past ±(2^53 - 1).
 type Wide int64
 
@@ -62,7 +72,7 @@ type Unbounded struct {
 
 var public = httpwire.Access{Class: httpwire.Public}
 
-// Table answers a fresh, underived table of the three rows.
+// Table answers a fresh, underived table of the four rows.
 func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: httpwire.NewCatalog(),
@@ -72,6 +82,11 @@ func Table() *httpwire.Table {
 				Name: "counters.read", Method: http.MethodGet, Path: "/counters", Access: public,
 				Summary: "Read the counters", Description: "Answers the counters.",
 				Response: reflect.TypeFor[Counter](),
+			},
+			{
+				Name: "counters.get", Method: http.MethodGet, Path: "/counters/{id}", Access: public,
+				Summary: "Read one counter", Description: "Answers the counter the id names, after the query's id.",
+				Params: reflect.TypeFor[CounterKey](), Query: reflect.TypeFor[CounterSince](), Response: reflect.TypeFor[Counter](),
 			},
 			{
 				Name: "items.put", Method: http.MethodPost, Path: "/items", Access: public,

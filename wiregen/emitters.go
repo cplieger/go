@@ -1087,17 +1087,6 @@ export function decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): glo
   );
 }
 
-/** Refuses a present, non-null value at any of keys: a field another union
- *  case owns. */
-export function refuseKeys(o: globalThis.Record<string, unknown>, keys: readonly string[], path = "$"): void {
-  for (const k of keys) {
-    const v = own(o, k);
-    if (v !== undefined && v !== null) {
-      fail(` + "`${path}.${k}`" + `, "not allowed in this case");
-    }
-  }
-}
-
 /** Checks v is an integer from lo to hi. */
 export function checkRange(v: number, lo: number, hi: number, path = "$"): number {
   if (!globalThis.Number.isSafeInteger(v) || v < lo || v > hi) {
