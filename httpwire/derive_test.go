@@ -264,7 +264,7 @@ func TestUnionOfEachRow(t *testing.T) {
 			[]httpserver.ErrorCode{"wire_mismatch", "cross_origin_refused", "rate_limited", "upgrade_required", "auth_required", "auth_forbidden"}, everyRow),
 		"settings.save": join([]httpserver.ErrorCode{
 			"unsupported_media_type", "bad_body", "body_too_large", "invalid_body", "if_match_required", "if_match_invalid", "stale_version", "idempotency_key_unsupported",
-			"wire_mismatch", "cross_origin_refused", "person_required", "upgrade_required", "auth_required", "auth_recent_auth_required",
+			"wire_mismatch", "cross_origin_refused", "person_required", "auth_required", "auth_recent_auth_required", "upgrade_required",
 		}, everyRow),
 		"archive.export": join([]httpserver.ErrorCode{
 			"http11_required", "idempotency_key_unsupported", "wire_mismatch", "cross_origin_refused", "person_required",
@@ -488,6 +488,28 @@ func TestDeriveRefusesTableShape(t *testing.T) {
 		"kind name too long": {func(tb *httpwire.Table) {
 			tb.Kinds = append(tb.Kinds, httpwire.FeedKind{Name: strings.Repeat("k", 33), Source: "live"})
 		}, []string{"kind"}},
+	})
+}
+
+// A header scheme's field is the credential's alone: no row's Headers
+// field, ClientHeader or header the binder reads may share its name.
+func TestDeriveRefusesASchemeHeaderSharedWithAnotherUse(t *testing.T) {
+	scheme := func(param string) func(*httpwire.Table) {
+		return func(tb *httpwire.Table) {
+			tb.Schemes = append(tb.Schemes, httpwire.Scheme{Name: "agent", Kind: httpwire.SchemeAPIKeyHeader, Param: param})
+			row(tb, "jobs.get").Access.Schemes = append(row(tb, "jobs.get").Access.Schemes, "agent")
+		}
+	}
+	runRefusals(t, map[string]refusal{
+		"a row's Headers field": {func(tb *httpwire.Table) {
+			scheme("x-env")(tb)
+			row(tb, "jobs.list").Headers = reflect.TypeFor[agentHeaders]()
+		}, []string{`row "jobs.list"`, `"X-Env"`, `scheme "agent"`}},
+		"the ClientHeader": {func(tb *httpwire.Table) { scheme(tb.ClientHeader)(tb) }, []string{`scheme "agent"`, "ClientHeader"}},
+		"X-Request-Id":     {scheme("X-Request-Id"), []string{`scheme "agent"`, "X-Request-Id"}},
+		"Account-Expect":   {scheme("account-expect"), []string{`scheme "agent"`, "Account-Expect"}},
+		"Idempotency-Key":  {scheme("Idempotency-Key"), []string{`scheme "agent"`, "Idempotency-Key"}},
+		"Cookie":           {scheme("Cookie"), []string{`scheme "agent"`, "Cookie"}},
 	})
 }
 
@@ -776,7 +798,9 @@ func TestPersonActionNames(t *testing.T) {
 				ep.PersonActions = []string{"person_setting"}
 				addRow(ep)(tb)
 			},
-			has: []httpserver.ErrorCode{"person_required"}, lacks: []httpserver.ErrorCode{recentAuth},
+			// The binder asks PersonGuard.Person for it, whose step-up refusal
+			// is a recent-auth code.
+			has: []httpserver.ErrorCode{"person_required", recentAuth},
 		},
 		"a 64-byte name": {
 			row: "archive.export", mutate: edit("archive.export", func(e *httpwire.Endpoint) { e.PersonActions = []string{name64} }),

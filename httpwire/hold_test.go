@@ -114,13 +114,14 @@ func TestHoldRefusalMembership(t *testing.T) {
 		retry  string
 	}{
 		"held_limit": {waitRequest, "held_limit", "held_limit", http.StatusTooManyRequests, ""},
-		"an app's 503 its guard lists, at its delay": {waitRequest, "app_busy", "app_busy", http.StatusServiceUnavailable, "10"},
-		"httpserver's code in the union":             {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "cross_origin_refused", "cross_origin_refused", http.StatusForbidden, ""},
-		"a code outside the union":                   {waitRequest, "rate_limited", "internal_not_run", http.StatusInternalServerError, ""},
-		"the row's code with neither flag":           {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_busy", "internal_not_run", http.StatusInternalServerError, ""},
-		"a NoEffect code without PreLookup":          {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "invalid_body", "internal_not_run", http.StatusInternalServerError, ""},
-		"wire_mismatch on a write":                   {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "wire_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
-		"account_mismatch":                           {waitRequest, "account_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
+		"an app's 503 its guard lists, at its delay":           {waitRequest, "app_busy", "app_busy", http.StatusServiceUnavailable, "10"},
+		"httpserver's code in the union":                       {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "cross_origin_refused", "cross_origin_refused", http.StatusForbidden, ""},
+		"a code outside the union":                             {waitRequest, "rate_limited", "internal_not_run", http.StatusInternalServerError, ""},
+		"the row's code with neither flag":                     {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "job_busy", "internal_not_run", http.StatusInternalServerError, ""},
+		"a NoEffect code without PreLookup":                    {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "invalid_body", "internal_not_run", http.StatusInternalServerError, ""},
+		"wire_mismatch on a write":                             {func() *http.Request { return nudgeRequest(`{"name":"x"}`) }, "wire_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
+		"account_mismatch":                                     {waitRequest, "account_mismatch", "internal_not_run", http.StatusInternalServerError, ""},
+		"a 401 the guard lists, which a hold cannot challenge": {waitRequest, "auth_required", "internal_not_run", http.StatusInternalServerError, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newHoldFixture(t)

@@ -1,13 +1,16 @@
 package httpwire_test
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
 	"net/textproto"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -340,5 +343,38 @@ func TestABodilessStatusCarriesNoBody(t *testing.T) {
 				t.Errorf("answered %d %q, the write %v; want %d with no body and http.ErrBodyNotAllowed", rec.Code, rec.Body, err, code)
 			}
 		})
+	}
+}
+
+// A form a Raw producer parses from its upload is removed when the request
+// ends, its temporary files included: net/http cleans only the form of the
+// request it served, not the producer's copy.
+func TestAProducersParsedFormIsRemoved(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write(bytes.Repeat([]byte("x"), 4096))
+	_ = mw.Close()
+	parsed := false
+	api, _ := producerAPI(t, func(tb *httpwire.Table) {
+		ep := rowOf(tb, "archive.export")
+		ep.RequestTypes, ep.MaxBody = []string{"multipart/form-data"}, 1<<20
+	}, func(w http.ResponseWriter, r *http.Request) {
+		parsed = r.ParseMultipartForm(1) == nil
+		w.Header().Set("Content-Type", "application/zip")
+		_, _ = w.Write([]byte("PK"))
+	})
+	rec := answer(api, request(http.MethodPost, "/api/archive", body.String(), "Content-Type", mw.FormDataContentType()))
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || !parsed || len(left) != 0 {
+		t.Errorf("answered %d, parsed %v, left %d temporary files; want 200, parsed and none", rec.Code, parsed, len(left))
 	}
 }

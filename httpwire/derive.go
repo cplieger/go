@@ -145,7 +145,7 @@ func unionOf(t *Table, ep *Endpoint, guardCodes func(Access) []httpserver.ErrorC
 	u.addIf(write, writeUnion...)
 	if len(ep.PersonActions) > 0 {
 		u.add(codePerson)
-		if guardCodes != nil && !ep.Access.PersonOnly {
+		if guardCodes != nil {
 			u.add(guardCodes(Access{Class: Session, RecentAuth: true})...)
 		}
 	}
@@ -397,6 +397,7 @@ func (c *tableChecker) textParts(ep *Endpoint, at string) {
 	seen := map[reflect.Type]bool{}
 	if ep.Headers != nil && ep.Headers != noneType {
 		c.failEach(at+": ", headerProblems(ep.Headers, c.t.ClientHeader, seen))
+		c.schemeFields(ep, at)
 	}
 	if ep.Query != nil && ep.Query != noneType {
 		_, problems := textFields(ep.Query)

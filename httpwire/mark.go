@@ -68,37 +68,22 @@ func markSlot(r *http.Request) { markOf(r).set(stageSlot) }
 // lookup may still run.
 func markRan(r *http.Request) { markOf(r).set(stageRan) }
 
-// strip answers a copy of r with no credential a handler could read:
-// no Authorization, no table scheme's header and no table scheme's cookie
-// on any Cookie line, the admitting one's included, so identity comes only
-// from PrincipalOf. A cookie no scheme names is kept.
+// strip answers a copy of r with no credential a handler could read: no
+// Cookie line, no Authorization or Proxy-Authorization, no table scheme's
+// header, and no form or replayable body a middleware left, so identity
+// comes only from PrincipalOf. Every cookie goes, not only the schemes':
+// apps on one host share cookies across ports (RFC 6265 section 8.5).
 func (a *API) strip(r *http.Request) *http.Request {
 	r = r.Clone(r.Context())
-	deleteFold(r.Header, "Authorization")
-	var schemeCookies []string
+	for _, name := range []string{"Cookie", headerAuthorization, "Proxy-Authorization"} {
+		deleteFold(r.Header, name)
+	}
 	for _, s := range a.table.Schemes {
-		switch s.Kind {
-		case SchemeAPIKeyHeader:
+		if s.Kind == SchemeAPIKeyHeader {
 			deleteFold(r.Header, s.Param)
-		case SchemeAPIKeyCookie:
-			schemeCookies = append(schemeCookies, s.Param)
 		}
 	}
-	var kept []string
-	for _, ck := range r.Cookies() {
-		if slices.Contains(schemeCookies, ck.Name) {
-			continue
-		}
-		v := ck.Value
-		if ck.Quoted {
-			v = `"` + v + `"`
-		}
-		kept = append(kept, ck.Name+"="+v)
-	}
-	deleteFold(r.Header, "Cookie")
-	if len(kept) > 0 {
-		r.Header.Set("Cookie", strings.Join(kept, "; "))
-	}
+	r.Form, r.PostForm, r.MultipartForm, r.GetBody = nil, nil, nil, nil
 	return r
 }
 

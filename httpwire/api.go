@@ -101,6 +101,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	cw.log = func(msg string) { a.log().ErrorContext(r.Context(), msg) }
 	w = cw
 	r = r.WithContext(context.WithValue(r.Context(), hintKey{}, cw.hint))
+	// A request dispatched from inside another API's producer run must not
+	// inherit that run's report, which would let it set the credential.
+	r = r.WithContext(context.WithValue(r.Context(), reportKey{}, (*hintReport)(nil)))
 	if a.logger != nil {
 		r = r.WithContext(context.WithValue(r.Context(), loggerKey{}, a.logger))
 	}
@@ -352,6 +355,13 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 		defer aw.report.close()
 	}
 	markRan(r)
+	// strip left no form, so one here is the producer's: net/http removes
+	// only the served request's temporary files.
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 	err := b.produce(aw, r)
 	// Closed before the answer goes out, so a call the producer left
 	// running cannot change the hint it is sent with.
@@ -582,10 +592,12 @@ func (a *API) hold(ep *Endpoint, next http.Handler) http.Handler {
 
 // holdMayAnswer reports whether a hold's refusal with code is written as
 // returned. PreLookup implies NoEffect (NewCatalog); each of httpwire's
-// fixed codes but held_limit keeps the one meaning clients act on.
+// fixed codes but held_limit keeps the one meaning clients act on; a 401
+// needs a challenge a hold cannot give (RFC 9110 section 15.5.2).
 func (a *API) holdMayAnswer(ep *Endpoint, code httpserver.ErrorCode) bool {
+	spec, _ := a.table.Catalog.Lookup(code)
 	return slices.Contains(ep.Errors, code) && a.table.Catalog.PreLookup(code) &&
-		(code == codeHeld || !slices.Contains(preLookupCodes, code))
+		(code == codeHeld || !slices.Contains(preLookupCodes, code)) && spec.Status != http.StatusUnauthorized
 }
 
 // expected refuses, through accountExpected, a request built for another
@@ -825,8 +837,8 @@ func (c *newChecker) rowOptions(ep *Endpoint) {
 	if ep.SetsCredential && ep.Access.Class == Public && o.guard == nil {
 		c.fail("row %q: a Public SetsCredential row needs WithGuard", ep.Name)
 	}
-	if _, ok := o.guard.(PersonGuard); !ok && o.guard != nil && len(ep.PersonActions) > 0 && !ep.Access.PersonOnly {
-		c.fail("row %q: a row listing PersonActions without PersonOnly needs a Guard implementing PersonGuard", ep.Name)
+	if _, ok := o.guard.(PersonGuard); !ok && o.guard != nil && len(ep.PersonActions) > 0 {
+		c.fail("row %q: a row listing PersonActions needs a Guard implementing PersonGuard", ep.Name)
 	}
 	if ep.Keyed && o.hold == nil {
 		c.fail("row %q: a Keyed row needs WithHold", ep.Name)

@@ -18,7 +18,7 @@ import (
 // the credentials, and the ones the binder reads itself.
 var ownedHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer",
-	"Transfer-Encoding", "Upgrade", "Content-Type", "Content-Length", "Host", "Authorization", "Cookie",
+	"Transfer-Encoding", "Upgrade", "Content-Type", "Content-Length", "Host", headerAuthorization, "Cookie",
 	"Idempotency-Key", "If-Match", "If-None-Match", headerWireVersion, headerAccountExpect, textproto.CanonicalMIMEHeaderKey(httpserver.HeaderRequestID),
 }
 

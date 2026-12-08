@@ -9,12 +9,11 @@ import (
 
 // RequirePerson answers nil when the request ctx belongs to may take
 // action, one its row lists in PersonActions: a session the Guard's
-// PersonGuard passes for it. Else it answers an *Error to return, or to
-// write through the catalog on a Raw row: person_required with the action
-// as its Reason for any principal but a session, or the guard's step-up
-// refusal. An unlisted action, a guard answer off the row's union, or a
-// ctx outside a request the binder serves is internal_error, logged at
-// ERROR.
+// PersonGuard passes for it. Else it answers the *Error to return:
+// person_required, the action its Reason, for any principal but a
+// session, or the guard's step-up refusal. An unlisted action, a guard
+// answer off the row's union, or a ctx outside a request the binder serves
+// is internal_error, logged. A PersonOnly row's actions need no call.
 func RequirePerson(ctx context.Context, action string) error {
 	s := scopeOf(ctx)
 	if s == nil {
@@ -26,6 +25,16 @@ func RequirePerson(ctx context.Context, action string) error {
 		a.log().ErrorContext(ctx, "httpwire: RequirePerson called with an action its row does not list in PersonActions", "row", ep.Name, "action", action)
 		return &Error{Code: codeInternal}
 	}
+	if e := s.person(ctx, action); e != nil {
+		return e
+	}
+	return nil
+}
+
+// person decides action for s's principal: nil when it may act, else the
+// refusal, internal_error for a guard answer off the row's union.
+func (s *scope) person(ctx context.Context, action string) *Error {
+	a, ep := s.api, s.ep
 	var err error
 	if s.p.kind != ShapeSession {
 		err = &Error{Code: codePerson, Message: "this action needs a signed-in session"}

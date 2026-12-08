@@ -72,9 +72,10 @@ func personTable(t *testing.T) *httpwire.Table {
 }
 
 type personCase struct {
-	api    *httpwire.API
-	action string
-	got    []error
+	api     *httpwire.API
+	action  string
+	got     []error
+	entries int // keys.rotate's, whose handler decides nothing
 }
 
 func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
@@ -102,7 +103,10 @@ func newPersonCase(t *testing.T, opts ...httpwire.Option) *personCase {
 			_, _ = w.Write([]byte("PK"))
 		})),
 		httpwire.Bind("settings.save", inRow),
-		httpwire.Bind("keys.rotate", inRow),
+		httpwire.Bind("keys.rotate", func(context.Context, httpwire.Call[noP, noQ, noB, noH]) (httpwire.None, error) {
+			pc.entries++
+			return httpwire.None{}, nil
+		}),
 	}, append([]httpwire.Option{
 		httpwire.WithSchema(doc), httpwire.WithGuard(personGuard{}),
 		httpwire.WithCursorOwner(func(httpwire.Principal) string { return "u:x" }),
@@ -150,10 +154,11 @@ func TestRequirePersonRefusals(t *testing.T) {
 					t.Errorf("answered %q reason %q, want %q reason %q", env.Code, env.Reason, tc.code, tc.reason)
 				}
 			}
-			if tc.path == "/api/keys/rotate" && tc.principal == "key" {
-				// The Guard refused the key at admission, so the row did not run.
-				if len(pc.got) != 0 {
-					t.Errorf("RequirePerson ran %d times, want none", len(pc.got))
+			if tc.path == "/api/keys/rotate" {
+				// The binder decides a PersonOnly row's listed actions through
+				// PersonGuard.Person before entry, so a refusal runs nothing.
+				if want := btoi(tc.code == ""); pc.entries != want || len(pc.got) != 0 {
+					t.Errorf("the row ran %d times and RequirePerson %d, want %d and none", pc.entries, len(pc.got), want)
 				}
 				return
 			}
@@ -199,4 +204,11 @@ func TestPersonOnlyDescriptionGeneric(t *testing.T) {
 	if !strings.Contains(d, "never by an API key") {
 		t.Errorf("PersonOnlyDescription = %q, want it to say no API key reaches the row", d)
 	}
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

@@ -19,6 +19,7 @@ const (
 	headerFeedPosition  = "Feed-Position"
 	headerAccountExpect = "Account-Expect"
 	headerAccountHint   = "Account-Hint"
+	headerAuthorization = "Authorization"
 )
 
 // maxHeldWhole bounds an answer held whole: a Redirect's and a

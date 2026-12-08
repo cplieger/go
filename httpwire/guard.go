@@ -34,8 +34,8 @@ type ShapeGuard interface {
 }
 
 // PersonGuard is the optional part of a Guard that decides an action a row
-// lists in PersonActions for a session. New requires it when a row lists
-// an action without PersonOnly.
+// lists in PersonActions for a session. New requires it when any row
+// lists an action; the binder asks it before a PersonOnly row's handler.
 type PersonGuard interface {
 	// Person answers nil when the session in ctx may take action now, else
 	// an *Error whose code is in the row's union, such as a step-up refusal

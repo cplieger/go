@@ -2,6 +2,8 @@ package httpwire
 
 import (
 	"fmt"
+	"net/textproto"
+	"slices"
 )
 
 // schemes checks the table's Schemes and answers their names.
@@ -19,8 +21,45 @@ func (c *tableChecker) schemes() map[string]bool {
 		if p := schemeProblem(s); p != "" {
 			c.fail("%s: %s", at, p)
 		}
+		if p := c.schemeHeaderProblem(s); p != "" {
+			c.fail("%s: %s", at, p)
+		}
 	}
 	return offered
+}
+
+// schemeHeaderProblem refuses a header scheme whose field the binder or
+// the table uses for something else, since strip deletes the credential's
+// field before the handler: Authorization stays a credential's carrier.
+func (c *tableChecker) schemeHeaderProblem(s Scheme) string {
+	if s.Kind != SchemeAPIKeyHeader {
+		return ""
+	}
+	canonical := textproto.CanonicalMIMEHeaderKey(s.Param)
+	switch {
+	case canonical != headerAuthorization && slices.Contains(ownedHeaders, canonical):
+		return fmt.Sprintf("Param %q is a header httpwire or the platform owns", canonical)
+	case c.t.ClientHeader != "" && canonical == textproto.CanonicalMIMEHeaderKey(c.t.ClientHeader):
+		return fmt.Sprintf("Param %q is the table's ClientHeader", canonical)
+	}
+	return ""
+}
+
+// schemeFields refuses a Headers field of ep that is a header scheme's
+// credential field, which strip deletes before the handler.
+func (c *tableChecker) schemeFields(ep *Endpoint, at string) {
+	fields, _ := headerFields(ep.Headers, c.t.ClientHeader)
+	for _, s := range c.t.Schemes {
+		if s.Kind != SchemeAPIKeyHeader {
+			continue
+		}
+		canonical := textproto.CanonicalMIMEHeaderKey(s.Param)
+		for _, f := range fields {
+			if f.name == canonical {
+				c.fail("%s: Headers field %q is scheme %q's credential field, which no handler reads", at, f.name, s.Name)
+			}
+		}
+	}
 }
 
 func schemeProblem(s Scheme) string {

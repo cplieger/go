@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -20,28 +21,47 @@ import (
 var headerKey = httpwire.Scheme{Name: "hkey", Kind: httpwire.SchemeAPIKeyHeader, Param: "X-Api-Key"}
 
 // seenCredentials is what a handler read of the request's credentials:
-// its cookie names, and whether Authorization or X-Api-Key reached it.
+// its cookie names, whether Authorization, Proxy-Authorization or
+// X-Api-Key reached it, and whether a form a middleware parsed or a body
+// it could replay did.
 func seenCredentials(r *http.Request) []string {
 	var seen []string
 	for _, ck := range r.Cookies() {
 		seen = append(seen, "cookie "+ck.Name)
 	}
 	for k := range r.Header {
-		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, headerKey.Param) {
+		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Proxy-Authorization") || strings.EqualFold(k, headerKey.Param) {
 			seen = append(seen, k)
 		}
+	}
+	if r.Form != nil || r.PostForm != nil || r.MultipartForm != nil {
+		seen = append(seen, "a parsed form")
+	}
+	if r.GetBody != nil {
+		seen = append(seen, "GetBody")
 	}
 	slices.Sort(seen)
 	return seen
 }
 
-// On every row the handler's request carries no table scheme's cookie, no
-// Authorization and no scheme header, the admitting credential's
-// included, while an unrelated cookie is kept (al8-standalone-shape, "The
-// handler sees no credential", and its test 6).
+// parsedBefore is r as a middleware in front of the API leaves it after
+// parsing a sign-in form: its values parsed and its body replayable.
+func parsedBefore(r *http.Request) *http.Request {
+	r.Form = url.Values{"password": {"hunter2"}}
+	r.PostForm = r.Form
+	r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("password=hunter2")), nil }
+	return r
+}
+
+// On every row the handler's request carries no cookie, no Authorization,
+// no Proxy-Authorization, no scheme header and no form or replayable body
+// a middleware left, the admitting credential's included: the fleet's apps
+// share a host, and RFC 6265 cookies do not isolate by port, so another
+// app's session cookie arrives on every request (al8-standalone-shape,
+// "The handler sees no credential", and its test 6).
 func TestAHandlerSeesNoCredential(t *testing.T) {
-	session := []string{"Cookie", "sid=s1; theme=dark", "X-Api-Key", "k2", "Scheme", "session"}
-	bearer := []string{"Authorization", "Bearer k1", "Cookie", "theme=dark", "X-Api-Key", "k2", "Scheme", "key"}
+	session := []string{"Cookie", "sid=s1; theme=dark", "X-Api-Key", "k2", "Proxy-Authorization", "Basic cDpw", "Scheme", "session"}
+	bearer := []string{"Authorization", "Bearer k1", "Cookie", "other_sid=o1", "X-Api-Key", "k2", "Scheme", "key"}
 	for name, tc := range map[string]struct {
 		access httpwire.Access
 		header []string
@@ -64,17 +84,16 @@ func TestAHandlerSeesNoCredential(t *testing.T) {
 				w.Header().Set("Content-Type", "application/zip")
 				_, _ = w.Write([]byte("PK"))
 			}))
-			rec := answer(c.mustBuild(t), request(http.MethodPost, "/api/archive", "", tc.header...))
-			if rec.Code != http.StatusOK || !slices.Equal(seen, []string{"cookie theme"}) {
-				t.Errorf("answered %d %s; the handler saw %v, want only the unrelated cookie", rec.Code, rec.Body, seen)
+			rec := answer(c.mustBuild(t), parsedBefore(request(http.MethodPost, "/api/archive", "", tc.header...)))
+			if rec.Code != http.StatusOK || len(seen) != 0 {
+				t.Errorf("answered %d %s; the handler saw %v, want nothing", rec.Code, rec.Body, seen)
 			}
 		})
 	}
 }
 
 // A Public row of an API with no guard runs the same strip: no
-// Authorization reaches its handler, and a cookie no table scheme names
-// does.
+// Authorization and no cookie reach its handler.
 func TestAGuardlessPublicRowSeesNoCredential(t *testing.T) {
 	c := newCase(t)
 	c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
@@ -87,8 +106,33 @@ func TestAGuardlessPublicRowSeesNoCredential(t *testing.T) {
 	}))}
 	c.opts = map[string]httpwire.Option{"schema": httpwire.WithSchema(publicDoc(t))}
 	r := request(http.MethodGet, "/api/sso", "", "Cookie", "theme=dark", "Authorization", "Bearer key-a")
-	if rec := answer(c.mustBuild(t), r); rec.Code != http.StatusFound || !slices.Equal(seen, []string{"cookie theme"}) {
-		t.Errorf("answered %d; the handler saw %v, want only the unrelated cookie", rec.Code, seen)
+	if rec := answer(c.mustBuild(t), r); rec.Code != http.StatusFound || len(seen) != 0 {
+		t.Errorf("answered %d; the handler saw %v, want nothing", rec.Code, seen)
+	}
+}
+
+// A request a SetsCredential producer dispatches to another API inside its
+// run does not inherit its report: the inner row cannot set a credential
+// or name the outer answer's hint.
+func TestANestedDispatchSetsNoCredential(t *testing.T) {
+	inner := producing(t, nil, "archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		if httpwire.SetsCredential(r.Context()) {
+			t.Error("the inner row's producer may set a credential")
+		}
+		httpwire.SetAccountHint(r.Context(), newHint)
+		w.Header().Set("Content-Type", "application/zip")
+		_, err := w.Write([]byte("PK"))
+		return err
+	})
+	outer := producing(t, setsCredential("archive.export"), "archive.export", func(w http.ResponseWriter, r *http.Request) error {
+		inner.ServeHTTP(httptest.NewRecorder(), request(http.MethodPost, "/api/archive", "").WithContext(r.Context()))
+		w.Header().Set("Content-Type", "application/zip")
+		_, err := w.Write([]byte("PK"))
+		return err
+	})
+	rec := answer(outer, request(http.MethodPost, "/api/archive", ""))
+	if rec.Code != http.StatusOK || rec.Header().Get("Account-Hint") != fixtureExpect {
+		t.Errorf("answered %d Account-Hint %q, want 200 and the admitted %q", rec.Code, rec.Header().Get("Account-Hint"), fixtureExpect)
 	}
 }
 

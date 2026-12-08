@@ -117,9 +117,9 @@ func TestTheWriterHoldsTheWireStageToPreLookupCodes(t *testing.T) {
 	if !f.log.has("ERROR", "job_busy") {
 		t.Errorf("the unflagged code at wire was not logged: %v", f.log.all())
 	}
-	rec = answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "auth_required"))
-	if codeOf(t, rec) != "auth_required" {
-		t.Errorf("a hold's PreLookup auth_required answered %d %s, want it unchanged", rec.Code, rec.Body)
+	rec = answer(f, request(http.MethodGet, "/api/events/wait", "", hHold, "held_limit"))
+	if codeOf(t, rec) != "held_limit" {
+		t.Errorf("a hold's PreLookup held_limit answered %d %s, want it unchanged", rec.Code, rec.Body)
 	}
 	tb := f.api.Table()
 	jobs := tb.Endpoints[slices.IndexFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "jobs.list" })]

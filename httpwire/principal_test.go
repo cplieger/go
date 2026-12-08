@@ -25,9 +25,9 @@ const (
 	fixtureExpect = `"` + hintA + `"`
 )
 
-// funcGuard is a two-method Guard whose Admit is the test's; its Codes are
-// the fixture guard's plus more on every row but Public, and accounts
-// on every row when accounts is set.
+// funcGuard is a Guard whose Admit is the test's and which passes every
+// person action; its Codes are the fixture guard's plus more on every row
+// but Public, and accounts on every row when accounts is set.
 type funcGuard struct {
 	admit    func(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission
 	more     []httpserver.ErrorCode
@@ -49,7 +49,18 @@ func (g funcGuard) Codes(a httpwire.Access) []httpserver.ErrorCode {
 	return codes
 }
 
-// personFuncGuard adds a PersonGuard to funcGuard.
+func (funcGuard) Person(context.Context, string) error { return nil }
+
+// twoMethodGuard is g with only Admit and Codes, a standalone app's Guard.
+type twoMethodGuard struct{ g funcGuard }
+
+func (t twoMethodGuard) Admit(r *http.Request, row string, a httpwire.Access, holds bool) httpwire.Admission {
+	return t.g.Admit(r, row, a, holds)
+}
+
+func (t twoMethodGuard) Codes(a httpwire.Access) []httpserver.ErrorCode { return t.g.Codes(a) }
+
+// personFuncGuard is funcGuard with the test's PersonGuard.
 type personFuncGuard struct {
 	funcGuard
 	person func(ctx context.Context, action string) error
@@ -80,6 +91,10 @@ func principalCase(t *testing.T, g httpwire.Guard) (*apiCase, *atomic.Int64, *at
 	c.tb.Catalog = fixtureCatalog(t, map[httpserver.ErrorCode]httpwire.Spec{"auth_scope_required": {Status: http.StatusForbidden, Remediation: "Use a key with the scope.", NoEffect: true, PreLookup: true}})
 	c.opts["guard"] = httpwire.WithGuard(g)
 	row(c.tb, "archive.export").PersonActions = nil
+	if _, ok := g.(httpwire.PersonGuard); !ok {
+		// A two-method guard decides no person action.
+		row(c.tb, "settings.save").PersonActions = nil
+	}
 	runs := &atomic.Int64{}
 	ran := &atomic.Pointer[httpwire.Principal]{}
 	record := func(ctx context.Context) {
@@ -583,10 +598,17 @@ func TestNewRefusesAMissingPrincipalOption(t *testing.T) {
 		edit func(*apiCase)
 		want string
 	}{
-		"a protected row with no guard":        {func(c *apiCase) { delete(c.opts, "guard") }, "needs WithGuard"},
-		"a protected row with no owner":        {func(c *apiCase) { delete(c.opts, "cursorOwner") }, "needs WithCursorOwner"},
-		"a key row with no key rate":           {func(c *apiCase) { acceptKeyRow(c); delete(c.opts, "keyRate") }, "needs WithKeyRate"},
-		"an in-row action with no PersonGuard": {func(c *apiCase) { c.opts["guard"] = httpwire.WithGuard(admitting(httpwire.Anonymous(), "")) }, "needs a Guard implementing PersonGuard"},
+		"a protected row with no guard": {func(c *apiCase) { delete(c.opts, "guard") }, "needs WithGuard"},
+		"a protected row with no owner": {func(c *apiCase) { delete(c.opts, "cursorOwner") }, "needs WithCursorOwner"},
+		"a key row with no key rate":    {func(c *apiCase) { acceptKeyRow(c); delete(c.opts, "keyRate") }, "needs WithKeyRate"},
+		"an in-row action with no PersonGuard": {func(c *apiCase) {
+			c.opts["guard"] = httpwire.WithGuard(twoMethodGuard{admitting(httpwire.Anonymous(), "")})
+			row(c.tb, "settings.save").PersonActions = nil
+		}, `row "archive.export": a row listing PersonActions needs a Guard implementing PersonGuard`},
+		"a whole-row action with no PersonGuard": {func(c *apiCase) {
+			c.opts["guard"] = httpwire.WithGuard(twoMethodGuard{admitting(httpwire.Anonymous(), "")})
+			row(c.tb, "archive.export").PersonActions = nil
+		}, `row "settings.save": a row listing PersonActions needs a Guard implementing PersonGuard`},
 		"a guardless Public SetsCredential row": {func(c *apiCase) {
 			c.tb.Endpoints = []httpwire.Endpoint{*row(c.tb, "auth.sso")}
 			row(c.tb, "auth.sso").SetsCredential = true
@@ -615,8 +637,7 @@ func acceptKeyRow(c *apiCase) {
 // publishes accounts_unavailable when the Guard lists none
 // (al8-standalone-shape test 1).
 func TestATwoMethodGuardStandsAlone(t *testing.T) {
-	c, _, _ := principalCase(t, admitting(httpwire.SessionPrincipal("s:1", hintA, nil), "session"))
-	row(c.tb, "archive.export").PersonActions = nil
+	c, _, _ := principalCase(t, twoMethodGuard{admitting(httpwire.SessionPrincipal("s:1", hintA, nil), "session")})
 	api := c.mustBuild(t)
 	for _, ep := range api.Table().Endpoints {
 		if slices.Contains(ep.Errors, "accounts_unavailable") {

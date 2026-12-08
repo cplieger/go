@@ -12,6 +12,8 @@ import (
 // principal's scope, or writes the answer itself: a refusal through the
 // catalog, and internal_not_run, logged, for a refusal off the row's
 // Codes, a 401 with no challenge or a principal the row does not admit.
+// A PersonOnly row's listed actions are decided here, through the
+// PersonGuard, so a refusal runs nothing.
 // A Public row reads no account, so its answers name no Account-Hint but
 // the one a SetsCredential handler sets.
 func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
@@ -42,13 +44,31 @@ func (a *API) admit(ep *Endpoint, next http.Handler) http.Handler {
 				return
 			}
 		}
-		r = a.strip(r)
 		ctx := r.Context()
 		if adm.ctx != nil {
 			ctx = adm.ctx
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, scopeKey{}, s)))
+		ctx = context.WithValue(ctx, scopeKey{}, s)
+		if e := s.wholeRow(ctx); e != nil {
+			a.table.Catalog.WriteError(w, r, e)
+			return
+		}
+		next.ServeHTTP(w, a.strip(r).WithContext(ctx))
 	})
+}
+
+// wholeRow decides a PersonOnly row's listed actions, answering the first
+// refusal; any other row decides its actions inside, through RequirePerson.
+func (s *scope) wholeRow(ctx context.Context) *Error {
+	if !s.ep.Access.PersonOnly {
+		return nil
+	}
+	for _, action := range s.ep.PersonActions {
+		if e := s.person(ctx, action); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 // refuse writes adm's refusal with its challenge and, on a row that is not
