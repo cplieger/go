@@ -35,7 +35,7 @@ func TestWireIntegersFitAJSNumber(t *testing.T) {
 			}
 			name := typ.Name() + "." + f.Name
 			found = append(found, name)
-			r, ok := reflect.Zero(ft).Interface().(ranged)
+			r, ok := reflect.TypeAssert[ranged](reflect.Zero(ft))
 			if !ok {
 				t.Errorf("%s has type %s, which declares no Range, so it can pass 2^53-1", name, ft)
 				continue
