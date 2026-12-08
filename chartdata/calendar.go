@@ -41,7 +41,7 @@ func NewCalendarFrame(d measure.Declared, zone string, start time.Time, values [
 		Name:   decl.Name,
 		Unit:   string(decl.Unit),
 		Zone:   zone,
-		Start:  start.UnixMilli(),
+		Start:  UnixMilli(start.UnixMilli()),
 		Values: days,
 		Refs:   o.refs,
 		Notes:  o.notes,

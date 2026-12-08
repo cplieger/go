@@ -18,9 +18,9 @@ import (
 // The bubble's clock starts at midnight UTC 2000-01-01, a multiple of every
 // step, so the first column is a minute later.
 const (
-	t0    = int64(946_684_800_000)
+	t0    = chartdata.UnixMilli(946_684_800_000)
 	every = time.Minute
-	min1  = int64(60_000)
+	min1  = chartdata.UnixMilli(60_000)
 )
 
 // harness runs a Sampler in a synctest bubble, one step at a time.
