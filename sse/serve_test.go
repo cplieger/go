@@ -497,10 +497,10 @@ func TestServe_hookErrorEndsAfterHello(t *testing.T) {
 	})
 }
 
-// TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog drives the branch a
-// failed hook write takes: the hook's own error reaches the write-failure line,
-// and the hook is the application's, so its error can carry the application's
-// topic. The line reports the write phase, the timeout flag and the client.
+// TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog drives the branch where
+// a failed hook write passes the application's error to the write-failure
+// path; that error must stay out of the log. The line reports the write phase,
+// the timeout flag and the client.
 func TestServe_failedHookWriteKeepsTheHookErrorOutOfTheLog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()

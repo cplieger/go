@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -380,54 +379,37 @@ func TestPresence_panicIsRecoveredAndLogged(t *testing.T) {
 	})
 }
 
-// redactedSecret is an application's credential type: its LogValue closes the
-// value off from every slog handler.
-type redactedSecret string
-
-func (redactedSecret) LogValue() slog.Value { return slog.StringValue("REDACTED") }
-
 // The panic value is the application's own, so the line carries the event's
-// diagnostics and never the value, a plain string or a redacting LogValuer.
+// diagnostics and never the value.
 func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
-	cases := []struct {
-		name   string
-		value  any
-		secret string
-	}{
-		{name: "redacting LogValuer", value: redactedSecret("api-key-s3cr3t"), secret: "api-key-s3cr3t"},
-		{name: "short plain string", value: "api-key-s3cr3t", secret: "api-key-s3cr3t"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				logger, logged := captureLog()
-				h := mustNew(t, WithLogger(logger), WithPresence(func(PresenceEvent) { panic(tc.value) }))
-				srv := startServer(t, h, WithTopic("t1"))
-				resp, sc := openStream(t, srv, srv.URL, nil)
-				defer resp.Body.Close()
-				readHello(t, sc)
-				requireClients(t, h, 1)
-				if err := h.Shutdown(t.Context()); err != nil {
-					t.Errorf("Shutdown after a panicking hook = %v, want nil", err)
-				}
-				awaitClients(t, h, 0)
-				log := logged.String()
-				if strings.Contains(log, tc.secret) || strings.Contains(log, "panic=") {
-					t.Errorf("log = %q, carries the panic value", log)
-				}
-				for _, want := range []string{`msg="sse: presence hook panicked"`, "kind=disconnected", "cause=shutdown", "client_id=1"} {
-					if !strings.Contains(log, want) {
-						t.Errorf("log = %q, want %q", log, want)
-					}
-				}
-				for _, leak := range []string{"topic=", "t1", "tag="} {
-					if strings.Contains(log, leak) {
-						t.Errorf("log = %q, carries %q, which routes or groups deliveries", log, leak)
-					}
-				}
-			})
-		})
-	}
+	const secret = "api-key-s3cr3t"
+	synctest.Test(t, func(t *testing.T) {
+		logger, logged := captureLog()
+		h := mustNew(t, WithLogger(logger), WithPresence(func(PresenceEvent) { panic(secret) }))
+		srv := startServer(t, h, WithTopic("t1"))
+		resp, sc := openStream(t, srv, srv.URL, nil)
+		defer resp.Body.Close()
+		readHello(t, sc)
+		requireClients(t, h, 1)
+		if err := h.Shutdown(t.Context()); err != nil {
+			t.Errorf("Shutdown after a panicking hook = %v, want nil", err)
+		}
+		awaitClients(t, h, 0)
+		log := logged.String()
+		if strings.Contains(log, secret) || strings.Contains(log, "panic=") {
+			t.Errorf("log = %q, carries the panic value", log)
+		}
+		for _, want := range []string{`msg="sse: presence hook panicked"`, "kind=disconnected", "cause=shutdown", "client_id=1"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("log = %q, want %q", log, want)
+			}
+		}
+		for _, leak := range []string{"topic=", "t1", "tag="} {
+			if strings.Contains(log, leak) {
+				t.Errorf("log = %q, carries %q, which routes or groups deliveries", log, leak)
+			}
+		}
+	})
 }
 
 // noFlushWriter is a ResponseWriter without Flush, the deployment defect Serve

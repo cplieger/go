@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,31 +66,33 @@ func TestNew_refusalMatrix(t *testing.T) {
 // may log, and MustNew turns it into a panic value, so a refusal names the
 // option and the rule and never the value passed.
 func TestNew_refusalsCarryNoOperand(t *testing.T) {
-	const marker = "4242"
+	const pfx = "sse: incoherent configuration: "
+	frameCap := strconv.Itoa(MaxFrameBytes)
 	for _, tc := range []struct {
 		name string
 		opts []Option
+		want string
 	}{
-		{"negativeRing", []Option{WithReplay(-4242)}},
-		{"ringWithoutTTL", []Option{WithReplay(4242)}},
-		{"negativeTTL", []Option{WithReplayTTL(-4242 * time.Millisecond)}},
-		{"ttlBelowFloor", []Option{WithReplay(8), WithReplayTTL(4242 * time.Microsecond)}},
-		{"byteCapBelowOneFrame", []Option{WithReplayMaxBytes(4242)}},
-		{"negativeReplyCap", []Option{WithReplyMaxEvents(-4242)}},
-		{"replyCapAboveRing", []Option{WithReplay(8), WithReplayTTL(replayTTL), WithReplyMaxEvents(4242)}},
-		{"zeroClientBuffer", []Option{WithClientBuffer(-4242)}},
-		{"subMillisecondKeepalive", []Option{WithKeepalive(4242 * time.Nanosecond)}},
-		{"writeTimeoutBelowKeepalive", []Option{WithKeepalive(4242 * time.Millisecond), WithWriteTimeout(4242 * time.Microsecond)}},
-		{"subMillisecondReconnectDelay", []Option{WithReconnectDelay(4242 * time.Nanosecond)}},
-		{"buildOverflowsHello", []Option{WithBuild(strings.Repeat("b", MaxFrameBytes))}},
+		{"negativeRing", []Option{WithReplay(-4242)}, "WithReplay is negative"},
+		{"ringWithoutTTL", []Option{WithReplay(4242)}, "WithReplay requires WithReplayTTL"},
+		{"negativeTTL", []Option{WithReplayTTL(-4242 * time.Millisecond)}, "WithReplayTTL is not positive"},
+		{"ttlBelowFloor", []Option{WithReplay(8), WithReplayTTL(4242 * time.Microsecond)}, "WithReplayTTL is below the client's watchdog window plus backoff cap at WithKeepalive"},
+		{"byteCapBelowOneFrame", []Option{WithReplayMaxBytes(4242)}, "WithReplayMaxBytes is below MaxFrameBytes (" + frameCap + ")"},
+		{"negativeReplyCap", []Option{WithReplyMaxEvents(-4242)}, "WithReplyMaxEvents is negative"},
+		{"replyCapAboveRing", []Option{WithReplay(8), WithReplayTTL(replayTTL), WithReplyMaxEvents(4242)}, "WithReplyMaxEvents exceeds WithReplay"},
+		{"zeroClientBuffer", []Option{WithClientBuffer(-4242)}, "WithClientBuffer is not positive"},
+		{"subMillisecondKeepalive", []Option{WithKeepalive(4242 * time.Nanosecond)}, "WithKeepalive is below 1ms"},
+		{"writeTimeoutBelowKeepalive", []Option{WithKeepalive(4242 * time.Millisecond), WithWriteTimeout(4242 * time.Microsecond)}, "WithWriteTimeout must exceed WithKeepalive"},
+		{"subMillisecondReconnectDelay", []Option{WithReconnectDelay(4242 * time.Nanosecond)}, "WithReconnectDelay is below 1ms"},
+		{"buildOverflowsHello", []Option{WithBuild(strings.Repeat("b", MaxFrameBytes))}, "the hello with WithBuild and WithKeepaliveEvent as set can reach above MaxFrameBytes (" + frameCap + ")"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := New(tc.opts...)
 			if err == nil || !errors.Is(err, ErrConfig) {
 				t.Fatalf("New = %v, want a refusal wrapping ErrConfig", err)
 			}
-			if strings.Contains(err.Error(), marker) {
-				t.Errorf("New error = %q, renders the value passed", err)
+			if got := err.Error(); got != pfx+tc.want {
+				t.Errorf("New error = %q, want %q", got, pfx+tc.want)
 			}
 		})
 	}

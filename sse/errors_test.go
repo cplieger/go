@@ -3,11 +3,14 @@ package sse
 import (
 	"context"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -236,84 +239,100 @@ func TestWithErrors_noWriterBypassesTheResponder(t *testing.T) {
 // httpserver's major, so the exported surface of sse and its public packages
 // names errcode and sse's own types instead.
 func TestExportedSurface_namesNoHTTPServerType(t *testing.T) {
+	const own = "github.com/cplieger/go/sse/v3"
 	const httpserverPath = "github.com/cplieger/go/httpserver/v3"
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	fset := token.NewFileSet()
-	for _, dir := range []string{".", "feedwire", "ssetest"} {
-		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	imp := importer.ForCompiler(fset, "source", nil).(types.ImporterFrom)
+	for _, path := range []string{own, own + "/feedwire", own + "/ssetest"} {
+		pkg, err := imp.ImportFrom(path, dir, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range files {
-			if strings.HasSuffix(name, "_test.go") {
+		seen := map[*types.Named]bool{}
+		for _, name := range pkg.Scope().Names() {
+			if !token.IsExported(name) {
 				continue
 			}
-			f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
-			if err != nil {
-				t.Fatal(err)
-			}
-			qualifier := ""
-			for _, imp := range f.Imports {
-				if p, _ := strconv.Unquote(imp.Path.Value); p == httpserverPath {
-					qualifier = "httpserver"
-					if imp.Name != nil {
-						qualifier = imp.Name.Name
-					}
+			obj := pkg.Scope().Lookup(name)
+			reachedTypes(obj.Type(), own, seen, func(hit *types.TypeName) {
+				if p := hit.Pkg(); p != nil && (p.Path() == httpserverPath || strings.HasPrefix(p.Path(), httpserverPath+"/")) {
+					t.Errorf("%s: exported %s.%s reaches %s.%s", fset.Position(obj.Pos()), pkg.Name(), name, p.Path(), hit.Name())
 				}
-			}
-			if qualifier == "" {
-				continue
-			}
-			for _, n := range exportedSignatures(f) {
-				ast.Inspect(n, func(n ast.Node) bool {
-					if sel, ok := n.(*ast.SelectorExpr); ok {
-						if x, ok := sel.X.(*ast.Ident); ok && x.Name == qualifier {
-							t.Errorf("%s: exported surface names httpserver.%s", fset.Position(sel.Pos()), sel.Sel.Name)
-						}
-					}
-					return true
-				})
-			}
+			})
 		}
 	}
 }
 
-// exportedSignatures returns the type expressions a caller of f's exported
-// identifiers sees: function and method signatures, type definitions, and
-// the declared type of each exported var or const.
-func exportedSignatures(f *ast.File) []ast.Node {
-	var out []ast.Node
-	for _, decl := range f.Decls {
-		switch d := decl.(type) {
-		case *ast.FuncDecl:
-			if d.Name.IsExported() && (d.Recv == nil || exportedReceiver(d.Recv)) {
-				out = append(out, d.Type)
-			}
-		case *ast.GenDecl:
-			for _, spec := range d.Specs {
-				switch s := spec.(type) {
-				case *ast.TypeSpec:
-					if s.Name.IsExported() {
-						out = append(out, s.Type)
-					}
-				case *ast.ValueSpec:
-					if s.Type != nil && slices.ContainsFunc(s.Names, (*ast.Ident).IsExported) {
-						out = append(out, s.Type)
-					}
-				}
+// reachedTypes calls hit for every named type a caller of typ can name: the
+// components of composite types and, inside the module own, the exported
+// fields, embedded fields and exported methods of each named type, so a
+// promoted member counts and an unexported field does not.
+func reachedTypes(typ types.Type, own string, seen map[*types.Named]bool, hit func(*types.TypeName)) {
+	walk := func(t types.Type) { reachedTypes(t, own, seen, hit) }
+	switch t := typ.(type) {
+	case *types.Alias:
+		hit(t.Obj())
+		walk(t.Rhs())
+	case *types.Named:
+		hit(t.Obj())
+		for a := range t.TypeArgs().Types() {
+			walk(a)
+		}
+		origin := t.Origin()
+		p := origin.Obj().Pkg()
+		if seen[origin] || p == nil || (p.Path() != own && !strings.HasPrefix(p.Path(), own+"/")) {
+			return
+		}
+		seen[origin] = true
+		walk(origin.Underlying())
+		for m := range origin.Methods() {
+			if m.Exported() {
+				walk(m.Type())
 			}
 		}
+	case *types.Struct:
+		for f := range t.Fields() {
+			if f.Exported() || f.Embedded() {
+				walk(f.Type())
+			}
+		}
+	case *types.Interface:
+		for m := range t.Methods() {
+			if m.Exported() {
+				walk(m.Type())
+			}
+		}
+		for e := range t.EmbeddedTypes() {
+			walk(e)
+		}
+	case *types.Signature:
+		walk(t.Params())
+		walk(t.Results())
+		for tp := range t.TypeParams().TypeParams() {
+			walk(tp.Constraint())
+		}
+	case *types.Tuple:
+		for v := range t.Variables() {
+			walk(v.Type())
+		}
+	case *types.Pointer:
+		walk(t.Elem())
+	case *types.Slice:
+		walk(t.Elem())
+	case *types.Array:
+		walk(t.Elem())
+	case *types.Chan:
+		walk(t.Elem())
+	case *types.Map:
+		walk(t.Key())
+		walk(t.Elem())
+	case *types.Union:
+		for term := range t.Terms() {
+			walk(term.Type())
+		}
 	}
-	return out
-}
-
-func exportedReceiver(recv *ast.FieldList) bool {
-	typ := recv.List[0].Type
-	if star, ok := typ.(*ast.StarExpr); ok {
-		typ = star.X
-	}
-	if idx, ok := typ.(*ast.IndexExpr); ok {
-		typ = idx.X
-	}
-	id, ok := typ.(*ast.Ident)
-	return ok && id.IsExported()
 }
