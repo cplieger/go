@@ -261,23 +261,23 @@ func checkDeclaration(name string, kind Kind, unit Unit, labels []string, o *opt
 	switch unit {
 	case UnitSeconds, UnitBytes, UnitRatio, UnitCount, UnitNone:
 	case "":
-		return fmt.Errorf("measure: metric %q declares no unit", name)
+		return declarationError(name, "", "metric declares no unit", nil)
 	default:
-		return fmt.Errorf("measure: metric %q declares unit %q, which is not seconds, bytes, ratio, count or none", name, unit)
+		return declarationError(name, string(unit), "metric declares a unit that is not seconds, bytes, ratio, count or none", nil)
 	}
 	if err := checkSuffix(name, kind, unit); err != nil {
 		return err
 	}
 	if o.export < ExportMetric || o.export > ExportBoth {
-		return fmt.Errorf("measure: metric %q declares export %v, which is not metric, chartdata or both", name, o.export)
+		return declarationError(name, "", "metric declares an export that is not metric, chartdata or both", nil)
 	}
 	for _, l := range o.unbounded {
 		if !slices.Contains(labels, l) {
-			return fmt.Errorf("measure: metric %q declares unbounded label %q, which is not one of its labels", name, l)
+			return declarationError(name, l, "metric declares an unbounded label that is not one of its labels", nil)
 		}
 		if o.export.onPage() {
-			return fmt.Errorf("measure: metric %q declares unbounded label %q and is served on /metrics (export %v); "+
-				"only an ExportChartdata series may carry an unbounded label", name, l, o.export)
+			return declarationError(name, l, "metric declares an unbounded label and is served on /metrics; "+
+				"only an ExportChartdata series may carry an unbounded label", nil)
 		}
 	}
 	return nil
@@ -290,16 +290,16 @@ func checkDeclaration(name string, kind Kind, unit Unit, labels []string, o *opt
 func checkSuffix(name string, kind Kind, unit Unit) error {
 	base, total := strings.CutSuffix(name, "_total")
 	if total && kind != KindCounter {
-		return fmt.Errorf(`measure: metric %q ends in "_total" but declares kind %q; only a counter may`, name, kind)
+		return declarationError(name, string(kind), `metric name ends in "_total" but declares a kind other than counter`, nil)
 	}
 	for _, s := range unitSuffixes {
 		if !strings.HasSuffix(base, s.suffix) || unit == s.unit {
 			continue
 		}
 		if strings.HasSuffix(base, "_timestamp_seconds") {
-			return fmt.Errorf(`measure: metric %q ends in "_timestamp_seconds" but declares unit %q; a timestamp is in seconds`, name, unit)
+			return declarationError(name, string(unit), `metric name ends in "_timestamp_seconds" but declares a unit other than seconds; a timestamp is in seconds`, nil)
 		}
-		return fmt.Errorf("measure: metric %q ends in %q but declares unit %q", name, s.suffix, unit)
+		return declarationError(name, string(unit), "metric name ends in a base-unit suffix that contradicts its declared unit", nil)
 	}
 	return nil
 }
@@ -310,13 +310,13 @@ func checkSuffix(name string, kind Kind, unit Unit) error {
 func checkOptionFits(name string, o *options, histogram bool, seedArity int) error {
 	switch {
 	case o.bucketsSet && !histogram:
-		return fmt.Errorf("measure: WithBuckets on metric %q, which is not a histogram instrument", name)
+		return declarationError(name, "", "WithBuckets on a metric that is not a histogram instrument", nil)
 	case o.seedsSet && seedArity < 0:
-		return fmt.Errorf("measure: WithSeed on metric %q, which takes no seed", name)
+		return declarationError(name, "", "WithSeed on a metric that takes no seed", nil)
 	}
 	for _, s := range o.seeds {
 		if len(s) != seedArity {
-			return fmt.Errorf("measure: WithSeed on metric %q gives %d label values, want %d", name, len(s), seedArity)
+			return declarationError(name, "", fmt.Sprintf("WithSeed gives %d label values, want %d", len(s), seedArity), nil)
 		}
 	}
 	return nil

@@ -55,7 +55,7 @@ func NewCounterDesc(name, help string, unit Unit, labels []string, opts ...Optio
 func NewHistogramDesc(name, help string, unit Unit, labels []string, bounds []float64, opts ...Option) *Desc {
 	d := newDesc(KindHistogram, name, help, unit, labels, opts)
 	if d.err == nil && slices.Contains(d.labels, "le") {
-		d.err = fmt.Errorf(`measure: label name "le" for metric %q is reserved for the histogram bucket bound`, name)
+		d.err = declarationError(name, "le", `label name "le" is reserved for the histogram bucket bound`, nil)
 	}
 	if err := checkBuckets(name, bounds); d.err == nil && err != nil {
 		d.err = err
@@ -86,7 +86,7 @@ func NewInfoDesc(name, help string, labels []string, opts ...Option) *Desc {
 
 func newDesc(kind Kind, name, help string, unit Unit, labels []string, opts []Option) *Desc {
 	o := applyOptions(opts)
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	owned, lerr := checkLabelNames(name, labels)
 	typ := TypeGauge
 	switch kind {
@@ -173,7 +173,7 @@ func (c *Collector) adopt(descs []*Desc) error {
 		case d.err != nil:
 			return d.err
 		case seen[d.meta.base]:
-			return fmt.Errorf("measure: collector declares %q twice", d.meta.base)
+			return declarationError(d.meta.base, "", "collector declares one family twice", nil)
 		}
 		seen[d.meta.base] = true
 	}
@@ -183,9 +183,9 @@ func (c *Collector) adopt(descs []*Desc) error {
 				claimed.owner.Store(nil)
 			}
 			if d.owner.Load() == standalone {
-				return fmt.Errorf("measure: desc %q is registered on its own", d.meta.base)
+				return declarationError(d.meta.base, "", "desc is registered on its own", nil)
 			}
-			return fmt.Errorf("measure: desc %q already belongs to another collector", d.meta.base)
+			return declarationError(d.meta.base, "", "desc already belongs to another collector", nil)
 		}
 	}
 	c.descs = slices.Clone(descs)
@@ -207,14 +207,14 @@ func (d *Desc) registerInto(r *Registry) error {
 	case d.err != nil:
 		return d.err
 	case d.meta.export != ExportChartdata:
-		return fmt.Errorf("measure: desc %q registered on its own serves nothing, so it must be ExportChartdata; "+
-			"a desc served on the page belongs to a NewCollector", d.meta.base)
+		return declarationError(d.meta.base, "", "desc registered on its own serves nothing, so it must be ExportChartdata; "+
+			"a desc served on the page belongs to a NewCollector", nil)
 	}
 	if !d.owner.CompareAndSwap(nil, standalone) {
 		if d.owner.Load() == standalone {
-			return fmt.Errorf("measure: desc %q already registered", d.meta.base)
+			return declarationError(d.meta.base, "", "desc is already registered", nil)
 		}
-		return fmt.Errorf("measure: desc %q belongs to a collector; register the collector", d.meta.base)
+		return declarationError(d.meta.base, "", "desc belongs to a collector; register the collector", nil)
 	}
 	name := r.prefixed(d.name)
 	reserve := r.reserveName
@@ -311,10 +311,10 @@ func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 	}
 	switch kind := d.meta.kind; {
 	case kind == KindHistogram || kind == KindStateSet || (kind == KindInfo && value != 1):
-		e.problems[problemKey{d.name, problemShape}]++
+		e.problems[problemKey{e.index(d), problemShape}]++
 		return
 	case kind == KindCounter && (value < 0 || math.IsNaN(value)):
-		e.problems[problemKey{d.name, problemCounterValue}]++
+		e.problems[problemKey{e.index(d), problemCounterValue}]++
 		return
 	}
 	e.record(d, Sample{Value: value}, labelValues)
@@ -325,9 +325,11 @@ func (e *Emitter) Emit(d *Desc, value float64, labelValues ...string) {
 // series an alert reads. The run serves the samples of the collector's
 // latest-started successful run again, and nothing before its first,
 // discarding what it emitted and anything emitted after; [Registry.Gather]
-// reports no error for it, and the failure, with err, is logged once when it
-// starts and once when a run succeeds again. A Keep after collect returned
-// does nothing.
+// reports no error for it, and the failure is logged once when it starts and
+// once when a run succeeds again. The warning carries err's class, one of
+// deadline, canceled, other and none, never its text, because an error a
+// caller wrote may hold anything it read. A Keep after collect returned does
+// nothing.
 func (e *Emitter) Keep(err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -349,12 +351,12 @@ func (e *Emitter) EmitState(d *Desc, state string, labelValues ...string) {
 		return
 	}
 	if d.meta.kind != KindStateSet || !slices.Contains(d.meta.states, state) {
-		e.problems[problemKey{d.name, problemShape}]++
+		e.problems[problemKey{e.index(d), problemShape}]++
 		return
 	}
 	vals := append(slices.Clone(labelValues), state)
 	if _, dup := e.samples[d][sanitizedKey(vals)]; dup {
-		e.problems[problemKey{d.name, problemDuplicate}]++
+		e.problems[problemKey{e.index(d), problemDuplicate}]++
 		return
 	}
 	for _, st := range d.meta.states {
@@ -380,7 +382,7 @@ func (e *Emitter) EmitHistogram(d *Desc, buckets []uint64, count uint64, sum flo
 		return
 	}
 	if d.typ != TypeHistogram || !cumulative(buckets, len(d.bounds), count) || math.IsNaN(sum) {
-		e.problems[problemKey{d.name, problemShape}]++
+		e.problems[problemKey{e.index(d), problemShape}]++
 		return
 	}
 	v := &HistogramValue{Buckets: make([]Bucket, len(buckets)), Count: count, Sum: sum}
@@ -411,16 +413,10 @@ func (e *Emitter) accepts(d *Desc, n int) bool {
 	case e.done:
 		return false
 	case d == nil || d.owner.Load() != e.c:
-		// Another collector's desc may be renamed by its own registration right
-		// now, so only its declared name is read.
-		name := "<nil>"
-		if d != nil {
-			name = d.meta.base
-		}
-		e.problems[problemKey{name, problemUndeclared}]++
+		e.problems[problemKey{noFamily, problemUndeclared}]++
 		return false
 	case n != len(d.labels):
-		e.problems[problemKey{d.name, problemArity}]++
+		e.problems[problemKey{e.index(d), problemArity}]++
 		return false
 	}
 	return true
@@ -444,7 +440,7 @@ func (e *Emitter) record(d *Desc, s Sample, labelValues []string) {
 	for i, v := range labelValues {
 		san, changed := sanitizeUTF8(v)
 		if changed {
-			e.problems[problemKey{d.name, problemSanitized}]++
+			e.problems[problemKey{e.index(d), problemSanitized}]++
 		}
 		vals[i] = san
 		labels[i] = Label{Name: d.labels[i], Value: san}
@@ -456,7 +452,7 @@ func (e *Emitter) record(d *Desc, s Sample, labelValues []string) {
 		e.samples[d] = fam
 	}
 	if _, dup := fam[key]; dup {
-		e.problems[problemKey{d.name, problemDuplicate}]++
+		e.problems[problemKey{e.index(d), problemDuplicate}]++
 		return
 	}
 	s.Labels = labels
@@ -503,9 +499,23 @@ func (k problemKind) String() string {
 	return "unknown"
 }
 
+// problemKey identifies one problem a run saw, by the family's position in
+// the collector's declaration order rather than by its name: a declared name
+// is caller-supplied text, and a desc another collector owns carries one this
+// registry never validated.
 type problemKey struct {
-	family string
+	family int
 	kind   problemKind
+}
+
+// noFamily is the position of a problem no declared family owns: a sample
+// emitted for a desc this collector does not declare.
+const noFamily = -1
+
+// index is d's position in this collector's declaration order, or noFamily
+// when it declares no such desc.
+func (e *Emitter) index(d *Desc) int {
+	return slices.Index(e.c.descs, d)
 }
 
 // run calls collect once and returns every declared family in declaration
@@ -523,10 +533,10 @@ func (c *Collector) run(ctx context.Context) ([]Family, error) {
 	}
 
 	fams := make([]Family, 0, len(c.descs))
-	for _, d := range c.descs {
+	for i, d := range c.descs {
 		byKey := e.samples[d]
 		if n := d.seriesCount(len(byKey)); n >= cardinalityWarnThreshold {
-			e.problems[problemKey{d.name, problemCardinality}] = n
+			e.problems[problemKey{i, problemCardinality}] = n
 		}
 		samples := make([]Sample, 0, len(byKey))
 		for _, s := range byKey {
@@ -562,22 +572,35 @@ func (c *Collector) serveKept(cause error) ([]Family, error) {
 			fams[i] = Family{Name: d.name, Help: d.help, Type: d.typ, Samples: []Sample{}}
 		}
 	}
-	problems[problemKey{c.descs[0].name, problemKept}] = 1
+	problems[problemKey{0, problemKept}] = 1
 	c.logTransitions(problems, cause)
 	return fams, droppedErr(problems)
 }
 
 // droppedErr joins one error per family and kind of problem that dropped
-// samples, sorted.
+// samples, sorted. A family is reported by its position in the collector's
+// declarations, never by its registered name: the name identifies the
+// caller's series, and this error reaches whatever log a caller of Gather
+// writes it to. The caller reads the position against the descs it passed to
+// NewCollector.
 func droppedErr(problems map[problemKey]int) error {
 	var errs []error
 	for k, n := range problems {
 		if k.kind.dropped() {
-			errs = append(errs, fmt.Errorf("measure: collector family %q: %d sample(s) dropped for %s", k.family, n, k.kind))
+			errs = append(errs, fmt.Errorf("measure: collector %s: %d sample(s) dropped for %s", familyAt(k.family), n, k.kind))
 		}
 	}
 	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	return errors.Join(errs...)
+}
+
+// familyAt is the position of the family a problem belongs to, or the fixed
+// stand-in for a problem no declared family owns.
+func familyAt(i int) string {
+	if i == noFamily {
+		return "an undeclared family"
+	}
+	return fmt.Sprintf("family %d", i)
 }
 
 // cloneFamilies copies fams deeply, so neither a caller nor the page's
@@ -607,17 +630,36 @@ type logEntry struct {
 	cleared bool
 }
 
+// keptCauseClass classifies a kept run's cause for its warning. The cause is
+// an error the caller wrote, so neither its text nor the object itself is
+// logged: rendering the text would also bypass the redaction an application's
+// own [slog.LogValuer] error applies.
+func keptCauseClass(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return "other"
+}
+
 func (e logEntry) log(l *slog.Logger) {
 	l = orDefault(l)
-	if e.cleared {
-		l.Info("measure: collector problem cleared", "family", e.key.family, "problem", e.key.kind.String())
-		return
+	attrs := []any{"problem", e.key.kind.String()}
+	if e.key.family != noFamily {
+		attrs = append([]any{"family_index", e.key.family}, attrs...)
 	}
-	if e.key.kind == problemKept {
-		l.Warn("measure: collector problem", "family", e.key.family, "problem", e.key.kind.String(), "error", e.cause)
-		return
+	switch {
+	case e.cleared:
+		l.Info("measure: collector problem cleared", attrs...)
+	case e.key.kind == problemKept:
+		l.Warn("measure: collector problem", append(attrs, "cause", keptCauseClass(e.cause))...)
+	default:
+		l.Warn("measure: collector problem", append(attrs, "count", e.count)...)
 	}
-	l.Warn("measure: collector problem", "family", e.key.family, "problem", e.key.kind.String(), "count", e.count)
 }
 
 // logTransitions logs a problem once when a scrape first sees it and once

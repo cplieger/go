@@ -43,11 +43,11 @@ func TestNewHistogram_invalidBuckets_errorsAtRegister(t *testing.T) {
 		bounds []float64
 		want   string
 	}{
-		{"duplicates", []float64{1, 1, 5, 5}, `bounds for metric "inv_duplicates" must be strictly increasing`},
-		{"unsorted", []float64{2, 1}, `bounds for metric "inv_unsorted" must be strictly increasing`},
-		{"nan", []float64{math.NaN(), 0.5, 1}, `bound for metric "inv_nan" must be finite`},
-		{"pos_inf", []float64{0.5, math.Inf(1)}, `bound for metric "inv_pos_inf" must be finite`},
-		{"neg_inf", []float64{math.Inf(-1), 0, 1}, `bound for metric "inv_neg_inf" must be finite`},
+		{"duplicates", []float64{1, 1, 5, 5}, `bucket bounds must be strictly increasing`},
+		{"unsorted", []float64{2, 1}, `bucket bounds must be strictly increasing`},
+		{"nan", []float64{math.NaN(), 0.5, 1}, `bucket bound must be finite`},
+		{"pos_inf", []float64{0.5, math.Inf(1)}, `bucket bound must be finite`},
+		{"neg_inf", []float64{math.Inf(-1), 0, 1}, `bucket bound must be finite`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -492,7 +492,7 @@ func TestLabeledHistogram_ObserveArityPanic(t *testing.T) {
 // cap: a ninth label is captured at construction and surfaces at registration.
 func TestNewLabeledHistogram_TooManyLabelsErrorsAtRegister(t *testing.T) {
 	lh := NewLabeledHistogram("lh_many", "test", UnitNone, []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"})
-	mustRegisterError(t, NewRegistry(""), lh, `LabeledHistogram "lh_many" supports at most 8 labels`)
+	mustRegisterError(t, NewRegistry(""), lh, `metric declares more than 8 labels`)
 }
 
 // TestNewLabeledHistogram_ExactlyMaxLabelsAllowed pins the arity guard at its
@@ -514,7 +514,7 @@ func TestNewLabeledHistogram_ExactlyMaxLabelsAllowed(t *testing.T) {
 // which surfaces at registration. It fails if the guard is removed or relaxed.
 func TestNewLabeledHistogram_LabelNameLeErrorsAtRegister(t *testing.T) {
 	lh := NewLabeledHistogram("lh_reserved_le", "test", UnitNone, []string{"method", "le"}) // must not panic
-	mustRegisterError(t, NewRegistry(""), lh, `label name "le" for metric "lh_reserved_le" is reserved`)
+	mustRegisterError(t, NewRegistry(""), lh, `label name "le" is reserved`)
 }
 
 // TestLabeledHistogram_Concurrent asserts every concurrent Observe across

@@ -402,8 +402,11 @@ func TestKeepServesLastSamples(t *testing.T) {
 	body(t, r)
 	warns := strings.Count(logs.String(), "level=WARN")
 	clears := strings.Count(logs.String(), "level=INFO")
-	if warns != 1 || clears != 1 || !strings.Contains(logs.String(), "store read failed") {
-		t.Errorf("got %d warnings and %d clearings naming the cause, want 1 and 1:\n%s", warns, clears, logs)
+	if warns != 1 || clears != 1 || !strings.Contains(logs.String(), "cause=other") {
+		t.Errorf("got %d warnings and %d clearings carrying the cause's class, want 1 and 1:\n%s", warns, clears, logs)
+	}
+	if strings.Contains(logs.String(), "store read failed") {
+		t.Errorf("a kept run's logs render the cause's text, want its class only:\n%s", logs)
 	}
 }
 
@@ -543,8 +546,11 @@ func TestEmitReadDropsAnUnknownState(t *testing.T) {
 		e.EmitRead(d, Read{State: "stale", AsOf: readT0}, "checks")
 	}, d.State, d.Complete))
 	fams, err := r.Gather(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "app_signal_state") {
-		t.Errorf("Gather = %v, want the dropped state set named", err)
+	if err == nil || !strings.Contains(err.Error(), "collector family 0: 1 sample(s) dropped") {
+		t.Errorf("Gather = %v, want the dropped state set by family position", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "app_signal_state") {
+		t.Errorf("Gather = %v, want no registered family name", err)
 	}
 	if f := findFamily(t, fams, "app_signal_state"); len(f.Samples) != 0 {
 		t.Errorf("state set serves %d samples for an unknown state, want none", len(f.Samples))

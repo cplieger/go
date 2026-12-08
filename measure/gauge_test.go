@@ -117,7 +117,7 @@ func TestLabeledGauge_SetArityPanic(t *testing.T) {
 // a ninth label is captured at construction and surfaces at registration.
 func TestNewLabeledGauge_TooManyLabelsErrorsAtRegister(t *testing.T) {
 	lg := NewLabeledGauge("lg_many", "test", UnitNone, []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"})
-	mustRegisterError(t, NewRegistry(""), lg, `LabeledGauge "lg_many" supports at most 8 labels`)
+	mustRegisterError(t, NewRegistry(""), lg, `metric declares more than 8 labels`)
 }
 
 // TestNewLabeledGauge_ExactlyMaxLabelsAllowed pins the arity guard at its

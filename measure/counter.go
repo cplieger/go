@@ -16,13 +16,13 @@ import (
 const cardinalityWarnThreshold = 1000
 
 // warnInertOnce logs the first record dropped on a metric carrying a
-// construction error, so a metric never registered still leaves a trace.
-// Reading *name is race-free: such a metric cannot be registered, so nothing
-// renames it.
-func warnInertOnce(err error, warned *atomic.Bool, name *string) {
+// construction error, so a metric never registered still leaves a trace. The
+// metric's name and the refusal's operands are declaration text, so the line
+// carries the refusal's fixed problem alone.
+func warnInertOnce(err error, warned *atomic.Bool) {
 	if warned.CompareAndSwap(false, true) {
 		slog.Warn("measure: record dropped, metric carries a construction error",
-			"metric", *name, "error", err)
+			"problem", declarationProblem(err))
 	}
 }
 
@@ -43,7 +43,7 @@ type Counter struct {
 // counter rather than panicking: the counter records nothing, Handler never
 // emits it, and the error surfaces at registration.
 func NewCounter(name, help string, unit Unit, opts ...Option) *Counter {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
 	c := &Counter{name: name, help: help}
 	c.meta.fill(name, help, KindCounter, unit, nil, &o)
@@ -71,7 +71,7 @@ func (c *Counter) Inc() { c.Add(1) }
 // construction error records nothing (one warning on the first drop).
 func (c *Counter) Add(n int64) {
 	if c.err != nil {
-		warnInertOnce(c.err, &c.warned, &c.name)
+		warnInertOnce(c.err, &c.warned)
 		return
 	}
 	if n < 0 {
@@ -144,9 +144,9 @@ type LabeledCounter struct {
 // counter rather than panicking: the counter records nothing and the error
 // surfaces at registration.
 func NewLabeledCounter(name, help string, unit Unit, labels []string, opts ...Option) *LabeledCounter {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
-	owned, err := checkNameAndLabels("LabeledCounter", name, labels)
+	owned, err := checkNameAndLabels(name, labels)
 	lc := &LabeledCounter{
 		help:   help,
 		labels: owned,
@@ -186,7 +186,7 @@ func (lc *LabeledCounter) Inc(labelVals ...string) {
 // its label set is not trustworthy enough to judge arity against).
 func (lc *LabeledCounter) Add(n int64, labelVals ...string) {
 	if lc.err != nil {
-		warnInertOnce(lc.err, &lc.warned, &lc.name)
+		warnInertOnce(lc.err, &lc.warned)
 		return
 	}
 	if n < 0 {
@@ -220,7 +220,8 @@ func (lc *LabeledCounter) Delete(labelVals ...string) {
 }
 
 // loadOrStore returns the entry for key, creating it with makeV under the
-// write lock when absent; loaded reports whether it existed. The warnings
+// write lock when absent; loaded reports whether it existed. labels are the
+// label names key's values belong to, so a warning can name one. The warnings
 // storeNewSeries captures under the lock are logged after the lock is
 // released, so slog handler code never runs under the metric lock.
 func (s *series) loadOrStore[V any](m map[labelKey]V, key *labelKey, makeV func() V) (v V, loaded bool) {
@@ -234,11 +235,11 @@ func (s *series) loadOrStore[V any](m map[labelKey]V, key *labelKey, makeV func(
 	v, loaded, w = s.storeNewSeries(m, key, makeV)
 	if w.san {
 		slog.Warn("measure: label value contained invalid UTF-8; sanitized with U+FFFD",
-			"metric", w.name, "value", w.sanValue)
+			"label_index", w.sanAt)
 	}
 	if w.card {
 		slog.Warn("measure: labeled metric series count crossed threshold; possible label-cardinality explosion",
-			"metric", w.name, "series", cardinalityWarnThreshold)
+			"series", cardinalityWarnThreshold)
 	}
 	return v, loaded
 }
@@ -247,16 +248,15 @@ func (s *series) loadOrStore[V any](m map[labelKey]V, key *labelKey, makeV func(
 // write lock so loadOrStore can emit the corresponding slog warnings after the
 // lock is released.
 type seriesWarnings struct {
-	name     string // metric name, captured under the lock when any warning fires
-	sanValue string // representative sanitized label value, truncated for logging
-	san      bool   // sanitization created a new series
-	card     bool   // this insert was the metric's first crossing of cardinalityWarnThreshold
+	sanAt int  // index of the first sanitized label value
+	san   bool // sanitization created a new series
+	card  bool // this insert was the metric's first crossing of cardinalityWarnThreshold
 }
 
 // sanitizeLabelKey runs sanitizeUTF8 over each of key's values, rewriting them
-// in place. It returns one representative sanitized value (truncated via
-// maxLogValueLen for logging) and whether any value changed.
-func sanitizeLabelKey(key *labelKey) (rep string, changed bool) {
+// in place. It returns the index of the first value it changed, which a
+// warning names by its label, never by its value, and whether any changed.
+func sanitizeLabelKey(key *labelKey) (at int, changed bool) {
 	for i, v := range key {
 		san, ch := sanitizeUTF8(v)
 		if !ch {
@@ -264,21 +264,21 @@ func sanitizeLabelKey(key *labelKey) (rep string, changed bool) {
 		}
 		key[i] = san
 		if !changed {
-			rep = truncateForLog(san)
+			at = i
 		}
 		changed = true
 	}
-	return rep, changed
+	return at, changed
 }
 
 // storeNewSeries sanitizes key in place and inserts it under the write lock,
 // double-checked. A raw invalid-UTF-8 key is never stored, so such records
 // always take this slow path onto the sanitized series. The warnings are
-// captured under the lock, so exactly one inserter reports each event and
-// the name read is ordered with registration's rename; the cardinality latch
-// keeps the warning one-time per metric across a Delete and a re-crossing.
+// captured under the lock, so exactly one inserter reports each event; the
+// cardinality latch keeps the warning one-time per metric across a Delete and
+// a re-crossing.
 func (s *series) storeNewSeries[V any](m map[labelKey]V, key *labelKey, makeV func() V) (v V, loaded bool, w seriesWarnings) {
-	sanValue, sanitized := sanitizeLabelKey(key)
+	sanAt, sanitized := sanitizeLabelKey(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v, loaded = m[*key]; loaded {
@@ -288,14 +288,11 @@ func (s *series) storeNewSeries[V any](m map[labelKey]V, key *labelKey, makeV fu
 	m[*key] = v
 	if sanitized {
 		w.san = true
-		w.sanValue = sanValue
+		w.sanAt = sanAt
 	}
 	if len(m) == cardinalityWarnThreshold && !s.cardWarned {
 		s.cardWarned = true
 		w.card = true
-	}
-	if w.san || w.card {
-		w.name = s.name
 	}
 	return v, false, w
 }

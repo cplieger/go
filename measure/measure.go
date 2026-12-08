@@ -17,7 +17,6 @@ package measure
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -167,7 +166,7 @@ func NewRegistry(prefix string, opts ...RegistryOption) *Registry {
 	}
 	if prefix != "" {
 		if err := checkMetricName(prefix); err != nil {
-			r.err = fmt.Errorf("measure: invalid registry prefix %q: %w", prefix, err)
+			r.err = declarationError(prefix, prefix, "invalid registry prefix", err)
 		}
 	}
 	for _, n := range slices.Concat(processFamilyNames, processSummarySeries) {
@@ -194,9 +193,9 @@ func (r *Registry) prefixed(name string) string {
 // the registration doors: Register returns it, MustRegister panics.
 // Callers must hold r.mu.
 func (r *Registry) reserveName(family, kind string) error {
-	if existing, ok := r.names[family]; ok {
-		return fmt.Errorf("measure: %s %q collides with already-registered %s; "+
-			"metric family names must be unique across the registry", kind, family, existing)
+	if _, ok := r.names[family]; ok {
+		return declarationError(family, "", "metric family name collides with an already-registered family; "+
+			"metric family names must be unique across the registry", nil)
 	}
 	r.names[family] = kind
 	return nil

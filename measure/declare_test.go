@@ -2,6 +2,7 @@ package measure
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,43 +22,43 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 		want string
 	}{
 		{"noUnit", NewGauge("depth", "h", ""), "declares no unit"},
-		{"unitOffTheList", NewGauge("temperature", "h", Unit("celsius")), `unit "celsius", which is not`},
-		{"secondsInBytes", NewGauge("wait_seconds", "h", UnitBytes), `ends in "_seconds" but declares unit "bytes"`},
-		{"secondsCounterInCount", NewCounter("cpu_seconds_total", "h", UnitCount), `ends in "_seconds" but declares unit "count"`},
-		{"secondsHistogramInNone", NewHistogram("latency_seconds", "h", UnitNone), `ends in "_seconds"`},
-		{"bytesInCount", NewLabeledGauge("heap_bytes", "h", UnitCount, []string{"pool"}), `ends in "_bytes" but declares unit "count"`},
-		{"bytesCounterInNone", NewLabeledCounter("rx_bytes_total", "h", UnitNone, []string{"if"}), `ends in "_bytes"`},
-		{"ratioInNone", NewGauge("hit_ratio", "h", UnitNone), `ends in "_ratio" but declares unit "none"`},
-		{"timestampInCount", NewGauge("last_run_timestamp_seconds", "h", UnitCount), `"_timestamp_seconds" but declares unit "count"; a timestamp is in seconds`},
-		{"totalOnGauge", NewGauge("jobs_total", "h", UnitCount), `ends in "_total" but declares kind "gauge"`},
-		{"totalOnLabeledGauge", NewLabeledGauge("jobs_total", "h", UnitCount, []string{"q"}), `ends in "_total" but declares kind "gauge"`},
-		{"totalOnHistogram", NewHistogram("sizes_total", "h", UnitNone), `ends in "_total" but declares kind "histogram"`},
-		{"totalOnStateSet", NewStateSet("mode_total", "h", []string{"mode"}, []string{"a"}), `ends in "_total" but declares kind "stateset"`},
-		{"totalOnInfo", NewInfo("build_total", "h", []string{"version"}), `ends in "_total" but declares kind "info"`},
-		{"totalOnGaugeDesc", NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("rows_total", "h", UnitCount, nil)), `ends in "_total" but declares kind "gauge"`},
+		{"unitOffTheList", NewGauge("temperature", "h", Unit("celsius")), "metric declares a unit that is not seconds"},
+		{"secondsInBytes", NewGauge("wait_seconds", "h", UnitBytes), `base-unit suffix that contradicts its declared unit`},
+		{"secondsCounterInCount", NewCounter("cpu_seconds_total", "h", UnitCount), `base-unit suffix that contradicts its declared unit`},
+		{"secondsHistogramInNone", NewHistogram("latency_seconds", "h", UnitNone), `base-unit suffix that contradicts its declared unit`},
+		{"bytesInCount", NewLabeledGauge("heap_bytes", "h", UnitCount, []string{"pool"}), `base-unit suffix that contradicts its declared unit`},
+		{"bytesCounterInNone", NewLabeledCounter("rx_bytes_total", "h", UnitNone, []string{"if"}), `base-unit suffix that contradicts its declared unit`},
+		{"ratioInNone", NewGauge("hit_ratio", "h", UnitNone), `base-unit suffix that contradicts its declared unit`},
+		{"timestampInCount", NewGauge("last_run_timestamp_seconds", "h", UnitCount), `"_timestamp_seconds" but declares a unit other than seconds`},
+		{"totalOnGauge", NewGauge("jobs_total", "h", UnitCount), `ends in "_total" but declares a kind other than counter`},
+		{"totalOnLabeledGauge", NewLabeledGauge("jobs_total", "h", UnitCount, []string{"q"}), `ends in "_total" but declares a kind other than counter`},
+		{"totalOnHistogram", NewHistogram("sizes_total", "h", UnitNone), `ends in "_total" but declares a kind other than counter`},
+		{"totalOnStateSet", NewStateSet("mode_total", "h", []string{"mode"}, []string{"a"}), `ends in "_total" but declares a kind other than counter`},
+		{"totalOnInfo", NewInfo("build_total", "h", []string{"version"}), `ends in "_total" but declares a kind other than counter`},
+		{"totalOnGaugeDesc", NewCollector(func(context.Context, *Emitter) {}, NewGaugeDesc("rows_total", "h", UnitCount, nil)), `ends in "_total" but declares a kind other than counter`},
 		{"secondsOnHistogramDesc", NewCollector(func(context.Context, *Emitter) {},
-			NewHistogramDesc("wait_seconds", "h", UnitCount, nil, nil)), `ends in "_seconds"`},
+			NewHistogramDesc("wait_seconds", "h", UnitCount, nil, nil)), `base-unit suffix that contradicts its declared unit`},
 		{
 			"unboundedOnMetric", NewLabeledCounter("turns_total", "h", UnitCount, []string{"agent"}, WithUnbounded("agent")),
-			`unbounded label "agent" and is served on /metrics (export metric)`,
+			`unbounded label and is served on /metrics`,
 		},
 		{
 			"unboundedOnBoth", NewLabeledGauge("depth", "h", UnitCount, []string{"path"}, WithUnbounded("path"), WithExport(ExportBoth)),
-			"(export both)",
+			"unbounded label and is served on /metrics",
 		},
 		{"unboundedOnMetricDesc", NewCollector(func(context.Context, *Emitter) {},
 			NewGaugeDesc("depth", "h", UnitCount, []string{"path"}, WithUnbounded("path"))), "is served on /metrics"},
 		{
 			"unboundedNotALabel", NewLabeledGauge("depth", "h", UnitCount, []string{"queue"}, WithUnbounded("path"), chart),
-			`unbounded label "path", which is not one of its labels`,
+			"unbounded label that is not one of its labels",
 		},
-		{"unboundedOnUnlabeled", NewGauge("depth", "h", UnitCount, WithUnbounded("path"), chart), "which is not one of its labels"},
-		{"exportOffTheList", NewGauge("depth", "h", UnitCount, WithExport(Export(7))), "export Export(7), which is not"},
-		{"bucketsOnCounter", NewCounter("events_total", "h", UnitCount, WithBuckets([]float64{1})), "WithBuckets on metric \"events_total\""},
+		{"unboundedOnUnlabeled", NewGauge("depth", "h", UnitCount, WithUnbounded("path"), chart), "that is not one of its labels"},
+		{"exportOffTheList", NewGauge("depth", "h", UnitCount, WithExport(Export(7))), "export that is not metric, chartdata or both"},
+		{"bucketsOnCounter", NewCounter("events_total", "h", UnitCount, WithBuckets([]float64{1})), "WithBuckets on a metric that is not a histogram instrument"},
 		{"bucketsOnGauge", NewLabeledGauge("depth", "h", UnitCount, []string{"q"}, WithBuckets(nil)), "not a histogram instrument"},
 		{"bucketsOnHistogramDesc", NewCollector(func(context.Context, *Emitter) {},
 			NewHistogramDesc("wait_seconds", "h", UnitSeconds, nil, nil, WithBuckets([]float64{1}))), "not a histogram instrument"},
-		{"seedOnCounter", NewCounter("events_total", "h", UnitCount, WithSeed([]string{})), "WithSeed on metric \"events_total\", which takes no seed"},
+		{"seedOnCounter", NewCounter("events_total", "h", UnitCount, WithSeed([]string{})), "WithSeed on a metric that takes no seed"},
 		{"seedOnGauge", NewGauge("depth", "h", UnitCount, WithSeed()), "takes no seed"},
 		{"seedOnHistogram", NewHistogram("wait_seconds", "h", UnitSeconds, WithSeed()), "takes no seed"},
 		{"seedOnInfo", NewInfo("build_info", "h", []string{"version"}, WithSeed([]string{"1"})), "takes no seed"},
@@ -73,7 +74,7 @@ func TestRegisterRefusesAContradictoryDeclaration(t *testing.T) {
 		},
 		{"stateSetNoLabel", NewStateSet("mode", "h", nil, []string{"a"}), "has no state label"},
 		{"stateSetNoStates", NewStateSet("mode", "h", []string{"mode"}, nil), "declares no states"},
-		{"stateSetRepeatedState", NewStateSet("mode", "h", []string{"mode"}, []string{"a", "b", "a"}), `state "a" twice`},
+		{"stateSetRepeatedState", NewStateSet("mode", "h", []string{"mode"}, []string{"a", "b", "a"}), "state set declares a state twice"},
 		{"stateSetInvalidState", NewStateSet("mode", "h", []string{"mode"}, []string{"a\xff"}), "not valid UTF-8"},
 		{"stateSetEmptyState", NewStateSet("mode", "h", []string{"mode"}, []string{"a", ""}), "declares an empty state"},
 		{"stateSetDescNoStates", NewCollector(func(context.Context, *Emitter) {},
@@ -304,34 +305,72 @@ func TestGatherOfReadsOnlyTheNamedDeclarations(t *testing.T) {
 	}
 }
 
+// TestGatherOfRefusesWhatTheRegistryDoesNotHold holds the refusal to the
+// declaration contract, not to a substring: the concrete type, the whole
+// message against the problem the test expects on its own, the accessors, and
+// the absence of the declaration name a restored operand would put back. Each
+// unregistered fixture carries a marker name, so the absence check has
+// something to find.
 func TestGatherOfRefusesWhatTheRegistryDoesNotHold(t *testing.T) {
 	r := NewRegistry("")
 	held := NewGauge("held", "h", UnitCount)
 	r.MustRegister(held)
-	elsewhere := NewGauge("elsewhere", "h", UnitCount)
+	elsewhere := NewGauge("elsewhere_marker", "h", UnitCount)
 	NewRegistry("").MustRegister(elsewhere)
-	desc := NewGaugeDesc("unregistered", "h", UnitCount, nil)
+	desc := NewGaugeDesc("unregistered_marker", "h", UnitCount, nil)
 	_ = NewCollector(func(context.Context, *Emitter) {}, desc)
+	loose := NewCounter("loose_marker_total", "h", UnitCount)
 
+	const notRegistered = "GatherOf: a declaration is not registered in this registry"
 	for _, tc := range []struct {
 		name string
 		d    Declared
+		// want is the whole error message, built here and not read off the
+		// error under test.
 		want string
+		// metric is the Metric() a *DeclarationError must carry, and "" means
+		// the refusal is the package's nil-declaration sentinel instead.
+		metric string
 	}{
-		{"nil", nil, "nil declaration"},
-		{"typedNil", (*Gauge)(nil), "nil declaration"},
-		{"typedNilDesc", (*Desc)(nil), "nil declaration"},
-		{"anotherRegistrys", elsewhere, `"elsewhere" is not registered in this registry`},
-		{"anUnregisteredDesc", desc, `"unregistered" is not registered`},
-		{"neverRegistered", NewCounter("loose_total", "h", UnitCount), `"loose_total" is not registered`},
+		{"nil", nil, "measure: GatherOf called with a nil declaration", ""},
+		{"typedNil", (*Gauge)(nil), "measure: GatherOf called with a nil declaration", ""},
+		{"typedNilDesc", (*Desc)(nil), "measure: GatherOf called with a nil declaration", ""},
+		{"anotherRegistrys", elsewhere, "measure: " + notRegistered, "elsewhere_marker"},
+		{"anUnregisteredDesc", desc, "measure: " + notRegistered, "unregistered_marker"},
+		{"neverRegistered", loose, "measure: " + notRegistered, "loose_marker_total"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fams, err := r.GatherOf(t.Context(), held, tc.d)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("GatherOf error = %v, want it to contain %q", err, tc.want)
+			if err == nil {
+				t.Fatalf("GatherOf = nil, want %q", tc.want)
+			}
+			if err.Error() != tc.want {
+				t.Errorf("GatherOf error = %q, want exactly %q", err, tc.want)
 			}
 			if fams != nil {
 				t.Errorf("GatherOf families = %v, want none on an error", fams)
+			}
+			de, isDecl := errors.AsType[*DeclarationError](err)
+			switch {
+			case tc.metric == "":
+				if isDecl {
+					t.Errorf("GatherOf error = %#v, want the nil-declaration sentinel", err)
+				}
+				if !errors.Is(err, errNilDeclared) {
+					t.Errorf("errors.Is(err, errNilDeclared) = false, want the sentinel")
+				}
+			case !isDecl:
+				t.Fatalf("GatherOf error = %v, want a *DeclarationError", err)
+			default:
+				if de.Problem != notRegistered {
+					t.Errorf("Problem = %q, want %q", de.Problem, notRegistered)
+				}
+				if de.Metric() != tc.metric || de.Value() != "" {
+					t.Errorf("Metric, Value = %q, %q, want %q, \"\"", de.Metric(), de.Value(), tc.metric)
+				}
+				if strings.Contains(err.Error(), "marker") {
+					t.Errorf("GatherOf error = %q, renders the declaration name", err)
+				}
 			}
 		})
 	}
@@ -343,8 +382,11 @@ func TestGatherOfReportsTheDropsOfTheCollectorsItRan(t *testing.T) {
 	d := NewCounterDesc("reads_total", "h", UnitCount, nil)
 	r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) { e.Emit(d, -1) }, d))
 	fams, err := r.GatherOf(t.Context(), d)
-	if err == nil || !strings.Contains(err.Error(), `"reads_total": 1 sample(s) dropped`) {
-		t.Errorf("GatherOf error = %v, want the dropped counter sample", err)
+	if err == nil || !strings.Contains(err.Error(), "collector family 0: 1 sample(s) dropped") {
+		t.Errorf("GatherOf error = %v, want the dropped counter sample by family position", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "reads_total") {
+		t.Errorf("GatherOf error = %v, want no registered family name", err)
 	}
 	if len(fams) != 1 || len(fams[0].Samples) != 0 {
 		t.Errorf("GatherOf families = %+v, want reads_total with no samples", fams)
