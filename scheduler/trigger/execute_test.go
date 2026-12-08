@@ -95,7 +95,7 @@ func TestExecute_CancelledContextFinishesWithoutStarting(t *testing.T) {
 // panicSecret stands in for a payload-derived value a panicking callback can
 // carry into the recovered value; the Reason travels the wire to the waiting
 // client, so no part of it may appear there.
-const panicSecret = "api-key-s3cr3t"
+const panicSecret = "api-key-s3cr3t" // gitleaks:allow
 
 // TestExecute_PanickingCallbackStillDeliversResult pins the stranded-waiter
 // guard: a panicking callback still yields the job's exactly-one result (OK
