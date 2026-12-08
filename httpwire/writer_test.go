@@ -172,7 +172,7 @@ func TestSetAccountHint(t *testing.T) {
 // A session's write to a SetsCredential row that is not Public must name
 // the account expected, so a lost credential change cannot be replayed into
 // another account's screen; a Public SetsCredential row reads no account,
-// so it checks none (the owner's P11 ruling on Public rows).
+// so it checks none.
 func TestASetsCredentialWriteNamesItsAccount(t *testing.T) {
 	sets := func(tb *httpwire.Table) { row(tb, "archive.export").SetsCredential = true }
 	public := func(tb *httpwire.Table) {

@@ -296,7 +296,7 @@ func TestUnionOfEachRow(t *testing.T) {
 // owner mapping the store's error, through its Guard's Codes, or, for
 // store_unavailable, through its replay store on a Keyed row
 // (al8-feed-outage-modes "A store failure reaches the wire through its
-// owner"; build delta "Accounts code").
+// owner").
 func TestUnionHoldsAStoreCodeOnlyFromItsSource(t *testing.T) {
 	withAccounts := func(a httpwire.Access) []httpserver.ErrorCode {
 		if a.Class == httpwire.Public {

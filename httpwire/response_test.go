@@ -141,6 +141,27 @@ func TestTheFramingIsFixedAtTheFirstStatus(t *testing.T) {
 			},
 			check: fetched.refused, wantErr: http.ErrContentLength,
 		},
+		"a held write past Content-Length 0 is internal_error though the producer returns nil": {
+			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			p: func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("Content-Length", "0")
+				_, err := w.Write([]byte("PK"))
+				wrote.Store(&err)
+				return nil
+			},
+			check: fetched.refused, wantErr: http.ErrContentLength,
+		},
+		"a started write past its length is aborted though the producer returns nil": {
+			row: "archive.export", method: http.MethodPost, path: "/api/archive",
+			p: func(w http.ResponseWriter, _ *http.Request) error {
+				w.Header().Set("Content-Type", "application/zip")
+				w.Header().Set("Content-Length", "2")
+				_, err := w.Write([]byte("PKPK"))
+				wrote.Store(&err)
+				return nil
+			},
+			check: func(f fetched) bool { return f.err != nil }, wantErr: http.ErrContentLength,
+		},
 		"a held short length is internal_error": {
 			row: "auth.sso", method: http.MethodGet, path: "/api/sso",
 			p: func(w http.ResponseWriter, _ *http.Request) error {

@@ -60,6 +60,7 @@ type wireWriter struct {
 	sent      bool // the final headers went out
 	dropped   bool // the answer was replaced, so the handler's writes go nowhere
 	over      bool // a whole answer passed maxHeldWhole
+	past      bool // a write went past the declared length
 	broken    bool // a write beneath failed
 }
 
@@ -156,6 +157,7 @@ func (w *wireWriter) Write(p []byte) (int, error) {
 	case !w.declared:
 		return w.release(p)
 	case w.left == 0:
+		w.past = true
 		return 0, http.ErrContentLength
 	case int64(len(p)) < w.left:
 		w.left -= int64(len(p))
@@ -169,6 +171,7 @@ func (w *wireWriter) Write(p []byte) (int, error) {
 	}
 	w.last, w.left = []byte{p[k]}, 0
 	if k+1 < len(p) {
+		w.past = true
 		return k + 1, http.ErrContentLength
 	}
 	return len(p), nil
@@ -293,15 +296,15 @@ func (w *wireWriter) EnableFullDuplex() error {
 }
 
 // complete sends a held answer whose producer returned nil, reporting
-// false, with nothing more sent, for one past maxHeldWhole or short of its
-// declared length; a failed write aborts.
+// false, with nothing more sent, for one past maxHeldWhole, or short of or
+// written past its declared length; a failed write aborts.
 func (w *wireWriter) complete() bool {
 	switch {
 	case w.dropped:
 		return true
 	case w.broken:
 		panic(http.ErrAbortHandler)
-	case w.over || w.declared && w.left > 0:
+	case w.over || w.past || w.declared && w.left > 0:
 		return false
 	case !w.hold:
 		return true

@@ -118,7 +118,7 @@ func TestNewCatalogHoldsLibraryAndServerCodes(t *testing.T) {
 }
 
 // TestNewCatalogRefusals holds NewCatalog to one refusal per rule of a
-// catalog entry (SIMP-46: every check the setters made runs once there).
+// catalog entry.
 // Built-in statuses and flags come from libraryCodes above and
 // httpserver.CodeSpecs.
 func TestNewCatalogRefusals(t *testing.T) {

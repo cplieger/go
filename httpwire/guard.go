@@ -37,8 +37,9 @@ type ShapeGuard interface {
 // lists in PersonActions for a session. New requires it when a row lists
 // an action without PersonOnly.
 type PersonGuard interface {
-	// Person answers nil when the session ctx belongs to may take action
-	// now, else the *Error to return (a step-up refusal from Codes).
+	// Person answers nil when the session in ctx may take action now, else
+	// an *Error whose code is in the row's union, such as a step-up refusal
+	// from Codes; RequirePerson answers internal_error for any other error.
 	Person(ctx context.Context, action string) error
 }
 
@@ -121,8 +122,10 @@ type Admission struct {
 }
 
 // Admitted admits p by the table Scheme named scheme ("" on a Public row);
-// the row runs under ctx, nil keeping the request's. A row runs only on a
-// principal of its class, by a scheme its Access names.
+// the row runs under ctx, nil keeping the request's. A non-nil ctx must
+// derive from the request's context, which carries the row's request id
+// and answer state. A row runs only on a principal of its class, by a
+// scheme its Access names.
 func Admitted(ctx context.Context, p Principal, scheme string) Admission {
 	return Admission{ctx: ctx, p: p, scheme: scheme}
 }

@@ -217,23 +217,24 @@ func TestInformationalAnswersAreNotSent(t *testing.T) {
 }
 
 // A declared length is held to exactly its bytes: a write past it is
-// refused with http.ErrContentLength and never replaces the held last
-// byte, so the client reads the producer's bytes or no whole answer.
+// refused with http.ErrContentLength and fails the answer even when the
+// producer returns, so the client never reads a cut answer as whole.
 func TestAWritePastTheDeclaredLengthIsRefused(t *testing.T) {
-	var excess error
+	excess := make(chan error, 1)
 	api, _ := producerAPI(t, nil, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/zip")
 		w.Header().Set("Content-Length", "4")
 		_, _ = w.Write([]byte("ABCD"))
-		_, excess = w.Write([]byte("X"))
+		_, err := w.Write([]byte("X"))
+		excess <- err
 	})
 	srv, cl := serveOver(t, api)
 	status, body, err := post(t, cl, srv.URL+"/api/archive")
-	if err != nil || status != http.StatusOK || string(body) != "ABCD" {
-		t.Errorf("the client read %d %q %v, want 200 ABCD", status, body, err)
+	if err == nil {
+		t.Errorf("the client read %d %q whole, want the started answer aborted", status, body)
 	}
-	if !errors.Is(excess, http.ErrContentLength) {
-		t.Errorf("the write past the length answered %v, want http.ErrContentLength", excess)
+	if got := <-excess; !errors.Is(got, http.ErrContentLength) {
+		t.Errorf("the write past the length answered %v, want http.ErrContentLength", got)
 	}
 }
 

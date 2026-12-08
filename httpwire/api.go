@@ -367,7 +367,7 @@ func (a *API) runOwn(aw *wireWriter, r *http.Request, b *Binding) {
 		aw.WriteHeader(http.StatusOK)
 	}
 	if !aw.complete() {
-		a.failRow(aw, "httpwire: a row's producer wrote short of its Content-Length or past the held-answer bound")
+		a.failRow(aw, "httpwire: a row's producer wrote short of or past its Content-Length, or past the held-answer bound")
 	}
 }
 

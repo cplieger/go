@@ -152,7 +152,7 @@ func TestPrincipalAccessors(t *testing.T) {
 	}
 }
 
-// The account arms of a Public row (the owner's P11 ruling): a Public row
+// The account arms of a Public row: a Public row
 // reads no account, so a signed-in client's read naming its account is
 // delivered with no Account-Hint, and its sign-out succeeds naming ""; a
 // Scoped row still refuses a mismatched Account-Expect.
