@@ -172,6 +172,9 @@ const (
 // Table is an app's API: its rows, owners and feed kinds.
 type Table struct {
 	Catalog *Catalog
+	// derivedAs is the table Derive returned, so a copy of it reads as
+	// underived.
+	derivedAs *Table
 	// Prefix starts every row's full path, Prefix then Path: "/api", "/v1",
 	// or "" for rows at the root.
 	Prefix string
@@ -244,3 +247,8 @@ type FeedKind struct {
 // sentence a generated document writes beside each.
 const PersonOnlyDescription = "Reachable only by a person's own session, stepped up where the row requires recent authentication, " +
 	"or by the owner's admin principal; never by an API key."
+
+// Derived reports whether t is a table Derive returned, so a generator that
+// requires one need not repeat Derive's checks. A copy of that table is not,
+// and an edit made to it after Derive is never checked.
+func (t *Table) Derived() bool { return t != nil && t.derivedAs == t }

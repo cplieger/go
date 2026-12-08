@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, makes every bound method state both ends, hashes the document's bytes as they are into `Wire-Version`, takes a row's tag as the store's opaque text, and refuses a path, query or header integer a JavaScript number cannot hold exactly.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, makes every bound method state both ends, hashes the document's bytes as they are into `Wire-Version`, takes a row's tag as the store's opaque text, refuses a path, query or header integer a JavaScript number cannot hold exactly, and adds `Table.Derived`, which tells a generator a table came from `Derive`.
 
 ### Source
 

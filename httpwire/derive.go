@@ -50,6 +50,7 @@ func Derive(t *Table, guardCodes func(Access) []httpserver.ErrorCode) (*Table, e
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
+	d.derivedAs = d
 	return d, nil
 }
 

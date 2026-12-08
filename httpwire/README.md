@@ -10,7 +10,7 @@ The Go module depends on this repository's [httpserver](https://github.com/cplie
 
 httpwire is built for a Go server whose browser client is generated from the same table, where any disagreement between the two must fail in a test.
 
-- `New` checks the table against its handlers and the committed OpenAPI document at start, listing every refusal at once.
+- `New` checks the table against its handlers and options at start, listing every refusal at once.
 - Every refusal is one error envelope whose code is in the row's declared union, at the catalog's status.
 - A request is guarded before it is decoded, and decoded strictly: unknown fields, a body not sent as `application/json` and a value outside its schema are refused before the handler runs.
 - `If-Match` tags and sealed list cursors that page both ways are built in. `Idempotency-Key` replay on `Keyed` rows is not available in this v1.0.0 dev tag: `New` refuses a `Keyed` row, and a later dev tag ships it.
@@ -53,7 +53,7 @@ api, err := httpwire.New(table, []httpwire.Binding{httpwire.Bind("items.get", ge
 
 ## API
 
-- `Table`, `Endpoint`, `Access`, `Kind`, `Owner`, `Scheme` and `Derive` declare the API; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindProducer` (a `Raw` or `Redirect` row, whose producer returns the error it failed with), `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers, and `DocumentEndpoint` with `DocumentBinding` serve the API's own document; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`; a row taking a bytes body names its media types in `RequestTypes` and reads it from `Call.Upload` or `r.Body`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
+- `Table`, `Endpoint`, `Access`, `Kind`, `Owner`, `Scheme` and `Derive` declare the API, and `Table.Derived` tells a generator the table passed `Derive`; a table's `Schemes` and each row's `Access.Schemes` say how a request is authenticated. `Bind`, `BindProducer` (a `Raw` or `Redirect` row, whose producer returns the error it failed with), `BindStream`, `Call`, `None`, `Status` and `Answer` bind handlers, and `DocumentEndpoint` with `DocumentBinding` serve the API's own document; a `Call` carries the row's path, query, body and request headers. A `Raw` row names the media types it may answer in `ContentTypes`; a row taking a bytes body names its media types in `RequestTypes` and reads it from `Call.Upload` or `r.Body`, and a `Conditional` Raw GET row answers 304 to a matching `If-None-Match`.
 - `CheckHeaders` checks a `Headers` struct as `Derive` does, and `HeaderFields` describes its fields as header parameters.
 - `Bounds`, `IntBound`, `IdempotencyKeyMin`, `IdempotencyKeyMax` and `PersonOnlyDescription` give a generator the library's own wire bounds and texts.
 - `New` and its `With*` options build an `API`, which serves the table.
