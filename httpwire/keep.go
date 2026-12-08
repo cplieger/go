@@ -168,11 +168,11 @@ func KeepAnswer(ctx context.Context, resp any, err error) (ans KeptAnswer, kept 
 	if err != nil {
 		kr.a.writeError(b, r, kr.ep, err)
 	} else {
-		code, body := 0, resp
+		rep := reply{body: resp}
 		if s, isStatus := resp.(statusAnswer); isStatus {
-			code, body = s.answer()
+			rep = s.answer()
 		}
-		kr.a.writeAnswer(b, r, kr.ep, kr.d, code, body)
+		kr.a.writeAnswer(b, r, kr.ep, kr.d, rep)
 	}
 	if b.over {
 		kr.tooLarge.Store(true)

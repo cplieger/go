@@ -8,14 +8,16 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/cplieger/go/httpserver/v2"
 )
 
-// writeAnswer writes a JSON row's success to the request d decodes; code
-// zero is the row's primary status. The body is encoded before the status
-// is sent, so a body that cannot encode still answers internal_error.
-func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, code int, body any) {
+// writeAnswer writes a JSON row's success to the request d decodes. The
+// body is encoded before the status is sent, so a body that cannot encode
+// still answers internal_error.
+func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, d *decoded, rep reply) {
+	code, body := rep.code, rep.body
 	if code == 0 {
 		code = primaryStatus(ep)
 	}
@@ -25,7 +27,13 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
 		return
 	}
+	if p := rep.headerProblem(); p != "" {
+		a.log().ErrorContext(r.Context(), "httpwire: a handler answered a header that breaks its rule", "row", ep.Name, "problem", p)
+		a.table.Catalog.WriteError(w, r, &Error{Code: codeInternal})
+		return
+	}
 	if !hasBody {
+		rep.setHeaders(w.Header())
 		w.WriteHeader(code)
 		return
 	}
@@ -44,8 +52,45 @@ func (a *API) writeAnswer(w http.ResponseWriter, r *http.Request, ep *Endpoint, 
 		return
 	}
 	httpserver.JSONHeaders(w)
+	rep.setHeaders(w.Header())
 	w.WriteHeader(code)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// headerProblem says which of rep's Location and ETag breaks Status's
+// rule, or "".
+func (rep reply) headerProblem() string {
+	switch {
+	case rep.location != "" && !isOriginPath(rep.location):
+		return "a Location that is not a path on this origin"
+	case rep.etag != "" && !isEntityTag(rep.etag):
+		return "an ETag that is not an entity-tag"
+	}
+	return ""
+}
+
+func (rep reply) setHeaders(h http.Header) {
+	if rep.location != "" {
+		h.Set("Location", rep.location)
+	}
+	if rep.etag != "" {
+		h.Set("ETag", rep.etag)
+	}
+}
+
+// isOriginPath reports whether loc stays on this origin as a browser
+// resolves it: the URL parser drops tab, CR and LF, then reads "//" and
+// "/\" as another host (WHATWG URL, "basic URL parser"). A CR or LF is
+// refused rather than dropped, since net/http rewrites it on HTTP/1.1 and
+// omits the header on HTTP/2.
+func isOriginPath(loc string) bool {
+	for i := range len(loc) {
+		if c := loc[i]; c < 0x20 && c != '\t' || c == 0x7f {
+			return false
+		}
+	}
+	loc = strings.ReplaceAll(loc, "\t", "")
+	return strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") && !strings.HasPrefix(loc, `/\`)
 }
 
 // declaredStatus reports whether ep declares code and whether that status

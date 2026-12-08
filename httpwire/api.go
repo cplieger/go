@@ -388,7 +388,7 @@ func answerOverCap(aw *wireWriter) bool {
 // Idempotency-Key on a Keyed row.
 func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *Binding, d *decoded) {
 	run := func(w http.ResponseWriter, r *http.Request) {
-		code, answer, err := b.run(r.Context(), d)
+		rep, err := b.run(r.Context(), d)
 		if c, ok := d.upload.(*cappedBody); ok && c.over && err != nil {
 			a.table.Catalog.WriteError(w, r, overCap(c.limit))
 			return
@@ -397,7 +397,7 @@ func (a *API) runJSON(w http.ResponseWriter, r *http.Request, ep *Endpoint, b *B
 			a.writeError(w, r, ep, err)
 			return
 		}
-		a.writeAnswer(w, r, ep, d, code, answer)
+		a.writeAnswer(w, r, ep, d, rep)
 	}
 	if ep.Keyed {
 		a.keyed(w, r, ep, d, run)

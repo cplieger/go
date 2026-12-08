@@ -1,6 +1,9 @@
 package httpwire
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 const (
 	headerIfMatch     = "If-Match"
@@ -23,6 +26,13 @@ func ifMatch(r *http.Request) (string, *Error) {
 		return "", &Error{Code: codeIfMatchBad, Message: "If-Match is not one quoted tag a read returned"}
 	}
 	return v[1 : len(v)-1], nil
+}
+
+// isEntityTag reports whether s is an entity-tag, weak allowed (RFC 9110
+// section 8.8.3), with obs-text left out as isETagText does.
+func isEntityTag(s string) bool {
+	s = strings.TrimPrefix(s, "W/")
+	return len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' && isETagText(s[1:len(s)-1])
 }
 
 // isETagText reports whether every byte of s is an etagc other than

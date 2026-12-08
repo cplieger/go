@@ -31,6 +31,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 22. Call `SetAccountHint` only from a `SetsCredential` row's producer, on the context it was handed, before it returns. A call from a guard, a hold, a goroutine the producer left running or any other row changes nothing and logs at ERROR. A success that reports no hint now leaves with the admitted principal's hint, where it answered `internal_error`, so a sign-in failure written as a 2xx or 3xx must report `""` or the admitted hint itself, and a report beside a status of 400 or above changes no hint.
 23. Refuse to write a credential cookie unless `httpwire.SetsCredential(ctx)` reports true: it is true only on a `SetsCredential` row's producer context during its run. access's cookie writer reads it.
 24. A `createFakeServer` `answer` on a `setsCredential` row may leave out `accountHint`: the answer keeps the fake's session, as the binder keeps the admitted hint, where the fake threw.
+25. Send a JSON answer's `Location` and `ETag` through `Status[T]`'s new fields, on a row that declares `Successes`. A `Location` that is not a path on this origin, or an `ETag` that is not an entity-tag, answers `internal_error`. A type embedding `Status[T]` as a plain body now also encodes `Location` and `ETag` members.
 
 ### Wire
 
@@ -49,6 +50,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 13. Every `Raw` row publishes `http11_required` (426, `NoEffect` and `PreLookup`), and `WIRE_CODES` lists it: an HTTP/1.0 request to a `Raw` row answers it with `Upgrade: HTTP/1.1` and `Connection: Upgrade, close` before the producer runs. Regenerate the document and the generated client with the wiregen release that pins this tag.
 14. A `Redirect` row's answer, a `SetsCredential` row's and any 3xx leave whole with their `Content-Length`, never flushed before the producer returns.
 15. A `SetsCredential` success whose producer reported no hint answers as written with the admitted principal's `Account-Hint`, where it answered `internal_error`; one at 400 or above carries the admitted hint whatever the producer reported.
+16. A JSON success carries `Location` and `ETag` when its handler sets them. The wiregen release that pins this tag declares both as optional headers on each of a JSON row's successes; regenerate the document and the generated client with it.
 
 ### Stored state
 

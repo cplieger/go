@@ -44,11 +44,19 @@ type Handler[P, Q, B, H, R any] func(context.Context, Call[P, Q, B, H]) (R, erro
 type None struct{}
 
 // Status is the answer of a JSON row that declares Successes: one of the
-// row's declared success statuses and its body.
+// row's declared success statuses, its body and the Location and ETag it
+// sends, each on any declared status when set.
 type Status[T any] struct {
 	// Body is written as JSON when Code declares a body, and never on a
 	// bodiless status.
 	Body T
+	// Location is a path on this origin: no control byte but tab, and with
+	// tabs removed one "/" followed by neither "/" nor "\". Any other value
+	// is answered internal_error.
+	Location string
+	// ETag is an entity-tag, weak allowed (RFC 9110 section 8.8.3). Any
+	// other value is answered internal_error.
+	ETag string
 	// Code is the row's Status or one of its Successes; zero is the row's
 	// Status. Any other code is answered internal_error.
 	Code int
@@ -57,17 +65,27 @@ type Status[T any] struct {
 // Answer is the status and body a handler of a row with Successes returns.
 func Answer[T any](code int, body T) Status[T] { return Status[T]{Code: code, Body: body} }
 
+// reply is a JSON handler's success; code zero is the row's primary
+// status.
+type reply struct {
+	body           any
+	location, etag string
+	code           int
+}
+
 // statusAnswer is implemented by every Status[T], and by a type embedding
 // one, which statusBody tells apart.
 type statusAnswer interface {
 	statusType() reflect.Type
 	bodyType() reflect.Type
-	answer() (code int, body any)
+	answer() reply
 }
 
-func (Status[T]) statusType() reflect.Type       { return reflect.TypeFor[Status[T]]() }
-func (Status[T]) bodyType() reflect.Type         { return reflect.TypeFor[T]() }
-func (s Status[T]) answer() (code int, body any) { return s.Code, s.Body }
+func (Status[T]) statusType() reflect.Type { return reflect.TypeFor[Status[T]]() }
+func (Status[T]) bodyType() reflect.Type   { return reflect.TypeFor[T]() }
+func (s Status[T]) answer() reply {
+	return reply{code: s.Code, body: s.Body, location: s.Location, etag: s.ETag}
+}
 
 var noneType = reflect.TypeFor[None]()
 
@@ -103,7 +121,7 @@ type Binding struct {
 	produce func(http.ResponseWriter, *http.Request) error
 	// run answers the handler's status, zero for the row's primary one,
 	// its body and its error.
-	run        func(context.Context, *decoded) (int, any, error)
+	run        func(context.Context, *decoded) (reply, error)
 	name       string
 	kind       bindKind
 	nilHandler bool
@@ -149,7 +167,7 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 		result: reflect.TypeFor[R](),
 	}
 	_, isStatus := statusBody(b.result)
-	b.run = func(ctx context.Context, d *decoded) (code int, body any, err error) {
+	b.run = func(ctx context.Context, d *decoded) (reply, error) {
 		var c Call[P, Q, B, H]
 		if v, ok := d.params.(P); ok {
 			c.Params = v
@@ -168,10 +186,9 @@ func Bind[P, Q, B, H, R any](name string, h Handler[P, Q, B, H, R]) Binding {
 		c.Position, c.Backward, c.Limit, c.list = d.position, d.backward, d.limit, d.list
 		r, err := h(ctx, c)
 		if s, ok := any(r).(statusAnswer); ok && isStatus {
-			code, body := s.answer()
-			return code, body, err
+			return s.answer(), err
 		}
-		return 0, r, err
+		return reply{body: r}, err
 	}
 	return b
 }
@@ -183,7 +200,7 @@ var errStub = errors.New("httpwire: a stub binding ran")
 func stubBinding(ep *Endpoint) Binding {
 	return Binding{
 		name: ep.Name, kind: kindBinding(ep.Kind), stub: true,
-		run:     func(context.Context, *decoded) (int, any, error) { return 0, nil, errStub },
+		run:     func(context.Context, *decoded) (reply, error) { return reply{}, errStub },
 		produce: func(http.ResponseWriter, *http.Request) error { panic(errStub) },
 	}
 }
