@@ -8,10 +8,10 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as descr
 
 ## Which tag carries what
 
-httpwire is in its v1.0.0 dev series, and several rules here depend on a tag that has not shipped yet. "This release" means `httpwire/v1.0.0-dev.20`, which an app adopts with wiregen v3.0.0-dev.16. This guide names each unshipped tag by what it ships, not by a version it does not yet have, and each name gives way to its version once that tag ships. The tags this guide names are these:
+httpwire is in its v1.0.0 dev series, and several rules here depend on a tag that has not shipped yet. "This release" means the response-ownership tag, the next after `httpwire/v1.0.0-dev.20`, which an app adopts with the wiregen release that pins it. This guide names each unshipped tag by what it ships, not by a version it does not yet have, and each name gives way to its version once that tag ships. The tags this guide names are these:
 
-- **v1.0.0-dev.17**, the server half: strict request reading, each row's security schemes, and the expected-account check (`Account-Expect`, `Account-Hint`, `account_mismatch`). From it, `New` refuses every `Keyed` row. v1.0.0-dev.18 pins httpserver/v2 back to its v2.0.0-dev.16, and v1.0.0-dev.19 pins sealed v1.0.0-dev.6, whose commit names key-file durability, so an app adopts dev.20, which keeps both pins, rather than dev.17. `go list -m github.com/cplieger/go/sealed` must report that version, since sealed v1.0.0 sorts above it and lacks the fix.
-- **The response-ownership tag**: the guard and the hold as values, the catalog built in one call with each retryable code's delay, no outage gate, each row's own person-action names, `outcome_unknown` on any write that may have run, the If-Match tag as the store's opaque string, and one binder-owned writer.
+- **v1.0.0-dev.17**, the server half: strict request reading, each row's security schemes, and the expected-account check (`Account-Expect`, `Account-Hint`, `account_mismatch`). From it, `New` refuses every `Keyed` row. v1.0.0-dev.18 pins httpserver/v2 back to its v2.0.0-dev.16, and v1.0.0-dev.19 pins sealed v1.0.0-dev.6, whose commit names key-file durability, so an app on that series adopts dev.20, which keeps both pins, rather than dev.17. This release requires sealed v1.1.0-dev.1, which carries that fix and sorts above the sealed v1.0.0 that lacks it.
+- **The response-ownership tag**, this release: the guard and the hold as values, the catalog built in one call from each library's code set and the app's, with each retryable code's delay, no outage gate, no per-row `HTTPS` flag, each row's own person-action names, `outcome_unknown` on any write that may have run, the If-Match tag as the store's opaque string, enum and union types that state their members in Go, a bodiless 202 on a JSON row, and one binder-owned writer.
 - **The Keyed tag**: `Keyed` rows start again, under the replay-record design 2.2 and 2.4 describe.
 - **The person-actions-and-resend tag**: a write's resend class, and the wrapping binding.
 - **The upgrade tag**, an additive tag after the person-actions-and-resend tag: upgrade rows (section 11).
@@ -48,7 +48,7 @@ A domain owner MUST translate an adapter's failure, such as a store driver's or 
 
 The domain owner is the one package that owns the effect, so the effect and everything recorded with it commit together, and the handler stays a thin adapter that tests can ignore. No published API guideline sets this split. It is a design choice.
 
-- API: [`httpwire.Bind`][Bind] with a [`httpwire.Handler`][Handler], which receives the decoded [`httpwire.Call`][Call].
+- API: [`httpwire.Bind`][Bind] with a [`httpwire.Handler`][Handler], which receives the decoded [`httpwire.Call`][Call] and reads who is signed in through [`httpwire.PrincipalOf`][PrincipalOf]; the request it gets carries no credential. A JSON row that starts work and returns before the work ends answers a bodiless 202: `Status: http.StatusAccepted` with no `Response`.
 
 ### 2.2 Open the one transaction in the domain owner
 
@@ -86,7 +86,7 @@ A `Keyed` row's kept answer MUST be a receipt or a kept refusal ([security stand
 A record keyed by the row and key alone would hand one caller's result to another caller, or one request's result to a different request. A kept answer holding object data could show a caller data their current rights no longer allow. A receipt shows that credential nothing beyond what it already received for that request.
 
 - Rests on: the [Idempotency-Key draft][idem], sections 2.3 (expiry), 2.4 (fingerprint), 2.6 (a concurrent duplicate is a conflict), 2.7 (a reused key with another payload answers 422) and 5 (a lookup key that combines the client's key with attributes of the client known only to the server).
-- API: every behaviour on this line is the Keyed tag's. httpwire keeps one record per row and key; the credential it binds is that prefixed id, never a secret, and the record is keyed by a digest of the row and the key, and carries the credential's digest, so an arrival under another credential meets the record and answers `idempotency_credential_changed` (409). On this release [`httpwire.WithCredential`][WithCredential] names that credential, and from the response-ownership tag the guard's principal carries it. access's [`account.Service.RotateAPIKey`][RotateAPIKey] gives a key a new secret and keeps its id. The fingerprint covers the row, the query, the declared headers, `If-Match` and the path values as sent, and the body bytes as received, so a resend sends the same bytes. A `Keyed` row is always a JSON row. A key reused with another fingerprint answers `idempotency_key_reused` (422). The row's guard, its class and scope check and the expected-account check run on every arrival, a replayed resend included, against the row's current `Access`. A duplicate whose first run is still in flight answers `idempotency_in_flight` (409) at once, with `Retry-After` and `retry_after_ms` carrying the run's remaining time, and never waits. httpwire caps keyed requests itself, per credential and in total, and answers `idempotency_store_full` (503) over the cap. `httpwire.Derive` refuses a row that is both [`ShownOnce`][Endpoint.ShownOnce] and `Keyed`. [`Endpoint.Window`][Endpoint.Window] and [`Table.Window`][Table.Window] set how long an answer is kept, and the document publishes each row's window. From the Keyed tag `httpwiretest.Contract` checks the receipt rule as the row author's duty.
+- API: every behaviour on this line is the Keyed tag's. httpwire keeps one record per row and key; the credential it binds is that prefixed id, never a secret, and the record is keyed by a digest of the row and the key, and carries the credential's digest, so an arrival under another credential meets the record and answers `idempotency_credential_changed` (409). The guard's admitted principal carries that credential, `SessionPrincipal` or `KeyPrincipal`'s first argument. access's [`account.Service.RotateAPIKey`][RotateAPIKey] gives a key a new secret and keeps its id. The fingerprint covers the row, the query, the declared headers, `If-Match` and the path values as sent, and the body bytes as received, so a resend sends the same bytes. A `Keyed` row is always a JSON row. A key reused with another fingerprint answers `idempotency_key_reused` (422). The row's guard, its class and scope check and the expected-account check run on every arrival, a replayed resend included, against the row's current `Access`. A duplicate whose first run is still in flight answers `idempotency_in_flight` (409) at once, with `Retry-After` and `retry_after_ms` carrying the run's remaining time, and never waits. httpwire caps keyed requests itself, per credential and in total, and answers `idempotency_store_full` (503) over the cap. `httpwire.Derive` refuses a row that is both [`ShownOnce`][Endpoint.ShownOnce] and `Keyed`. [`Endpoint.Window`][Endpoint.Window] and [`Table.Window`][Table.Window] set how long an answer is kept, and the document publishes each row's window. From the Keyed tag `httpwiretest.Contract` checks the receipt rule as the row author's duty.
 
 ## 3. Error codes
 
@@ -102,12 +102,12 @@ A code then lives beside the error that causes it, and the domain stays free of 
 
 Each row MUST list the owners it reaches. Its error union then holds the listed owners' complete code sets and the binder's and the guard's codes that apply to it, and no other code. A store's own error reaches the wire the same way, through an owner on the row; a store outage follows 3.2's outage rule.
 
-Every 503 whose catalog entry is retryable MUST carry that entry's fixed, positive delay as `Retry-After`, whoever writes it. Outages follow [security standard rules 12.2 and 12.3][std]. From the response-ownership tag, a store's outage reaches the wire through the row's `Owners`, which map the store's could-not-begin error (bolttable's `ErrClosed`) to `store_unavailable`. Each retryable code carries its delay in its catalog entry, and httpwire writes `Retry-After` for it whoever answers. That tag deletes `httpwire.WithOutage`. On this release `store_unavailable` is a `PreLookup` code, so `Derive` refuses an owner that lists it, and a write's handler that returns it answers `internal_error`. Until that tag, an app serves a store outage through `WithOutage`, and returns each retryable 503 of its own codes as an `*httpwire.Error` with `RetryAfter` set. On this release `WithOutage` writes `store_unavailable` and `accounts_unavailable` with no `Retry-After`. That gap is httpwire's to fix with the response-ownership tag. Until then the app's tests check `Retry-After` on every retryable 503 its own code answers, and check only the code and status of the two outage answers. The app's tests check `Retry-After` on every retryable 503 its rows can answer.
+Every 503 whose catalog entry is retryable MUST carry that entry's fixed, positive delay as `Retry-After`, whoever writes it. Outages follow [security standard rules 12.2 and 12.3][std]. A store's outage reaches the wire through the row's `Owners`, which map the store's could-not-begin error (bolttable's `ErrClosed`) to `store_unavailable`, and the handler returns that error. Each retryable code carries its delay in its catalog entry, and httpwire writes `Retry-After` for it whoever answers: 5 seconds for httpwire's `store_unavailable`, `accounts_unavailable` and `sealing_key_unavailable`, 60 for `idempotency_store_full`, and the entry's `RetryAfter` for the app's own. The app's tests check `Retry-After` on every retryable 503 its rows can answer.
 
 A client then handles only codes the row can really answer, and the document lists them per row. A 503 with no delay leaves a client to guess when to try again.
 
 - Rests on: [Zalando rule 151][z151], every row specifies its success and error answers. [RFC 9110 section 10.2.3][rfc9110-ra] for `Retry-After`.
-- API: [`Endpoint.Owners`][Endpoint.Owners], [`Endpoint.Codes`][Endpoint.Codes], [`httpwire.Union`][Union] and [`Error.RetryAfter`][Error].
+- API: [`Endpoint.Owners`][Endpoint.Owners], [`Endpoint.Codes`][Endpoint.Codes], [`httpwire.Union`][Union], [`Spec`][Spec] `RetryAfter`, and [`Error.RetryAfter`][Error] for a 503 whose entry gives no delay.
 
 ### 3.3 Keep one catalog for the whole app
 
@@ -116,7 +116,7 @@ An app MUST build one catalog, in one package every table imports, and use it fo
 Two catalogs could give one code two statuses, and a client branching on the code would then be wrong on one of them.
 
 - Rests on: [AIP-193][aip193], one reason for one error across a service.
-- API: [`httpwire.Catalog`][Catalog] and [`httpwire.NewCatalog`][NewCatalog], set as [`Table.Catalog`][Table] on each table. From the response-ownership tag `NewCatalog` takes every code's entry in one call, its status, remediation, flags, retry delay and detail type included. This release still builds the catalog with [`Catalog.Add`][CatalogAdd], [`Catalog.AddOwned`][CatalogAddOwned] and [`Catalog.SetRemediation`][SetRemediation], which that tag removes.
+- API: [`httpwire.Catalog`][Catalog] and [`httpwire.NewCatalog`][NewCatalog], set as [`Table.Catalog`][Table] on each table. `NewCatalog` takes every code's [`Spec`][Spec] in one call, its status, remediation, flags, retry delay and detail type included, with each library's code set and the app's passed as separate arguments. It refuses a code two sets both give, and a catalog never changes after it.
 
 ### 3.4 Answer every error in httpwire's envelope
 
@@ -136,7 +136,7 @@ A code whose refusal carries facts, such as the ids of the accounts a credential
 One envelope for every answer lets a client decode any refusal with one function, and a declared detail type gives the document and the tests a shape to check.
 
 - Rests on: [RFC 9457][rfc9457], whose members this envelope's purposes follow without adopting its media type.
-- API: [`httpwire.Envelope`][Envelope] and its `Detail`, [`httpwire.DecodeEnvelope`][DecodeEnvelope], [`httpwire.SetDetail`][SetDetail] on this release and the entry's detail type from the response-ownership tag, and [`Error`][Error] `Detail`.
+- API: [`httpwire.Envelope`][Envelope] and its `Detail`, [`httpwire.DecodeEnvelope`][DecodeEnvelope], the `Detail` type of the code's [`Spec`][Spec], and [`Error`][Error] `Detail`.
 
 ### 3.5 Write remediation for CLI and client readers
 
@@ -145,7 +145,7 @@ The catalog's remediation text MUST be written for a person at a terminal or a c
 The browser knows the screen the person is on, so it can say what to do there. A CLI has only the text the server sends.
 
 - Rests on: [AIP-193][aip193], a machine-readable reason with a developer-facing message. That the web UI words each code itself is a design choice.
-- API: the `Remediation` of each code's entry: [`httpserver.CodeSpec`][CodeSpec] `Remediation` and [`Catalog.SetRemediation`][SetRemediation] on this release, the entry given to `NewCatalog` from the response-ownership tag (3.3). [`Envelope.Remediation`][Envelope] carries it.
+- API: the `Remediation` of each code's [`Spec`][Spec], given to `NewCatalog` (3.3). [`Envelope.Remediation`][Envelope] carries it.
 
 ## 4. Writes and repeats
 
@@ -170,7 +170,7 @@ A write SHOULD be safe to repeat by its shape before any key is added. The shape
 A shape that holds its own answer needs no key store and no window.
 
 - Rests on: [Zalando rule 229][z229], which prefers conditional and secondary keys to an idempotency key. [AIP-133][aip133], user-specified ids on create. [RFC 9110 section 15.5.13][rfc9110-412] and [RFC 6585 section 3][rfc6585] for 412 and 428.
-- API: [`Endpoint.IfMatch`][Endpoint.IfMatch], [`Call`][Call] `IfMatch`, and on this release [`httpwire.Tag`][Tag]. From the response-ownership tag the tag is the store's opaque string and `httpwire.Tag` is removed. The binder answers a missing `If-Match` with `if_match_required` (428) and a malformed one with `if_match_invalid` (400). It does not compare the tag with the current one: a well-formed stale tag reaches the handler, and the code `stale_version` is the owner's to return.
+- API: [`Endpoint.IfMatch`][Endpoint.IfMatch], [`Call`][Call] `IfMatch`, the text inside the request's `If-Match` quotes. The tag is the store's opaque text, visible ASCII other than `"`, and the owner compares it with the current one byte for byte. A tag read before a restore or a restart MUST never match after it: the store's revisions increase strictly across both, or its tag carries a per-open epoch, as bolttable's settingstore does with `db.Epoch()`. The binder answers a missing `If-Match` with `if_match_required` (428) and a malformed one with `if_match_invalid` (400). It does not compare the tag with the current one: a well-formed stale tag reaches the handler, and the code `stale_version` is the owner's to return.
 
 ### 4.3 Key only a write whose repeat makes a second effect
 
@@ -223,7 +223,9 @@ A person action is declared in one of two ways:
 
 A person-only row, and each socket row, MUST say why in its `Description` ([security standard rule 4.1][std]). For key transport, see [security standard rule 3.2][std].
 
-- API: [`httpwire.Access`][Access] with `Class`, `Scope`, `PersonOnly` and `RecentAuth`, the classes [`httpwire.Public`, `Session`, `Key` and `Scoped`][Class], [`Endpoint.PersonActions`][Endpoint.PersonActions], [`httpwire.RequirePerson`][RequirePerson], which answers `person_required` (403) to a key and the guard's step-up refusal to a session that is not recent. On this release `PersonActions` takes only httpwire's own in-row names, such as [`httpwire.PersonSecretRetarget`][PersonSecretRetarget]. From the response-ownership tag, each row names its own actions as strings, and httpwire's name constants are removed (`PersonSecretRetarget` becomes `"secret_retarget"`). `Derive` refuses a name outside the error-code grammar or longer than 64 bytes, a name listed twice, and any `PersonActions` on a `Public` or `GET` row.
+The app's guard decides each request and writes nothing: its `Admit` returns an admission built by `Admitted`, `Refuse` or `Unknown`, and its `Codes` name every code it can refuse with for a row's `Access`, so the binder writes every answer and each row's union lists those codes.
+
+- API: [`httpwire.Access`][Access] with `Class`, `Scope`, `PersonOnly` and `RecentAuth`, the classes [`httpwire.Public`, `Session`, `Key` and `Scoped`][Class], [`Endpoint.PersonActions`][Endpoint.PersonActions], [`httpwire.RequirePerson`][RequirePerson], which answers `person_required` (403) to a key and the guard's step-up refusal to a session that is not recent. The guard is a [`httpwire.Guard`][Guard] with `Admit` and `Codes`; its principals are [`httpwire.Anonymous`, `SessionPrincipal` and `KeyPrincipal`][Principal]. Each row names its own actions as strings, such as `"secret_retarget"`, and a row listing one without `PersonOnly` needs a guard implementing [`httpwire.PersonGuard`][PersonGuard]. `Derive` refuses a name outside the error-code grammar or longer than 64 bytes, a name listed twice, and any `PersonActions` on a `Public` or `GET` row.
 
 ### 5.2 Serve the HTTPS port and the HTTP port
 
@@ -247,7 +249,7 @@ An owner who types `http://<address>:<HTTP port>` because the reverse proxy is d
 [security standard rule 5.2][std] lists what the HTTP port serves, [security standard rule 4.5][std] lets a proxy on the app's host reach it from its address in the trusted-proxy set, and the client-address map of [security standard rule 5.4][std] sets `Secure` for a trusted peer only from its one `X-Forwarded-Proto: https` field, whatever the proxy's own hop used. From access v1.0.0-dev.24, access takes no credential over plain HTTP on any row, so an app leaves `Access.HTTPS` unset. [security standard rule 5.1][std] names access's remaining gap: `accesshttp` reads the session and device cookies before its own transport check, and its `authLogout` ends the session a plain request's cookie names. The HTTP port's answers above come before any route, so no plain request on the HTTP port reaches `accesshttp`. On the HTTPS port only a trusted proxy's request that counts as plain reaches it, and the edge proxy's duties of [security standard rule 4.5][std], setting `X-Forwarded-Proto` from its client's scheme and refusing a credential its client sends over plain HTTP, keep a credential out of such a request. Only access can close this gap, so the app does not work around it.
 
 - Rests on: [RFC 9110 section 7.2][rfc9110-host] for `Host`, and [RFC 7239 section 8.1][rfc7239] and [MDN on `X-Forwarded-Proto`][mdn-xfp] for a forwarded scheme being only as trustworthy as the peer that set it.
-- API: the forwarding header is read by go/httpserver's [`httpserver.ResolveClient`][ResolveClient], whose [`ClientResolution`][ClientResolution] reports `PeerTrusted` for a peer in the set and `ForwardedHTTPS` for a trusted peer's single `X-Forwarded-Proto: https` field, as [security standard rule 5.4][std] names; the app's client-address map of that rule turns them into `access.ClientAddr`'s `Secure`. The two-port listener that applies this treatment is also go/httpserver's, and this guide names its API once it ships. go/httpserver's [`SecurityHeaders`][SecurityHeaders] wraps every answer, so each carries `nosniff` and `Referrer-Policy` ([security standard rule 11.5][std]). On this release [`WithHSTS`][WithHSTS] makes it set `Strict-Transport-Security` on every answer it wraps, so the app wraps every answer with a `SecurityHeaders` built without `WithHSTS`, and only the answers to requests that count as HTTPS with a second one built with it.
+- API: the forwarding header is read by go/httpserver's [`httpserver.ResolveClient`][ResolveClient], whose [`ClientResolution`][ClientResolution] reports `PeerTrusted` for a peer in the set and `ForwardedHTTPS` for a trusted peer's single `X-Forwarded-Proto: https` field, as [security standard rule 5.4][std] names; the app's client-address map of that rule turns them into `access.ClientAddr`'s `Secure`. The two-port listener that applies this treatment is also go/httpserver's, and this guide names its API once it ships. httpwire's `Access` carries no HTTPS flag: access refuses a credential sent over plain HTTP on every row itself. go/httpserver's [`SecurityHeaders`][SecurityHeaders] wraps every answer, so each carries `nosniff` and `Referrer-Policy` ([security standard rule 11.5][std]). On this release [`WithHSTS`][WithHSTS] makes it set `Strict-Transport-Security` on every answer it wraps, so the app wraps every answer with a `SecurityHeaders` built without `WithHSTS`, and only the answers to requests that count as HTTPS with a second one built with it.
 
 ### 5.3 Complete a third party's return with a same-origin POST
 
@@ -332,8 +334,10 @@ Wire types, the request and response types of the rows, MUST live in a leaf pack
 
 wiregen reads registered types from source and cannot load `package main`, so the types must sit in an importable package, and `internal/` keeps them private to the module.
 
+An enum type MUST list its members in `Values() []string`, and a tagged union's struct MUST name its tag and each case's type in `Cases()`. The binder checks a value against them, answering the field codes `enum` (in a path, `invalid_path`) and `union`, and `Derive` refuses a `Values` or `Cases` its type cannot decode. The Go type and its methods are the only request check, and the document's `enum` and `oneOf` come from them.
+
 - Rests on: [Organizing a Go module][golayout] for `internal/`.
-- API: [`wiregen.Registry`][Registry].
+- API: [`wiregen.Registry`][Registry]. A `,string` integer member or an integer map key that is not one decimal spelling answers the field code `malformed`.
 
 ## 10. Clients outside the browser
 
@@ -410,11 +414,11 @@ A path segment would put two versions of one resource at two URLs, which breaks 
 
 ## 12. Held requests
 
-An app with `Held` rows, such as long polls, MUST pass `httpwire.WithHold` a hold that caps held requests per credential and in total, and refuses over the cap with `held_limit` (429). `httpwire.New` refuses such a table without one. An app with `Stream` rows MUST cap open streams per credential and in total. The guard is the target, and it lists `held_limit` in its codes; until the hold becomes a value of the request (below), the `Stream` handler counting against its own limit is the interim. httpwire caps keyed requests itself (2.4). How held requests and upgraded connections end at shutdown is the app's composition root's, outside this guide.
+An app with `Held` rows, such as long polls, MUST pass `httpwire.WithHold` a hold that caps held requests per credential and in total, and refuses over the cap with `held_limit` (429). `httpwire.New` refuses such a table without one. An app with `Stream` rows MUST cap open streams per credential and in total. The guard counts open streams, refuses past the cap with `held_limit` and lists it in its `Codes`. httpwire counts no held requests and no streams itself. How held requests and upgraded connections end at shutdown is the app's composition root's, outside this guide.
 
 Each held request and each open stream keeps a connection and a goroutine open, so one credential with no cap could take them all.
 
-- API: [`Endpoint.Held`][Endpoint.Held] and [`httpwire.WithHold`][WithHold]. On this release the hold is a `func(http.Handler) http.Handler` wrapper, and it also wraps a keyed resend that waits on its first run. From the response-ownership tag it is a function of the request that returns a release function or a refusal: it never writes, and httpwire calls the release once when the request ends. Until that tag the `Stream` handler counts against its own limit and answers `held_limit`, which every `Stream` row's union already lists.
+- API: [`Endpoint.Held`][Endpoint.Held] and [`httpwire.WithHold`][WithHold]. The hold is a function of the request that returns a release function or a refusal: it never writes, the binder writes its refusal, and httpwire calls the release once when the request ends. It counts per credential from `PrincipalOf(r.Context()).Credential()`. Only a `Held` row publishes `held_limit`; a `Stream` row's guard lists it in its `Codes`.
 
 ## 13. Testing
 
@@ -447,7 +451,7 @@ The app's tests MUST run `httpwiretest.Contract` against each table and `httpwir
 
 They catch a row whose answers leave its shapes, and a sentinel with no code, before the binary is built.
 
-On this release `Contract` also fails every write row that is not `Keyed` and whose union holds `outcome_unknown`, which the unkeyed row of 2.3 whose store commit is unknown does. The response-ownership tag drops that check. Until the app adopts it, the app runs `Contract` against each table that holds no such row; a table that does hold one keeps its other rows' shape checks through 13.2's built-binary cases, which drive every row.
+An unkeyed write whose store commit is unknown answers `outcome_unknown` through its owner (2.3), and `Contract` passes it.
 
 - API: [`httpwiretest.Contract`][Contract], [`httpwiretest.Sentinels`][Sentinels].
 
@@ -460,7 +464,7 @@ On this release `Contract` also fails every write row that is not `Keyed` and wh
 - A replay record is bound to the credential identity, row, key and request, each key and session is named by its id prefixed by its kind, never a secret, a resend passes the guard, class and scope and expected-account checks before a replay, a kept answer is a receipt or a kept refusal, object access that must end inside the window ends by revoking the credential or its scope, and no `ShownOnce` row is keyed (2.4).
 - An outside write whose repeat makes a second effect commits its intent before dispatch, never dispatches it twice, answers `outcome_unknown` on a keyed row or after an unknown store commit, or records an unresolved state on its own row or job when it cannot tell, and resumes from committed state after a restart (2.3).
 - Each owner package declares its own codes and imports neither `internal/wirespec` nor `internal/wire` (3.1).
-- Each row lists the owners it reaches, a store outage reaches the wire through `Owners` from the response-ownership tag, and through `WithOutage` before it, every retryable 503 the app's own code answers carries its `Retry-After`, set through `Error.RetryAfter` on this release, the two `WithOutage` answers carry none until the response-ownership tag, and the tests check `Retry-After` on every retryable 503 the rows can answer (3.2). The app has one catalog (3.3).
+- Each row lists the owners it reaches, a store outage reaches the wire through `Owners`, every retryable 503 the app's own code answers has its delay in its catalog entry, and the tests check `Retry-After` on every retryable 503 the rows can answer (3.2). The app has one catalog, built in one `NewCatalog` call (3.3).
 - Refusals are read with `DecodeEnvelope`, no client branches on `message`, a code that carries facts declares its detail type, and the web UI words each code itself (3.4, 3.5).
 - Each write states what a repeat can change (4.1) and is safe by shape unless 4.3 keys it, and a job start is keyed as its kind declares (4.2, 4.3). A save under a revision compares `Call.IfMatch` in its transaction and answers `stale_version` (4.2).
 - No client resends a write automatically beyond 10.2's one retry, and a "may have run" write is shown once (4.4).
@@ -478,10 +482,10 @@ On this release `Contract` also fails every write row that is not `Keyed` and wh
 - A Go client of keyed writes follows the nine steps of 10.2, sends `Wire-Version`, checks the HTTPS destination before attaching a credential, and retries at most once before any answer.
 - An editable browser view is bound to its account and sends `Account-Expect` on every write, a no-session client sends `Account-Expect: ""` on a credential-setting row and a key client sends none, the CLI and other clients the app ships send their version in the client header, and an app with clients it does not ship never requires that header (10.3).
 - A second API is a second table with its own document, its version is never a path segment though a fixed prefix may stay, and an upgrade is a row whose handler owns its handshake, `426` and shutdown (11).
-- An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard or, until the hold is a value of the request, in its handler (12).
+- An app with `Held` rows caps them per credential and in total through `WithHold`, and an app with `Stream` rows caps open streams per credential and in total, in its guard (12).
 - The coverage table covers every feature, screen, CLI command and endpoint by table and row, with every allowed principal exercised (13.1).
 - The tests drive the built binary with each entry's principal and transport and assert each answer's status, media type, headers and body rule, and offline commands run with the app stopped (13.2).
-- The tests run `Contract` on each table, except a table with an unkeyed `outcome_unknown` row until the response-ownership tag, and `Sentinels` in each owner package (13.3).
+- The tests run `Contract` on each table and `Sentinels` in each owner package (13.3).
 
 [std]: https://github.com/cplieger/access/blob/7dfd6f6/docs/app-security-standard.md
 [jobs]: https://github.com/cplieger/go/blob/dev/scheduler/docs/app-jobs.md
@@ -539,7 +543,6 @@ On this release `Contract` also fails every write row that is not `Keyed` and wh
 [New]: https://pkg.go.dev/github.com/cplieger/go/httpwire#New
 [Derive]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Derive
 [WithSchema]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithSchema
-[WithCredential]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithCredential
 [Bind]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Bind
 [BindProducer]: https://pkg.go.dev/github.com/cplieger/go/httpwire#BindProducer
 [BindStream]: https://pkg.go.dev/github.com/cplieger/go/httpwire#BindStream
@@ -551,14 +554,10 @@ On this release `Contract` also fails every write row that is not `Keyed` and wh
 [Error]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Error
 [Catalog]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog
 [NewCatalog]: https://pkg.go.dev/github.com/cplieger/go/httpwire#NewCatalog
-[CatalogAdd]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog.Add
-[CatalogAddOwned]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog.AddOwned
-[SetRemediation]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog.SetRemediation
+[Spec]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Spec
 [WriteError]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Catalog.WriteError
-[SetDetail]: https://pkg.go.dev/github.com/cplieger/go/httpwire#SetDetail
 [Envelope]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Envelope
 [DecodeEnvelope]: https://pkg.go.dev/github.com/cplieger/go/httpwire#DecodeEnvelope
-[Tag]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Tag
 [WireVersion]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WireVersion
 [PolicyOf]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PolicyOf
 [KeepAnswer]: https://pkg.go.dev/github.com/cplieger/go/httpwire#KeepAnswer
@@ -566,14 +565,16 @@ On this release `Contract` also fails every write row that is not `Keyed` and wh
 [WithIdempotency]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithIdempotency
 [Access]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Access
 [Class]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Class
+[Guard]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Guard
+[PersonGuard]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PersonGuard
+[Principal]: https://pkg.go.dev/github.com/cplieger/go/httpwire#Principal
+[PrincipalOf]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PrincipalOf
 [RequirePerson]: https://pkg.go.dev/github.com/cplieger/go/httpwire#RequirePerson
-[PersonSecretRetarget]: https://pkg.go.dev/github.com/cplieger/go/httpwire#PersonSecretRetarget
 [ClientFloor]: https://pkg.go.dev/github.com/cplieger/go/httpwire#ClientFloor
 [WithClientFloor]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithClientFloor
 [WithHold]: https://pkg.go.dev/github.com/cplieger/go/httpwire#WithHold
 [Contract]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Contract
 [Sentinels]: https://pkg.go.dev/github.com/cplieger/go/httpwire/httpwiretest#Sentinels
-[CodeSpec]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#CodeSpec
 [httpserverNew]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#New
 [ResolveClient]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#ResolveClient
 [ClientResolution]: https://pkg.go.dev/github.com/cplieger/go/httpserver/v2#ClientResolution

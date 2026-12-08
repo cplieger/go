@@ -98,8 +98,9 @@ func (rep *hintReport) reported() (string, bool) {
 }
 
 // SetsCredential reports whether ctx is the one a SetsCredential row's
-// producer was handed, during its run: the only place a credential cookie
-// may be written.
+// producer was handed, during its run. httpwire does not see cookie
+// writes: a cookie writer, such as access's, refuses a credential cookie
+// when it reports false.
 func SetsCredential(ctx context.Context) bool { return reportIn(ctx).isOpen() }
 
 // SetAccountHint names hint, "" when signed out, as the account a

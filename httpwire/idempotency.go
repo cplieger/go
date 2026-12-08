@@ -14,8 +14,10 @@ import (
 )
 
 // IdempotencyKey is the slot a kept answer is held under: the key one
-// credential sent on one row. Credential is a non-secret identifier
-// namespaced by its kind (session:, key:), never token or key material.
+// credential sent on one row. Credential is the admitted principal's, as
+// the guard gave it; the store keeps it as written, so the guard owes a
+// non-secret id namespaced by its kind (session:, key:), never token or
+// key material.
 type IdempotencyKey struct {
 	Credential string
 	Row        string

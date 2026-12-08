@@ -171,10 +171,12 @@ func scopeOf(ctx context.Context) *scope {
 }
 
 // Seal seals payload, at most 1,024 bytes, under WithSealer's sealer until
-// ttl from now, bound to purpose and PrincipalOf(ctx).Credential(), so only that
-// credential opens it. It refuses a Public row, where a handle would come
-// back from anyone, and wraps sealed's refusals (sealed.ErrShortTTL,
-// sealed.ErrNoKey, which the row answers internal_error).
+// ttl from now, under a purpose naming purpose and the principal's
+// credential. Open rebuilds the purpose from its own caller's credential,
+// so another credential's Open fails sealed's purpose check. It refuses a
+// Public row, where a handle would come back from anyone, and wraps
+// sealed's refusals (sealed.ErrShortTTL, sealed.ErrNoKey, which the row
+// answers internal_error).
 func Seal(ctx context.Context, purpose string, payload []byte, ttl time.Duration) (string, error) {
 	s := scopeOf(ctx)
 	switch {
