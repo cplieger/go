@@ -22,11 +22,14 @@ This page maps each job to the filesafe call that does it and lists every option
 | Re-check a directory you hold open as an `os.Root` (not on Windows) | `CheckPrivateDirInRoot` |
 | Let one process at a time work on a file (not on Windows) | `AcquireLease`, or `TryLease` to give up at once |
 | Let many readers in while no writer holds the file (not on Windows) | `AcquireSharedLease`, or `TrySharedLease` to give up at once |
+| Hold any of those four on a directory you pinned with `os.OpenRoot` (Linux only) | `AcquireLeaseInRoot`, `TryLeaseInRoot`, `AcquireSharedLeaseInRoot`, `TrySharedLeaseInRoot` |
 | Check that a directory takes writes before relying on it | `ProbeWritable`, `ProbeWritableInRoot` |
 | Reclaim temp files left by a crash | `CleanupStaleTemps`, `CleanupStaleTempsInRoot` |
+| Flush a directory you filled through another library, so its new names survive a crash | `SyncDir`, or `SyncDirInRoot` inside a tree |
 | Name your own file so the sweeps reclaim it | `TempName`, `IsPackageTemp` |
 | Tell whether a cached file changed on disk | `Identify`, then `FileIdentity.Matches` |
 | Accept or refuse a configured path before writing to it | `ValidatePath` |
+| Say which path, name or component a filesafe error refused | `FailedName`, or `errors.As` for `*NameError` and the other typed errors |
 
 Every write returns `(Result, error)`. [Durability and errors](durability.md) explains both values.
 
@@ -36,7 +39,7 @@ Every write returns `(Result, error)`. [Durability and errors](durability.md) ex
 
 ## Writing incrementally
 
-`NewPendingFile` opens a temp file in the target's directory. `PendingFile` embeds `*os.File`, so `io.Writer`, `io.ReaderFrom` and `fmt.Fprintf` all work on it. `Name()` reports the temp's path, so another tool can inspect the staged file before it is published.
+`NewPendingFile` opens a temp file in the target's directory. `PendingFile` embeds `*os.File`, so `io.Writer`, `io.ReaderFrom` and `fmt.Fprintf` all work on it. `Name()` reports the temp's path, so another tool can inspect the staged file before it is published. `Write`, `WriteString`, `ReadFrom`, `Truncate`, `Close` and `Cleanup` are `PendingFile`'s own and return filesafe's errors, with no path in the message. Every other method, such as `WriteAt`, `Seek`, `Stat`, `Sync` or `Chmod`, is the embedded `*os.File`'s, and its error is the standard library's `*fs.PathError`, which names the temp's path.
 
 `Commit` runs the same sync and rename as `WriteFile`. Calling it again returns the first result. After `Cleanup` it returns `ErrAborted`. `Cleanup` closes and removes the temp, does nothing after `Commit`, and is safe to `defer` right after `NewPendingFile`. `Close` aborts an uncommitted write as `Cleanup` does, so a deferred `Close` is safe too. `File.Close` closes only the descriptor and makes `Commit` fail.
 
@@ -71,9 +74,15 @@ It returns nil for an acceptable path. Otherwise it returns the error the write 
 
 `filepath.IsAbs` is a different rule. It accepts `"/tmp/a\x00b"`, which every write here refuses. `ValidatePath` reads nothing on the filesystem, so the path need not exist and nil does not promise a write will succeed. [`ProbeWritable`](temp-files.md#probing-a-directory) answers that by writing. An absolute path is not confined to any tree either, as [Confinement](confinement.md#the-path-check-is-not-containment) explains.
 
+## Reading what a refusal was about
+
+No filesafe message holds the path, the root-relative name or the path component it refused. `FailedName(err)` names it, and reports whether the error holds one. It reads `*NameError`, `*WriteError` and the five typed refusals alike.
+
+`errors.As` for the type you want gives the same name plus that check's own diagnostic, such as the mode it read or both uids it compared. The cause stays in the chain either way, so `errors.Is(err, fs.ErrPermission)` and `errors.As(err, &errno)` still answer. [Durability and errors](durability.md#errors) lists every type and its fields.
+
 ## Options
 
-Writes and probes take `WriteOption` values, sweeps take `SweepOption` values and `EnsurePrivateDir` takes `PrivateDirOption` values. `WithLogger` is an `Option`, which every one of them accepts. An option passed to a call it does not configure does not compile. A probe does what a write does, so give it the options of the write it stands in for.
+Writes and probes take `WriteOption` values, sweeps take `SweepOption` values and `EnsurePrivateDir` takes `PrivateDirOption` values. `SyncDir` and `SyncDirInRoot` take `SyncDirOption`, which is `Option`. `WithLogger` is an `Option`, so every one of these calls accepts it, and it is the only option the two `SyncDir` forms take. An option passed to a call it does not configure does not compile. A probe does what a write does, so give it the options of the write it stands in for.
 
 | Option | Applies to | Effect |
 | --- | --- | --- |

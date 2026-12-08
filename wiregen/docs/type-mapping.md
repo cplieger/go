@@ -4,7 +4,7 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 
 ## Field rules
 
-- A registered type is a struct or a named map (see [Named maps](#named-maps)), or an instantiation of a generic one (see [Generic types](#generic-types)). Register an enum with `StringEnum` or `TextEnum`, and a type wiregen cannot read with a mapping.
+- A registered type is a struct or a named map (see [Named maps](#named-maps)), or an instantiation of a generic one (see [Generic types](#generic-types)). Every struct or named map a registered type, row, event or union reaches through its fields, at any depth, is generated as if registered, so `Types` lists only the roots nothing else reaches. Register an enum with `StringEnum` or `TextEnum`.
 - Doc comments on registered structs and their fields become `/** ... */` JSDoc on the generated interfaces and union cases. The text is go/ast's (`CommentGroup.Text`), so tool directive lines are left out by Go's own rule (`//go:generate`, `//nolint:...`, `//deadset:ignore ...`, `//line`, `//export`), and so are the space forms `// nolint` and `// #nosec` that linters also read. A `//` paragraph break becomes a blank JSDoc line, and a field's JSDoc is indented with the field.
 - Unexported fields are skipped, as `encoding/json` skips them. An embedded struct, exported or not, is flattened with the promotion rules of `encoding/json`: the shallowest field wins, a tagged field beats an untagged one at the same depth, and a field reached through two sibling embeds at the same depth is dropped as ambiguous.
 - A field with no `json` tag takes the name `encoding/json` gives it, its Go name. With `WithRequireJSONTags(true)` such a field is a generation error naming its path. A tag name may hold letters, digits, spaces and the punctuation `!#$%&()*+-./:;<=>?@[]^_{|}~`.
@@ -26,12 +26,11 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 
 - a `time.Duration`, which `encoding/json` writes as integer nanoseconds. Send an `int64` of milliseconds instead, named with an `_ms` suffix.
 - an interface or `any`, named or not. Use `json.RawMessage`.
-- an inline anonymous struct. Declare and register a named struct.
-- a named struct that is neither registered nor mapped.
-- a type implementing `json.Marshaler`, whose output can take any shape, unless it is mapped.
+- an inline anonymous struct. Declare a named struct.
+- a type implementing `json.Marshaler`, whose output can take any shape. Send a plain wire type of your own instead, converted at the handler; `time.Time` and `json.RawMessage`, which wiregen reads itself, are not refused.
 - a type with a pointer-receiver `MarshalText`, which `encoding/json` calls only for addressable values, so one field encodes two ways.
-- a registered struct implementing `json.Marshaler` or `encoding.TextMarshaler`, through its own methods or promoted ones such as an embedded `time.Time`'s, since `encoding/json` writes the marshaler's output and not its fields. Map it instead.
-- the `,string` option on a field it does not apply to, which `encoding/json` ignores, on a mapped type, whose mapping states a wire form the option rewrites, or on a bounded type, whose bounds do not describe the text.
+- a registered struct implementing `json.Marshaler` or `encoding.TextMarshaler`, through its own methods or promoted ones such as an embedded `time.Time`'s, since `encoding/json` writes the marshaler's output and not its fields. Drop the method, or send a plain wire type of your own.
+- the `,string` option on a field it does not apply to, which `encoding/json` ignores, or on a bounded type, whose bounds do not describe the text.
 - a tag name with a character outside the set above, such as a backslash, a quote or `€`, which the Go releases' `encoding/json` implementations read differently.
 - a fixed-size array, a channel, a function, a complex number or an `unsafe.Pointer`.
 - a map whose key is not a string, an integer or an `encoding.TextMarshaler`.
@@ -42,16 +41,16 @@ This page states how wiregen turns each Go type into TypeScript, a decoder and a
 In a type an endpoint's `Request`, `Params` or `Query` carries, or one those reach, it also refuses a field `encoding/json` cannot decode into:
 
 - a field promoted through an embedded pointer to an unexported struct, which `encoding/json` cannot allocate.
-- a type implementing `json.Marshaler` without `json.Unmarshaler`, or `encoding.TextMarshaler` without `encoding.TextUnmarshaler`, mapped or not. A `TextEnum` in a request needs `UnmarshalText` on its pointer.
+- a type implementing `json.Marshaler` without `json.Unmarshaler`, or `encoding.TextMarshaler` without `encoding.TextUnmarshaler`. A `TextEnum` in a request needs `UnmarshalText` on its pointer.
 - a map key implementing `encoding.TextMarshaler` without `encoding.TextUnmarshaler`, unless it is a string, which is written and read as its string either way.
 - a map key written in one form and read back in another: an integer key with `MarshalText` and no `UnmarshalText`, an integer key with only a pointer `UnmarshalText`, and a string key with both, which is written as its string but read through `UnmarshalText`.
-- a type with no `MarshalJSON` or `MarshalText` whose pointer has `UnmarshalText` and no `UnmarshalJSON`, unless its underlying type is a string or a mapping replaces its wire form: `encoding/json` reads it only from a JSON string, through `UnmarshalText`, which need not read what it writes, whether an object, array, number, boolean, a `[]byte`'s base64 or a `,string` field's text.
+- a type with no `MarshalJSON` or `MarshalText` whose pointer has `UnmarshalText` and no `UnmarshalJSON`, unless its underlying type is a string: `encoding/json` reads it only from a JSON string, through `UnmarshalText`, which need not read what it writes, whether an object, array, number, boolean, a `[]byte`'s base64 or a `,string` field's text.
 
 The rules apply at any depth of slices and maps.
 
 ## Enums
 
-An enum is registered by its type, and its members are the constants of exactly that type declared in the type's own package, in source order. The package is loaded whether or not a registered struct lives there.
+An enum is registered by its type, and its members are the constants of exactly that type declared in the type's own package, in source order: by file name, then position in the file, both the file's own, so a `//line` directive moves no member. The package is loaded whether or not a registered struct lives there.
 
 - `StringEnum[T]()` registers a string type, whose members are the constants' values.
 - `TextEnum[T]()` registers a `uint8` type with a `MarshalText` method, whose members are the names `MarshalText` gives the constants. A constant `MarshalText` refuses, such as an unnamed zero, is no member.
@@ -93,13 +92,13 @@ A pointer-receiver bound method, one whose body is not a single return of consta
 
 The decoders follow what `encoding/json` writes:
 
-- An optional field reads an absent key or `null` as absent. A mapped decoder is never called on either.
-- A required field is refused when its key is absent, and the error names the field's path. A field mapped with a `Decoder` leaves that check to the `Decoder`.
+- An optional field reads an absent key or `null` as absent.
+- A required field is refused when its key is absent, and the error names the field's path.
 - A required pointer field reads `null` as `null`, its key still refused absent.
 - A required slice or map with no pointer above it reads `null` as `[]` or `{}`, and a required `[]byte` reads it as `""`, unless a `Count` lower bound refuses it.
 - An array response, a success with `Array` set, reads a `null` body as `[]`, as `encoding/json` writes a handler's nil slice.
 - A pointer element of a slice or map reads `null` as `null`. Any other nil element reads as empty, as a required field does.
-- A `json.RawMessage` field, required or optional, passes `null` through as data. A required field mapped with no `Decoder` passes it through too.
+- A `json.RawMessage` field, required or optional, passes `null` through as data.
 - A decoder reads only the object's own properties: a key such as `constructor` that every JavaScript object inherits is absent unless the JSON sends it, and a `__proto__` key, in a map or as a field, is kept as an own property.
 
 The OpenAPI schemas say the same thing in each direction:
@@ -107,6 +106,7 @@ The OpenAPI schemas say the same thing in each direction:
 - A response field is required unless `encoding/json` can leave it out: `omitzero`, `omitempty` on a type it can find empty, or a field promoted through an embedded pointer. A request field is also optional when it is a pointer, as the decoder leaves it nil. The TypeScript interface is one type for both directions and follows the response rule, so a request body built in TypeScript sets each pointer key with no omit option, to `null` for none.
 - A response field is nullable, `{"type": [T, "null"]}` or an `anyOf` with `null` around a `$ref`, when `encoding/json` can write `null` for it: a nil pointer or collection no omit option drops, or anything nil under a non-nil pointer, such as a `*[]string` holding a nil slice or a `**T` holding a nil `*T`. A request field is nullable when it is a pointer, slice, map or `[]byte`, since `null` decodes to nil. A `Count` lower bound of 1 or more makes a collection with no pointer above it never nullable.
 - An array response's schema admits `null` beside the array, for the same nil slice.
+- A struct's component states `additionalProperties: false`, so a validator refuses a member the struct lacks, as httpwire's binder does for a request body and its checked answers do for a detail. JSON Schema 2020-12 (section 10.3.2.3) reads an object with no `additionalProperties` as open. A named map's component keeps its value schema there.
 - A type whose two schemas differ gets two components, the request one suffixed `Input`, and the document references each in its own direction. A registered type no endpoint reaches is documented in its response form, and so is every type its fields name.
 
 ## Unions
@@ -144,7 +144,7 @@ wiregen.Union{
   ```
 
 - `decodeTiming` reads the tag, refuses a present field another case owns, and decodes the case's fields.
-- The document carries a `oneOf` with a `discriminator` over one closed component per case, `Timing.shift` say, each with `additionalProperties: false`.
+- The document carries a `oneOf` with a `discriminator` over one closed component per case, `Timing.shift` say.
 
 A union whose tag also selects the type of a `json.RawMessage` field names it in `Payload`, and maps every case to that field's type in `PayloadTypes`, the zero `Type` for a case with no payload:
 
@@ -182,7 +182,7 @@ wiregen.Union{
 }
 ```
 
-In a case that lists it, the field is present and not `null`, in both directions. A `json.RawMessage` other than the payload is only present, since its `null` is data, while a listed payload is decoded as its case's type and so is never `null`. The case's TS member has no `?`, the decoder refuses the field absent, and the case's component lists it in `required`. The decoder also refuses `null` and the schema drops it, except for that `json.RawMessage`, whose schema stays the open schema. A field whose type has a `Mapping` with a `Decoder` hands absence and `null` to that decoder; one with no `Decoder` is only checked present. Every other case keeps the field's own rule, `stored?:` in the unchanged case above. The Go side does not change, so the server must write the field in every case that lists it. `Generate` refuses a `Required` key that is no case, a field the case does not carry, the payload in a case with no payload type, a field listed twice, the tag or a field every case already sends and never as `null`, and a union whose every case requires a field that leads back to it, which no finite value fills.
+In a case that lists it, the field is present and not `null`, in both directions. A `json.RawMessage` other than the payload is only present, since its `null` is data, while a listed payload is decoded as its case's type and so is never `null`. The case's TS member has no `?`, the decoder refuses the field absent, and the case's component lists it in `required`. The decoder also refuses `null` and the schema drops it, except for that `json.RawMessage`, whose schema stays the open schema. Every other case keeps the field's own rule, `stored?:` in the unchanged case above. The Go side does not change, so the server must write the field in every case that lists it. `Generate` refuses a `Required` key that is no case, a field the case does not carry, the payload in a case with no payload type, a field listed twice, the tag or a field every case already sends and never as `null`, and a union whose every case requires a field that leads back to it, which no finite value fills.
 
 ## Named maps
 
@@ -191,7 +191,7 @@ A registered named map type, `type Settings map[string]json.RawMessage`, is a bo
 - The types file carries `export type Settings = { [key: string]: unknown };`, with the type's doc comment.
 - The decoder refuses a body that is not an object and decodes each value with the value's decoder. `null` reads as `{}`, as for a map field, because encoding/json writes a nil map as `null`.
 - The OpenAPI component is `{"type": "object", "additionalProperties": <the value's schema>}`, with a separate request form when the value's schema differs by direction. A body, field or element of the map admits `null` where encoding/json writes or reads a nil map as `null`. An `omitempty` field of the map admits it only in a request form, since encoding/json never writes it as `null`; an `omitempty` pointer to the map admits it in a response too, because a non-nil pointer to a nil map is written as `null`.
-- A field whose type is a registered named map references it by name, as a field of a registered struct does: its TypeScript alias, its decoder, its `$ref` and its arbitrary, with a map field's null rule. That is also how a named map reaches itself, `type Tree map[string]Tree`. An unregistered named map or slice that reaches itself is refused, since it would be planned inline without end: register the map, or route a slice's cycle through a registered struct or named map. Two nested instances of one unregistered generic map or slice type, such as `G[G[int]]`, are two types and plan inline.
+- A field whose type is a named map references it by name, as a field of a struct does: its TypeScript alias, its decoder, its `$ref` and its arbitrary, with a map field's null rule. A named map a field reaches is generated as if listed in `Types`. That is also how a named map reaches itself, `type Tree map[string]Tree`. A named slice that reaches itself is refused, since it would be planned inline without end: route its cycle through a struct or named map. Two nested instances of one generic map type, such as `G[G[int]]`, are two types, `G_G_int` and `G_int`; two of a generic slice, `GL[GL[string]]`, plan inline as `string[][]`.
 
 A union or an endpoint's `Params` or `Query` cannot be a named map, because both need a struct's fields.
 
@@ -208,14 +208,13 @@ Its name is the generic type's name followed by each type argument's name, in or
 | `Pair[string, Peer]` | `Pair_string_Peer` |
 | `List[List[Peer]]` | `List_List_Peer` |
 
-A registered type argument contributes its bare Go name, a builtin its predeclared name, with `byte` and `rune` spelled `uint8` and `int32` as Go's `reflect` spells them, and an instantiation its own name. That name stands wherever a type's bare Go name does: the TypeScript type, the decoder `decodeList_Peer`, the components `List_Peer` and `List_PeerInput`, the decoder's error path `$.list_peer`, the deadset edge `wiregen/List_Peer`, and the keys of `TSNameOverride` and `PathNameOverride`. `TSNameOverride["List_Peer"]` gives the TypeScript type another name.
+A registered type argument contributes its bare Go name, a builtin its predeclared name, with `byte` and `rune` spelled `uint8` and `int32` as Go's `reflect` spells them, and an instantiation its own name. That name stands wherever a type's bare Go name does: the TypeScript type, the decoder `decodeList_Peer`, the components `List_Peer` and `List_PeerInput`, the decoder's error path `$.list_peer` and the deadset edge `wiregen/List_Peer`.
 
 The name joins Go names with `_`, so it is a valid TypeScript identifier and edge identifier. An OpenAPI component name must also hold only ASCII letters, digits, `.`, `-` and `_`, so a non-ASCII Go name in it, as in `List[Maß]`, is refused when OpenAPI files are written ([Identifiers](#identifiers)). The name depends only on Go names, so every run derives the same one. The `_` separator keeps it apart from an ordinary Go name such as `ListPeer`, and since Go names rarely hold `_`, two types rarely derive one name. When they do, `Generate` refuses both, naming each Go type: two instantiations such as `Pair[A_B, C]` and `Pair[A, B_C]`, or an instantiation and a registered type or enum whose name it takes, such as a struct named `List_Peer` in any package.
 
-- Each type argument is a builtin (`string`, `bool`, an integer or a float type) or a registered type: a struct, a named map, an enum or a registered instantiation. Any other argument, such as `*Peer`, `[]Peer`, `any`, `time.Time`, an unregistered struct or an unregistered instantiation, is refused with an error naming it; declare and register a named type in its place.
+- Each type argument is a builtin (`string`, `bool`, an integer or a float type) or a named type: a struct, a named map, an enum or an instantiation, generated as if listed. Any other argument, such as `*Peer`, `[]Peer`, `any` or `time.Time`, is refused with an error naming it; declare a named type in its place. An argument of an enum type that is not registered is a plain `string`, as such a field is.
 - An instantiation's fields follow the [field rules](#field-rules) with each type parameter read as its argument: in `Slot[Peer]`, a `Val *T` field with no omit option is `val: Peer | null`, and a `wiregen:"const=slot"` field is `kind: "slot"`.
-- A field whose type is a registered instantiation references it by name, as a field of a registered struct does. A field whose type is an unregistered instantiation of a generic struct is refused, and one of a generic named map or slice is planned inline, as [Named maps](#named-maps) describes.
-- A `Mappings` key names one instantiation or every instantiation of a generic type ([Mappings](#mappings)).
+- A field whose type is an instantiation of a generic struct or named map references it by name, as a field of a struct does, and the instantiation is generated as if listed; one of a generic slice is planned inline, as [Named maps](#named-maps) describes.
 - An instantiation that reaches itself, such as `Tree[int]` with a `Kids []Tree[T]` field, references its own type, `kids: Tree_int[]`, as a registered struct that reaches itself does.
 - The type's and fields' doc comments come from the generic declaration, and its deadset edges pair each instantiation with that declaration: `wiregen/List_Peer` provides `List` and `wiregen/List_Peer/Items` provides `List.Items`, as deadset records a generic type's fields on its declaration.
 
@@ -227,42 +226,20 @@ Register the instantiation itself when it is the whole body, as a cursor page `L
 
 A registry with a `Table` generates the httpwire types its rows reach:
 
-- `Envelope`, every error response's body, with `FieldError` and `Upstream`, the optional `upstream` member naming the service behind a failure.
+- `Envelope`, every error response's body, with `FieldError`, its optional `range` (`FieldRange`, whose `of` is the `RangeUnit` enum) and `Upstream`, the optional `upstream` member naming the service behind a failure.
 - `List[T]`, a list row's answer, under its derived name (`List_Note`): `items`, `offset` and `total` required, `next_cursor` and `prev_cursor` optional strings.
 - `Page`, embedded in a list row's `Query`, flattened to its two parameters: `cursor`, an optional string of at most 1,416 bytes with no pattern, and `limit`, an optional integer from 1 to 200, each bound read from `Cursor`'s and `Limit`'s methods.
 - `Tag`, a `TextMarshaler`, so a field of it is a string with no pattern; an `IfMatch` row's function takes it back as its `ifMatch` argument.
 
-`Envelope`, `FieldError`, `Upstream` and each `List` instantiation are types and components under those names, keyed by bare name as every registered type is, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type.
-
-## Mappings
-
-`Registry.Mappings` gives a Go type the consumer's own wire form, in place of wiregen's reading of it. It is keyed by full `importpath.Type`, such as `".../uuid.UUID"`:
-
-```go
-r.Mappings = map[string]wiregen.Mapping{
-    "example.com/app/id.UUID": {
-        TS:      "string",
-        Decoder: "reqStr",
-        Schema:  map[string]any{"type": "string", "format": "uuid"},
-    },
-}
-```
-
-- `TS` is the TypeScript type expression.
-- `Decoder` is a TypeScript expression called as `(obj, key, path)` that returns the field's value or throws. An empty one casts the value unchecked, `null` included, once a required field is checked present. The validators module's helpers, such as `reqStr`, are in scope.
-- `Schema` is the value's JSON Schema, required when an OpenAPI document is written. A `$ref` in it must be a string whose JSON pointer ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)) names something in the document, such as `#/components/schemas/Item`. `Generate` refuses one that does not, or that points into another document.
-
-A key may name a type alias or the type it resolves to, and both work. `go/types` resolves an alias past its own name, and the standard library re-homes types behind aliases: `json.RawMessage` is an alias for `encoding/json/jsontext.Value` from Go 1.27, so either key keeps a mapping in force across a toolchain upgrade. Set one of the two: when both are set, the alias's key applies and the other, reached by no other field, is refused.
-
-A key may name one instantiation of a generic type, spelled as `Generate`'s errors spell it, `"example.com/wire.List[example.com/wire.Peer]"`, or the generic type, `"example.com/wire.List"`, which maps every instantiation no key of the first form names.
+`Envelope`, `FieldError`, `FieldRange`, `RangeUnit`, `Upstream` and each `List` instantiation are types and components under those names, keyed by bare name as every registered type is, so an app type that takes one, such as its own `Envelope` or a `List` of the same element, is refused naming both: rename the app's type.
 
 ## Identifiers
 
-Every generated identifier is valid TypeScript. The struct and enum name overrides are cleaned to a valid identifier, with a safe fallback when nothing valid is left.
+Every generated identifier is valid TypeScript.
 
-The generated modules import one another, so every name they bind shares one namespace: each type's and enum's TypeScript name, each decoder (`decode<Name>`), each enum's member list (`<NAME>S`), each arbitrary, each endpoint's bindings, the validators module's exports, the types module's `ENUM_VALUES`, and the fixed exports of the events, client and arbitraries modules (the client's include `ENDPOINTS`, `ClientResult`, `ClientOpts`, `KeyedOpts` and the transport types it imports, `Expect`, `KeyedResult`, `ActionState`, `Prepared`, `ConditionalSpec` and `NotModified`, and with a table `ERROR_CODES`, `KINDS`, `LOGGED_SOURCES`, `CHANGES` and `FEED_VERSION`, beside the `WIRE_VERSION` of any run writing a document). `Generate` refuses two of them with one name before writing anything. Rename one through `TSNameOverride` or `EnumTSNameOverride`. The generated code names every global it uses through `globalThis`, such as `globalThis.Object`, so a type may take a global's name. A keyword, a predefined type name such as `string`, `undefined` or `globalThis` takes the suffix `Val` as a type name and is refused as an endpoint's TypeScript name.
+The generated modules import one another, so every name they bind shares one namespace: each type's and enum's TypeScript name, each decoder (`decode<Name>`), each enum's member list (`<NAME>S`), each arbitrary, each endpoint's bindings (a conditional row's `<name>Request` among them), the validators module's exports, the types module's `ENUM_VALUES`, and the fixed exports of the events, client and arbitraries modules (the client's include `ENDPOINTS`, `ClientResult`, `ClientOpts` and the transport types it imports, `ConditionalSpec` and `NotModified`, and with a table `ERROR_CODES`, `KINDS`, `LOGGED_SOURCES`, `CHANGES` and `FEED_VERSION`, beside the `WIRE_VERSION` of any run writing a document). `Generate` refuses two of them with one name before writing anything. A type or enum takes its Go name in TypeScript, so rename one of the Go types. The generated code names every global it uses through `globalThis`, such as `globalThis.Object`, so a type may take a global's name. A keyword, a predefined type name such as `string`, `undefined` or `globalThis`, or a decoder local (`o`, `out`, `v`) is refused as a type's, an enum's or an endpoint's TypeScript name.
 
-An OpenAPI component name holds only ASCII letters, digits, `.`, `-` and `_`, as [OpenAPI's Components Object](https://spec.openapis.org/oas/v3.1.0#components-object) requires, so when OpenAPI files are written `Generate` refuses a type or enum whose TypeScript name holds any other character, such as `Maß`. Rename it through `TSNameOverride` or `EnumTSNameOverride`.
+An OpenAPI component name holds only ASCII letters, digits, `.`, `-` and `_`, as [OpenAPI's Components Object](https://spec.openapis.org/oas/v3.1.0#components-object) requires, so when OpenAPI files are written `Generate` refuses a type or enum whose TypeScript name holds any other character, such as `Maß`. Rename the Go type.
 
 A JSON key that is not a valid identifier, such as `content-type`, is emitted as a quoted property and read with bracket access, `out["content-type"]`.
 
@@ -271,5 +248,5 @@ A JSON key that is not a valid identifier, such as `content-type`, is emitted as
 | Feature | Reason |
 | --- | --- |
 | A generic type itself | Only an instantiation has a JSON shape, so wiregen generates one type per registered instantiation, never a generic TypeScript type. See [Generic types](#generic-types). |
-| `tstype` struct tag hints | `Mappings` does the same job at the registry level. |
+| `tstype` struct tag hints | Each TypeScript type is read from its Go type, so the decoder checks the shape it names. |
 | Interface-typed unions | Strict mode refuses an interface field. Declare a tagged struct and register it in `Unions`. |

@@ -13,7 +13,7 @@ import (
 // which fixes the scope as "credential,operation".
 
 func TestIdempotencyPolicy(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.list", "jobs.import", "notes.import"))
 	doc := tableDoc(t, d)
 	keyed := 0
 	for _, ep := range tableRows(d) {

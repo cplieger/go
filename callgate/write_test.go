@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // githubWrites is forge-scout's write cap: 400 an hour and 60 a minute.
@@ -368,7 +368,8 @@ func TestRefusedRetryAfterSentWrite(t *testing.T) {
 }
 
 // TestRefusedRetryAfterRateLimit: a 429 on one pool, learned when the gate
-// refuses its retry, holds that pool alone for its own Retry-After.
+// refuses its retry, holds that pool alone for its own Retry-After, counted
+// from the 429's arrival, and the refusal never holds it again.
 func TestRefusedRetryAfterRateLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) {
@@ -385,12 +386,22 @@ func TestRefusedRetryAfterRateLimit(t *testing.T) {
 			resp.Header.Set("Retry-After", "30")
 			return resp, err
 		})), httpclient.TransportConfig{MaxAttempts: 3, BaseDelay: time.Second})
-		refusal(t, b.Call(t.Context(), callgate.Background, attempt(rt, "download", nil)), "upstream_paced")
-		want := time.Now().Add(30 * time.Second)
+		want := time.Now().Add(31 * time.Second)
+		got := make(chan error, 1)
+		go func() { got <- b.Call(t.Context(), callgate.Background, attempt(rt, "download", nil)) }()
+		time.Sleep(2 * time.Second)
 		if err := b.Call(t.Context(), callgate.Person, attempt(rt, "search", nil)); err != nil {
 			t.Errorf("a search during the download pool's Retry-After: %v; want it sent", err)
 		}
-		refusedUntil(t, b.Call(t.Context(), callgate.Person, attempt(rt, "download", nil)), "upstream_held", want)
+		refusedUntil(t, b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return send(ctx, g.Wrap(&upstream{}), http.MethodGet, "download", nil)
+		}), "upstream_held", want)
+		refusal(t, <-got, "upstream_paced")
+		if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+			return send(ctx, g.Wrap(&upstream{}), http.MethodGet, "download", nil)
+		}); err != nil {
+			t.Errorf("a download after the 429's Retry-After: %v; want it sent", err)
+		}
 	})
 }
 

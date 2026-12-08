@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"golang.org/x/net/html"
 )
 
@@ -16,41 +17,47 @@ import (
 // and what it holds.
 //
 // Manifest's members pass through to the built manifest, which gains
-// "icons" from Icon and MaskableIcon; each "src" member names a file by its
+// "icons" from IconPNGs; each "src" member names a file by its
 // path from the manifest's folder, written as a hashed asset and named by
 // its served URL. Its id, start_url, scope, shortcut urls and
 // share_target.action are root-relative, and all but id lie inside scope.
 type Config struct {
-	Define         map[string]string  // esbuild defines, each value JSON
-	IconPNGs       map[IconPNG]string // committed PNGs under Src, copied instead of rendered; nil renders
-	Src            string             // the static-src root, holding package.json and node_modules
-	Out            string             // the output tree the UI package embeds, replaced whole
-	PagesFile      string             // the TypeScript page table under Src; "" is "pages.gen.ts"
-	APIPrefix      string             // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
-	PageCorpusFile string             // the page corpus under Src; "" is "pages.corpus.gen.json"
-	Icon           string             // the app's icon, an SVG under Src; "" is none
-	MaskableIcon   string             // an SVG under Src drawn for a mask, listed only in the manifest; "" is none
-	Manifest       string             // the web app manifest, a JSON file under Src; "" writes none
-	Shells         []string           // the shells under Src; nil is ["index.html"]
+	Define   map[string]string  // esbuild defines, each value JSON
+	IconPNGs map[IconPNG]string // Icon's committed PNGs under Src, each at its key's purpose and size
+	Src      string             // the static-src root, holding package.json and node_modules
+	// Build clears Out and writes it in place, so one build writes an Out at
+	// a time, Out holds no mount point, and Out and its parent are writable
+	// only by the user running the build, as with any build output.
+	Out            string   // the output tree the UI package embeds, cleared but its .gitignore
+	PagesFile      string   // the TypeScript page table under Src; "" is "pages.gen.ts"
+	APIPrefix      string   // the API's path prefix ("/api"), as httpserver.SPAConfig.APIPrefix
+	PageCorpusFile string   // the page corpus under Src; "" is "pages.corpus.gen.json"
+	Icon           string   // the app's icon, an SVG under Src linked as the tab icon, with IconPNGs; "" is none
+	Manifest       string   // the web app manifest, a JSON file under Src; "" writes none
+	Shells         []string // the shells under Src; nil is ["index.html"]
 	Entries        []Entry
-	Pages          []httpserver.Page // the UI package's pages
-	Packages       []string          // npm packages a bundle may include; nil is ["@cplieger/*"]
+	Pages          []Page   // the UI package's pages
+	Packages       []string // npm packages a bundle may include; nil is ["@cplieger/*"]
 }
 
-// IconPNG names one PNG Build writes for the icons: Icon's at 32, 180, 192
-// and 512 px, MaskableIcon's at 192 and 512 px.
+// IconPNG keys one committed PNG of Config.IconPNGs. PurposeAny needs one
+// at each of 32, 180, 192 and 512 px; PurposeMaskable and PurposeMonochrome
+// are each optional, need the manifest, and then need one at each of 192
+// and 512 px.
 type IconPNG struct {
 	Purpose IconPurpose
 	Size    int // in px, the PNG being square
 }
 
-// IconPurpose is the purpose a manifest lists an icon with.
+// IconPurpose is the purpose a manifest lists an icon with
+// (https://www.w3.org/TR/appmanifest/#purpose-member).
 type IconPurpose string
 
 // The icon purposes.
 const (
-	PurposeAny      IconPurpose = ""         // Icon's PNGs, listed with no purpose, which is "any"
-	PurposeMaskable IconPurpose = "maskable" // MaskableIcon's PNGs, listed as "maskable"
+	PurposeAny        IconPurpose = ""           // the tab and touch icons, and listed with no purpose, which is "any"
+	PurposeMaskable   IconPurpose = "maskable"   // drawn inside a mask's safe zone, listed only in the manifest
+	PurposeMonochrome IconPurpose = "monochrome" // one colour on transparency the platform tints, listed only in the manifest
 )
 
 // EntryKind is how an entry is built.
@@ -91,7 +98,7 @@ type Entry struct {
 type Result struct {
 	Outputs map[string]Output // every script in the tree (entries and chunks), by its path under Out; bundle.json does not record it
 	Files   []string          // every written path under Out, sorted
-	Notices []string          // every npm package whose code the bundle ships, sorted; licenses/index.txt also lists the notices under Src
+	Notices []string          // every npm package the bundle ships code or a file of, sorted; licenses/index.txt also lists the notices under Src
 }
 
 // Output is what one script of the tree holds: an app can tell a chunk
@@ -105,10 +112,11 @@ type Output struct {
 // Build builds c's tree into c.Out: the classic entries first, then the
 // module entries (which read the classic entries' served URLs through the
 // BUNDLE_URLS define), then the style entries, the shells with their logical
-// paths replaced, and bundle.json. The tree is built beside Out and swapped
-// in whole, so a refused or failed build leaves Out as it was; Out/.gitignore
-// is carried through byte for byte. Two builds of the same inputs write the
-// same bytes.
+// paths replaced, and bundle.json, written last. Build checks the config and
+// reads the shells, then clears Out but Out/.gitignore and writes into it: a
+// refusal before that leaves Out as it was, and a failure after it leaves
+// Out without bundle.json. Two builds of the same inputs write the same
+// bytes.
 func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once per build, and a value keeps the caller's config unshared
 	b, err := newBuild(&c)
 	if err != nil {
@@ -127,10 +135,14 @@ func Build(c Config) (Result, error) { //nolint:gocritic // hugeParam: read once
 	}
 	r, err := b.write(t, shells, named)
 	if err != nil {
-		return Result{}, errors.Join(err, t.discard())
+		// The read-back of a written bundle.json can fail, and SPA must not
+		// serve a tree that failed.
+		if rerr := t.root.Remove(httpserver.BundlePath); !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
 	}
-	if err := t.swap(); err != nil {
-		return Result{}, err
+	if werr := errors.Join(err, t.root.Close()); werr != nil {
+		return Result{}, werr
 	}
 	return r, nil
 }
@@ -170,9 +182,6 @@ type entriesBuilt struct {
 
 // write builds every entry into t and writes the shells and bundle.json.
 func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
-	if err := t.keepGitignore(); err != nil {
-		return Result{}, err
-	}
 	eb, err := b.buildEntries(t.dir)
 	if err != nil {
 		return Result{}, err
@@ -190,7 +199,11 @@ func (b *build) write(t *tree, shells []shell, named []bool) (Result, error) {
 		return Result{}, werr
 	}
 	for _, f := range b.iconFiles() {
-		eb.own[f] = true
+		if pkg, root := packageOf(f); pkg != "" {
+			eb.pkgs.add(pkg, root, f)
+		} else {
+			eb.own[f] = true
+		}
 	}
 	if nerr := writeNotices(t, b.src, eb.pkgs, eb.own); nerr != nil {
 		return Result{}, nerr
@@ -213,7 +226,7 @@ func writeShells(t *tree, shells []shell, paths []string, head [][]html.Attribut
 		if err != nil {
 			return err
 		}
-		if err := t.write(sh.name, body, 0o644); err != nil {
+		if err := t.write(sh.name, body); err != nil {
 			return err
 		}
 	}

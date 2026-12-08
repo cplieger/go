@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/callgate"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 
@@ -501,7 +501,7 @@ func TestGateRefusalNeverClassified(t *testing.T) {
 	})
 }
 
-func TestCancelledCallsTeachNothing(t *testing.T) {
+func TestCancelledCallsTeachNoFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
 		b := g.Bind(secret("key-a"))

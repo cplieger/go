@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/a"
 	"github.com/cplieger/go/wiregen/v3/testdata/enums/b"
@@ -75,7 +76,7 @@ func TestEnumsByType(t *testing.T) {
 	t.Run("a same-named type from another package is not the registered one", func(t *testing.T) {
 		r := enumsReg([]wiregen.EnumRef{wiregen.StringEnum[a.Outcome]()}, wiregen.TypeRef[a.Thing](), wiregen.TypeRef[b.Report]())
 		err := generateErr(t, r)
-		want := enumsPkg + "/b.Report.Thing: struct " + enumsPkg + "/b.Thing is neither registered nor mapped"
+		want := enumsPkg + "/b.Report.Thing: " + enumsPkg + "/b.Thing and " + enumsPkg + "/a.Thing both take the generated name Thing"
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %v, want it to contain %q", err, want)
 		}
@@ -141,8 +142,7 @@ func TestTextEnumWire(t *testing.T) {
 // app's label-coverage test can walk them without a list of its own.
 func TestEnumValuesExport(t *testing.T) {
 	r := enumsReg([]wiregen.EnumRef{wiregen.TextEnum[enums.Level](), wiregen.StringEnum[owner.Role]()}, wiregen.TypeRef[enums.Job](), wiregen.TypeRef[enums.Member]())
-	r.EnumTSNameOverride = map[string]string{"Role": "MemberRole"}
-	want := "export const ENUM_VALUES = {\n  Level: [\"low\", \"high\"],\n  MemberRole: [\"admin\", \"user\"],\n} as const;\n"
+	want := "export const ENUM_VALUES = {\n  Level: [\"low\", \"high\"],\n  Role: [\"admin\", \"user\"],\n} as const;\n"
 	if out := mustGen(t, r.typesFile); !strings.Contains(out, want) {
 		t.Errorf("types missing\n%s\ngot:\n%s", want, out)
 	}
@@ -152,8 +152,7 @@ func TestEnumValuesExport(t *testing.T) {
 		}
 	})
 	t.Run("an app type of that name is refused", func(t *testing.T) {
-		bad := enumsReg(nil, wiregen.TypeRef[enums.Job]())
-		bad.TSNameOverride = map[string]string{"Job": "ENUM_VALUES"}
+		bad := enumsReg(nil, wiregen.TypeRef[enums.Job](), wiregen.TypeRef[clash.ENUM_VALUES]())
 		if err := generateErr(t, bad); err == nil || !strings.Contains(err.Error(), "TS identifier ENUM_VALUES") {
 			t.Errorf("err = %v, want ENUM_VALUES refused as a type name", err)
 		}

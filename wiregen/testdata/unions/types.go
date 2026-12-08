@@ -184,11 +184,7 @@ type Parcel struct {
 	Data   []byte   `json:"data,omitempty"`
 	Tags   []string `json:"tags,omitempty"`
 	Labels Labels   `json:"labels,omitempty"`
-	At     Stamp    `json:"at,omitempty"`
 }
 
 // Labels is a named map a Parcel carries.
 type Labels map[string]string
-
-// Stamp is an instant the tests give a Mapping with no Decoder.
-type Stamp int64

@@ -4,14 +4,16 @@ package wiregen_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
-	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/transport"
 )
 
@@ -36,13 +38,11 @@ func transportRegistry(t *testing.T) *testRegistry {
 		t.Fatalf("Derive: %v", err)
 	}
 	r := tableRegistry(t, d)
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./fetch-client.js"))
 	return r
 }
 
 func TestClientTypeChecksAgainstHTTPWire(t *testing.T) {
-	r := tableRegistry(t, derivedTable(t))
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.js"))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.save")))
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t)})
 	client, err := os.ReadFile(dir + "/client.gen.ts")
 	if err != nil {
@@ -60,22 +60,15 @@ const fakeServerMain = `import { createFakeServer } from "@cplieger/httpwire/tes
 import { useFetch } from "./fetch-client.js";
 import { ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, notesRead, usersRegister } from "./client.gen.js";
 
-const attemptFor = (key: string) => {
-  const binding = { wire: WIRE_VERSION, destination: "http://fixture.test", operation: "users.register", request: "d" };
-  const state = {
-    key, account: "acct", binding, revision: 1,
-    phase: "pending" as const, resends: 0, out: "send" as const, unknownSeen: false, retry: false,
-  };
-  return { state, request: { binding } };
-};
 const fake = createFakeServer({ endpoints: ENDPOINTS, wireVersion: WIRE_VERSION, errorCodes: ERROR_CODES });
-useFetch(fake.fetch, WIRE_VERSION);
+useFetch(fake.fetch);
 fake.answer(ENDPOINTS["users.register"], { id: "u1", name: "ada" }, { status: 200 });
 fake.answer(ENDPOINTS["events.wait"], undefined, { status: 204 });
 fake.refuse(ENDPOINTS["notes.read"], "not_found");
 const show = (r: { ok: boolean; status: number; data?: unknown; code?: string }): string =>
   JSON.stringify({ ok: r.ok, status: r.status, data: r.data, code: r.code });
-console.log(show(await usersRegister({ body: { name: "ada" } }, { attempt: attemptFor("k1") })));
+const ada = { body: { name: "ada" } };
+console.log(show(await usersRegister(ada, { key: "00000000-0000-4000-8000-000000000001" })));
 console.log(show(await eventsWait()));
 console.log(show(await notesRead({ id: "n1" })));
 const tryAnswer = (answer: () => void): void => {
@@ -107,24 +100,127 @@ func TestEndpointsFeedTheFakeServer(t *testing.T) {
 }
 
 const fixtureCasesMain = `import { serveTransportCase, TRANSPORT_FIXTURE, type TransportCase } from "@cplieger/httpwire/testing";
-import { useFetch } from "./fetch-client.js";
-import { ENDPOINTS, WIRE_VERSION, eventsWait, notesRead, notesSave, usersRegister } from "./client.gen.js";
+import { clientRequest, useFetch, type ClientResult, type NotModified, type RequestOpts, type StorableSpec } from "./fetch-client.js";
+import {
+  ENDPOINTS, ERROR_CODES, WIRE_VERSION, eventsWait, eventsWaitEndpoint, filesRead, filesReadEndpoint, notesRead, notesReadEndpoint,
+  notesSave, notesSaveEndpoint, sessionChangeEndpoint, usersRegister, usersRegisterEndpoint,
+} from "./client.gen.js";
 
-const attemptFor = (key: string) => {
-  const binding = { wire: WIRE_VERSION, destination: "http://fixture.test", operation: "users.register", request: "d" };
-  const state = {
-    key, account: "acct", binding, revision: 1,
-    phase: "pending" as const, resends: 0, out: "send" as const, unknownSeen: false, retry: false,
-  };
-  return { state, request: { binding } };
+type Result = ClientResult<unknown, string> | NotModified;
+type Spec = TransportCase["spec"];
+
+// The generated call a case's spec stands for, and the spec its descriptor builds.
+interface Generated {
+  readonly spec: StorableSpec | undefined;
+  readonly call: (o: RequestOpts) => Promise<Result>;
+}
+
+const tagOf = (h: string | undefined): string => (h !== undefined && /^"[^"]*"$/.test(h) ? h.slice(1, -1) : h ?? "");
+
+function generated(s: Spec): Generated | undefined {
+  const id = decodeURIComponent(s.path.split("/")[3] ?? "");
+  switch (s.operation + " " + s.method) {
+    case "notes.read GET":
+      return { spec: notesReadEndpoint.request({ id }), call: (o) => notesRead({ id }, o) };
+    case "notes.read HEAD": {
+      const get = notesReadEndpoint.request({ id });
+      const head = get === undefined ? undefined : { ...get, method: "HEAD" as const, answers: { 200: { body: "none" } } as const };
+      return { spec: head, call: (o) => clientRequest<undefined, string, 200>(head, () => undefined, o) };
+    }
+    case "notes.save PUT": {
+      const args = { id, body: s.body?.value as { text: string }, ifMatch: tagOf(s.headers?.["If-Match"]) };
+      return { spec: notesSaveEndpoint.request(args), call: (o) => notesSave(args, o) };
+    }
+    case "users.register POST": {
+      const args = { body: s.body?.value as { name: string } };
+      return { spec: usersRegisterEndpoint.request(args), call: (o) => usersRegister(args, o) };
+    }
+    case "events.wait GET":
+      return { spec: eventsWaitEndpoint.request(), call: (o) => eventsWait(o) };
+    case "files.read GET":
+      return { spec: filesReadEndpoint.request({ id }, s.ifNoneMatch), call: (o) => filesRead({ id }, s.ifNoneMatch, o) };
+    case "session.change POST": {
+      // The fixture reads this row's answer as JSON, as access's requestRaw
+      // does, so only its descriptor's request facts are compared.
+      const spec = sessionChangeEndpoint.request({ body: s.body?.value as { hint: string } });
+      return { spec, call: () => Promise.reject(new Error("session.change has no generated call the fixture runs")) };
+    }
+  }
+  return undefined;
+}
+
+// The members a generated descriptor owns; its codes are the derived union.
+const own = (s: object): string => {
+  const { method, path, operation, route, headers, body, answers, setsAccount, ifNoneMatch, replay } = s as Spec;
+  return JSON.stringify({ method, path, operation, route, headers, body, answers, setsAccount, ifNoneMatch, replay });
 };
 
-type Result = { ok: boolean; status: number; data?: unknown; failure?: string; code?: string };
-const calls: Record<string, (c: TransportCase) => Promise<Result>> = {
-  "notes.read": (c) => notesRead({ id: c.params["id"] ?? "" }),
-  "notes.save": (c) => notesSave({ id: c.params["id"] ?? "", body: c.body as { text: string }, ifMatch: c.tag ?? "" }),
-  "users.register": (c) => usersRegister({ body: c.body as { name: string } }, { attempt: attemptFor(c.key ?? "") }),
-  "events.wait": () => eventsWait(),
+// own without answers and ifNoneMatch: the request facts a hand-written
+// case shares with its row's descriptor.
+const shared = (s: object): string => {
+  const { method, path, operation, route, headers, body, setsAccount, replay } = s as Spec;
+  return JSON.stringify({ method, path, operation, route, headers, body, setsAccount, replay });
+};
+
+// A sent body as text, and the text the case's spec says goes: its JSON
+// value serialized, or its bytes body's text.
+const bodyOf = async (b: BodyInit | null | undefined): Promise<string | null> =>
+  b === undefined || b === null ? null : b instanceof Blob ? await b.text() : String(b);
+const specBody = async (s: Spec): Promise<string | null> => {
+  if (s.body === undefined) return null;
+  if (s.body.kind === "json") return JSON.stringify(s.body.value);
+  const v: unknown = s.body.value;
+  return v instanceof Blob ? await v.text() : String(v);
+};
+
+// The fixture's codes in the derived union whose flags the descriptor reads otherwise.
+function flagsOff(s: Spec, g: StorableSpec): string[] {
+  return s.codes.filter((c) => g.codes.includes(c) &&
+    (s.noEffect.includes(c) !== g.noEffect.includes(c) || s.preLookup.includes(c) !== g.preLookup.includes(c)));
+}
+
+async function project(r: Result): Promise<Record<string, unknown>> {
+  const o: Record<string, unknown> = { ok: r.ok, status: r.status };
+  if (r.ok) {
+    if ("notModified" in r) {
+      o["notModified"] = true;
+    } else if (r.data !== undefined) {
+      o["data"] = r.data instanceof Blob ? await r.data.text() : r.data;
+    }
+    return o;
+  }
+  o["failure"] = r.failure;
+  if (r.failure === "http") {
+    Object.assign(o, { code: r.code, noEffect: r.noEffect, preLookup: r.preLookup });
+    if (r.envelope.upstream !== undefined) o["upstream"] = r.envelope.upstream;
+    if (r.envelope.detail !== undefined) o["detail"] = r.envelope.detail;
+  }
+  if (r.failure === "refused") o["code"] = r.code;
+  if ("retryAfterMs" in r && r.retryAfterMs !== undefined) o["retryAfterMs"] = r.retryAfterMs;
+  if ("sent" in r) o["sent"] = r.sent;
+  return o;
+}
+
+// The Account-Hint an answer from this API names, null for none or a malformed one.
+function hintOf(r: Result): string | null {
+  const h = "headers" in r && r.headers !== undefined && !(r.ok === false && r.failure === "unexpected") ? r.headers.get("Account-Hint") : null;
+  const m = h === null ? null : /^"([\x20\x21\x23-\x5b\x5d-\x7e]*)"$/.exec(h);
+  return m?.[1] !== undefined && /^(?:[A-Za-z0-9_-]{21}[AQgw])?$/.test(m[1]) ? m[1] : null;
+}
+
+// The fixture's cases are written under its wireVersion and every spec here
+// goes under the generated WIRE_VERSION, so the harness renames the one to
+// the other at the fetch boundary, both ways, and leaves any other version
+// as the case wrote it.
+function renamed(h: HeadersInit | undefined, from: string, to: string): Headers {
+  const out = new Headers(h);
+  if (out.get("Wire-Version") === from) out.set("Wire-Version", to);
+  return out;
+}
+
+const calls = { onWireChanged: 0, onAuthLost: 0, reported: 0 };
+console.error = () => {
+  calls.reported++;
 };
 const rows = Object.values(TRANSPORT_FIXTURE.endpoints).map((ep) => {
   const gen = ENDPOINTS[ep.name as keyof typeof ENDPOINTS];
@@ -133,23 +229,50 @@ const rows = Object.values(TRANSPORT_FIXTURE.endpoints).map((ep) => {
 });
 const cases = [];
 for (const c of TRANSPORT_FIXTURE.cases) {
+  Object.assign(calls, { onWireChanged: 0, onAuthLost: 0, reported: 0 });
+  const throwing = c.opts?.throwingHooks === true;
+  const hook = (name: "onWireChanged" | "onAuthLost") => (): void => {
+    calls[name]++;
+    if (throwing) throw new Error(name + " threw");
+  };
   const served = serveTransportCase(c);
-  useFetch(served.fetch, TRANSPORT_FIXTURE.wireVersion);
-  const call = calls[c.row];
-  if (call === undefined) {
-    throw new Error("no generated function for " + c.row);
-  }
-  const r = await call(c);
-  const got: Result = { ok: r.ok, status: r.status };
-  if (r.data !== undefined) got.data = r.data;
-  if (r.failure !== undefined) got.failure = r.failure;
-  if (r.code !== undefined) got.code = r.code;
-  const sent = served.sent.map((q) => ({
-    method: q.method, path: new URL(q.url).pathname, headers: Object.fromEntries(q.headers.entries()),
-  }));
-  cases.push({ name: c.name, got, want: c.want, sent, request: c.request ?? null });
+  const ctrl = new AbortController();
+  const during = c.opts?.abort === "duringBody";
+  const bodies: unknown[] = [];
+  const fetchFn = (async (input: URL, init?: RequestInit) => {
+    bodies.push(await bodyOf(init?.body));
+    const res = await served.fetch(input, { ...init, headers: renamed(init?.headers, WIRE_VERSION, TRANSPORT_FIXTURE.wireVersion) });
+    if (during) ctrl.abort();
+    if (res.headers.get("Wire-Version") !== TRANSPORT_FIXTURE.wireVersion) return res;
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: renamed(res.headers, TRANSPORT_FIXTURE.wireVersion, WIRE_VERSION) });
+  }) as typeof fetch;
+  useFetch(fetchFn, {
+    onWireChanged: hook("onWireChanged"), onAuthLost: hook("onAuthLost"), authLostCodes: c.opts?.authLostCodes ?? [],
+  });
+  if (c.opts?.abort === "beforeSend") ctrl.abort();
+  const opts: RequestOpts = {
+    signal: ctrl.signal,
+    ...(c.opts?.timeoutMs === undefined ? {} : { timeoutMs: c.opts.timeoutMs }),
+    ...(c.opts?.key === undefined ? {} : { key: c.opts.key }),
+    ...(c.opts?.account?.expect === undefined ? {} : { expect: c.opts.account.expect }),
+  };
+  const g = generated(c.spec);
+  const viaGenerated = g?.spec !== undefined && own(g.spec) === own(c.spec);
+  const decode = TRANSPORT_FIXTURE.endpoints[c.spec.operation]?.decode ?? ((v: unknown) => v);
+  const r = viaGenerated ? await g.call(opts) : await clientRequest({ ...(c.spec as unknown as StorableSpec), wire: WIRE_VERSION }, decode, opts);
+  cases.push({
+    name: c.name, operation: c.spec.operation, viaGenerated, generated: g?.spec === undefined ? null : own(g.spec), fixture: own(c.spec), flagsOff: g?.spec === undefined ? [] : flagsOff(c.spec, g.spec),
+    sharedGenerated: g?.spec === undefined ? null : shared(g.spec), sharedFixture: shared(c.spec),
+    bodies, specBody: await specBody(c.spec),
+    fixtureFlags: { noEffect: c.spec.noEffect, preLookup: c.spec.preLookup, codes: c.spec.codes },
+    got: await project(r), want: c.want,
+    sent: served.sent.map((q) => ({ method: q.method, path: new URL(q.url).pathname, headers: Object.fromEntries(q.headers.entries()) })),
+    requests: c.exchanges.map((x) => x.request),
+    calls: { ...calls }, wantCalls: { onWireChanged: 0, onAuthLost: 0, reported: 0, ...c.calls },
+    ...(c.hint === undefined ? {} : { checksHint: true, hint: hintOf(r), wantHint: c.hint }),
+  });
 }
-console.log(JSON.stringify({ rows, cases }));
+console.log(JSON.stringify({ rows, cases, errorCodes: ERROR_CODES }));
 `
 
 type fixtureRow struct {
@@ -172,12 +295,35 @@ type fixtureRun struct {
 		Fixture   fixtureRow  `json:"fixture"`
 	} `json:"rows"`
 	Cases []struct {
-		Got     map[string]any   `json:"got"`
-		Want    map[string]any   `json:"want"`
-		Request *fixtureRequest  `json:"request"`
-		Name    string           `json:"name"`
-		Sent    []fixtureRequest `json:"sent"`
+		Got             map[string]any   `json:"got"`
+		Want            map[string]any   `json:"want"`
+		Calls           map[string]int   `json:"calls"`
+		WantCalls       map[string]int   `json:"wantCalls"`
+		Hint            *string          `json:"hint"`
+		WantHint        *string          `json:"wantHint"`
+		Name            string           `json:"name"`
+		Operation       string           `json:"operation"`
+		Sent            []fixtureRequest `json:"sent"`
+		Requests        []fixtureRequest `json:"requests"`
+		SpecBody        any              `json:"specBody"`
+		SharedGenerated *string          `json:"sharedGenerated"`
+		FixtureFlags    struct {
+			NoEffect  []string `json:"noEffect"`
+			PreLookup []string `json:"preLookup"`
+			Codes     []string `json:"codes"`
+		} `json:"fixtureFlags"`
+		FlagsOff      []string `json:"flagsOff"`
+		Bodies        []any    `json:"bodies"`
+		Generated     *string  `json:"generated"`
+		Fixture       string   `json:"fixture"`
+		SharedFixture string   `json:"sharedFixture"`
+		ViaGenerated  bool     `json:"viaGenerated"`
+		ChecksHint    bool     `json:"checksHint"`
 	} `json:"cases"`
+	ErrorCodes map[string]struct {
+		NoEffect  bool `json:"noEffect"`
+		PreLookup bool `json:"preLookup"`
+	} `json:"errorCodes"`
 }
 
 // lowerKeys is h with its names lower-cased, as fetch's Headers holds them
@@ -190,14 +336,47 @@ func lowerKeys(h map[string]string) map[string]string {
 	return out
 }
 
+// handWritten holds the rows whose fixture spec no generated function
+// writes: session.change answers its Raw JSON as json, which access's
+// hand-written requestRaw reads, where wiregen's Raw row answers bytes. Its
+// cases still share every request fact with the descriptor.
+var handWritten = map[string]bool{"session.change": true}
+
+// handWrittenSpecs holds the cases whose spec no generated descriptor of
+// their row writes: a validator on notes.read, which is not Public (only a
+// Public conditional GET takes one).
+var handWrittenSpecs = map[string]bool{"a 304 without Wire-Version is unexpected": true}
+
+// TestTransportFixtureCases runs every case of the published fixture: a
+// case whose spec a generated descriptor builds goes through that generated
+// function, any other (a malformed spec, a hand-written row's)
+// through the testdata fetch transport, each held to its want, its
+// requests, its hook calls and the hint it names.
 func TestTransportFixtureCases(t *testing.T) {
 	out := runHTTPWireTS(t, transportRegistry(t), map[string]string{"fetch-client.ts": fetchTS(t), "main.ts": fixtureCasesMain})
 	var run fixtureRun
 	if err := json.Unmarshal([]byte(out), &run); err != nil {
 		t.Fatalf("node output %q: %v", out, err)
 	}
-	if len(run.Rows) != 4 || len(run.Cases) == 0 {
+	if len(run.Rows) != len(transport.Table().Endpoints) || len(run.Cases) == 0 {
 		t.Fatalf("the fixture has %d rows and %d cases", len(run.Rows), len(run.Cases))
+	}
+	d, err := httpwire.Derive(transport.Table(), nil)
+	if err != nil {
+		t.Fatalf("Derive: %v", err)
+	}
+	derived := map[string][]string{}
+	for _, ep := range d.Endpoints {
+		derived[ep.Name] = codeStrings(ep.Errors)
+	}
+	// Every code a row can answer carries the catalog's flags, which a case
+	// whose own spec states them is held to as well.
+	for code, flags := range run.ErrorCodes {
+		c := httpserver.ErrorCode(code)
+		spec, ok := d.Catalog.Lookup(c)
+		if !ok || flags.NoEffect != spec.NoEffect || flags.PreLookup != d.Catalog.PreLookup(c) {
+			t.Errorf("ERROR_CODES %s = %+v, want the catalog's noEffect %v, preLookup %v", code, flags, spec.NoEffect, d.Catalog.PreLookup(c))
+		}
 	}
 	for _, row := range run.Rows {
 		t.Run("ENDPOINTS "+row.Name, func(t *testing.T) {
@@ -208,6 +387,9 @@ func TestTransportFixtureCases(t *testing.T) {
 			if g.Method != f.Method || g.Path != f.Path || !slices.Equal(g.Statuses, f.Statuses) {
 				t.Errorf("generated %s %s %v, the fixture's %s %s %v", g.Method, g.Path, g.Statuses, f.Method, f.Path, f.Statuses)
 			}
+			if want := derived[row.Name]; !slices.Equal(g.Codes, want) {
+				t.Errorf("the generated union %v, the derived row's %v", g.Codes, want)
+			}
 			// The fixture lists the codes its cases refuse with; a derived
 			// union holds every code the row can answer.
 			for _, code := range f.Codes {
@@ -217,24 +399,65 @@ func TestTransportFixtureCases(t *testing.T) {
 			}
 		})
 	}
+	generated := 0
 	for _, c := range run.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			if !reflect.DeepEqual(c.Got, c.Want) {
-				t.Errorf("the generated function answered %v, want %v", c.Got, c.Want)
+			if c.ViaGenerated {
+				generated++
+			} else if c.Want["failure"] != "invalid" && !handWritten[c.Operation] && !handWrittenSpecs[c.Name] {
+				t.Errorf("no generated function builds the case's spec %s; the descriptor's is %s", c.Fixture, hintText(c.Generated))
 			}
-			if c.Request == nil {
-				if len(c.Sent) != 0 {
-					t.Errorf("sent %v, want nothing sent", c.Sent)
+			invalid := c.Want["failure"] == "invalid"
+			// A hand-written case differs from its row's descriptor only in
+			// what it is hand-written for, the answer's shape or a validator.
+			if !c.ViaGenerated && !invalid && (c.SharedGenerated == nil || *c.SharedGenerated != c.SharedFixture) {
+				t.Errorf("the case's request facts %s differ from the descriptor's %s", c.SharedFixture, hintText(c.SharedGenerated))
+			}
+			if !invalid && len(c.FlagsOff) != 0 {
+				t.Errorf("the descriptor's noEffect and preLookup differ from the fixture's for %v", c.FlagsOff)
+			}
+			if !invalid {
+				for _, code := range c.FixtureFlags.Codes {
+					want, ok := run.ErrorCodes[code]
+					if ok && (slices.Contains(c.FixtureFlags.NoEffect, code) != want.NoEffect || slices.Contains(c.FixtureFlags.PreLookup, code) != want.PreLookup) {
+						t.Errorf("the case's flags for %s differ from the catalog's %+v", code, want)
+					}
 				}
-				return
 			}
-			if len(c.Sent) != 1 {
-				t.Fatalf("sent %d requests, want one", len(c.Sent))
+			for i, b := range c.Bodies {
+				if !reflect.DeepEqual(b, c.SpecBody) {
+					t.Errorf("sent body %d = %v, want the spec's %v", i, b, c.SpecBody)
+				}
 			}
-			s, w := c.Sent[0], c.Request
-			if s.Method != w.Method || s.Path != w.Path || !reflect.DeepEqual(s.Headers, lowerKeys(w.Headers)) {
-				t.Errorf("sent %s %s %v, want %s %s %v", s.Method, s.Path, s.Headers, w.Method, w.Path, lowerKeys(w.Headers))
+			if !reflect.DeepEqual(c.Got, c.Want) {
+				t.Errorf("answered %v, want %v", c.Got, c.Want)
+			}
+			if len(c.Sent) != len(c.Requests) {
+				t.Fatalf("sent %d requests, want %d", len(c.Sent), len(c.Requests))
+			}
+			for i, s := range c.Sent {
+				w := c.Requests[i]
+				if s.Method != w.Method || s.Path != w.Path || !reflect.DeepEqual(s.Headers, lowerKeys(w.Headers)) {
+					t.Errorf("sent %s %s %v, want %s %s %v", s.Method, s.Path, s.Headers, w.Method, w.Path, lowerKeys(w.Headers))
+				}
+			}
+			if !maps.Equal(c.Calls, c.WantCalls) {
+				t.Errorf("hook calls %v, want %v", c.Calls, c.WantCalls)
+			}
+			if c.ChecksHint && !reflect.DeepEqual(c.Hint, c.WantHint) {
+				t.Errorf("named the hint %s, want %s", hintText(c.Hint), hintText(c.WantHint))
 			}
 		})
 	}
+	if generated == 0 {
+		t.Error("no case ran through a generated function")
+	}
+}
+
+// hintText is a named hint quoted, or "none".
+func hintText(h *string) string {
+	if h == nil {
+		return "none"
+	}
+	return strconv.Quote(*h)
 }

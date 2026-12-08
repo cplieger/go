@@ -181,9 +181,7 @@ func TestCleanupStaleTemps_RecursiveSweepsThroughDirSymlink(t *testing.T) {
 }
 
 // A recursive sweep handed a stale temp-named FILE refuses it with ENOTDIR,
-// as the flat sweep does, rather than reaping the path as its own entry, and
-// the error names the caller's path, not path/. with the trailing dot the
-// directory open adds.
+// as the flat sweep does, rather than reaping the path as its own entry.
 func TestCleanupStaleTemps_FileIsNotADirectory(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), ".atomicfile-1.tmp")

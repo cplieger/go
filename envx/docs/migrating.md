@@ -1,6 +1,14 @@
 # Upgrading
 
-This page lists, newest first, what each breaking release of envx/v2 changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
+This page lists, newest first, what each breaking release of envx changed and the edits an app makes for it. Do the edits of every release between your version and the new one, oldest first.
+
+## Upgrading to v3.0.0-dev.1
+
+No warning or error carries a malformed value any more, and `ParseError` is removed. Make these edits in order:
+
+1. Change every import of `github.com/cplieger/go/envx/v2` to `github.com/cplieger/go/envx/v3`, and the `require` line in `go.mod` to match.
+2. Delete every use of `envx.ParseError`. `IntStrict` and `DurationStrict` return a plain error, as `BoolStrict` does, so `errors.As` to a `*envx.ParseError` or a `*strconv.NumError` finds nothing. Log or return the error as it is. All three strict errors now read `environment variable KEY: malformed value: REASON`, with the reasons listed in [Behavior contract](behavior.md#malformed-values), so update a test or alert that matches the old text.
+3. Update a log query or alert that matches the `value` or `kind` attribute of the `Bool`, `Int` or `Duration` warning. The warning now carries `key`, `reason` and `fallback`, and no value.
 
 ## Upgrading to v2.0.0-dev.3
 

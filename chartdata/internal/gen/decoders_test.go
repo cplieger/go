@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/chartdata"
+	"github.com/cplieger/go/chartdata/v2"
 	"github.com/cplieger/go/wiregen/v3"
 )
 
@@ -43,6 +43,23 @@ for (const name of readdirSync(dir).sort()) {
 }
 `
 
+// resolveTS lets node run the generated modules, which import each other by
+// the .js name tsc emits: a missing .js specifier resolves to its .ts file.
+const resolveTS = `import { registerHooks } from "node:module";
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (err) {
+      if (err?.code !== "ERR_MODULE_NOT_FOUND" || !specifier.endsWith(".js")) {
+        throw err;
+      }
+      return nextResolve(specifier.slice(0, -3) + ".ts", context);
+    }
+  },
+});
+`
+
 // TestDecodersReadEveryFixture holds the fixtures to the TypeScript an app
 // decodes them with: each frame, count and read decodes, a read's as_of
 // reaches the page as a string, or null before the first whole read, and a
@@ -60,11 +77,10 @@ func TestDecodersReadEveryFixture(t *testing.T) {
 		r.Enums = append(r.Enums, wiregen.EnumRef{Type: wiregen.TypeOf(typ)})
 	}
 	dir := t.TempDir()
-	if err := r.Generate(t.Context(), wiregen.WithTSDir(dir),
-		wiregen.WithValidatorsImport("./validators.gen.ts"), wiregen.WithTypesImport("./types.gen.ts")); err != nil {
+	if err := r.Generate(t.Context(), wiregen.WithTSDir(dir)); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
-	for name, body := range map[string]string{"package.json": `{"type": "module"}`, "main.ts": decodeFixtures} {
+	for name, body := range map[string]string{"package.json": `{"type": "module"}`, "hooks.mjs": resolveTS, "main.ts": decodeFixtures} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +91,7 @@ func TestDecodersReadEveryFixture(t *testing.T) {
 	}
 	// Node strips the types of a .ts module natively from 22.6
 	// (https://nodejs.org/api/typescript.html#type-stripping).
-	cmd := exec.CommandContext(t.Context(), node, "--experimental-strip-types", "--no-warnings", "main.ts", fixtures)
+	cmd := exec.CommandContext(t.Context(), node, "--experimental-strip-types", "--no-warnings", "--import", "./hooks.mjs", "main.ts", fixtures)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {

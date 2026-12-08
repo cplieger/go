@@ -10,16 +10,24 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // maxCasesPerPage bounds one pattern's share of the page corpus.
 const maxCasesPerPage = 32
 
+// Page is one page of the app: the path pattern it answers and the shell it
+// answers with, the same page the UI package gives httpserver.SPA.
+type Page struct {
+	Name    string // the route's name in the TypeScript router, an ASCII identifier
+	Pattern string // a ServeMux path pattern with no method and no host: "/library/{id}"
+	Shell   string // the shell file at Src's root; "" is "index.html"
+}
+
 // RenderPages returns the TypeScript page table for pages and apiPrefix:
 // PAGES, each page's name to its pattern in pages' order, and API_PREFIX.
 // It refuses what httpserver.NewPageMatcher refuses.
-func RenderPages(pages []httpserver.Page, apiPrefix string) ([]byte, error) {
+func RenderPages(pages []Page, apiPrefix string) ([]byte, error) {
 	if _, err := matcher(pages, apiPrefix); err != nil {
 		return nil, err
 	}
@@ -32,7 +40,7 @@ func RenderPages(pages []httpserver.Page, apiPrefix string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func matcher(pages []httpserver.Page, apiPrefix string) (*httpserver.PageMatcher, error) {
+func matcher(pages []Page, apiPrefix string) (*httpserver.PageMatcher, error) {
 	for _, p := range pages {
 		// An object literal's __proto__ key sets the prototype, so PAGES
 		// would not hold it.
@@ -40,7 +48,11 @@ func matcher(pages []httpserver.Page, apiPrefix string) (*httpserver.PageMatcher
 			return nil, errors.New("webbundle: page name __proto__ is no key of the TypeScript page table")
 		}
 	}
-	m, err := httpserver.NewPageMatcher(pages, apiPrefix)
+	sp := make([]httpserver.Page, len(pages))
+	for i, p := range pages {
+		sp[i] = httpserver.Page(p)
+	}
+	m, err := httpserver.NewPageMatcher(sp, apiPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("webbundle: %w", err)
 	}
@@ -72,7 +84,7 @@ type pageCase struct {
 // it. A case whose path holds a dot segment, which a browser's URL parser
 // removes before the router reads it, carries serverOnly. It refuses what
 // RenderPages refuses.
-func RenderPageCorpus(pages []httpserver.Page, apiPrefix string) ([]byte, error) {
+func RenderPageCorpus(pages []Page, apiPrefix string) ([]byte, error) {
 	m, err := matcher(pages, apiPrefix)
 	if err != nil {
 		return nil, err

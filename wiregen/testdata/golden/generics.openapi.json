@@ -80,7 +80,7 @@
             "type": "integer"
           },
           "of": {
-            "type": "string"
+            "$ref": "#/components/schemas/RangeUnit"
           }
         },
         "required": [
@@ -203,6 +203,15 @@
         ],
         "type": "object"
       },
+      "RangeUnit": {
+        "enum": [
+          "value",
+          "characters",
+          "bytes",
+          "items"
+        ],
+        "type": "string"
+      },
       "Tree_int": {
         "additionalProperties": false,
         "properties": {
@@ -247,17 +256,6 @@
           "message"
         ],
         "type": "object"
-      }
-    },
-    "securitySchemes": {
-      "key": {
-        "scheme": "bearer",
-        "type": "http"
-      },
-      "session": {
-        "in": "cookie",
-        "name": "fixture_session",
-        "type": "apiKey"
       }
     }
   },

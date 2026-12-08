@@ -21,6 +21,7 @@ func rowsCatalog(t testing.TB) *httpwire.Catalog {
 		"removed":      {Status: http.StatusNotFound, Remediation: "The item was removed; read the list again.", NoEffect: true},
 		"item_unknown": {Status: http.StatusNotFound, Remediation: "Read the item list again."},
 		"job_capacity": {Status: http.StatusTooManyRequests, Remediation: "Wait for a running job to end.", NoEffect: true},
+		"2fa_required": {Status: http.StatusUnauthorized, Remediation: "Enter the code your authenticator shows."},
 	} {
 		if err := c.Add(code, spec); err != nil {
 			t.Fatal(err)
@@ -40,8 +41,8 @@ func newEndpointRegistry(t testing.TB, rows ...httpwire.Endpoint) *testRegistry 
 
 // withRows gives r an underived table of rows at the root, so wiregen's own
 // row checks run on whatever a row holds, with the fixture's document info
-// and the recording transport. A row with no Access is Public and one with
-// no Errors lists internal_error, as Derive would leave them.
+// and schemes and the recording transport. A row with no Access is Public
+// and one with no Errors lists internal_error, as Derive would leave them.
 func withRows(t testing.TB, r *testRegistry, rows ...httpwire.Endpoint) *testRegistry {
 	t.Helper()
 	for i := range rows {
@@ -52,10 +53,10 @@ func withRows(t testing.TB, r *testRegistry, rows ...httpwire.Endpoint) *testReg
 			rows[i].Errors = []httpserver.ErrorCode{"internal_error"}
 		}
 	}
-	tr := tableRegistry(t, &httpwire.Table{Catalog: rowsCatalog(t), Schemes: table.Schemes(), Endpoints: rows})
+	tr := tableRegistry(t, &httpwire.Table{Catalog: rowsCatalog(t), Schemes: table.Table().Schemes, Endpoints: rows})
 	r.Table, r.OpenAPI = tr.Table, tr.OpenAPI
 	// The caller's options come last, so they win.
-	r.opts = append(append(tr.opts, wiregen.WithTransportImport("./api-client.js")), r.opts...)
+	r.opts = append(tr.opts, r.opts...)
 	return r
 }
 

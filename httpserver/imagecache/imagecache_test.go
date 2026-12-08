@@ -13,9 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
-	"github.com/cplieger/go/httpserver/v2/httpservertest"
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
+	"github.com/cplieger/go/httpserver/v3/httpservertest"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 var keyA = imagecache.Key{Space: "radarr-1", ID: "42", File: "poster-250.jpg"}
@@ -90,9 +91,9 @@ func TestUnavailableAnswersRetryAfter60(t *testing.T) {
 	}
 
 	t.Run("through Errors", func(t *testing.T) {
-		var seen []httpserver.ErrorCode
+		var seen []errcode.Code
 		var statuses []int
-		errs := func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+		errs := func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 			seen = append(seen, code)
 			statuses = append(statuses, status)
 			httpserver.WriteError(w, r, status, code, msg)
@@ -358,7 +359,7 @@ func TestCodeSpecsMatchSource(t *testing.T) {
 }
 
 func TestCodeSpecsDeclaredValues(t *testing.T) {
-	want := map[httpserver.ErrorCode]int{"image_not_found": http.StatusNotFound, "image_unavailable": http.StatusServiceUnavailable}
+	want := map[errcode.Code]int{"image_not_found": http.StatusNotFound, "image_unavailable": http.StatusServiceUnavailable}
 	specs := imagecache.CodeSpecs()
 	if len(specs) != len(want) {
 		t.Errorf("CodeSpecs holds %d codes, want %d", len(specs), len(want))
@@ -413,8 +414,12 @@ func TestFetchPanicAnswersUnavailable(t *testing.T) {
 	if rec := serve(c, get(t.Context()), keyA); rec.Code != http.StatusServiceUnavailable || envelopeCode(rec) != "image_unavailable" {
 		t.Errorf("answer = %d %q, want 503 image_unavailable", rec.Code, envelopeCode(rec))
 	}
-	if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "bad callback") {
-		t.Errorf("log = %q, want an Error line naming the panic", out)
+	out := logs.String()
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "panic_type=string") {
+		t.Errorf("log = %q, want an Error line naming the panic's type", out)
+	}
+	if strings.Contains(out, "bad callback") {
+		t.Errorf("log holds the panic value: %q", out)
 	}
 	if rec := serve(c, get(t.Context()), keyA); rec.Code != http.StatusOK {
 		t.Errorf("after the panic: status = %d, want 200", rec.Code)

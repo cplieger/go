@@ -17,7 +17,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // TestWrapRefusesLeftBinding holds Wrap to refusing every attempt of a call

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2/internal/httpfield"
+	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
 	"github.com/cplieger/go/ssrf"
 )
 

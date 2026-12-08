@@ -5,7 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 // crossOriginRequest builds a request to example.com carrying the named
@@ -86,10 +87,10 @@ func TestCrossOriginPassesSameOriginAndSafeMethods(t *testing.T) {
 func TestCrossOriginCallsResponderOnRefusal(t *testing.T) {
 	type call struct {
 		status int
-		code   httpserver.ErrorCode
+		code   errcode.Code
 	}
 	var calls []call
-	errs := func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+	errs := func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 		calls = append(calls, call{status, code})
 		httpserver.WriteError(w, r, status, code, msg)
 	}

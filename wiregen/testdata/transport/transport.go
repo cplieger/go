@@ -1,11 +1,12 @@
 // Package transport holds the httpwire table of @cplieger/httpwire's
-// TRANSPORT_FIXTURE: its four rows, as httpwire/web/src/testing declares
-// them, and the wire types they name.
+// TRANSPORT_FIXTURE: its rows, as httpwire's Go suite declares them, and
+// the wire types they name.
 package transport
 
 import (
 	"net/http"
 	"reflect"
+	"time"
 
 	"github.com/cplieger/go/httpwire"
 )
@@ -19,6 +20,23 @@ func (NoteID) MaxBytes() int { return 64 }
 // NoteParams names a note's path wildcard.
 type NoteParams struct {
 	ID NoteID `json:"id"`
+}
+
+// FileID is a file's path value.
+type FileID string
+
+// MaxBytes bounds a file id.
+func (FileID) MaxBytes() int { return 64 }
+
+// FileParams names a file's path wildcard.
+type FileParams struct {
+	ID FileID `json:"id"`
+}
+
+// Hint is a session change's body: the account to sign in as, empty to
+// sign out.
+type Hint struct {
+	Hint string `json:"hint"`
 }
 
 // Note is a note as a read answers it, with the tag a save sends back.
@@ -56,7 +74,7 @@ func Table() *httpwire.Table {
 		Catalog: httpwire.NewCatalog(),
 		Prefix:  "/api",
 		Schemes: []httpwire.Scheme{
-			{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "fixture_session"},
+			{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "transport_session"},
 			{Name: "key", Kind: httpwire.SchemeBearer},
 		},
 		Endpoints: []httpwire.Endpoint{
@@ -73,11 +91,19 @@ func Table() *httpwire.Table {
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one a resend registered.",
 				Request: reflect.TypeFor[Registration](), Response: reflect.TypeFor[User](), Status: http.StatusCreated,
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}},
-				Access:    httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Keyed: true,
+				Access:    httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, Keyed: true, Window: 90 * time.Second,
 			},
 			{
 				Name: "events.wait", Method: http.MethodGet, Path: "/events/wait", Summary: "Wait", Description: "Waits for a change, or answers none.",
 				Response: reflect.TypeFor[Nudge](), Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Access: public, Held: true,
+			},
+			{
+				Name: "session.change", Method: http.MethodPost, Path: "/session", Summary: "Change the session", Description: "Signs in or out as the named account.",
+				Request: reflect.TypeFor[Hint](), Kind: httpwire.Raw, ContentTypes: []string{"application/json"}, Access: public, SetsCredential: true,
+			},
+			{
+				Name: "files.read", Method: http.MethodGet, Path: "/files/{id}", Summary: "Read a file", Description: "Reads a file.",
+				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"text/plain"}, Access: public, Conditional: true,
 			},
 		},
 	}

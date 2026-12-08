@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"github.com/cplieger/go/errcode"
 )
 
 // CanonicalHost parses a Host header value or an allowlist entry into the key
@@ -148,8 +150,8 @@ const maxLoggedHost = 128
 // The refusal is the same on every listener of every app, so a probe or an
 // alert rule reads one answer.
 const (
-	hostRefusalCode ErrorCode = "host_not_allowed"
-	hostRefusalMsg  string    = "host not allowed"
+	hostRefusalCode errcode.Code = "host_not_allowed"
+	hostRefusalMsg  string       = "host not allowed"
 )
 
 // WithLoopbackExempt selects whether a request from this host's own network

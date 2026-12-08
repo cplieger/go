@@ -1,0 +1,76 @@
+# Runs secretscan's gitleaks rule refresh on dev and uploads its proposal as
+# the community-data-refresh artifact; cplieger/ci's community-data-refresh
+# opens the pull request from it with its own App token, so this workflow
+# holds no secret: https://github.com/cplieger/ci/blob/main/docs/workflows.md
+# The refresh writes the title (the PR title and commit message) as
+# feat(secretscan) or fix(secretscan): cliff.toml skips chore, so a chore
+# merge would cut no release.
+name: Community data refresh
+
+on:
+  schedule:
+    - cron: "41 5 3 * *"   # the 3rd of each month, 05:41 UTC
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "gitleaks release tag, such as v8.30.1 (default: the latest release)"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    name: Refresh the gitleaks rules
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: secretscan/internal/gen
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: secretscan/internal/gen/go.mod
+          # No cache: this job's output becomes a pull request, and a restored
+          # cache is a write path into it (zizmor: cache-poisoning).
+          cache: false
+
+      # No GITHUB_TOKEN: the refresh runs an unreviewed gitleaks release,
+      # which can read this step's environment, and its API reads are public.
+      - name: Run the refresh
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: go run ./refresh -release "$RELEASE" -out "$RUNNER_TEMP/proposal"
+
+      - name: Upload the proposal
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: community-data-refresh
+          path: ${{ runner.temp }}/proposal
+          if-no-files-found: error
+          retention-days: 7
+
+  # `needs:` must list every other job in this workflow.
+  notify:
+    needs: refresh
+    if: always()
+    # notify-failure reads the run's jobs, checks out cplieger/ci for its
+    # script and files or closes the tracker issue.
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    uses: cplieger/ci/.github/workflows/notify-failure.yaml@3935a9285d8a7c63ba7e7b707a4c8dcf1d132334 # v3
+    with:
+      workflow: ${{ github.workflow }}
+      run-url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

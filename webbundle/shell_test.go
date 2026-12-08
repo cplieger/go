@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/webbundle"
 	"golang.org/x/net/html"
 )
@@ -156,8 +156,10 @@ func TestBuildReadsShellAsHTML(t *testing.T) {
 	t.Run("HeadEndInCommentUntouched", func(t *testing.T) {
 		t.Parallel()
 		comment := "<!-- the icon links go before </head> -->"
-		c := newFixture(t, files{"index.html": edit("<head>", "<head>\n"+comment), "icon.svg": seedIcon(t, "subflux.svg")})
-		c.Icon = "icon.svg"
+		tree := files{"index.html": edit("<head>", "<head>\n"+comment)}
+		names := iconSet(t, tree)
+		c := newFixture(t, tree)
+		c.Icon, c.IconPNGs = "icon.svg", names
 		mustBuild(t, c)
 		shell := string(readFile(t, c.Out, "index.html"))
 		head, _, _ := strings.Cut(strings.Replace(shell, comment, "", 1), "</head>")
@@ -274,7 +276,7 @@ func TestBuildRefusesShellRenderDoesNotWriteBack(t *testing.T) {
 	}
 	c := newFixture(t, files{"index.html": shell})
 	buildRefused(t, c, "index.html", "read back")
-	outMissing(t, c.Out)
+	unbuilt(t, c.Out)
 }
 
 // parsedLinks counts the HTML link elements html.Parse builds from shell
@@ -389,7 +391,7 @@ func TestBuildPageShells(t *testing.T) {
 		c := newFixture(t, files{"login.html": login, "src/login.ts": "console.log(\"sign in\");\n"})
 		c.Shells = []string{"index.html", "login.html"}
 		c.Entries = append(c.Entries, webbundle.Entry{Name: "login", Path: "src/login.ts", Kind: webbundle.Module})
-		c.Pages = append(c.Pages, httpserver.Page{Name: "login", Pattern: "/login", Shell: "login.html"})
+		c.Pages = append(c.Pages, webbundle.Page{Name: "login", Pattern: "/login", Shell: "login.html"})
 		writePageFiles(t, c)
 		mustBuild(t, c)
 		b := readBundle(t, c.Out)
@@ -405,7 +407,7 @@ func TestBuildPageShells(t *testing.T) {
 		t.Parallel()
 		c := newFixture(t, files{"login.html": login, "src/login.ts": "console.log(\"sign in\");\n"})
 		c.Entries = append(c.Entries, webbundle.Entry{Name: "login", Path: "src/login.ts", Kind: webbundle.Module})
-		c.Pages = append(c.Pages, httpserver.Page{Name: "login", Pattern: "/login", Shell: "login.html"})
+		c.Pages = append(c.Pages, webbundle.Page{Name: "login", Pattern: "/login", Shell: "login.html"})
 		writePageFiles(t, c)
 		buildRefused(t, c, "login.html")
 	})

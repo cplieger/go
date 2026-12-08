@@ -6,14 +6,11 @@ import (
 	"maps"
 	"mime"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/errcode"
 	"github.com/cplieger/go/httpwire"
 )
 
@@ -54,8 +51,8 @@ func (k endpointKind) String() string {
 	}
 }
 
-// errorRef is one error an endpoint may answer. Code is in errcode.Code's
-// grammar and joins the endpoint's TS error union and its descriptor's codes. A code means one thing across the
+// errorRef is one error an endpoint may answer. Code joins the endpoint's TS
+// error union and its descriptor's codes. A code means one thing across the
 // table, so every endpoint listing it gives the same Status.
 type errorRef struct {
 	// entry is the code's catalog entry, its x-error-codes members.
@@ -95,6 +92,9 @@ type endpoint struct {
 	// ContentTypes are an endpointRaw endpoint's 2xx media types, one or more,
 	// required there and only there.
 	ContentTypes []string
+	// RequestTypes are a bytes request body's media types; a row with
+	// neither them nor a Request takes no body.
+	RequestTypes []string
 	Summary      string
 	Description  string
 	Errors       []errorRef
@@ -111,17 +111,25 @@ type endpoint struct {
 	// endpointRedirect's are redirects.
 	Successes []success
 	// The reasons each code carries, the header parameters its fields give
-	// it, whether its function takes an action's attempt (keyed), and
-	// whether it takes an If-Match tag or an If-None-Match validator.
+	// it, and whether it takes an If-Match tag or an If-None-Match validator.
 	reasons     map[string]httpwire.ReasonSet
 	wireHeaders []wireHeader
-	// windowMs is a Keyed row's idempotency window, which its descriptor
-	// carries for a client resending with one key; zero on any other.
+	// headers are the row's Headers fields, each one client argument.
+	headers []httpwire.HeaderField
+	// windowMs is a Keyed row's idempotency window, which its spec carries
+	// as replay, the member the transport reads keyedness from; zero on any
+	// other.
 	windowMs    int64
 	Kind        endpointKind
-	keyed       bool
 	ifMatch     bool
 	conditional bool
+	// validator is a Public conditional GET's: only it takes ifNoneMatch
+	// and answers NotModified, since every authenticated answer is
+	// no-store and so has no copy to revalidate.
+	validator bool
+	// setsAccount is the row's SetsCredential: its answer can set or clear
+	// the session, which its spec tells the transport.
+	setsAccount bool
 }
 
 // securityRequirement is one OpenAPI Security Requirement Object
@@ -131,25 +139,6 @@ type endpoint struct {
 // A nil list emits []. An empty requirement makes the operation's security
 // optional.
 type securityRequirement map[string][]string
-
-// Server is one OpenAPI Server Object
-// (https://spec.openapis.org/oas/v3.1.0#server-object), an address a
-// table's listener answers on ([WithServers]). URL may hold {name}
-// placeholders, each defined by one of Variables.
-type Server struct {
-	Variables   map[string]ServerVariable
-	URL         string
-	Description string
-}
-
-// ServerVariable is one OpenAPI Server Variable Object
-// (https://spec.openapis.org/oas/v3.1.0#server-variable-object). Default is
-// required and, when Enum is set, one of its values.
-type ServerVariable struct {
-	Default     string
-	Description string
-	Enum        []string
-}
 
 // successes returns e's success responses, the primary first with its
 // status resolved to the kind's default when zero.
@@ -241,6 +230,10 @@ func (e *endpoint) tsName() string {
 // TS name is fn.
 func descriptorName(fn string) string { return fn + "Endpoint" }
 
+// requestName is the module-private request function of the endpoint
+// taking a validator whose TS name is fn, which its descriptor holds as request.
+func requestName(fn string) string { return fn + "Request" }
+
 // codesName is the module-private constant holding the codes of the
 // endpoint whose TS name is fn, from which its error union is derived.
 func codesName(fn string) string { return fn + "Codes" }
@@ -248,66 +241,23 @@ func codesName(fn string) string { return fn + "Codes" }
 // clientReserved are the identifiers every client file binds or exports
 // itself, which no endpoint-derived name may take.
 var clientReserved = []string{
-	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "KeyedOpts", "qs", "decodeBlob", "unsafeSegment", "ENDPOINTS",
-	tsExpect, tsKeyedResult, tsActionState, tsPrepared, tsConditionalSpec, tsNotModified,
+	"clientRequest", tsClientResult, tsEndpointSpec, "ClientOpts", "qs", "decodeBlob", "unsafeSegment", "unsafeHeader", "buildSpec", "ENDPOINTS",
+	tsConditionalSpec, tsNotModified,
 }
 
 // The transport module's types a client imports: the spec, a call's
-// result, the expected account, a keyed call's result and its
-// attempt's state and prepared request, and a conditional GET's spec and
-// its 304 result.
+// result, and a conditional GET's spec and its 304 result.
 const (
 	tsClientResult    = "ClientResult"
 	tsEndpointSpec    = "EndpointSpec"
-	tsExpect          = "Expect"
-	tsKeyedResult     = "KeyedResult"
-	tsActionState     = "ActionState"
-	tsPrepared        = "Prepared"
 	tsConditionalSpec = "ConditionalSpec"
 	tsNotModified     = "NotModified"
 )
 
-// checkDocumentOnly records DocumentOnly as a set, refusing every name that
-// is no endpoint.
-func (g *generator) checkDocumentOnly() error {
-	g.documentOnly = map[string]bool{}
-	for _, n := range g.DocumentOnly {
-		g.documentOnly[n] = true
-	}
-	rows := make(map[string]bool, len(g.endpoints))
-	for i := range g.endpoints {
-		rows[g.endpoints[i].Name] = true
-	}
-	var unknown []string
-	for n := range g.documentOnly {
-		if !rows[n] {
-			unknown = append(unknown, strconv.Quote(n))
-		}
-	}
-	slices.Sort(unknown)
-	if len(unknown) > 0 {
-		return fmt.Errorf("wiregen: DocumentOnly names no row %s", strings.Join(unknown, ", "))
-	}
-	return nil
-}
-
-// clientEndpoints is every endpoint the TS files carry, by name: all but the
-// DocumentOnly rows.
-func (g *generator) clientEndpoints() []*endpoint {
-	var out []*endpoint
-	for i := range g.endpoints {
-		if !g.documentOnly[g.endpoints[i].Name] {
-			out = append(out, &g.endpoints[i])
-		}
-	}
-	return out
-}
-
 // validateEndpoints rejects a structurally invalid endpoint table before any
-// package is loaded, claiming each client endpoint's identifiers in taken.
-// Names, routes and paths are the document's, so every row is checked; TS
-// names only the client module's rows bind. Field-level checks that need the
-// loaded types are validateEndpointTypes'.
+// package is loaded, claiming each endpoint's identifiers in taken on a
+// run writing TS.
+// Field-level checks that need the loaded types are validateEndpointTypes'.
 func (g *generator) validateEndpoints(taken map[string]string) error {
 	names, routes, paths, tsNames := map[string]bool{}, map[string]string{}, map[string]string{}, map[string]string{}
 	for i := range g.endpoints {
@@ -319,7 +269,7 @@ func (g *generator) validateEndpoints(taken map[string]string) error {
 			return fmt.Errorf("wiregen: endpoint name %s is registered twice", e.Name)
 		}
 		names[e.Name] = true
-		if !g.documentOnly[e.Name] {
+		if g.o.tsDir != "" {
 			if err := claimTSName(e, tsNames, taken); err != nil {
 				return err
 			}
@@ -375,6 +325,9 @@ func (e *endpoint) claimIdents(taken map[string]string) error {
 	if e.hasFunction() {
 		ids = append(ids, fn)
 	}
+	if e.validator {
+		ids = append(ids, requestName(fn))
+	}
 	for _, id := range ids {
 		if prev, dup := taken[id]; dup {
 			return fmt.Errorf("wiregen: endpoint %s emits %s, which %s already uses", e.Name, id, prev)
@@ -384,8 +337,12 @@ func (e *endpoint) claimIdents(taken map[string]string) error {
 	return nil
 }
 
-// hasFunction reports whether the client emits a function for e.
-func (e *endpoint) hasFunction() bool { return e.Kind == endpointJSON || e.Kind == endpointRaw }
+// hasFunction reports whether the client emits a function for e. A
+// SetsCredential GET, an OIDC callback, is reached only by a navigation.
+func (e *endpoint) hasFunction() bool {
+	navigated := e.setsAccount && e.Method == http.MethodGet
+	return (e.Kind == endpointJSON || e.Kind == endpointRaw) && !navigated
+}
 
 // validateEndpoint checks one endpoint's own fields.
 func validateEndpoint(e *endpoint) error {
@@ -394,6 +351,9 @@ func validateEndpoint(e *endpoint) error {
 	}
 	if slices.Contains(strings.Split(e.Name, "."), "") {
 		return fmt.Errorf("wiregen: endpoint name %q has an empty dot-separated part", e.Name)
+	}
+	if e.Method == http.MethodHead {
+		return fmt.Errorf("wiregen: endpoint %s is a HEAD row, which httpwire does not take: its GET row answers HEAD with no body, so declare the GET row", e.Name)
 	}
 	if !endpointMethods[e.Method] {
 		return fmt.Errorf("wiregen: endpoint %s has unknown method %q", e.Name, e.Method)
@@ -537,200 +497,12 @@ func validateSuccessBody(e *endpoint, s *success, primary bool) error {
 	return nil
 }
 
-// validateServers checks each server WithServers names.
-func validateServers(servers []Server) error {
-	for i := range servers {
-		if err := validateServer(&servers[i]); err != nil {
-			return fmt.Errorf("wiregen: WithServers %w", err)
-		}
-	}
-	return nil
-}
-
-// validateServer checks one server: a URL, every {name} in it a variable,
-// every variable used, each default present and, beside an enum, one of its
-// values, and the URL a usable reference with each value substituted.
-func validateServer(sv *Server) error {
-	if sv.URL == "" {
-		return errors.New("has a server with no URL")
-	}
-	used, err := serverPlaceholders(sv)
-	if err != nil {
-		return err
-	}
-	for _, name := range slices.Sorted(maps.Keys(sv.Variables)) {
-		v := sv.Variables[name]
-		switch {
-		case !used[name]:
-			return fmt.Errorf("server %q defines variable %q, which its URL does not use", sv.URL, name)
-		case v.Default == "":
-			return fmt.Errorf("server %q variable %q has no Default", sv.URL, name)
-		case len(v.Enum) > 0 && !slices.Contains(v.Enum, v.Default):
-			return fmt.Errorf("server %q variable %q has Default %q, which is not in its Enum", sv.URL, name, v.Default)
-		}
-		if err := checkServerValues(sv.URL, name, &v); err != nil {
-			return err
-		}
-	}
-	for _, u := range serverExpansions(sv) {
-		if err := checkServerURL(sv.URL, u); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// checkServerValues refuses a value of variable name of server raw that the
-// URL cannot hold: a value is substituted into the URL, so it obeys the
-// URL's literal rules, braces included.
-func checkServerValues(raw, name string, v *ServerVariable) error {
-	for _, val := range append([]string{v.Default}, v.Enum...) {
-		if !utf8.ValidString(val) {
-			return fmt.Errorf("server %q variable %q value %q is not valid UTF-8", raw, name, val)
-		}
-		if r, bad := badServerValue(val); bad {
-			return fmt.Errorf("server %q variable %q value %q holds %q: %s, and a value holds no brace", raw, name, val, r, serverRuneRule)
-		}
-	}
-	return nil
-}
-
-// serverExpansions are sv's URL with every variable at its default, then
-// with each other enum value of one variable, the rest at their defaults:
-// every value a client may substitute appears in one.
-func serverExpansions(sv *Server) []string {
-	names := slices.Sorted(maps.Keys(sv.Variables))
-	expand := func(name, val string) string {
-		pairs := make([]string, 0, 2*len(names))
-		for _, n := range names {
-			v := sv.Variables[n].Default
-			if n == name {
-				v = val
-			}
-			pairs = append(pairs, "{"+n+"}", v)
-		}
-		return strings.NewReplacer(pairs...).Replace(sv.URL)
-	}
-	out := []string{expand("", "")}
-	for _, n := range names {
-		for _, val := range sv.Variables[n].Enum {
-			if val != sv.Variables[n].Default {
-				out = append(out, expand(n, val))
-			}
-		}
-	}
-	return out
-}
-
-// checkServerURL refuses expanded, server raw's URL with its values
-// substituted, unless it parses as a URL reference (OAS 3.1 Server Object:
-// "a URL to the target host", relative to the document when relative) and,
-// when absolute, names a host.
-func checkServerURL(raw, expanded string) error {
-	as := ""
-	if expanded != raw {
-		as = fmt.Sprintf(" (as %q)", expanded)
-	}
-	u, err := url.Parse(expanded)
-	if err != nil {
-		return fmt.Errorf("server %q is not a URL reference%s: %w", raw, as, err)
-	}
-	if u.Scheme != "" && u.Host == "" {
-		return fmt.Errorf("server %q names no host%s", raw, as)
-	}
-	return nil
-}
-
-// serverPlaceholders returns the {name} placeholders of sv's URL, refusing
-// invalid UTF-8, an unbalanced brace and a placeholder Variables does not
-// define. OAS 3.1.2 says a server URL has no query or fragment; the rest
-// follows OAS 3.2.0's grammar, which 3.1 leaves unstated
-// (https://spec.openapis.org/oas/v3.2.0#server-variable-object): each
-// variable once, named by one or more characters other than braces, and
-// literals with no space, control character, double quote, any of <>\^`| or
-// a % that starts no percent-encoding.
-func serverPlaceholders(sv *Server) (map[string]bool, error) {
-	if !utf8.ValidString(sv.URL) {
-		return nil, fmt.Errorf("server %q is not valid UTF-8", sv.URL)
-	}
-	used := map[string]bool{}
-	for rest := sv.URL; ; {
-		i := strings.IndexAny(rest, "{}")
-		if err := serverLiteral(sv.URL, rest, i); err != nil {
-			return nil, err
-		}
-		if i < 0 {
-			return used, nil
-		}
-		if rest[i] == '}' {
-			return nil, fmt.Errorf("server %q has an unbalanced }", sv.URL)
-		}
-		end := strings.IndexAny(rest[i+1:], "{}")
-		if end < 0 || rest[i+1+end] != '}' {
-			return nil, fmt.Errorf("server %q has an unclosed or nested {", sv.URL)
-		}
-		name := rest[i+1 : i+1+end]
-		switch _, ok := sv.Variables[name]; {
-		case name == "":
-			return nil, fmt.Errorf("server %q has an empty placeholder {}", sv.URL)
-		case used[name]:
-			return nil, fmt.Errorf("server %q uses {%s} twice", sv.URL, name)
-		case !ok:
-			return nil, fmt.Errorf("server %q uses {%s}, which Variables does not define", sv.URL, name)
-		}
-		used[name] = true
-		rest = rest[i+1+end+1:]
-	}
-}
-
-// serverLiteral refuses a character of rest before end (all of rest when end
-// is negative) that a server URL's literal text cannot hold.
-func serverLiteral(raw, rest string, end int) error {
-	if end >= 0 {
-		rest = rest[:end]
-	}
-	if r, bad := badServerRune(rest); bad {
-		return fmt.Errorf("server %q holds %q outside a placeholder: %s", raw, r, serverRuneRule)
-	}
-	return nil
-}
-
-// serverRuneRule is what badServerRune refuses, for its errors.
-const serverRuneRule = "a server URL has no query, fragment, space, control character, double quote, any of <>\\^`| or a % that starts no percent-encoding"
-
-// badServerValue returns the first rune of a variable value that the URL it
-// is substituted into cannot hold: a brace, or what badServerRune refuses.
-func badServerValue(v string) (rune, bool) {
-	if i := strings.IndexAny(v, "{}"); i >= 0 {
-		return rune(v[i]), true
-	}
-	return badServerRune(v)
-}
-
-// badServerRune returns the first rune of s that a server URL's literal text,
-// or a value substituted into it, cannot hold.
-func badServerRune(s string) (rune, bool) {
-	for i, r := range s {
-		switch {
-		case r == '%':
-			if i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2]) {
-				return r, true
-			}
-		case r == ' ' || unicode.IsControl(r) || strings.ContainsRune("?#\"<>\\^`|", r):
-			return r, true
-		}
-	}
-	return 0, false
-}
-
-// validateEndpointErrors refuses a code outside errcode.Code's grammar or one
-// listed twice; the catalog gives each code its one status.
+// validateEndpointErrors refuses a code listed twice. Each code's grammar
+// is httpwire's catalog's to check: a row's code must be in the catalog,
+// which refuses one outside errcode's grammar.
 func validateEndpointErrors(e *endpoint) error {
 	seen := map[string]bool{}
 	for _, er := range e.Errors {
-		if !errcode.Code(er.Code).Valid() {
-			return fmt.Errorf("wiregen: endpoint %s has error code %q, which must be one or more of a-z, 0-9 and _", e.Name, er.Code)
-		}
 		if seen[er.Code] {
 			return fmt.Errorf("wiregen: endpoint %s lists error %s twice", e.Name, er.Code)
 		}
@@ -822,6 +594,7 @@ func isHexDigit(c byte) bool {
 // argField is one member of an endpoint's arguments object.
 type argField struct {
 	name     string
+	header   string // a Headers field's header name, which request() sends it as
 	tsType   string // a list's element type
 	doc      string // the field's JSDoc, or ""
 	optional bool
@@ -831,22 +604,31 @@ type argField struct {
 // endpointArgs is the arguments object of one endpoint: its path params, its
 // query fields, its body and its header arguments, in that order.
 type endpointArgs struct {
-	body        string // the body's TS type; "" when the endpoint takes none
-	params      []argField
-	query       []argField
-	ifMatch     bool // takes ifMatch, the tag a read answered
-	conditional bool // takes an optional ifNoneMatch, the validator a page holds
+	body string // the body's TS type; "" when the endpoint takes none
+	// bodyTypes are a bytes body's media types; with more than one, the
+	// caller names the one it sends as bodyType.
+	bodyTypes []string
+	params    []argField
+	query     []argField
+	headers   []argField
+	ifMatch   bool // takes ifMatch, the tag a read answered
 }
 
-// The argument names of an IfMatch row's tag and a conditional row's
-// validator.
+// The argument names of an IfMatch row's tag, of a conditional row's
+// validator, which is the parameter after the arguments object, and of a
+// bytes body's media type.
 const (
 	argIfMatch     = "ifMatch"
 	argIfNoneMatch = "ifNoneMatch"
+	argBodyType    = "bodyType"
 )
 
+// argsName is the arguments object's parameter in every generated function
+// and request().
+const argsName = "args"
+
 func (a *endpointArgs) empty() bool {
-	return len(a.params)+len(a.query) == 0 && a.body == "" && !a.ifMatch && !a.conditional
+	return len(a.params)+len(a.query)+len(a.headers) == 0 && a.body == "" && !a.ifMatch
 }
 
 // formatted reports whether request() formats a header that may refuse
@@ -866,8 +648,14 @@ func (a *endpointArgs) segmentParams() []argField {
 }
 
 // mayRefuse reports whether request() may answer no request: a formatted
-// header or a path param can refuse its argument.
-func (a *endpointArgs) mayRefuse() bool { return a.formatted() || len(a.segmentParams()) > 0 }
+// header, a path param or a text header can refuse its argument.
+func (a *endpointArgs) mayRefuse() bool {
+	return a.formatted() || len(a.segmentParams()) > 0 || slices.ContainsFunc(a.headers, argField.isText)
+}
+
+// isText reports whether f is a text header argument, whose value request()
+// checks against the header grammar.
+func (f argField) isText() bool { return f.tsType == tsString }
 
 // optional reports whether every member is optional, so the whole object may
 // be omitted.
@@ -875,7 +663,7 @@ func (a *endpointArgs) optional() bool {
 	if len(a.params) > 0 || a.body != "" || a.formatted() {
 		return false
 	}
-	for _, f := range a.query {
+	for _, f := range slices.Concat(a.query, a.headers) {
 		if !f.optional {
 			return false
 		}
@@ -885,7 +673,9 @@ func (a *endpointArgs) optional() bool {
 
 // validateEndpointTypes checks what needs the loaded types: that Params
 // fields match the placeholders and are required scalars, that Query fields
-// are scalars, and that no two arguments share a name. It records each endpoint's arguments for the emitter.
+// are scalars, and that no two arguments of a row share a name, which its
+// flattened TS arguments would merge, a check only a run writing TS makes.
+// It records each endpoint's arguments for the emitter.
 func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpointArgs, error) {
 	out := make(map[string]*endpointArgs, len(g.endpoints))
 	for i := range g.endpoints {
@@ -894,15 +684,19 @@ func (g *generator) validateEndpointTypes(engine *astEngine) (map[string]*endpoi
 		if err != nil {
 			return nil, err
 		}
+		if g.o.tsDir != "" {
+			if err := args.checkNames(e); err != nil {
+				return nil, err
+			}
+		}
 		out[e.Name] = args
 	}
 	return out, nil
 }
 
-// resolveArgs builds e's arguments object from its loaded Params and Query,
-// refusing two arguments of one name.
+// resolveArgs builds e's arguments object from its loaded Params and Query.
 func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, error) {
-	args := &endpointArgs{ifMatch: e.ifMatch, conditional: e.conditional}
+	args := &endpointArgs{ifMatch: e.ifMatch}
 	var err error
 	if e.Params != (Type{}) {
 		if args.params, err = paramsFields(e, engine); err != nil {
@@ -915,16 +709,59 @@ func (g *generator) resolveArgs(e *endpoint, engine *astEngine) (*endpointArgs, 
 		}
 	}
 	if e.Request != (Type{}) {
-		args.body = g.tsName(e.Request.Name)
+		args.body = e.Request.Name
 	}
+	if len(e.RequestTypes) > 0 {
+		args.body, args.bodyTypes = tsBlob, e.RequestTypes
+	}
+	for _, h := range e.headers {
+		name := headerArgName(h.Name)
+		if g.o.tsDir != "" && !isValidTSIdent(name) {
+			return nil, fmt.Errorf("wiregen: endpoint %s Headers field %q spells no TS argument: %q is not a TS identifier", e.Name, h.Name, name)
+		}
+		args.headers = append(args.headers, argField{
+			name: name, header: h.Name, tsType: headerTSType(h.Schema), optional: !h.Required,
+			doc: jsDoc("", "Sent as the "+h.Name+" header."),
+		})
+	}
+	return args, nil
+}
+
+// headerArgName is the TS argument of a header: its name in camel case,
+// split at each hyphen (Fixture-As is fixtureAs).
+func headerArgName(header string) string {
+	var b strings.Builder
+	for i, part := range strings.Split(strings.ToLower(header), "-") {
+		if i > 0 && part != "" {
+			part = strings.ToUpper(part[:1]) + part[1:]
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+// headerTSType is the TS type of a header argument whose value has
+// httpwire's schema s: a string, an integer or a boolean.
+func headerTSType(s map[string]any) string {
+	switch s[kwType] {
+	case schemaInteger:
+		return tsNumber
+	case schemaBoolean:
+		return tsBoolean
+	}
+	return tsString
+}
+
+// checkNames refuses two of e's arguments of one name.
+func (a *endpointArgs) checkNames(e *endpoint) error {
 	used := map[string]string{}
-	for _, m := range args.members() {
+	for _, m := range a.members() {
 		if prev, dup := used[m.name]; dup {
-			return nil, fmt.Errorf("wiregen: endpoint %s has argument %s from both %s and %s", e.Name, m.name, prev, m.role)
+			return fmt.Errorf("wiregen: endpoint %s has argument %s from both %s and %s", e.Name, m.name, prev, m.role)
 		}
 		used[m.name] = m.role
 	}
-	return args, nil
+	return nil
 }
 
 // argMember is one argument name and the part of its endpoint it comes from.
@@ -943,11 +780,14 @@ func (a *endpointArgs) members() []argMember {
 	if a.body != "" {
 		members = append(members, argMember{"body", "Request"})
 	}
+	if len(a.bodyTypes) > 1 {
+		members = append(members, argMember{argBodyType, "RequestTypes"})
+	}
+	for _, f := range a.headers {
+		members = append(members, argMember{f.name, roleHeaders})
+	}
 	if a.ifMatch {
 		members = append(members, argMember{argIfMatch, "the If-Match tag"})
-	}
-	if a.conditional {
-		members = append(members, argMember{argIfNoneMatch, "the If-None-Match validator"})
 	}
 	return members
 }
@@ -974,7 +814,8 @@ func paramsFields(e *endpoint, engine *astEngine) ([]argField, error) {
 }
 
 // scalarFields returns wt's fields as arguments, refusing any that is not a
-// URL scalar or, in a Query, a list of one.
+// URL scalar or, in a Query, a list of one, and, on a run writing TS, any
+// whose wire name is no TS identifier, which the client's arguments spell.
 func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argField, error) {
 	ti := engine.byName[wt.Name] // a plain struct: checkURLArguments refused the rest
 	label := wt.Name
@@ -994,7 +835,7 @@ func scalarFields(e *endpoint, role string, wt Type, engine *astEngine) ([]argFi
 		} else if !urlScalar(f) {
 			return nil, fmt.Errorf("%s is %s; a URL argument is a string, number, boolean, enum or time, and a Query field may also be a list of one whose type declares MaxItems", at, f.TSType)
 		}
-		if !isValidTSIdent(f.WireName) {
+		if engine.gen.o.tsDir != "" && !isValidTSIdent(f.WireName) {
 			return nil, fmt.Errorf("%s has wire name %q, which is not a valid TS identifier", at, f.WireName)
 		}
 		fields = append(fields, arg)
@@ -1028,8 +869,6 @@ func urlScalar(f *fieldInfo) bool {
 	switch f.Kind {
 	case kindSlice, kindMap, kindStruct, kindRaw, kindBytes, kindRefused:
 		return false
-	case kindMapped:
-		return f.TSType == tsString || f.TSType == tsNumber || f.TSType == tsBoolean
 	}
 	return true
 }
@@ -1039,12 +878,14 @@ func urlScalar(f *fieldInfo) bool {
 // clientState accumulates which shared plumbing the emitted endpoints use.
 type clientState struct {
 	used        *usedIdents
+	spec        bool
 	functions   bool
-	keyed       bool
 	conditional bool
+	notModified bool
 	qs          bool
 	blob        bool
 	segments    bool
+	headerText  bool
 }
 
 // generateClient writes the client module: per endpoint an arguments
@@ -1055,19 +896,16 @@ type clientState struct {
 func (g *generator) generateClient(w *strings.Builder, args map[string]*endpointArgs) {
 	st := &clientState{used: newUsedIdents()}
 	var body strings.Builder
-	for _, e := range g.clientEndpoints() {
-		g.emitEndpoint(&body, e, args[e.Name], st)
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
+		emitEndpoint(&body, e, args[e.Name], st)
 	}
 
-	w.WriteString(g.o.headerComment)
+	w.WriteString(headerComment)
 	g.emitClientImports(w, st)
 	if st.functions {
-		w.WriteString("/** Options accepted by every generated client function. */\n")
-		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly expect?: " + tsExpect + ";\n}\n\n")
-	}
-	if st.keyed {
-		w.WriteString("/** Options of a Keyed row's function: the attempt of the action it sends, which the transport keys and stamps its result with. */\n")
-		w.WriteString("export interface KeyedOpts extends ClientOpts {\n  readonly attempt: { readonly state: " + tsActionState + "; readonly request: " + tsPrepared + " };\n}\n\n")
+		w.WriteString("/** Options of every generated client function, which it hands the transport unchanged: key is a Keyed row's Idempotency-Key, expect the Account-Expect value. */\n")
+		w.WriteString("export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n}\n\n")
 	}
 	if st.qs {
 		w.WriteString("function qs(entries: readonly (readonly [string, string | number | boolean | readonly (string | number | boolean)[] | undefined])[]): string {\n")
@@ -1078,6 +916,20 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 		w.WriteString("  }\n")
 		w.WriteString("  const s = p.toString();\n")
 		w.WriteString("  return s === \"\" ? \"\" : `?${s}`;\n")
+		w.WriteString("}\n\n")
+	}
+	if st.functions {
+		// A throwing argument getter answers no spec, which the transport
+		// answers invalid without sending.
+		w.WriteString("function buildSpec<S>(build: () => S): S | undefined {\n")
+		w.WriteString("  try {\n    return build();\n  } catch {\n    return undefined;\n  }\n}\n\n")
+	}
+	if st.headerText {
+		// Headers throws on a value past Latin-1, sends the rest as bytes
+		// httpwire decodes otherwise and strips an edge space (Fetch
+		// "normalize"); its PatternHeader is the declared text.
+		w.WriteString("function unsafeHeader(v: string): boolean {\n")
+		w.WriteString("  return !/^[\\x20-\\x7e]*$/.test(v) || v !== v.trim();\n")
 		w.WriteString("}\n\n")
 	}
 	if st.segments {
@@ -1104,7 +956,8 @@ func (g *generator) generateClient(w *strings.Builder, args map[string]*endpoint
 func (g *generator) emitEndpointsMap(w *strings.Builder) {
 	w.WriteString("/** Every endpoint's descriptor, keyed by its name. */\n")
 	w.WriteString("export const ENDPOINTS = {\n")
-	for _, e := range g.clientEndpoints() {
+	for i := range g.endpoints {
+		e := &g.endpoints[i]
 		w.WriteString("  " + tsQuotedKey(e.Name) + ": " + descriptorName(e.tsName()) + ",\n")
 	}
 	w.WriteString("} as const;\n")
@@ -1112,7 +965,7 @@ func (g *generator) emitEndpointsMap(w *strings.Builder) {
 
 // emitEndpoint writes one endpoint's arguments interface, codes and error
 // union, descriptor and, for JSON and raw endpoints, its function.
-func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clientState) {
+func emitEndpoint(w *strings.Builder, e *endpoint, args *endpointArgs, st *clientState) {
 	fn := e.tsName()
 	argsType := pascal(fn) + "Args"
 	errType := pascal(fn) + "Error"
@@ -1126,7 +979,7 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString(jsString(er.Code))
+		w.WriteString("\"" + er.Code + "\"")
 	}
 	w.WriteString("] as const;\n\n")
 	w.WriteString("export type " + errType + " = (typeof " + codes + ")[number];\n\n")
@@ -1134,9 +987,12 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 
 	param := ""
 	if !args.empty() {
-		param = "args: " + argsType
+		param = argsName + ": " + argsType
 	}
 	doc := jsDoc(e.Summary, e.Description)
+	if e.validator {
+		emitConditionalRequest(w, e, codes, args, argsType, st)
+	}
 	w.WriteString(doc)
 	w.WriteString("export const " + desc + " = {\n")
 	w.WriteString("  name: \"" + tsStringLiteral(e.Name) + "\",\n")
@@ -1144,28 +1000,29 @@ func (g *generator) emitEndpoint(w *strings.Builder, e *endpoint, args *endpoint
 	w.WriteString("  path: \"" + e.Path + "\",\n")
 	w.WriteString("  codes: " + codes + ",\n")
 	w.WriteString("  statuses: " + statusList(e.successes()) + ",\n")
-	if e.windowMs > 0 {
-		w.WriteString("  idempotencyWindowMs: " + strconv.FormatInt(e.windowMs, 10) + ",\n")
-	}
-	spec := tsEndpointSpec
-	if e.conditional {
-		st.conditional = true
-		spec = tsConditionalSpec
-	}
+	st.spec = true
+	statuses := answerStatuses(e)
+	spec := tsEndpointSpec + "<" + statuses + ", \"" + e.Method + "\">"
+	refused := ""
 	if args.mayRefuse() {
-		spec += " | undefined"
+		refused = " | undefined"
 	}
-	w.WriteString("  request(" + param + "): " + spec + " {\n")
-	emitRequestBody(w, e, codes, args, st)
-	w.WriteString("  },\n")
-	result, decode := g.endpointResult(e, st)
+	if e.validator {
+		st.conditional = true
+		w.WriteString("  request: " + requestName(fn) + ",\n")
+	} else {
+		w.WriteString("  request(" + param + "): " + spec + refused + " {\n")
+		emitRequestBody(w, e, codes, args, st)
+		w.WriteString("  },\n")
+	}
+	result, decode := endpointResult(e, st)
 	w.WriteString("  decode: " + decode + ",\n")
 	w.WriteString("} as const;\n\n")
 	if !e.hasFunction() {
 		return
 	}
 	st.functions = true
-	st.keyed = st.keyed || e.keyed
+	st.notModified = st.notModified || e.validator
 	w.WriteString(doc)
 	emitFunction(w, e, args, param, result)
 }
@@ -1178,58 +1035,114 @@ func emitFunction(w *strings.Builder, e *endpoint, args *endpointArgs, param, re
 	errType := pascal(fn) + "Error"
 	desc := descriptorName(fn)
 	sig := param
-	call := "args"
+	call := argsName
 	switch {
 	case args.empty():
 		call = ""
 	case args.optional():
-		sig = "args: " + argsType + " = {}"
+		sig = argsName + ": " + argsType + " = {}"
 	}
-	if sig != "" {
-		sig += ", "
+	slots := conditionalSlots(args, argsType)
+	if e.validator {
+		sig = joinParams(slots.impl, argIfNoneMatch+"?: string")
+		call = joinParams(slots.call, argIfNoneMatch)
 	}
-	resultType, optsParam := tsClientResult, "opts?: ClientOpts"
-	if e.keyed {
-		resultType, optsParam = tsKeyedResult, "opts: KeyedOpts"
-	}
-	typeArgs := result + ", " + errType + ", " + statusLiterals(e.successes())
-	plain := resultType + "<" + typeArgs + ">"
+	sig = joinParams(sig, "opts?: ClientOpts")
+	typeArgs := result + ", " + errType + ", " + answerStatuses(e)
+	plain := tsClientResult + "<" + typeArgs + ">"
 	returns := plain
-	if e.conditional {
+	if e.validator {
 		returns += " | " + tsNotModified
-		emitConditionalOverloads(w, fn, argsType, args.optional(), plain, returns)
+		emitConditionalOverloads(w, fn, slots, plain, returns)
 	}
-	w.WriteString("export function " + fn + "(" + sig + optsParam + "): globalThis.Promise<" + returns + "> {\n")
-	if !args.mayRefuse() {
-		w.WriteString("  return clientRequest<" + typeArgs + ">(" + desc + ".request(" + call + "), " + desc + ".decode, opts);\n")
-		w.WriteString("}\n\n")
-		return
-	}
-	w.WriteString("  const spec = " + desc + ".request(" + call + ");\n")
-	w.WriteString("  if (spec === undefined) {\n")
-	if e.keyed {
-		// A keyed result names its attempt, so the action's owner can settle
-		// this refusal like any other result of the attempt.
-		w.WriteString("    const s = opts.attempt.state;\n")
-		w.WriteString("    return globalThis.Promise.resolve<" + returns + ">({ ok: false, failure: \"invalid\", status: 0, attempt: { key: s.key, binding: { ...s.binding }, revision: s.revision } });\n")
-	} else {
-		w.WriteString("    return globalThis.Promise.resolve<" + plain + ">({ ok: false, failure: \"invalid\", status: 0 });\n")
-	}
-	w.WriteString("  }\n")
-	w.WriteString("  return clientRequest<" + typeArgs + ">(spec, " + desc + ".decode, opts);\n")
+	w.WriteString("export function " + fn + "(" + sig + "): globalThis.Promise<" + returns + "> {\n")
+	// A request() that refused an argument answers undefined, which the
+	// transport answers invalid without sending.
+	w.WriteString("  return clientRequest<" + typeArgs + ">(buildSpec(() => " + desc + ".request(" + call + ")), " + desc + ".decode, opts);\n")
 	w.WriteString("}\n\n")
 }
 
 // emitConditionalOverloads writes a conditional GET's two signatures: called
 // without a validator its result has no 304 arm, since the transport answers
-// NotModified only to a request that sent If-None-Match.
-func emitConditionalOverloads(w *strings.Builder, fn, argsType string, optional bool, plain, returns string) {
-	q := ""
-	if optional {
-		q = "?"
+// NotModified only to a request that sent If-None-Match. The validator is a
+// parameter of its own, not an arguments member, so no value typed as the
+// arguments object can carry one the result type does not show.
+func emitConditionalOverloads(w *strings.Builder, fn string, slots argSlots, plain, returns string) {
+	w.WriteString("export function " + fn + "(" + slots.untagged + ", " + argIfNoneMatch + "?: undefined, opts?: ClientOpts): globalThis.Promise<" + plain + ">;\n")
+	w.WriteString("export function " + fn + "(" + slots.tagged + ", " + argIfNoneMatch + ": string | undefined, opts?: ClientOpts): globalThis.Promise<" + returns + ">;\n")
+}
+
+// emitConditionalRequest writes a conditional GET's request function, which
+// its descriptor holds: given a validator it returns the ConditionalSpec the
+// transport may answer NotModified for, without one the plain EndpointSpec.
+func emitConditionalRequest(w *strings.Builder, e *endpoint, codes string, args *endpointArgs, argsType string, st *clientState) {
+	slots := conditionalSlots(args, argsType)
+	statuses := answerStatuses(e)
+	plain := tsEndpointSpec + "<" + statuses + ", \"GET\">"
+	cond := tsConditionalSpec + "<" + statuses + ">"
+	refused := ""
+	if args.mayRefuse() {
+		refused = " | undefined"
 	}
-	w.WriteString("export function " + fn + "(args" + q + ": " + argsType + " & { readonly " + argIfNoneMatch + "?: undefined }, opts?: ClientOpts): globalThis.Promise<" + plain + ">;\n")
-	w.WriteString("export function " + fn + "(args" + q + ": " + argsType + ", opts?: ClientOpts): globalThis.Promise<" + returns + ">;\n")
+	name := requestName(e.tsName())
+	either := "): " + cond + " | " + plain + refused
+	w.WriteString("function " + name + "(" + slots.tagged + ", " + argIfNoneMatch + ": string): " + cond + refused + ";\n")
+	w.WriteString("function " + name + "(" + slots.untagged + ", " + argIfNoneMatch + "?: undefined): " + plain + refused + ";\n")
+	w.WriteString("function " + name + "(" + slots.untagged + ", " + argIfNoneMatch + "?: string" + either + ";\n")
+	w.WriteString("function " + name + "(" + slots.impl + ", " + argIfNoneMatch + "?: string" + either + " {\n")
+	var body strings.Builder
+	emitRequestBody(&body, e, codes, args, st)
+	for line := range strings.Lines(body.String()) {
+		w.WriteString(strings.TrimPrefix(line, "  "))
+	}
+	w.WriteString("}\n\n")
+}
+
+// argSlots is a conditional row's arguments slot as each of its signatures
+// declares it, and what its function passes on to request().
+type argSlots struct {
+	tagged, untagged, impl, call string
+}
+
+// conditionalSlots keeps a conditional row's arguments slot whatever args
+// holds, so the validator is always the second argument: a signature taking
+// one cannot leave an optional slot before it (TS1016), and an empty slot is
+// still a slot. The untagged signatures let an optional or empty slot be
+// omitted.
+func conditionalSlots(args *endpointArgs, argsType string) argSlots {
+	switch {
+	case args.empty():
+		return argSlots{tagged: argsName + ": undefined", untagged: argsName + "?: undefined", impl: "_" + argsName + "?: undefined", call: "undefined"}
+	case args.optional():
+		return argSlots{tagged: argsName + ": " + argsType + " | undefined", untagged: argsName + "?: " + argsType, impl: argsName + ": " + argsType + " = {}", call: argsName}
+	}
+	p := argsName + ": " + argsType
+	return argSlots{tagged: p, untagged: p, impl: p, call: argsName}
+}
+
+// joinParams joins two parameter or argument lists, either of which may be
+// empty.
+func joinParams(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + ", " + b
+}
+
+// answerStatuses renders the 2xx statuses of e's spec answers as a TS union
+// of literals, in order, or never when it has none: the S of its spec and of
+// its success result, which a direct clientRequest call infers from answers.
+func answerStatuses(e *endpoint) string {
+	var statuses []string
+	for _, s := range e.successes() {
+		if !isRedirectStatus(s.Status) {
+			statuses = append(statuses, strconv.Itoa(s.Status))
+		}
+	}
+	if len(statuses) == 0 {
+		return "never"
+	}
+	return strings.Join(statuses, " | ")
 }
 
 // emitReasons writes the reasons each code of e's union may carry, in the
@@ -1256,16 +1169,6 @@ func emitReasons(w *strings.Builder, e *endpoint, name string) {
 		w.WriteString("  readonly " + tsPropName(er.Code) + ": " + strings.Join(alts, " | ") + ";\n")
 	}
 	w.WriteString("}\n\n")
-}
-
-// statusLiterals renders successes' statuses as a TS union of literals, in
-// order: a success result's status type.
-func statusLiterals(successes []success) string {
-	statuses := make([]string, len(successes))
-	for i, s := range successes {
-		statuses[i] = strconv.Itoa(s.Status)
-	}
-	return strings.Join(statuses, " | ")
 }
 
 // statusList renders successes' statuses as a TS array literal, in order.
@@ -1298,15 +1201,23 @@ func emitArgsInterface(w *strings.Builder, name string, args *endpointArgs, used
 			member(f.doc, f.name, ts, f.optional)
 		}
 	}
-	if args.body != "" {
+	switch {
+	case len(args.bodyTypes) == 1:
+		member(jsDoc("", "Sent as the request body, as "+args.bodyTypes[0]+"."), "body", args.body, false)
+	case len(args.bodyTypes) > 1:
+		member(jsDoc("", "Sent as the request body, as bodyType."), "body", args.body, false)
+		var types strings.Builder
+		writeQuoted(&types, args.bodyTypes, " | ")
+		member(jsDoc("", "The body's media type."), argBodyType, types.String(), false)
+	case args.body != "":
 		used.typeRef(args.body)
 		member("", "body", args.body, false)
 	}
+	for _, f := range args.headers {
+		member(f.doc, f.name, f.tsType, f.optional)
+	}
 	if args.ifMatch {
 		member(jsDoc("", "The tag a read of the row answered, sent as If-Match."), argIfMatch, tsString, false)
-	}
-	if args.conditional {
-		member(jsDoc("", "The ETag of the copy held, sent as If-None-Match; a 304 answers notModified."), argIfNoneMatch, tsString, true)
 	}
 	w.WriteString("}\n\n")
 }
@@ -1320,43 +1231,75 @@ func useArgType(ts string, used *usedIdents) {
 
 // emitRequestBody writes request()'s statements, building the EndpointSpec.
 func emitRequestBody(w *strings.Builder, e *endpoint, codes string, args *endpointArgs, st *clientState) {
-	for _, p := range args.segmentParams() {
-		st.segments = true
-		w.WriteString("    if (unsafeSegment(args." + p.name + ")) {\n      return undefined;\n    }\n")
+	// Each path argument is read once: a getter could answer a checked value
+	// first and an unsafe one to the encoding read.
+	for i, p := range args.params {
+		local := segmentLocal(i)
+		w.WriteString("    const " + local + " = args." + p.name + ";\n")
+		if p.tsType != tsNumber && p.tsType != tsBoolean {
+			st.segments = true
+			w.WriteString("    if (unsafeSegment(" + local + ")) {\n      return undefined;\n    }\n")
+		}
 	}
-	sendsHeaders := args.formatted()
-	if sendsHeaders {
-		w.WriteString("    const headers: globalThis.Record<string, string> = {};\n")
-	}
-	if args.ifMatch {
-		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
-	}
+	sendsHeaders := emitSpecHeaders(w, args, st)
 	w.WriteString("    return {\n")
 	w.WriteString("      method: \"" + e.Method + "\",\n")
 	w.WriteString("      path: " + pathExpr(e.Path, args, st) + ",\n")
 	w.WriteString("      operation: \"" + tsStringLiteral(e.Name) + "\",\n")
+	w.WriteString("      route: \"" + tsStringLiteral(e.Method+" "+e.Path) + "\",\n")
+	w.WriteString("      wire: WIRE_VERSION,\n")
 	if sendsHeaders {
 		w.WriteString("      headers,\n")
 	}
-	if args.body != "" {
+	switch {
+	case len(args.bodyTypes) == 1:
+		w.WriteString("      body: { kind: \"bytes\", value: args.body, type: \"" + tsStringLiteral(args.bodyTypes[0]) + "\" },\n")
+	case len(args.bodyTypes) > 1:
+		w.WriteString("      body: { kind: \"bytes\", value: args.body, type: args." + argBodyType + " },\n")
+	case args.body != "":
 		w.WriteString("      body: { kind: \"json\", value: args.body },\n")
 	}
 	w.WriteString("      answers: " + answersLiteral(e) + ",\n")
-	if args.conditional {
+	if e.setsAccount {
+		w.WriteString("      setsAccount: true,\n")
+	}
+	if e.validator {
 		// The member is absent, not undefined, when the page holds no copy.
-		w.WriteString("      ...(args." + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + ": args." + argIfNoneMatch + " }),\n")
+		w.WriteString("      ...(" + argIfNoneMatch + " === undefined ? {} : { " + argIfNoneMatch + " }),\n")
 	}
 	w.WriteString("      codes: " + codes + ",\n")
-	w.WriteString("      noEffect: " + noEffectList(e) + ",\n")
+	w.WriteString("      noEffect: " + flaggedList(e, "no_effect") + ",\n")
+	w.WriteString("      preLookup: " + flaggedList(e, "pre_lookup") + ",\n")
+	if e.windowMs > 0 {
+		w.WriteString("      replay: { windowMs: " + strconv.FormatInt(e.windowMs, 10) + " },\n")
+	}
 	w.WriteString("    };\n")
 }
 
-// noEffectList renders the codes of e's union whose catalog entry is
-// no_effect, in the union's order, as a TS array literal.
-func noEffectList(e *endpoint) string {
+// emitSpecHeaders writes the statements building request()'s headers
+// record, reporting whether the spec carries one.
+func emitSpecHeaders(w *strings.Builder, args *endpointArgs, st *clientState) bool {
+	if !args.formatted() && len(args.headers) == 0 {
+		return false
+	}
+	// No prototype, so a header named __proto__ is an own entry.
+	w.WriteString("    const headers: globalThis.Record<string, string> = globalThis.Object.create(null);\n")
+	for i, h := range args.headers {
+		st.headerText = st.headerText || h.isText()
+		emitHeaderArg(w, h, i)
+	}
+	if args.ifMatch {
+		emitFormatted(w, formatTag, argIfMatch, headerIfMatch)
+	}
+	return true
+}
+
+// flaggedList renders the codes of e's union whose x-error-codes entry
+// carries flag as true, in the union's order, as a TS array literal.
+func flaggedList(e *endpoint, flag string) string {
 	var codes []string
 	for _, er := range e.Errors {
-		if ne, _ := er.entry["no_effect"].(bool); ne {
+		if on, _ := er.entry[flag].(bool); on {
 			codes = append(codes, "\""+tsStringLiteral(er.Code)+"\"")
 		}
 	}
@@ -1366,7 +1309,7 @@ func noEffectList(e *endpoint) string {
 // answersLiteral renders the spec's answers: each 2xx success status and
 // the body the document declares at it, the shape the transport reads it by.
 // A redirect row's statuses stay out: the transport refuses a spec answering
-// outside 2xx (client-contract rule 1), and only a navigation follows one.
+// outside 2xx, and only a navigation follows one.
 func answersLiteral(e *endpoint) string {
 	successes := e.successes()
 	parts := make([]string, 0, len(successes))
@@ -1402,12 +1345,13 @@ func bytesAnswer(types []string) string {
 
 // formatterImports are the httpwire header formatters the client of
 // endpoints imports: one per header some endpoint formats.
-func formatterImports(endpoints []*endpoint) []string {
-	var out []string
-	if slices.ContainsFunc(endpoints, func(e *endpoint) bool { return e.ifMatch }) {
-		out = append(out, formatTag)
+func formatterImports(endpoints []endpoint) []string {
+	for i := range endpoints {
+		if endpoints[i].ifMatch {
+			return []string{formatTag}
+		}
 	}
-	return out
+	return nil
 }
 
 // formatTag is the @cplieger/httpwire formatter of the If-Match value.
@@ -1422,14 +1366,48 @@ func emitFormatted(w *strings.Builder, formatter, arg, header string) {
 	w.WriteString("    headers[\"" + header + "\"] = " + arg + ";\n")
 }
 
+// emitHeaderArg writes the statements that set the i-th header argument h's
+// header from its text, an optional one only when it is an own property of
+// the arguments, as a query field is read, and not undefined. The argument
+// is read once: a getter could answer a value first and undefined after.
+func emitHeaderArg(w *strings.Builder, h argField, i int) {
+	read := argsName + "." + h.name
+	if h.optional {
+		read = "globalThis.Object.hasOwn(" + argsName + ", \"" + h.name + "\") ? " + read + " : undefined"
+	}
+	local := "hdr" + strconv.Itoa(i)
+	w.WriteString("    const " + local + " = " + read + ";\n")
+	value := local
+	if !h.isText() {
+		value = "globalThis.String(" + local + ")"
+	}
+	set := "headers[\"" + tsStringLiteral(h.header) + "\"] = " + value + ";"
+	if h.isText() {
+		cond := "unsafeHeader(" + local + ")"
+		if h.optional {
+			cond = local + " !== undefined && " + cond
+		}
+		w.WriteString("    if (" + cond + ") {\n      return undefined;\n    }\n")
+	}
+	if h.optional {
+		w.WriteString("    if (" + local + " !== undefined) {\n      " + set + "\n    }\n")
+		return
+	}
+	w.WriteString("    " + set + "\n")
+}
+
+// segmentLocal names request()'s local holding the i-th path argument;
+// arguments are read as members of args, so no argument name collides.
+func segmentLocal(i int) string { return "seg" + strconv.Itoa(i) }
+
 // pathExpr renders the request path: the path with each placeholder
-// percent-encoded from args, then the query folded in.
+// percent-encoded from its segmentLocal, then the query folded in.
 func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	expr := "\"" + path + "\""
 	if len(args.params) > 0 {
 		expr = path
-		for _, p := range args.params {
-			expr = strings.Replace(expr, "{"+p.name+"}", "${globalThis.encodeURIComponent(globalThis.String(args."+p.name+"))}", 1)
+		for i, p := range args.params {
+			expr = strings.Replace(expr, "{"+p.name+"}", "${globalThis.encodeURIComponent(globalThis.String("+segmentLocal(i)+"))}", 1)
 		}
 		expr = "`" + expr + "`"
 	}
@@ -1439,23 +1417,29 @@ func pathExpr(path string, args *endpointArgs, st *clientState) string {
 	st.qs = true
 	entries := make([]string, 0, len(args.query))
 	for _, f := range args.query {
-		entries = append(entries, "[\""+f.name+"\", args."+f.name+"]")
+		read := argsName + "." + f.name
+		if f.optional {
+			// An omitted __proto__ or constructor would read the inherited
+			// prototype or Object, which qs then iterates or stringifies.
+			read = "globalThis.Object.hasOwn(" + argsName + ", \"" + f.name + "\") ? " + read + " : undefined"
+		}
+		entries = append(entries, "[\""+f.name+"\", "+read+"]")
 	}
 	return expr + " + qs([" + strings.Join(entries, ", ") + "])"
 }
 
 // endpointResult returns e's success type and its descriptor's decode, which
 // takes the answer's status and decodes the body that status declares.
-func (g *generator) endpointResult(e *endpoint, st *clientState) (tsType, decode string) {
+func endpointResult(e *endpoint, st *clientState) (tsType, decode string) {
 	successes := e.successes()
 	bodies := make([]successBody, len(successes))
 	for i, s := range successes {
 		if e.Kind == endpointRaw && i == 0 {
 			st.blob = true
-			bodies[i] = successBody{tsType: "globalThis.Blob", call: "decodeBlob(v)"}
+			bodies[i] = successBody{tsType: tsBlob, call: "decodeBlob(v)"}
 			continue
 		}
-		bodies[i] = g.jsonBody(s, st)
+		bodies[i] = jsonBody(s, st)
 	}
 	return statusDispatch(successes, bodies)
 }
@@ -1468,13 +1452,13 @@ type successBody struct {
 
 // jsonBody returns the success body that decodes s's Response as JSON, an
 // array of it when s.Array is set, or the value undefined when it is zero.
-func (g *generator) jsonBody(s success, st *clientState) successBody {
+func jsonBody(s success, st *clientState) successBody {
 	t := s.Response
 	if t == (Type{}) {
 		return successBody{tsType: tsUndefined, call: tsUndefined}
 	}
-	tn := g.tsName(t.Name)
-	dec := g.decoderName(t.Name)
+	tn := t.Name
+	dec := decoderName(t.Name)
 	st.used.typeRef(tn)
 	st.used.decoderRef(dec)
 	if s.Array {
@@ -1544,31 +1528,35 @@ func jsDoc(summary, description string) string {
 // emitClientImports writes the client's imports: the transport, the
 // validators helper, the decoders and the types the endpoints use.
 func (g *generator) emitClientImports(w *strings.Builder, st *clientState) {
-	transport := tsStringLiteral(g.o.transportImport)
-	types := []string{tsEndpointSpec}
-	if st.functions {
-		types = append(types, tsClientResult, tsExpect)
-		w.WriteString("import { clientRequest } from \"" + transport + "\";\n")
+	var types []string
+	if st.spec {
+		types = append(types, tsEndpointSpec)
 	}
-	if st.keyed {
-		types = append(types, tsActionState, tsKeyedResult, tsPrepared)
+	if st.functions {
+		types = append(types, tsClientResult)
+		w.WriteString("import { clientRequest } from \"" + transportModule + "\";\n")
 	}
 	if st.conditional {
-		types = append(types, tsConditionalSpec, tsNotModified)
+		types = append(types, tsConditionalSpec)
+	}
+	if st.notModified {
+		types = append(types, tsNotModified)
 	}
 	slices.Sort(types)
-	w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transport + "\";\n")
-	if formatters := formatterImports(g.clientEndpoints()); len(formatters) > 0 {
+	if len(types) > 0 {
+		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + transportModule + "\";\n")
+	}
+	if formatters := formatterImports(g.endpoints); len(formatters) > 0 {
 		w.WriteString("import { " + strings.Join(formatters, ", ") + " } from \"@cplieger/httpwire\";\n")
 	}
 	if st.used.helpers[helperDecodeArray] {
-		w.WriteString("import { decodeArray } from \"" + g.validatorsSpec(g.o.clientFilename) + "\";\n")
+		w.WriteString("import { decodeArray } from \"" + moduleImport(validatorsFile) + "\";\n")
 	}
 	if decoders := slices.Sorted(maps.Keys(st.used.decoders)); len(decoders) > 0 {
-		w.WriteString("import { " + strings.Join(decoders, ", ") + " } from \"" + g.decodersSpec(g.o.clientFilename) + "\";\n")
+		w.WriteString("import { " + strings.Join(decoders, ", ") + " } from \"" + moduleImport(decodersFile) + "\";\n")
 	}
 	if types := slices.Sorted(maps.Keys(st.used.types)); len(types) > 0 {
-		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + g.typesSpec(g.o.clientFilename) + "\";\n")
+		w.WriteString("import type { " + strings.Join(types, ", ") + " } from \"" + moduleImport(typesFile) + "\";\n")
 	}
 	w.WriteString("\n")
 }

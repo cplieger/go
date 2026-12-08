@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
 	dotted "github.com/cplieger/go/wiregen/v3/testdata/generics/dotted.v2"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics/other"
@@ -134,21 +135,10 @@ func TestGenerics_LaterSuccessInstance(t *testing.T) {
 	}
 }
 
-func TestGenerics_TSNameOverrideKeysTheDerivedName(t *testing.T) {
-	r := genericsReg(t)
-	r.TSNameOverride = map[string]string{"List_Peer": "PeerPage"}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "export interface PeerPage {") {
-		t.Errorf("List_Peer should be renamed PeerPage, got:\n%s", out)
-	}
-	if !strings.Contains(ifaceBody(out, "Holder"), "peers: PeerPage;") {
-		t.Errorf("Holder.peers should reference PeerPage, got:\n%s", out)
-	}
-}
-
 // TestGolden_Generics pins the whole types, decoders and OpenAPI files of
 // genericsReg; the tests above pin its names independently.
 func TestGolden_Generics(t *testing.T) {
+	pinGoldenTarget(t)
 	r := genericsReg(t)
 	goldenCompare(t, "testdata/golden/generics.types.gen.ts", mustGen(t, r.typesFile))
 	goldenCompare(t, "testdata/golden/generics.decoders.gen.ts", mustGen(t, r.decodersFile))
@@ -165,6 +155,7 @@ func embedReg(extra ...wiregen.Type) *testRegistry {
 }
 
 func TestGolden_GenericEmbed(t *testing.T) {
+	pinGoldenTarget(t)
 	r := embedReg()
 	types := mustGen(t, r.typesFile)
 	body := ifaceBody(types, "Page")
@@ -336,24 +327,9 @@ func TestGenerics_Refusals(t *testing.T) {
 			[]string{genericsPkg + "/other.List_Peer", inst("List[" + genericsPkg + ".Peer]")},
 		},
 		{
-			"an unregistered struct argument",
-			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Unregistered]]()},
-			[]string{"type argument " + inst("Unregistered"), inst("List[" + genericsPkg + ".Unregistered]")},
-		},
-		{
 			"a pointer argument",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[*generics.Peer]]()},
 			[]string{"type argument *" + inst("Peer")},
-		},
-		{
-			"an unregistered instantiation argument",
-			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.List[generics.Peer]]]()},
-			[]string{"type argument " + inst("List["+genericsPkg+".Peer]")},
-		},
-		{
-			"an unregistered enum argument",
-			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
-			[]string{"type argument " + inst("Status"), inst("List[" + genericsPkg + ".Status]")},
 		},
 		{
 			"a complex argument",
@@ -361,19 +337,14 @@ func TestGenerics_Refusals(t *testing.T) {
 			[]string{"type argument complex128"},
 		},
 		{
-			"an unregistered instantiation as a field",
-			[]wiregen.Type{wiregen.TypeRef[generics.HasUnregistered]()},
-			[]string{inst("List[string]") + " is neither registered nor mapped"},
-		},
-		{
 			"a field instance whose argument is another package's namesake",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]](), wiregen.TypeRef[generics.HasOtherPeers]()},
-			[]string{inst("List["+genericsPkg+"/other.Peer]") + " is neither registered nor mapped"},
+			[]string{inst("List["+genericsPkg+"/other.Peer]") + " and " + inst("List["+genericsPkg+".Peer]") + " both take the generated name List_Peer"},
 		},
 		{
 			"a field instance whose derived name a declared type holds",
 			[]wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List_Peer](), wiregen.TypeRef[generics.HasPeerList]()},
-			[]string{inst("List["+genericsPkg+".Peer]") + " is neither registered nor mapped"},
+			[]string{inst("List["+genericsPkg+".Peer]") + " and " + inst("List_Peer") + " both take the generated name List_Peer"},
 		},
 		{
 			"the generic declaration itself",
@@ -408,12 +379,6 @@ func TestGenerics_Refusals(t *testing.T) {
 			requireGenerateError(t, r, tc.wants...)
 		})
 	}
-	t.Run("an enum argument whose namesake of another package is registered", func(t *testing.T) {
-		r := newTestRegistry()
-		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[other.Status]()}
-		r.Types = []wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()}
-		requireGenerateError(t, r, "type argument "+inst("Status"), inst("List["+genericsPkg+".Status]"))
-	})
 	t.Run("a derived name taken by an enum", func(t *testing.T) {
 		r := newTestRegistry()
 		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[generics.Pair_int_int]()}
@@ -422,15 +387,75 @@ func TestGenerics_Refusals(t *testing.T) {
 	})
 }
 
-// A collision found after an instantiation is renamed names it by its Go
-// spelling, as the app registered it.
+// An instantiation a listed type reaches, and a type argument its fields
+// reach, are generated as if listed; an unregistered enum argument is the
+// string it is, as an unregistered enum field is, even when another
+// package's namesake is a registered enum.
+func TestGenerics_ReachedInstances(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		enums []wiregen.EnumRef
+		types []wiregen.Type
+		wants []string
+	}{
+		{
+			"a struct argument",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Unregistered]]()},
+			[]string{"export interface List_Unregistered {", "items: Unregistered[];", "export interface Unregistered {"},
+		},
+		{
+			"an instantiation argument",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.List[generics.Peer]]]()},
+			[]string{"export interface List_List_Peer {", "items: List_Peer[];", "export interface List_Peer {", "items: Peer[];", "export interface Peer {"},
+		},
+		{
+			"an argument of a package the origin does not import",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[client.Item]]()},
+			[]string{"export interface List_Item {", "items: Item[];", "export interface Item {"},
+		},
+		{
+			"an instantiation as a field",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.HasUnregistered]()},
+			[]string{"names: List_string;", "export interface List_string {", "items: string[];"},
+		},
+		{
+			"an unregistered enum argument",
+			nil,
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
+			[]string{"export interface List_Status {", "items: string[];"},
+		},
+		{
+			"an enum argument whose namesake of another package is registered",
+			[]wiregen.EnumRef{wiregen.StringEnum[other.Status]()},
+			[]wiregen.Type{wiregen.TypeRef[generics.List[generics.Status]]()},
+			[]string{"export interface List_Status {", "items: string[];"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newTestRegistry()
+			r.Enums, r.Types = tc.enums, tc.types
+			out := mustGen(t, r.typesFile)
+			for _, want := range tc.wants {
+				if !strings.Contains(out, want) {
+					t.Errorf("types file lacks %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+// A collision with an instantiation's derived name names the instantiation by
+// its Go spelling, as the app registered it.
 func TestGenerics_LateCollisionsNameTheGoType(t *testing.T) {
 	listPeer := "type " + genericsPkg + ".List[" + genericsPkg + ".Peer]"
 	t.Run("a TS identifier", func(t *testing.T) {
 		r := newTestRegistry()
-		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]]()}
-		r.TSNameOverride = map[string]string{"List_Peer": "Peer"}
-		requireGenerateError(t, r, listPeer+" and type "+genericsPkg+".Peer both emit the TS identifier Peer")
+		r.Types = []wiregen.Type{wiregen.TypeRef[generics.Peer](), wiregen.TypeRef[generics.List[generics.Peer]](), {PkgPath: clashPkg, Name: "decodeList_Peer"}}
+		requireGenerateError(t, r, listPeer+" and type "+clashPkg+".decodeList_Peer both emit the TS identifier decodeList_Peer")
 	})
 	t.Run("a request component", func(t *testing.T) {
 		r := withRows(t, newTestRegistry(), httpwire.Endpoint{
@@ -475,23 +500,6 @@ func TestGenerics_DottedPackageArgument(t *testing.T) {
 	r.Types = []wiregen.Type{wiregen.TypeRef[dotted.Peer](), wiregen.TypeRef[generics.List[dotted.Peer]]()}
 	out := mustGen(t, r.typesFile)
 	for _, want := range []string{"export interface List_Peer {", "items: Peer[];"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("types missing %q, got:\n%s", want, out)
-		}
-	}
-}
-
-// A Mappings key spelled with type arguments maps that instantiation, and
-// the generic's key maps every other one.
-func TestGenerics_MappingsKeys(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[generics.Holder]()}
-	r.Mappings = map[string]wiregen.Mapping{
-		genericsPkg + ".List[" + genericsPkg + ".Peer]": {TS: "ByInstance"},
-		genericsPkg + ".List":                           {TS: "ByGeneric"},
-	}
-	out := mustGen(t, r.typesFile)
-	for _, want := range []string{"peers: ByInstance;", "counts: ByGeneric;"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("types missing %q, got:\n%s", want, out)
 		}

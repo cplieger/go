@@ -1,6 +1,7 @@
 package wiregen_test
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 	"github.com/cplieger/go/wiregen/v3/testdata/crossref"
 	"github.com/cplieger/go/wiregen/v3/testdata/unions"
@@ -74,7 +76,7 @@ func TestEndpoints_Validation(t *testing.T) {
 		{"raw without content type", []httpwire.Endpoint{with(get("x", "/api/x"), func(e *httpwire.Endpoint) { e.Kind = httpwire.Raw })}, "ContentTypes exactly when it is kind raw"},
 		{"json with content type", []httpwire.Endpoint{with(get("x", "/api/x"), func(e *httpwire.Endpoint) { e.ContentTypes = []string{"text/plain"} })}, "ContentTypes exactly when it is kind raw"},
 		{"event stream not a get", []httpwire.Endpoint{with(get("x", "/api/x"), func(e *httpwire.Endpoint) { e.Kind, e.Method = httpwire.Stream, "POST" })}, "must be a GET"},
-		{"name takes a registered type's name", []httpwire.Endpoint{get("decodeItem", "/api/x")}, "decodeItem, which type github.com/cplieger/go/wiregen/v3/testdata/client.Item already uses"},
+		{"name takes a registered type's name", []httpwire.Endpoint{get("decodeItem", "/api/x")}, "endpoint decodeItem and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier decodeItem"},
 		{"name takes a client binding", []httpwire.Endpoint{get("qs", "/api/x")}, "qs, which the client module already uses"},
 		{"dotted name takes a client binding", []httpwire.Endpoint{get("decode.blob", "/api/x")}, "decodeBlob, which the client module already uses"},
 		{"two names collide on their types", []httpwire.Endpoint{get("x", "/api/x"), get("xEndpoint", "/api/y")}, "already uses"},
@@ -86,9 +88,8 @@ func TestEndpoints_Validation(t *testing.T) {
 	}
 }
 
-// TestEndpointErrorsValidated: a code is listed once per row, a code
-// errcode.Code's grammar accepts generates whatever its first byte, and the
-// union lists the row's codes in order.
+// TestEndpointErrorsValidated: a code is listed once per row; the union
+// lists the row's codes in order.
 func TestEndpointErrorsValidated(t *testing.T) {
 	withErrors := func(codes ...httpserver.ErrorCode) httpwire.Endpoint {
 		e := get("a", "/api/a")
@@ -97,23 +98,6 @@ func TestEndpointErrorsValidated(t *testing.T) {
 	}
 	t.Run("listed twice", func(t *testing.T) {
 		requireGenerateError(t, newEndpointRegistry(t, withErrors("gone", "gone")), "lists error gone twice")
-	})
-	t.Run("digit-leading codes keep their spelling and order", func(t *testing.T) {
-		r := newEndpointRegistry(t, withErrors("3fa_required", "2fa_required"))
-		for _, code := range []httpserver.ErrorCode{"3fa_required", "2fa_required"} {
-			if err := r.Table.Catalog.Add(code, httpserver.CodeSpec{Status: 403, Remediation: "Sign in again."}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if out := mustGen(t, r.clientFile); !strings.Contains(out, `const aCodes = ["3fa_required", "2fa_required"] as const;`) {
-			t.Errorf("client missing the codes tuple:\n%s", out)
-		}
-		resp, _ := operation(t, mustGen(t, r.openapiFile), "get", "/api/a")["responses"].(map[string]any)
-		forbidden, _ := resp["403"].(map[string]any)
-		codes, _ := forbidden["x-error-codes"].(map[string]any)
-		if codes["2fa_required"] == nil || codes["3fa_required"] == nil {
-			t.Errorf("403 x-error-codes = %v, want both codes", codes)
-		}
 	})
 	t.Run("union lists the codes in order", func(t *testing.T) {
 		out := mustGen(t, newEndpointRegistry(t, withErrors("gone", "internal_error")).clientFile)
@@ -130,6 +114,31 @@ func TestEndpointErrorsValidated(t *testing.T) {
 	})
 }
 
+// TestErrorCodeGrammar: a row's code is any code the shared grammar takes
+// (errcode's Valid: one or more of a-z, 0-9 and _, in any position), so
+// 2fa_required generates; a code outside it never reaches Generate, since
+// httpwire's catalog refuses it and a row's code must be in the catalog.
+func TestErrorCodeGrammar(t *testing.T) {
+	t.Run("a code led by a digit generates", func(t *testing.T) {
+		e := get("login", "/api/login")
+		e.Errors = []httpserver.ErrorCode{"2fa_required"}
+		out := mustGen(t, newEndpointRegistry(t, e).clientFile)
+		if want := `const loginCodes = ["2fa_required"] as const;`; !strings.Contains(out, want) {
+			t.Errorf("client missing %q:\n%s", want, out)
+		}
+	})
+	for _, code := range []httpserver.ErrorCode{"Bad_code", "bad-code"} {
+		t.Run(string(code), func(t *testing.T) {
+			if err := httpwire.NewCatalog().Add(code, httpserver.CodeSpec{Status: http.StatusBadRequest, Remediation: "Fix it."}); err == nil {
+				t.Fatalf("httpwire's catalog took %q", code)
+			}
+			e := get("login", "/api/login")
+			e.Errors = []httpserver.ErrorCode{code}
+			requireGenerateError(t, newEndpointRegistry(t, e), "login", `"`+string(code)+`"`)
+		})
+	}
+}
+
 // TestQueryTypeArgument: Params and Query structs become the members of one
 // typed arguments object, each with its field's JSDoc; only scalar fields may
 // cross a URL.
@@ -143,7 +152,8 @@ func TestQueryTypeArgument(t *testing.T) {
 		out := mustGen(t, r.clientFile)
 		for _, want := range []string{
 			"export interface ListItemsArgs {\n  readonly id: string;\n  /** Cursor resumes the list after the item it names. */\n  readonly cursor?: string;\n  readonly kind?: Genre;\n  readonly limit?: number;\n  readonly fresh?: boolean;\n}",
-			"path: `/api/items/${globalThis.encodeURIComponent(globalThis.String(args.id))}` + qs([[\"cursor\", args.cursor], [\"kind\", args.kind], [\"limit\", args.limit], [\"fresh\", args.fresh]]),",
+			"const seg0 = args.id;",
+			"path: `/api/items/${globalThis.encodeURIComponent(globalThis.String(seg0))}` + qs([[\"cursor\", globalThis.Object.hasOwn(args, \"cursor\") ? args.cursor : undefined], [\"kind\", globalThis.Object.hasOwn(args, \"kind\") ? args.kind : undefined], [\"limit\", globalThis.Object.hasOwn(args, \"limit\") ? args.limit : undefined], [\"fresh\", globalThis.Object.hasOwn(args, \"fresh\") ? args.fresh : undefined]]),",
 			"import type { Genre } from \"./types.gen.js\";",
 			"export function listItems(args: ListItemsArgs, opts?: ClientOpts)",
 		} {
@@ -223,7 +233,7 @@ func TestNumberPathArgumentUnchecked(t *testing.T) {
 	e := get("user", "/api/users/{key}")
 	e.Params, e.Response = typ[client.RequiredQuery](), typ[client.Item]()
 	out := mustGen(t, newEndpointRegistry(t, e).clientFile)
-	if !strings.Contains(out, "  request(args: UserArgs): EndpointSpec {\n") {
+	if !strings.Contains(out, "  request(args: UserArgs): EndpointSpec<200, \"GET\"> {\n") {
 		t.Errorf("request() of a number placeholder may answer no spec:\n%s", out)
 	}
 	if strings.Contains(out, "unsafeSegment") {
@@ -249,7 +259,7 @@ func TestKindsEmit(t *testing.T) {
 		"  decode: (v: unknown, status: number): Item => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return decodeItem(v);\n  },\n",
-		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError, 200>> {\n  return clientRequest<Item, GetItemError, 200>(getItemEndpoint.request(), getItemEndpoint.decode, opts);\n}",
+		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError, 200>> {\n  return clientRequest<Item, GetItemError, 200>(buildSpec(() => getItemEndpoint.request()), getItemEndpoint.decode, opts);\n}",
 		"  decode: (v: unknown, status: number): Item[] => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n  },\n",
@@ -269,8 +279,8 @@ func TestKindsEmit(t *testing.T) {
 		"export const streamEndpoint = {",
 		"export const callbackEndpoint = {\n  name: \"callback\",\n  method: \"GET\",\n  path: \"/api/cb\",\n  codes: callbackCodes,\n  statuses: [302],\n",
 		"    if (status !== 302) {\n",
-		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly expect?: Expect;\n}\n",
-		"import { clientRequest } from \"./api-client.js\";\nimport type { ClientResult, EndpointSpec, Expect } from \"./api-client.js\";",
+		"export interface ClientOpts {\n  readonly signal?: globalThis.AbortSignal;\n  readonly timeoutMs?: number;\n  readonly key?: string;\n  readonly expect?: string;\n}\n",
+		"import { clientRequest } from \"@cplieger/reactive/fetch\";\nimport type { ClientResult, EndpointSpec } from \"@cplieger/reactive/fetch\";",
 		"export const ENDPOINTS = {\n  \"callback\": callbackEndpoint,\n  \"deleteItem\": deleteItemEndpoint,\n  \"getItem\": getItemEndpoint,\n" +
 			"  \"listItems\": listItemsEndpoint,\n  \"render\": renderEndpoint,\n  \"stream\": streamEndpoint,\n} as const;\n",
 	} {
@@ -284,7 +294,7 @@ func TestKindsEmit(t *testing.T) {
 		}
 	}
 	descOnly := mustGen(t, newEndpointRegistry(t, httpwire.Endpoint{Name: "stream", Method: "GET", Path: "/api/events", Kind: httpwire.Stream}).clientFile)
-	if !strings.HasPrefix(descOnly, "// Code generated by wiregen. DO NOT EDIT.\n\nimport type { EndpointSpec } from \"./api-client.js\";\n\nconst streamCodes") {
+	if !strings.HasPrefix(descOnly, "// Code generated by wiregen. DO NOT EDIT.\n\nimport type { EndpointSpec } from \"@cplieger/reactive/fetch\";\n\nconst streamCodes") {
 		t.Errorf("a descriptor-only client imports more than EndpointSpec:\n%s", descOnly)
 	}
 }
@@ -333,7 +343,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 201 or 200, got ${status}`);\n" +
 			"    }\n  },\n",
 		"export function register(opts?: ClientOpts): globalThis.Promise<ClientResult<Job, RegisterError, 201 | 200>> {\n" +
-			"  return clientRequest<Job, RegisterError, 201 | 200>(registerEndpoint.request(), registerEndpoint.decode, opts);\n}",
+			"  return clientRequest<Job, RegisterError, 201 | 200>(buildSpec(() => registerEndpoint.request()), registerEndpoint.decode, opts);\n}",
 		"  decode: (v: unknown, status: number): Position | undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodePosition(v);\n" +
@@ -366,7 +376,7 @@ func TestSuccessesEmit(t *testing.T) {
 		"function decodeBlob(v: unknown): globalThis.Blob {",
 		"globalThis.Promise<ClientResult<globalThis.Blob | undefined, ThumbError, 200 | 204>>",
 		"export const feedEndpoint = {",
-		"  statuses: [200, 204],\n  request(): EndpointSpec {\n",
+		"  statuses: [200, 204],\n  request(): EndpointSpec<200 | 204, \"GET\"> {\n",
 		"  decode: (_v: unknown, status: number): undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 303:\n        return undefined;\n" +
@@ -486,14 +496,13 @@ func TestEventUnion(t *testing.T) {
 	}
 	t.Run("type shadowing an export refused", func(t *testing.T) {
 		r := newTestRegistry()
-		r.Events = []wiregen.Event{{Name: "a", Data: wiregen.TypeRef[client.Tick]()}}
-		r.TSNameOverride = map[string]string{"Tick": "EventFrame"}
-		requireGenerateError(t, r, "the events module and type github.com/cplieger/go/wiregen/v3/testdata/client.Tick both emit the TS identifier EventFrame")
+		r.Events = []wiregen.Event{{Name: "a", Data: wiregen.TypeRef[clash.EventFrame]()}}
+		requireGenerateError(t, r, "the events module and type "+clashPkg+".EventFrame both emit the TS identifier EventFrame")
 	})
 }
 
 // TestGenerateWritesUnderTSDir: every TS file lands under WithTSDir's
-// directory and nothing outside it; with no WithTSDir Generate refuses.
+// directory and nothing outside it; with no output option Generate refuses.
 func TestGenerateWritesUnderTSDir(t *testing.T) {
 	root := t.TempDir()
 	tsDir := filepath.Join(root, "web", "wire")
@@ -502,7 +511,7 @@ func TestGenerateWritesUnderTSDir(t *testing.T) {
 		Events: []httpwire.Event{{Name: "tick", Data: typ[client.Tick]()}},
 	})
 	r.Constants = []wiregen.Const{{TSName: "X", Value: 1}}
-	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	r.opts = append(r.opts, wiregen.WithArbitraries(true))
 	if err := r.Generate(t.Context(), append(r.opts, wiregen.WithTSDir(tsDir))...); err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -525,8 +534,8 @@ func TestGenerateWritesUnderTSDir(t *testing.T) {
 		t.Errorf("Generate wrote:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	if err := (&wiregen.Registry{}).Generate(t.Context()); err == nil || !strings.Contains(err.Error(), "WithTSDir must be set") {
-		t.Errorf("Generate() without WithTSDir = %v, want the WithTSDir refusal", err)
+	if err := (&wiregen.Registry{}).Generate(t.Context()); err == nil || !strings.Contains(err.Error(), "Generate writes nothing") {
+		t.Errorf("Generate() without an output option = %v, want the writes-nothing refusal", err)
 	}
 }
 

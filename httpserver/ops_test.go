@@ -1,8 +1,10 @@
 package httpserver_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,13 +15,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
 func opsText(body string) http.Handler {
@@ -98,6 +103,72 @@ func listenOps(t *testing.T, c httpserver.OpsConfig) *httpserver.Ops {
 		t.Fatal("ListenOps bound nothing")
 	}
 	return o
+}
+
+// refusesTheBoundAddress fails when text carries the listener's address, the
+// host out of it or the port out of it. Setting is an operator's own name for
+// that address, its value can hold a credential and the port can itself be that
+// credential, so no message and no log line of the ops listener's names either.
+func refusesTheBoundAddress(t *testing.T, what, text, addr string) {
+	t.Helper()
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("SplitHostPort(%q): %v", addr, err)
+	}
+	needles := []string{addr, port}
+	if host != "" {
+		needles = append(needles, host)
+	}
+	for _, v := range needles {
+		if strings.Contains(text, v) {
+			t.Errorf("%s %q carries %q", what, text, v)
+		}
+	}
+}
+
+// warnsWith fails when r carries an attribute key outside want, so no later
+// attribute can put an operator value in a line this package warns.
+func warnsWith(t *testing.T, what string, r slog.Record, want ...string) {
+	t.Helper()
+	for k := range attrsOf(r) {
+		if !slices.Contains(want, k) {
+			t.Errorf("%s carries attribute %q, want only %v", what, k, want)
+		}
+	}
+}
+
+// rendersWithout fails when either standard handler's output of r carries v.
+// The handlers are what a consumer actually installs, and both render an
+// attribute's error value through its own code: the text handler with %+v
+// (log/slog/text_handler.go:126) and the JSON one with Error()
+// (log/slog/json_handler.go:128-134), after resolving a LogValuer
+// (log/slog/handler.go:475-476).
+func rendersWithout(t *testing.T, r slog.Record, v string) {
+	t.Helper()
+	for name, newHandler := range map[string]func(io.Writer) slog.Handler{
+		"text": func(w io.Writer) slog.Handler { return slog.NewTextHandler(w, nil) },
+		"json": func(w io.Writer) slog.Handler { return slog.NewJSONHandler(w, nil) },
+	} {
+		var buf bytes.Buffer
+		if err := newHandler(&buf).Handle(context.Background(), r); err != nil {
+			t.Fatalf("the %s handler: %v", name, err)
+		}
+		if strings.Contains(buf.String(), v) {
+			t.Errorf("the %s handler wrote %q, which carries %q", name, buf.String(), v)
+		}
+	}
+}
+
+// recordText renders a record's message with every attribute, so one assertion
+// reads the whole line a handler would write.
+func recordText(r slog.Record) string {
+	var b strings.Builder
+	b.WriteString(r.Message)
+	r.Attrs(func(a slog.Attr) bool {
+		_, _ = fmt.Fprintf(&b, " %s=%v", a.Key, a.Value)
+		return true
+	})
+	return b.String()
 }
 
 func product(t *testing.T, h http.Handler) (httpserver.Served, string) {
@@ -248,7 +319,7 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 		method, path, host string
 		status             int
 		body               string
-		code               httpserver.ErrorCode
+		code               errcode.Code
 		allow              string
 	}{
 		"healthz":                   {method: http.MethodGet, path: "/healthz", status: 200, body: "healthy"},
@@ -295,8 +366,8 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 func TestListenOpsUsesErrors(t *testing.T) {
 	c := opsConfig("127.0.0.1:0")
 	c.Hosts = []string{"ops.example"}
-	var codes []httpserver.ErrorCode
-	c.Errors = func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string) {
+	var codes []errcode.Code
+	c.Errors = func(w http.ResponseWriter, r *http.Request, status int, code errcode.Code, msg string) {
 		codes = append(codes, code)
 		httpserver.WriteError(w, r, status, code, msg)
 	}
@@ -307,13 +378,13 @@ func TestListenOpsUsesErrors(t *testing.T) {
 	opsDo(t, http.MethodPost, addr, "/healthz", "")
 	opsDo(t, http.MethodGet, addr, "/healthz", "rebind.example")
 	_ = stop()
-	want := []httpserver.ErrorCode{"not_found", "method_not_allowed", "host_not_allowed"}
+	want := []errcode.Code{"not_found", "method_not_allowed", "host_not_allowed"}
 	if strings.Join(asStrings(codes), ",") != strings.Join(asStrings(want), ",") {
 		t.Errorf("Errors saw %v, want %v", codes, want)
 	}
 }
 
-func asStrings(codes []httpserver.ErrorCode) []string {
+func asStrings(codes []errcode.Code) []string {
 	out := make([]string, len(codes))
 	for i, c := range codes {
 		out[i] = string(c)
@@ -416,10 +487,11 @@ func TestListenOpsErrorNamesSetting(t *testing.T) {
 	if !errors.Is(err, syscall.EADDRINUSE) {
 		t.Errorf("error %v does not wrap EADDRINUSE", err)
 	}
-	for _, want := range []string{"OPS_LISTEN_ADDR", addr} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %q", err, want)
-		}
+	if want := "httpserver: cannot listen on OPS_LISTEN_ADDR: port already in use"; err.Error() != want {
+		t.Errorf("error %q, want %q", err, want)
+	}
+	if strings.Contains(err.Error(), addr) {
+		t.Errorf("error %q carries the address", err)
 	}
 }
 
@@ -447,12 +519,56 @@ func TestListenOpsReleasedWhenContextEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, productAddr := product(t, opsText("product"))
+	opsAddr := o.Addr().String()
 	cancel()
 	err = httpserver.RunWithOps(t.Context(), o, s)
 	if err == nil || !httpserver.CausedByCancellation(ctx, err) {
 		t.Fatalf("RunWithOps = %v, want the ListenOps context's cancellation", err)
 	}
+	if !strings.Contains(err.Error(), "OPS_LISTEN_ADDR closed before serving") {
+		t.Errorf("error %q does not name the setting whose listener closed before serving", err)
+	}
+	refusesTheBoundAddress(t, "the closed-before-serving error", err.Error(), opsAddr)
 	for _, a := range []string{o.Addr().String(), productAddr} {
+		if conn, err := net.DialTimeout("tcp", a, time.Second); err == nil {
+			_ = conn.Close()
+			t.Errorf("%s still accepts connections", a)
+		}
+	}
+}
+
+// TestRunWithOpsOneSignalContextStopsCleanly pins the window every app that
+// passes one signal context to both calls has: the stop lands after ListenOps
+// returned and before RunWithOps claims the listener. A requested stop is a
+// clean stop, so RunWithOps answers nil and the listener's own reason is warned
+// rather than lost.
+func TestRunWithOpsOneSignalContextStopsCleanly(t *testing.T) {
+	h := &captureHandler{}
+	c := opsConfig("127.0.0.1:0")
+	c.Logger = slog.New(h)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	o, err := httpserver.ListenOps(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, productAddr := product(t, opsText("product"))
+	opsAddr := o.Addr().String()
+	cancel()
+	if err := httpserver.RunWithOps(ctx, o, s); err != nil {
+		t.Errorf("RunWithOps = %v, want nil for the stop that ended its own context too", err)
+	}
+	var warned bool
+	for _, r := range h.snapshot() {
+		if r.Level == slog.LevelWarn && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" && attrsOf(r)["reason"] == "its context was cancelled" {
+			warned = true
+			refusesTheBoundAddress(t, "the clean-stop WARN", recordText(r), opsAddr)
+			warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+		}
+	}
+	if !warned {
+		t.Error("no WARN naming OPS_LISTEN_ADDR and the reason its listener closed before serving")
+	}
+	for _, a := range []string{opsAddr, productAddr} {
 		if conn, err := net.DialTimeout("tcp", a, time.Second); err == nil {
 			_ = conn.Close()
 			t.Errorf("%s still accepts connections", a)
@@ -540,15 +656,21 @@ func TestRunWithOpsOpsFailureStopsProduct(t *testing.T) {
 	s.Options = []httpserver.RunOption{httpserver.WithPreDrain(func(context.Context) { drained.Store(true) })}
 	done := make(chan error, 1)
 	go func() { done <- httpserver.RunWithOps(context.WithoutCancel(t.Context()), o, s) }()
+	opsAddr := o.Addr().String()
 	if rec := opsDo(t, http.MethodGet, productAddr, "/", ""); rec.Code != http.StatusOK {
 		t.Fatalf("product = %d before the failure", rec.Code)
 	}
 	_ = httpserver.OpsListener(o).Close()
 	select {
 	case err := <-done:
-		if !errors.Is(err, net.ErrClosed) || !strings.Contains(err.Error(), "OPS_LISTEN_ADDR") {
-			t.Errorf("RunWithOps = %v, want the ops serve error naming OPS_LISTEN_ADDR", err)
+		if !errors.Is(err, net.ErrClosed) {
+			t.Errorf("RunWithOps = %v, want the ops serve error wrapping net.ErrClosed", err)
 		}
+		if want := "httpserver: OPS_LISTEN_ADDR stopped: its listener was closed"; !strings.Contains(err.Error(), want) {
+			t.Errorf("RunWithOps = %q, want it to carry %q", err, want)
+		}
+		refusesTheBoundAddress(t, "the ops serve-stop error", err.Error(), opsAddr)
+		refusesTheBoundAddress(t, "the ops serve-stop error under %+v", fmt.Sprintf("%+v", err), opsAddr)
 	case <-time.After(10 * time.Second):
 		t.Fatal("RunWithOps did not return after the ops listener failed")
 	}
@@ -569,6 +691,7 @@ func TestRunWithOpsOpsGraceIsShortAndNotAnError(t *testing.T) {
 	})
 	o := listenOps(t, c)
 	stop := runOps(t, o)
+	opsAddr := o.Addr().String()
 	go func() {
 		req, _ := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodGet, "http://"+o.Addr().String()+"/healthz", nil)
 		if resp, err := http.DefaultClient.Do(req); err == nil {
@@ -587,6 +710,8 @@ func TestRunWithOpsOpsGraceIsShortAndNotAnError(t *testing.T) {
 	for _, r := range h.snapshot() {
 		if r.Level == slog.LevelWarn && attrsOf(r)["setting"] == "OPS_LISTEN_ADDR" {
 			warned = true
+			refusesTheBoundAddress(t, "the grace-expiry WARN", recordText(r), opsAddr)
+			warnsWith(t, "the grace-expiry WARN", r, "setting", "grace")
 		}
 	}
 	if !warned {
@@ -594,12 +719,37 @@ func TestRunWithOpsOpsGraceIsShortAndNotAnError(t *testing.T) {
 	}
 }
 
+// countCloseListener counts the closes performed on it and releases the real
+// socket on the first.
+type countCloseListener struct {
+	net.Listener
+	closes atomic.Int32
+}
+
+func (l *countCloseListener) Close() error {
+	l.closes.Add(1)
+	return l.Listener.Close()
+}
+
+// TestRunWithOpsRefusesSecondRun pins what the duplicate call does with the
+// listeners it was handed: it closes them, so passing the same Served twice
+// closes what the first call is serving.
 func TestRunWithOpsRefusesSecondRun(t *testing.T) {
 	o := listenOps(t, opsConfig("127.0.0.1:0"))
 	runOps(t, o)
 	opsDo(t, http.MethodGet, o.Addr().String(), "/healthz", "")
-	if err := httpserver.RunWithOps(t.Context(), o); err == nil {
-		t.Error("a second RunWithOps over one Ops answered nil")
+	s, _ := product(t, opsText("product"))
+	counted := &countCloseListener{Listener: s.Listener}
+	s.Listener = counted
+	err := httpserver.RunWithOps(t.Context(), o, s)
+	if err == nil {
+		t.Fatal("a second RunWithOps over one Ops answered nil")
+	}
+	if want := "httpserver: RunWithOps already served this Ops"; !strings.Contains(err.Error(), want) {
+		t.Errorf("RunWithOps = %q, want it to carry %q", err, want)
+	}
+	if got := counted.closes.Load(); got != 1 {
+		t.Errorf("Close calls on the Served listener = %d, want the duplicate call to close what it was given once", got)
 	}
 }
 
@@ -668,6 +818,527 @@ func TestListenOpsEmptyHostsAnswersEveryHost(t *testing.T) {
 				}
 			}
 			_ = stop()
+		})
+	}
+}
+
+// opsMarker is a credential a miswired setting left in a cancellation cause,
+// the shape no message and no log line may carry.
+const opsMarker = "hunter2-cred-7f3a91"
+
+// opsPort is the port such a setting binds. An unrecognised syscall.Errno
+// renders as "errno " and its number, so a listener whose Close answers
+// syscall.Errno(opsPort) puts this number in its own text.
+const opsPort = 54321
+
+// opsPortText is that number as it would be printed.
+const opsPortText = "54321"
+
+// markerAddr prints a credential-shaped address where *net.OpError reads its
+// Addr field.
+type markerAddr string
+
+func (markerAddr) Network() string  { return "tcp" }
+func (a markerAddr) String() string { return string(a) }
+
+// logValuerCause is a cancellation cause whose log form is the caller's own
+// code, the shape slog resolves before any handler writes it.
+type logValuerCause struct{}
+
+func (logValuerCause) Error() string        { return "upstream credential " + opsMarker }
+func (logValuerCause) LogValue() slog.Value { return slog.StringValue(opsMarker) }
+
+// listenStop is a listen context that is live while ListenOps binds and ends
+// with cause before RunWithOps claims the listener.
+type listenStop struct {
+	ctx     context.Context
+	end     func()
+	cause   error
+	reason  string
+	dropped bool
+}
+
+func cancelCause(cause error) func(*testing.T) listenStop {
+	return func(t *testing.T) listenStop {
+		ctx, cancel := context.WithCancelCause(context.WithoutCancel(t.Context()))
+		t.Cleanup(func() { cancel(nil) })
+		return listenStop{ctx: ctx, end: func() { cancel(cause) }, cause: cause, reason: "its context was cancelled"}
+	}
+}
+
+func deadlineCause(cause error) func(*testing.T) listenStop {
+	return func(t *testing.T) listenStop {
+		ctx, cancel := context.WithDeadlineCause(context.WithoutCancel(t.Context()), time.Now().Add(50*time.Millisecond), cause)
+		t.Cleanup(cancel)
+		return listenStop{ctx: ctx, end: func() { <-ctx.Done() }, cause: cause, reason: "its context's deadline passed"}
+	}
+}
+
+// droppedCause cancels with an error value holding a nil pointer, the one cause
+// the library drops instead of storing: errors.Is calls Unwrap on every node
+// (errors/wrap.go:62-64) and a typed nil's Unwrap dereferences its receiver
+// (net/net.go:499), so a stored one would panic the traversal the docs promise.
+func droppedCause(cause error) func(*testing.T) listenStop {
+	return func(t *testing.T) listenStop {
+		stop := cancelCause(cause)(t)
+		stop.dropped = true
+		return stop
+	}
+}
+
+// isWithoutPanicking reports errors.Is(err, target) and reports a panic as this
+// test's own failure. A typed nil in the public chain panics the walk, because
+// errors.Is calls Unwrap on every node and *net.OpError's reads its receiver
+// (net/net.go:495-499).
+func isWithoutPanicking(t *testing.T, err, target error) (match bool) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("errors.Is(%q, %v) panicked with %v, want the walk answering over a cause this package drops", err, target, r)
+		}
+	}()
+	return errors.Is(err, target)
+}
+
+// TestRunWithOpsClosedBeforeServingLeaksNoCause pins both pre-serve paths
+// against the cancellation cause: it is an arbitrary caller error, so neither
+// the WARN's attributes nor the returned message may be derived from it, while
+// errors.Is and errors.As still reach every cause the library stores.
+func TestRunWithOpsClosedBeforeServingLeaksNoCause(t *testing.T) {
+	stops := map[string]func(*testing.T) listenStop{
+		"a cancellation cause":     cancelCause(errors.New("upstream credential " + opsMarker)),
+		"an address-bearing cause": cancelCause(&net.OpError{Op: "listen", Net: "tcp", Addr: markerAddr(opsMarker), Err: errors.New(opsMarker)}),
+		"a LogValuer cause":        cancelCause(logValuerCause{}),
+		"a deadline cause":         deadlineCause(errors.New("startup budget " + opsMarker)),
+		"a typed-nil cause":        droppedCause((*net.OpError)(nil)),
+	}
+	for name, newStop := range stops {
+		for runName, liveRun := range map[string]bool{"the run context ended": false, "the run context is live": true} {
+			t.Run(name+", "+runName, func(t *testing.T) {
+				h := &captureHandler{}
+				c := opsConfig("127.0.0.1:0")
+				c.Logger = slog.New(h)
+				stop := newStop(t)
+				o, err := httpserver.ListenOps(stop.ctx, c)
+				if err != nil {
+					t.Fatal(err)
+				}
+				opsAddr := o.Addr().String()
+				runCtx := stop.ctx
+				if liveRun {
+					runCtx = context.WithoutCancel(t.Context())
+				}
+				stop.end()
+				err = httpserver.RunWithOps(runCtx, o)
+				if liveRun {
+					if err == nil {
+						t.Fatal("RunWithOps = nil, want the closed-before-serving error while its own context is live")
+					}
+					if want := "httpserver: OPS_LISTEN_ADDR closed before serving: " + stop.reason; err.Error() != want {
+						t.Errorf("RunWithOps = %q, want %q", err, want)
+					}
+					for _, verb := range []string{"%v", "%s", "%q", "%+v", "%#v"} {
+						if got := fmt.Sprintf(verb, err); strings.Contains(got, opsMarker) {
+							t.Errorf("fmt.Sprintf(%q, err) = %s, carries the planted cause", verb, got)
+						}
+					}
+					refusesTheBoundAddress(t, "the closed-before-serving error", err.Error(), opsAddr)
+					join, isJoin := err.(interface{ Unwrap() []error })
+					if !isJoin {
+						t.Fatalf("RunWithOps = %T, want the join the pre-serve arm returns", err)
+					}
+					if children := join.Unwrap(); len(children) != 1 {
+						t.Errorf("the returned join holds %d children, want the one closed-before-serving error", len(children))
+					}
+					if inner := errors.Unwrap(err); inner != nil {
+						t.Errorf("errors.Unwrap(the returned join) = %v, want nil", inner)
+					}
+					rec := slog.NewRecord(time.Now(), slog.LevelError, "run", 0)
+					rec.Add("err", err)
+					rendersWithout(t, rec, opsMarker)
+					switch {
+					case stop.dropped:
+						if isWithoutPanicking(t, err, net.ErrClosed) {
+							t.Errorf("errors.Is(%q, net.ErrClosed) = true, want the documented traversal answering over a dropped cause", err)
+						}
+						if !httpserver.CausedByCancellation(stop.ctx, err) {
+							t.Errorf("CausedByCancellation(the listen context, %q) = false, want the recorded interruption read over a dropped cause", err)
+						}
+					case !isWithoutPanicking(t, err, stop.cause):
+						t.Errorf("errors.Is(%q, the planted cause) = false, want the cause reachable through Unwrap", err)
+					}
+				} else if err != nil {
+					t.Errorf("RunWithOps = %v, want nil for the stop that ended its own context too", err)
+				}
+				warns := 0
+				for _, r := range h.snapshot() {
+					if strings.Contains(recordText(r), opsMarker) {
+						t.Errorf("a log record carries the planted cause: %q", recordText(r))
+					}
+					rendersWithout(t, r, opsMarker)
+					if r.Level != slog.LevelWarn {
+						continue
+					}
+					warns++
+					warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+					if got := attrsOf(r)["reason"]; got != stop.reason {
+						t.Errorf("the clean-stop WARN reason = %v, want %q", got, stop.reason)
+					}
+					refusesTheBoundAddress(t, "the clean-stop WARN", recordText(r), opsAddr)
+				}
+				if want := map[bool]int{true: 0, false: 1}[liveRun]; warns != want {
+					t.Errorf("%d WARN records, want %d", warns, want)
+				}
+			})
+		}
+	}
+}
+
+// raceCtx is a listen context whose Err() is read after it has ended, the
+// window the ownership handoff has to catch: a parent closes its Done channel
+// before it cancels its children, so the release function can report that it
+// disarmed the callback while the context behind it has already ended.
+type raceCtx struct {
+	done chan struct{}
+	err  atomic.Value
+}
+
+func (*raceCtx) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *raceCtx) Done() <-chan struct{}     { return c.done }
+func (*raceCtx) Value(any) any               { return nil }
+
+func (c *raceCtx) Err() error {
+	err, _ := c.err.Load().(error)
+	return err
+}
+
+func (c *raceCtx) end(err error) {
+	c.err.Store(err)
+	close(c.done)
+}
+
+// raceStop ends a listen context whose Err() is neither sentinel and carries
+// the planted value itself, which is also what context.Cause answers for a
+// context that holds no cancelCtx (context/context.go:289-306).
+func raceStop(cause error) func(*testing.T) listenStop {
+	return func(*testing.T) listenStop {
+		ctx := &raceCtx{done: make(chan struct{})}
+		return listenStop{ctx: ctx, end: func() { ctx.end(cause) }, cause: cause, reason: "its context ended"}
+	}
+}
+
+// TestRunWithOpsRefusesAnEndedListenContextThatWonTheRace pins the ownership
+// handoff: the release function reporting that it disarmed the close callback
+// is not proof that the listen context is still live, so that context's own
+// Err() is read once more and the listener must not reach either server.
+func TestRunWithOpsRefusesAnEndedListenContextThatWonTheRace(t *testing.T) {
+	for name, liveRun := range map[string]bool{"the run context ended": false, "the run context is live": true} {
+		t.Run(name, func(t *testing.T) {
+			h := &captureHandler{}
+			c := opsConfig("127.0.0.1:0")
+			c.Logger = slog.New(h)
+			var served atomic.Bool
+			c.Healthz = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				served.Store(true)
+				_, _ = io.WriteString(w, "healthy")
+			})
+			listenCtx := &raceCtx{done: make(chan struct{})}
+			o, err := httpserver.ListenOps(listenCtx, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opsAddr := o.Addr().String()
+			listenCtx.end(context.Canceled)
+			runCtx := context.Context(listenCtx)
+			if liveRun {
+				runCtx = context.WithoutCancel(t.Context())
+			}
+			done := make(chan error, 1)
+			go func() { done <- httpserver.RunWithOps(runCtx, o) }()
+			select {
+			case err := <-done:
+				switch {
+				case liveRun && err == nil:
+					t.Error("RunWithOps = nil, want the closed-before-serving error for a listen context that had ended")
+				case liveRun && !strings.Contains(err.Error(), "OPS_LISTEN_ADDR closed before serving"):
+					t.Errorf("RunWithOps = %q, want the closed-before-serving error", err)
+				case !liveRun && err != nil:
+					t.Errorf("RunWithOps = %v, want nil for a stop that ended the run context too", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("RunWithOps served a listener whose context had already ended")
+			}
+			if conn, err := net.DialTimeout("tcp", opsAddr, time.Second); err == nil {
+				_ = conn.Close()
+				t.Error("the ops listener still accepts connections")
+			}
+			if served.Load() {
+				t.Error("the ops listener answered a request after its context had ended")
+			}
+			warns := 0
+			for _, r := range h.snapshot() {
+				refusesTheBoundAddress(t, "a log record", recordText(r), opsAddr)
+				if r.Level != slog.LevelWarn {
+					continue
+				}
+				warns++
+				warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+				if got := attrsOf(r)["reason"]; got != "its context was cancelled" {
+					t.Errorf("the clean-stop WARN reason = %v, want %q, what the listen context itself observed", got, "its context was cancelled")
+				}
+			}
+			if want := map[bool]int{true: 0, false: 1}[liveRun]; warns != want {
+				t.Errorf("%d WARN records, want %d: a stop that ends the run context too is reported at WARN and nowhere else", warns, want)
+			}
+		})
+	}
+}
+
+// closeFailsListener is a product listener whose Close fails the way net
+// reports one, an *net.OpError quoting the address, while the real listener
+// underneath is released.
+type closeFailsListener struct {
+	net.Listener
+	err error
+}
+
+func (l *closeFailsListener) Close() error {
+	_ = l.Listener.Close()
+	return l.err
+}
+
+// TestRunWithOpsReportsAProductCloseFailure pins the cleanup RunWithOps owns: a
+// listener it could not close is reported, in words neither host nor port can
+// reach, with the cause still reachable.
+func TestRunWithOpsReportsAProductCloseFailure(t *testing.T) {
+	const peer = "127.0.0.1:65000"
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	o, err := httpserver.ListenOps(ctx, opsConfig("127.0.0.1:0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := product(t, opsText("product"))
+	s.Listener = &closeFailsListener{
+		Listener: s.Listener,
+		err:      &net.OpError{Op: "close", Net: "tcp", Addr: markerAddr(peer), Err: syscall.EIO},
+	}
+	cancel()
+	err = httpserver.RunWithOps(context.WithoutCancel(t.Context()), o, s)
+	if err == nil {
+		t.Fatal("RunWithOps = nil, want the product listener's close failure reported")
+	}
+	if want := "httpserver: the listener of Served 0 could not be closed: an input or output error"; !strings.Contains(err.Error(), want) {
+		t.Errorf("RunWithOps = %q, want it to carry %q", err, want)
+	}
+	for _, verb := range []string{"%v", "%s", "%+v", "%#v"} {
+		refusesTheBoundAddress(t, "the close-failure error under "+verb, fmt.Sprintf(verb, err), peer)
+	}
+	errno, ok := errors.AsType[syscall.Errno](err)
+	if !ok {
+		t.Fatalf("errors.AsType[syscall.Errno](%q) = false, want the close failure's errno reachable", err)
+	}
+	if errno != syscall.EIO {
+		t.Errorf("Errno = %v, want %v", errno, syscall.EIO)
+	}
+}
+
+// panicCloseListener panics inside Close with the planted value, which a
+// caller's own listener is free to do, and releases the real socket first.
+type panicCloseListener struct {
+	net.Listener
+	value any
+}
+
+func (l *panicCloseListener) Close() error {
+	_ = l.Listener.Close()
+	panic(l.value)
+}
+
+// goexitCloseListener abandons its Close with runtime.Goexit, which no recover
+// catches (runtime/panic.go:672-674), and releases the real socket first.
+type goexitCloseListener struct {
+	net.Listener
+}
+
+func (l *goexitCloseListener) Close() error {
+	_ = l.Listener.Close()
+	runtime.Goexit()
+	return nil
+}
+
+// runWithOpsWithoutPanicking runs the call and reports a panic as this test's
+// own failure, so a listener's hostile Close that escaped the cleanup is named
+// by an assertion rather than by the crash of the run.
+func runWithOpsWithoutPanicking(t *testing.T, ctx context.Context, o *httpserver.Ops, served ...httpserver.Served) (err error) {
+	t.Helper()
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("RunWithOps panicked with %v, want the close failure reported and the listeners after it closed", r)
+		}
+	}()
+	return httpserver.RunWithOps(ctx, o, served...)
+}
+
+// TestRunWithOpsKeepsAProductCloseErrorOpaque pins the cleanup against the
+// listeners' own error values. A Close that panics, and one that ends in
+// runtime.Goexit, must neither escape RunWithOps nor skip the listeners after
+// it, and an unrecognised syscall.Errno must not render its number, which for a
+// listener answering syscall.Errno(port) is the caller's own port. The verb loop
+// checks %v, %s, %q, %+v and %#v, the five a consumer's own logging reaches for.
+func TestRunWithOpsKeepsAProductCloseErrorOpaque(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wrap func(net.Listener) net.Listener
+		want string
+	}{
+		"a Close that panics": {
+			wrap: func(ln net.Listener) net.Listener {
+				return &panicCloseListener{Listener: ln, value: errors.New("close panicked on " + opsMarker)}
+			},
+			want: "httpserver: the listener of Served 0 could not be closed: closing it panicked",
+		},
+		"a Close that ends in Goexit": {
+			wrap: func(ln net.Listener) net.Listener { return &goexitCloseListener{Listener: ln} },
+			want: "httpserver: the listener of Served 0 could not be closed: closing it did not finish",
+		},
+		"an errno carrying the port": {
+			wrap: func(ln net.Listener) net.Listener {
+				return &closeFailsListener{Listener: ln, err: syscall.Errno(opsPort)}
+			},
+			want: "httpserver: the listener of Served 0 could not be closed: the close failed",
+		},
+		"that errno inside the OpError net builds": {
+			wrap: func(ln net.Listener) net.Listener {
+				return &closeFailsListener{
+					Listener: ln,
+					err:      &net.OpError{Op: "close", Net: "tcp", Addr: markerAddr(opsMarker), Err: syscall.Errno(opsPort)},
+				}
+			},
+			want: "httpserver: the listener of Served 0 could not be closed: the close failed",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &captureHandler{}
+			c := opsConfig("127.0.0.1:0")
+			c.Logger = slog.New(h)
+			ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+			o, err := httpserver.ListenOps(ctx, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, _ := product(t, opsText("product"))
+			first.Listener = tc.wrap(first.Listener)
+			second, _ := product(t, opsText("product"))
+			counted := &countCloseListener{Listener: second.Listener}
+			second.Listener = counted
+			cancel()
+			err = runWithOpsWithoutPanicking(t, context.WithoutCancel(t.Context()), o, first, second)
+			if err == nil {
+				t.Fatal("RunWithOps = nil, want the first listener's close failure reported")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("RunWithOps = %q, want it to carry %q", err, tc.want)
+			}
+			if got := counted.closes.Load(); got != 1 {
+				t.Errorf("Close calls on Served 1 = %d, want the listener after the failing one closed once", got)
+			}
+			for _, verb := range []string{"%v", "%s", "%q", "%+v", "%#v"} {
+				got := fmt.Sprintf(verb, err)
+				for _, planted := range []string{opsMarker, opsPortText} {
+					if strings.Contains(got, planted) {
+						t.Errorf("fmt.Sprintf(%q, err) = %s, carries %q", verb, got, planted)
+					}
+				}
+			}
+			rec := slog.NewRecord(time.Now(), slog.LevelError, "run", 0)
+			rec.Add("err", err)
+			rendersWithout(t, rec, opsMarker)
+			rendersWithout(t, rec, opsPortText)
+			for _, r := range h.snapshot() {
+				rendersWithout(t, r, opsMarker)
+				rendersWithout(t, r, opsPortText)
+				if strings.Contains(recordText(r), opsMarker) || strings.Contains(recordText(r), opsPortText) {
+					t.Errorf("a log record carries a planted value: %q", recordText(r))
+				}
+			}
+		})
+	}
+}
+
+// TestRunWithOpsCleanStopWarnsWithoutClaimingACommonCause pins the WARN against
+// a claim the two observations do not support: two contexts can end from
+// unrelated events, so the line reports what each one observed and nothing
+// about a shared cause.
+func TestRunWithOpsCleanStopWarnsWithoutClaimingACommonCause(t *testing.T) {
+	for name, tc := range map[string]struct {
+		newStop func(*testing.T) listenStop
+		runCtx  func(*testing.T) (context.Context, func())
+	}{
+		"the listen deadline passes while the run context is cancelled": {
+			newStop: deadlineCause(errors.New("startup budget " + opsMarker)),
+			runCtx: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithCancelCause(context.WithoutCancel(t.Context()))
+				t.Cleanup(func() { cancel(nil) })
+				return ctx, func() { cancel(errors.New("parent failed " + opsMarker)) }
+			},
+		},
+		"the listen context is cancelled while the run deadline passes": {
+			newStop: cancelCause(errors.New("upstream credential " + opsMarker)),
+			runCtx: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithDeadlineCause(context.WithoutCancel(t.Context()), time.Now().Add(50*time.Millisecond), errors.New("run budget "+opsMarker))
+				t.Cleanup(cancel)
+				return ctx, func() { <-ctx.Done() }
+			},
+		},
+		"the listen context ends with an error of its own while the run context is cancelled": {
+			newStop: raceStop(errors.New("custom stop " + opsMarker)),
+			runCtx: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithCancelCause(context.WithoutCancel(t.Context()))
+				t.Cleanup(func() { cancel(nil) })
+				return ctx, func() { cancel(errors.New("parent failed " + opsMarker)) }
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &captureHandler{}
+			c := opsConfig("127.0.0.1:0")
+			c.Logger = slog.New(h)
+			stop := tc.newStop(t)
+			o, err := httpserver.ListenOps(stop.ctx, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opsAddr := o.Addr().String()
+			runCtx, endRun := tc.runCtx(t)
+			stop.end()
+			endRun()
+			if err := httpserver.RunWithOps(runCtx, o); err != nil {
+				t.Errorf("RunWithOps = %v, want nil once the run context has ended", err)
+			}
+			warns := 0
+			for _, r := range h.snapshot() {
+				if strings.Contains(recordText(r), opsMarker) {
+					t.Errorf("a log record carries a planted cause: %q", recordText(r))
+				}
+				rendersWithout(t, r, opsMarker)
+				if r.Level != slog.LevelWarn {
+					continue
+				}
+				warns++
+				warnsWith(t, "the clean-stop WARN", r, "setting", "reason")
+				if got := attrsOf(r)["setting"]; got != "OPS_LISTEN_ADDR" {
+					t.Errorf("the clean-stop WARN setting = %v, want the operator's own name for the address", got)
+				}
+				if got := attrsOf(r)["reason"]; got != stop.reason {
+					t.Errorf("the clean-stop WARN reason = %v, want %q, what the listen context itself observed", got, stop.reason)
+				}
+				if strings.Contains(r.Message, "stopped by") {
+					t.Errorf("the clean-stop WARN %q claims a common cause", r.Message)
+				}
+				refusesTheBoundAddress(t, "the clean-stop WARN", recordText(r), opsAddr)
+			}
+			if warns != 1 {
+				t.Errorf("%d WARN records, want exactly one clean-stop WARN", warns)
+			}
 		})
 	}
 }

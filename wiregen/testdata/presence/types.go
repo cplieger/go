@@ -60,13 +60,9 @@ type ProtoReq struct {
 // whole, so only a presence check refuses it absent.
 type Required struct {
 	Raw    json.RawMessage `json:"raw"`
-	Mapped Mapped          `json:"mapped"`
 	Struct Inner           `json:"struct"`
 	Named  Named           `json:"named"`
 }
-
-// Mapped is mapped to a TS type with no Decoder.
-type Mapped struct{ V string }
 
 // Named is a registered map type.
 type Named map[string]int

@@ -43,11 +43,11 @@ func EnforceMode(f *os.File, want os.FileMode) (os.FileMode, error) {
 	}
 	// (*os.File).Chmod is fchmod(2) on the descriptor, not chmod(2) on the name.
 	if err := f.Chmod(want); err != nil {
-		return 0, err
+		return 0, nameOSErr(filepath.Clean(f.Name()), "chmod the open file", err)
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, err
+		return 0, nameOSErr(filepath.Clean(f.Name()), "stat the open file", err)
 	}
 	stored, asked := chmodBits(fi.Mode()), chmodBits(want)
 	if stored != asked {
@@ -97,7 +97,8 @@ func EnsurePrivateDir(dir string, opts ...PrivateDirOption) (PrivateDirResult, e
 	if err != nil {
 		return PrivateDirResult{}, err
 	}
-	return ensurePrivateDir(clean, c)
+	res, err := ensurePrivateDir(clean, c)
+	return res, nameOSErr(clean, "ensure the private directory", err)
 }
 
 // CheckPrivateDir proves from an open handle that the absolute dir is a
@@ -112,7 +113,7 @@ func CheckPrivateDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	return checkPrivateDir(clean)
+	return nameOSErr(clean, "check the private directory", checkPrivateDir(clean))
 }
 
 // CheckPrivateDirInRoot is CheckPrivateDir for name inside root, where "."
@@ -128,5 +129,5 @@ func CheckPrivateDirInRoot(root *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
-	return checkPrivateDirInRoot(root, clean)
+	return nameOSErr(clean, "check the private directory", checkPrivateDirInRoot(root, clean))
 }

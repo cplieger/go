@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 // A kept image older than Refresh is served at once and refetched in the

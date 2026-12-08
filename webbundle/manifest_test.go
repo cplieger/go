@@ -49,14 +49,15 @@ const fixtureManifest = `{
 
 func manifestFixture(t testing.TB, manifest string) webbundle.Config {
 	t.Helper()
-	c := newFixture(t, files{
-		"icon.svg":              seedIcon(t, "subflux.svg"),
+	tree := files{
 		"app/manifest.json":     manifest,
-		"app/icons/library.png": solidPNG(t, 96),
+		"app/icons/library.png": solidPNG(t, 96, 0x10),
 		"shots/wide.webp":       "webp bytes",
 		"notes.txt":             "notes",
-	})
-	c.Icon, c.Manifest = "icon.svg", "app/manifest.json"
+	}
+	names := iconSet(t, tree)
+	c := newFixture(t, tree)
+	c.Icon, c.IconPNGs, c.Manifest = "icon.svg", names, "app/manifest.json"
 	return c
 }
 
@@ -182,7 +183,7 @@ func TestManifestRefuses(t *testing.T) {
 		{name: "ThemeColorNotHex", manifest: `{"name": "A", "theme_color": "red"}`, want: []string{"theme_color", "red"}},
 		{name: "BackgroundShortHex", manifest: `{"name": "A", "background_color": "#fff"}`, want: []string{"background_color", "#fff"}},
 		{name: "ColourNotString", manifest: `{"name": "A", "theme_color": 3}`, want: []string{"theme_color"}},
-		{name: "Icons", manifest: `{"name": "A", "icons": []}`, want: []string{"icons", "Config.Icon"}},
+		{name: "Icons", manifest: `{"name": "A", "icons": []}`, want: []string{"icons", "Config.IconPNGs"}},
 		{name: "StartURLAbsolute", manifest: `{"name": "A", "start_url": "https://example.com/"}`, want: []string{"start_url", "https://example.com/"}},
 		{name: "StartURLOtherHost", manifest: `{"name": "A", "start_url": "//example.com/"}`, want: []string{"start_url", "//example.com/"}},
 		{name: "StartURLBackslash", manifest: `{"name": "A", "start_url": "/\\example.com/"}`, want: []string{"start_url"}},
@@ -229,7 +230,7 @@ func TestManifestRefuses(t *testing.T) {
 	t.Run("WithoutIcon", func(t *testing.T) {
 		t.Parallel()
 		c := manifestFixture(t, fixtureManifest)
-		c.Icon = ""
+		c.Icon, c.IconPNGs = "", nil
 		buildRefused(t, c, "Manifest", "Icon")
 	})
 }

@@ -1,9 +1,7 @@
 package filesafe
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"strings"
 )
@@ -42,18 +40,7 @@ func validateAbsClean(path string) (string, error) {
 	}
 	clean := filepath.Clean(path)
 	if !filepath.IsAbs(clean) {
-		return "", fmt.Errorf("%w: not absolute: %q", ErrUnsafePath, path)
+		return "", &NameError{Name: path, Class: ErrUnsafePath, Detail: "not absolute"}
 	}
 	return clean, nil
-}
-
-// dirOpenErr names name, not dirOpenName(name) or childDirOpenName(name), in
-// err when err is the *fs.PathError an open or read of either returned, so a
-// failure reads as the caller's own directory rather than with the separator
-// or "/." they added.
-func dirOpenErr(err error, name string) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		pe.Path = name
-	}
-	return err
 }

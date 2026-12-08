@@ -19,16 +19,23 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/errcode"
+	"github.com/cplieger/go/httpserver/v3"
 )
 
-const (
-	httpserverPath = "github.com/cplieger/go/httpserver/v2"
-	errorCodeType  = "ErrorCode"
+var (
+	// Derived from the types themselves, so a module path, a package or a
+	// major-version change cannot leave a match silently false.
+	codePkgPath = reflect.TypeFor[errcode.Code]().PkgPath()
+	codeName    = reflect.TypeFor[errcode.Code]().Name()
+
+	// httpserver's own path, for the root-writer check.
+	httpserverPath = reflect.TypeFor[httpserver.ErrorResponse]().PkgPath()
 )
 
 // rootWriters are the httpserver functions that write the codes they are
@@ -38,19 +45,25 @@ var rootWriters = map[string]bool{"WriteError": true, "NewErrorResponse": true}
 // CheckCodeSpecs fails t unless specs holds exactly the codes the package in
 // dir writes, naming each missing from specs and each key nothing writes. It
 // type-checks dir's non-test files as go build selects them, so the package
-// must compile. A code is a string constant expression passed as an ErrorCode
-// argument to WriteError, NewErrorResponse, a function the package declares or
-// a func value, or set in an ErrorCode field of any struct literal, or
-// listed in an ErrorCode slice or array a struct field holds; another
-// package's functions do not write, and neither does a map key.
+// must compile. A code is a string constant expression passed as an
+// errcode.Code argument to WriteError, NewErrorResponse, a function the
+// package declares or a func value, or set in an errcode.Code field of any
+// struct literal, or listed in an errcode.Code slice or array a struct field
+// holds; another package's functions do not write, and neither does a map key.
 //
-// It also fails t for each call that writes a constant code with a constant
-// status other than the code's CodeSpec Status, since a code is answered
-// with one status. The status is the argument for the callee's int
-// parameter right before its ErrorCode parameter, as in WriteError's
-// (w, r, status, code, msg); a callee shaped otherwise, a status that is not
-// a constant, and a code set in a struct literal are not status-checked.
-func CheckCodeSpecs(t testing.TB, dir string, specs map[httpserver.ErrorCode]httpserver.CodeSpec) {
+// It also checks that a code is answered with one status, failing t for each
+// call writing a constant code with a constant status other than its Spec
+// Status. The status is the argument for the callee's int parameter right
+// before its errcode.Code parameter, as in WriteError's
+// (w, r, status, code, msg); a callee shaped otherwise, a non-constant status
+// and a code set in a struct literal are not status-checked.
+//
+// The errcode and httpserver types it looks for are the ones this package was
+// built with, so a code reaching dir through another major of either module is
+// a different type and is not seen as written. The failure for a key no writer
+// answers names that cause too, since such a code looks exactly like a code
+// nothing writes.
+func CheckCodeSpecs(t testing.TB, dir string, specs map[errcode.Code]errcode.Spec) {
 	t.Helper()
 	scan, err := scanCodes(t.Context(), dir)
 	if err != nil {
@@ -59,7 +72,7 @@ func CheckCodeSpecs(t testing.TB, dir string, specs map[httpserver.ErrorCode]htt
 	written := scan.written
 	for _, w := range scan.statuses {
 		if spec, ok := specs[w.code]; ok && spec.Status != w.status {
-			t.Errorf("%s writes code %q with status %d, but its CodeSpec Status is %d", w.at, w.code, w.status, spec.Status)
+			t.Errorf("%s writes code %q with status %d, but its errcode.Spec Status is %d", w.at, w.code, w.status, spec.Status)
 		}
 	}
 	for _, code := range slices.Sorted(maps.Keys(written)) {
@@ -69,7 +82,7 @@ func CheckCodeSpecs(t testing.TB, dir string, specs map[httpserver.ErrorCode]htt
 	}
 	for _, code := range slices.Sorted(maps.Keys(specs)) {
 		if _, ok := written[code]; !ok {
-			t.Errorf("CodeSpecs holds %q, which no writer in %s answers", code, dir)
+			t.Errorf("CodeSpecs holds %q, which no writer in %s answers, either because nothing writes it or because a dependency pinned to another major of errcode or httpserver writes it as a code type this check does not match", code, dir)
 		}
 	}
 }
@@ -79,13 +92,13 @@ type codeScan struct {
 	fset     *token.FileSet
 	info     *types.Info
 	pkg      *types.Package
-	written  map[httpserver.ErrorCode]string
+	written  map[errcode.Code]string
 	statuses []statusWrite
 }
 
 // statusWrite is one call writing a constant code with a constant status.
 type statusWrite struct {
-	code   httpserver.ErrorCode
+	code   errcode.Code
 	at     string
 	status int
 }
@@ -101,7 +114,7 @@ func scanCodes(ctx context.Context, dir string) (*codeScan, error) {
 	s := &codeScan{
 		fset:    token.NewFileSet(),
 		info:    &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}},
-		written: make(map[httpserver.ErrorCode]string),
+		written: make(map[errcode.Code]string),
 	}
 	files := make([]*ast.File, 0, len(listed.root.GoFiles))
 	for _, name := range listed.root.GoFiles {
@@ -206,7 +219,7 @@ func (s *codeScan) visit(n ast.Node) bool {
 	return true
 }
 
-// collectCall records each constant passed as an ErrorCode argument of call
+// collectCall records each constant passed as an errcode.Code argument of call
 // when its callee writes codes, and the constant status passed beside it.
 func (s *codeScan) collectCall(call *ast.CallExpr) {
 	if tv := s.info.Types[call.Fun]; tv.IsType() || tv.IsBuiltin() || !s.writer(call.Fun) {
@@ -218,7 +231,7 @@ func (s *codeScan) collectCall(call *ast.CallExpr) {
 	}
 	for i, arg := range call.Args {
 		param, packed := paramOf(sig, i, call.Ellipsis.IsValid())
-		if !isErrorCode(param) {
+		if !isCode(param) {
 			continue
 		}
 		s.record(arg)
@@ -263,7 +276,7 @@ func (s *codeScan) recordStatus(status, e ast.Expr) {
 		return
 	}
 	s.statuses = append(s.statuses, statusWrite{
-		code: httpserver.ErrorCode(constant.StringVal(cv)), status: int(n), at: s.fset.Position(e.Pos()).String(),
+		code: errcode.Code(constant.StringVal(cv)), status: int(n), at: s.fset.Position(e.Pos()).String(),
 	})
 }
 
@@ -299,8 +312,8 @@ func (s *codeScan) writer(fun ast.Expr) bool {
 	return f.Pkg() != nil && f.Pkg().Path() == httpserverPath && rootWriters[f.Name()] && sig != nil && sig.Recv() == nil
 }
 
-// collectFields records the constants lit gives its ErrorCode fields, and
-// the elements of an ErrorCode slice or array literal given to a field, in a
+// collectFields records the constants lit gives its errcode.Code fields, and
+// the elements of an errcode.Code slice or array literal given to a field, in a
 // struct of any package: a struct carries a code to the writer that answers
 // it. A map literal's keys and a slice outside a struct are never codes
 // written, since an app's spec map or code list would then hold itself.
@@ -322,9 +335,9 @@ func (s *codeScan) collectFields(lit *ast.CompositeLit) {
 		}
 		switch {
 		case field == nil:
-		case isErrorCode(field.Type()):
+		case isCode(field.Type()):
 			s.record(value)
-		case isErrorCode(elemOf(field.Type())):
+		case isCode(elemOf(field.Type())):
 			s.recordElements(value)
 		}
 	}
@@ -365,17 +378,17 @@ func fieldNamed(st *types.Struct, name string) *types.Var {
 	return nil
 }
 
-// isErrorCode reports whether t is httpserver's ErrorCode.
-func isErrorCode(t types.Type) bool {
+// isCode reports whether t is errcode.Code.
+func isCode(t types.Type) bool {
 	if t == nil {
 		return false
 	}
 	named, ok := types.Unalias(t).(*types.Named)
-	return ok && isHTTPServerType(named.Obj(), errorCodeType)
-}
-
-func isHTTPServerType(obj *types.TypeName, name string) bool {
-	return obj.Name() == name && obj.Pkg() != nil && obj.Pkg().Path() == httpserverPath
+	if !ok {
+		return false
+	}
+	obj := named.Obj()
+	return obj.Name() == codeName && obj.Pkg() != nil && obj.Pkg().Path() == codePkgPath
 }
 
 // record adds the code e names when e is a constant of string value.
@@ -384,7 +397,7 @@ func (s *codeScan) record(e ast.Expr) {
 	if v == nil || v.Kind() != constant.String {
 		return
 	}
-	c := httpserver.ErrorCode(constant.StringVal(v))
+	c := errcode.Code(constant.StringVal(v))
 	if _, seen := s.written[c]; !seen {
 		s.written[c] = s.fset.Position(e.Pos()).String()
 	}

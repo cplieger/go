@@ -16,7 +16,7 @@ import (
 
 	"github.com/cplieger/go/callgate"
 	"github.com/cplieger/go/errcode"
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 	"github.com/cplieger/go/masked"
 )
 

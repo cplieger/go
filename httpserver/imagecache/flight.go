@@ -3,9 +3,11 @@ package imagecache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
-	"runtime/debug"
 	"time"
+
+	"github.com/cplieger/go/httpserver/v3/internal/panicstack"
 )
 
 // budget bounds a fetch whose request carries no deadline, as the upstream
@@ -21,8 +23,8 @@ const (
 )
 
 // flight is one fetch of one file name. img and res are read only after done
-// is closed; waiters, forgotten and the maps holding it are guarded by
-// Cache.mu; the other fields are set at start and never change.
+// is closed; waiters and the maps holding it are guarded by Cache.mu; the
+// other fields are set at start and never change.
 type flight struct {
 	done       chan struct{}
 	cancel     context.CancelFunc
@@ -32,7 +34,6 @@ type flight struct {
 	waiters    int
 	res        result
 	background bool
-	forgotten  bool
 }
 
 var errFetchPanic = errors.New("imagecache: Fetch panicked")
@@ -102,8 +103,9 @@ func (c *Cache) leave(fl *flight) {
 	}
 }
 
+// forgetFlightLocked takes fl out of its key's registration, so it publishes
+// nothing, and cancels it when no caller is waiting on it.
 func (c *Cache) forgetFlightLocked(fl *flight) {
-	fl.forgotten = true
 	delete(c.flights, fl.name)
 	if fl.background {
 		fl.cancel()
@@ -156,7 +158,7 @@ func (c *Cache) call(ctx context.Context, k Key) (img Image, found bool, err err
 	defer func() {
 		if p := recover(); p != nil {
 			c.log().Error("imagecache: Fetch panicked", "space", k.Space, "file", k.File,
-				"panic", p, "stack", string(debug.Stack()))
+				"panic_type", fmt.Sprintf("%T", p), "stack", panicstack.Render())
 			img, found, err = Image{}, false, errFetchPanic
 		}
 	}()

@@ -78,7 +78,6 @@ console.log(JSON.stringify(out));
 // answering the INJECTED exports and the probe's answer.
 func hostileRun(t *testing.T, r *testRegistry, probe any) ([]string, map[string]json.RawMessage) {
 	t.Helper()
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.js"))
 	dir := httpwireProject(t, r, map[string]string{"api-client.ts": transportTS(t), "probe.mjs": hostileProbe})
 	if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
 		t.Fatalf("tsc refused the generated files: %v\n%s", err, out)

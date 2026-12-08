@@ -67,7 +67,7 @@ type SeriesFrame struct {
 	Domain []float64 `json:"domain,omitempty"`
 	// Resets are the instants a restart broke the series at: a line breaks
 	// there instead of joining across them.
-	Resets []int64 `json:"resets,omitempty"`
+	Resets []UnixMilli `json:"resets,omitempty"`
 	// Read is how the read behind the frame went, absent when it was whole.
 	Read  *Read       `json:"read,omitempty"`
 	Refs  []FrameRef  `json:"refs,omitempty"`
@@ -88,8 +88,8 @@ type BinsFrame struct {
 	X2     []float64     `json:"x2"`
 	Series []FrameSeries `json:"series"`
 	// Domain is the span the axis covers, from and to.
-	Domain []float64 `json:"domain,omitempty"`
-	Resets []int64   `json:"resets,omitempty"`
+	Domain []float64   `json:"domain,omitempty"`
+	Resets []UnixMilli `json:"resets,omitempty"`
 	// Read is how the read behind the frame went, absent when it was whole.
 	Read  *Read       `json:"read,omitempty"`
 	Refs  []FrameRef  `json:"refs,omitempty"`
@@ -209,7 +209,7 @@ type CalendarFrame struct {
 	Read  *Read       `json:"read,omitempty"`
 	Refs  []FrameRef  `json:"refs,omitempty"`
 	Notes []FrameNote `json:"notes,omitempty"`
-	Start int64       `json:"start"`
+	Start UnixMilli   `json:"start"`
 	// Open says the last day is still running.
 	Open bool `json:"open,omitempty"`
 }
@@ -276,8 +276,8 @@ type FlowFrame struct {
 // FrameTimes is one row of an EventsFrame: its key and the instants of its
 // events in Unix milliseconds, in order.
 type FrameTimes struct {
-	Key string  `json:"key"`
-	At  []int64 `json:"at"`
+	Key string      `json:"key"`
+	At  []UnixMilli `json:"at"`
 }
 
 // EventsFrame is rows of instants, drawn as a dot timeline strip.
@@ -294,10 +294,10 @@ type EventsFrame struct {
 // StatesFrame is a state per observation, oldest first, drawn as a state
 // history: Keys and At are equally long, and a null key is a gap.
 type StatesFrame struct {
-	Type FrameType `json:"type" wiregen:"const=states"`
-	Name string    `json:"name"`
-	Keys []*string `json:"keys"`
-	At   []int64   `json:"at"`
+	Type FrameType   `json:"type" wiregen:"const=states"`
+	Name string      `json:"name"`
+	Keys []*string   `json:"keys"`
+	At   []UnixMilli `json:"at"`
 	// Read is how the read behind the frame went, absent when it was whole.
 	Read  *Read       `json:"read,omitempty"`
 	Refs  []FrameRef  `json:"refs,omitempty"`

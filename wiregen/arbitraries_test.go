@@ -16,12 +16,10 @@ import (
 
 // newArbRegistry is the arbitraries emitter's fixture: every field shape the
 // emitter routes on (enum, bytes, time, raw, interface, slice, map, embedded
-// struct, consumer-mapped type), the three recursion shapes (mutual cycle,
+// struct), the three recursion shapes (mutual cycle,
 // self slice, self map) and a discriminated union.
 func newArbRegistry() *testRegistry {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./test-validators.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[basic.Address](),
 		wiregen.TypeRef[basic.User](),
@@ -31,8 +29,6 @@ func newArbRegistry() *testRegistry {
 		wiregen.TypeRef[basic.HasMap](),
 		wiregen.TypeRef[basic.HasJSONString](),
 		wiregen.TypeRef[basic.WithEmbedding](),
-		wiregen.TypeRef[basic.HasCustomMapped](),
-		wiregen.TypeRef[basic.HasMappedSlice](),
 		wiregen.TypeRef[edges.CycleA](),
 		wiregen.TypeRef[edges.CycleB](),
 		wiregen.TypeRef[edges.SelfSlice](),
@@ -45,11 +41,6 @@ func newArbRegistry() *testRegistry {
 	}
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status](), wiregen.StringEnum[basic.Priority](), wiregen.TextEnum[unions.Kind]()}
 	r.Unions = []wiregen.Union{timingUnion(), shapeUnion()}
-	r.Mappings = map[string]wiregen.Mapping{
-		// A mapping to a non-primitive TS type is the one shape wiregen has no
-		// model for, so it is the shape the fixture has to carry.
-		"github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID": {TS: "Record<string, string>"},
-	}
 	return r
 }
 
@@ -73,6 +64,7 @@ func TestGenerateArbitraries_DeterministicAcrossRuns(t *testing.T) {
 // TestGolden_Arbitraries pins the whole emitted artifact: the shape of a
 // generated file IS its contract, so a change to it is a reviewable diff.
 func TestGolden_Arbitraries(t *testing.T) {
+	pinGoldenTarget(t)
 	got := mustGen(t, newArbRegistry().arbitrariesFile)
 	goldenCompare(t, "testdata/golden/arbitraries.gen.ts", got)
 }
@@ -240,6 +232,7 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		arr  = `{ maxLength: 2, size: "small", depthIdentifier: "wiregen" }`
 		dict = `{ maxKeys: 2, size: "small", depthIdentifier: "wiregen" }`
 	)
+	lo, hi := nativeIntBounds()
 	cases := []struct {
 		typ  wiregen.Type
 		name string
@@ -258,7 +251,7 @@ func TestGenerateArbitraries_NestedCollections(t *testing.T) {
 		{
 			name: "MapOfMap",
 			typ:  wiregen.TypeRef[edges.MapOfMap](),
-			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: -9007199254740991, max: 9007199254740991 }), " + dict + "), " + dict + "),",
+			want: "nested: fc.dictionary(fc.string(), fc.dictionary(fc.string(), fc.integer({ min: " + itoa(lo) + ", max: " + itoa(hi) + " }), " + dict + "), " + dict + "),",
 		},
 	}
 	for _, tc := range cases {
@@ -292,49 +285,30 @@ func TestGenerateArbitraries_RecursionThroughNestedSliceIsCapped(t *testing.T) {
 	}
 }
 
-// TestGenerate_ArbitrariesFileWrittenOnlyWhenNamed: the option is additive, so a
-// consumer that does not name the file gets exactly the files it got before.
-func TestGenerate_ArbitrariesFileWrittenOnlyWhenNamed(t *testing.T) {
-	t.Run("named", func(t *testing.T) {
-		dir := t.TempDir()
-		r := newArbRegistry()
-		r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
-		if err := r.generate(t.Context(), dir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.ReadFile(filepath.Join(dir, "arbitraries.gen.ts")); err != nil {
-			t.Fatalf("arbitraries file not written: %v", err)
-		}
-	})
-	t.Run("unnamed", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := newArbRegistry().generate(t.Context(), dir); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.ReadFile(filepath.Join(dir, "arbitraries.gen.ts")); err == nil {
-			t.Error("arbitraries file written with no ArbitrariesFilename set")
-		}
-	})
-}
-
-// TestWithArbitrariesOptions: the file lands at the named path importing the
-// named module, and the import specifier defaults to fast-check.
-func TestWithArbitrariesOptions(t *testing.T) {
-	dir := t.TempDir()
-	r := newArbRegistry()
-	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbs.ts"), wiregen.WithArbitrariesImport("fast-check/lite"))
-	if err := r.generate(t.Context(), dir); err != nil {
-		t.Fatal(err)
-	}
-	named, err := os.ReadFile(filepath.Join(dir, "arbs.ts"))
-	if err != nil {
-		t.Fatalf("arbitraries file not written at arbs.ts: %v", err)
-	}
-	if !strings.Contains(string(named), `import fc from "fast-check/lite";`) {
-		t.Errorf("arbitraries import ignores WithArbitrariesImport; got:\n%s", firstLines(string(named), 5))
-	}
-	out := mustGen(t, newArbRegistry().arbitrariesFile)
-	if !strings.Contains(out, `import fc from "fast-check";`) {
-		t.Errorf("default arbitraries import is not fast-check; got:\n%s", firstLines(out, 5))
+// TestGenerate_ArbitrariesWrittenOnlyWhenAsked: the option is additive, so a
+// consumer that does not ask for the module gets exactly the files it got
+// before.
+func TestGenerate_ArbitrariesWrittenOnlyWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []wiregen.Option
+		want bool
+	}{
+		{"asked", []wiregen.Option{wiregen.WithArbitraries(true)}, true},
+		{"declined", []wiregen.Option{wiregen.WithArbitraries(false)}, false},
+		{"not named", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			r := newArbRegistry()
+			r.opts = append(r.opts, tc.opts...)
+			if err := r.generate(t.Context(), dir); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(filepath.Join(dir, "arbitraries.gen.ts"))
+			if got := err == nil; got != tc.want {
+				t.Errorf("arbitraries.gen.ts written = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

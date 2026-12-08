@@ -1,6 +1,6 @@
 # Behavior contract
 
-This page lists the guarantees envx gives a caller, for a developer deciding how each getter treats a value. The package documentation on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v2) has the full text of each symbol.
+This page lists the guarantees envx gives a caller, for a developer deciding how each getter treats a value. The package documentation on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v3) has the full text of each symbol.
 
 ## Keys
 
@@ -25,21 +25,31 @@ The grammar is narrower than what an operating system accepts, on purpose. A typ
 
 ## Malformed values
 
-A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`. The warning carries the `key`, the trimmed `value`, the expected `kind` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. The warning names the value because a config value is not a secret, but quotes it as a Go string and caps it at 64 bytes, so a line break in it cannot start a new log line and a long value is cut. A value whose quoted form fits in 64 bytes is logged whole, a short secret wired to the wrong key included, so use the strict getters for a key that could hold one. `Secret` never goes through this warning.
+No warning or error carries a malformed value, or any part of one. An operator can set a token on the wrong variable, and envx cannot tell a secret from a setting, so it names the variable and the form it wants, in fixed words. The operator reads the value where it is set.
+
+A tolerant getter returns its default for a malformed value and logs one warning through `slog.Default()`. The warning carries the `key`, the `reason` and the `fallback` used, so a deployment typo shows in the logs instead of silently changing behavior. A malformed value never stops the program. `Secret` never goes through this warning.
 
 The strict getters hand the result to the caller and never log:
 
-| State | `BoolStrict` | `IntStrict`, `DurationStrict` |
-| --- | --- | --- |
-| Unset or empty | `(false, false, nil)` | `(0, false, nil)` |
-| Malformed | `(false, false, err)` | `(0, false, err)`, where `err` is a `*ParseError` |
-| Valid | `(b, true, nil)` | `(v, true, nil)` |
+| State | `BoolStrict`, `IntStrict`, `DurationStrict` |
+| --- | --- |
+| Unset or empty | `(zero, false, nil)` |
+| Malformed | `(zero, false, err)` |
+| Valid | `(v, true, nil)` |
 
-Read `ok`, not the value, to tell a variable set to `false` from one that is not set.
+Read `ok`, not the value, to tell a variable set to `false` or `0` from one that is not set.
 
-- `IntStrict` and `DurationStrict` return a `*ParseError` carrying the `Key`, the parser's `Err` and the whole trimmed `Value` it rejected. A caller can quote the rejected input without a second `os.Getenv`, which would return it untrimmed. The message quotes the value capped at 64 bytes, as the warning does, then a fixed reason, as in `environment variable APP_PORT: malformed value "80a": invalid syntax`: `invalid syntax` or `value out of range` for `strconv.ErrSyntax` or `strconv.ErrRange`, `invalid duration (want a form such as 30s or 1h30m)` for a `time.ParseDuration` error, and `unrecognized reason` for any other `Err`. The message never includes the text of `Err`, which repeats the whole value. A caller that prints `Value` caps it too. `Unwrap` keeps `*strconv.NumError` reachable with `errors.As`.
-- `BoolStrict` returns an error that names the key and the accepted spellings, never the value. Use it for a key an operator could wire to a secret by mistake, because the `Bool` warning carries the raw value. It does not return a `*ParseError`, because that type carries the value.
-- A tolerant getter and its strict variant share one parser, so they accept exactly the same values. Only the policy for a malformed value differs.
+The error reads `environment variable KEY: malformed value: REASON`, and the warning's `reason` is the same text:
+
+| Getter | Reason |
+| --- | --- |
+| `Bool`, `BoolStrict` | `want true/1/yes/on or false/0/no/off` |
+| `Int`, `IntStrict` | `want a base-10 integer such as 8080`, or `out of range for an integer` for a number that does not fit an `int` |
+| `Duration`, `DurationStrict` | `want a Go duration such as 30s or 1h30m` |
+
+The error wraps nothing, so `errors.As` and `errors.Unwrap` reach no parser error, whose fields hold the input. No `fmt` verb, `slog` handler or `encoding/json` shows the value.
+
+A tolerant getter and its strict variant share one parser, so they accept exactly the same values. Only the policy for a malformed value differs.
 
 ## Required values
 
@@ -58,7 +68,7 @@ The value comes back as a [`masked.Secret`](https://github.com/cplieger/go/tree/
 - A file whose content is empty or only whitespace returns `ErrBlankSecretFile`, because that is a broken mount rather than a secret. A caller's allow-empty policy can then treat a blank file and a blank `KEY` alike.
 - Errors name the key and `KEY_FILE`, never the file path or the secret value. That holds for `Error()`, every `fmt` verb, `slog` output and every error `errors.Unwrap` or `errors.As` reaches, given an injected opener's errno values are genuine reason codes, as below. An operator can set `KEY_FILE` to the secret itself by mistake, and a path in the error would then put the secret in the log. For a refused open, stat, read or close, the message names the step and the reasons envx keeps, as in `secret AUTH_TOKEN from AUTH_TOKEN_FILE: secret file could not be read: open: permission denied`, and `unrecognized reason` when it keeps none.
 
-Each way a present `KEY_FILE` can be unusable has its own error value, matched with `errors.Is`: `ErrBlankSecretFilePath`, `ErrSecretFilePathRejected`, `ErrSecretFileTooLarge`, `ErrSecretFileGrew`, `ErrSecretFileUnreadable` and `ErrBlankSecretFile`. A caller can report why the file failed without matching error text. `ErrSecretFileUnreadable` keeps the operating system's reason reachable with `errors.Is`: each `syscall.Errno` in the failed call's error, and each of `fs.ErrNotExist`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrInvalid`, `fs.ErrClosed` and `os.ErrDeadlineExceeded` it matches. Nothing else of that error is kept, not its text, its fields or its type, so `errors.As` finds no `*fs.PathError` and no other error type an injected opener returned. What stays observable is the class, the standard reasons and each `syscall.Errno` value as it was returned: `errors.As` finds the `Errno`, and one the platform does not name shows as its number in the message. An injected opener must therefore return genuine reason codes, never one derived from the path or the content. envx stops after reaching 128 errors in the failed call's error, counting a repeated or nil one each time it is reached, and a larger error keeps no reason. For a FIFO, a directory or a device the message reads `not a regular file (mode ...)`.
+Each way a present `KEY_FILE` can be unusable has its own error value, matched with `errors.Is`: `ErrBlankSecretFilePath`, `ErrSecretFilePathRejected`, `ErrSecretFileTooLarge`, `ErrSecretFileGrew`, `ErrSecretFileUnreadable` and `ErrBlankSecretFile`. A caller can report why the file failed without matching error text. `ErrSecretFileUnreadable` keeps the operating system's reason reachable with `errors.Is`: the first `syscall.Errno` in the failed call's error, and each of `fs.ErrNotExist`, `fs.ErrPermission`, `fs.ErrExist`, `fs.ErrInvalid`, `fs.ErrClosed` and `os.ErrDeadlineExceeded` it matches. Nothing else of that error is kept, not its text, its fields or its type, so `errors.As` finds no `*fs.PathError` and no other error type an injected opener returned. What stays observable is the class, the standard reasons and each `syscall.Errno` value as it was returned: `errors.As` finds the `Errno`, and one the platform does not name shows as its number in the message. An injected opener must therefore return genuine reason codes, never one derived from the path or the content. For a FIFO, a directory or a device the message reads `not a regular file (mode ...)`.
 
 `SecretWithSource` also returns the channel that answered, `SecretSourceFile`, `SecretSourceEnv` or `SecretSourceNone`, and `keySet`, which is true when `KEY` is present in the environment, as `os.LookupEnv` reports it, even when empty. It reports both on the error paths too, so a caller can warn that a `KEY` it also set was ignored in favor of `KEY_FILE` without reading the environment again.
 
@@ -70,7 +80,7 @@ Each way a present `KEY_FILE` can be unusable has its own error value, matched w
 
 `Open` replaces the opener the secret calls use, such as with a test's in-memory files; a nil `Open` opens the file read-only without waiting. It returns a file or an error, as `fs.FS.Open` does. A `Source` with a `Lookup` never reads the process environment, and one with an `Open` never opens a file any other way.
 
-envx recovers no panic from `Lookup`, `Open` or the file `Open` returned, so a panic there reaches the caller. envx walks their errors as `errors.Is` does, so a typed nil pointer error panics when its `Is` or `Unwrap` method dereferences it, such as a nil `*fs.PathError`. The walk unwraps each pointer error once and stops after reaching 128 errors, counting a repeated or nil one each time it is reached, and keeps no reason past that, so an error that loops back on itself or is too large to walk cannot hang the call.
+envx recovers no panic from `Lookup`, `Open` or the file `Open` returned, so a panic there reaches the caller. envx reads their errors with `errors.Is` and `errors.As`, so a typed nil pointer error panics when its `Is` or `Unwrap` method dereferences it, such as a nil `*fs.PathError`, and an error whose `Unwrap` loops back on itself does not return, as anywhere else those functions meet it.
 
 The zero `Source` reads the process environment and opens files through the operating system, and the package-level functions are the zero `Source`'s methods, so both forms run the same parsers, trim rules, warnings and key checks.
 

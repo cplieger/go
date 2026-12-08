@@ -60,7 +60,6 @@ func (g *generator) renderDeadsetEdges(engine *astEngine, files []genFile) (stri
 	// The check is on the edges, not the registered packages: an embedded
 	// struct's field is keyed by the package declaring it.
 	edges := g.generatedEdges(engine, sc)
-	g.edges = edges
 	if pkgs := g.registeredPackages(); len(edges) == 0 && len(pkgs) > 0 {
 		return "", fmt.Errorf("wiregen: the deadset target root %s holds none of the Go packages wiregen pairs, so the edges file would hold no edge; registered: %s; pass the directory deadset analyses, which holds them", sc.root, strings.Join(pkgs, ", "))
 	}
@@ -407,7 +406,7 @@ func (s edgeSet) add(id, goPkg, goSym, ts string) {
 // whose package deadset enumerates, by identifier.
 func (g *generator) generatedEdges(engine *astEngine, sc *edgeScope) map[string]edge {
 	s := edgeSet{sc: sc, out: map[string]edge{}}
-	typesMod := sc.module(g.o.typesFilename) + "#"
+	typesMod := sc.module(typesFile) + "#"
 	g.typeEdges(engine, s, typesMod)
 	g.enumEdges(engine, s, typesMod)
 	return s.out
@@ -416,7 +415,7 @@ func (g *generator) generatedEdges(engine *astEngine, sc *edgeScope) map[string]
 // typeEdges adds each registered type's edge and its fields'.
 func (g *generator) typeEdges(engine *astEngine, s edgeSet, typesMod string) {
 	for _, ti := range engine.types {
-		tn := typesMod + g.tsName(ti.Name)
+		tn := typesMod + ti.Name
 		decl := g.declaration(Type{PkgPath: g.typeNames[ti.Name], Name: ti.Name})
 		s.add(edgeSegment(ti.Name), decl.PkgPath, decl.Name, tn)
 		for _, em := range ti.Embeds {
@@ -469,15 +468,15 @@ func (s edgeSet) member(ti *typeInfo, owner *Type, goName, ts string) {
 // enumEdges adds each enum's edge and its constants': a constant pairs with
 // the decoders' member list when emitted, else with the enum's alias.
 func (g *generator) enumEdges(engine *astEngine, s edgeSet, typesMod string) {
-	decoders := s.sc.module(g.o.decodersFilename) + "#"
+	decoders := s.sc.module(decodersFile) + "#"
 	_, used := g.decoderBodies(engine)
 	for _, name := range enumNamesSlice(g.enums) {
 		def := g.enums[name]
-		alias := typesMod + g.tsEnumName(name)
+		alias := typesMod + name
 		s.add(edgeSegment(name), def.pkgPath, name, alias)
 		member := alias
-		if g.emitsEnumConst(used, name) {
-			member = decoders + g.enumConstName(name)
+		if emitsEnumConst(used, name) {
+			member = decoders + enumConstName(name)
 		}
 		for _, c := range def.consts {
 			s.add(edgeSegment(name)+"/"+edgeSegment(c), def.pkgPath, c, member)

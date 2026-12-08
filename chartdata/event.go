@@ -37,7 +37,7 @@ type FrameEvent struct {
 	X2   *float64 `json:"x2,omitempty"`
 	Open *bool    `json:"open,omitempty"`
 	// At is a reset's instant, in Unix milliseconds.
-	At         *int64           `json:"at,omitempty"`
+	At         *UnixMilli       `json:"at,omitempty"`
 	Series     *SeriesFrame     `json:"series,omitempty"`
 	Bins       *BinsFrame       `json:"bins,omitempty"`
 	Categories *CategoriesFrame `json:"categories,omitempty"`
@@ -178,7 +178,7 @@ func binEvent(key string, kind FrameEventKind, bin Bin, values []float64, open *
 
 // ResetAt marks a restart of the frame key names at at.
 func ResetAt(key string, at time.Time) FrameEvent {
-	ms := at.UnixMilli()
+	ms := UnixMilli(at.UnixMilli())
 	return FrameEvent{Key: key, Kind: KindReset, At: &ms}
 }
 

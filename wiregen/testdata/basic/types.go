@@ -74,15 +74,6 @@ type HasJSONString struct {
 	Name  string `json:"name"`
 }
 
-// CustomID is a custom type for testing Mappings.
-type CustomID struct{ Value string }
-
-// HasCustomMapped uses a custom-mapped type.
-type HasCustomMapped struct {
-	ID   CustomID `json:"id"`
-	Name string   `json:"name"`
-}
-
 // HasTime has a time.Time field.
 type HasTime struct {
 	// Created is when the row was first written.
@@ -121,15 +112,4 @@ type WithEmbedding struct {
 // HasOptionalPassthrough has an optional raw field.
 type HasOptionalPassthrough struct {
 	Raw json.RawMessage `json:"raw,omitempty"`
-}
-
-// HasOptionalMapped has an optional field of a custom-mapped type.
-type HasOptionalMapped struct {
-	ID *CustomID `json:"id,omitempty"`
-}
-
-// HasMappedSlice has a slice whose element type carries a custom mapping.
-type HasMappedSlice struct {
-	IDs  []CustomID `json:"ids"`
-	Name string     `json:"name"`
 }

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
@@ -54,7 +54,7 @@ func (b *build) readShell(name string) (shell, error) {
 		logical[logicalPath(&e)] = i
 	}
 	sh := shell{name: name, doc: doc, head: headOf(doc)}
-	r := shellReader{shell: &sh, entries: b.entries, logical: logical, named: map[string]bool{}, iconRels: b.icon != nil}
+	r := shellReader{shell: &sh, entries: b.entries, logical: logical, named: map[string]bool{}, iconRels: b.icon != ""}
 	for n := range scriptsAndLinks(doc) {
 		if err := r.element(n); err != nil {
 			return shell{}, err

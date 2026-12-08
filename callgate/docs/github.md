@@ -32,7 +32,7 @@ On REST, GitHub answers both limits with a 403 or a 429. On a GraphQL document, 
 
 ## Destinations
 
-A gate fed only through forgeapi's attempt hook, which calls `Admit` ([A client library's attempt hook](actions.md#a-client-librarys-attempt-hook)), sets no `Config.Destinations`: forgeapi holds every exchange and redirect to its own root, and the gate never sees a URL. An adapter of your own that sends through `Wrap` sets them. A forge's REST and GraphQL endpoints share no version prefix, so such a gate's `Config.Destinations` has two entries: the instance's REST subtree, ending in `/`, and the exact GraphQL endpoint, with no `/` after it.
+A gate that reaches its client through `Wrap`, forgeapi's `WithAttemptObserver(gate.Wrap)` ([A client library's attempt hook](actions.md#a-client-librarys-attempt-hook)) or an adapter of your own, sets `Config.Destinations`. A gate fed only through `Admit` sets none: it never sees a URL. A forge's REST and GraphQL endpoints share no version prefix, so such a gate's `Config.Destinations` has two entries: the instance's REST subtree, ending in `/`, and the exact GraphQL endpoint, with no `/` after it.
 
 | Instance | REST subtree | GraphQL endpoint |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ A gate fed only through forgeapi's attempt hook, which calls `Admit` ([A client 
 | GitHub Enterprise Server | `https://ghe.example/api/v3/` | `https://ghe.example/api/graphql` |
 | GitLab | `https://gitlab.example/api/v4/` | `https://gitlab.example/api/graphql` |
 
-A forge client built on forgeapi passes the entries forgeapi's `DestinationOf` returns for its connection rather than deriving them. GitHub answers a renamed repository's request with a redirect inside the REST subtree ([Follow redirects](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#follow-redirects)), which `Wrap` follows, a write's 307 or 308 with its body.
+GitHub answers a renamed repository's request with a redirect inside the REST subtree ([Follow redirects](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#follow-redirects)), which `Wrap` follows, a write's 307 or 308 with its body.
 
 ## What the gate does not count
 

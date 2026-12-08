@@ -41,12 +41,11 @@ func checkNotContains(t *testing.T, label, out, bad string) {
 // nil-reflect.TypeOf fallback path.
 type markerIface interface{ marker() }
 
-// TestPathName_snakeCase pins (*generator).pathName's CamelCase/acronym →
+// TestPathName_snakeCase pins pathName's CamelCase/acronym →
 // snake_case conversion used for decoder path segments. Each row isolates one
 // case-boundary or acronym-boundary decision so the exact snake-casing is
 // observable.
 func TestPathName_snakeCase(t *testing.T) {
-	r := mustGenerator(t, &Registry{})
 	cases := []struct{ in, want string }{
 		{"Z", "z"},                    // lone uppercase is lowercased
 		{"aB", "a_b"},                 // lower→upper inserts underscore
@@ -63,17 +62,16 @@ func TestPathName_snakeCase(t *testing.T) {
 		{"fooBar", "foo_bar"},         // plain camelCase boundary
 	}
 	for _, c := range cases {
-		if got := r.pathName(c.in, c.in); got != c.want {
+		if got := pathName(c.in); got != c.want {
 			t.Errorf("pathName(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }
 
-// TestEnumConstName_screamingSnake pins (*generator).enumConstName, which
+// TestEnumConstName_screamingSnake pins enumConstName, which
 // converts a Go enum type name into the SCREAMING_SNAKE const identifier (with
 // a trailing "S") used for the runtime values array.
 func TestEnumConstName_screamingSnake(t *testing.T) {
-	r := mustGenerator(t, &Registry{})
 	cases := []struct{ in, want string }{
 		{"Ab", "ABS"},
 		{"Zb", "ZBS"},
@@ -84,7 +82,7 @@ func TestEnumConstName_screamingSnake(t *testing.T) {
 		{"aZb", "A_ZBS"}, // word break before 'Z', the upper bound
 	}
 	for _, c := range cases {
-		if got := r.enumConstName(c.in); got != c.want {
+		if got := enumConstName(c.in); got != c.want {
 			t.Errorf("enumConstName(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
@@ -106,78 +104,6 @@ func TestSanitizeTSIdent_charClass(t *testing.T) {
 		if got := sanitizeTSIdent(c.in); got != c.want {
 			t.Errorf("sanitizeTSIdent(%q) = %q, want %q", c.in, got, c.want)
 		}
-	}
-}
-
-// byteCase is a table row for the isIdentChar test.
-type byteCase struct {
-	name string
-	in   byte
-	want bool
-}
-
-// TestIsIdentChar pins isIdentChar across every accepted range. Each boundary
-// char is the edge of one accepted range while every other range term is
-// false, so the OR result hinges on that single comparator; the chars just
-// past each range top confirm they are rejected.
-func TestIsIdentChar(t *testing.T) {
-	cases := []byteCase{
-		{name: "lower_low_a", in: 'a', want: true},
-		{name: "lower_high_z", in: 'z', want: true},
-		{name: "lower_mid_m", in: 'm', want: true},
-		{name: "upper_low_A", in: 'A', want: true},
-		{name: "upper_high_Z", in: 'Z', want: true},
-		{name: "upper_mid_M", in: 'M', want: true},
-		{name: "digit_low_0", in: '0', want: true},
-		{name: "digit_high_9", in: '9', want: true},
-		{name: "digit_mid_5", in: '5', want: true},
-		{name: "underscore", in: '_', want: true},
-		{name: "dollar", in: '$', want: true},
-		{name: "above_z_brace", in: '{', want: false},
-		{name: "above_Z_bracket", in: '[', want: false},
-		{name: "above_9_colon", in: ':', want: false},
-		{name: "below_a_backtick", in: '`', want: false},
-		{name: "below_A_at", in: '@', want: false},
-		{name: "below_0_slash", in: '/', want: false},
-		{name: "space", in: ' ', want: false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isIdentChar(tc.in); got != tc.want {
-				t.Errorf("isIdentChar(%q) = %v, want %v", tc.in, got, tc.want)
-			}
-		})
-	}
-}
-
-// refCase is a table row for the isIdentReferenced test.
-type refCase struct {
-	name  string
-	body  string
-	ident string
-	want  bool
-}
-
-// TestIsIdentReferenced pins isIdentReferenced's word-boundary matching: an
-// identifier counts as referenced only when it is not flanked by other
-// identifier characters. The boundary cases also guard against off-by-one
-// index reads at the start and end of the body.
-func TestIsIdentReferenced(t *testing.T) {
-	cases := []refCase{
-		{name: "whole_body_match", body: "foo", ident: "foo", want: true},
-		{name: "left_attached", body: "xfoo", ident: "foo", want: false},
-		{name: "right_attached", body: "foox", ident: "foo", want: false},
-		// A mapping expression that wraps the identifier: the character to the
-		// LEFT of the match decides this one, so reading the wrong side of the
-		// match start reports the type as unreferenced and drops its import.
-		{name: "wrapped_in_generic", body: "Array<Item>", ident: "Item", want: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := isIdentReferenced(tc.body, tc.ident); got != tc.want {
-				t.Errorf("isIdentReferenced(%q, %q) = %v, want %v", tc.body, tc.ident, got, tc.want)
-			}
-		})
 	}
 }
 
@@ -230,28 +156,5 @@ func TestIsValidTSIdent(t *testing.T) {
 		if got := isValidTSIdent(c.in); got != c.want {
 			t.Errorf("isValidTSIdent(%q) = %v, want %v", c.in, got, c.want)
 		}
-	}
-}
-
-// TestValidateEndpointErrorsGrammar: a code passes exactly when
-// errcode.Code's grammar accepts it, whatever its first byte.
-func TestValidateEndpointErrorsGrammar(t *testing.T) {
-	for _, code := range []string{"2fa_required", "9lives", "_leading_underscore", "a"} {
-		t.Run("accepts "+code, func(t *testing.T) {
-			if err := validateEndpointErrors(&endpoint{Name: "a", Errors: []errorRef{{Code: code, Status: 403}}}); err != nil {
-				t.Errorf("validateEndpointErrors() = %v, want nil", err)
-			}
-		})
-	}
-	for name, code := range map[string]string{
-		"upper case": "Not_Found", "hyphen": "not-found", "quote": `a"b`,
-		"backslash": `a\b`, "newline": "a\nb", "empty": "",
-	} {
-		t.Run("refuses "+name, func(t *testing.T) {
-			err := validateEndpointErrors(&endpoint{Name: "a", Errors: []errorRef{{Code: code, Status: 404}}})
-			if err == nil || !strings.Contains(err.Error(), "one or more of a-z, 0-9 and _") {
-				t.Errorf("validateEndpointErrors(%q) = %v, want the grammar error", code, err)
-			}
-		})
 	}
 }

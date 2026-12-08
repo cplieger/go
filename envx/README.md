@@ -1,6 +1,6 @@
 # envx
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/envx/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/envx/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=envx%2Fgo.mod)](https://github.com/cplieger/go/blob/main/envx/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/envx/v3.svg)](https://pkg.go.dev/github.com/cplieger/go/envx/v3) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=envx%2Fgo.mod)](https://github.com/cplieger/go/blob/main/envx/go.mod)
 
 envx configures your Go app from environment variables and Docker secrets, with typed getters that fall back to your defaults and log a typo instead of hiding it.
 
@@ -10,7 +10,7 @@ It replaces the `os.Getenv`, `strconv` and `KEY_FILE` code a service otherwise w
 
 envx is built for Go services in containers, configured by compose or Kubernetes through variables and mounted secret files.
 
-- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and quoting the value, capped at 64 bytes, so a short value is logged whole.
+- `Bool`, `Int` and `Duration` return your default for an unset, empty or malformed value. A malformed one also logs a warning through `slog.Default()` naming the variable and the form it wants, never the value, which could be a secret set on the wrong variable.
 - A key name no variable can have, such as `APP LISTEN`, panics on first read. Otherwise the getter would return its default forever.
 - `Require` returns a typed error, so startup can report every missing variable at once.
 - `Secret` takes the file `KEY_FILE` names over `KEY` when both are set, refuses a blank `KEY_FILE`, caps the file at 1 MiB and returns the value as a `masked.Secret`, which no error, log line, JSON body or debug dump shows. Its errors name the variable, never the file path.
@@ -20,7 +20,7 @@ Consider [caarlos0/env](https://github.com/caarlos0/env) if you want your whole 
 ## Install
 
 ```sh
-go get github.com/cplieger/go/envx/v2@latest
+go get github.com/cplieger/go/envx/v3@latest
 ```
 
 ## Usage
@@ -71,11 +71,11 @@ The runnable examples on pkg.go.dev show more cases, and `go test` keeps them tr
 ## API
 
 - Getters: `String`, `Bool`, `Int` and `Duration`, which take the variable name as a `Key`.
-- Strict getters that return a malformed value as an error and never log: `BoolStrict`, `IntStrict`, `DurationStrict` and `ParseError`.
+- Strict getters that return a malformed value as an error and never log: `BoolStrict`, `IntStrict` and `DurationStrict`.
 - Required values and secrets: `Require`, `Secret` and `SecretWithSource` (which return a `masked.Secret`), `SecretFilePath` for an app that reads the file itself, `MissingError` and one error value for each way a secret file can fail.
 - An injected environment: `Source`, which carries every getter and secret call as a method over an injected lookup and file opener.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v2).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/envx/v3).
 
 ## Behavior contract
 
@@ -84,7 +84,7 @@ The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/
 - A tolerant getter and its strict variant share one parser, so they accept exactly the same values.
 - `Bool`, `Int`, `Duration` and the strict getters trim surrounding whitespace. `String` returns the value as set.
 - `Secret` reads `KEY` and then `KEY_FILE`, once each, before it opens the file, and a present `KEY_FILE` wins. It returns `KEY` as set, and a file's content with at most one trailing line ending removed.
-- A secret error names the variable, never the file path or the value.
+- No error or warning carries a value. A parse error or warning names the variable and the form it wants, and a secret error names the variable, never the file path.
 - envx keeps no state, starts no goroutines and reads the environment only when a getter is called.
 
 [Behavior contract](docs/behavior.md) has every rule, including the secret-file checks and the error values.

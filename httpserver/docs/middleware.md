@@ -19,7 +19,9 @@ The usual stack is `Chain(mux, Logging(), Recoverer(), SecurityHeaders())`. Logg
 
 ## Recoverer
 
-`Recoverer(opts...)` recovers a panic from a downstream handler. It logs the panic at `Error` with the stack and the request id, calls any `WithPanicHook` callback, then writes a 500.
+`Recoverer(opts...)` recovers a panic from a downstream handler. It logs the panic at `Error` with the request id, calls any `WithPanicHook` callback, then writes a 500.
+
+The line carries `panic_type`, the panic value's Go type, and a `stack` of function names, files and lines. Neither the value nor the stack's argument words reach it, because a panic value is caller data and a stack's words are the arguments it was called with. The hook receives the value and the raw `debug.Stack()`, so what a hook writes is the hook's own to redact.
 
 The 500 goes through the configured `ErrorResponder`. The default is `WriteError`, which sends the code `internal_error` with the message `internal error`. Pass `WithRecoverResponder` to render the 500 on another content type, and `WithRecoverLogger` to log somewhere other than `slog.Default()`.
 
@@ -67,6 +69,8 @@ Pass an empty string to leave out a header that has a default. The middleware bu
 ### HSTS
 
 Enable HSTS only for a service reached over HTTPS alone. A browser that has seen the header refuses plain-HTTP and untrusted-certificate connections to the host for the whole max-age.
+
+The header goes out only on an answer to a request this server received over TLS, read from `r.TLS`. A plain-HTTP answer never carries it, so an HTTP port that only redirects or refuses states no transport policy. Where a proxy terminates TLS and reaches this server over plain HTTP, the proxy serves the browser's connection and sends the header.
 
 `HSTS` has three named fields: `MaxAge`, `IncludeSubdomains` and `Preload`. `MaxAge` is truncated to whole seconds, and a negative value counts as zero.
 

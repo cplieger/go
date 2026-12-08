@@ -493,9 +493,9 @@ func TestOpenRegularInRootNoFollow(t *testing.T) {
 		}
 	})
 
-	// The whole reason the function exists, and the assertion that would have
-	// caught an O_NOFOLLOW-only implementation: os.Root resolves an in-root
-	// symlink itself, so the flag is inert and only an Lstat answer refuses.
+	// The whole reason the function exists: os.Root resolves an in-root
+	// symlink itself, so O_NOFOLLOW through it is inert, and the Lstat is what
+	// refuses a link that is there to be found.
 	t.Run("refuses_an_in_root_symlink_the_sibling_follows", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()

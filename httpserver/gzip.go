@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/cplieger/go/httpserver/v2/internal/httpfield"
+	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
 )
 
 // defaultGzipMinBytes is where gzip starts to pay: under about 1 KiB its

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpserver/v2"
+	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/webbundle"
 )
 
@@ -37,7 +37,7 @@ const fixtureShell = `<!doctype html>
 </html>
 `
 
-var fixturePages = []httpserver.Page{
+var fixturePages = []webbundle.Page{
 	{Name: "library", Pattern: "/library"},
 	{Name: "entry", Pattern: "/library/{id}"},
 }
@@ -177,6 +177,15 @@ func buildRefused(t testing.TB, c webbundle.Config, want ...string) {
 	}
 }
 
+// spaPages is pages as the UI package gives them to httpserver.SPA.
+func spaPages(pages []webbundle.Page) []httpserver.Page {
+	sp := make([]httpserver.Page, len(pages))
+	for i, p := range pages {
+		sp[i] = httpserver.Page(p)
+	}
+	return sp
+}
+
 // readBundle reads out's manifest the way httpserver.SPA does.
 func readBundle(t testing.TB, out string) httpserver.Bundle {
 	t.Helper()
@@ -247,7 +256,17 @@ func symlink(t testing.TB, root, target, link string) {
 	}
 }
 
-// outMissing fails t when out exists: a refused first build writes no tree.
+// unbuilt fails t when out holds bundle.json: a build that failed while
+// writing leaves none.
+func unbuilt(t testing.TB, out string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(out, httpserver.BundlePath)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a failed build left %s in %s (Lstat: %v)", httpserver.BundlePath, out, err)
+	}
+}
+
+// outMissing fails t when out exists: a build refused before it writes
+// leaves no Out.
 func outMissing(t testing.TB, out string) {
 	t.Helper()
 	if _, err := os.Lstat(out); !errors.Is(err, fs.ErrNotExist) {

@@ -50,12 +50,12 @@ func TestRawContentTypesRefused(t *testing.T) {
 }
 
 // The transport compares a media type by type and subtype alone, so a
-// declared type carrying parameters is refused (client contract draft 2,
-// "types entries carry no parameters").
+// declared type carrying parameters is refused (docs/http-client.md
+// "Transport module": a types entry carries no parameters).
 func TestContentTypeParametersRefused(t *testing.T) {
 	for _, ct := range []string{"text/plain; charset=utf-8", "text/plain;"} {
 		t.Run(ct, func(t *testing.T) {
-			d := derivedTable(t, func(tbl *httpwire.Table) {
+			d := derivedTable(t, withRowsNamed("archive.export"), func(tbl *httpwire.Table) {
 				for i := range tbl.Endpoints {
 					if tbl.Endpoints[i].Name == "archive.export" {
 						tbl.Endpoints[i].ContentTypes = []string{"application/zip", ct}

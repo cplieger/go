@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -22,25 +21,20 @@ func silenceWarns(f *testing.F) {
 	installDefaultLogger(f, slog.NewTextHandler(io.Discard, nil))
 }
 
-// assertParseErrorValue pins the *ParseError contract across the whole input
-// space: whenever a strict numeric variant rejects key's value, the error must be
-// a *ParseError whose Value is exactly the TRIMMED value the environment holds.
-// That is the property consumers rely on to quote the rejected value without a
-// second environment read, and trimming is the half a regression would silently
-// drop.
-func assertParseErrorValue(t *testing.T, err error, key string) {
+// assertStrictErrorFixed pins the strict error contract across the whole input
+// space: whenever a strict variant rejects key's value, the message is one of
+// the fixed messages for key, so no byte of the value reaches it.
+func assertStrictErrorFixed(t *testing.T, err error, key Key, reasons ...string) {
 	t.Helper()
 	if err == nil {
 		return
 	}
-	perr, ok := errors.AsType[*ParseError](err)
-	if !ok {
-		t.Fatalf("strict variant returned a non-*ParseError for %s: %v", key, err)
+	for _, r := range reasons {
+		if err.Error() == malformedMessage(key, r) {
+			return
+		}
 	}
-	// Windows stores the environment as UTF-16, so Setenv replaces invalid UTF-8 with U+FFFD (syscall/wtf8_windows.go).
-	if want := strings.TrimSpace(os.Getenv(key)); perr.Value != want {
-		t.Fatalf("ParseError.Value = %q, want the trimmed value %q of %s", perr.Value, want, key)
-	}
+	t.Fatalf("strict error for %s = %q, want one of the fixed messages for %v", key, err, reasons)
 }
 
 // FuzzKeyValidation checks Key's grammar against a regexp oracle: a getter
@@ -287,7 +281,7 @@ func FuzzIntStrict(f *testing.F) {
 		if !ok && n != 0 {
 			t.Fatalf("!ok with non-zero value %d for %q", n, v)
 		}
-		assertParseErrorValue(t, err, "ENVX_FUZZ_INTSTRICT")
+		assertStrictErrorFixed(t, err, "ENVX_FUZZ_INTSTRICT", wantInt, wantRange)
 		const sentinel = -987654321
 		tolerant := Int("ENVX_FUZZ_INTSTRICT", sentinel)
 		switch {
@@ -325,7 +319,7 @@ func FuzzDurationStrict(f *testing.F) {
 		if !ok && d != 0 {
 			t.Fatalf("!ok with non-zero value %v for %q", d, v)
 		}
-		assertParseErrorValue(t, err, "ENVX_FUZZ_DURSTRICT")
+		assertStrictErrorFixed(t, err, "ENVX_FUZZ_DURSTRICT", wantDuration)
 		const sentinel = -987654321 * time.Second
 		tolerant := Duration("ENVX_FUZZ_DURSTRICT", sentinel)
 		if ok && tolerant != d {

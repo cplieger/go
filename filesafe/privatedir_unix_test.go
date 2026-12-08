@@ -615,7 +615,12 @@ func TestNotDirectoryError_CarriesTheModeEachProducerRead(t *testing.T) {
 			return filepath.Base(path), RemoveFileInRoot(root, filepath.Base(path)+"/x")
 		},
 	}
-	context := map[string]string{"RemoveFileInRoot of a name under it": `filesafe: path component "f": `}
+	context := map[string]string{
+		// The open's own ENOTDIR, whose text repeats the verdict's.
+		"EnsurePrivateDir":                    ": " + syscall.ENOTDIR.Error(),
+		"CheckPrivateDir":                     ": " + syscall.ENOTDIR.Error(),
+		"RemoveFileInRoot of a name under it": ": a path component of the name",
+	}
 	for call, refuse := range refuse {
 		t.Run(call, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "f")
@@ -625,8 +630,8 @@ func TestNotDirectoryError_CarriesTheModeEachProducerRead(t *testing.T) {
 			name, err := refuse(t, path)
 			assertNotDirectory(t, err, name, 0)
 			msg := err.Error()
-			if want := context[call] + "filesafe: not a directory: " + name + " (type regular file)"; !strings.HasPrefix(msg, want) {
-				t.Errorf("message = %q, want it to start %q", msg, want)
+			if want := "filesafe: not a directory (type regular file)" + context[call]; msg != want {
+				t.Errorf("message = %q, want %q", msg, want)
 			}
 			if rerr := os.Remove(path); rerr != nil {
 				t.Fatal(rerr)
@@ -683,7 +688,7 @@ func TestNotOwnedError_UndeterminedOwnerIsMinusOne(t *testing.T) {
 	if no.Name != "d" || no.Owner != -1 || no.EUID != uidOf(os.Geteuid()) {
 		t.Errorf("NotOwnedError = %+v, want {Name: d, Owner: -1, EUID: %d}", *no, uidOf(os.Geteuid()))
 	}
-	if want := "filesafe: not owned by the effective uid: d: ownership could not be determined"; err.Error() != want {
+	if want := "filesafe: not owned by the effective uid: ownership could not be determined"; err.Error() != want {
 		t.Errorf("message = %q, want %q", err.Error(), want)
 	}
 }
@@ -712,7 +717,7 @@ func TestNotOwnedError_AUidPastInt32StaysPositive(t *testing.T) {
 	if no.Owner != 1<<31 || no.EUID < 0 {
 		t.Errorf("NotOwnedError = %+v, want Owner 2147483648 and a non-negative EUID", *no)
 	}
-	if want := "filesafe: not owned by the effective uid: d: owned by uid 2147483648, want the effective uid "; !strings.HasPrefix(err.Error(), want) {
+	if want := "filesafe: not owned by the effective uid: owned by uid 2147483648, want the effective uid "; !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("message = %q, want it to start %q", err.Error(), want)
 	}
 }

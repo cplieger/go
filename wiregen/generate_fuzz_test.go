@@ -10,20 +10,16 @@ import (
 )
 
 func FuzzGenerate(f *testing.F) {
-	f.Add("./validators.js", "./types.js", "notification", "Notification")
-	f.Add("./v.js", "./t.js", "event:start", "Address")
-	f.Add("", "./t.js", "test", "User")
-	f.Add("./v.js", "", "x", "Address")
-	f.Add("", "", "x", "HasTime")
-	f.Add("", "", "x", "Status")
-	f.Add("", "", "x", "Missing")
-	f.Add("", "", "", "User")
+	f.Add("notification", "Notification")
+	f.Add("event:start", "Address")
+	f.Add("test", "User")
+	f.Add("x", "HasTime")
+	f.Add("x", "Status")
+	f.Add("x", "Missing")
+	f.Add("", "User")
 
-	f.Fuzz(func(t *testing.T, validatorsImport, typesImport, eventType, typeName string) {
-		r := newTestRegistry(
-			wiregen.WithValidatorsImport(validatorsImport),
-			wiregen.WithTypesImport(typesImport),
-		)
+	f.Fuzz(func(t *testing.T, eventType, typeName string) {
+		r := newTestRegistry()
 		address := wiregen.TypeRef[basic.Address]()
 		r.Types = []wiregen.Type{
 			address,
@@ -54,7 +50,7 @@ func FuzzGenerate(f *testing.F) {
 		for _, fc := range files {
 			got, err := os.ReadFile(filepath.Join(dir, fc.name))
 			if err != nil {
-				t.Errorf("Generate(validators=%q types=%q) did not write %s: %v", validatorsImport, typesImport, fc.name, err)
+				t.Errorf("Generate(event=%q type=%q) did not write %s: %v", eventType, typeName, fc.name, err)
 				continue
 			}
 			if string(got) != fc.want {

@@ -3,6 +3,7 @@ package wiregen_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,8 +16,7 @@ import (
 )
 
 // Tests for decoder emission: the primitive validators chosen per field, the
-// empty / all-optional struct shapes, the decoder path-segment override, and
-// the absence of an empty `import type {}` line.
+// empty / all-optional struct shapes, and the absence of an empty `import type {}` line.
 
 func TestAllKindsDecoders(t *testing.T) {
 	r := edgesReg(wiregen.TypeRef[edges.AllKinds]())
@@ -52,19 +52,8 @@ func TestEmptyStructDecoder(t *testing.T) {
 	}
 }
 
-func TestPathNameOverride(t *testing.T) {
-	r := edgesReg(wiregen.TypeRef[edges.Inner]())
-	r.PathNameOverride = map[string]string{"Inner": "custom_path"}
-	dec := mustGen(t, r.decodersFile)
-	if !strings.Contains(dec, "$.custom_path") {
-		t.Errorf("expected custom path, got:\n%s", dec)
-	}
-}
-
 func TestNoEmptyTypeImport(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasBytes]()}
 	dec := mustGen(t, r.decodersFile)
 	// HasBytes references no other registered type, so type imports are empty —
@@ -108,6 +97,7 @@ func TestDecoders_OptionalByteSliceIsGuardedString(t *testing.T) {
 // asserts the exact emitted decoder expression so a regression in that branch
 // is caught.
 func TestDecoders_UncoveredEmitBranches(t *testing.T) {
+	lo, hi := nativeIntBounds()
 	cases := []struct {
 		name  string
 		types []wiregen.Type
@@ -125,7 +115,7 @@ func TestDecoders_UncoveredEmitBranches(t *testing.T) {
 		{
 			name:  "pointer collection element keeps null and typeof-guards the rest",
 			types: []wiregen.Type{wiregen.TypeRef[edges.MapOfPtrs]()},
-			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => checkRange(((v) => { if (typeof v !== "number" || !globalThis.Number.isFinite(v)) throw new globalThis.TypeError("expected number"); return v as number; })(v), -9007199254740991, 9007199254740991, "$.map_of_ptrs.scores"))(v), "$.map_of_ptrs.scores")`},
+			wants: []string{`decodeRecord(own(o, "scores"), (v) => v === null ? null : ((v) => checkRange(((v) => { if (typeof v !== "number" || !globalThis.Number.isFinite(v)) throw new globalThis.TypeError("expected number"); return v as number; })(v), ` + itoa(lo) + `, ` + itoa(hi) + `, "$.map_of_ptrs.scores"))(v), "$.map_of_ptrs.scores")`},
 		},
 		{
 			name:  "nested collection element recurses with per-level validation",
@@ -188,9 +178,7 @@ func TestDecoders_NullHandling(t *testing.T) {
 // passes a present null through as data, like its required
 // form, while every other optional field reads null as absent.
 func TestDecoders_OptionalPassthroughKeepsNull(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasOptionalPassthrough]()}
 	dec := mustGen(t, r.decodersFile)
 	for _, want := range []string{
@@ -205,66 +193,6 @@ func TestDecoders_OptionalPassthroughKeepsNull(t *testing.T) {
 	}
 }
 
-// TestDecoders_OptionalMappedField: an optional field of a consumer-mapped
-// type reads an absent key or a null as absent, never calling the consumer's
-// decoder on it, then decodes through that decoder when one is mapped and
-// casts to the mapped TS type when not.
-func TestDecoders_OptionalMappedField(t *testing.T) {
-	const customID = "github.com/cplieger/go/wiregen/v3/testdata/basic.CustomID"
-	cases := []struct {
-		name    string
-		decoder string
-		wants   []string
-	}{
-		{
-			name:    "decoder mapping",
-			decoder: "decodeCustomID",
-			wants: []string{
-				`const $v = own(o, "id");`,
-				`if ($v !== undefined && $v !== null) out.id = decodeCustomID(o, "id", "$.has_optional_mapped");`,
-			},
-		},
-		{
-			name:  "type mapping only",
-			wants: []string{`if ($v !== undefined && $v !== null) out.id = own(o, "id") as CustomRef;`},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newTestRegistry(
-				wiregen.WithValidatorsImport("./v.js"),
-			)
-			r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasOptionalMapped]()}
-			r.Mappings = map[string]wiregen.Mapping{customID: {TS: "CustomRef", Decoder: tc.decoder}}
-			dec := mustGen(t, r.decodersFile)
-			for _, want := range tc.wants {
-				if !strings.Contains(dec, want) {
-					t.Errorf("HasOptionalMapped decoder missing %q\n--- output ---\n%s", want, dec)
-				}
-			}
-		})
-	}
-}
-
-// TestPathNameOverride_KeyedByGoName pins the key the map takes: a type renamed
-// in TS by TSNameOverride still takes its path override under its Go name, and
-// a key spelt as the TS name names no registered type and is refused.
-func TestPathNameOverride_KeyedByGoName(t *testing.T) {
-	r := newTestRegistry()
-	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
-	r.TSNameOverride = map[string]string{"Address": "Addr"}
-	r.PathNameOverride = map[string]string{"Address": "the_addr"}
-	dec := mustGen(t, r.decodersFile)
-	if !strings.Contains(dec, `asObject(v, "$.the_addr")`) || strings.Contains(dec, `"$.addr"`) {
-		t.Errorf("decoder does not use the override keyed by the Go name:\n%s", dec)
-	}
-
-	r.PathNameOverride = map[string]string{"Addr": "the_addr"}
-	if _, err := r.decodersFile(t.Context()); err == nil || !strings.Contains(err.Error(), `PathNameOverride["Addr"]`) {
-		t.Errorf("a PathNameOverride keyed by the TS name = %v, want it refused", err)
-	}
-}
-
 const integersPkg = "github.com/cplieger/go/wiregen/v3/testdata/integers"
 
 // Each integer decodes only as an integer within its declared Range, else
@@ -276,10 +204,11 @@ func TestIntegerDecoders(t *testing.T) {
 	r.Types = []wiregen.Type{wiregen.TypeRef[integers.Counts](), wiregen.TypeRef[integers.Inner]()}
 	r.OpenAPI = wiregen.OpenAPIInfo{Title: "t", Version: "0"}
 	const safe = "9007199254740991"
+	lo, hi := nativeIntBounds()
 	t.Run("schema", func(t *testing.T) {
 		counts := component(t, mustGen(t, r.openapiFile), "Counts")
 		for name, want := range map[string]string{
-			"i":      `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`,
+			"i":      `{"maximum":` + itoa(hi) + `,"minimum":` + itoa(lo) + `,"type":"integer"}`,
 			"i64":    `{"maximum":` + safe + `,"minimum":-` + safe + `,"type":"integer"}`,
 			"u64":    `{"maximum":` + safe + `,"minimum":0,"type":"integer"}`,
 			"i8":     `{"maximum":127,"minimum":-128,"type":"integer"}`,
@@ -321,7 +250,9 @@ func TestIntegerDecoders(t *testing.T) {
 		}
 		cases := []struct{ name, body, want string }{
 			{"base", with("i", "1"), "ok"},
-			{"int fraction", with("i", "1.5"), "$.counts.i: expected an integer from -" + safe},
+			{"int fraction", with("i", "1.5"), "$.counts.i: expected an integer from " + itoa(lo) + " to " + itoa(hi)},
+			{"int at its top", with("i", itoa(hi)), "ok"},
+			{"int past its top", with("i", itoa(hi+1)), "$.counts.i: expected an integer from " + itoa(lo)},
 			{"int64 at 2^53-1", with("i64", safe), "ok"},
 			{"int64 at -(2^53-1)", with("i64", "-"+safe), "ok"},
 			{"int64 at 2^53", with("i64", "9007199254740992"), "$.counts.i64: expected an integer"},
@@ -425,13 +356,15 @@ func TestMachineIntegerWidth(t *testing.T) {
 			if got := prop(t, machine, "i"); got != tc.i {
 				t.Errorf("i schema = %s, want %s", got, tc.i)
 			}
-			if got := prop(t, machine, "u"); got != tc.u {
-				t.Errorf("u schema = %s, want %s", got, tc.u)
+			for _, name := range []string{"u", "p"} {
+				if got := prop(t, machine, name); got != tc.u {
+					t.Errorf("%s schema = %s, want %s", name, got, tc.u)
+				}
 			}
 			if tc.past != "" {
-				got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295}`, `{"i":` + tc.past + `,"u":0}`})
-				if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") {
-					t.Errorf("verdicts = %q, want ok then the int32 range refusal", got)
+				got := decodeVerdicts(t, r, "decodeMachine", []string{`{"i":2147483647,"u":4294967295,"p":4294967295}`, `{"i":` + tc.past + `,"u":0,"p":0}`, `{"i":0,"u":0,"p":4294967296}`})
+				if got[0] != "ok" || !strings.Contains(got[1], "expected an integer from -2147483648 to 2147483647") || !strings.Contains(got[2], "$.machine.p: expected an integer from 0 to 4294967295") {
+					t.Errorf("verdicts = %q, want ok, then the int32 and uint32 range refusals", got)
 				}
 			}
 			q := newEndpointRegistry(t, httpwire.Endpoint{Name: "admin.users", Method: http.MethodGet, Path: "/api/admin/users", Query: typ[client.RequiredQuery](), Response: typ[client.Item]()})
@@ -440,5 +373,43 @@ func TestMachineIntegerWidth(t *testing.T) {
 				t.Errorf("query parameters = %s, want the key's schema %s", params, tc.i)
 			}
 		})
+	}
+}
+
+// TestFieldRangeDecoder holds the table's generated decodeEnvelope to
+// httpwire's FieldRange: each range httpwire writes decodes member for member
+// into the value httpwire's own DecodeEnvelope reads, and a unit outside
+// RangeUnit is refused by both.
+func TestFieldRangeDecoder(t *testing.T) {
+	lo := int64(2)
+	written := []httpwire.FieldError{
+		httpwire.OutOfRange("tags", 1, 8, httpwire.RangeItems),
+		httpwire.OutOfRange("days", 1, 400, httpwire.RangeValue),
+		{Path: "name", Code: httpwire.FieldCodeRange, Message: "at least 2 bytes", Range: &httpwire.FieldRange{Min: &lo, Of: httpwire.RangeBytes}},
+		{Path: "title", Code: httpwire.FieldCodeRequired, Message: "required"},
+	}
+	env := httpwire.Envelope{Code: "invalid_input", Message: "m", Remediation: "r", RequestID: "req-1", Fields: written}
+	body, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := httpwire.DecodeEnvelope(body)
+	if err != nil {
+		t.Fatalf("httpwire refused its own envelope: %v", err)
+	}
+	badUnit := strings.Replace(string(body), `"of":"items"`, `"of":"furlongs"`, 1)
+	if _, err := httpwire.DecodeEnvelope([]byte(badUnit)); err == nil {
+		t.Fatal("httpwire accepted the unit furlongs; the refusal case below has no source")
+	}
+	got := decodeResults(t, tableRegistry(t, derivedTable(t)), "decodeEnvelope", []string{string(body), badUnit})
+	var decoded httpwire.Envelope
+	if err := json.Unmarshal([]byte(got[0]), &decoded); err != nil {
+		t.Fatalf("decodeEnvelope answered %q: %v", got[0], err)
+	}
+	if !reflect.DeepEqual(decoded.Fields, want.Fields) {
+		t.Errorf("decoded fields = %s, want httpwire's %s", got[0], body)
+	}
+	if !strings.Contains(got[1], "$.field_range.of: expected one of value|characters|bytes|items") {
+		t.Errorf("decodeEnvelope of the unit furlongs = %q, want the of refusal", got[1])
 	}
 }

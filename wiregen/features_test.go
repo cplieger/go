@@ -12,7 +12,7 @@ import (
 
 // Enum members are discovered from the type's const block in source order.
 func TestEnumValues_AutoDiscovered(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./validators.js"))
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[crossref.Palette]()}
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[crossref.Color]()}
 
@@ -25,7 +25,7 @@ func TestEnumValues_AutoDiscovered(t *testing.T) {
 // Discovery scopes to root packages: a same-named enum in a transitive
 // dependency (dep.Color) must not pollute crossref.Color's values.
 func TestEnumValues_IgnoresDepCollision(t *testing.T) {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./validators.js"))
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[crossref.Palette]()}
 	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[crossref.Color]()}
 
@@ -42,7 +42,7 @@ func TestEnumValues_IgnoresDepCollision(t *testing.T) {
 // constants.gen.ts when there are no constants.
 func TestGenerate_SkipsEmptyFiles(t *testing.T) {
 	dir := t.TempDir()
-	r := newTestRegistry(wiregen.WithValidatorsImport("./validators.js"))
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[crossref.Item]()}
 	// No Events, no Constants.
 

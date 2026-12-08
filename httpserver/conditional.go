@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2/internal/httpfield"
+	"github.com/cplieger/go/httpserver/v3/internal/httpfield"
 )
 
 // IfMatchFails reports whether h's If-Match, over every field line, states a

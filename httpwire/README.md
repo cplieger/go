@@ -80,6 +80,8 @@ Every answer carries `Wire-Version`, the first 16 hex characters of the SHA-256 
 - [The binder](docs/binder.md) describes how a row is admitted, decoded and answered, for anyone writing handlers or a guard.
 - [The wire](docs/wire.md) describes the headers, envelope, pages, tags and document rules, for anyone writing a client.
 - [Testing an API](docs/testing.md) covers `httpwiretest` and the TypeScript fixtures, for anyone writing handler tests.
+- [The app API layer](docs/app-api-layer.md) is the guide for an app built on httpwire: the one route table, errors and codes, keys and replay, the two ports, surfaces outside the table, and tests.
+- [Coverage of an app's API](docs/testing-coverage.md) covers how an app proves every feature its API serves is tested from outside, on both ports.
 - [web/README.md](web/README.md) documents the TypeScript package.
 
 ## Contributing

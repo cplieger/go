@@ -81,6 +81,12 @@ type BodyQuery struct {
 	Body string `json:"body"`
 }
 
+// ProtoQuery has optional fields named as members every object inherits.
+type ProtoQuery struct {
+	Proto string `json:"__proto__,omitempty"`
+	Ctor  string `json:"constructor,omitempty"`
+}
+
 // Path is one path a list query names.
 type Path string
 

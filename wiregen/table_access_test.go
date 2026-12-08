@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/wiregen/v3/testdata/hosttable"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
 
@@ -57,18 +58,30 @@ func noFormatterRows(tbl *httpwire.Table) {
 	}
 }
 
+// jobRow is a GET row of a Job admitted by a, through the fixture's schemes
+// its class accepts when a names none.
 func jobRow(name, path string, a httpwire.Access) httpwire.Endpoint {
+	if a.Schemes == nil {
+		a.Schemes = classSchemes[a.Class]
+	}
 	return httpwire.Endpoint{
 		Name: name, Method: http.MethodGet, Path: path, Summary: "S", Description: "D.",
 		Response: reflect.TypeFor[table.Job](), Access: a,
 	}
 }
 
+// classSchemes is the fixture's schemes each class admits by.
+var classSchemes = map[httpwire.Class][]string{
+	httpwire.Session: {table.SchemeSession},
+	httpwire.Key:     {table.SchemeKey},
+	httpwire.Scoped:  {table.SchemeSession, table.SchemeKey},
+}
+
 func TestAccessSecurity(t *testing.T) {
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
-			jobRow("keys.scoped", "/keys/scoped", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key"}}),
-			jobRow("keys.any", "/keys/any", httpwire.Access{Class: httpwire.Key, Schemes: []string{"key"}}))
+			jobRow("keys.scoped", "/keys/scoped", httpwire.Access{Class: httpwire.Key, Scope: "read"}),
+			jobRow("keys.any", "/keys/any", httpwire.Access{Class: httpwire.Key}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -90,15 +103,135 @@ func TestAccessSecurity(t *testing.T) {
 	}
 }
 
+// moreSchemes adds a scheme of each kind the fixture lacks and three rows
+// admitted by them: one by a SchemeNone scheme alone, one by a header key
+// or a SchemeNone scheme, one by a client certificate.
+func moreSchemes(tbl *httpwire.Table) {
+	tbl.Schemes = append(tbl.Schemes,
+		httpwire.Scheme{Name: "peer", Kind: httpwire.SchemeNone},
+		httpwire.Scheme{Name: "tls", Kind: httpwire.SchemeMutualTLS},
+		httpwire.Scheme{Name: "header_key", Kind: httpwire.SchemeAPIKeyHeader, Param: "Fixture-Key"})
+	tbl.Endpoints = append(tbl.Endpoints,
+		jobRow("peers.read", "/peers", httpwire.Access{Class: httpwire.Session, Schemes: []string{"peer"}}),
+		jobRow("peers.keyed", "/peers/keyed", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"header_key", "peer"}}),
+		jobRow("tls.read", "/tls", httpwire.Access{Class: httpwire.Session, Schemes: []string{"tls"}}))
+}
+
+// TestSchemesFromRows: the document's schemes are the table's typed ones
+// (OAS 3.1.0 section 4.8.27), and each row's security is httpwire's
+// requirement list for its Access (scheme.go requirements): one
+// single-scheme requirement per typed scheme carrying the row's scope, an
+// empty one beside them when a SchemeNone scheme also admits.
+func TestSchemesFromRows(t *testing.T) {
+	d := derivedTable(t, moreSchemes)
+	doc := tableDoc(t, d)
+	want := `{"header_key":{"in":"header","name":"Fixture-Key","type":"apiKey"},` +
+		`"key":{"scheme":"bearer","type":"http"},` +
+		`"session":{"in":"cookie","name":"fixture_session","type":"apiKey"},` +
+		`"tls":{"type":"mutualTLS"}}`
+	if got := jsonOf(t, obj(doc["components"])["securitySchemes"]); got != want {
+		t.Errorf("securitySchemes = %s, want %s", got, want)
+	}
+	for name, want := range map[string]string{
+		"peers.read":  `[]`,
+		"peers.keyed": `[{"header_key":["read"]},{}]`,
+		"tls.read":    `[{"tls":[]}]`,
+	} {
+		if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["security"]); got != want {
+			t.Errorf("%s security = %s, want %s", name, got, want)
+		}
+	}
+	t.Run("New starts on the document", func(t *testing.T) {
+		tbl := servedTable()
+		moreSchemes(tbl)
+		bindings := append(productBindings(),
+			stub[none, none, none, table.Job]("peers.read"),
+			stub[none, none, none, table.Job]("peers.keyed"),
+			stub[none, none, none, table.Job]("tls.read"))
+		served := derivedTable(t, table.Unkeyed, moreSchemes)
+		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, tableRegistry(t, served).openapiFile))))
+		if _, err := httpwire.New(tbl, bindings, opts...); err != nil {
+			t.Errorf("New refused the document:\n%v", err)
+		}
+	})
+	t.Run("a table with no schemes writes none", func(t *testing.T) {
+		host, err := httpwire.Derive(hosttable.Table(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := obj(tableDoc(t, host)["components"])["securitySchemes"]; ok {
+			t.Errorf("securitySchemes = %v, want none", got)
+		}
+	})
+	t.Run("a scheme no row names is absent", func(t *testing.T) {
+		d := derivedTable(t)
+		d.Schemes = append(d.Schemes, httpwire.Scheme{Name: "spare", Kind: httpwire.SchemeBearer})
+		if got, ok := securitySchemesOf(t, d)["spare"]; ok {
+			t.Errorf("securitySchemes declares spare = %v, which no row names", got)
+		}
+	})
+	t.Run("two names for one mechanism are two components", func(t *testing.T) {
+		d := derivedTable(t, func(tbl *httpwire.Table) {
+			tbl.Schemes = append(tbl.Schemes,
+				httpwire.Scheme{Name: "key_a", Kind: httpwire.SchemeBearer},
+				httpwire.Scheme{Name: "key_b", Kind: httpwire.SchemeBearer})
+			tbl.Endpoints = append(tbl.Endpoints,
+				jobRow("alias.a", "/alias/a", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key_a"}}),
+				jobRow("alias.b", "/alias/b", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key_b"}}))
+		})
+		sec := securitySchemesOf(t, d)
+		for _, name := range []string{"key_a", "key_b"} {
+			if got := jsonOf(t, sec[name]); got != `{"scheme":"bearer","type":"http"}` {
+				t.Errorf("securitySchemes %s = %s, want an http bearer", name, got)
+			}
+		}
+	})
+	t.Run("a name no scheme declares is refused", func(t *testing.T) {
+		d := derivedTable(t)
+		i := slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "notes.read" })
+		d.Endpoints[i].Access.Schemes = []string{"missing"}
+		err := generateErr(t, tableRegistry(t, d))
+		if err == nil || !strings.Contains(err.Error(), `notes.read`) || !strings.Contains(err.Error(), `"missing"`) {
+			t.Errorf("Generate = %v, want a refusal naming notes.read and \"missing\"", err)
+		}
+	})
+	t.Run("a name declared twice is refused", func(t *testing.T) {
+		d := derivedTable(t)
+		d.Schemes = append(d.Schemes, httpwire.Scheme{Name: table.SchemeSession, Kind: httpwire.SchemeBearer})
+		err := generateErr(t, tableRegistry(t, d))
+		if err == nil || !strings.Contains(err.Error(), `"session"`) || !strings.Contains(err.Error(), "twice") {
+			t.Errorf("Generate = %v, want a refusal naming \"session\" declared twice", err)
+		}
+	})
+}
+
+// securitySchemesOf is the components.securitySchemes of d's document.
+func securitySchemesOf(t *testing.T, d *httpwire.Table) map[string]any {
+	t.Helper()
+	return obj(obj(tableDoc(t, d)["components"])["securitySchemes"])
+}
+
+// TestDeriveRefusesUnusedScheme holds httpwire to refusing a scheme no row
+// accepts, which is why wiregen writes only the schemes rows name and never
+// refuses an unused one itself.
+func TestDeriveRefusesUnusedScheme(t *testing.T) {
+	tbl := hosttable.Table()
+	tbl.Schemes = append(tbl.Schemes, httpwire.Scheme{Name: "spare", Kind: httpwire.SchemeBearer})
+	_, err := httpwire.Derive(tbl, nil)
+	if want := `scheme "spare" is accepted by no row`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Derive = %v, want an error holding %s", err, want)
+	}
+}
+
 func TestAccessExtension(t *testing.T) {
 	s := httpwire.Session
 	d := derivedTable(t, func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
-			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, Schemes: []string{"session"}, RecentAuth: true}),
-			jobRow("flags.https", "/flags/https", httpwire.Access{Class: s, Schemes: []string{"session"}, HTTPS: true}),
-			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Schemes: []string{"session"}, Passive: true}),
-			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, Schemes: []string{"session"}, PersonOnly: true}),
-			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read", Schemes: []string{"key"}}))
+			jobRow("flags.recent", "/flags/recent", httpwire.Access{Class: s, RecentAuth: true}),
+			jobRow("flags.https", "/flags/https", httpwire.Access{Class: s, HTTPS: true}),
+			jobRow("flags.passive", "/flags/passive", httpwire.Access{Class: s, Passive: true}),
+			jobRow("flags.person", "/flags/person", httpwire.Access{Class: s, PersonOnly: true}),
+			jobRow("flags.scope", "/flags/scope", httpwire.Access{Class: httpwire.Key, Scope: "read"}))
 	})
 	doc := tableDoc(t, d)
 	for name, want := range map[string]string{
@@ -110,7 +243,7 @@ func TestAccessExtension(t *testing.T) {
 		"flags.passive":  `{"class":"session","passive":true}`,
 		"flags.person":   `{"class":"session","person_only":true}`,
 		"flags.scope":    `{"class":"key","scope":"read"}`,
-		"files.get":      `{"class":"session"}`,
+		"files.get":      `{"class":"key"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["x-access"]); got != want {
@@ -120,17 +253,14 @@ func TestAccessExtension(t *testing.T) {
 	}
 }
 
-// personOnlyText is the reach DESIGN gives a person-only action.
-const personOnlyText = "Reachable only by a person's session, stepped up where the row asks for recent authentication or the action steps up, or by the owner over the app's admin socket; never by an API key."
-
 func TestPersonOnlyExtension(t *testing.T) {
-	d := derivedTable(t, func(tbl *httpwire.Table) {
+	d := derivedTable(t, withRowsNamed("keys.rotate"), func(tbl *httpwire.Table) {
 		tbl.Endpoints = append(tbl.Endpoints,
 			httpwire.Endpoint{
 				Name: "secrets.retarget", Method: http.MethodPost, Path: "/secrets/retarget", Summary: "S", Description: "D.",
-				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}, PersonActions: []string{"secret_retarget"},
+				Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}}, PersonActions: []string{"secret_retarget"},
 			},
-			jobRow("flags.person", "/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true, Schemes: []string{"session"}}))
+			jobRow("flags.person", "/flags/person", httpwire.Access{Class: httpwire.Session, PersonOnly: true}))
 	})
 	doc := tableDoc(t, d)
 	for name, actions := range map[string]string{
@@ -139,7 +269,7 @@ func TestPersonOnlyExtension(t *testing.T) {
 		"flags.person":     `[]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := `{"actions":` + actions + `,"description":` + jsonOf(t, personOnlyText) + `}`
+			want := `{"actions":` + actions + `,"description":` + jsonOf(t, httpwire.PersonOnlyDescription) + `}`
 			if got := jsonOf(t, operationOf(doc, rowNamed(t, d, name))["x-person-only"]); got != want {
 				t.Errorf("x-person-only = %s, want %s", got, want)
 			}
@@ -153,7 +283,7 @@ func TestPersonOnlyExtension(t *testing.T) {
 }
 
 func TestShownOnce(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.recent", "keys.rotate"))
 	doc := tableDoc(t, d)
 	for _, c := range []struct {
 		row  string
@@ -178,7 +308,7 @@ func TestShownOnce(t *testing.T) {
 // TestNoReaderOnlyExtensions pins that a Personal row and a stream's event
 // Readers add no member to the document: no consumer reads them.
 func TestNoReaderOnlyExtensions(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.recent"))
 	doc := tableDoc(t, d)
 	for _, c := range []struct{ row, member string }{
 		{"notes.recent", "x-personal"},
@@ -193,7 +323,7 @@ func TestNoReaderOnlyExtensions(t *testing.T) {
 }
 
 func TestReasonsExtension(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.save"))
 	r := tableRegistry(t, d)
 	doc := decodeDoc(t, mustGen(t, r.openapiFile))
 	want := `{"bad_body":{"listed":["text"],"open":true},"note_missing":{"listed":["deleted","archived"]}}`
@@ -240,13 +370,19 @@ func TestClientFloorHeader(t *testing.T) {
 			}
 		}
 	})
+	// Derive refuses a ClientHeader httpwire owns (its docs/binder.md);
+	// Generate refuses one too, for a table edited after Derive.
 	for _, h := range []string{"wire-version", "Idempotency-Key", "IF-MATCH", "if-none-match"} {
 		t.Run("a ClientHeader of "+h, func(t *testing.T) {
-			// Derive refuses the header too; wiregen checks the table it is given.
+			tbl := table.Table()
+			tbl.ClientHeader = h
+			_, err := httpwire.Derive(tbl, table.GuardCodes)
+			if want := `ClientHeader "` + h + `" names a header httpwire or the platform owns`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Derive = %v, want a refusal %q", err, want)
+			}
 			d := derivedTable(t)
 			d.ClientHeader = h
-			r := tableRegistry(t, d)
-			_, err := r.openapiFile(t.Context())
+			_, err = tableRegistry(t, d).openapiFile(t.Context())
 			if want := `ClientHeader "` + h + `"`; err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("Generate = %v, want a refusal naming %s", err, want)
 			}
@@ -268,8 +404,10 @@ func TestWireVersionHeaderOnWrites(t *testing.T) {
 				}
 				return
 			}
-			if p == nil || p["required"] != false || jsonOf(t, p["schema"]) != want {
-				t.Errorf("Wire-Version = %v, want optional with schema %s", p, want)
+			// httpwire's wireCheck refuses a Keyed write naming no
+			// Wire-Version, and New wants the header required on its operation.
+			if p == nil || p["required"] != ep.Keyed || jsonOf(t, p["schema"]) != want {
+				t.Errorf("Wire-Version = %v, want required %v with schema %s", p, ep.Keyed, want)
 			}
 		})
 	}
@@ -291,11 +429,13 @@ func TestIfMatchHeaderRequired(t *testing.T) {
 	}
 }
 
-// The Idempotency-Key value is an RFC 9651 String around a 1 to 255
-// character key (httpwire's idempotencyKeyOf): two quotes, and each key
-// character one byte or, a quote or backslash, two.
+// The Idempotency-Key value is an RFC 9651 String around a key of
+// httpwire's IdempotencyKeyMin to IdempotencyKeyMax base64url characters,
+// which need no escape: the key and two quotes.
 func TestIdempotencyKeyHeaderRequired(t *testing.T) {
-	want := jsonOf(t, map[string]any{"type": "string", "minLength": 1 + 2, "maxLength": 255*2 + 2, "pattern": httpwire.PatternHeader})
+	want := jsonOf(t, map[string]any{
+		"type": "string", "minLength": httpwire.IdempotencyKeyMin + 2, "maxLength": httpwire.IdempotencyKeyMax + 2, "pattern": httpwire.PatternHeader,
+	})
 	d := derivedTable(t)
 	doc := tableDoc(t, d)
 	for _, ep := range tableRows(d) {

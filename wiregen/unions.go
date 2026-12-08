@@ -22,8 +22,7 @@ type Union struct {
 	// Required maps a Cases key to the fields that case always sends, the
 	// payload included: the TS member drops `?`, OpenAPI requires it, and the
 	// decoder refuses it absent or null. A non-payload json.RawMessage keeps
-	// null as data; a Mapping's Decoder judges both, and with none only
-	// presence is checked. The server must write it; the tag, a field every
+	// null as data, so only its presence is checked. The server must write it; the tag, a field every
 	// case sends non-null, or one the case lacks is refused.
 	Required map[string][]string
 	Type     Type
@@ -308,12 +307,12 @@ func payloadField(u *Union, ti *typeInfo, values []string) (*fieldInfo, error) {
 // and omit options, with pt's shape, one more pointer level and RawNull.
 func (e *astEngine) typedPayload(raw *fieldInfo, pt Type) *fieldInfo {
 	f := *raw
-	f.Kind, f.TSType, f.GoTypeName = kindStruct, e.gen.tsName(pt.Name), pt.Name
+	f.Kind, f.TSType, f.GoTypeName = kindStruct, pt.Name, pt.Name
 	if ti := e.byName[pt.Name]; ti != nil && ti.Map != nil {
 		// A registered named map is referenced as one, its Elem nil.
 		f.Kind = kindMap
 	}
-	f.Elem, f.Bounds, f.Mapping, f.Refusals, f.InRefusals = nil, nil, nil, nil, nil
+	f.Elem, f.Bounds, f.Refusals, f.InRefusals = nil, nil, nil, nil
 	// A json.RawMessage can be null twice over: encoding/json writes its nil
 	// as null, which an omit option drops, and writes bytes holding null, such
 	// as a request null decoded into it, which no omit option sees. The nil is
@@ -478,9 +477,9 @@ func isComponentNamePart(s string) bool {
 // in prettier's layout. tsc and typedoc attach no JSDoc written inside a
 // one-line object type, and a case that is multi-line whether documented or
 // not changes only its doc lines when a field gains a doc.
-func (g *generator) emitUnionType(w *strings.Builder, ti *typeInfo) {
+func emitUnionType(w *strings.Builder, ti *typeInfo) {
 	w.WriteString(ti.Doc)
-	w.WriteString("export type " + g.tsName(ti.Name) + " =")
+	w.WriteString("export type " + ti.Name + " =")
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		fields := ti.caseFields(uc)
@@ -497,8 +496,8 @@ func (g *generator) emitUnionType(w *strings.Builder, ti *typeInfo) {
 }
 
 func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
-	tn := g.tsName(ti.Name)
-	path := "$." + g.pathName(ti.Name, tn)
+	tn := ti.Name
+	path := "$." + pathName(tn)
 	used.helper("asObject")
 	used.helper("reqOneOf")
 	used.typeRef(tn)
@@ -507,7 +506,7 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 	for _, uc := range ti.Union.cases {
 		values = append(values, "\""+tsStringLiteral(uc.value)+"\"")
 	}
-	w.WriteString("export const " + g.decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => {\n")
+	w.WriteString("export const " + decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => {\n")
 	w.WriteString("  const o = asObject(v, \"" + path + "\");\n")
 	w.WriteString("  const tag = reqOneOf(o, " + tagLit + ", [" + strings.Join(values, ", ") + "] as const, \"" + path + "\");\n")
 	w.WriteString("  switch (tag) {\n")

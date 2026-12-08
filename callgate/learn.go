@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 const (
@@ -87,8 +87,9 @@ func (g *Gate) succeeded(key [32]byte) {
 // hold is a Limited answer: it holds the pool the answer names until the end
 // it states, else the whole gate until that end or on the curve. A ScopeGroup
 // answer holds the gate's group instead, and a secondary (no Pool) that
-// another member drew inside the minute holds the group too; g.mu is held.
-func (g *Gate) hold(a Answer) {
+// another member drew inside the minute holds the group too, unless a is not
+// fresh: a limit an attempt's own hold already counted; g.mu is held.
+func (g *Gate) hold(a Answer, fresh bool) {
 	now := time.Now()
 	if a.Scope == ScopeGroup && g.group != nil {
 		g.moveGroup(g.group.hold(a, now))
@@ -101,12 +102,65 @@ func (g *Gate) hold(a Answer) {
 	if end.After(g.holds[pool]) {
 		g.holds[pool] = end
 	}
-	if secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil {
+	if fresh && secondary && a.Scope == ScopeGate && g.group != nil && g.left() == nil {
 		if h, held := g.group.corroborate(g, a, now); held {
 			g.moveGroup(h)
 		}
 	}
 	g.publish(now)
+}
+
+// holdNow is hold for a caller not holding g.mu.
+func (g *Gate) holdNow(a Answer) {
+	g.mu.Lock()
+	g.hold(a, true)
+	g.unlock()
+}
+
+// holdPool holds pool alone for the curve's current step, neither stepping
+// the curve nor owing a trial, and returns the pool's hold end: an attempt's
+// limit with no stated end, which the call's own answer may still widen or
+// end sooner when it returns; g.mu is held.
+func (g *Gate) holdPool(pool string) time.Time {
+	now := time.Now()
+	maps.DeleteFunc(g.holds, func(_ string, u time.Time) bool { return !u.After(now) })
+	if end := now.Add(curve(g.holdStep)); end.After(g.holds[pool]) {
+		g.holds[pool] = end
+	}
+	g.publish(now)
+	return g.holds[pool]
+}
+
+// limit holds a, the Limited answer a call ended on after last, its last
+// attempt, so one refusal holds once. When last's status held at headers
+// with a's pool and scope, an answer with no stated end adds nothing to a
+// full hold and widens a provisional one; one with a stated end counts a
+// Retry-After from last's arrival, replaces a provisional hold no other
+// answer moved, and holds only until an end still ahead.
+func (g *Gate) limit(a Answer, last *sent) {
+	if !last.held || a.Pool != last.lesson.Pool || a.Scope != last.lesson.Scope {
+		g.holdNow(a)
+		return
+	}
+	g.mu.Lock()
+	defer g.unlock()
+	now := time.Now()
+	if _, stated := statedEnd(a, now); !stated {
+		if !last.provisional.IsZero() {
+			g.hold(a, false)
+		}
+		return
+	}
+	if a.RetryAfter > 0 {
+		a.Reset, a.RetryAfter = last.at.Add(a.RetryAfter), 0
+	}
+	if pool := a.Pool; !last.provisional.IsZero() && g.holds[pool].Equal(last.provisional) {
+		delete(g.holds, pool)
+		g.publish(now)
+	}
+	if a.Reset.After(now) {
+		g.hold(a, false)
+	}
 }
 
 // holdEnd is the pool a holds and the hold's end. One with no stated end

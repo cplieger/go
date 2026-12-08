@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/cplieger/go/httpserver/v2/imagecache"
+	"github.com/cplieger/go/httpserver/v3/imagecache"
 )
 
 func Example() {

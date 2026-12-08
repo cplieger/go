@@ -1,0 +1,68 @@
+# Migrating
+
+Each breaking release of wiregen v3 lists here what to change before upgrading to it, newest first, in three parts: your source, the wire, and stored state.
+
+## Upgrading to v3.0.0-dev.18
+
+v3.0.0-dev.2 to v3.0.0-dev.17 carry v3.0.0-dev.1's API with newer dependencies, so these steps apply from any earlier v3 tag. This release builds on httpwire v1.0.0-dev.20.
+
+### Source
+
+- Drop `Registry.Check` and the `Drift` types (`Drift`, `DriftKind`, `DriftStale`, `DriftMissing`, `DriftExtra`): run your generator in CI and fail when the committed `*.gen.*` files differ from its output, as cplieger/ci's wiregen drift step does for any `package main` that imports wiregen directly.
+- Call `httpwire.WireVersion(doc)` in place of `wiregen.WireVersion`.
+- Drop `Registry.DocumentOnly`: every row now gets its client function, so give a row the browser must not call an access rule that refuses it.
+- Drop `Registry.TSNameOverride`, `Registry.EnumTSNameOverride` and `Registry.PathNameOverride`: rename the Go type to change its TypeScript name, component name and decoder error path. A type or enum named as a TypeScript reserved word is refused; rename it.
+- Drop `Registry.Mappings` and the `Mapping` type: a field whose type only writes itself through `MarshalJSON` is refused, so give it a plain wire type of your own and convert at the handler. `time.Time` and `json.RawMessage` still generate.
+- Drop `WithServers`, `Server` and `ServerVariable`, and `OpenAPIInfo.SecuritySchemes` and `SecurityScheme`: declare each scheme in `httpwire.Table.Schemes` and name the ones a row accepts in its `Access.Schemes`.
+- Drop the file, import and header options (`WithTypesFile`, `WithDecodersFile`, `WithValidatorsFile`, `WithEventsFile`, `WithConstantsFile`, `WithClientFile`, `WithTypesImport`, `WithValidatorsImport`, `WithArbitrariesImport`, `WithTransportImport`, `WithHeaderComment`). Every TypeScript output takes its fixed name under `WithTSDir` (`types.gen.ts`, `decoders.gen.ts`, `validators.gen.ts`, `events.gen.ts`, `constants.gen.ts`, `client.gen.ts`), so update the imports that named the old files. Replace `WithArbitrariesFile(name)` with `WithArbitraries(true)`, which writes `arbitraries.gen.ts`.
+- Point a hand-written transport at the client by resolving `@cplieger/reactive/fetch` to it with a bundler alias, in place of `WithTransportImport`. It reads keyedness and the window from the spec's `replay: {windowMs}`, sends `opts.key` as `Idempotency-Key` and `opts.expect` as `Account-Expect`, and handles the spec's `route`, `noEffect`, `preLookup`, `setsAccount`, `headers` and a `{kind: "bytes", value, type}` body, as [the transport module](http-client.md#transport-module) states. `ERROR_CODES` entries carry `noEffect` and `preLookup`.
+- Pass a `Keyed` row's idempotency key as `opts.key` in place of `{attempt: {state, request}}`; `KeyedOpts`, `KeyedResult`, `ActionState`, `Prepared` and `Expect` are gone. Pass the expected account as `opts.expect`, a string, in place of `Expect {account, generation}`. Read a `Keyed` row's window from its `request()` spec as `replay.windowMs`; descriptors drop `idempotencyWindowMs`.
+- On a `Public` conditional row, pass the validator as the second argument, then the options: `coversGet({id}, etag, opts)` in place of `coversGet({id, ifNoneMatch: etag})`, and `coversGetEndpoint.request({id}, etag)` likewise. A conditional row that is not `Public` takes no validator and its result has no `NotModified` arm, since its answers are `no-store`: drop the argument.
+- Pass each `Headers` field of a row as its own argument, named from the header in camel case (`Fixture-As` is `fixtureAs`), and the body of a `RequestTypes` row as a `Blob`, with `bodyType` when the row lists more than one media type.
+- Mark the change feed row with httpwire's `Feed`: the row name `events.stream` no longer yields `x-feed` and `FEED_VERSION`. A `ClientHeader` naming a header httpwire or the transport sets is refused.
+- Set `WithTSDir` to write TypeScript: a run without it now writes only the document, and a run that sets neither `WithTSDir` nor `WithOpenAPIFiles` is refused. `WithArbitraries(true)`, `WithDeadsetEdges`, `Registry.Constants` and a registry with no `Table` are refused without `WithTSDir`.
+- Drop from `Types` every struct or named map a row, event or union reaches: it is generated as if listed. Two reached types with one generated name are refused naming both import paths; rename one.
+- Pin npm `@cplieger/httpwire` to `1.0.0-dev.20` and the `@cplieger/reactive` release whose `/fetch` exports `EndpointSpec<S, M>` and `ConditionalSpec<S>` with type parameters, takes an `undefined` spec in `clientRequest` (answering `invalid` with nothing sent) and sends each spec's `wire`. That reactive release lands after this tag and pins it. On httpwire dev.20, leave `erasableSyntaxOnly` off, and turn `exactOptionalPropertyTypes` on in a project importing `@cplieger/httpwire/testing`, until httpwire's next tag.
+- Configure the transport once at startup with its hooks alone, `configureClient({ onWireChanged, onAuthLost, authLostCodes })`, imported from `@cplieger/reactive/fetch`, before the first generated call: a call made with no configuration answers `invalid` and sends nothing. Pass it no version: every spec carries its own client's `WIRE_VERSION` as `wire`, so a page importing two generated clients, a product table's and a host's, sends each table's writes under that table's version.
+- In a hand-written transport, send a write's `Wire-Version` from `spec.wire` and judge its answer by that value, answer `invalid` for an `undefined` spec or a `wire` that is not 16 lowercase hex digits, keep the one exception (a write's JSON 409 `wire_mismatch` under another well-formed version is `http`), handle the `refused` and `truncated` results, `sent` on `network`, `timeout` and `cancelled`, and the `noEffect` and `preLookup` flags, and decode envelopes with dev.20's `decodeEnvelope(bytes)`, in mocks too.
+- Navigate to a `SetsCredential` GET row (a `Raw` sign-in link or a `Redirect` callback) and open a `Stream` row's feed in place of calling a function: those rows get a descriptor and no function. Every other row's descriptor and function are as before.
+- On a `Public` conditional call, pass options without a validator as `coversGet(args, undefined, opts)`, and on such a row taking no arguments pass `coverList(undefined, etag, opts)` and `coverListEndpoint.request(undefined, etag)`. Remove an `<Name>Args` import whose only member was `ifNoneMatch`. A `Public` conditional row also claims `<name>Request`; rename an app type of that name.
+- Pass a `Keyed` row's key as the raw 22 to 255 base64url characters in `opts.key`: the transport quotes it once. Reuse the same key when a person resends the same request, and pass `expect: ""` for a signed-out screen, which differs from leaving `expect` out.
+- `FieldRange.of` narrows from `string` to `RangeUnit`: update fixtures that build one, and rename an app type colliding with the new generated name. Make an optional query value an own property of the arguments object: one a prototype getter supplies is not sent.
+- Declare an integer row header whose range passes 2^53 - 1 as a decimal string type, and drop a row header a browser's Fetch forbids a script to set (`Accept-Encoding`, `Origin`, any `Sec-` or `Proxy-` name): both are refused. A text header argument outside visible ASCII and interior spaces now answers `invalid` with nothing sent.
+- Delete the outputs the removed file options wrote under other names. Resolve `fast-check` in a project using `arbitraries.gen.ts`, whose sibling imports are fixed `.js` specifiers. Give the OpenAPI document a `.gen.` name (`api/openapi.gen.json`) so CI's drift step diffs it, and update its `go:embed`. Deploy the regenerated document and client together: the wire version can change.
+- In chartdata, import `contract/types.gen.ts` in place of `contract/frame.ts` and update vendor scripts that copy it. Regenerate it with `go run ./cmd/gen` from `chartdata/internal/gen`, then sync the vendored copy. The JSON fixtures update separately.
+
+### Wire
+
+- The document has no `servers`: serve it beside the API it describes, since its paths resolve against where it is served.
+- Every struct component states `additionalProperties: false`, as httpwire's binder reads it.
+- `components.securitySchemes` holds only the schemes some row names, and each operation's `security` lists its row's schemes.
+- `x-error-codes` entries carry `pre_lookup: true` where the catalog flags the code.
+- A conditional read's 200 declares a required `ETag` header, and a `RequestTypes` row a required `requestBody` with one entry per media type.
+- Every write declares an `Account-Expect` header parameter, required on a `SetsCredential` row.
+- Every spec a descriptor builds carries `wire`, its document's `WIRE_VERSION`, which the transport sends as a write's `Wire-Version`.
+
+### Stored state
+
+None. Regenerate every output and commit it.
+
+## Upgrading to v3.0.0-dev.1
+
+### Source
+
+- Replace every `github.com/cplieger/go/wiregen/v2` import with `github.com/cplieger/go/wiregen/v3` and run `go get github.com/cplieger/go/wiregen/v3`.
+- Move your routes from `Registry.Endpoints` to a derived httpwire table in `Registry.Table`: `Registry.Endpoints`, `Registry.ErrorEnvelope` and the `Endpoint`, `Header`, `Kind`, `Success`, `ErrorRef` and `SecurityRequirement` types are removed, and every error body is `httpwire.Envelope`.
+- Pass `WithServers` for the document's servers in place of `Endpoint.Servers`, and add `WithOpenAPIFiles`, which a registry with a table needs.
+- Replace a `Pattern() string` method on a wire type, which wiregen now refuses: a fixed set of values becomes a `StringEnum` or `TextEnum`, any other shape an `encoding.TextUnmarshaler` with a `MaxBytes` bound, and a `Mappings` schema keeps to the keywords `httpwire.ParseSchema` reads.
+- Point a hand-written transport named by `WithTransportImport` at the new contract, or drop `WithTransportImport` to use `@cplieger/reactive/fetch`: it exports `ClientResult<T, E>` in place of `ApiResult<T, E>`, reads `spec.answers[status]` to pick the body reader and `spec.body.value` for a JSON body, and for a `Keyed` row exports `Expect`, `ActionState`, `Prepared` and `KeyedResult` and sends `Idempotency-Key` from the attempt's state.
+- Pass the answer's status as the second argument where your code calls a descriptor's `decode` itself.
+- Call a `Keyed` row's function with the attempt, `{attempt: {state, request}}`, in place of an idempotency key.
+
+### Wire
+
+- Stop reading `x-personal` and `x-events-access` from the document, which no longer carries them.
+
+### Stored state
+
+None. Regenerate every output and commit it.

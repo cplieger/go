@@ -29,19 +29,15 @@ func TestGenerateTypes_enumSortOrder(t *testing.T) {
 	}
 }
 
-// TestGenerateDecoders_emptyRegistryImports pins the import block for the
-// no-types case: with an empty registry the decoder body is empty, so no
-// helper list, no `import type` line, and no enum-const block are emitted, and
-// the output ends with a single trailing blank line after the import.
+// TestGenerateDecoders_emptyRegistryImports pins the no-types case: with an
+// empty registry no decoder is declared, so the module imports nothing, not
+// even the Decoder type a consumer's noUnusedLocals would refuse unread.
 func TestGenerateDecoders_emptyRegistryImports(t *testing.T) {
 	r := &Registry{}
 	out := mustGen(t, r.decodersFile)
 
-	checkContains(t, "helpers-import", out, `import { type Decoder } from "./validators.gen.js";`)
-	checkNotContains(t, "types-import", out, "import type {")
-	if !strings.HasSuffix(out, "\";\n\n") {
-		t.Errorf("empty-registry decoder output should end with import + blank line\n--- output ---\n%q", out)
-	}
+	checkNotContains(t, "import", out, "import")
+	checkNotContains(t, "Decoder", out, "Decoder")
 }
 
 // TestEmitDecoder_structLiteralShape pins the out-literal shape in emitDecoder:

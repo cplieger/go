@@ -8,7 +8,7 @@ The Go wire types are the one source of the frames' shape. [wiregen](../../wireg
 
 | Path | Holds |
 | --- | --- |
-| `contract/frame.ts` | The TypeScript interfaces of every type `WireTypes` returns, the twelve frames and their parts, `Read` and `Count`, the union of each string enum `WireEnums` returns, `FrameType`, `FrameAxis`, `FrameEventKind` and `ReadState`, and `FrameEvent` as the discriminated union `WireUnions` declares: one member per kind, holding only that kind's fields. Types only, with no decoder |
+| `contract/types.gen.ts` | The TypeScript interfaces of every type `WireTypes` returns, the twelve frames and their parts, `Read` and `Count`, the union of each string enum `WireEnums` returns, `FrameType`, `FrameAxis`, `FrameEventKind` and `ReadState`, and `FrameEvent` as the discriminated union `WireUnions` declares: one member per kind, holding only that kind's fields. Types only, with no decoder |
 | `contract/fixtures/frame-<type>.json` | One frame of each type as the constructors encode it: `series`, `bins`, `categories`, `boxes`, `points`, `grid`, `calendar`, `tree` and `tree-groups`, `flow` and `flow-stages`, `events`, `states` and `value` |
 | `contract/fixtures/frame-series-read.json` | A series frame built from a partial read, carrying `read` |
 | `contract/fixtures/count-<state>.json` | One `Count` per read state: `complete`, `partial`, `blind`, `unread`, `unsupported` and `excluded` |
@@ -26,19 +26,18 @@ The refusal fixtures cover the rules from `length` to `read`. `declaration` and 
 
 ## Keeping it current
 
-Two tests are the drift check, and CI runs both on every change:
-
-- `TestTheFixturesAreCurrent`, in this module, rebuilds every fixture through the constructors and fails when a committed file differs, is missing or is not one the constructors produce.
-- `TestTheContractIsGenerated`, in the nested `internal/gen` module, runs wiregen over `WireTypes`, `WireEnums` and `WireUnions` and fails when `contract/frame.ts` or `deadset-edges.json` differs.
+`TestTheFixturesAreCurrent`, in this module, is the fixtures' drift check: it rebuilds every fixture through the constructors and fails when a committed file differs, is missing or is not one the constructors produce. The contract's drift check is CI's: it runs the generator, `go run ./cmd/gen` in the nested `internal/gen` module, which runs wiregen over `WireTypes`, `WireEnums` and `WireUnions` and rewrites `contract/types.gen.ts` and `deadset-edges.json`, and fails when the tree then differs from the commit. The generator keeps the edges file's `description` and hand-written edges.
 
 `TestDecodersReadEveryFixture`, in `internal/gen` too, runs every frame, count and read fixture through the decoders an app's wiregen run writes, under node, and checks that a read's `as_of` decodes as a string, or `null` before the first whole read, and that a state outside the six is refused.
 
-After changing a wire type or a fixture, regenerate both and commit the result with the change:
+After changing a wire type or a fixture, regenerate both and commit the result with the change, then sync @cplieger/ui's copy of `contract/`:
 
 ```sh
 cd chartdata && UPDATE_GOLDEN=1 go test ./ -run TestTheFixturesAreCurrent
-cd internal/gen && UPDATE_GOLDEN=1 go test ./...
+cd internal/gen && go run ./cmd/gen
 ```
+
+`TestTheFixturesAreCurrent` refuses `UPDATE_GOLDEN=1` when `CI` is set, before writing anything, so CI only compares.
 
 The generator lives in a module of its own, `chartdata/internal/gen`, so wiregen and its dependencies never enter the module graph of an app that imports chartdata. It is under `internal/`, so it is never published as a module of its own.
 
@@ -63,4 +62,4 @@ for _, u := range chartdata.WireUnions() {
 err := r.Generate(ctx, wiregen.WithTSDir("web/src/wire"))
 ```
 
-Each chartdata interface, enum and union the app's run writes is the same as `frame.ts`'s, which a test in `internal/gen` checks, so a frame the app's decoder reads passes to the chart unchanged. The `FrameEvent` decoder wiregen writes for the union refuses a field another kind owns, as wiregen [documents for every union](../../wiregen/docs/type-mapping.md#unions). wiregen keys types by their bare name and refuses two of one name, so no chartdata type is named `Event` or another bare name an app is likely to use: a frame's name ends in `Frame`, and every other wire type's starts with `Frame`, but `Count` and `Read`, which an app's own rows carry, and `ReadState`, the enum of `measure`'s read states. An app type of the same name, such as its own `FrameRef`, `Count` or `Read`, is refused by its run and needs another name.
+Each chartdata interface, enum and union the app's run writes is the same as `types.gen.ts`'s, which a test in `internal/gen` checks, so a frame the app's decoder reads passes to the chart unchanged. The `FrameEvent` decoder wiregen writes for the union refuses a field another kind owns, as wiregen [documents for every union](../../wiregen/docs/type-mapping.md#unions). wiregen keys types by their bare name and refuses two of one name, so no chartdata type is named `Event` or another bare name an app is likely to use: a frame's name ends in `Frame`, and every other wire type's starts with `Frame`, but `Count` and `Read`, which an app's own rows carry, and `ReadState`, the enum of `measure`'s read states. An app type of the same name, such as its own `FrameRef`, `Count` or `Read`, is refused by its run and needs another name.

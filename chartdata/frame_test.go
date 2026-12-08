@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/go/chartdata"
+	"github.com/cplieger/go/chartdata/v2"
 	"github.com/cplieger/go/measure/v2"
 )
 
@@ -179,7 +179,7 @@ func TestCalendarFrameStartsAtTheFirstInstantOfItsDay(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewCalendarFrame: %v", err)
 			}
-			if f.Start != tc.start.UnixMilli() {
+			if f.Start != chartdata.UnixMilli(tc.start.UnixMilli()) {
 				t.Errorf("start = %d, want %d", f.Start, tc.start.UnixMilli())
 			}
 		})
