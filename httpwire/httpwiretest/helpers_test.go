@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"runtime"
 	"slices"
@@ -217,12 +217,9 @@ func newFixture(t testing.TB, personal bool) *fixture {
 		specs[code] = httpwire.Spec{Status: status, Remediation: "Fix it.", NoEffect: guard, PreLookup: guard}
 	}
 	f.catalog, f.store = newCatalog(t, specs), newMemStore()
-	doc, err := os.ReadFile("testdata/contract.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	var err error
 	f.api, err = httpwire.New(f.table(personal), f.bindings(),
-		httpwire.WithSchema(doc),
+		httpwire.WithSchema(contractDoc(t)),
 		httpwire.WithGuard(fixtureGuard{f.catalog}),
 		httpwire.WithCursorOwner(fixtureOwner),
 		httpwire.WithHold(func(*http.Request) (func(), *httpwire.Error) { return nil, nil }),
@@ -235,6 +232,28 @@ func newFixture(t testing.TB, personal bool) *fixture {
 	wirelink.Script(f.api, f, probeRows...)
 	return f
 }
+
+// tableDoc is a document naming tb's rows by path, method and operationId.
+// New only serves and hashes its document, so it needs no shapes.
+func tableDoc(t testing.TB, tb *httpwire.Table) []byte {
+	t.Helper()
+	paths := map[string]map[string]any{}
+	for _, ep := range tb.Endpoints {
+		p := tb.Prefix + ep.Path
+		if paths[p] == nil {
+			paths[p] = map[string]any{}
+		}
+		paths[p][strings.ToLower(ep.Method)] = map[string]string{"operationId": ep.Name}
+	}
+	b, err := json.Marshal(map[string]any{"openapi": "3.1.0", "info": map[string]string{"title": "fixture", "version": "1"}, "paths": paths})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// contractDoc is the fixture table's document.
+func contractDoc(t testing.TB) []byte { return tableDoc(t, (&fixture{}).table(false)) }
 
 func (f *fixture) table(personal bool) *httpwire.Table {
 	session := httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}

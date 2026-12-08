@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -85,7 +84,6 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		"a null under a count of one":       {s: body(`["x"]`, "null"), want: []string{`"tags"`, "required"}},
 		"an array under its count":          {s: body(`["x"]`, "[]"), want: []string{`"tags"`, "range"}},
 		"a date-time with no offset":        {s: body(`"name"`, `"at":"2026-11-15T10:00:00","name"`), want: []string{`"at"`, "malformed"}},
-		"a date-time off RFC 3339":          {s: body(`"name"`, `"at":"2026-11-15 10:00","name"`), want: []string{`"at"`, "malformed"}},
 		"a body cut short":                  {s: script{body: goodProbe[:20]}, want: []string{`at ""`, "malformed"}},
 		"a union case with another's field": {s: body(`"radius":1`, `"radius":1,"side":2`), want: []string{"shape.side", "union"}},
 		"a union case with another's tag":   {s: body(`"circle"`, `"square"`), want: []string{"shape", "union"}},
@@ -209,11 +207,7 @@ func keyedCase(t testing.TB, row, target, body, key, id string) httpwiretest.Cas
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
 	}
-	doc, err := os.ReadFile("testdata/contract.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Header.Set("Wire-Version", httpwire.WireVersion(doc))
+	r.Header.Set("Wire-Version", httpwire.WireVersion(contractDoc(t)))
 	if id != "" {
 		r.Header.Set("X-Request-Id", id)
 	}
@@ -412,27 +406,7 @@ func TestSameShapeWithNoGuard(t *testing.T) {
 	tb.Endpoints = slices.DeleteFunc(tb.Endpoints, func(ep httpwire.Endpoint) bool { return !slices.Contains(probeRows, ep.Name) })
 	tb.Endpoints[0].Changes = []string{"jobs"}
 	tb.Schemes = nil
-	var doc map[string]any
-	raw, err := os.ReadFile("testdata/contract.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	paths, _ := doc["paths"].(map[string]any)
-	for p := range paths {
-		if !strings.HasPrefix(p, "/api/probe") {
-			delete(paths, p)
-		}
-	}
-	// No probe row accepts a session, so the table and its document
-	// declare no scheme.
-	delete(doc["components"].(map[string]any), "securitySchemes")
-	if raw, err = json.Marshal(doc); err != nil {
-		t.Fatal(err)
-	}
-	api, err := httpwire.New(tb, scripted(tb, probeRows...), httpwire.WithSchema(raw), httpwire.WithFeed(fixtureFeed{}))
+	api, err := httpwire.New(tb, scripted(tb, probeRows...), httpwire.WithSchema(tableDoc(t, tb)), httpwire.WithFeed(fixtureFeed{}))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

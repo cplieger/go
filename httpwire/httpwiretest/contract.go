@@ -1,6 +1,6 @@
 // Package httpwiretest checks an app's httpwire API from its handler tests:
-// every answer against the row's declared shapes in the document the API
-// runs with, and each owner package's sentinels against its code table.
+// every answer against its row's declared statuses, Go types and bounds,
+// and each owner package's sentinels against its code table.
 package httpwiretest
 
 import (
@@ -55,10 +55,10 @@ func WithSameShape(s SameShape) Option {
 }
 
 // Contract serves each case through api and fails t, naming the row, on any
-// answer outside the row's shapes in the document api was built with (a
-// status, body, media type or envelope; a refusal's request_id may name an
-// earlier request, as a replay's does, and a HEAD answer's body is not
-// read). docs/testing.md lists each check.
+// answer outside the row's declared shapes (a status, body, media type or
+// envelope; a refusal's request_id may name an earlier request, as a
+// replay's does, and a HEAD answer's body is not read). docs/testing.md
+// lists each check.
 func Contract(t testing.TB, api *httpwire.API, cases []Case, opts ...Option) {
 	t.Helper()
 	if api == nil {

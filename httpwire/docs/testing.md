@@ -4,7 +4,7 @@ This page covers the `httpwiretest` package and the TypeScript fixtures, for any
 
 ## Contract
 
-`httpwiretest.Contract(t, api, cases)` serves each `Case` through the API and fails the test, naming the row, on any answer outside the row's shapes in the document the API was built with:
+`httpwiretest.Contract(t, api, cases)` serves each `Case` through the API and fails the test, naming the row, on any answer outside the row's declared shapes:
 
 - a success status the row does not declare;
 - a body that is not one I-JSON value, does not decode strictly into the status's `Response` type (a required member missing, `null` where Go holds no nil, a value of another JSON type), or breaks its bound, `Values` or `Cases` methods; a member the type lacks passes, since an answer is open;

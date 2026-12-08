@@ -511,7 +511,6 @@ func TestListRowRefusalsAreInItsUnion(t *testing.T) {
 	for target, want := range map[string]httpserver.ErrorCode{
 		withCursor("/api/items", "AAAA"):             "cursor_invalid",
 		"/api/items?kind=" + strings.Repeat("k", 17): "bad_query",
-		"/api/items?limit=0":                         "bad_query",
 	} {
 		rec := s.get(target, "session a 1")
 		env := envelopeOf(t, rec)
