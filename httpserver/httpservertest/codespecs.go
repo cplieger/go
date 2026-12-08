@@ -43,26 +43,12 @@ var (
 var rootWriters = map[string]bool{"WriteError": true, "NewErrorResponse": true}
 
 // CheckCodeSpecs fails t unless specs holds exactly the codes the package in
-// dir writes, naming each missing from specs and each key nothing writes. It
-// type-checks dir's non-test files as go build selects them, so the package
-// must compile. A code is a string constant expression passed as an
-// errcode.Code argument to WriteError, NewErrorResponse, a function the
-// package declares or a func value, or set in an errcode.Code field of any
-// struct literal, or listed in an errcode.Code slice or array a struct field
-// holds; another package's functions do not write, and neither does a map key.
-//
-// It also checks that a code is answered with one status, failing t for each
-// call writing a constant code with a constant status other than its Spec
-// Status. The status is the argument for the callee's int parameter right
-// before its errcode.Code parameter, as in WriteError's
-// (w, r, status, code, msg); a callee shaped otherwise, a non-constant status
-// and a code set in a struct literal are not status-checked.
-//
-// The errcode and httpserver types it looks for are the ones this package was
-// built with, so a code reaching dir through another major of either module is
-// a different type and is not seen as written. The failure for a key no writer
-// answers names that cause too, since such a code looks exactly like a code
-// nothing writes.
+// dir writes: a string constant passed as an errcode.Code argument, set in an
+// errcode.Code struct field or listed in a slice or array a field holds. It
+// also fails t for each call writing a constant code with a constant status
+// other than its Spec Status. dir's non-test files must compile, and a code
+// written through another major of errcode or httpserver is not seen. The
+// module's docs/requests-and-responses.md states both rules in full.
 func CheckCodeSpecs(t testing.TB, dir string, specs map[errcode.Code]errcode.Spec) {
 	t.Helper()
 	scan, err := scanCodes(t.Context(), dir)
@@ -82,7 +68,7 @@ func CheckCodeSpecs(t testing.TB, dir string, specs map[errcode.Code]errcode.Spe
 	}
 	for _, code := range slices.Sorted(maps.Keys(specs)) {
 		if _, ok := written[code]; !ok {
-			t.Errorf("CodeSpecs holds %q, which no writer in %s answers, either because nothing writes it or because a dependency pinned to another major of errcode or httpserver writes it as a code type this check does not match", code, dir)
+			t.Errorf("CodeSpecs holds %q, which no writer in %s answers; if %s writes it through another major of errcode or httpserver, that type is not matched", code, dir, dir)
 		}
 	}
 }

@@ -39,6 +39,7 @@ func opsConfig(addr string) httpserver.OpsConfig {
 		Addr:    addr,
 		Metrics: opsText("metrics page"),
 		Healthz: opsText("healthy"),
+		Readyz:  opsText("ready"),
 		Logger:  discardLogger(),
 	}
 }
@@ -229,6 +230,8 @@ func TestListenOpsRefusesNilHandler(t *testing.T) {
 		"nil Healthz":               func(c *httpserver.OpsConfig) { c.Healthz = nil },
 		"nil Metrics, listener off": func(c *httpserver.OpsConfig) { c.Metrics, c.Addr = nil, "" },
 		"nil Healthz, listener off": func(c *httpserver.OpsConfig) { c.Healthz, c.Addr = nil, "" },
+		"nil Readyz":                func(c *httpserver.OpsConfig) { c.Readyz = nil },
+		"nil Readyz, listener off":  func(c *httpserver.OpsConfig) { c.Readyz, c.Addr = nil, "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := opsConfig("127.0.0.1:0")
@@ -324,7 +327,9 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 	}{
 		"healthz":                   {method: http.MethodGet, path: "/healthz", status: 200, body: "healthy"},
 		"metrics":                   {method: http.MethodGet, path: "/metrics", status: 200, body: "metrics page"},
+		"readyz":                    {method: http.MethodGet, path: "/readyz", status: 200, body: "ready"},
 		"healthz by HEAD":           {method: http.MethodHead, path: "/healthz", status: 200},
+		"readyz by HEAD":            {method: http.MethodHead, path: "/readyz", status: 200},
 		"metrics by HEAD":           {method: http.MethodHead, path: "/metrics", status: 200},
 		"a configured host":         {method: http.MethodGet, path: "/metrics", host: "ops.example:" + port, status: 200, body: "metrics page"},
 		"a configured IP literal":   {method: http.MethodGet, path: "/metrics", host: "192.0.2.10:" + port, status: 200, body: "metrics page"},
@@ -338,6 +343,7 @@ func TestListenOpsRoutesAndHostCheck(t *testing.T) {
 		"a trailing slash":          {method: http.MethodGet, path: "/healthz/", status: 404, code: "not_found"},
 		"POST on metrics":           {method: http.MethodPost, path: "/metrics", status: 405, code: "method_not_allowed", allow: "GET, HEAD"},
 		"DELETE on healthz":         {method: http.MethodDelete, path: "/healthz", status: 405, code: "method_not_allowed", allow: "GET, HEAD"},
+		"PUT on readyz":             {method: http.MethodPut, path: "/readyz", status: 405, code: "method_not_allowed", allow: "GET, HEAD"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := opsDo(t, tc.method, addr, tc.path, tc.host)
@@ -413,7 +419,7 @@ func TestListenOpsProbeLogLevel(t *testing.T) {
 	o := listenOps(t, c)
 	stop := runOps(t, o)
 	addr := o.Addr().String()
-	for _, p := range []string{"/healthz", "/metrics", "/nope"} {
+	for _, p := range []string{"/healthz", "/readyz", "/metrics", "/nope"} {
 		opsDo(t, http.MethodGet, addr, p, "")
 	}
 	_ = stop()
@@ -426,7 +432,7 @@ func TestListenOpsProbeLogLevel(t *testing.T) {
 			levels[p] = r.Level
 		}
 	}
-	for path, want := range map[string]slog.Level{"/healthz": slog.LevelDebug, "/metrics": slog.LevelDebug, "/nope": slog.LevelInfo} {
+	for path, want := range map[string]slog.Level{"/healthz": slog.LevelDebug, "/readyz": slog.LevelDebug, "/metrics": slog.LevelDebug, "/nope": slog.LevelInfo} {
 		got, ok := levels[path]
 		if !ok {
 			t.Errorf("no access line for %s on the ops logger", path)

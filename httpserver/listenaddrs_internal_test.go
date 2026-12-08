@@ -939,6 +939,7 @@ func opsOnCredAddr() OpsConfig {
 		Addr:    credAddr,
 		Metrics: http.NotFoundHandler(),
 		Healthz: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "healthy") }),
+		Readyz:  http.NotFoundHandler(),
 		Logger:  slog.New(slog.DiscardHandler),
 	}
 }
