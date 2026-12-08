@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
-	"github.com/cplieger/go/sealed"
+	"github.com/cplieger/go/sealed/v2"
 )
 
 func ExampleOpenKeyFile() {
@@ -55,14 +57,14 @@ func ExampleOpenKeyFile() {
 	// example token true
 }
 
-func ExampleKeyFile_Rotate() {
+func ExampleRunRotateKey() {
 	dir, err := os.MkdirTemp("", "sealed-example-")
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
 	ctx := context.Background()
-	keys, err := sealed.OpenKeyFile(ctx, filepath.Join(dir, "sealing.key"))
+	keys, err := sealed.OpenKeyFile(ctx, filepath.Join(dir, "keys", "sealing.key"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -71,48 +73,46 @@ func ExampleKeyFile_Rotate() {
 		log.Fatal(err)
 	}
 	s := keys.Sealer()
-
-	const tokenPurpose sealed.Purpose = "example/github-token"
-	old, err := s.SealAtRest(tokenPurpose, []byte("example token"))
+	old, err := s.SealAtRest(storePurpose, []byte("example token"))
 	if err != nil {
 		log.Fatal(err)
 	}
-	store := []string{old}
+	store := &tokenStore{tokens: []string{old}}
 
-	// The app's admin command, served by the process that holds keys.
-	rotateKeys := func(ctx context.Context, keys *sealed.KeyFile) error {
-		return keys.Rotate(ctx) // ErrRotationPending: retire the previous key first
+	// The host command's rotate-key, run with the app stopped. It prints its
+	// progress to the first writer and a refusal to the second.
+	rotate := sealed.RotateInput{KeyFile: keys, Hooks: map[string]sealed.ResealHook{"example.tokens": store.hook()}}
+	fmt.Println("rotate-key:", sealed.RunRotateKey(ctx, rotate, nil, io.Discard, os.Stderr))
+	_, current, err := s.OpenAtRest(storePurpose, store.tokens[0])
+	fmt.Println("current:", current, err)
+
+	// The running app's admin retire-key, with the holder's count under the
+	// name its hook has.
+	retire := sealed.RetireInput{
+		KeyFile:    keys,
+		Pending:    map[string]sealed.PendingCount{"example.tokens": store.count},
+		LongestTTL: time.Second, // the app seals no expiring value
 	}
-	if err := rotateKeys(ctx, keys); err != nil {
+	_, err = sealed.RetireKey(ctx, retire)
+	refusal, ok := errors.AsType[*sealed.RetireRefusalError](err)
+	if !ok {
 		log.Fatal(err)
 	}
+	fmt.Println("refused:", refusal.Code())
+	time.Sleep(time.Until(refusal.NotBefore)) // the operator runs it again later
 
-	// The housekeeper seals again every stored value that opens with current
-	// false.
-	for i, v := range store {
-		token, current, err := s.OpenAtRest(tokenPurpose, v)
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Println("current:", current)
-		if !current {
-			if store[i], err = s.SealAtRest(tokenPurpose, token); err != nil {
-				log.Fatal(err)
-			}
-		}
-	}
-
-	// Once every value is sealed again, a person's step retires the old key.
-	if err := keys.Retire(ctx); err != nil {
+	report, err := sealed.RetireKey(ctx, retire)
+	if err != nil {
 		log.Fatal(err)
 	}
-	token, current, err := s.OpenAtRest(tokenPurpose, store[0])
-	fmt.Println(string(token), current, err)
-	_, _, err = s.OpenAtRest(tokenPurpose, old)
+	fmt.Println("retired:", report.Retired != "", s.KeyIDs().Previous == "")
+	_, _, err = s.OpenAtRest(storePurpose, old)
 	fmt.Println(errors.Is(err, sealed.ErrInvalid))
 	// Output:
-	// current: false
-	// example token true <nil>
+	// rotate-key: 0
+	// current: true <nil>
+	// refused: key_retire_wait
+	// retired: true true
 	// true
 }
 
@@ -151,11 +151,13 @@ func ExampleSealer_Subkey() {
 	}
 	fmt.Println(again == cursorKey)
 
-	if err := keys.Rotate(ctx); err != nil {
-		log.Fatal(err)
+	// rotate-key, run with the app stopped; the app's start after it takes
+	// the Subkey again and rebuilds what holds it.
+	store := &tokenStore{}
+	in := sealed.RotateInput{KeyFile: keys, Hooks: map[string]sealed.ResealHook{"example.tokens": store.hook()}}
+	if code := sealed.RunRotateKey(ctx, in, nil, io.Discard, os.Stderr); code != 0 {
+		log.Fatal("rotate-key exit ", code)
 	}
-	// The Subkey is a copy that keeps the old key: take it again after a
-	// rotation and rebuild what holds it.
 	newKey, err := s.Subkey(cursorLabel)
 	if err != nil {
 		log.Fatal(err)
@@ -167,4 +169,48 @@ func ExampleSealer_Subkey() {
 	// true
 	// false
 	// true
+}
+
+const storePurpose sealed.Purpose = "example/stored-token"
+
+// tokenStore is one holder of the key file: an app store whose tokens are
+// SealAtRest values on the key file's own Sealer.
+type tokenStore struct{ tokens []string }
+
+func (st *tokenStore) hook() sealed.ResealHook {
+	return sealed.ResealHook{Pending: st.pending, Reseal: st.reseal}
+}
+
+func (st *tokenStore) pending(_ context.Context, in sealed.ResealInput) (sealed.ResealPending, error) {
+	var p sealed.ResealPending
+	for i, v := range st.tokens {
+		_, current, err := in.Sealer.OpenAtRest(storePurpose, v)
+		switch {
+		case err != nil:
+			p.Unopenable = append(p.Unopenable, "token "+strconv.Itoa(i))
+		case !current:
+			p.Stale++
+		}
+	}
+	return p, nil
+}
+
+func (st *tokenStore) reseal(_ context.Context, in sealed.ResealInput) (int, error) {
+	n := 0
+	for i, v := range st.tokens {
+		token, current, err := in.Sealer.OpenAtRest(storePurpose, v)
+		if err != nil || current {
+			continue
+		}
+		if st.tokens[i], err = in.Sealer.SealAtRest(storePurpose, token); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+func (st *tokenStore) count(ctx context.Context, in sealed.ResealInput) (int, error) {
+	p, err := st.pending(ctx, in)
+	return p.Stale, err
 }

@@ -80,11 +80,12 @@ func keyID(key []byte) (string, error) {
 
 // Subkey returns a key derived from the current key for label, the same at
 // every call and across restarts while that key is current. It is a copy:
-// it, and a Sealer New builds over it, keep the old key after Rotate and
-// Retire until the caller takes a new Subkey, so use it only for values a
-// rotation may invalidate, and keep values a store holds on the KeyFile's
-// Sealer. After Rotate or Retire, take a new Subkey and rebuild what holds
-// the old one, or restart. It answers ErrNoKey from a Sealer holding none.
+// it, and a Sealer New builds over it, keep the old key until the caller
+// takes a new Subkey, so use it only for values a rotation may invalidate,
+// and keep values a store holds on the KeyFile's Sealer. RunRotateKey runs
+// with the app stopped, so the app's start after it takes every Subkey from
+// the new key, and RetireKey needs no rebuild. It answers ErrNoKey from a
+// Sealer holding none.
 func (s *Sealer) Subkey(label Label) ([32]byte, error) {
 	r := s.load()
 	if r == nil {

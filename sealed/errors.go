@@ -3,9 +3,9 @@ package sealed
 import "errors"
 
 // ErrNoKey is the answer of every otherwise valid Sealer call that needs a
-// key from a Sealer holding none, and of Rotate and Retire on a KeyFile
-// holding none. A KeyFile opened where no file exists holds none until Create,
-// and a closed KeyFile's Sealer holds none.
+// key from a Sealer holding none, and of RunRotateKey and RetireKey on a
+// KeyFile holding none. A KeyFile opened where no file exists holds none
+// until Create, and a closed KeyFile's Sealer holds none.
 var ErrNoKey = errors.New("sealed: no key")
 
 // ErrInvalid is the answer for a value or MAC tag that does not
@@ -30,29 +30,24 @@ var ErrShortTTL = errors.New("sealed: ttl under one second")
 // retried over another file answers it with ErrKeyFileChanged.
 var ErrKeyExists = errors.New("sealed: key file exists")
 
-// ErrRotationPending is Rotate's answer while the KeyFile holds a previous
-// key: Retire it once every stored value under it is sealed again and
-// every expiring one has expired.
-var ErrRotationPending = errors.New("sealed: previous key not retired")
-
 // ErrKeyFileChanged is the answer when the path no longer leads to the
-// files a KeyFile holds: of Rotate and Retire over a missing file, a file
-// it neither installed nor wrote, or another lock file; of a Create retry
-// over another file; and of every call while the path names no key
-// directory (wrapping the lookup's error) or another private one, before or
-// during its write, OpenKeyFile's once its first look found the key file,
-// before which a missing directory gives a KeyFile holding no key. Nothing
-// is installed: decide which file is right, then restart or reopen.
+// files a KeyFile holds: of RunRotateKey's and RetireKey's key changes over
+// a missing file, a file they neither installed nor wrote, or another lock
+// file; of a Create retry over another file; and of every call while the
+// path names no key directory (wrapping the lookup's error) or another
+// private one, before or during its write, OpenKeyFile's once its first
+// look found the key file. Nothing is installed: decide which file is
+// right, then restart or reopen.
 var ErrKeyFileChanged = errors.New("sealed: key file changed")
 
 // ErrNotDurable is the answer of a write filesafe could not report durable
-// or whose rename failed: of OpenKeyFile, which writes the key file it
-// found again before serving it, with no key; and of a Create, Rotate or
-// Retire, which installs nothing and keeps the lease while its file may be
-// at the path. Every file a crash can leave holds the key the Sealer seals
-// under. Once the disk is fixed, open again after OpenKeyFile's, else retry
-// the call that wrote on the same KeyFile: another call over that file
-// answers ErrNotDurable at every try and writes nothing.
+// or whose rename failed: of OpenKeyFile, which rewrites the file it found
+// before serving a key; and of a Create, RunRotateKey or RetireKey, which
+// installs nothing and keeps the lease while its file may be at the path. A
+// crash leaves only files holding the key the Sealer seals under. Once the
+// disk is fixed, open again after OpenKeyFile's, run RunRotateKey again on a
+// new OpenKeyFile, or retry a Create or RetireKey on the same KeyFile:
+// another call over that file writes nothing and answers ErrNotDurable.
 var ErrNotDurable = errors.New("sealed: key file write not durable")
 
 // ErrKeyFileInUse is the answer of OpenKeyFile and Create when another
@@ -75,3 +70,62 @@ var ErrKeyFileFormat = errors.New("sealed: not a key file this release reads")
 // it explains, and filesafe.ErrModeUnsupported on Windows, AIX and Solaris.
 // At OpenKeyFile's first look, a file on the way matches syscall.ENOTDIR.
 var ErrUnsafeKeyFile = errors.New("sealed: key file not private")
+
+// ErrCopyMismatch is the answer when a copy of the key file in the
+// rotation directory is missing, differs from the key file, holds other key
+// IDs than the step needs, or is not a key file this release reads; a copy
+// present is never replaced. Put back the copy the error names, from its
+// off-host copy (docs/rotation.md).
+var ErrCopyMismatch = errors.New("sealed: key file copy does not match")
+
+// ErrMisuse is the answer of RunRotateKey and RetireKey to a wiring fault
+// of the program that calls them: a nil KeyFile, no holder or more than
+// 4,096, a holder name outside 1 to 257 bytes of a-z, 0-9 and "._/-", a nil
+// function, a LongestTTL under one second, a negative count from a
+// RetireKey PendingCount, or an argument to the command. Nothing is
+// written.
+var ErrMisuse = errors.New("sealed: misuse")
+
+// ErrUnopenable is RunRotateKey's answer when a holder lists stored values
+// that open under no key the key file holds; the command names each by its
+// reference and leaves the key file as it was. Clear each named value in
+// the running app, then run rotate-key again.
+var ErrUnopenable = errors.New("sealed: values open under no key")
+
+// ErrRotationUnknown is RunRotateKey's refusal of a key file and rotation
+// record that disagree with no copy to resume from: the key file changed
+// outside rotate-key and RetireKey. Nothing is written; docs/rotation.md
+// gives the fix.
+var ErrRotationUnknown = errors.New("sealed: key file changed outside a rotation")
+
+// ErrRetireUnfinished is RunRotateKey's refusal while a retire landed and
+// its post-retire copy is missing. Run the app's retire again, which takes
+// the copy.
+var ErrRetireUnfinished = errors.New("sealed: retire unfinished")
+
+// ErrResealIncomplete is RunRotateKey's answer when a holder still counts
+// values that need the previous key, or values that open under no key,
+// after its Reseal. The rotation stands where it stopped, and running
+// rotate-key again resumes it.
+var ErrResealIncomplete = errors.New("sealed: re-seal incomplete")
+
+// ErrNoRotation is RetireKey's refusal of a key file holding one key:
+// there is nothing to retire. Run rotate-key with the app stopped first.
+var ErrNoRotation = errors.New("sealed: no rotation to retire")
+
+// ErrRotationIncomplete is RetireKey's refusal of a key file holding two
+// keys whose rotation record shows no completed rotation of exactly those
+// keys. Run rotate-key with the app stopped: it resumes, or names the
+// record or copy to fix.
+var ErrRotationIncomplete = errors.New("sealed: rotation incomplete")
+
+// ErrRetireWait is RetireKey's refusal before the app's longest sealing
+// lifetime has passed since the rotation; RetireRefusalError.NotBefore is when
+// it has.
+var ErrRetireWait = errors.New("sealed: longest ttl not passed since the rotation")
+
+// ErrValuesPending is RetireKey's refusal while a holder still counts
+// values that need the previous key, or while a holder name is in the
+// rotation record's hooks and not the counts, or the other way round;
+// RetireRefusalError.Pending names each such holder.
+var ErrValuesPending = errors.New("sealed: values still need the previous key")

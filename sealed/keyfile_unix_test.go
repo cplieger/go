@@ -707,7 +707,7 @@ func TestLstatRefused(t *testing.T) {
 // TestSymlinkedAncestor pins docs/key-file.md "Where to put it": only the
 // key directory itself must not be a symlink. A symlink above it resolves,
 // since O_NOFOLLOW refuses a symlink only in the final component (open(2)),
-// so Create, Rotate and a reopen all reach the directory it points into.
+// so Create, rotate and a reopen all reach the directory it points into.
 func TestSymlinkedAncestor(t *testing.T) {
 	dir := privateDir(t)
 	target := filepath.Join(dir, "target")
@@ -720,8 +720,8 @@ func TestSymlinkedAncestor(t *testing.T) {
 	}
 	path := filepath.Join(link, "keys", "sealing.key")
 	f := createKeyFile(t, path)
-	if err := f.Rotate(t.Context()); err != nil {
-		t.Fatalf("Rotate: %v", err)
+	if err := f.rotate(t.Context()); err != nil {
+		t.Fatalf("rotate: %v", err)
 	}
 	ids := f.Sealer().KeyIDs()
 	if err := f.Close(); err != nil {
@@ -945,7 +945,7 @@ func checkClosedWrites(t *testing.T, f *KeyFile) {
 		t.Errorf("a closed KeyFile's Create called EnsurePrivateDir(%s)", dir)
 		return filesafe.PrivateDirResult{}, nil
 	})
-	for name, write := range map[string]func(context.Context) error{"Create": f.Create, "Rotate": f.Rotate, "Retire": f.Retire} {
+	for name, write := range map[string]func(context.Context) error{"Create": f.Create, "rotate": f.rotate, "retire": f.retire} {
 		if err := write(t.Context()); !errors.Is(err, fs.ErrClosed) {
 			t.Errorf("%s after Close = %v, want fs.ErrClosed", name, err)
 		}

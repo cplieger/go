@@ -121,7 +121,7 @@ func newSealer(key [keyLen]byte) *Sealer {
 }
 
 // loadSealRing is Seal's load of the ring, a seam so a test can complete a
-// Rotate while Seal holds the ring it loaded.
+// rotate while Seal holds the ring it loaded.
 var loadSealRing = (*Sealer).load
 
 // load returns s's ring, or nil when s holds no key.
@@ -148,7 +148,7 @@ func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (strin
 		return "", ErrShortTTL
 	}
 	// The clock is read before the keys, so a value sealed under a key that
-	// Rotate replaces expires within ttl of that Rotate's return.
+	// a rotation replaces expires within ttl of the rotation.
 	expiry := time.Now().Add(ttl).Unix()
 	r := loadSealRing(s)
 	if r == nil {
@@ -162,8 +162,8 @@ func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (strin
 
 // Open returns the payload of a value Seal made for purpose, before its
 // expiry, and current, false when the previous key sealed it. Sealing it
-// again would give it a new life: let it expire, and Retire that key once
-// every value Seal made under it has expired. It answers ErrExpired for an
+// again would give it a new life: let it expire, as RetireKey's wait for
+// the longest ttl does. It answers ErrExpired for an
 // authentic value past its expiry, ErrInvalid for any other value it cannot
 // authenticate, one longer than ExpiringLen(MaxPayload) refused before
 // decoding, and ErrNoKey from a Sealer holding none; current is false

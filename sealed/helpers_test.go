@@ -105,7 +105,7 @@ func refSeal(tb testing.TB, gcmKey, nonce, plain []byte) string {
 }
 
 // testRing returns a ring of keys, the first current and the second, if
-// any, previous: the ring a KeyFile installs after Rotate.
+// any, previous: the ring a KeyFile installs after rotate.
 func testRing(tb testing.TB, keys ...[keyLen]byte) *ring {
 	tb.Helper()
 	r := &ring{n: len(keys)}
