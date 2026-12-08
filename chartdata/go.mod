@@ -1,4 +1,4 @@
-module github.com/cplieger/go/chartdata
+module github.com/cplieger/go/chartdata/v2
 
 go 1.27.4
 

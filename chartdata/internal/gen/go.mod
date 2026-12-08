@@ -1,9 +1,9 @@
-module github.com/cplieger/go/chartdata/internal/gen
+module github.com/cplieger/go/chartdata/v2/internal/gen
 
 go 1.27.4
 
 require (
-	github.com/cplieger/go/chartdata v0.0.0-00010101000000-000000000000
+	github.com/cplieger/go/chartdata/v2 v2.0.0-00010101000000-000000000000
 	github.com/cplieger/go/wiregen/v3 v3.0.0-00010101000000-000000000000
 	golang.org/x/mod v0.43.0
 )
@@ -24,6 +24,6 @@ require (
 	golang.org/x/tools v0.53.0 // indirect
 )
 
-replace github.com/cplieger/go/chartdata => ../..
+replace github.com/cplieger/go/chartdata/v2 => ../..
 
 replace github.com/cplieger/go/wiregen/v3 => ../../../wiregen

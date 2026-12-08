@@ -84,7 +84,7 @@ func TestRunKeepsHandEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	const description = "chartdata's edges, kept by hand"
-	hand := map[string]any{"because": "kept by hand", "provides": "go://github.com/cplieger/go/chartdata#BinsFrame", "used_by": "ts://./contract/types.gen.ts#BinsFrame"}
+	hand := map[string]any{"because": "kept by hand", "provides": "go://github.com/cplieger/go/chartdata/v2#BinsFrame", "used_by": "ts://./contract/types.gen.ts#BinsFrame"}
 	doc["description"] = description
 	doc["edges"].(map[string]any)["hand/BinsFrame"] = hand
 	data, err = json.Marshal(doc)
@@ -170,7 +170,7 @@ func TestTheCommittedContractIsCurrent(t *testing.T) {
 func TestRunFindsTheModuleByItsGoMod(t *testing.T) {
 	t.Run("no contract yet", func(t *testing.T) {
 		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, "go.mod"), []byte("module github.com/cplieger/go/chartdata\n\ngo 1.27.4\n"))
+		writeFile(t, filepath.Join(dir, "go.mod"), []byte("module github.com/cplieger/go/chartdata/v2\n\ngo 1.27.4\n"))
 		if err := run(t.Context(), module, dir); err != nil {
 			t.Fatalf("run = %v, want the contract written", err)
 		}
@@ -182,8 +182,9 @@ func TestRunFindsTheModuleByItsGoMod(t *testing.T) {
 	})
 	for name, gomod := range map[string]string{
 		"no go.mod":         "",
-		"another module":    "module github.com/cplieger/go/chartdata/internal/gen\n",
-		"a module prefixed": "module github.com/cplieger/go/chartdataextra\n",
+		"the v1 module":     "module github.com/cplieger/go/chartdata\n",
+		"another module":    "module github.com/cplieger/go/chartdata/v2/internal/gen\n",
+		"a module prefixed": "module github.com/cplieger/go/chartdata/v2extra\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

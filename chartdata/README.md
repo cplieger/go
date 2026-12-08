@@ -1,6 +1,6 @@
 # chartdata
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/chartdata.svg)](https://pkg.go.dev/github.com/cplieger/go/chartdata) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=chartdata%2Fgo.mod)](https://github.com/cplieger/go/blob/main/chartdata/go.mod)
+[![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/go/chartdata/v2.svg)](https://pkg.go.dev/github.com/cplieger/go/chartdata/v2) [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/go?filename=chartdata%2Fgo.mod)](https://github.com/cplieger/go/blob/main/chartdata/go.mod)
 
 chartdata turns your Go service's series into the data its charts draw: typed frames that the `@cplieger/ui` chart elements take as they are, and live events that change a frame already drawn.
 
@@ -23,7 +23,7 @@ Use `measure` alone if the service draws no charts: chartdata adds nothing to `/
 ## Install
 
 ```sh
-go get github.com/cplieger/go/chartdata@latest
+go get github.com/cplieger/go/chartdata/v2@latest
 ```
 
 ## Usage
@@ -90,7 +90,7 @@ The package examples on pkg.go.dev show more cases, and `go test` keeps them tru
 
 ## API
 
-- Frames: `SeriesFrame`, `BinsFrame`, `CategoriesFrame`, `BoxesFrame`, `PointsFrame`, `GridFrame`, `CalendarFrame`, `TreeFrame`, `FlowFrame`, `EventsFrame`, `StatesFrame` and `ValueFrame`, their parts (`FrameSeries`, `FrameRef`, `FrameNote` and the rest), and `FrameType` and `FrameAxis` with their constants.
+- Frames: `SeriesFrame`, `BinsFrame`, `CategoriesFrame`, `BoxesFrame`, `PointsFrame`, `GridFrame`, `CalendarFrame`, `TreeFrame`, `FlowFrame`, `EventsFrame`, `StatesFrame` and `ValueFrame`, their parts (`FrameSeries`, `FrameRef`, `FrameNote` and the rest), `FrameType` and `FrameAxis` with their constants, and `UnixMilli`, the type of an integer instant on the wire.
 - Constructors: `NewSeriesFrame`, `NewBinsFrame`, `NewCategoriesFrame`, `NewBoxesFrame`, `NewPointsFrame`, `NewGridFrame`, `NewCalendarFrame`, `NewTreeFrame`, `NewGroupedTreeFrame`, `NewFlowFrame`, `NewEventsFrame`, `NewStatesFrame` and `NewValueFrame`, with their inputs (`Series`, `Bin`, `Boxes`, `Measures`, `Points`, `Grid`, `TreePart`, `TreeGroup`, `Flow`, `FlowLink`, `Times`, `State`).
 - Options: `WithRefs`, `WithNotes`, `WithDomain` with `Range`, `WithOpen`, `WithResets` and `WithRead`.
 - Read state: `Count` and `CountOf`, an API row's figure for a count read elsewhere, `Read` and `ReadOf`, a read beside any other figure and a frame's `read`, and `MaxReasonBytes`.
@@ -101,7 +101,7 @@ The package examples on pkg.go.dev show more cases, and `go test` keeps them tru
 - Events: `FrameEvent` and `FrameEventKind` with its constants, `AppendColumn`, `AppendBin`, `ReplaceColumn`, `ReplaceBin`, `ResetAt` and `SetFrame`.
 - Code generation: `WireTypes`, every wire type, `WireEnums`, every string enum on the wire, and `WireUnions` with `WireUnion`, the tagged wire structs, for an app's own wiregen run.
 
-The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/chartdata).
+The full reference is on [pkg.go.dev](https://pkg.go.dev/github.com/cplieger/go/chartdata/v2).
 
 ## Unsupported by design
 
@@ -121,6 +121,7 @@ chartdata leaves these out on purpose. The [non-goals](docs/non-goals.md) page g
 - [Events](docs/events.md) covers the four event kinds and how a page applies them.
 - [The generated contract](docs/contract.md) covers the TypeScript types, the golden fixtures and their paths, the drift check and generating an app's own decoders.
 - [Non-goals](docs/non-goals.md) lists what the library leaves out and why.
+- [Upgrading](docs/migrating.md) lists what each breaking release asks you to change, starting with the move from v1.
 
 ## Contributing
 
