@@ -615,11 +615,20 @@ func statusProblem(ep *Endpoint, st int) string {
 		}
 	case !isSuccess2xx(st):
 		return "is not a 2xx other than 205"
-	case (ep.Kind == JSON && ep.Response == nil) != (st == http.StatusNoContent):
-		return "breaks the rule that 204 is exactly the status of a JSON row with no Response"
+	case ep.Kind == JSON && ep.Response == nil && !isBodiless(st):
+		return "has no Response, but only a 204 or a 202 has no body"
+	case ep.Kind == JSON && ep.Response != nil && st == http.StatusNoContent:
+		return "sets a Response, but a 204 has no body"
+	case ep.Kind != JSON && st == http.StatusNoContent:
+		return "is 204, but a Raw row's primary success carries one of its ContentTypes"
 	}
 	return ""
 }
+
+// isBodiless reports whether a JSON row may answer st with no body: a 204,
+// or a 202 that starts work and answers before it ends, where a 204 would
+// read as done (RFC 9110 section 15.3.3).
+func isBodiless(st int) bool { return st == http.StatusNoContent || st == http.StatusAccepted }
 
 func successProblem(ep *Endpoint, s Success) string {
 	switch {
@@ -635,8 +644,8 @@ func successProblem(ep *Endpoint, s Success) string {
 		return "is not a 2xx other than 205"
 	case s.Status == http.StatusNoContent && s.Response != nil:
 		return "sets a Response, but a 204 has no body"
-	case ep.Kind == JSON && s.Status != http.StatusNoContent && s.Response == nil:
-		return "has no Response, but only a 204 has no body"
+	case ep.Kind == JSON && !isBodiless(s.Status) && s.Response == nil:
+		return "has no Response, but only a 204 or a 202 has no body"
 	case ep.Kind != JSON && s.Status != http.StatusNoContent:
 		return "is not 204, the one extra success a Raw or Stream row answers"
 	}

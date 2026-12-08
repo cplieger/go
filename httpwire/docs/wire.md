@@ -75,4 +75,6 @@ wiregen writes the OpenAPI 3.1 document from the table and its Go types, and `Ne
 
 Each comes from a Go method or kind: `minimum` and `maximum` from `Range` or the integer kind, `x-min-bytes`, `x-max-bytes` and `maxLength` from `Bytes`, `minItems` and `maxItems` from `Count`, `enum` from `Values`, and `oneOf` with its `discriminator` from `Cases`. A `pattern` is one of the six `Pattern*` constants, which both halves match with one verdict.
 
+A success declared with no body, a 204 or a JSON operation's 202 for work not done when it answers (RFC 9110 section 15.3.3), has no `content` in the document and is sent with no `Content-Type`.
+
 A `Keyed` operation carries `x-idempotency`, the policy the binder enforces (`PolicyOf` answers it for a row): `window_s` (the row's window in whole seconds, rounded down), `scope: "credential,operation"`, `concurrent: "join"`, `kept: "success_and_refusals"`, and `result` when the row sets it. It is in the document's bytes, so a changed window is a new wire version. A query parameter that repeats is `type: array` with `items`, `minItems`, `maxItems`, `style: form` and `explode: true`; a client sends one `name=value` per element.

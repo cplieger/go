@@ -2,7 +2,7 @@
 
 ## Upgrading to the next dev tag
 
-This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, makes every bound method state both ends, hashes the document's bytes as they are into `Wire-Version`, takes a row's tag as the store's opaque text, refuses a path, query or header integer a JavaScript number cannot hold exactly, adds `Table.Derived`, which tells a generator a table came from `Derive`, replaces the eight-method guard with a two-method one that returns its decision, the binder writing every answer, gives the hold the same shape: a value it returns, never a wrapper, and answers every row through one writer that holds a producer's answer until it succeeds and refuses HTTP/1.0 on a `Raw` row, and hands every handler a request with no credential, a `SetsCredential` producer's hint report counting only during its run.
+This dev tag lets each row name its own person-only actions, with httpwire's six action constants removed, lets any write answer `outcome_unknown`, builds the catalog in one `NewCatalog` call with each retryable code's delay in its entry, holds a row's declared headers to what a browser can send, removes the outage gate, the per-row `HTTPS` flag, `Quiesce` and the `maintenance` code, answers `internal_error` for any handler that ran and answered a code saying nothing ran, makes every bound method state both ends, hashes the document's bytes as they are into `Wire-Version`, takes a row's tag as the store's opaque text, refuses a path, query or header integer a JavaScript number cannot hold exactly, adds `Table.Derived`, which tells a generator a table came from `Derive`, replaces the eight-method guard with a two-method one that returns its decision, the binder writing every answer, gives the hold the same shape: a value it returns, never a wrapper, and answers every row through one writer that holds a producer's answer until it succeeds and refuses HTTP/1.0 on a `Raw` row, hands every handler a request with no credential, a `SetsCredential` producer's hint report counting only during its run, and lets a JSON row answer a bodiless 202.
 
 ### Source
 
@@ -32,6 +32,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 23. Refuse to write a credential cookie unless `httpwire.SetsCredential(ctx)` reports true: it is true only on a `SetsCredential` row's producer context during its run. access's cookie writer reads it.
 24. A `createFakeServer` `answer` on a `setsCredential` row may leave out `accountHint`: the answer keeps the fake's session, as the binder keeps the admitted hint, where the fake threw.
 25. Send a JSON answer's `Location` and `ETag` through `Status[T]`'s new fields, on a row that declares `Successes`. A `Location` that is not a path on this origin, or an `ETag` that is not an entity-tag, answers `internal_error`. A type embedding `Status[T]` as a plain body now also encodes `Location` and `ETag` members.
+26. Answer a write that starts work and returns before it ends, such as an export with no executor, as a bodiless 202: `Status: http.StatusAccepted` with no `Response`, or a `Success{Status: http.StatusAccepted}` with none. `Derive` refused a JSON 202 with no `Response`; a 204 says the work is done (RFC 9110 section 15.3.3). Regenerate the document and the generated client with the wiregen release that pins this tag.
 
 ### Wire
 
@@ -51,6 +52,7 @@ This dev tag lets each row name its own person-only actions, with httpwire's six
 14. A `Redirect` row's answer, a `SetsCredential` row's and any 3xx leave whole with their `Content-Length`, never flushed before the producer returns.
 15. A `SetsCredential` success whose producer reported no hint answers as written with the admitted principal's `Account-Hint`, where it answered `internal_error`; one at 400 or above carries the admitted hint whatever the producer reported.
 16. A JSON success carries `Location` and `ETag` when its handler sets them. The wiregen release that pins this tag declares both as optional headers on each of a JSON row's successes; regenerate the document and the generated client with it.
+17. A JSON row may answer a declared 202 with no body and no `Content-Type`, which its document states as a 202 with no content.
 
 ### Stored state
 

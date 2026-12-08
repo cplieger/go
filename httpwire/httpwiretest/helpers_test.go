@@ -192,6 +192,7 @@ func fixtureScripts() map[string]script {
 		"POST /api/probe":             {status: http.StatusCreated, body: goodProbe, want: `{"any":"body"}`},
 		"POST /api/probe?again":       {status: http.StatusOK, body: goodProbe},
 		"DELETE /api/probe":           {status: http.StatusNoContent, noJSONC: true},
+		"POST /api/probe/queue":       {status: http.StatusAccepted, noJSONC: true},
 		"GET /api/probe/file":         {header: map[string]string{"Content-Type": "text/csv"}, body: "a,b\n", noJSONC: true},
 		"GET /api/probe/away":         {status: http.StatusFound, header: map[string]string{"Location": "/elsewhere"}, noJSONC: true},
 		"HEAD /api/probe":             {},
@@ -262,6 +263,8 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	pmake.Status, pmake.Response = http.StatusCreated, reflect.TypeFor[probe]()
 	pmake.Successes = []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[probe]()}}
 	pdrop := row("probe.drop", http.MethodDelete, "/probe", "Drop the probe", public)
+	pqueue := row("probe.queue", http.MethodPost, "/probe/queue", "Queue the probe", public)
+	pqueue.Status = http.StatusAccepted
 	pfile := row("probe.file", http.MethodGet, "/probe/file", "Read the probe file", public)
 	pfile.Kind, pfile.ContentTypes = httpwire.Raw, []string{"text/csv"}
 	paway := row("probe.away", http.MethodGet, "/probe/away", "Leave the probe", public)
@@ -273,14 +276,14 @@ func (f *fixture) table(personal bool) *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: f.catalog, Prefix: "/api", OnePerson: personal,
 		Schemes:   []httpwire.Scheme{{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "sid"}},
-		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pfile, paway, pitem, plist},
+		Endpoints: []httpwire.Endpoint{mine, own, all, get, csv, stream, run, pget, pmake, pdrop, pqueue, pfile, paway, pitem, plist},
 		Sources:   []httpwire.FeedSource{{Name: "store", Log: true}},
 		Kinds:     []httpwire.FeedKind{{Name: "jobs", Source: "store"}},
 	}
 }
 
 // probeRows are the fixture's rows each test scripts, answered by f itself.
-var probeRows = []string{"probe.get", "probe.make", "probe.drop", "probe.file", "probe.away", "probe.item", "probe.list"}
+var probeRows = []string{"probe.get", "probe.make", "probe.drop", "probe.queue", "probe.file", "probe.away", "probe.item", "probe.list"}
 
 // scripted binds each of rows of tb to a stub and makes h answer them.
 func scripted(tb *httpwire.Table, rows ...string) []httpwire.Binding {

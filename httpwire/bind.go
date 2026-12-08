@@ -40,7 +40,8 @@ type Call[P, Q, B, H any] struct {
 type Handler[P, Q, B, H, R any] func(context.Context, Call[P, Q, B, H]) (R, error)
 
 // None is a row's type where it declares none: a P, Q, B or H the row has
-// no Params, Query, Request or Headers for, and the R of a row with no Response (a 204).
+// no Params, Query, Request or Headers for, and the R of a row with no Response (a
+// 204 or a 202).
 type None struct{}
 
 // Status is the answer of a JSON row that declares Successes: one of the

@@ -32,6 +32,7 @@ func passingCases(t testing.TB) []httpwiretest.Case {
 		{Row: "probe.make", Request: post},
 		{Row: "probe.make", Request: request(t, http.MethodPost, "/api/probe?again", "")},
 		{Row: "probe.drop", Request: request(t, http.MethodDelete, "/api/probe", "")},
+		{Row: "probe.queue", Request: request(t, http.MethodPost, "/api/probe/queue", "")},
 		{Row: "probe.file", Request: request(t, http.MethodGet, "/api/probe/file", "")},
 		{Row: "probe.away", Request: request(t, http.MethodGet, "/api/probe/away", "")},
 		{Row: "probe.get", Request: request(t, http.MethodGet, "/api/probe?dated", "")},
@@ -107,6 +108,14 @@ func TestContractFailsAnAnswerOutsideItsShapes(t *testing.T) {
 		"a body on a bodiless status": {
 			key: "DELETE /api/probe", row: "probe.drop", check: "/api/probe",
 			s: script{status: http.StatusNoContent, body: "x", noJSONC: true}, want: []string{"body"},
+		},
+		"a body on a bodiless 202": {
+			key: "POST /api/probe/queue", row: "probe.queue", check: "/api/probe/queue",
+			s: script{status: http.StatusAccepted, body: "x", noJSONC: true}, want: []string{"body"},
+		},
+		"an empty 201 on a row whose 201 has a body": {
+			key: "POST /api/probe", row: "probe.make", check: "/api/probe",
+			s: script{status: http.StatusCreated, noJSONC: true}, want: []string{"Content-Type"},
 		},
 		"an undeclared redirect status": {
 			key: "GET /api/probe/away", row: "probe.away", check: "/api/probe/away",

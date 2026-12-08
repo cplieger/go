@@ -41,7 +41,7 @@ type Endpoint struct {
 	Result string
 
 	// Successes are the success statuses the row answers besides Status. A
-	// JSON row's are a 2xx other than 205 with a Response or a 204 with none;
+	// JSON row's are a 2xx other than 205 with a Response, or a 204 or 202 with none;
 	// a Raw or Stream row's only a 204 with none; a Redirect row's other
 	// redirect statuses with none.
 	Successes []Success
@@ -110,7 +110,7 @@ type ReasonSet struct {
 
 // Success is one success status a row answers besides its primary one.
 type Success struct {
-	Response reflect.Type // nil is none (a 204)
+	Response reflect.Type // nil is none (a 204, or a JSON row's 202)
 	Status   int
 }
 
