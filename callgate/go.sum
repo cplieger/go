@@ -1,5 +1,5 @@
-github.com/cplieger/go/errcode v1.0.0-dev.1 h1:Ky5azCs1QfS2EcMTH35z3j9Ltckn84ZAUKhzYR2vZvc=
-github.com/cplieger/go/errcode v1.0.0-dev.1/go.mod h1:Nlix0YJ9gZH2HaZS/1XLrxyBIGNiGyF5wSBRXL87zSw=
+github.com/cplieger/go/errcode v1.0.0-dev.2 h1:hF01h02boBFOCpbxlibmA6ihaozk52NIbtFhQIegn/8=
+github.com/cplieger/go/errcode v1.0.0-dev.2/go.mod h1:Nlix0YJ9gZH2HaZS/1XLrxyBIGNiGyF5wSBRXL87zSw=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.1 h1:EDGGnO5IHNnCQfVi5R/Sue4XNDYLgxc5Fn8ORCgrtGY=
 github.com/cplieger/go/httpclient/v2 v2.0.0-dev.1/go.mod h1:BLnDE4CemSlSeaqH/cgRoEeK528ubwe4due7pWMHb9s=
 github.com/cplieger/go/masked v1.0.0 h1:CwTyrN8Vwak5nrHPAT65WNVOZw/PwrwT8VPFlclOgoA=
