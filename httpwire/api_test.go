@@ -214,6 +214,9 @@ func TestNewRefusesMissingOptions(t *testing.T) {
 		"a key rate with no limiter": {func(_ *testing.T, c *apiCase) {
 			c.opts["keyRate"] = httpwire.WithKeyRate(nil)
 		}, []string{"WithKeyRate needs a limiter"}},
+		"a key rate with a typed nil limiter": {func(_ *testing.T, c *apiCase) {
+			c.opts["keyRate"] = httpwire.WithKeyRate((*httpserver.KeyedRateLimiter)(nil))
+		}, []string{"WithKeyRate needs a limiter"}},
 		"no hold": {func(_ *testing.T, c *apiCase) { delete(c.opts, "hold") }, []string{
 			`row "events.wait": a Held row needs WithHold`,
 			`row "jobs.start": a Keyed row needs WithHold`,

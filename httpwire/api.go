@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/textproto"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -182,7 +183,7 @@ func (a *API) rowHandler(ep *Endpoint, b *Binding) http.Handler {
 	}
 	h = a.admit(ep, a.expected(ep, h))
 	if isWrite(ep.Method) {
-		h = httpserver.CrossOrigin(h, a.table.Catalog.Responder())
+		h = httpserver.CrossOrigin(h, httpserver.ErrorResponder(a.table.Catalog.Responder()))
 	}
 	if ep.Kind == Raw {
 		h = a.http11(h)
@@ -794,13 +795,26 @@ func (c *newChecker) guardCodes() {
 
 func (c *newChecker) keyRate() {
 	switch o := c.o; {
-	case o.keyRateSet && o.keyRate == nil:
+	case o.keyRateSet && nilLimiter(o.keyRate):
 		c.fail("WithKeyRate needs a limiter")
 	case !o.keyRateSet:
 		if ep := c.firstRow(func(ep *Endpoint) bool { return admitsKey(ep.Access.Class) }); ep != nil {
 			c.fail("row %q: a row whose class admits a key needs WithKeyRate", ep.Name)
 		}
 	}
+}
+
+// nilLimiter is whether l is nil or a typed nil, whose Take would panic on
+// the first key request.
+func nilLimiter(l KeyLimiter) bool {
+	if l == nil {
+		return true
+	}
+	switch v := reflect.ValueOf(l); v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Func, reflect.Chan, reflect.Slice, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
 }
 
 func (c *newChecker) rowOptions(ep *Endpoint) {

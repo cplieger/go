@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -374,6 +375,20 @@ func TestKeyRate(t *testing.T) {
 			t.Errorf("the admitted request answered %d", rec.Code)
 		}
 	})
+	t.Run("any limiter with Take", func(t *testing.T) {
+		o := keyRateCase(t, time.Hour)
+		l := &takeOnce{}
+		o.opts["keyRate"] = httpwire.WithKeyRate(l)
+		api := o.mustBuild(t)
+		answer(api, request(http.MethodGet, "/api/jobs/one", "", "X-Key", "k1"))
+		rec := answer(api, request(http.MethodGet, "/api/jobs/one", "", "X-Key", "k1"))
+		if env := envelopeOf(t, rec); rec.Code != http.StatusTooManyRequests || env.Code != "rate_limited" || rec.Header().Get("Retry-After") != "2" {
+			t.Errorf("answer %d %s Retry-After %q, want 429 rate_limited 2", rec.Code, env.Code, rec.Header().Get("Retry-After"))
+		}
+		if !slices.Equal(l.keys, []string{"k1", "k1"}) {
+			t.Errorf("Take saw %q, want the admitted key twice", l.keys)
+		}
+	})
 	t.Run("the rate comes before decoding", func(t *testing.T) {
 		o := keyRateCase(t, time.Hour)
 		api := o.mustBuild(t)
@@ -428,4 +443,14 @@ func TestHeldRowRunsThroughHold(t *testing.T) {
 			t.Errorf("held %d times", *held)
 		}
 	})
+}
+
+// takeOnce admits each key's first request and refuses the rest for two
+// seconds.
+type takeOnce struct{ keys []string }
+
+func (l *takeOnce) Take(key string) (time.Duration, bool) {
+	seen := slices.Contains(l.keys, key)
+	l.keys = append(l.keys, key)
+	return 2 * time.Second, !seen
 }

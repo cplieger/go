@@ -446,11 +446,15 @@ func boundUpstream(u *Upstream) (out *Upstream, ok bool) {
 	return out, true
 }
 
-// Responder adapts WriteError to httpserver's ErrorResponder, for the
-// listener's own writers (host policy, SPA, not found): the catalog's status
+// ErrorResponder writes one refusal. It has the shape of httpserver's
+// ErrorResponder, so an app converts it for the listener's own writers
+// (host policy, SPA, not found).
+type ErrorResponder func(w http.ResponseWriter, r *http.Request, status int, code httpserver.ErrorCode, msg string)
+
+// Responder adapts WriteError to an ErrorResponder: the catalog's status
 // replaces the one the caller passes, and a code missing from the catalog
 // answers internal_error.
-func (c *Catalog) Responder() httpserver.ErrorResponder {
+func (c *Catalog) Responder() ErrorResponder {
 	return func(w http.ResponseWriter, r *http.Request, _ int, code httpserver.ErrorCode, msg string) {
 		c.WriteError(w, r, &Error{Code: code, Message: msg})
 	}

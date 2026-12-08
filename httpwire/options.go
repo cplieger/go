@@ -3,8 +3,8 @@ package httpwire
 import (
 	"log/slog"
 	"net/http"
+	"time"
 
-	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/sealed"
 )
 
@@ -14,7 +14,7 @@ type Option func(*options)
 type options struct {
 	guard       Guard
 	feed        feedPosition
-	keyRate     *httpserver.KeyedRateLimiter
+	keyRate     KeyLimiter
 	cursorOwner func(Principal) string
 	hold        func(*http.Request) (release func(), refusal *Error)
 	floor       *ClientFloor
@@ -63,10 +63,16 @@ func WithCursorOwner(fn func(Principal) string) Option {
 	return func(o *options) { o.cursorOwner = fn }
 }
 
+// KeyLimiter spends one token of a key's bucket, or answers how long until
+// one is back. httpserver's KeyedRateLimiter is one.
+type KeyLimiter interface {
+	Take(key string) (wait time.Duration, ok bool)
+}
+
 // WithKeyRate takes one token from l per admitted key principal, under its
 // credential. New requires it when a row's class admits a key, and refuses
 // a nil l.
-func WithKeyRate(l *httpserver.KeyedRateLimiter) Option {
+func WithKeyRate(l KeyLimiter) Option {
 	return func(o *options) { o.keyRate, o.keyRateSet = l, true }
 }
 
