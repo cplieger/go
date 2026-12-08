@@ -428,9 +428,10 @@ func TestDegradedStartOnAMarkerThisUserCannotOpen(t *testing.T) {
 	l, buf := jsonLog()
 	st := NewStatus(WithLogger(l), WithMarker(p))
 	got := withMsg(t, buf, msgMarkerDegraded)
-	if !st.mirror.degraded || len(got) != 1 || got[0]["error"] != denied.Error() {
-		t.Fatalf("degraded = %v, lines %v; want one %q with error %q", st.mirror.degraded, got, msgMarkerDegraded, denied)
+	if want := errnoText(t, denied); !st.mirror.degraded || len(got) != 1 || got[0]["reason"] != want {
+		t.Fatalf("degraded = %v, lines %v; want one %q with reason %q", st.mirror.degraded, got, msgMarkerDegraded, want)
 	}
+	assertNoPathAttrs(t, msgMarkerDegraded, got[0], p)
 	old := time.Now().Add(-2 * time.Hour)
 	if err := os.Chtimes(p, old, old); err != nil {
 		t.Fatal(err)

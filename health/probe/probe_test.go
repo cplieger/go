@@ -676,7 +676,7 @@ func withInterimThenSuccess(t *testing.T, interim int) *closeTracker {
 // closes it.
 type closeTracker struct{ closed atomic.Bool }
 
-func (b *closeTracker) Read([]byte) (int, error) { return 0, io.EOF }
+func (*closeTracker) Read([]byte) (int, error) { return 0, io.EOF }
 
 func (b *closeTracker) Close() error {
 	b.closed.Store(true)
