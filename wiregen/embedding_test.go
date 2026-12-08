@@ -30,9 +30,7 @@ func ifaceBody(out, name string) string {
 }
 
 func TestEmbeddedStructFlatten(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.WithEmbedding]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "id: number;") {
@@ -90,6 +88,19 @@ func TestDirectFieldWins(t *testing.T) {
 	// Direct field at depth 0 wins over embedded at depth 1.
 	if !strings.Contains(out, "name: string") {
 		t.Errorf("direct field should win, got:\n%s", out)
+	}
+}
+
+// TestShadowedFieldTypeNotReached: encoding/json drops a promoted field a
+// shallower one of its name shadows, so its type never crosses the wire and
+// is neither emitted nor checked: Opaque's any member would be refused.
+func TestShadowedFieldTypeNotReached(t *testing.T) {
+	out := mustGen(t, edgesReg(wiregen.TypeRef[edges.ShadowsBase]()).typesFile)
+	if !strings.Contains(ifaceBody(out, "ShadowsBase"), "detail: string;") {
+		t.Errorf("ShadowsBase's own detail should win, got:\n%s", out)
+	}
+	if strings.Contains(out, "Opaque") {
+		t.Errorf("the shadowed field's type Opaque is emitted:\n%s", out)
 	}
 }
 

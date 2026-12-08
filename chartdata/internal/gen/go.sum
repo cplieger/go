@@ -1,5 +1,3 @@
-github.com/cplieger/go/errcode v1.0.0-dev.1 h1:Ky5azCs1QfS2EcMTH35z3j9Ltckn84ZAUKhzYR2vZvc=
-github.com/cplieger/go/errcode v1.0.0-dev.1/go.mod h1:Nlix0YJ9gZH2HaZS/1XLrxyBIGNiGyF5wSBRXL87zSw=
 github.com/cplieger/go/filesafe v1.3.0-dev.1 h1:WzYqbiFbzgGuIfRRtS6pzO5Ar88XWx8ajjrPqH5cYbM=
 github.com/cplieger/go/filesafe v1.3.0-dev.1/go.mod h1:ji4TnJD8S8kgKelJlCQxlHyX0UXQGTW1ylSBqH5xqhI=
 github.com/cplieger/go/httpserver/v2 v2.0.0-dev.16 h1:cY0c40shHSwzcNFfA/WSATVvnwyLWjCJGRD2ro6qiCs=

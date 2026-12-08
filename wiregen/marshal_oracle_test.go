@@ -29,11 +29,9 @@ var oracleSpecimens = []any{
 	&basic.HasBytes{},
 	&basic.HasOmitzero{},
 	&basic.HasJSONString{},
-	&basic.HasCustomMapped{},
 	&basic.HasTime{},
 	&basic.HasRaw{},
 	&basic.HasMap{},
-	&basic.CustomID{},
 	&basic.Base{},
 	&basic.WithEmbedding{},
 	// edges
@@ -149,8 +147,8 @@ func checkJSONShape(t *testing.T, instance, wn string, fi *fieldInfo, v any) {
 		}
 	}
 	switch fi.Kind {
-	case kindRaw, kindMapped:
-		// any JSON value, or the consumer's own wire form
+	case kindRaw:
+		// any JSON value
 	case kindSlice:
 		_, ok := v.([]any)
 		kind("array ("+fi.TSType+")", ok)

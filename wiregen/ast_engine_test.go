@@ -59,19 +59,6 @@ func TestFieldDoc_scopedToDeclaringField(t *testing.T) {
 		"export interface Beta {\n  /** BetaPathDoc marks beta. */\n  path: string;\n}")
 }
 
-// TestTypeKey_fullyQualifiesNamedType pins that typeKey returns the full
-// "pkgpath.Name" for a named type with a package: a mapping keyed by the
-// SHORT name must therefore NOT match, so the field is refused as unmapped.
-func TestTypeKey_fullyQualifiesNamedType(t *testing.T) {
-	r := &Registry{}
-	r.Types = []Type{{PkgPath: basicPkg, Name: "HasCustomMapped"}}
-	r.Mappings = map[string]Mapping{"CustomID": {TS: "ShortMapped"}}
-	_, err := r.typesFile(t.Context())
-	if err == nil || !strings.Contains(err.Error(), basicPkg+".HasCustomMapped.ID: struct "+basicPkg+".CustomID is neither registered nor mapped") {
-		t.Errorf("a short-keyed mapping matched or the refusal is missing: %v", err)
-	}
-}
-
 // TestPackagesError_formatsErrorsWithAndWithoutPosition pins how packagesError
 // assembles a load/type-error message: an error carrying a source position is
 // rendered "wiregen: package <path>: <pos>: <msg>" (the position lets a
@@ -241,33 +228,45 @@ func TestCommentToJSDoc_dropsToolDirectives(t *testing.T) {
 	}
 }
 
-// TestSplitFileEnumOrder pins an enum split over two files to file-name
-// order, then offset, whatever order the files were parsed in: go list sorts
+// TestSplitFileEnumOrder pins an enum split over two files to physical file
+// name, then offset, whatever order the files were parsed in: go list sorts
 // a package's files by name, but go/packages parses them concurrently, so
-// raw token.Pos order follows whichever file the file set took first.
+// raw token.Pos order follows whichever file the file set took first. A
+// //line directive renames a position, so ordering by it would move a
+// constant by the name it gives, or by the checkout's directory when that
+// name is absolute.
 func TestSplitFileEnumOrder(t *testing.T) {
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, f := range []struct{ name, src string }{
-		{"/p/b.go", "package p\n\nconst (\n\tB1 Kind = \"b1\"\n\tB2 Kind = \"b2\"\n)\n"},
-		{"/p/a.go", "package p\n\ntype Kind string\n\nconst A Kind = \"a\"\n"},
+	for _, c := range []struct{ dir, directive string }{
+		{"/p", ""},
+		{"/p", "//line z.go:1\n"},
+		{"/a/repo", "//line /m/generated.go:1\n"},
+		{"/z/repo", "//line /m/generated.go:1\n"},
 	} {
-		af, err := parser.ParseFile(fset, f.name, f.src, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, af)
-	}
-	tp, err := (&types.Config{}).Check("p", fset, files, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkg := &packages.Package{PkgPath: "p", Fset: fset, Types: tp, CompiledGoFiles: []string{"/p/a.go", "/p/b.go"}}
-	names, _, err := enumMembers(EnumRef{Type: Type{PkgPath: "p", Name: "Kind"}}, pkg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"a", "b1", "b2"}; !slices.Equal(names, want) {
-		t.Errorf("members = %v, want %v", names, want)
+		t.Run(c.dir+" "+strings.TrimSpace(c.directive), func(t *testing.T) {
+			fset := token.NewFileSet()
+			var files []*ast.File
+			for _, f := range []struct{ name, src string }{
+				{c.dir + "/b.go", "package p\n\nconst (\n\tB1 Kind = \"b1\"\n\tB2 Kind = \"b2\"\n)\n"},
+				{c.dir + "/a.go", "package p\n\ntype Kind string\n\n" + c.directive + "const A Kind = \"a\"\n"},
+			} {
+				af, err := parser.ParseFile(fset, f.name, f.src, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files = append(files, af)
+			}
+			tp, err := (&types.Config{}).Check("p", fset, files, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pkg := &packages.Package{PkgPath: "p", Fset: fset, Types: tp, CompiledGoFiles: []string{c.dir + "/a.go", c.dir + "/b.go"}}
+			names, _, err := enumMembers(EnumRef{Type: Type{PkgPath: "p", Name: "Kind"}}, pkg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"a", "b1", "b2"}; !slices.Equal(names, want) {
+				t.Errorf("members = %v, want %v", names, want)
+			}
+		})
 	}
 }

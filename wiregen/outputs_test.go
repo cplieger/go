@@ -5,13 +5,14 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/basic"
-	"github.com/cplieger/go/wiregen/v3/testdata/enums"
 )
 
 // Two outputs at one path, however spelled, are refused before anything is
@@ -22,15 +23,6 @@ func TestGenerate_RefusesOutputCollisions(t *testing.T) {
 		opts func(t *testing.T, dir string) []wiregen.Option
 		want string
 	}{
-		{"types and decoders", func(*testing.T, string) []wiregen.Option {
-			return []wiregen.Option{wiregen.WithTypesFile("same.ts"), wiregen.WithDecodersFile("same.ts")}
-		}, "the types and decoders files"},
-		{"validators onto types", func(*testing.T, string) []wiregen.Option {
-			return []wiregen.Option{wiregen.WithValidatorsFile("types.gen.ts")}
-		}, "the types and validators files"},
-		{"a lexical alias", func(*testing.T, string) []wiregen.Option {
-			return []wiregen.Option{wiregen.WithDecodersFile("a/../types.gen.ts")}
-		}, "the types and decoders files"},
 		{"an OpenAPI path onto a TS file", func(t *testing.T, dir string) []wiregen.Option {
 			return []wiregen.Option{wiregen.WithOpenAPIFiles(filepath.Join(dir, "types.gen.ts"))}
 		}, "the types and openapi files"},
@@ -57,32 +49,20 @@ func TestGenerate_RefusesOutputCollisions(t *testing.T) {
 			}
 			return []wiregen.Option{wiregen.WithOpenAPIFiles(filepath.Join(dir, "a", "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "types.gen.ts")}
 		}, "the types and openapi files"},
-		{"a TS name through a symlink inside the TS directory", func(t *testing.T, dir string) []wiregen.Option {
-			if err := os.Symlink(".", filepath.Join(dir, "alias")); err != nil {
-				t.Fatal(err)
-			}
-			return []wiregen.Option{wiregen.WithDecodersFile("alias/types.gen.ts")}
-		}, "the types and decoders files"},
-		{"two names differing only in case", func(*testing.T, string) []wiregen.Option {
-			return []wiregen.Option{wiregen.WithDecodersFile("Types.gen.ts")}
-		}, "the types and decoders files"},
+		{"an OpenAPI name differing only in case", func(t *testing.T, dir string) []wiregen.Option {
+			return []wiregen.Option{wiregen.WithOpenAPIFiles(filepath.Join(dir, "Types.gen.ts"))}
+		}, "the types and openapi files"},
 		{"a case variant of an existing file", func(t *testing.T, dir string) []wiregen.Option {
 			writeFile(t, filepath.Join(dir, "types.gen.ts"), "old")
-			return []wiregen.Option{wiregen.WithDecodersFile("Types.gen.ts")}
-		}, "the types and decoders files"},
-		{"a case variant of an existing directory", func(t *testing.T, dir string) []wiregen.Option {
-			if err := os.Mkdir(filepath.Join(dir, "gen"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			return []wiregen.Option{wiregen.WithTypesFile("gen/types.gen.ts"), wiregen.WithDecodersFile("Gen/types.gen.ts")}
-		}, "the types and decoders files"},
+			return []wiregen.Option{wiregen.WithOpenAPIFiles(filepath.Join(dir, "Types.gen.ts"))}
+		}, "the types and openapi files"},
 		{"a hard link to an existing file", func(t *testing.T, dir string) []wiregen.Option {
 			writeFile(t, filepath.Join(dir, "types.gen.ts"), "old")
-			if err := os.Link(filepath.Join(dir, "types.gen.ts"), filepath.Join(dir, "link.ts")); err != nil {
+			if err := os.Link(filepath.Join(dir, "types.gen.ts"), filepath.Join(dir, "link.json")); err != nil {
 				t.Fatal(err)
 			}
-			return []wiregen.Option{wiregen.WithDecodersFile("link.ts")}
-		}, "the types and decoders files"},
+			return []wiregen.Option{wiregen.WithOpenAPIFiles(filepath.Join(dir, "link.json"))}
+		}, "the types and openapi files"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -147,21 +127,12 @@ func TestGenerate_RefusesIdentifierCollisions(t *testing.T) {
 		setup func(r *testRegistry)
 		want  string
 	}{
-		{"two types renamed alike", func(r *testRegistry) {
-			r.Types = append(r.Types, wiregen.TypeRef[basic.User]())
-			r.TSNameOverride = map[string]string{"User": "Address"}
-		}, "type github.com/cplieger/go/wiregen/v3/testdata/basic.Address and type github.com/cplieger/go/wiregen/v3/testdata/basic.User both emit the TS identifier Address"},
-		{"an enum renamed onto a type", func(r *testRegistry) {
-			r.Enums = []wiregen.EnumRef{wiregen.TextEnum[enums.Level]()}
-			r.EnumTSNameOverride = map[string]string{"Level": "Address"}
-		}, "type github.com/cplieger/go/wiregen/v3/testdata/basic.Address and enum github.com/cplieger/go/wiregen/v3/testdata/enums.Level both emit the TS identifier Address"},
-		{"a type renamed onto a decoder", func(r *testRegistry) {
-			r.Types = append(r.Types, wiregen.TypeRef[basic.User]())
-			r.TSNameOverride = map[string]string{"User": "decodeAddress"}
-		}, "both emit the TS identifier decodeAddress"},
-		{"a type renamed onto a validators export", func(r *testRegistry) {
-			r.TSNameOverride = map[string]string{"Address": "asObject"}
-		}, "the validators module and type github.com/cplieger/go/wiregen/v3/testdata/basic.Address"},
+		{"a type named as another's decoder", func(r *testRegistry) {
+			r.Types = append(r.Types, wiregen.Type{PkgPath: clashPkg, Name: "decodeAddress"})
+		}, "type github.com/cplieger/go/wiregen/v3/testdata/basic.Address and type " + clashPkg + ".decodeAddress both emit the TS identifier decodeAddress"},
+		{"a type named as a validators export", func(r *testRegistry) {
+			r.Types = append(r.Types, wiregen.Type{PkgPath: clashPkg, Name: "asObject"})
+		}, "the validators module and type " + clashPkg + ".asObject both emit the TS identifier asObject"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -171,6 +142,65 @@ func TestGenerate_RefusesIdentifierCollisions(t *testing.T) {
 			err := generateErr(t, r)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("Generate = %v, want a refusal containing %q", err, c.want)
+			}
+		})
+	}
+}
+
+// TestFixedOutputs: each TS output has one fixed name in the TS directory,
+// opens with the fixed header and imports the others by their relative .js
+// specifier, which TypeScript's nodenext and bundler resolution map to the
+// .ts file; the client calls the one transport, @cplieger/reactive/fetch.
+func TestFixedOutputs(t *testing.T) {
+	r := fullReg(t)
+	r.Constants = []wiregen.Const{{TSName: "LIMIT", Value: 1}}
+	r.opts = append(r.opts, wiregen.WithArbitraries(true))
+	dir := t.TempDir()
+	if err := r.generate(t.Context(), dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	const header = "// Code generated by wiregen. DO NOT EDIT.\n\n"
+	outputs := map[string][]string{
+		"types.gen.ts":       nil,
+		"validators.gen.ts":  nil,
+		"decoders.gen.ts":    {"./validators.gen.js", "./types.gen.js"},
+		"events.gen.ts":      {"./decoders.gen.js", "./types.gen.js", "./validators.gen.js"},
+		"constants.gen.ts":   nil,
+		"client.gen.ts":      {"@cplieger/reactive/fetch", "./decoders.gen.js", "./types.gen.js"},
+		"arbitraries.gen.ts": {"fast-check", "./types.gen.js"},
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := slices.Sorted(maps.Keys(outputs)); !slices.Equal(names, want) {
+		t.Errorf("the TS directory holds %v, want %v", names, want)
+	}
+	from := regexp.MustCompile(`(?m)^(?:import|export)\b[^;]*\bfrom "([^"]+)";$`)
+	for file, imports := range outputs {
+		t.Run(file, func(t *testing.T) {
+			b, err := os.ReadFile(filepath.Join(dir, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(b), header) {
+				t.Errorf("%s opens with %q, want the fixed header", file, firstLines(string(b), 2))
+			}
+			got := map[string]bool{}
+			for _, m := range from.FindAllStringSubmatch(string(b), -1) {
+				got[m[1]] = true
+				if _, ok := outputs[strings.TrimPrefix(strings.TrimSuffix(m[1], ".js"), "./")+".ts"]; strings.HasPrefix(m[1], ".") && !ok {
+					t.Errorf("%s imports %q, which is no generated module's relative specifier", file, m[1])
+				}
+			}
+			for _, want := range imports {
+				if !got[want] {
+					t.Errorf("%s does not import %q; it imports %v", file, want, slices.Sorted(maps.Keys(got)))
+				}
 			}
 		})
 	}

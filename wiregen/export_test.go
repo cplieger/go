@@ -1,9 +1,11 @@
 package wiregen
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,9 +17,10 @@ import (
 // a load runs the go command: reusing a load per root set and target keeps
 // the race run inside go test's default timeout. Only the last loadsKept
 // loads stay, because every kept load holds a type-checked package graph and
-// keeping all of them ran a Windows runner's race binary out of memory. The
-// tests run serially, so nearly every reuse is of a recent load. A cancelled
-// context still loads, so the cancellation tests see the real error.
+// keeping all of them ran a Windows runner's race binary out of memory. An
+// unset GOOS or GOARCH is the test binary's own, so a test pinning that
+// target shares the default load. A cancelled context still loads, so the
+// cancellation tests see the real error.
 const loadsKept = 8
 
 func init() {
@@ -32,7 +35,7 @@ func init() {
 		if ctx.Err() != nil {
 			return load(ctx, paths)
 		}
-		key := os.Getenv("GOOS") + "/" + os.Getenv("GOARCH") + "\x00" + strings.Join(paths, "\x00")
+		key := cmp.Or(os.Getenv("GOOS"), runtime.GOOS) + "/" + cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH) + "\x00" + strings.Join(paths, "\x00")
 		mu.Lock()
 		i := slices.IndexFunc(recent, func(k kept) bool { return k.key == key })
 		var k kept
@@ -51,24 +54,13 @@ func init() {
 	}
 }
 
-// CheckBetween is Check with between run after the render and before the
-// comparison with the files on disk.
-func CheckBetween(ctx context.Context, r *Registry, between func(), opts ...Option) ([]Drift, error) {
-	g, files, err := r.render(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	between()
-	return g.drift(ctx, files)
-}
-
 // RenderFile renders one generated file in memory, exactly as Generate would
 // write it: role is types, decoders, validators, events, constants, client,
 // arbitraries or openapi. The TS directory defaults to ".", the arbitraries
 // file is always rendered and the openapi role writes "openapi.json"; opts
 // override all three.
 func RenderFile(ctx context.Context, r *Registry, role string, opts ...Option) (string, error) {
-	defaults := []Option{WithTSDir("."), WithArbitrariesFile("arbitraries.gen.ts")}
+	defaults := []Option{WithTSDir("."), WithArbitraries(true)}
 	if role == "openapi" {
 		defaults = append(defaults, WithOpenAPIFiles("openapi.json"))
 	}

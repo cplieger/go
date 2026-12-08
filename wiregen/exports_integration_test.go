@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sse/v2/feedwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 )
 
 // clientExports is what a node run reads from a generated table client: the
@@ -29,9 +30,13 @@ type clientExports struct {
 	FeedVersion   int                       `json:"FEED_VERSION"`
 }
 
+// errorCodeEntry is an ERROR_CODES entry, the shape @cplieger/httpwire's
+// ErrorCodeSpec requires.
 type errorCodeEntry struct {
 	Remediation string `json:"remediation"`
 	Status      int    `json:"status"`
+	NoEffect    bool   `json:"noEffect"`
+	PreLookup   bool   `json:"preLookup"`
 }
 
 const exportsMain = `import * as c from "./client.gen.ts";
@@ -106,8 +111,8 @@ func TestKindsSourcesChanges(t *testing.T) {
 	}
 	t.Run("a type named KINDS refused", func(t *testing.T) {
 		r := tableRegistry(t, derivedTable(t))
-		r.TSNameOverride = map[string]string{"Note": "KINDS"}
-		requireGenerateError(t, r, "the client module and type github.com/cplieger/go/wiregen/v3/testdata/table.Note both emit the TS identifier KINDS")
+		r.Types = append(r.Types, wiregen.TypeRef[clash.KINDS]())
+		requireGenerateError(t, r, "the client module and type "+clashPkg+".KINDS both emit the TS identifier KINDS")
 	})
 }
 
@@ -121,7 +126,7 @@ func TestErrorCodesExport(t *testing.T) {
 			if !ok {
 				t.Fatalf("the catalog has no %s", code)
 			}
-			want[string(code)] = errorCodeEntry{Status: spec.Status, Remediation: spec.Remediation}
+			want[string(code)] = errorCodeEntry{Status: spec.Status, Remediation: spec.Remediation, NoEffect: spec.NoEffect, PreLookup: d.Catalog.PreLookup(code)}
 		}
 	}
 	if !maps.Equal(got.ErrorCodes, want) {
@@ -145,9 +150,6 @@ func TestWireVersionConstant(t *testing.T) {
 	if want == "" || got.WireVersion != want {
 		t.Errorf("WIRE_VERSION = %q, want httpwire.WireVersion of the written document, %q", got.WireVersion, want)
 	}
-	if v := wiregen.WireVersion(doc); v != want {
-		t.Errorf("wiregen.WireVersion = %q, want %q", v, want)
-	}
 }
 
 func TestFeedVersionConstant(t *testing.T) {
@@ -155,22 +157,28 @@ func TestFeedVersionConstant(t *testing.T) {
 	if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
 		t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
 	}
-	t.Run("no events.stream row", func(t *testing.T) {
-		got, _, _ := tableExports(t, derivedTable(t, dropRow("events.stream")))
+	t.Run("a Feed row of another name", func(t *testing.T) {
+		got, _, _ := tableExports(t, derivedTable(t, renameRow("events.stream", "changes.watch")))
+		if !slices.Contains(got.Names, "FEED_VERSION") || got.FeedVersion != feedwire.Version {
+			t.Errorf("FEED_VERSION = %d (exported: %v), want feedwire.Version %d", got.FeedVersion, slices.Contains(got.Names, "FEED_VERSION"), feedwire.Version)
+		}
+	})
+	t.Run("an unmarked events.stream", func(t *testing.T) {
+		got, _, _ := tableExports(t, derivedTable(t, unmarkFeed))
 		if slices.Contains(got.Names, "FEED_VERSION") {
-			t.Errorf("a table with no events.stream row exports FEED_VERSION %d", got.FeedVersion)
+			t.Errorf("a table with no Feed row exports FEED_VERSION %d", got.FeedVersion)
 		}
 		if !slices.Contains(got.Names, "WIRE_VERSION") {
-			t.Error("a table with no events.stream row exports no WIRE_VERSION")
+			t.Error("a table with no Feed row exports no WIRE_VERSION")
 		}
 	})
 }
 
 // CHANGES lists the client's read rows by operationId, whatever order the
-// table declares them in, and leaves out a DocumentOnly row.
-func TestChangesSortedAndVisible(t *testing.T) {
-	forward := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource)).clientFile)
-	reversed := mustGen(t, tableRegistry(t, derivedTable(t, withSecondSource, func(tbl *httpwire.Table) {
+// table declares them in.
+func TestChangesSorted(t *testing.T) {
+	forward := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.list"), withSecondSource)).clientFile)
+	reversed := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.list"), withSecondSource, func(tbl *httpwire.Table) {
 		slices.Reverse(tbl.Endpoints)
 	})).clientFile)
 	if forward != reversed {
@@ -178,11 +186,6 @@ func TestChangesSortedAndVisible(t *testing.T) {
 	}
 	if got, want := changesBlock(forward), "  \"notes.list\": [\"notes\"],\n  \"notes.read\": [\"notes\", \"jobs\"],\n"; got != want {
 		t.Errorf("CHANGES =\n%s\nwant\n%s", got, want)
-	}
-	r := tableRegistry(t, derivedTable(t, withSecondSource))
-	r.DocumentOnly = []string{"notes.list"}
-	if got, want := changesBlock(mustGen(t, r.clientFile)), "  \"notes.read\": [\"notes\", \"jobs\"],\n"; got != want {
-		t.Errorf("CHANGES with notes.list hidden =\n%s\nwant\n%s", got, want)
 	}
 }
 

@@ -192,47 +192,6 @@ func TestUnion_RecursiveArbitraryCapped(t *testing.T) {
 	}
 }
 
-// TestOverrideKeys_UnknownKeyIsRefused pins that a misspelt override key is a
-// generation error naming every bad key, so a rename cannot be silently off.
-func TestOverrideKeys_UnknownKeyIsRefused(t *testing.T) {
-	r := unionReg()
-	r.TSNameOverride = map[string]string{"Holdr": "Box"}
-	r.PathNameOverride = map[string]string{"Shap": "shape"}
-	r.EnumTSNameOverride = map[string]string{"Knd": "K"}
-	_, err := r.typesFile(t.Context())
-	if err == nil {
-		t.Fatal("Generate accepted override keys that name nothing")
-	}
-	for _, want := range []string{`TSNameOverride["Holdr"]`, `PathNameOverride["Shap"]`, `EnumTSNameOverride["Knd"]`} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %s", err, want)
-		}
-	}
-}
-
-// TestOverrideKeys_KnownKeysAreAccepted pins the other side: keys naming a
-// registered type, a referenced union type and a registered enum pass.
-func TestOverrideKeys_KnownKeysAreAccepted(t *testing.T) {
-	r := unionReg()
-	r.TSNameOverride = map[string]string{"Holder": "Box"}
-	r.PathNameOverride = map[string]string{"Shape": "shape_v2"}
-	r.EnumTSNameOverride = map[string]string{"Kind": "ShapeKind"}
-	if _, err := r.typesFile(t.Context()); err != nil {
-		t.Fatalf("Generate refused override keys that name registered types: %v", err)
-	}
-}
-
-// TestMappings_UnreachedKeyIsRefused pins that a Mappings key no registered
-// type's field reaches is a generation error naming it.
-func TestMappings_UnreachedKeyIsRefused(t *testing.T) {
-	r := unionReg()
-	r.Mappings = map[string]wiregen.Mapping{"example.com/nowhere.Thing": {TS: "string"}}
-	_, err := r.typesFile(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "no registered type's field reaches") || !strings.Contains(err.Error(), `"example.com/nowhere.Thing"`) {
-		t.Fatalf("Generate = %v, want an error naming the unreached Mappings key", err)
-	}
-}
-
 // TestGenerate_NilRegistryOrContext pins the documented error in place of a
 // panic.
 func TestGenerate_NilRegistryOrContext(t *testing.T) {
@@ -269,6 +228,7 @@ func commandUnion() wiregen.Union {
 // TestGolden_UnionTypes pins the whole types file of the enum-tagged,
 // string-tagged and payload-typed unions.
 func TestGolden_UnionTypes(t *testing.T) {
+	pinGoldenTarget(t)
 	r := unionReg()
 	r.Unions = append(r.Unions, commandUnion())
 	goldenCompare(t, "testdata/golden/unions.gen.ts", mustGen(t, r.typesFile))
@@ -352,7 +312,7 @@ func TestUnion_PayloadOpenAPI(t *testing.T) {
 }
 
 func TestUnion_PayloadTypeReachedOnlyThroughPayload(t *testing.T) {
-	r := newTestRegistry(wiregen.WithTransportImport("./api-client.js"))
+	r := newTestRegistry()
 	u := commandUnion()
 	u.PayloadTypes["rename"] = wiregen.TypeRef[unions.Nested]()
 	r.Types = []wiregen.Type{wiregen.TypeRef[unions.Rename]()}
@@ -441,8 +401,7 @@ func TestUnion_PayloadTypeNotAStruct(t *testing.T) {
 	}
 }
 
-// A payload type with its own MarshalJSON is refused under its role, with
-// the one fix a role can take: Mappings cannot stand in for a payload type.
+// A payload type with its own MarshalJSON is refused under its role.
 func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 	r := newTestRegistry()
 	u := commandUnion()
@@ -450,8 +409,8 @@ func TestUnion_PayloadTypeWithAMarshaler(t *testing.T) {
 	r.Unions = []wiregen.Union{u}
 	err := r.generate(t.Context(), t.TempDir())
 	want := `github.com/cplieger/go/wiregen/v3/testdata/unions.Custom: is the union case "create" payload type, but implements json.Marshaler`
-	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "Mappings") {
-		t.Errorf("Generate() error = %v, want %q and no Mappings hint", err, want)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Generate() error = %v, want %q", err, want)
 	}
 }
 

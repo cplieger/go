@@ -10,48 +10,36 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 )
 
-// httpwireHooks resolves @cplieger/httpwire to httpwire-headers.ts beside
-// it, a copy of the installed package's headers.ts: node strips no types
-// under node_modules
-// (https://nodejs.org/api/typescript.html#type-stripping-in-dependencies),
-// and the formatters are all a client imports from the package.
-const httpwireHooks = `import { registerHooks } from "node:module";
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "@cplieger/httpwire") {
-      return { url: new URL("./httpwire-headers.ts", import.meta.url).href, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-});
-`
-
-// recordedClient generates r's client over the recording transport beside
-// main.ts and the installed package's formatters, runs main.ts under node
-// and answers the directory and node's output.
+// recordedClient is transportClient over the recording transport.
 func recordedClient(t *testing.T, r *testRegistry, main string, opts ...wiregen.Option) (string, string) {
 	t.Helper()
-	headers, err := os.ReadFile(filepath.Join(packages(t), "@cplieger", "httpwire", "src", "headers.ts"))
+	return transportClient(t, r, "api-client.ts", main, opts...)
+}
+
+// transportClient generates r's client over the testdata transport named
+// transport beside main.ts and the installed @cplieger packages, runs
+// main.ts under node and answers the directory and node's output.
+func transportClient(t *testing.T, r *testRegistry, transport, main string, opts ...wiregen.Option) (string, string) {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("testdata", "client", transport))
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport, err := os.ReadFile("testdata/client/api-client.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.opts = append(slices.Clone(r.opts), append([]wiregen.Option{wiregen.WithTransportImport("./api-client.ts")}, opts...)...)
+	r.opts = append(slices.Clone(r.opts), opts...)
 	dir := nodeModules(t, t.Context(), r, map[string]string{
-		"api-client.ts":       string(transport),
-		"decoders.gen.js":     "export * from \"./decoders.gen.ts\";\n",
-		"httpwire-headers.ts": string(headers),
-		"hooks.mjs":           httpwireHooks,
-		"main.ts":             main,
+		transport: string(src),
+		"main.ts": main,
 	})
-	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./hooks.mjs", "main.ts")...)
+	if err := os.MkdirAll(filepath.Join(dir, "node_modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(packages(t), "@cplieger"), filepath.Join(dir, "node_modules", "@cplieger")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "main.ts")...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -60,75 +48,112 @@ func recordedClient(t *testing.T, r *testRegistry, main string, opts ...wiregen.
 	return dir, string(out)
 }
 
-// keyedState is a pending ActionState as client-contract's "The action
-// state" declares it, with the attempt a Keyed call passes.
-const keyedState = `const binding = { wire: "0123456789abcdef", destination: "http://fixture.test", operation: "jobs.start", request: "d" };
-const state = {
-  key: "00000000-0000-4000-8000-000000000000", account: "acct", binding, revision: 3,
-  phase: "pending" as const, resends: 0, out: "send" as const, unknownSeen: false, retry: false,
-};
-const attempt = { state, request: { binding } };
+// keyMain calls Keyed and unkeyed rows with and without a key, after a
+// prelude that defines sends() and lastHeaders() over one transport, and
+// prints each result and the headers that went out.
+const keyMain = `import { jobsStart, jobsStartEndpoint, notesRead, notesSave } from "./client.gen.ts";
+const show = (r: { ok: boolean; status: number; failure?: string }): string => JSON.stringify({ ok: r.ok, status: r.status, failure: r.failure });
+const K = "00000000-0000-4000-8000-000000000000";
+const args = { body: { kind: "x" } };
+for (const key of ["AAAAAAAAAAAAAAAAAAAAAA", K, "k".repeat(255)]) {
+  console.log(show(await jobsStart(args, { key, expect: "acct" })), lastHeaders()?.get("Idempotency-Key") === '"' + key + '"', lastHeaders()?.get("Account-Expect"));
+}
+await jobsStart(args, { key: K, expect: "" });
+console.log(lastHeaders()?.get("Account-Expect"));
+await jobsStart(args, { key: K });
+console.log(lastHeaders()?.get("Account-Expect"));
+await notesRead({ id: "n1" }, { expect: "acct" });
+console.log(lastHeaders()?.get("Account-Expect"), lastHeaders()?.get("Idempotency-Key"));
+const before = sends();
+const save = { id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" };
+const refused = [
+  ["no key", () => jobsStart(args)],
+  ["an empty key", () => jobsStart(args, { key: "" })],
+  ["a 21-character key", () => jobsStart(args, { key: "A".repeat(21) })],
+  ["a 256-character key", () => jobsStart(args, { key: "k".repeat(256) })],
+  ["a key outside base64url", () => jobsStart(args, { key: "AAAAAAAAAAAAAAAAAAAAA+" })],
+  ["a key on an unkeyed write", () => notesSave(save, { key: K })],
+  ["a key on a read", () => notesRead({ id: "n1" }, { key: K })],
+  ["an expect no sf-string holds", () => jobsStart(args, { key: K, expect: "a\u0001" })],
+  ["setsAccount with replay", () => clientRequest({ ...jobsStartEndpoint.request(args)!, setsAccount: true }, jobsStartEndpoint.decode, { key: K })],
+  ["replay with a bytes body", () => clientRequest({ ...jobsStartEndpoint.request(args)!, body: { kind: "bytes", value: new Blob([]), type: "image/png" } }, jobsStartEndpoint.decode, { key: K })],
+];
+for (const [name, call] of refused) {
+  console.log(name, show(await call()));
+}
+console.log(sends() - before);
 `
 
-const keyedMain = `import { recorded, recordedOpts, respondWith } from "./api-client.ts";
-import { jobsStart, notesSave } from "./client.gen.ts";
-` + keyedState + `respondWith(() => ({ status: 202, body: { id: "j1" } }));
-console.log(JSON.stringify(await jobsStart({ body: { kind: "x" } }, { attempt })));
-console.log(JSON.stringify(recorded.at(-1)?.headers ?? null));
-console.log(recordedOpts.at(-1)?.attempt === attempt);
-console.log(JSON.stringify(await notesSave({ id: "..", body: { text: "t" }, ifMatch: "0123456789abcdef.7" }, { attempt })));
-console.log(JSON.stringify(await notesSave({ id: "n1", body: { text: "t" }, ifMatch: "W/x" }, { attempt })));
-console.log(recorded.length);
-respondWith(() => ({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.8" } }));
-console.log((await notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.7" }, { attempt })).ok);
-console.log(JSON.stringify(recorded.at(-1)?.headers));
-`
-
-// keyedSave makes notes.save Keyed too, so a Keyed row has a path argument
-// and a formatted tag that request() can refuse.
-func keyedSave(tbl *httpwire.Table) {
-	for i := range tbl.Endpoints {
-		if tbl.Endpoints[i].Name == "notes.save" {
-			tbl.Endpoints[i].Keyed = true
-		}
-	}
+// keyPreludes set up each testdata transport for keyMain: the recording
+// one answers from its responder, the fetch one through a stub fetch.
+var keyPreludes = map[string]string{
+	"api-client.ts": `import { clientRequest, json, marked, recorded, respondWith, sentHeaders } from "./api-client.ts";
+respondWith(() => marked(json({ status: 202, body: { id: "j1" } })));
+const sends = (): number => recorded.length;
+const lastHeaders = (): Headers | undefined => sentHeaders.at(-1);
+`,
+	"fetch-client.ts": `import { clientRequest, useFetch } from "./fetch-client.ts";
+// Each answer carries the Wire-Version a write was sent under, so it
+// counts as this API's whichever generated client sent it.
+const wireOf = (init?: RequestInit): string => new Headers(init?.headers).get("Wire-Version") ?? "0123456789abcdef";
+const sent: Headers[] = [];
+useFetch(async (_url, init) => {
+  sent.push(new Headers(init?.headers));
+  return new Response(JSON.stringify({ id: "j1" }), { status: 202, headers: { "Content-Type": "application/json", "Wire-Version": wireOf(init) } });
+});
+const sends = (): number => sent.length;
+const lastHeaders = (): Headers | undefined => sent.at(-1);
+`,
 }
 
-// TestKeyedRowSendsNoKey: a Keyed row's function takes the action's attempt
-// and no key, since Idempotency-Key is among the names the transport sets
-// from the attempt's state (client-contract rule 1); every result of a
-// keyed call names the attempt, a refused argument's invalid included.
-func TestKeyedRowSendsNoKey(t *testing.T) {
-	t.Run("the attempt", func(t *testing.T) {
-		_, out := recordedClient(t, tableRegistry(t, derivedTable(t, keyedSave)), keyedMain)
-		attempt := `"attempt":{"key":"00000000-0000-4000-8000-000000000000","binding":{"wire":"0123456789abcdef","destination":"http://fixture.test","operation":"jobs.start","request":"d"},"revision":3}`
-		invalid := `{"ok":false,"failure":"invalid","status":0,` + attempt + `}`
-		want := []string{
-			`{"ok":true,"status":202,"data":{"id":"j1"},"headers":{},` + attempt + `}`,
-			"null",
-			"true",
-			invalid, invalid, "1",
-			"true",
-			`{"If-Match":"\"0123456789abcdef.7\""}`,
-		}
-		if got := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); !slices.Equal(got, want) {
-			t.Errorf("node output:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-		}
-	})
+// TestKeyedRowSendsKey: a Keyed row's function sends opts.key as an
+// sf-string Idempotency-Key and opts.expect as Account-Expect; a Keyed call
+// without a well-formed key (22 to 255 base64url characters), an unkeyed
+// call with one, an expect no sf-string holds and a spec with both
+// setsAccount and replay are invalid with nothing sent (RFC 9651 3.3.3).
+func TestKeyedRowSendsKey(t *testing.T) {
+	invalid := ` {"ok":false,"status":0,"failure":"invalid"}`
+	want := []string{
+		`{"ok":true,"status":202} true "acct"`,
+		`{"ok":true,"status":202} true "acct"`,
+		`{"ok":true,"status":202} true "acct"`,
+		`""`,
+		"null",
+		`"acct" null`,
+		"no key" + invalid,
+		"an empty key" + invalid,
+		"a 21-character key" + invalid,
+		"a 256-character key" + invalid,
+		"a key outside base64url" + invalid,
+		"a key on an unkeyed write" + invalid,
+		"a key on a read" + invalid,
+		"an expect no sf-string holds" + invalid,
+		"setsAccount with replay" + invalid,
+		"replay with a bytes body" + invalid,
+		"0",
+	}
+	for _, transport := range transportFiles {
+		t.Run(transport, func(t *testing.T) {
+			_, out := transportClient(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.save"))), transport, keyPreludes[transport]+keyMain)
+			if got := strings.Split(strings.TrimSuffix(out, "\n"), "\n"); !slices.Equal(got, want) {
+				t.Errorf("node output:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		})
+	}
 	t.Run("the arguments", func(t *testing.T) {
-		client := mustGen(t, tableRegistry(t, derivedTable(t)).clientFile)
+		client := mustGen(t, tableRegistry(t, derivedTable(t, withRowsNamed("notes.save"))).clientFile)
 		for _, s := range []string{
 			"import { ifMatchHeader } from \"@cplieger/httpwire\";\n",
 			"  readonly ifMatch: string;\n",
 			"ifMatchHeader(args.ifMatch)",
-			"export function jobsStart(args: JobsStartArgs, opts: KeyedOpts): globalThis.Promise<KeyedResult<Job, JobsStartError, 202>> {\n",
+			"export function jobsStart(args: JobsStartArgs, opts?: ClientOpts): globalThis.Promise<ClientResult<Job, JobsStartError, 202>> {\n",
 		} {
 			if !strings.Contains(client, s) {
 				t.Errorf("the client holds no %q", s)
 			}
 		}
-		// ERROR_CODES' remediations still name the header; only the argument
-		// and the header request() set are gone.
+		// ERROR_CODES' remediations still name the header; no argument or
+		// request() header carries the key.
 		for _, s := range []string{"idempotencyKey", `headers["Idempotency-Key"]`} {
 			if strings.Contains(client, s) {
 				t.Errorf("the client still holds %q", s)
@@ -139,17 +164,21 @@ func TestKeyedRowSendsNoKey(t *testing.T) {
 		tscRefuses(t, httpwireProject(t, apiClientRegistry(t), map[string]string{
 			"api-client.ts": transportTS(t),
 			"main.ts": `import { jobsStart } from "./client.gen.js";
-` + keyedState + `export const r = jobsStart({ body: { kind: "x" }, idempotencyKey: "k1" }, { attempt });
+export const r = jobsStart({ body: { kind: "x" }, idempotencyKey: "k1" }, { key: "00000000-0000-4000-8000-000000000000" });
 `,
 		}), "idempotencyKey")
 	})
-	t.Run("no attempt", func(t *testing.T) {
-		tscRefuses(t, httpwireProject(t, apiClientRegistry(t), map[string]string{
+	t.Run("the options", func(t *testing.T) {
+		dir := httpwireProject(t, apiClientRegistry(t), map[string]string{
 			"api-client.ts": transportTS(t),
-			"main.ts": `import { jobsStart } from "./client.gen.js";
-export const r = jobsStart({ body: { kind: "x" } });
+			"main.ts": `import { jobsStart, notesSave, type ClientOpts } from "./client.gen.js";
+const opts: ClientOpts = { key: "00000000-0000-4000-8000-000000000000", expect: "acct" };
+export const r = [jobsStart({ body: { kind: "x" } }, opts), notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, { expect: "" })];
 `,
-		}), "Expected 2 arguments")
+		})
+		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
+			t.Errorf("tsc refused calls passing key and expect as strings: %v\n%s", err, out)
+		}
 	})
 	t.Run("no IfMatch row", func(t *testing.T) {
 		d := derivedTable(t, noFormatterRows)
@@ -159,42 +188,10 @@ export const r = jobsStart({ body: { kind: "x" } });
 	})
 }
 
-const expectMain = `import { recordedOpts, respondWith } from "./api-client.ts";
-import { notesRead } from "./client.gen.ts";
-respondWith(() => ({ status: 200, body: { id: "n1", text: "t", tag: "0123456789abcdef.1" } }));
-const expect = { account: "acct", generation: 2 };
-console.log((await notesRead({ id: "n1" }, { expect })).ok);
-console.log(recordedOpts.at(-1)?.expect === expect);
-`
-
-// TestClientOptsExpect: ClientOpts carries the expected account, which the
-// function hands the transport unchanged (client-contract "The expected
-// account": a write passes opts.expect, a read may).
-func TestClientOptsExpect(t *testing.T) {
-	t.Run("forwarded", func(t *testing.T) {
-		_, out := recordedClient(t, tableRegistry(t, derivedTable(t)), expectMain)
-		if out != "true\ntrue\n" {
-			t.Errorf("node output %q, want the read answered and expect forwarded as given", out)
-		}
-	})
-	t.Run("typed", func(t *testing.T) {
-		dir := httpwireProject(t, apiClientRegistry(t), map[string]string{
-			"api-client.ts": transportTS(t),
-			"main.ts": `import { notesSave } from "./client.gen.js";
-export const r = notesSave({ id: "n1", body: { text: "t" }, ifMatch: "0123456789abcdef.1" }, { expect: { account: "acct", generation: 0 } });
-`,
-		})
-		if out, err := tsc(t, dir, "-p", "tsconfig.json", "--noEmit"); err != nil {
-			t.Errorf("tsc refused a call passing expect: %v\n%s", err, out)
-		}
-	})
-}
-
 // apiClientRegistry is the fixture table's client over the recording
 // transport, for a type check against the installed packages.
 func apiClientRegistry(t *testing.T) *testRegistry {
 	t.Helper()
-	r := tableRegistry(t, derivedTable(t))
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.js"))
+	r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.save")))
 	return r
 }

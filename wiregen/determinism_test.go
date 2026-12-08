@@ -22,9 +22,7 @@ import (
 // of types, enums, decoder imports, union variants, SSE events, and constants.
 func TestGenerate_DeterministicAcrossRuns(t *testing.T) {
 	makeReg := func() *testRegistry {
-		r := newTestRegistry(
-			wiregen.WithValidatorsImport("./v.js"),
-		)
+		r := newTestRegistry()
 		r.Types = []wiregen.Type{
 			wiregen.TypeRef[basic.User](),
 			wiregen.TypeRef[basic.Address](),
@@ -87,9 +85,7 @@ func TestGenerate_DeterministicAcrossRuns(t *testing.T) {
 // the order types are registered in.
 func TestGenerateTypes_TypeOrderIndependent(t *testing.T) {
 	makeReg := func(types []wiregen.Type) *testRegistry {
-		r := newTestRegistry(
-			wiregen.WithValidatorsImport("./v.js"),
-		)
+		r := newTestRegistry()
 		r.Types = types
 		r.Enums = []wiregen.EnumRef{wiregen.StringEnum[basic.Status]()}
 		return r
@@ -112,9 +108,7 @@ func TestGenerateTypes_TypeOrderIndependent(t *testing.T) {
 // TestGenerateDecoders_TypeOrderIndependent: the decoder output (body + sorted
 // imports) does not depend on the order types are registered in.
 func TestGenerateDecoders_TypeOrderIndependent(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[basic.User](),
 		wiregen.TypeRef[basic.Address](),
@@ -125,9 +119,7 @@ func TestGenerateDecoders_TypeOrderIndependent(t *testing.T) {
 	baseline := mustGen(t, r.decodersFile)
 
 	for range 20 {
-		r2 := newTestRegistry(
-			wiregen.WithValidatorsImport("./v.js"),
-		)
+		r2 := newTestRegistry()
 		r2.Types = []wiregen.Type{
 			wiregen.TypeRef[basic.HasMap](),
 			wiregen.TypeRef[basic.HasBytes](),

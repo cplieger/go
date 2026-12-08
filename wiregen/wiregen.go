@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -60,9 +59,10 @@ type Const struct {
 }
 
 // Registry is the wire contract: the table, types, enums, unions and events
-// to generate from. Generate reads it and never modifies it. Every type a
-// row, an event or a union names is generated as if listed in
-// Types. A registry with no Table writes types only, and no client.
+// to generate from. Generate reads it and never modifies it. Every struct or
+// named map a row, an event, a union or a listed type reaches through its
+// fields, at any depth, is generated as if listed in Types. A registry with
+// no Table writes types only, and no client.
 type Registry struct {
 	// Table is an app's derived httpwire table (the result of
 	// httpwire.Derive): each row generates one
@@ -73,51 +73,14 @@ type Registry struct {
 	Table *httpwire.Table
 	// OpenAPI is the document's info and security schemes, read when
 	// [WithOpenAPIFiles] names an output.
-	OpenAPI OpenAPIInfo
-	// TSNameOverride renames a registered type's TS identifier, keyed by its
-	// bare Go name, an instantiation's derived name.
-	TSNameOverride map[string]string
-	// EnumTSNameOverride renames a registered enum's TS identifier, keyed by
-	// its bare Go name.
-	EnumTSNameOverride map[string]string
-	// PathNameOverride replaces the snake_case name a decoder's error paths
-	// use for a registered type, keyed by its bare Go name, an
-	// instantiation's derived name.
-	PathNameOverride map[string]string
-	// Mappings replaces wiregen's reading of a Go type, keyed by its
-	// importpath.Name, with the consumer's own TS type, decoder and schema. An
-	// instantiation's key is importpath.Name[args], or its generic's key.
-	//
-	// A key in any of the three override maps that names no registered type
-	// or enum, and a Mappings key no registered type's field reaches, is a
-	// generation error listing every such key, so a misspelt key cannot
-	// leave a rename or a mapping silently off.
-	Mappings  map[string]Mapping
+	OpenAPI   OpenAPIInfo
 	Enums     []EnumRef
 	Types     []Type
 	Unions    []Union
 	Constants []Const
-	// DocumentOnly names rows written into the OpenAPI document and left out
-	// of every TS file: no descriptor, function, ENDPOINTS, ERROR_CODES or
-	// CHANGES entry, type or event that only they reach, and no TS name
-	// claimed. A name that is no row is refused.
-	DocumentOnly []string
 	// Events are the frames a types-only registry writes into the events
 	// module, by name; a Table gives its stream rows' own.
 	Events []Event
-}
-
-// Mapping is a Go type's wire form, written by the consumer for a type whose
-// encoding wiregen cannot read (a json.Marshaler, say).
-type Mapping struct {
-	// Schema is the value's JSON Schema; required when OpenAPI files are
-	// written. A $ref in it must be a string naming something in the document.
-	Schema map[string]any
-	// TS is the TS type expression the value has.
-	TS string
-	// Decoder is a TS expression called as (obj, key, path) that returns the
-	// field's value or throws; empty casts the value unchecked.
-	Decoder string
 }
 
 // EnumRef registers an enum by its type. Generate lists as members the
@@ -154,99 +117,25 @@ func TextEnum[T interface {
 type Option func(*options)
 
 type options struct {
-	tsDir               string
-	validatorsImport    string
-	transportImport     string
-	typesImport         string
-	headerComment       string
-	typesFilename       string
-	decodersFilename    string
-	eventsFilename      string
-	constantsFilename   string
-	clientFilename      string
-	validatorsFilename  string
-	arbitrariesFilename string
-	arbitrariesImport   string
-	deadsetRoot         string
-	deadsetEdgesFile    string
-	openAPIFiles        []string
-	servers             []Server
-	requireJSONTags     bool
+	tsDir            string
+	deadsetRoot      string
+	deadsetEdgesFile string
+	openAPIFiles     []string
+	requireJSONTags  bool
+	arbitraries      bool
 }
 
-// WithTSDir names the directory every TS file is written under; required.
-// Every TS file option names a path inside it, which may hold
-// subdirectories; Generate refuses an absolute path or one leaving it, and
-// writes through an [os.Root] there, so no symlink can redirect a file out.
+// WithTSDir makes Generate write the TS files under dir; without it Generate
+// writes none. It writes through an [os.Root] there, so no symlink can
+// redirect a file out. The files' names, imports and header are fixed
+// (docs/generated-files.md).
 func WithTSDir(dir string) Option { return func(o *options) { o.tsDir = dir } }
 
-// WithValidatorsFile names the validators module wiregen writes on every run,
-// inside the TS directory (default "validators.gen.ts"). The module is
-// generated output: never hand-edit it.
-func WithValidatorsFile(name string) Option {
-	return func(o *options) { o.validatorsFilename = name }
-}
-
-// WithValidatorsImport sets the specifier every generated module imports the
-// validators module by. The default is the relative specifier from each
-// importing file, which is right unless the module is reached through a
-// bundler alias.
-func WithValidatorsImport(module string) Option {
-	return func(o *options) { o.validatorsImport = module }
-}
-
-// WithArbitrariesFile makes Generate write the property-test arbitraries
-// module at name, inside the TS directory: one fast-check arbitrary per
-// registered type and enum, plus the ARBITRARY_BY_TYPE table. Empty (the
-// default) writes no such file.
-func WithArbitrariesFile(name string) Option {
-	return func(o *options) { o.arbitrariesFilename = name }
-}
-
-// WithArbitrariesImport sets the specifier the arbitraries module imports
-// fast-check's default export from (default "fast-check").
-func WithArbitrariesImport(module string) Option {
-	return func(o *options) { o.arbitrariesImport = module }
-}
-
-// WithTransportImport sets the specifier of the transport module the
-// generated client calls into (default "@cplieger/reactive/fetch"). The
-// module's contract is docs/http-client.md "Transport module".
-func WithTransportImport(module string) Option {
-	return func(o *options) { o.transportImport = module }
-}
-
-// WithClientFile names the generated client file, inside the TS directory
-// (default "client.gen.ts"), written when the Table has a row the client
-// module writes.
-func WithClientFile(name string) Option { return func(o *options) { o.clientFilename = name } }
-
-// WithTypesFile names the generated types file, inside the TS directory
-// (default "types.gen.ts").
-func WithTypesFile(name string) Option { return func(o *options) { o.typesFilename = name } }
-
-// WithDecodersFile names the generated decoders file, inside the TS directory
-// (default "decoders.gen.ts").
-func WithDecodersFile(name string) Option { return func(o *options) { o.decodersFilename = name } }
-
-// WithEventsFile names the generated events file, inside the TS directory
-// (default "events.gen.ts"), written when Events are registered.
-func WithEventsFile(name string) Option { return func(o *options) { o.eventsFilename = name } }
-
-// WithConstantsFile names the generated constants file, inside the TS
-// directory (default "constants.gen.ts").
-func WithConstantsFile(name string) Option { return func(o *options) { o.constantsFilename = name } }
-
-// WithTypesImport sets the specifier every generated module imports the
-// types file by (default: the relative specifier from each importing file).
-func WithTypesImport(module string) Option {
-	return func(o *options) { o.typesImport = module }
-}
-
-// WithHeaderComment sets the comment heading every generated file (default
-// "// Code generated by wiregen. DO NOT EDIT.").
-func WithHeaderComment(comment string) Option {
-	return func(o *options) { o.headerComment = comment }
+// WithArbitraries makes Generate write the property-test arbitraries module,
+// arbitraries.gen.ts, when write is true: one fast-check arbitrary per
+// registered type and enum, plus the ARBITRARY_BY_TYPE table.
+func WithArbitraries(write bool) Option {
+	return func(o *options) { o.arbitraries = write }
 }
 
 // WithRequireJSONTags makes an exported field without a json tag name a
@@ -259,18 +148,10 @@ func WithRequireJSONTags(require bool) Option {
 
 // WithOpenAPIFiles makes Generate write the OpenAPI 3.1 document of the
 // registry to each path, relative to the working directory and outside the
-// TS directory's confinement, in the same pass as the TS files.
+// TS directory's confinement, in the same pass as any TS files.
 // Registry.OpenAPI must name a title and a version.
 func WithOpenAPIFiles(paths ...string) Option {
 	return func(o *options) { o.openAPIFiles = slices.Clone(paths) }
-}
-
-// WithServers makes the OpenAPI document list servers as its root servers
-// (https://spec.openapis.org/oas/v3.1.0#openapi-object), the addresses the
-// table's listener answers on; none, the default, writes no servers member.
-// Generate refuses a URL or variable OAS 3.2.0's server grammar refuses.
-func WithServers(servers ...Server) Option {
-	return func(o *options) { o.servers = slices.Clone(servers) }
 }
 
 // WithDeadsetEdges makes Generate write deadset-edges.json at targetRoot, the
@@ -296,56 +177,6 @@ func WithDeadsetEdgesFile(path string) Option {
 	return func(o *options) { o.deadsetEdgesFile = path }
 }
 
-// defaultHeaderComment heads every generated file when no WithHeaderComment
-// is given.
-const defaultHeaderComment = "// Code generated by wiregen. DO NOT EDIT.\n\n"
-
-// resolve fills each unset option with its default.
-func (o *options) resolve() {
-	defaults := []struct {
-		field *string
-		value string
-	}{
-		{&o.headerComment, defaultHeaderComment},
-		{&o.typesFilename, "types.gen.ts"},
-		{&o.decodersFilename, "decoders.gen.ts"},
-		{&o.eventsFilename, "events.gen.ts"},
-		{&o.constantsFilename, "constants.gen.ts"},
-		{&o.clientFilename, "client.gen.ts"},
-		{&o.validatorsFilename, "validators.gen.ts"},
-		{&o.arbitrariesImport, "fast-check"},
-		{&o.transportImport, "@cplieger/reactive/fetch"},
-	}
-	for _, d := range defaults {
-		if *d.field == "" {
-			*d.field = d.value
-		}
-	}
-}
-
-// moduleSpecifier returns the relative ES module specifier by which the
-// generated file from imports the generated file to, both named inside the
-// TS directory, rewriting the extension the way TypeScript's emit does: .mts
-// to .mjs, .cts to .cjs, anything else to .js.
-func moduleSpecifier(from, to string) string {
-	rel, err := filepath.Rel(filepath.Dir(filepath.Clean(from)), filepath.Clean(to))
-	if err != nil {
-		rel = to // both are local paths, so Rel cannot fail
-	}
-	base, ext, _ := strings.CutLast(filepath.ToSlash(rel), ".")
-	out := ".js"
-	switch ext {
-	case "mts":
-		out = ".mjs"
-	case "cts":
-		out = ".cjs"
-	}
-	if !strings.HasPrefix(base, "../") {
-		base = "./" + base
-	}
-	return base + out
-}
-
 // generator is one Generate call's state: the registry, cloned so nothing the
 // caller holds is written, the resolved options, and the derived tables.
 type generator struct {
@@ -363,23 +194,25 @@ type generator struct {
 	// streamEvents holds each table stream row's own events; nil without a
 	// Table, when every stream lists every event.
 	streamEvents map[string][]Event
-	documentOnly map[string]bool
 	// endpoints are the table's rows as the generator reads them, and
 	// errorEnvelope its every error body.
 	endpoints     []endpoint
 	errorEnvelope Type
-	// edges are the generated edges the edges file holds, which Check
-	// compares; set by renderDeadsetEdges.
-	edges map[string]edge
-	files []genFile // every output, content unrendered
+	// schemeDocs is components.securitySchemes: the typed schemes the
+	// rows' requirements name, so a declared scheme no row accepts is absent.
+	schemeDocs map[string]any
+	files      []genFile // every output, content unrendered
+	// taken is the TS identifiers claimed before the packages load, which
+	// claimTypeIdents joins.
+	taken map[string]string
 	// wireVersion is the hash of the document this run writes, which the
 	// client holds; buildGenFiles sets it before rendering any file.
 	wireVersion string
 	Registry
-	o options
-	// registered counts the leading Types the registry, or a Table's
-	// envelope, lists; registerTypes appends the referenced ones after them.
-	registered int
+	// bareNames maps every registered type's and enum's bare name to its
+	// package; the engine claims a reached type's name in it.
+	bareNames map[string]string
+	o         options
 }
 
 // enumDef is one registered enum's package and wire members, in declaration
@@ -398,11 +231,6 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 			fn(&g.o)
 		}
 	}
-	g.o.resolve()
-	g.TSNameOverride = maps.Clone(r.TSNameOverride)
-	g.EnumTSNameOverride = maps.Clone(r.EnumTSNameOverride)
-	g.PathNameOverride = maps.Clone(r.PathNameOverride)
-	g.Mappings = maps.Clone(r.Mappings)
 	g.Unions = slices.Clone(r.Unions)
 	for i := range g.Unions {
 		g.Unions[i].PayloadTypes = maps.Clone(g.Unions[i].PayloadTypes)
@@ -410,6 +238,9 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	g.Enums = slices.Clone(r.Enums)
 	g.Types = slices.Clone(r.Types)
 	g.Events = slices.Clone(r.Events)
+	if err := g.checkOutputs(); err != nil {
+		return nil, err
+	}
 	if err := g.fromTable(); err != nil {
 		return nil, err
 	}
@@ -417,9 +248,6 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 	// source changes no output and so no WIRE_VERSION.
 	slices.SortStableFunc(g.endpoints, func(a, b endpoint) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortStableFunc(g.Events, func(a, b Event) int { return strings.Compare(a.Name, b.Name) })
-	if err := g.checkDocumentOnly(); err != nil {
-		return nil, err
-	}
 	if err := g.validate(); err != nil {
 		return nil, err
 	}
@@ -429,19 +257,11 @@ func newGenerator(r *Registry, opts []Option) (*generator, error) {
 // validate rejects a registry or option set no file can be generated from.
 // It rejects a duplicate bare type name because the engine keys types by it.
 func (g *generator) validate() error {
-	if g.o.tsDir == "" {
-		return errors.New("wiregen: WithTSDir must be set")
-	}
 	if err := g.registerNames(); err != nil {
 		return err
 	}
 	if err := g.validateConstants(); err != nil {
 		return err
-	}
-	for _, key := range slices.Sorted(maps.Keys(g.Mappings)) {
-		if g.Mappings[key].TS == "" {
-			return fmt.Errorf("wiregen: mapping %s has no TS type", key)
-		}
 	}
 	if err := g.validateEvents(); err != nil {
 		return err
@@ -456,70 +276,29 @@ func (g *generator) validate() error {
 		return err
 	}
 	g.files = files
-	taken, err := g.claimIdents()
-	if err != nil {
-		return err
+	taken := map[string]string{}
+	if g.o.tsDir != "" {
+		if taken, err = g.claimIdents(); err != nil {
+			return err
+		}
 	}
 	if err := g.validateEndpoints(taken); err != nil {
 		return err
 	}
+	g.taken = taken
 	return g.validateOpenAPI()
 }
 
-// validateOverrideKeys refuses a TSNameOverride, PathNameOverride or
-// EnumTSNameOverride key that names no registered type or enum, listing every
-// one in a single error.
-func (g *generator) validateOverrideKeys() error {
-	var bad []string
-	for _, m := range []struct {
-		keys  map[string]string
-		known func(string) bool
-		field string
-	}{
-		{g.TSNameOverride, g.isTypeName, "TSNameOverride"},
-		{g.PathNameOverride, g.isTypeName, "PathNameOverride"},
-		{g.EnumTSNameOverride, g.isEnumName, "EnumTSNameOverride"},
-	} {
-		for _, k := range slices.Sorted(maps.Keys(m.keys)) {
-			if !m.known(k) {
-				bad = append(bad, fmt.Sprintf("%s[%q]", m.field, k))
-			}
-		}
-	}
-	if len(bad) > 0 {
-		return fmt.Errorf("wiregen: override keys name no registered type or enum: %s", strings.Join(bad, ", "))
-	}
-	return nil
-}
-
-func (g *generator) isTypeName(name string) bool { _, ok := g.typeNames[name]; return ok }
-func (g *generator) isEnumName(name string) bool { _, ok := g.enums[name]; return ok }
-
-// validateMappingsUsed refuses a Mappings key no field the engine resolved
-// reached, listing every one in a single error.
-func (g *generator) validateMappingsUsed(e *astEngine) error {
-	var unused []string
-	for _, k := range slices.Sorted(maps.Keys(g.Mappings)) {
-		if !e.usedMappings[k] {
-			unused = append(unused, fmt.Sprintf("%q", k))
-		}
-	}
-	if len(unused) > 0 {
-		return fmt.Errorf("wiregen: Mappings keys no registered type's field reaches: %s", strings.Join(unused, ", "))
-	}
-	return nil
-}
-
-// typeNames and enums share one bare-name space, which the override maps'
-// keys must name.
+// typeNames and enums share one bare-name space, each name also the type's
+// TS name.
 func (g *generator) registerNames() error {
 	if err := g.nameInstances(); err != nil {
 		return err
 	}
-	seen, err := g.registerTypes()
-	if err != nil {
+	if err := g.registerTypes(); err != nil {
 		return err
 	}
+	seen := g.bareNames
 	g.enums = make(map[string]enumDef, len(g.Enums))
 	for _, ref := range g.Enums {
 		if role, ok := g.typeRoles[ref.Type.Name]; ok && g.typeNames[ref.Type.Name] == ref.Type.PkgPath {
@@ -530,24 +309,21 @@ func (g *generator) registerNames() error {
 		}
 		g.enums[ref.Type.Name] = enumDef{pkgPath: ref.Type.PkgPath}
 	}
-	if err := g.checkTypeArguments(); err != nil {
-		return err
-	}
-	return g.validateOverrideKeys()
+	return nil
 }
 
 // registerTypes fills typeNames from Types, then appends each type the
 // endpoints, events, unions and the error envelope name that Types lacks, and
-// records each referenced type's first role. It returns the bare names taken,
-// for the enums to share.
-func (g *generator) registerTypes() (map[string]string, error) {
-	g.registered = len(g.Types)
+// records each referenced type's first role, filling bareNames for the enums
+// to share.
+func (g *generator) registerTypes() error {
 	g.typeNames = make(map[string]string, len(g.Types))
 	g.typeRoles = map[string]string{}
 	seen := make(map[string]string, len(g.Types)+len(g.Enums))
+	g.bareNames = seen
 	for _, wt := range g.Types {
 		if err := g.registerName(seen, "type", wt); err != nil {
-			return nil, err
+			return err
 		}
 		g.typeNames[wt.Name] = wt.PkgPath
 	}
@@ -563,13 +339,13 @@ func (g *generator) registerTypes() (map[string]string, error) {
 			continue
 		}
 		if err := g.registerName(seen, ref.role, ref.wt); err != nil {
-			return nil, err
+			return err
 		}
 		g.typeNames[ref.wt.Name] = ref.wt.PkgPath
 		g.typeRoles[ref.wt.Name] = ref.role
 		g.Types = append(g.Types, ref.wt)
 	}
-	return seen, nil
+	return nil
 }
 
 // typeReference is a type the registry names outside Types, with the role
@@ -610,6 +386,27 @@ func (g *generator) referencedTypes() []typeReference {
 // eventsIdents are the names the events module exports.
 var eventsIdents = []string{"EventFrame", "EventName", "EVENT_DECODERS", "decodeEventFrame"}
 
+// checkOutputs refuses an option set that writes nothing, and an input only
+// the TS files carry when no TS file is written.
+func (g *generator) checkOutputs() error {
+	if g.o.tsDir != "" {
+		return nil
+	}
+	switch {
+	case len(g.o.openAPIFiles) == 0:
+		return errors.New("wiregen: Generate writes nothing: set WithOpenAPIFiles, WithTSDir or both")
+	case g.Table == nil:
+		return errors.New("wiregen: a Registry with no Table writes types only and needs WithTSDir")
+	case len(g.Constants) > 0:
+		return errors.New("wiregen: Registry.Constants are written to constants.gen.ts and need WithTSDir")
+	case g.o.arbitraries:
+		return errors.New("wiregen: WithArbitraries writes a TS file and needs WithTSDir")
+	case g.o.deadsetRoot != "" || g.o.deadsetEdgesFile != "":
+		return errors.New("wiregen: WithDeadsetEdges pairs Go symbols with TS files and needs WithTSDir")
+	}
+	return nil
+}
+
 // validateEvents rejects an event with no data, a duplicate name, or a name
 // an SSE event field cannot carry (https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream).
 func (g *generator) validateEvents() error {
@@ -633,11 +430,15 @@ func (g *generator) validateEvents() error {
 }
 
 // registerName records wt's bare name in seen, keyed to its package, and
-// rejects a type with no package or name, or a bare name registered twice:
-// wiregen keys types and enums by bare name.
+// rejects a type with no package or name, a bare name registered twice
+// (wiregen keys types and enums by bare name), or, when TS files are
+// written, a name TypeScript reserves, since the bare name is the TS name.
 func (g *generator) registerName(seen map[string]string, role string, wt Type) error {
 	if wt.PkgPath == "" || wt.Name == "" {
 		return fmt.Errorf("wiregen: a registered %s %+v names no package-level type; register a named type", role, wt)
+	}
+	if g.o.tsDir != "" && tsReservedWords[wt.Name] {
+		return fmt.Errorf("wiregen: %s takes the TS name %s, which TypeScript reserves; rename the Go type", g.goName(wt), wt.Name)
 	}
 	if prev, dup := seen[wt.Name]; dup {
 		if prev == wt.PkgPath {
@@ -651,9 +452,8 @@ func (g *generator) registerName(seen map[string]string, role string, wt Type) e
 
 // Generate writes every generated file, bounded by ctx, which the package
 // load runs under. Before creating anything it refuses two outputs that are
-// one file, two generated identifiers of one name, a $ref that is no string
-// or names nothing in the OpenAPI document and, listing every field path, a
-// field with no checked wire shape (docs/type-mapping.md). Every file is
+// one file, two generated identifiers of one name and, listing every field
+// path, a field with no checked wire shape (docs/type-mapping.md). Every file is
 // staged before any replaces its target; each replacement is atomic, a
 // failure among them can leave a prefix replaced, and no temp outlives it.
 // A nil r or ctx returns an error.
@@ -677,12 +477,14 @@ func (r *Registry) render(ctx context.Context, opts []Option) (*generator, []gen
 	if err != nil {
 		return nil, nil, err
 	}
+	if g.o.tsDir != "" {
+		if claimErr := g.claimTypeIdents(engine, g.taken); claimErr != nil {
+			return nil, nil, claimErr
+		}
+	}
 	args, err := g.validateEndpointTypes(engine)
 	if err != nil {
 		return nil, nil, err
-	}
-	if mapErr := g.validateMappingsUsed(engine); mapErr != nil {
-		return nil, nil, mapErr
 	}
 	files, err := g.buildGenFiles(engine, args)
 	return g, files, err
@@ -695,13 +497,13 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 		if doc, err = g.renderOpenAPI(engine); err != nil {
 			return nil, err
 		}
-		g.wireVersion = WireVersion([]byte(doc))
+		g.wireVersion = httpwire.WireVersion([]byte(doc))
 	}
 	files := slices.Clone(g.files)
 	render := map[string]func(*strings.Builder){
 		"types":       func(b *strings.Builder) { g.generateTypes(b, engine) },
 		"decoders":    func(b *strings.Builder) { g.generateDecoders(b, engine) },
-		"validators":  g.generateValidators,
+		"validators":  generateValidators,
 		"events":      g.generateEvents,
 		"constants":   g.generateConstants,
 		"client":      func(b *strings.Builder) { g.generateClient(b, args) },
@@ -724,7 +526,8 @@ func (g *generator) buildGenFiles(engine *astEngine, args map[string]*endpointAr
 }
 
 // validateConstants rejects a constant whose TS name, its TSName stripped to
-// identifier characters, is empty, reserved or another constant's.
+// identifier characters, is empty, reserved for an ES-module binding or
+// another constant's.
 func (g *generator) validateConstants() error {
 	claimed := map[string]string{}
 	var errs []error
@@ -734,7 +537,7 @@ func (g *generator) validateConstants() error {
 		switch {
 		case id == "":
 			errs = append(errs, fmt.Errorf("wiregen: constant %q with value %d has no TS-identifier-safe characters in its TSName", c.TSName, c.Value))
-		case tsReservedWords[id]:
+		case esBindingReserved[id]:
 			errs = append(errs, fmt.Errorf("wiregen: constant %q gives the TS name %q, which is reserved", c.TSName, id))
 		case taken:
 			errs = append(errs, fmt.Errorf("wiregen: constants %q and %q both give the TS name %q", prev, c.TSName, id))

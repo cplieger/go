@@ -153,12 +153,17 @@ func TestMapType_Recursion(t *testing.T) {
 	}
 }
 
-// An unregistered named map that reaches itself cannot be planned inline, so
-// the field is refused with the fix.
-func TestMapType_UnregisteredSelfMapIsRefused(t *testing.T) {
+// An unlisted named map that reaches itself is generated as if listed, so
+// the field references it by name.
+func TestMapType_UnlistedSelfMap(t *testing.T) {
 	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[maps.HasLoop]()}
-	requireGenerateError(t, r, "github.com/cplieger/go/wiregen/v3/testdata/maps.Loop reaches itself; register it, so it is referenced by name")
+	out := mustGen(t, r.typesFile)
+	for _, want := range []string{"loop: Loop;", "export type Loop = { [key: string]: Loop };"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("types file lacks %q:\n%s", want, out)
+		}
+	}
 }
 
 // A map body's element path names the body itself, with no trailing dot.
@@ -264,12 +269,13 @@ func TestMapType_RequestForm(t *testing.T) {
 // arbitrary draws keys encoding/json can read back.
 func TestMapType_IntegerKeys(t *testing.T) {
 	r := mapReg(t)
-	r.opts = append(r.opts, wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	r.opts = append(r.opts, wiregen.WithArbitraries(true))
 	doc := mustGen(t, r.openapiFile)
 	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
 		t.Errorf("Ranked = %s, want decimal property names", got)
 	}
-	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, "Ranked: fc.dictionary(fc.integer({ min: -9007199254740991, max: 9007199254740991 }).map(globalThis.String), ") {
+	lo, hi := nativeIntBounds()
+	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, "Ranked: fc.dictionary(fc.integer({ min: "+itoa(lo)+", max: "+itoa(hi)+" }).map(globalThis.String), ") {
 		t.Errorf("Ranked arbitrary does not draw integer keys:\n%s", arbs)
 	}
 }
@@ -297,29 +303,27 @@ func TestMapType_RoleShape(t *testing.T) {
 	}
 }
 
-// Nested instances of one generic map or slice are two types, not a cycle;
-// an instance that reaches itself, or a slice that does, is refused with the
-// fix its shape takes.
+// Nested instances of one generic map are two generated types and of one
+// slice two inline levels, not a cycle; a map instance that reaches itself is
+// referenced by name, and a slice that does is refused with the fix.
 func TestMapType_GenericsAndSelfSlices(t *testing.T) {
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
 	ok := newTestRegistry()
 	ok.Types = []wiregen.Type{wiregen.TypeRef[maps.Nested]()}
 	types := mustGen(t, ok.typesFile)
-	for _, want := range []string{"maps: { [key: string]: { [key: string]: number } };", "slices: string[][];"} {
+	for _, want := range []string{"maps: G_G_int;", "export type G_G_int = { [key: string]: G_int };", "export type G_int = { [key: string]: number };", "slices: string[][];"} {
 		if !strings.Contains(types, want) {
 			t.Errorf("types file missing %q:\n%s", want, types)
 		}
 	}
 	loop := newTestRegistry()
 	loop.Types = []wiregen.Type{wiregen.TypeRef[maps.HasGLoop]()}
-	requireGenerateError(t, loop, pkg+".GLoop[int] reaches itself; register it, so it is referenced by name")
-	loop.Types = append(loop.Types, wiregen.TypeRef[maps.GLoop[int]]())
 	if got := ifaceBody(mustGen(t, loop.typesFile), "HasGLoop"); !strings.Contains(got, "loop: GLoop_int;") {
 		t.Errorf("HasGLoop.loop should reference the registered GLoop[int], got:\n%s", got)
 	}
 	sl := newTestRegistry()
 	sl.Types = []wiregen.Type{wiregen.TypeRef[maps.HasSL]()}
-	requireGenerateError(t, sl, pkg+".SL reaches itself, which no inline shape can hold; route the cycle through a registered struct or named map")
+	requireGenerateError(t, sl, pkg+".SL reaches itself, which no inline shape can hold; route the cycle through a struct or named map")
 }
 
 // A bounded map value is checked at the body's path, with no trailing dot.
@@ -359,16 +363,6 @@ func TestMapType_NullByUse(t *testing.T) {
 func TestMapType_TextDecodersAccepted(t *testing.T) {
 	r := mapReg(t)
 	r.Table.Endpoints[0].Request = typ[maps.Accepted]()
-	mustGen(t, r.decodersFile)
-}
-
-// A mapping replaces wiregen's reading of a type's wire form, so a request of
-// a text-only type that a mapping gives its own shape generates.
-func TestMapType_MappedTextDecoderAccepted(t *testing.T) {
-	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/maps"
-	r := mapReg(t)
-	r.Table.Endpoints[0].Request = typ[maps.HasLevel]()
-	r.Mappings = map[string]wiregen.Mapping{pkg + ".Level": {TS: "string", Schema: map[string]any{"type": "string"}}}
 	mustGen(t, r.decodersFile)
 }
 

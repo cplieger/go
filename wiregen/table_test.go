@@ -1,11 +1,11 @@
 package wiregen_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
 	"github.com/cplieger/go/wiregen/v3/testdata/generics"
+	"github.com/cplieger/go/wiregen/v3/testdata/integers"
 	"github.com/cplieger/go/wiregen/v3/testdata/namesakes"
 	"github.com/cplieger/go/wiregen/v3/testdata/table"
 )
@@ -40,8 +41,7 @@ func derivedTable(t *testing.T, edit ...func(*httpwire.Table)) *httpwire.Table {
 	return d
 }
 
-// fixtureInfo is the document's info; a table gives its own security
-// schemes.
+// fixtureInfo is the fixture document's info.
 func fixtureInfo() wiregen.OpenAPIInfo {
 	return wiregen.OpenAPIInfo{Title: "Fixture", Version: "1.0.0"}
 }
@@ -345,31 +345,15 @@ func TestTableErrorCodesEntries(t *testing.T) {
 			}
 		}
 	}
-	read := operationOf(doc, &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })])
-	entry := obj(obj(obj(read["responses"])["409"])["x-error-codes"])["job_busy"]
+	start := operationOf(doc, &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.start" })])
+	entry := obj(obj(obj(start["responses"])["409"])["x-error-codes"])["job_busy"]
 	if want := map[string]any{"status": float64(409), "no_effect": true, "remediation": table.JobBusyRemediation}; !reflect.DeepEqual(entry, want) {
 		t.Errorf("jobs.start 409 job_busy = %v, want %v", entry, want)
 	}
-}
-
-func TestTableFilesRow(t *testing.T) {
-	d := derivedTable(t)
-	r := tableRegistry(t, d)
-	doc := decodeDoc(t, mustGen(t, r.openapiFile))
-	row := rowNamed(t, d, "files.get")
-	op := operationOf(doc, row)
-	if op == nil || op["operationId"] != "files.get" {
-		t.Fatalf("files.get operation = %v", op)
-	}
-	if got := paramsIn(op, "path"); !slices.Equal(got, []wantParam{{"name", true}}) {
-		t.Errorf("path parameters = %v, want name, required", got)
-	}
-	if _, ok := obj(obj(obj(op["responses"])["200"])["content"])["application/octet-stream"]; !ok {
-		t.Errorf("200 = %v, want application/octet-stream", obj(op["responses"])["200"])
-	}
-	client := mustGen(t, r.clientFile)
-	if !strings.Contains(client, "export function filesGet(") || !strings.Contains(client, `name: "files.get"`) {
-		t.Errorf("the client has no filesGet function or descriptor:\n%s", client)
+	// The guard's code is the fixture's PreLookup one (table.Catalog).
+	entry = obj(obj(obj(start["responses"])["401"])["x-error-codes"])["auth_required"]
+	if want := map[string]any{"status": float64(401), "no_effect": true, "pre_lookup": true, "remediation": "Sign in, then retry."}; !reflect.DeepEqual(entry, want) {
+		t.Errorf("jobs.start 401 auth_required = %v, want %v", entry, want)
 	}
 }
 
@@ -391,7 +375,7 @@ func TestTableStreamEvents(t *testing.T) {
 		d := derivedTable(t, func(tbl *httpwire.Table) {
 			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 				Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
-				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}},
+				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 				Events: []httpwire.Event{{Name: "job_progress", Data: reflect.TypeFor[table.Job]()}},
 			})
 		})
@@ -409,6 +393,24 @@ func TestTableStreamEvents(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("%s x-events = %v, want %v", name, got, want)
 			}
+		}
+	})
+	// A generic event's x-events entry names the component its instance is
+	// registered under, which httpwire.ParseSchema requires to exist.
+	t.Run("a generic event", func(t *testing.T) {
+		d := derivedTable(t, func(tbl *httpwire.Table) {
+			tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+				Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
+				Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
+				Events: []httpwire.Event{{Name: "job_list", Data: reflect.TypeFor[generics.List[table.Job]]()}},
+			})
+		})
+		doc := tableDoc(t, d)
+		row := &d.Endpoints[slices.IndexFunc(d.Endpoints, func(e httpwire.Endpoint) bool { return e.Name == "jobs.stream" })]
+		ev := obj(obj(obj(obj(obj(obj(operationOf(doc, row)["responses"])["200"])["content"])["text/event-stream"])["x-events"])["job_list"])
+		name := refName(ev)
+		if _, ok := obj(obj(doc["components"])["schemas"])[name]; !ok || strings.ContainsAny(name, "[]") {
+			t.Errorf("job_list's x-events entry names %q, which is no component", name)
 		}
 	})
 	t.Run("the events file", func(t *testing.T) {
@@ -458,6 +460,37 @@ func TestTableEnvelopeSchema(t *testing.T) {
 			t.Errorf("Upstream has no %s", p)
 		}
 	}
+	// fields[].range is httpwire.FieldRange: of always, one of
+	// the RangeUnit values, min and max optional within Bounds.
+	fe := obj(schemas["FieldError"])
+	if r := obj(obj(fe["properties"])["range"]); refName(r) != "FieldRange" && refName(firstAlt(r)) != "FieldRange" {
+		t.Errorf("FieldError range = %v, want a FieldRange reference", r)
+	}
+	if got := required(fe); slices.Contains(got, "range") {
+		t.Errorf("FieldError required = %v, want range optional", got)
+	}
+	fr := obj(schemas["FieldRange"])
+	if got, want := required(fr), []string{"of"}; !slices.Equal(got, want) {
+		t.Errorf("FieldRange required = %v, want %v", got, want)
+	}
+	if got := refName(obj(obj(fr["properties"])["of"])); got != "RangeUnit" {
+		t.Errorf("FieldRange of = %q, want RangeUnit", got)
+	}
+	var units []string
+	for _, u := range obj(schemas["RangeUnit"])["enum"].([]any) {
+		units = append(units, u.(string))
+	}
+	slices.Sort(units)
+	if want := []string{string(httpwire.RangeBytes), string(httpwire.RangeCharacters), string(httpwire.RangeItems), string(httpwire.RangeValue)}; !slices.Equal(units, want) {
+		t.Errorf("RangeUnit enum = %v, want %v", units, want)
+	}
+	bounds, _ := httpwire.Bounds(reflect.TypeFor[httpwire.FieldRange]())
+	for _, m := range []string{"min", "max"} {
+		p := obj(obj(fr["properties"])[m])
+		if p["type"] != "integer" || p["minimum"] != float64(bounds[m].Min) || p["maximum"] != float64(bounds[m].Max) {
+			t.Errorf("FieldRange %s = %v, want an integer within %v", m, p, bounds[m])
+		}
+	}
 }
 
 // firstAlt is the non-null alternative of an anyOf or oneOf schema.
@@ -474,9 +507,9 @@ func firstAlt(s map[string]any) map[string]any {
 }
 
 func TestPageAndListSchemas(t *testing.T) {
-	d := derivedTable(t)
+	d := derivedTable(t, withRowsNamed("notes.list"))
 	doc := tableDoc(t, d)
-	op := operationOf(doc, &d.Endpoints[0])
+	op := operationOf(doc, rowNamed(t, d, "notes.list"))
 	cursor, limit := paramNamed(op, "cursor"), paramNamed(op, "limit")
 	if cursor == nil || cursor["required"] != false {
 		t.Fatalf("cursor = %v, want an optional parameter", cursor)
@@ -572,13 +605,16 @@ func TestTableRefusals(t *testing.T) {
 			r.Table = derivedTable(t, func(tbl *httpwire.Table) {
 				tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
 					Name: "jobs.stream", Method: http.MethodGet, Path: "/jobs/events", Summary: "Job events", Description: "Streams job events.",
-					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}},
+					Kind: httpwire.Stream, Access: httpwire.Access{Class: httpwire.Session, Schemes: []string{table.SchemeSession}},
 					Events: []httpwire.Event{{Name: "note_changed", Data: reflect.TypeFor[table.Job]()}},
 				})
 			})
 		}},
-		{name: "security schemes beside the table", want: "takes its security schemes from the Table's Schemes, but it sets OpenAPI.SecuritySchemes", edit: func(r *wiregen.Registry) {
-			r.OpenAPI.SecuritySchemes = map[string]wiregen.SecurityScheme{"key": {Type: "http", Scheme: "bearer"}}
+		{name: "a scheme name outside the component grammar", want: `the Table's scheme "bad/name": the name holds a character outside ASCII letters, digits, '.', '-' and '_'`, edit: func(r *wiregen.Registry) {
+			r.Table.Schemes[0].Name = "bad/name"
+		}},
+		{name: "a scheme of no kind httpwire defines", want: `the Table's scheme "key" has Kind 99, which httpwire does not define`, edit: func(r *wiregen.Registry) {
+			r.Table.Schemes[1].Kind = 99
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -599,25 +635,68 @@ func TestTableRefusals(t *testing.T) {
 	})
 }
 
-type traceHeaders struct {
-	Trace bool `header:"Fixture-Trace"`
-}
-
-// httpwire.New refuses a document that leaves out a row's Headers
-// parameters, so Generate must refuse what it cannot write rather than
-// write a document New rejects.
-func TestUnsupportedRowsRefused(t *testing.T) {
-	for _, c := range []struct {
-		edit func(*httpwire.Table)
-		name string
-		want string
-	}{
-		{name: "Headers", want: "row notes.read declares Headers", edit: func(tbl *httpwire.Table) {
-			tbl.Endpoints[slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.read" })].Headers = reflect.TypeFor[traceHeaders]()
-		}},
-	} {
+// TestRowHeaders holds a row's Headers to httpwire.HeaderFields (headers.go):
+// one header parameter per field, by its canonical name (the fixture's
+// lower-case fixture-trace tag is written Fixture-Trace), required unless
+// the field is a pointer, omitempty or omitzero, with the schema of the
+// value the binder parses. A name the transport sets, in a row's Headers or
+// as the ClientHeader, a field naming no header, and a name that spells no
+// TS argument or one another argument takes are refused.
+func TestRowHeaders(t *testing.T) {
+	audit := withRowsNamed("notes.audit")
+	t.Run("parameters", func(t *testing.T) {
+		d := derivedTable(t, audit)
+		op := operationOf(tableDoc(t, d), &httpwire.Endpoint{Name: "notes.audit", Method: http.MethodGet})
+		for name, want := range map[string]string{
+			"Fixture-As":    `{"in":"header","name":"Fixture-As","required":true,"schema":{"type":"string","x-max-bytes":64}}`,
+			"Fixture-Trace": `{"in":"header","name":"Fixture-Trace","required":false,"schema":{"type":"boolean"}}`,
+		} {
+			got, err := json.Marshal(headerParam(op, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != want {
+				t.Errorf("%s = %s, want %s", name, got, want)
+			}
+		}
+	})
+	typedHeader := func(typ reflect.Type, tag string) func(*httpwire.Table) {
+		return func(tbl *httpwire.Table) {
+			i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.audit" })
+			tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: typ, Tag: reflect.StructTag(tag)}})
+		}
+	}
+	headers := func(tag string) func(*httpwire.Table) { return typedHeader(reflect.TypeFor[bool](), tag) }
+	type refusal struct {
+		edit       func(*httpwire.Table)
+		name, want string
+	}
+	var cases []refusal
+	for _, name := range []string{"Accept", "Content-Type", "If-None-Match", "Idempotency-Key", "Wire-Version", "Account-Expect", "Authorization", "Proxy-Authorization", "Cookie"} {
+		cases = append(cases,
+			refusal{name: "row header " + name, want: name, edit: headers(`header:"` + strings.ToLower(name) + `"`)},
+			refusal{name: "ClientHeader " + name, want: "ClientHeader", edit: func(tbl *httpwire.Table) { tbl.ClientHeader = name }})
+	}
+	cases = append(cases,
+		refusal{name: "Accept as a transport header", want: `"Accept" names a header the transport sets`, edit: headers(`header:"Accept"`)},
+		refusal{name: "ClientHeader Accept as a transport header", want: `ClientHeader "Accept" is a header the transport sets`, edit: func(tbl *httpwire.Table) { tbl.ClientHeader = "Accept" }},
+		refusal{name: "no header tag", want: "Headers field V names no header", edit: headers(`json:"v"`)},
+		refusal{name: "no TS argument", want: `Headers field "2fa" spells no TS argument`, edit: headers(`header:"2fa"`)},
+		refusal{name: "an argument twice", want: "argument id from both Params and Headers", edit: headers(`header:"Id"`)},
+		refusal{name: "a uint64 header", want: `row notes.audit Headers field "X-Count" can pass 2^53 - 1`, edit: typedHeader(reflect.TypeFor[uint64](), `header:"X-Count"`)},
+		refusal{name: "a wide integer header", want: `row notes.audit Headers field "X-Wide" can pass 2^53 - 1`, edit: typedHeader(reflect.TypeFor[integers.Wide](), `header:"X-Wide"`)},
+	)
+	// The Fetch standard's forbidden request-header names and prefixes
+	// (https://fetch.spec.whatwg.org/#forbidden-request-header): a browser
+	// sends its own value or none, so no argument can set one.
+	for _, name := range []string{"Accept-Encoding", "accept-charset", "Date", "DNT", "Expect", "Origin", "Referer", "Set-Cookie", "Via", "Sec-Fetch-Site", "Proxy-Trace"} {
+		cases = append(cases, refusal{name: "forbidden " + name, want: "row notes.audit Headers field \"" + textproto.CanonicalMIMEHeaderKey(name) + "\" names a header a browser's Fetch forbids a script to set", edit: headers(`header:"` + name + `"`)})
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t, c.edit))
+			d := derivedTable(t, audit)
+			c.edit(d)
+			r := tableRegistry(t, d)
 			err := r.Generate(t.Context(), append(slices.Clone(r.opts), wiregen.WithTSDir(t.TempDir()))...)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("Generate = %v, want an error naming %q", err, c.want)
@@ -658,6 +737,46 @@ func TestConditionalRow(t *testing.T) {
 	}
 	if conditional == 0 {
 		t.Fatal("the fixture table has no Conditional row")
+	}
+}
+
+// A Conditional row's handler must set an ETag on each 200 (httpwire's
+// conditionalProblem, RFC 9110 section 13.1.2), so the document declares it
+// required there and on no other row's response.
+func TestConditionalETag(t *testing.T) {
+	t.Run("fixture", func(t *testing.T) { checkConditionalETag(t, derivedTable(t), 1) })
+	// A range download's primary 206 carries no required ETag.
+	t.Run("206 primary", func(t *testing.T) {
+		checkConditionalETag(t, derivedTable(t, func(tbl *httpwire.Table) {
+			i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "covers.get" })
+			tbl.Endpoints[i].Status = http.StatusPartialContent
+		}), 0)
+	})
+}
+
+// checkConditionalETag requires ETag on exactly the Conditional rows' 200s,
+// of which d holds want.
+func checkConditionalETag(t *testing.T, d *httpwire.Table, want200s int) {
+	t.Helper()
+	doc := tableDoc(t, d)
+	want := map[string]any{"required": true, "schema": map[string]any{"type": "string"}}
+	conditional := 0
+	for _, ep := range tableRows(d) {
+		for status, resp := range obj(operationOf(doc, &ep)["responses"]) {
+			etag, has := obj(obj(resp)["headers"])["ETag"]
+			switch {
+			case ep.Conditional && status == "200":
+				conditional++
+				if !reflect.DeepEqual(etag, want) {
+					t.Errorf("%s 200 ETag = %v, want %v", ep.Name, etag, want)
+				}
+			case has:
+				t.Errorf("%s %s declares ETag %v, but only a Conditional row's 200 carries one", ep.Name, status, etag)
+			}
+		}
+	}
+	if conditional != want200s {
+		t.Fatalf("the table has %d Conditional rows with a 200, want %d", conditional, want200s)
 	}
 }
 
@@ -719,12 +838,12 @@ func TestHTTPWireTypesTakeBareNames(t *testing.T) {
 		want string
 	}{
 		{name: "an app Envelope", typ: wiregen.TypeRef[namesakes.Envelope](), want: `name "Envelope" is registered from two packages`},
-		{name: "an app FieldError", typ: wiregen.TypeRef[namesakes.FieldError](), want: `name "FieldError" is registered from two packages`},
-		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: `name "Upstream" is registered from two packages`},
+		{name: "an app FieldError", typ: wiregen.TypeRef[namesakes.FieldError](), want: "github.com/cplieger/go/httpwire.FieldError and github.com/cplieger/go/wiregen/v3/testdata/namesakes.FieldError both take the generated name FieldError"},
+		{name: "an app Upstream", typ: wiregen.TypeRef[namesakes.Upstream](), want: "github.com/cplieger/go/httpwire.Upstream and github.com/cplieger/go/wiregen/v3/testdata/namesakes.Upstream both take the generated name Upstream"},
 		{name: "an app List of the same element", typ: wiregen.TypeRef[generics.List[table.Note]](), want: "both take the name List_Note"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t))
+			r := tableRegistry(t, derivedTable(t, withRowsNamed("notes.list")))
 			r.Types = []wiregen.Type{c.typ}
 			_, err := r.openapiFile(t.Context())
 			if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -757,7 +876,7 @@ func TestTableDeadsetEdges(t *testing.T) {
 	}
 	_, edges := readEdges(t, string(b))
 	const pkg = "github.com/cplieger/go/wiregen/v3/testdata/table"
-	for _, name := range []string{"Note", "NoteBody", "Job", "JobStart", "User", "Registration", "NoteChanged", "NoteParams", "FileParams"} {
+	for _, name := range []string{"Note", "Job", "JobStart", "User", "Registration", "NoteChanged", "NoteParams", "FileParams"} {
 		id := "wiregen/" + name
 		want := edgeSides{Provides: fmt.Sprintf("go://%s#%s", pkg, name), UsedBy: "ts://app/src/wire/types.gen.ts#" + name}
 		if got := edges[id]; got.Provides != want.Provides || got.UsedBy != want.UsedBy {
@@ -770,6 +889,7 @@ func TestTableDeadsetEdges(t *testing.T) {
 // in one directory, so the golden client imports the decoders, validators
 // and types generated beside it and the set type-checks as a module.
 func TestGolden_Table(t *testing.T) {
+	pinGoldenTarget(t)
 	r := tableRegistry(t, derivedTable(t))
 	out := t.TempDir()
 	// The document is the one this Generate wrote, so a written file that
@@ -814,126 +934,82 @@ func TestGolden_Table(t *testing.T) {
 	}
 }
 
-// A DocumentOnly row keeps its operation in the document New checks and
-// leaves every TS file: its descriptor, function, ENDPOINTS entry, the
-// ERROR_CODES entries no client row answers, the types only it reaches and
-// a stream's events no client stream carries. Its TS name claims nothing.
-func TestDocumentOnlyRows(t *testing.T) {
-	d := derivedTable(t, withHiddenRows)
-	only := []string{"client.request", "events.mirror", "files.get", "foo.bar.baz", "jobs.start"}
-	// The baseline hides only the rows whose TS names a visible row or the
-	// client module already binds.
-	full := tableRegistry(t, d)
-	full.DocumentOnly = []string{"client.request", "foo.bar.baz"}
-	r := tableRegistry(t, d)
-	r.DocumentOnly = only
-	fullDoc, doc := mustGen(t, full.openapiFile), mustGen(t, r.openapiFile)
-	if doc != fullDoc {
-		t.Errorf("the document changed with DocumentOnly %v", only)
-	}
-	for _, name := range []string{"files.get", "events.mirror", "foo.bar.baz", "client.request"} {
-		if !strings.Contains(doc, `"operationId": "`+name+`"`) {
-			t.Errorf("the document lacks %s", name)
-		}
-	}
-	if !strings.Contains(doc, `"mirror_tick"`) {
-		t.Error("the document lacks events.mirror's own event mirror_tick")
-	}
-	client := mustGen(t, r.clientFile)
-	for _, s := range []string{`"files.get"`, "filesGet", "FilesGet", `"jobs.start"`, "jobsStart", "JobsStart", `"foo.bar.baz"`, `"client.request"`, `"events.mirror"`} {
-		if strings.Contains(client, s) {
-			t.Errorf("the client carries %s", s)
-		}
-	}
-	if !strings.Contains(client, "export function fooBarBaz(") {
-		t.Error("the client lacks the visible foo.barBaz's function")
-	}
-	for _, f := range []struct {
-		name string
-		gen  func(context.Context) (string, error)
-	}{{"types", r.typesFile}, {"decoders", r.decodersFile}, {"events", r.eventsFile}} {
-		out := mustGen(t, f.gen)
-		if strings.Contains(out, "FileParams") {
-			t.Errorf("the %s module carries FileParams, which only the hidden files.get reaches", f.name)
-		}
-		if strings.Contains(out, "mirror_tick") {
-			t.Errorf("the %s module carries mirror_tick, which only the hidden events.mirror streams", f.name)
-		}
-	}
-	for _, s := range []string{"export interface Job ", "export interface JobStart "} {
-		if !strings.Contains(mustGen(t, r.typesFile), s) {
-			t.Errorf("the types module lacks %q, which visible jobs.import shares with hidden jobs.start", s)
-		}
-	}
-	if !strings.Contains(mustGen(t, r.eventsFile), `"note_changed"`) {
-		t.Error("the events module lacks note_changed, which the visible events.stream shares with the hidden events.mirror")
-	}
-	var want []string
-	for _, ep := range tableRows(d) {
-		if !slices.Contains(only, ep.Name) {
-			want = append(want, codeStrings(ep.Errors)...)
-		}
-	}
-	slices.Sort(want)
-	want = slices.Compact(want)
-	block := client[strings.Index(client, "export const ERROR_CODES = {"):]
-	block = block[:strings.Index(block, "} as const;")]
-	var got []string
-	for _, m := range regexp.MustCompile(`(?m)^  "([a-z0-9_]+)": \{`).FindAllStringSubmatch(block, -1) {
-		got = append(got, m[1])
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, want) {
-		t.Errorf("ERROR_CODES keys = %v, want the client rows' codes %v", got, want)
-	}
-	t.Run("a hidden feed row writes no FEED_VERSION", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t, withHiddenRows))
-		r.DocumentOnly = []string{"client.request", "events.stream", "foo.bar.baz"}
-		if client := mustGen(t, r.clientFile); strings.Contains(client, "FEED_VERSION") {
-			t.Error("the client exports FEED_VERSION with the feed row hidden")
-		}
+// Every row's Query wire names must spell TS identifiers, since each row's
+// client function takes them as its arguments object's members.
+func TestQueryWireNamesSpellTSIdentifiers(t *testing.T) {
+	r := tableRegistry(t, derivedTable(t, withSpelledQuery))
+	requireGenerateError(t, r, `endpoint notes.sorted Query field SpelledQuery.SortBy has wire name "sort-by", which is not a valid TS identifier`)
+}
+
+// TestDocumentOnlySkipsTSNames: a run writing only the document makes no
+// TS, so it refuses no wire name for spelling no TS identifier: a query
+// sort-by and a header 2fa are both valid OpenAPI parameter names.
+func TestDocumentOnlySkipsTSNames(t *testing.T) {
+	d := derivedTable(t, withSpelledQuery, withRowsNamed("notes.audit"), func(tbl *httpwire.Table) {
+		i := slices.IndexFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Name == "notes.audit" })
+		tbl.Endpoints[i].Headers = reflect.StructOf([]reflect.StructField{{Name: "V", Type: reflect.TypeFor[bool](), Tag: `header:"2fa"`}})
 	})
-	t.Run("New starts from the document", func(t *testing.T) {
-		r := tableRegistry(t, derivedTable(t, table.DropKeyed))
-		r.DocumentOnly = []string{"files.get"}
-		opts := append(productOptions(t), httpwire.WithSchema([]byte(mustGen(t, r.openapiFile))))
-		if _, err := httpwire.New(table.ServedTable(), productBindings(), opts...); err != nil {
-			t.Fatalf("New refused the document: %v", err)
-		}
-	})
-	for _, c := range []struct {
-		name string
-		only []string
-		want string
-	}{
-		{"a name that is no row", []string{"notes.list", "nope", "files.gte"}, `DocumentOnly names no row "files.gte", "nope"`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			r := tableRegistry(t, derivedTable(t))
-			r.DocumentOnly = c.only
-			_, err := r.openapiFile(t.Context())
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("Generate = %v, want an error containing %q", err, c.want)
-			}
-		})
+	path := filepath.Join(t.TempDir(), "openapi.json")
+	if err := tableRegistry(t, d).Generate(t.Context(), wiregen.WithOpenAPIFiles(path)); err != nil {
+		t.Fatalf("Generate without WithTSDir = %v, want the document written", err)
+	}
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := operationOf(decodeDoc(t, string(doc)), &httpwire.Endpoint{Name: "notes.sorted", Method: http.MethodGet})
+	if p := paramNamed(op, "sort-by"); p == nil {
+		t.Errorf("notes.sorted declares no sort-by parameter: %v", op["parameters"])
 	}
 }
 
-// withHiddenRows adds rows a client cannot carry beside the fixture's own: a
-// TS name a visible row takes, one the client module binds itself, and a
-// second stream sharing an event with events.stream beside one of its own.
-func withHiddenRows(tbl *httpwire.Table) {
-	access := tbl.Endpoints[0].Access
-	note := reflect.TypeFor[table.Note]()
-	changed := reflect.TypeFor[table.NoteChanged]()
-	tbl.Endpoints = append(tbl.Endpoints,
-		httpwire.Endpoint{Name: "foo.bar.baz", Method: http.MethodGet, Path: "/foo/a", Summary: "A", Description: "A.", Response: note, Access: access},
-		httpwire.Endpoint{Name: "foo.barBaz", Method: http.MethodGet, Path: "/foo/b", Summary: "B", Description: "B.", Response: note, Access: access},
-		httpwire.Endpoint{Name: "client.request", Method: http.MethodGet, Path: "/client", Summary: "C", Description: "C.", Response: note, Access: access},
-		httpwire.Endpoint{
-			Name: "events.mirror", Method: http.MethodGet, Path: "/events/mirror", Summary: "Mirror", Description: "Mirrors the events.",
-			Kind: httpwire.Stream, Access: access,
-			Events: []httpwire.Event{{Name: "note_changed", Data: changed}, {Name: "mirror_tick", Data: changed}},
-		},
-	)
+// withSpelledQuery adds a read whose query names no TS identifier spells.
+func withSpelledQuery(tbl *httpwire.Table) {
+	tbl.Endpoints = append(tbl.Endpoints, httpwire.Endpoint{
+		Name: "notes.sorted", Method: http.MethodGet, Path: "/sorted", Summary: "Sorted", Description: "Lists the notes sorted.",
+		Query: reflect.TypeFor[table.SpelledQuery](), Response: reflect.TypeFor[[]table.Note](),
+		Access: tbl.Endpoints[0].Access,
+	})
+}
+
+// TestAccountExpectParam: httpwire's accountExpected reads Account-Expect, an
+// RFC 9651 String, on every write, refusing a SetsCredential row's write
+// without one, a session's write without one and any field from another
+// principal (api.go), so the document declares it on each write, required
+// on a SetsCredential write, stating when httpwire reads it, and on no read.
+func TestAccountExpectParam(t *testing.T) {
+	d := derivedTable(t, withRowsNamed("notes.remove", "session.signIn", "session.ticket"))
+	doc := tableDoc(t, d)
+	for _, ep := range tableRows(d) {
+		p := headerParam(operationOf(doc, &ep), "Account-Expect")
+		if ep.Method == http.MethodGet || ep.Method == http.MethodHead {
+			if p != nil {
+				t.Errorf("%s is a read, but declares Account-Expect %v", ep.Name, p)
+			}
+			continue
+		}
+		if p == nil {
+			t.Errorf("%s is a write, but declares no Account-Expect", ep.Name)
+			continue
+		}
+		if got, want := p["required"], ep.SetsCredential; got != want {
+			t.Errorf("%s Account-Expect required = %v, want %v", ep.Name, got, want)
+		}
+		if want := map[string]any{"type": "string", "minLength": float64(2), "pattern": httpwire.PatternHeader}; !reflect.DeepEqual(p["schema"], want) {
+			t.Errorf("%s Account-Expect schema = %v, want %v", ep.Name, p["schema"], want)
+		}
+		desc, _ := p["description"].(string)
+		if !strings.Contains(desc, "account_mismatch") {
+			t.Errorf("%s Account-Expect description = %q, want it to say when httpwire refuses", ep.Name, desc)
+		}
+		// accountExpected refuses any field from a principal neither a
+		// session nor none, and a SetsCredential row answers only those two.
+		want := "A request authenticated by anything but a session must omit it."
+		if ep.SetsCredential {
+			want = "Only a session or a request with no credential may call this row."
+		}
+		if !strings.Contains(desc, want) {
+			t.Errorf("%s Account-Expect description = %q, want it to say %q", ep.Name, desc, want)
+		}
+	}
 }

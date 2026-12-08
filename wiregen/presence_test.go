@@ -99,30 +99,25 @@ func requiredReg() *testRegistry {
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[presence.Required](), wiregen.TypeRef[presence.Inner](), wiregen.TypeRef[presence.Named](),
 	}
-	r.Mappings = map[string]wiregen.Mapping{
-		"github.com/cplieger/go/wiregen/v3/testdata/presence.Mapped": {TS: "unknown"},
-	}
 	return r
 }
 
 // A required field the decoder reads whole is refused absent, naming the
-// field, while null stays what the field's kind makes it: data for raw JSON
-// and an unchecked mapping, {} for a named map, refused for a struct.
+// field, while null stays what the field's kind makes it: data for raw JSON,
+// {} for a named map, refused for a struct.
 func TestPresence_requiredKeyRefusedAbsent(t *testing.T) {
 	got := decodeResults(t, requiredReg(), "decodeRequired", []string{
-		`{"raw":1,"mapped":"m","struct":{"a":1},"named":{"k":1}}`,
-		`{"raw":null,"mapped":null,"struct":{"a":1},"named":null}`,
-		`{"mapped":"m","struct":{"a":1},"named":{}}`,
-		`{"raw":1,"struct":{"a":1},"named":{}}`,
-		`{"raw":1,"mapped":"m","named":{}}`,
-		`{"raw":1,"mapped":"m","struct":{"a":1}}`,
-		`{"raw":1,"mapped":"m","struct":null,"named":{}}`,
+		`{"raw":1,"struct":{"a":1},"named":{"k":1}}`,
+		`{"raw":null,"struct":{"a":1},"named":null}`,
+		`{"struct":{"a":1},"named":{}}`,
+		`{"raw":1,"named":{}}`,
+		`{"raw":1,"struct":{"a":1}}`,
+		`{"raw":1,"struct":null,"named":{}}`,
 	})
 	want := []string{
-		`{"raw":1,"mapped":"m","struct":{"a":1},"named":{"k":1}}`,
-		`{"raw":null,"mapped":null,"struct":{"a":1},"named":{}}`,
+		`{"raw":1,"struct":{"a":1},"named":{"k":1}}`,
+		`{"raw":null,"struct":{"a":1},"named":{}}`,
 		`$.required.raw: expected a JSON value, got undefined`,
-		`$.required.mapped: expected a JSON value, got undefined`,
 		`$.required.struct: expected a JSON value, got undefined`,
 		`$.required.named: expected a JSON value, got undefined`,
 		`$.inner: expected object, got null`,

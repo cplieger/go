@@ -182,6 +182,13 @@ func (g *generator) eachType(fn func(*Type)) {
 	for i := range g.Events {
 		slots = append(slots, &g.Events[i].Data)
 	}
+	// A stream row's own copies of its events, which its x-events names.
+	for _, row := range slices.Sorted(maps.Keys(g.streamEvents)) {
+		evs := g.streamEvents[row]
+		for i := range evs {
+			slots = append(slots, &evs[i].Data)
+		}
+	}
 	for i := range g.Unions {
 		slots = append(slots, &g.Unions[i].Type)
 	}
@@ -244,24 +251,6 @@ func (g *generator) nameInstance(wt *Type, declared map[string]Type) error {
 	return nil
 }
 
-// checkTypeArguments refuses an instantiation whose type argument is
-// neither a builtin nor a registered type or enum, which would leave the
-// argument's own TS type ungenerated.
-func (g *generator) checkTypeArguments() error {
-	for _, name := range slices.Sorted(maps.Keys(g.instances)) {
-		sp := g.instances[name]
-		for i := range sp.args {
-			arg := &sp.args[i]
-			def, enum := g.enums[arg.name]
-			if arg.pkg == "" || g.isRegisteredType(arg) || enum && def.pkgPath == arg.pkg {
-				continue
-			}
-			return fmt.Errorf("wiregen: type argument %s of %s is neither a builtin nor a registered type or enum; register it", arg.text(), sp.text())
-		}
-	}
-	return nil
-}
-
 // isRegisteredType reports whether s is the registered type its wire name
 // keys: a declared type is never an instantiation sharing its name.
 func (g *generator) isRegisteredType(s *typeSpelling) bool {
@@ -317,6 +306,9 @@ func (e *astEngine) instantiate(sp *typeSpelling) (types.Type, error) {
 		return types.Universe.Lookup(sp.name).Type(), nil
 	}
 	pkg := e.pkgs[sp.pkg]
+	if pkg == nil || pkg.Types == nil {
+		return nil, fmt.Errorf("package %s, which %s names, is not loaded", sp.pkg, sp.text())
+	}
 	tn, ok := pkg.Types.Scope().Lookup(sp.name).(*types.TypeName)
 	if !ok {
 		return nil, fmt.Errorf("%s.%s is not a type in its package", sp.pkg, sp.name)

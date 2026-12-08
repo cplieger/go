@@ -17,7 +17,7 @@ import (
 // type-check under tsc, and under node decode each value with its decoder,
 // read null as empty and refuse a non-object or a bad value.
 func TestMapType_DecoderRuns(t *testing.T) {
-	out := runTS(t, mapReg(t), map[string]string{
+	out := runHTTPWireTS(t, mapReg(t), map[string]string{
 		"api-client.ts": transportTS(t),
 		"main.ts": `import { decodeLabels, decodeSettings } from "./decoders.gen.js";
 import type { Labels, Settings } from "./types.gen.js";
@@ -75,9 +75,9 @@ for (const body of ['{}', '{"x":1}', '[]']) {
 // registry whose maps reference nothing names no tie parameter, and recursive
 // maps tie to themselves.
 func TestMapType_ArbitrariesTypeCheck(t *testing.T) {
-	plain := newTestRegistry(wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	plain := newTestRegistry(wiregen.WithArbitraries(true))
 	plain.Types = []wiregen.Type{wiregen.TypeRef[maps.Settings](), wiregen.TypeRef[maps.Lists](), wiregen.TypeRef[maps.Ranked]()}
-	recursive := newTestRegistry(wiregen.WithArbitrariesFile("arbitraries.gen.ts"))
+	recursive := newTestRegistry(wiregen.WithArbitraries(true))
 	recursive.Types = []wiregen.Type{
 		wiregen.TypeRef[maps.Tree](), wiregen.TypeRef[maps.Left](), wiregen.TypeRef[maps.Right](),
 		wiregen.TypeRef[maps.Node](), wiregen.TypeRef[maps.Kids](),

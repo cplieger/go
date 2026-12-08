@@ -20,9 +20,7 @@ const edgesPkg = "github.com/cplieger/go/wiregen/v3/testdata/edges"
 // registered types. Shared by the type-mapping, embedding, tag, and decoder
 // test files.
 func edgesReg(types ...wiregen.Type) *testRegistry {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = types
 	return r
 }
@@ -157,9 +155,7 @@ func TestDeepTimeAlias(t *testing.T) {
 }
 
 func TestTimeToString(t *testing.T) {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./v.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.HasTime]()}
 	out := mustGen(t, r.typesFile)
 	if !strings.Contains(out, "created: string;") {
@@ -336,49 +332,6 @@ func TestRawMessageSlice(t *testing.T) {
 	}
 }
 
-// TestMappings_AliasSpellings pins that a mapping key naming an ALIAS
-// works as well as one naming the type the alias resolves to. go/types
-// resolves an alias past its own name, so the resolved spelling is a different
-// string — and the stdlib moves it: json.RawMessage was a named type in
-// encoding/json through Go 1.26 and is an alias for
-// encoding/json/jsontext.Value from 1.27, so a consumer keyed on
-// "encoding/json.RawMessage" silently stopped matching on the toolchain bump
-// and got the built-in `unknown` instead of its own mapping.
-func TestMappings_AliasSpellings(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		typ   wiregen.Type
-		key   string
-		field string
-	}{
-		{"firstPartyAliasName", wiregen.TypeRef[edges.HasTimeAlias](), edgesPkg + ".TimeAlias", "at"},
-		{"firstPartyResolvedName", wiregen.TypeRef[edges.HasTimeAlias](), "time.Time", "at"},
-		{"stdlibAliasName", wiregen.TypeRef[edges.StructWithRawAndTime](), "encoding/json.RawMessage", "payload"},
-		{"stdlibResolvedName", wiregen.TypeRef[edges.StructWithRawAndTime](), "encoding/json/jsontext.Value", "payload"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := edgesReg(tc.typ)
-			r.Mappings = map[string]wiregen.Mapping{tc.key: {TS: "MappedShape"}}
-			out := mustGen(t, r.typesFile)
-			want := tc.field + ": MappedShape;"
-			if !strings.Contains(out, want) {
-				t.Errorf("Mappings[%q] = not applied, want %q in:\n%s", tc.key, want, out)
-			}
-		})
-	}
-}
-
-// TestMappings_AliasSpellingDecoder pins the same for the mapping's decoder,
-// which the emitter finds through fieldInfo.GoTypeName.
-func TestMappings_AliasSpellingDecoder(t *testing.T) {
-	r := edgesReg(wiregen.TypeRef[edges.HasTimeAlias]())
-	r.Mappings = map[string]wiregen.Mapping{edgesPkg + ".TimeAlias": {TS: "string", Decoder: "decodeStamp"}}
-	out := mustGen(t, r.decodersFile)
-	if !strings.Contains(out, `decodeStamp(o, "at"`) {
-		t.Errorf("a mapping decoder under the alias name = not applied, got:\n%s", out)
-	}
-}
-
 // --- empty / optional / unregistered edge cases ---
 
 func TestEmptyStruct(t *testing.T) {
@@ -398,65 +351,43 @@ func TestOptionalEnumField(t *testing.T) {
 	}
 }
 
-func TestMapOfUnregisteredStruct(t *testing.T) {
-	r := edgesReg(wiregen.TypeRef[edges.MapOfUnregistered]())
-	_, err := r.typesFile(t.Context())
-	if want := edgesPkg + ".MapOfUnregistered.Data: map value: struct " + edgesPkg + ".EmbedPtrBase is neither registered nor mapped"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("err = %v, want it to contain %q", err, want)
+// A struct a map value names is generated as if listed.
+func TestMapOfUnlistedStruct(t *testing.T) {
+	out := mustGen(t, edgesReg(wiregen.TypeRef[edges.MapOfUnregistered]()).typesFile)
+	for _, want := range []string{"data: { [key: string]: EmbedPtrBase };", "export interface EmbedPtrBase {"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("types file lacks %q:\n%s", want, out)
+		}
 	}
 }
 
-// --- name overrides ---
+// --- TS names ---
 
-func TestTSNameOverride(t *testing.T) {
-	r := edgesReg(wiregen.TypeRef[edges.Inner]())
-	r.TSNameOverride = map[string]string{"Inner": "InnerDTO"}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "export interface InnerDTO") {
-		t.Errorf("expected InnerDTO, got:\n%s", out)
-	}
-}
+const clashPkg = "github.com/cplieger/go/wiregen/v3/testdata/clash"
 
-func TestTSNameOverride_sanitizesNonIdentifier(t *testing.T) {
-	// A non-identifier override must be sanitized to a valid TS identifier
-	// rather than emitted verbatim (mirrors EnumTSNameOverride via tsEnumName); a valid
-	// identifier override is unchanged (TestTSNameOverride). An override that
-	// sanitizes to empty falls back to the Go name.
-	r := edgesReg(wiregen.TypeRef[edges.Inner]())
-	r.TSNameOverride = map[string]string{"Inner": "Inner Profile 2"}
-	if out := mustGen(t, r.typesFile); !strings.Contains(out, "export interface InnerProfile2") ||
-		strings.Contains(out, "Inner Profile 2") {
-		t.Errorf("expected sanitized InnerProfile2 (no verbatim spaces), got:\n%s", out)
-	}
-
-	r2 := edgesReg(wiregen.TypeRef[edges.Inner]())
-	r2.TSNameOverride = map[string]string{"Inner": "@@@"}
-	if out := mustGen(t, r2.typesFile); !strings.Contains(out, "export interface Inner") {
-		t.Errorf("expected fallback to Go name Inner for an all-invalid override, got:\n%s", out)
-	}
-}
-
-// An override that is a reserved identifier, such as a keyword or a
-// predefined type name no interface may take, takes the Val suffix.
-func TestTSNameOverride_reservedNameEscaped(t *testing.T) {
-	for _, name := range []string{"delete", "string", "object", "unknown", "globalThis"} {
-		t.Run(name, func(t *testing.T) {
-			r := edgesReg(wiregen.TypeRef[edges.Inner]())
-			r.TSNameOverride = map[string]string{"Inner": name}
-			if out := mustGen(t, r.typesFile); !strings.Contains(out, "export interface "+name+"Val {") {
-				t.Errorf("want interface %sVal, got:\n%s", name, out)
+// A type or enum takes its Go name in TypeScript, so a Go name TypeScript
+// reserves (a keyword, a predefined type name, a decoder local) is refused
+// naming the Go type, never emitted or renamed.
+func TestReservedTypeNameRefused(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		reg  func(*testRegistry)
+	}{
+		{"object", func(r *testRegistry) { r.Types = []wiregen.Type{{PkgPath: edgesPkg, Name: "object"}} }},
+		{"let", func(r *testRegistry) { r.Types = []wiregen.Type{{PkgPath: edgesPkg, Name: "let"}} }},
+		{"unknown", func(r *testRegistry) {
+			r.Enums = []wiregen.EnumRef{{Type: wiregen.Type{PkgPath: edgesPkg, Name: "unknown"}}}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := edgesReg()
+			c.reg(r)
+			_, err := r.typesFile(t.Context())
+			want := edgesPkg + "." + c.name + " takes the TS name " + c.name + ", which TypeScript reserves; rename the Go type"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, want it to contain %q", err, want)
 			}
 		})
-	}
-}
-
-func TestEnumTSNameOverride(t *testing.T) {
-	r := edgesReg(wiregen.TypeRef[edges.HasOptEnum]())
-	r.Enums = []wiregen.EnumRef{wiregen.StringEnum[edges.MyEnum]()}
-	r.EnumTSNameOverride = map[string]string{"MyEnum": "StatusEnum"}
-	out := mustGen(t, r.typesFile)
-	if !strings.Contains(out, "export type StatusEnum") {
-		t.Errorf("expected StatusEnum, got:\n%s", out)
 	}
 }
 

@@ -239,3 +239,20 @@ type HasOptEnum struct {
 	Status *MyEnum `json:"status,omitempty"`
 	Name   string  `json:"name"`
 }
+
+// ShadowedBase holds a field ShadowsBase shadows, of a type that never
+// crosses the wire through ShadowsBase.
+type ShadowedBase struct {
+	Detail Opaque `json:"detail"`
+}
+
+// Opaque has a member no wire shape holds.
+type Opaque struct {
+	Any any `json:"any"`
+}
+
+// ShadowsBase overrides its base's detail with a shallower field.
+type ShadowsBase struct {
+	ShadowedBase
+	Detail string `json:"detail"`
+}

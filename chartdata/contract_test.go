@@ -7,7 +7,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -20,8 +22,10 @@ import (
 	"github.com/cplieger/go/measure/v2"
 )
 
-// fixtureDir holds the golden fixtures @cplieger/ui vendors beside frame.ts.
+// fixtureDir holds the golden fixtures @cplieger/ui vendors beside contract/types.gen.ts.
 const fixtureDir = "contract/fixtures"
+
+const fixtureUpdateRefused = "UPDATE_GOLDEN=1 is refused in CI, which compares the fixtures and never writes them"
 
 const regenerate = "regenerate with UPDATE_GOLDEN=1 go test ./ -run TestTheFixturesAreCurrent in chartdata, and sync @cplieger/ui's copy"
 
@@ -404,6 +408,11 @@ func TestTheFixturesAreCurrent(t *testing.T) {
 	all := slices.Concat(frameFixtures(t), countFixtures(), eventFixtures(t), refusalFixtures(t), limitsFixtures())
 	update := os.Getenv("UPDATE_GOLDEN") == "1"
 	if update {
+		// GitHub Actions sets CI for every step
+		// (https://docs.github.com/actions/reference/variables-reference).
+		if os.Getenv("CI") != "" {
+			t.Fatal(fixtureUpdateRefused)
+		}
 		if err := os.MkdirAll(fixtureDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -437,6 +446,55 @@ func TestTheFixturesAreCurrent(t *testing.T) {
 			t.Errorf("%s/%s is no fixture the constructors produce; delete it", fixtureDir, e.Name())
 		}
 	}
+}
+
+// TestFixtureUpdatesAreRefusedInCI runs TestTheFixturesAreCurrent under CI
+// with UPDATE_GOLDEN=1 in a scratch tree: it fails, keeps a stale fixture's
+// bytes and creates nothing.
+func TestFixtureUpdatesAreRefusedInCI(t *testing.T) {
+	t.Parallel()
+	const stale = "stale\n"
+	run := func(t *testing.T, dir string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTheFixturesAreCurrent$", "-test.count=1")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "CI=true", "UPDATE_GOLDEN=1")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !bytes.Contains(out, []byte(fixtureUpdateRefused)) {
+			t.Errorf("the run = %v, want it refused:\n%s", err, out)
+		}
+	}
+	t.Run("a stale fixture keeps its bytes", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		fixtures := filepath.Join(dir, filepath.FromSlash(fixtureDir))
+		if err := os.MkdirAll(fixtures, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(fixtures, "frame-calendar.json")
+		if err := os.WriteFile(p, []byte(stale), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run(t, dir)
+		if got, err := os.ReadFile(p); err != nil || string(got) != stale {
+			t.Errorf("the stale fixture = %q, %v; want %q", got, err, stale)
+		}
+		entries, err := os.ReadDir(fixtures)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 {
+			t.Errorf("%s holds %d files, want the stale fixture alone", fixtures, len(entries))
+		}
+	})
+	t.Run("no fixture directory is created", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		run(t, dir)
+		if _, err := os.Lstat(filepath.Join(dir, "contract")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the refused run created contract/: %v", err)
+		}
+	})
 }
 
 // TestFrameFixturesDecodeAsTheirTypes reads each frame, count, read and

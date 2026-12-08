@@ -1,12 +1,11 @@
 // Package table holds a fixture httpwire table, one row per kind and
-// feature, and the wire types its rows name.
+// access class, and the wire types its rows and the tests' own rows name.
 package table
 
 import (
 	"net/http"
 	"reflect"
 	"slices"
-	"time"
 
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
@@ -29,7 +28,7 @@ type NoteParams struct {
 	ID NoteID `json:"id"`
 }
 
-// FileParams names a mounted file's path wildcard.
+// FileParams names a stored file by its path segment.
 type FileParams struct {
 	Name FileName `json:"name"`
 }
@@ -50,6 +49,30 @@ func (Labels) MaxItems() int { return 8 }
 type NotesQuery struct {
 	Labels Labels `json:"label,omitempty"`
 	httpwire.Page
+}
+
+// Actor names the person a request acts for.
+type Actor string
+
+// MaxBytes bounds an actor's name.
+func (Actor) MaxBytes() int { return 64 }
+
+// AuditHeaders are the request headers a note's audit reads: a required one
+// and an optional one.
+type AuditHeaders struct {
+	As    Actor `header:"Fixture-As"`
+	Trace bool  `header:"fixture-trace,omitempty"`
+}
+
+// SortColumn is the column a sorted list orders by.
+type SortColumn int32
+
+func (SortColumn) Range() (lo, hi int64) { return 0, 7 }
+
+// SpelledQuery is a query whose wire names spell no TS identifier.
+type SpelledQuery struct {
+	SortBy     SortColumn `json:"sort-by,omitempty"`
+	IncludeOld bool       `json:"include-old,omitempty"`
 }
 
 // Note is a note as a read answers it, with the tag a save names.
@@ -101,15 +124,13 @@ const (
 	JobBusyRemediation     = "Wait for the running job to end, then start again."
 )
 
-var session = httpwire.Access{Class: httpwire.Session, Schemes: []string{"session"}}
+// The fixture's schemes: a session cookie and an API key as a bearer token.
+const (
+	SchemeSession = "session"
+	SchemeKey     = "key"
+)
 
-// Schemes are the fixture's session cookie and bearer key.
-func Schemes() []httpwire.Scheme {
-	return []httpwire.Scheme{
-		{Name: "session", Kind: httpwire.SchemeAPIKeyCookie, Param: "fixture_session"},
-		{Name: "key", Kind: httpwire.SchemeBearer},
-	}
-}
+var session = httpwire.Access{Class: httpwire.Session, Schemes: []string{SchemeSession}}
 
 // Catalog is httpwire's catalog with the fixture's codes and its guard's.
 func Catalog() *httpwire.Catalog {
@@ -124,7 +145,8 @@ func Catalog() *httpwire.Catalog {
 			panic(err)
 		}
 	}
-	// The guard answers its codes before any lookup.
+	// New refuses a guard code the catalog does not flag PreLookup: the
+	// guard answers it before a Keyed row's slot is read.
 	for _, code := range []httpserver.ErrorCode{"auth_required", "auth_forbidden"} {
 		if err := c.SetPreLookup(code); err != nil {
 			panic(err)
@@ -144,71 +166,28 @@ func GuardCodes(a httpwire.Access) []httpserver.ErrorCode {
 	return nil
 }
 
-// ServedTable is Table without its Keyed rows, which this httpwire dev tag
-// does not serve.
-func ServedTable() *httpwire.Table {
-	tbl := Table()
-	DropKeyed(tbl)
-	return tbl
-}
-
-// DropKeyed removes tbl's Keyed rows and each scheme no row left names.
-func DropKeyed(tbl *httpwire.Table) {
-	tbl.Endpoints = slices.DeleteFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Keyed })
-	tbl.Schemes = slices.DeleteFunc(tbl.Schemes, func(s httpwire.Scheme) bool {
-		return !slices.ContainsFunc(tbl.Endpoints, func(ep httpwire.Endpoint) bool { return slices.Contains(ep.Access.Schemes, s.Name) })
-	})
-}
-
 // Table answers a fresh, underived fixture table.
 func Table() *httpwire.Table {
 	return &httpwire.Table{
 		Catalog: Catalog(),
 		Prefix:  "/api",
-		Schemes: Schemes(),
 		// ClientHeader names a client version floor's header.
 		ClientHeader: "Fixture-Version",
-		Sources:      []httpwire.FeedSource{{Name: "store", Log: true}},
-		Kinds:        []httpwire.FeedKind{{Name: "notes", Source: "store"}},
+		Schemes: []httpwire.Scheme{
+			{Name: SchemeSession, Kind: httpwire.SchemeAPIKeyCookie, Param: "fixture_session"},
+			{Name: SchemeKey, Kind: httpwire.SchemeBearer},
+		},
+		Sources: []httpwire.FeedSource{{Name: "store", Log: true}},
+		Kinds:   []httpwire.FeedKind{{Name: "notes", Source: "store"}},
 		Endpoints: []httpwire.Endpoint{
 			{
-				Name: "notes.list", Method: http.MethodGet, Path: "/notes", Summary: "List notes", Description: "Lists the notes, a page at a time.",
-				Query: reflect.TypeFor[NotesQuery](), Response: reflect.TypeFor[httpwire.List[Note]](), List: true, Access: session, Changes: []string{"notes"},
-			},
-			{
 				Name: "notes.read", Method: http.MethodGet, Path: "/notes/{id}", Summary: "Read a note", Description: "Reads one note.",
-				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []httpserver.ErrorCode{"note_missing"},
-			},
-			{
-				Name: "notes.save", Method: http.MethodPut, Path: "/notes/{id}", Summary: "Save a note", Description: "Saves a note read at its tag.",
-				Params: reflect.TypeFor[NoteParams](), Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](),
-				Access: session, Codes: []httpserver.ErrorCode{"note_missing"}, IfMatch: true,
-				Reasons: map[httpserver.ErrorCode]httpwire.ReasonSet{
-					"note_missing": {Listed: []string{"deleted", "archived"}},
-					"bad_body":     {Listed: []string{"text"}, Open: true},
-				},
-			},
-			{
-				Name: "notes.remove", Method: http.MethodDelete, Path: "/notes/{id}", Summary: "Remove a note", Description: "Removes a note.",
-				Params: reflect.TypeFor[NoteParams](), Access: session,
-			},
-			{
-				Name: "notes.recent", Method: http.MethodGet, Path: "/recent-notes", Summary: "Recent notes", Description: "Lists the latest notes, or none.",
-				Response: reflect.TypeFor[[]Note](), Access: session, Successes: []httpwire.Success{{Status: http.StatusNoContent}}, Personal: true,
+				Params: reflect.TypeFor[NoteParams](), Response: reflect.TypeFor[Note](), Access: session, Codes: []httpserver.ErrorCode{"note_missing"}, Changes: []string{"notes"},
 			},
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{"key"}}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
-			},
-			{
-				Name: "jobs.import", Method: http.MethodPost, Path: "/jobs/import", Summary: "Import jobs", Description: "Starts an import, kept a day.",
-				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: session, Keyed: true, Window: 24 * time.Hour,
-			},
-			{
-				Name: "notes.import", Method: http.MethodPost, Path: "/notes/import", Summary: "Import notes", Description: "Imports notes, which the list then shows.",
-				Request: reflect.TypeFor[NoteBody](), Response: reflect.TypeFor[Note](), Access: session, Keyed: true, Result: "notes.list",
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",
@@ -216,12 +195,8 @@ func Table() *httpwire.Table {
 				Successes: []httpwire.Success{{Status: http.StatusOK, Response: reflect.TypeFor[User]()}}, Access: httpwire.Access{Class: httpwire.Public},
 			},
 			{
-				Name: "archive.export", Method: http.MethodGet, Path: "/archive", Summary: "Export", Description: "Exports an archive.",
-				Kind: httpwire.Raw, ContentTypes: []string{"application/zip", "application/gzip"}, Access: session,
-			},
-			{
 				Name: "covers.get", Method: http.MethodGet, Path: "/covers/{id}", Summary: "Read a cover", Description: "Reads a note's cover image, or answers that the held one is current.",
-				Params: reflect.TypeFor[NoteParams](), Kind: httpwire.Raw, ContentTypes: []string{"image/jpeg", "image/png"}, Conditional: true, Access: session,
+				Params: reflect.TypeFor[NoteParams](), Kind: httpwire.Raw, ContentTypes: []string{"image/jpeg", "image/png"}, Conditional: true, Access: httpwire.Access{Class: httpwire.Public},
 			},
 			{
 				Name: "auth.sso", Method: http.MethodGet, Path: "/auth/sso", Summary: "Sign in elsewhere", Description: "Redirects to the identity provider.",
@@ -229,7 +204,7 @@ func Table() *httpwire.Table {
 			},
 			{
 				Name: "events.stream", Method: http.MethodGet, Path: "/events", Summary: "Events", Description: "Streams the note events.",
-				Kind: httpwire.Stream, Access: session,
+				Kind: httpwire.Stream, Access: session, Feed: true,
 				Events: []httpwire.Event{
 					{Name: "note_changed", Data: reflect.TypeFor[NoteChanged](), Readers: httpwire.Access{Class: httpwire.Session}},
 					{Name: "job_done", Data: reflect.TypeFor[Job](), Readers: httpwire.Access{Class: httpwire.Key, Scope: "read"}},
@@ -237,14 +212,23 @@ func Table() *httpwire.Table {
 				},
 			},
 			{
-				Name: "keys.rotate", Method: http.MethodPost, Path: "/keys/rotate", Summary: "Rotate the key", Description: "Rotates the API key and answers it once.",
-				Response: reflect.TypeFor[KeySecret](), ShownOnce: true, PersonActions: []string{httpwire.PersonKeyRotate},
-				Access: httpwire.Access{Class: httpwire.Session, PersonOnly: true, RecentAuth: true, Schemes: []string{"session"}},
-			},
-			{
 				Name: "files.get", Method: http.MethodGet, Path: "/files/{name}", Summary: "Read a file", Description: "Reads a stored file.",
-				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"application/octet-stream"}, Access: session,
+				Params: reflect.TypeFor[FileParams](), Kind: httpwire.Raw, ContentTypes: []string{"application/octet-stream"}, Access: httpwire.Access{Class: httpwire.Key, Schemes: []string{SchemeKey}},
 			},
 		},
 	}
+}
+
+// Unkeyed drops t's Keyed rows, leaving the table httpwire's first train-1
+// tag starts: its New refuses a Keyed row. It drops the schemes only those
+// rows named too, since the document declares only the schemes rows accept.
+func Unkeyed(t *httpwire.Table) {
+	t.Endpoints = slices.DeleteFunc(t.Endpoints, func(ep httpwire.Endpoint) bool { return ep.Keyed })
+	named := map[string]bool{}
+	for _, ep := range t.Endpoints {
+		for _, s := range ep.Access.Schemes {
+			named[s] = true
+		}
+	}
+	t.Schemes = slices.DeleteFunc(t.Schemes, func(s httpwire.Scheme) bool { return !named[s.Name] })
 }

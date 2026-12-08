@@ -13,9 +13,7 @@ import (
 )
 
 func Example() {
-	r := newTestRegistry(
-		wiregen.WithValidatorsImport("./validators.js"),
-	)
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{wiregen.TypeRef[basic.Address]()}
 	r.Events = []wiregen.Event{
 		r.event("addr", "Address"),

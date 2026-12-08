@@ -74,21 +74,6 @@ func (t *Text) UnmarshalText(b []byte) error {
 	return nil
 }
 
-// Stamp marshals itself as an integer, so only a mapping gives it a shape.
-type Stamp struct{ ms int64 }
-
-// NewStamp returns the Stamp of ms.
-func NewStamp(ms int64) Stamp { return Stamp{ms: ms} }
-
-// MarshalJSON writes the stamp as an integer.
-func (s Stamp) MarshalJSON() ([]byte, error) { return json.Marshal(s.ms) }
-
-// UnmarshalJSON reads an integer.
-func (s *Stamp) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &s.ms) }
-
-// Millis is an integer a mapping gives its own TS type.
-type Millis int64
-
 // Inner is a nested struct.
 type Inner struct {
 	B *string `json:"b,omitempty"`
@@ -133,7 +118,6 @@ type Fields struct {
 	QStr     string          `json:"q_str,string"`
 	OEStr    string          `json:"oe_str,omitempty"`
 	Text     Text            `json:"text"`
-	Stamp    Stamp           `json:"stamp"`
 	Color    Color           `json:"color"`
 	QEnum    Color           `json:"q_enum,string"`
 	OESlice  []string        `json:"oe_slice,omitempty"`
@@ -151,7 +135,6 @@ type Fields struct {
 	OEInt  int     `json:"oe_int,omitempty"`
 	F64    float64 `json:"f64"`
 	I64    int64   `json:"i64"`
-	Millis Millis  `json:"millis"`
 	U8     uint8   `json:"u8"`
 	Level  Level   `json:"level"`
 	QBool  bool    `json:"q_bool,string"`
@@ -175,11 +158,6 @@ type Req struct {
 type SeedReqEmbedPtr struct {
 	*hidden
 	ID int `json:"id"`
-}
-
-// SeedQuotedMapped is a mapped type under ,string.
-type SeedQuotedMapped struct {
-	M Millis `json:"m,string"`
 }
 
 // OutLevel has MarshalText but no UnmarshalText.

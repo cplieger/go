@@ -1,7 +1,6 @@
 package wiregen
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,51 +9,13 @@ import (
 	"strings"
 )
 
-func (g *generator) tsName(goName string) string {
-	if override, ok := g.TSNameOverride[goName]; ok {
-		if s := sanitizeTypeIdent(override); s != "" {
-			return s
-		}
-	}
-	return goName
+func decoderName(typeName string) string {
+	return "decode" + typeName
 }
 
-func (g *generator) tsEnumName(goName string) string {
-	if override, ok := g.EnumTSNameOverride[goName]; ok {
-		if s := sanitizeTypeIdent(override); s != "" {
-			return s
-		}
-	}
-	return goName
-}
-
-// sanitizeTypeIdent sanitizes a consumer-supplied TS type-name override —
-// the ONE sanitizer for both struct (TSNameOverride) and enum (EnumTSNameOverride)
-// overrides, so the same raw override string always yields the same
-// identifier: case-preserving character stripping plus the reserved-word
-// suffix guard.
-func sanitizeTypeIdent(s string) string {
-	t := sanitizeTSIdent(s)
-	if t == "" {
-		return ""
-	}
-	if tsReservedWords[t] {
-		return t + "Val"
-	}
-	return t
-}
-
-func (g *generator) decoderName(typeName string) string {
-	return "decode" + g.tsName(typeName)
-}
-
-// pathName returns a decoder's error-path name for the registered Go type
-// goName, whose TS identifier is typeName: PathNameOverride's entry for
-// goName, else typeName in snake_case.
-func (g *generator) pathName(goName, typeName string) string {
-	if override, ok := g.PathNameOverride[goName]; ok {
-		return tsStringLiteral(override)
-	}
+// pathName returns a decoder's error-path name for a registered type: its TS
+// name in snake_case.
+func pathName(typeName string) string {
 	var b strings.Builder
 	runes := []rune(typeName)
 	for i, ru := range runes {
@@ -85,8 +46,8 @@ func needsWordBreak(runes []rune, i int) bool {
 	return prev >= 'A' && prev <= 'Z' && i+1 < len(runes) && runes[i+1] >= 'a' && runes[i+1] <= 'z'
 }
 
-func (g *generator) enumConstName(goTypeName string) string {
-	name := g.tsEnumName(goTypeName)
+func enumConstName(goTypeName string) string {
+	name := goTypeName
 	var b strings.Builder
 	runes := []rune(name)
 	for i, ru := range runes {
@@ -198,14 +159,12 @@ func sanitizeTSIdent(s string) string {
 	return b.String()
 }
 
-// tsReservedWords are the identifiers a generated binding (a renamed type,
-// an endpoint function, a constant) must never take: the ES keywords, the
-// strict-mode reserved words (generated files are ES modules), module-level
-// `await`, the restricted names `eval` and `arguments`, the predefined type
-// names no interface or type alias may take (TS2427, TS2457), the decoder's
-// locals (`o`, `out`, `v`), and the two globals the generated code reads
-// bare, `undefined` and `globalThis`, through which it names every other.
-var tsReservedWords = map[string]bool{
+// esBindingReserved are the names no ES-module value binding may take: the
+// ES keywords, the strict-mode reserved words (generated files are ES
+// modules), module-level `await` and the restricted names `eval` and
+// `arguments`. A standalone constant is held to these alone, since the
+// constants module declares no type and no decoder and reads no global.
+var esBindingReserved = map[string]bool{
 	// ES keywords
 	"break": true, "case": true, "catch": true, "class": true, "const": true,
 	"continue": true, "debugger": true, "default": true, "delete": true,
@@ -219,14 +178,24 @@ var tsReservedWords = map[string]bool{
 	"implements": true, "interface": true, "let": true, "package": true,
 	"private": true, "protected": true, "public": true, "static": true,
 	"yield": true, "await": true, "eval": true, "arguments": true,
-	// predefined type names
-	"any": true, "bigint": true, "boolean": true, "never": true, "number": true,
-	"object": true, "string": true, "symbol": true, "unknown": true,
-	// decoder emit-context locals
-	"o": true, "out": true, "v": true,
-	// read bare by the generated code, and no module may declare them
-	"undefined": true, "globalThis": true,
 }
+
+// tsReservedWords are the identifiers a type, an enum or an endpoint function
+// must never take: esBindingReserved, the two globals the other modules read
+// bare (`undefined`, and `globalThis`, through which they name every other),
+// the predefined type names no interface or type alias may take (TS2427,
+// TS2457), and the decoder's locals (`o`, `out`, `v`).
+var tsReservedWords = func() map[string]bool {
+	m := maps.Clone(esBindingReserved)
+	for _, w := range []string{
+		"undefined", "globalThis",
+		"any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "unknown",
+		"o", "out", "v",
+	} {
+		m[w] = true
+	}
+	return m
+}()
 
 // tsStringLiteral escapes a string for safe embedding in a TS double-quoted string literal.
 func tsStringLiteral(s string) string {
@@ -260,46 +229,6 @@ func jsString(s string) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// isIdentReferenced reports whether ident occurs in body with identifier
-// boundaries on both sides. Import/const selection is owned by the
-// usedIdents collector (identifiers recorded at their emission sites), so
-// this scan runs ONLY over the consumer-supplied Mappings
-// expressions (usedIdents.opaque) — never over the generated body, whose
-// string literals (wire names, paths) could false-positively match.
-func isIdentReferenced(body, ident string) bool {
-	if ident == "" {
-		return false
-	}
-	for i := 0; i < len(body); {
-		j := strings.Index(body[i:], ident)
-		if j < 0 {
-			return false
-		}
-		j += i
-		if j > 0 {
-			c := body[j-1]
-			if isIdentChar(c) {
-				i = j + len(ident)
-				continue
-			}
-		}
-		end := j + len(ident)
-		if end < len(body) {
-			c := body[end]
-			if isIdentChar(c) {
-				i = end
-				continue
-			}
-		}
-		return true
-	}
-	return false
-}
-
-func isIdentChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
-}
-
 func enumNamesSlice(m map[string]enumDef) []string {
 	return slices.Sorted(maps.Keys(m))
 }
@@ -321,60 +250,63 @@ const enumValuesIdent = "ENUM_VALUES"
 var arbitrariesIdents = []string{"fc", "arbModel", "ARBITRARY_BY_TYPE"}
 
 // claimIdents claims every top-level identifier the generated modules bind
-// or import, in one namespace, refusing a name two of them would take: the
-// modules import each other's exports, so a repeat is a TS compile error or a
-// silently shadowed binding. It returns the claims for the endpoints to join.
+// or import, but the types' and enums' (claimTypeIdents'), in one namespace,
+// refusing a name two of them would take: the modules import each other's
+// exports, so a repeat is a TS compile error or a silently shadowed binding.
+// It returns the claims for the endpoints to join.
 func (g *generator) claimIdents() (map[string]string, error) {
-	taken := map[string]string{}
-	var errs []error
-	claim := func(who string, ids ...string) {
-		for _, id := range ids {
-			if prev, dup := taken[id]; dup {
-				errs = append(errs, fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one through TSNameOverride or EnumTSNameOverride", prev, who, id))
-				continue
-			}
-			taken[id] = who
-		}
+	c := identClaims{taken: map[string]string{}}
+	c.claim("the validators module", validatorsExports...)
+	c.claim("the types module", enumValuesIdent)
+	if len(g.Events) > 0 {
+		c.claim("the events module", eventsIdents...)
 	}
-	claim("the validators module", validatorsExports...)
-	claim("the types module", enumValuesIdent)
-	if len(g.clientEvents()) > 0 {
-		claim("the events module", eventsIdents...)
+	if len(g.endpoints) > 0 {
+		c.claim("the client module", clientReserved...)
+		c.claim("the client module", g.clientConstants()...)
 	}
-	if len(g.clientEndpoints()) > 0 {
-		claim("the client module", clientReserved...)
-		claim("the client module", g.clientConstants()...)
+	c.claim("the client module", formatterImports(g.endpoints)...)
+	if g.o.arbitraries {
+		c.claim("the arbitraries module", arbitrariesIdents...)
 	}
-	claim("the client module", formatterImports(g.clientEndpoints())...)
-	arbs := g.o.arbitrariesFilename != ""
-	if arbs {
-		claim("the arbitraries module", arbitrariesIdents...)
-	}
-	for _, name := range slices.Sorted(maps.Keys(g.typeNames)) {
-		label := g.typeLabel(name)
-		claim(label, g.tsName(name), g.decoderName(name))
+	return c.taken, errors.Join(c.errs...)
+}
+
+// claimTypeIdents joins taken with the identifiers of the types the TS
+// files carry and of every enum.
+func (g *generator) claimTypeIdents(engine *astEngine, taken map[string]string) error {
+	c := identClaims{taken: taken}
+	arbs := g.o.arbitraries
+	for _, ti := range slices.SortedFunc(slices.Values(engine.types), func(a, b *typeInfo) int { return strings.Compare(a.Name, b.Name) }) {
+		label := g.typeLabel(ti.Name)
+		c.claim(label, ti.Name, decoderName(ti.Name))
 		if arbs {
-			claim("the arbitrary of "+label, arbName(g.tsName(name)))
+			c.claim("the arbitrary of "+label, arbName(ti.Name))
 		}
 	}
 	for _, name := range enumNamesSlice(g.enums) {
 		label := g.enumLabel(name)
-		claim(label, g.tsEnumName(name), g.enumConstName(name))
+		c.claim(label, name, enumConstName(name))
 		if arbs {
-			claim("the arbitrary of "+label, arbName(g.tsEnumName(name)))
+			c.claim("the arbitrary of "+label, arbName(name))
 		}
 	}
-	return taken, errors.Join(errs...)
+	return errors.Join(c.errs...)
 }
 
-func (g *generator) typesSpec(from string) string {
-	return tsStringLiteral(cmp.Or(g.o.typesImport, moduleSpecifier(from, g.o.typesFilename)))
+// identClaims is one TS namespace's claims, by identifier, and every
+// refused repeat.
+type identClaims struct {
+	taken map[string]string
+	errs  []error
 }
 
-func (g *generator) validatorsSpec(from string) string {
-	return tsStringLiteral(cmp.Or(g.o.validatorsImport, moduleSpecifier(from, g.o.validatorsFilename)))
-}
-
-func (g *generator) decodersSpec(from string) string {
-	return tsStringLiteral(moduleSpecifier(from, g.o.decodersFilename))
+func (c *identClaims) claim(who string, ids ...string) {
+	for _, id := range ids {
+		if prev, dup := c.taken[id]; dup {
+			c.errs = append(c.errs, fmt.Errorf("wiregen: %s and %s both emit the TS identifier %s; rename one of the Go types", prev, who, id))
+			continue
+		}
+		c.taken[id] = who
+	}
 }

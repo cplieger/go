@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/chartdata"
-	"github.com/cplieger/go/chartdata/internal/gen"
 	"github.com/cplieger/go/chartdata/internal/gen/app"
 	"github.com/cplieger/go/wiregen/v3"
 )
+
+// root is the chartdata module directory, from this package's.
+const root = "../.."
 
 // interfaces maps each exported interface, type alias and union in a
 // generated types file to its declaration.
@@ -30,7 +32,7 @@ func interfaces(t *testing.T, file string) map[string]string {
 // TestAnAppsGeneratorRegistersChartdatasTypes generates an app's wire the way
 // an app's own wiregen run does, registering chartdata's types from the
 // dependency package beside its own, and checks that each chartdata type
-// comes out as the contract's frame.ts declares it, so a frame the app's
+// comes out as the contract's types.gen.ts declares it, so a frame the app's
 // decoders read passes to the ui elements unchanged.
 func TestAnAppsGeneratorRegistersChartdatasTypes(t *testing.T) {
 	r := wiregen.Registry{
@@ -56,13 +58,13 @@ func TestAnAppsGeneratorRegistersChartdatasTypes(t *testing.T) {
 			t.Errorf("the app's types file has no %s", name)
 		}
 	}
-	contract := interfaces(t, filepath.Join(root, "contract", gen.TypesFile))
+	contract := interfaces(t, filepath.Join(root, "contract", "types.gen.ts"))
 	if want := len(chartdata.WireTypes()) + len(chartdata.WireEnums()); len(contract) != want {
-		t.Errorf("frame.ts declares %d types, want one per chartdata wire type and enum, %d", len(contract), want)
+		t.Errorf("the contract declares %d types, want one per chartdata wire type and enum, %d", len(contract), want)
 	}
 	for name, want := range contract {
 		if got[name] != want {
-			t.Errorf("the app's %s =\n%s\nwant frame.ts's\n%s", name, got[name], want)
+			t.Errorf("the app's %s =\n%s\nwant the contract's\n%s", name, got[name], want)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(tsDir, "events.gen.ts")); err != nil {

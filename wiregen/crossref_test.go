@@ -9,7 +9,7 @@ import (
 )
 
 func crossrefRegistry() *testRegistry {
-	r := newTestRegistry(wiregen.WithValidatorsImport("./validators.js"))
+	r := newTestRegistry()
 	r.Types = []wiregen.Type{
 		wiregen.TypeRef[crossref.Container](),
 		wiregen.TypeRef[crossref.Item](),

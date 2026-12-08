@@ -75,3 +75,17 @@ type HasEmbedWithDash struct {
 	EmbedWithDash
 	Extra string `json:"extra"`
 }
+
+// --- Go names TypeScript reserves ---
+
+type object struct { //nolint:unused
+	A string `json:"a"`
+}
+
+type let struct { //nolint:unused
+	A string `json:"a"`
+}
+
+type unknown string //nolint:unused
+
+const unknownA unknown = "a" //nolint:unused

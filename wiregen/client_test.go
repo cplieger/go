@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,8 +13,28 @@ import (
 	"github.com/cplieger/go/httpserver/v2"
 	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/wiregen/v3"
+	"github.com/cplieger/go/wiregen/v3/testdata/clash"
 	"github.com/cplieger/go/wiregen/v3/testdata/client"
 )
+
+// unitHTTPWire stands in for @cplieger/httpwire, which the unit tests run
+// without installing: no unit case answers an error envelope, so a call
+// means the case belongs under the integration tag.
+const unitHTTPWire = `export function decodeEnvelope(): never {
+  throw new Error("decodeEnvelope needs the installed @cplieger/httpwire: run this case under the integration tag");
+}
+`
+
+const unitHTTPWireHooks = `import { registerHooks } from "node:module";
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@cplieger/httpwire") {
+      return { url: new URL("./httpwire.ts", import.meta.url).href, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+`
 
 // runClient generates r's client against the recording transport
 // (testdata/client/api-client.ts) and runs main beside it under node,
@@ -23,15 +45,13 @@ func runClient(t *testing.T, r *testRegistry, main string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.opts = append(slices.Clone(r.opts), wiregen.WithTransportImport("./api-client.ts"))
 	dir := nodeModules(t, t.Context(), r, map[string]string{
-		"api-client.ts": string(transport),
-		// The client imports its decoders by their .js name, which node does
-		// not resolve to the .ts file.
-		"decoders.gen.js": "export * from \"./decoders.gen.ts\";\n",
-		"main.ts":         main,
+		"api-client.ts":      string(transport),
+		"httpwire.ts":        unitHTTPWire,
+		"httpwire-hooks.mjs": unitHTTPWireHooks,
+		"main.ts":            main,
 	})
-	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(nodeArgs, "main.ts")...)
+	cmd := exec.CommandContext(t.Context(), nodeBin(t), append(slices.Clone(nodeArgs), "--import", "./httpwire-hooks.mjs", "main.ts")...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -141,8 +161,8 @@ for (const ep of Object.values(ENDPOINTS)) {
 	}
 	t.Run("a type named ENDPOINTS refused", func(t *testing.T) {
 		r := newEndpointRegistry(t, get("getItem", "/api/item"))
-		r.TSNameOverride = map[string]string{"Item": "ENDPOINTS"}
-		requireGenerateError(t, r, "the client module and type github.com/cplieger/go/wiregen/v3/testdata/client.Item both emit the TS identifier ENDPOINTS")
+		r.Types = append(r.Types, wiregen.TypeRef[clash.ENDPOINTS]())
+		requireGenerateError(t, r, "the client module and type "+clashPkg+".ENDPOINTS both emit the TS identifier ENDPOINTS")
 	})
 }
 
@@ -196,19 +216,42 @@ func TestRowNameIsOperationID(t *testing.T) {
 	}
 }
 
-// TestDefaultTransportImport: the client calls @cplieger/reactive/fetch
-// unless WithTransportImport names another module.
-func TestDefaultTransportImport(t *testing.T) {
-	r := newEndpointRegistry(t, get("getItem", "/api/item"))
-	r.opts = r.opts[:len(r.opts)-1]
-	out := mustGen(t, r.clientFile)
-	want := "import { clientRequest } from \"@cplieger/reactive/fetch\";\n" +
-		"import type { ClientResult, EndpointSpec, Expect } from \"@cplieger/reactive/fetch\";\n"
-	if !strings.Contains(out, want) {
-		t.Errorf("client without WithTransportImport does not import %q:\n%s", want, out)
-	}
-	r.opts = append(r.opts, wiregen.WithTransportImport("./transport.js"))
-	if out := mustGen(t, r.clientFile); !strings.Contains(out, "import { clientRequest } from \"./transport.js\";\n") || strings.Contains(out, "@cplieger/reactive/fetch") {
-		t.Errorf("client with WithTransportImport(./transport.js) imports another module:\n%s", out)
-	}
+// TestOneRouteModel: routes come from a Table alone, the document lists
+// only its paths (OAS 3.1 "OpenAPI Object": with no servers, a path is
+// relative to where the document is served), and a types-only registry
+// writes no client.
+func TestOneRouteModel(t *testing.T) {
+	t.Run("the Registry holds no route list", func(t *testing.T) {
+		if _, ok := reflect.TypeFor[wiregen.Registry]().FieldByName("Endpoints"); ok {
+			t.Error("Registry still has an Endpoints field")
+		}
+	})
+	t.Run("a table document has no servers", func(t *testing.T) {
+		doc := decodeDoc(t, mustGen(t, tableRegistry(t, derivedTable(t)).openapiFile))
+		if _, ok := doc["servers"]; ok {
+			t.Errorf("the document writes root servers %v", doc["servers"])
+		}
+		for path, item := range obj(doc["paths"]) {
+			for method, op := range obj(item) {
+				if _, ok := obj(op)["servers"]; ok {
+					t.Errorf("%s %s carries operation servers", method, path)
+				}
+			}
+		}
+	})
+	t.Run("a types-only registry writes no client", func(t *testing.T) {
+		r := newTestRegistry()
+		r.Types = []wiregen.Type{wiregen.TypeRef[client.Item]()}
+		r.Events = []wiregen.Event{{Name: "tick", Data: wiregen.TypeRef[client.Tick]()}}
+		dir := t.TempDir()
+		if err := r.generate(t.Context(), dir); err != nil {
+			t.Fatalf("Generate() = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "client.gen.ts")); !os.IsNotExist(err) {
+			t.Errorf("a types-only registry wrote client.gen.ts (stat err %v)", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "events.gen.ts")); err != nil {
+			t.Errorf("events.gen.ts not written: %v", err)
+		}
+	})
 }

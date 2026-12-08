@@ -1,5 +1,5 @@
-// Package gen generates chartdata's TypeScript contract, contract/frame.ts,
-// and the deadset edges that pair it with the Go wire types, from
+// Package gen generates chartdata's TypeScript contract,
+// contract/types.gen.ts, and the deadset edges that pair it with the Go wire types, from
 // chartdata.WireTypes, chartdata.WireEnums and chartdata.WireUnions. It is a module of its own, so
 // wiregen and its dependencies stay out of every chartdata importer's module
 // graph.
@@ -12,22 +12,13 @@ import (
 	"github.com/cplieger/go/wiregen/v3"
 )
 
-// TypesFile is the name of the generated TypeScript types file.
-const TypesFile = "frame.ts"
-
 // Generate writes chartdata's wire types as TypeScript to tsDir, as
-// TypesFile, beside wiregen's decoders and validators, and the deadset edges
+// wiregen's types.gen.ts, beside its decoders and validators, and the deadset edges
 // file at edges, whose directory must hold tsDir. root is the chartdata
 // module directory, the target deadset analyses.
 func Generate(ctx context.Context, root, tsDir, edges string) error {
 	r := registry()
 	return r.Generate(ctx, options(root, tsDir, edges)...)
-}
-
-// Check lists each file Generate with the same arguments would change.
-func Check(ctx context.Context, root, tsDir, edges string) ([]wiregen.Drift, error) {
-	r := registry()
-	return r.Check(ctx, options(root, tsDir, edges)...)
 }
 
 func registry() wiregen.Registry {
@@ -47,7 +38,6 @@ func registry() wiregen.Registry {
 func options(root, tsDir, edges string) []wiregen.Option {
 	return []wiregen.Option{
 		wiregen.WithTSDir(tsDir),
-		wiregen.WithTypesFile(TypesFile),
 		wiregen.WithRequireJSONTags(true),
 		wiregen.WithDeadsetEdges(root),
 		wiregen.WithDeadsetEdgesFile(edges),
