@@ -283,6 +283,33 @@ describe("refuse", () => {
     });
   });
 
+  // httpwire's catalog fixes the wait of its own retryable 503s (catalog.go libraryDelays), over any
+  // wait the caller gives, as Catalog.WriteError writes it.
+  it.each([
+    { name: "store_unavailable with no wait", code: "store_unavailable", o: {}, ms: 5000 },
+    {
+      name: "store_unavailable with another wait",
+      code: "store_unavailable",
+      o: { retryAfterMs: 1000 },
+      ms: 5000,
+    },
+    { name: "accounts_unavailable", code: "accounts_unavailable", o: {}, ms: 5000 },
+    { name: "sealing_key_unavailable", code: "sealing_key_unavailable", o: {}, ms: 5000 },
+    {
+      name: "idempotency_store_full",
+      code: "idempotency_store_full",
+      o: { retryAfterMs: 0 },
+      ms: 60000,
+    },
+  ])("$name carries its fixed wait", async ({ code, o, ms }) => {
+    const outage = row("store.read", "GET", "/api/store", (v) => v, [200], [code]);
+    const f = createFakeServer({ endpoints: { "store.read": outage }, wireVersion: WIRE });
+    f.refuse(outage, code, { status: 503, ...o });
+    const r = await f.fetch("https://x.invalid/api/store");
+    expect(r.headers.get("Retry-After")).toBe(String(ms / 1000));
+    expect(decodeEnvelope(await r.arrayBuffer())?.retry_after_ms).toBe(ms);
+  });
+
   // httpwire's Catalog.WriteError: Retry-After is retry_after_ms in whole seconds rounded up
   // (RFC 9110 section 10.2.3), and a zero wait, like none, writes neither.
   it.each([

@@ -18,7 +18,7 @@ Contract never compares a refusal's `request_id` with its `X-Request-Id`, becaus
 
 Each case's request carries its own principal, built by the test. A HEAD answer's body is not read. A case naming no row, a `Stream` row, or a request the API routes to another row fails, so a case always tests the row it names.
 
-`WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard, which must implement `httpwire.ShapeGuard`, gives the two principals it admits two shapes, or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
+`WithSameShape(SameShape{A, B})` serves every case of a read row with `Changes` and no `Personal` mark as both principals, two of one shape that own different records in the fixture store. It fails the row when the guard, which must implement `httpwire.ShapeGuard`, gives the two principals two shapes, refuses either of them, or their answers differ as JSON values, cursors left out. Every such row then needs a case. A read whose rows differ per principal is marked `Personal`, and this check finds the one that is not.
 
 ## AccessMatrix
 

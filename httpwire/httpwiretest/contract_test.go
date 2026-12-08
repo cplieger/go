@@ -326,6 +326,14 @@ func TestSameShapeFailsUnmarkedPerUserRow(t *testing.T) {
 			t.Errorf("failures %q; want one naming jobs.get's two shapes", r.failures)
 		}
 	})
+	t.Run("two principals the guard refuses fail", func(t *testing.T) {
+		f := newFixture(t, false)
+		pair := httpwiretest.WithSameShape(httpwiretest.SameShape{A: as("expired one"), B: as("expired two")})
+		r := record(t, func(tb testing.TB) { httpwiretest.Contract(tb, f.api, sameShapeCases(t)[2:3], pair) })
+		if !r.failed(`row "jobs.get"`, "refuses") {
+			t.Errorf("failures %q; want one naming jobs.get's refused principals", r.failures)
+		}
+	})
 	t.Run("answers differing only in status fail", func(t *testing.T) {
 		f := newFixture(t, false)
 		pair := httpwiretest.WithSameShape(httpwiretest.SameShape{A: as("session erin"), B: as("session frank")})

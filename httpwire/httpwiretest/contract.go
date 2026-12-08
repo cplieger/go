@@ -418,7 +418,8 @@ func (c *checker) refusal(ep *httpwire.Endpoint, a answer) {
 }
 
 // sameShape serves r as both principals of p with one request id and fails
-// the row when the guard tells their shapes apart or their answers differ.
+// the row when the guard refuses either, tells their shapes apart, or their
+// answers differ.
 func (c *checker) sameShape(ep *httpwire.Endpoint, r *http.Request, body []byte, p SameShape) {
 	id := httpserver.NewRequestID()
 	as := func(f func(*http.Request) *http.Request) *http.Request {
@@ -436,24 +437,35 @@ func (c *checker) sameShape(ep *httpwire.Endpoint, r *http.Request, body []byte,
 		c.t.Errorf("httpwiretest: row %q: a SameShape principal function is nil or answered a nil request", ep.Name)
 		return
 	}
-	if c.guard != nil {
-		sg, ok := c.guard.(httpwire.ShapeGuard)
-		if !ok {
-			c.t.Errorf("httpwiretest: row %q: WithSameShape needs a Guard implementing httpwire.ShapeGuard", ep.Name)
-			return
-		}
-		pa, _ := admitted(c.guard, ep, ra)
-		pb, _ := admitted(c.guard, ep, rb)
-		if sa, sb := sg.Shape(pa), sg.Shape(pb); sa.Principal != sb.Principal || !slices.Equal(sa.Scopes, sb.Scopes) {
-			c.t.Errorf("httpwiretest: row %q: the guard gives the two SameShape principals different shapes, %+v and %+v", ep.Name, sa, sb)
-			return
-		}
+	if c.guard != nil && !c.sameAdmission(ep, ra, rb) {
+		return
 	}
 	a, b := c.serve(ep, ra), c.serve(ep, rb)
 	if a.Code != b.Code || !sameBody(ep.List, a.Body.Bytes(), b.Body.Bytes()) {
 		c.t.Errorf("httpwiretest: row %q: the two SameShape principals' answers differ, so the row's reads differ per principal and it must be Personal: %d %s and %d %s",
 			ep.Name, a.Code, clip(a.Body.Bytes()), b.Code, clip(b.Body.Bytes()))
 	}
+}
+
+// sameAdmission reports whether the guard admits both of a SameShape pair's
+// requests at one shape, failing the row when it does not.
+func (c *checker) sameAdmission(ep *httpwire.Endpoint, ra, rb *http.Request) bool {
+	sg, ok := c.guard.(httpwire.ShapeGuard)
+	if !ok {
+		c.t.Errorf("httpwiretest: row %q: WithSameShape needs a Guard implementing httpwire.ShapeGuard", ep.Name)
+		return false
+	}
+	pa, okA := admitted(c.guard, ep, ra)
+	pb, okB := admitted(c.guard, ep, rb)
+	if sa, sb := sg.Shape(pa), sg.Shape(pb); sa.Principal != sb.Principal || !slices.Equal(sa.Scopes, sb.Scopes) {
+		c.t.Errorf("httpwiretest: row %q: the guard gives the two SameShape principals different shapes, %+v and %+v", ep.Name, sa, sb)
+		return false
+	}
+	if !okA || !okB {
+		c.t.Errorf("httpwiretest: row %q: the guard refuses a SameShape principal, so the two answers compare no read", ep.Name)
+		return false
+	}
+	return true
 }
 
 // admitted runs g's admission of a bodiless copy of r on ep, answering the

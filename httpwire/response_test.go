@@ -362,7 +362,8 @@ func TestNoAnswerLooksCompleteBeforeTheProducerSucceeds(t *testing.T) {
 					panic("the poster failed after its headers")
 				})
 			},
-			check: func(f fetched) bool { return !f.whole(http.StatusOK) },
+			// A HEAD's held answer is replaced whole: a bodiless 500.
+			check: func(f fetched) bool { return f.whole(http.StatusInternalServerError) && f.body == "" },
 		},
 		// Why no producer holds a recoverer: one inside it turns a panic
 		// after a prefix into a nil return, which completes the prefix.

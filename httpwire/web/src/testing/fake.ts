@@ -20,6 +20,14 @@ export interface GeneratedEndpoint<T> {
 /** A generated client's `ENDPOINTS`, keyed by row name. */
 export type GeneratedEndpoints = Readonly<Record<string, GeneratedEndpoint<unknown>>>;
 
+// The fixed waits of httpwire's own retryable 503s, catalog.go's libraryDelays.
+const FIXED_WAIT_MS: Readonly<Record<string, number>> = {
+  store_unavailable: 5000,
+  accounts_unavailable: 5000,
+  sealing_key_unavailable: 5000,
+  idempotency_store_full: 60000,
+};
+
 /** A catalog row as the document's `x-error-codes` publishes it. */
 export interface ErrorCodeSpec {
   /** The status the catalog answers the code with. */
@@ -676,8 +684,8 @@ export function createFakeServer(o: FakeServerOptions): FakeServer {
         message: internal ? "internal error" : code,
         remediation: spec?.remediation ?? "",
       };
-      // httpwire's Catalog.WriteError writes a zero wait as none.
-      const wait = r.retryAfterMs === 0 ? undefined : r.retryAfterMs;
+      // httpwire's Catalog.WriteError writes a code's fixed wait over the caller's, and a zero wait as none.
+      const wait = FIXED_WAIT_MS[code] ?? (r.retryAfterMs === 0 ? undefined : r.retryAfterMs);
       const upstream =
         r.upstream === undefined
           ? undefined
