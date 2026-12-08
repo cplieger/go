@@ -22,7 +22,7 @@ type Gauge struct {
 // registration. A gauge that must leave the page is a [LabeledGauge] with
 // no labels, whose Delete removes its one series.
 func NewGauge(name, help string, unit Unit, opts ...Option) *Gauge {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
 	g := &Gauge{name: name, help: help}
 	g.meta.fill(name, help, KindGauge, unit, nil, &o)
@@ -45,7 +45,7 @@ func (g *Gauge) declared() *declMeta {
 // construction error records nothing (one warning on the first drop).
 func (g *Gauge) Set(v float64) {
 	if g.err != nil {
-		warnInertOnce(g.err, &g.warned, &g.name)
+		warnInertOnce(g.err, &g.warned)
 		return
 	}
 	g.bits.Store(math.Float64bits(v))
@@ -67,7 +67,7 @@ func addFloatBits(u *atomic.Uint64, delta float64) {
 // error records nothing (one warning on the first drop).
 func (g *Gauge) Add(delta float64) {
 	if g.err != nil {
-		warnInertOnce(g.err, &g.warned, &g.name)
+		warnInertOnce(g.err, &g.warned)
 		return
 	}
 	addFloatBits(&g.bits, delta)
@@ -105,9 +105,9 @@ type LabeledGauge struct {
 // than 8 labels, is captured into the gauge rather than panicking: the gauge
 // records nothing and the error surfaces at registration.
 func NewLabeledGauge(name, help string, unit Unit, labels []string, opts ...Option) *LabeledGauge {
-	help = sanitizeHelp(name, help)
+	help = sanitizeHelp(help)
 	o := applyOptions(opts)
-	owned, err := checkNameAndLabels("LabeledGauge", name, labels)
+	owned, err := checkNameAndLabels(name, labels)
 	lg := &LabeledGauge{
 		help:   help,
 		labels: owned,
@@ -140,7 +140,7 @@ func (lg *LabeledGauge) declared() *declMeta {
 // warning on the first drop).
 func (lg *LabeledGauge) Set(v float64, labelVals ...string) {
 	if lg.err != nil {
-		warnInertOnce(lg.err, &lg.warned, &lg.name)
+		warnInertOnce(lg.err, &lg.warned)
 		return
 	}
 	key := labelKeyFor(lg.labels, labelVals)

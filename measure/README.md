@@ -4,7 +4,7 @@
 
 measure gives your Go service a Prometheus `/metrics` endpoint with counters, gauges, histograms, state sets and process metrics, and declares each series once, with its unit and where it is served, so the same declaration feeds the page and your charts.
 
-It uses only the standard library, so it brings no other modules into your build. It is licensed under Apache-2.0.
+It has no dependencies outside the standard library, because no warning it writes carries caller text to sanitize. It is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -165,6 +165,7 @@ The [package reference](https://pkg.go.dev/github.com/cplieger/go/measure/v2) ha
 - Declarations: `Unit`, `Kind`, `Export` and `Source` with their constants, the `Option` functions `WithExport`, `WithUnbounded`, `WithSeed` and `WithBuckets`, and `Declaration`, which every instrument and `Desc` returns through the sealed `Declared` interface.
 - Buckets: `DefaultBuckets` and `APIBuckets`.
 - Timing and HTTP: `NewTimer`, `(*LabeledHistogram).NewTimer` and `RecordHTTP`.
+- Errors: `DeclarationError`, whose `Metric()` and `Value()` accessors hand back the declaration a refusal names. Neither its message nor any rendering of the error prints them: the two operands sit in unexported fields, so `json.Marshal`, a nested slog record, `%#v` and a copy of the struct are safe by default.
 - Registry: `NewRegistry` with its `WithLogger` option (`RegistryOption`), `Register`, `MustRegister`, `Handler` and the `Metric` interface, which only this package can implement. An `ExportChartdata` `Desc` registers on its own too, reserving its name for a series only charts draw.
 - Collectors: `NewGaugeDesc`, `NewCounterDesc`, `NewHistogramDesc`, `NewStateSetDesc`, `NewInfoDesc`, `NewCollector`, `(*Emitter).Emit`, `(*Emitter).EmitHistogram`, `(*Emitter).EmitState` and `(*Emitter).Keep`.
 - Read state: `ReadState` with `ReadComplete`, `ReadPartial`, `ReadBlind`, `ReadUnread`, `ReadUnsupported` and `ReadExcluded`, `ReadStates`, `Read`, `Whole`, `(Read).Cut`, `(Read).Under`, `FoldParts`, `FoldNeeds`, `ReadDescs`, `NewReadDescs` and `(*Emitter).EmitRead`.
@@ -222,6 +223,7 @@ The page an unchanged declaration serves is byte for byte v1's, which a test che
 - [How measure works](docs/how-it-works.md) covers each metric type, the registry, collectors, read state, reading a registry with `Gather` and `GatherOf`, label values, HTTP instrumentation, process metrics and the output format.
 - [Declarations](docs/declarations.md) covers units, kinds, export, unbounded labels, seeding, taking a series off the page and every refusal.
 - [Non-goals](docs/non-goals.md) lists what the library leaves out and why.
+- [Upgrading](docs/migrating.md) lists what each release asks you to change.
 
 ## Credits
 

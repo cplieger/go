@@ -1,6 +1,7 @@
 package measure
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"log/slog"
@@ -49,6 +50,76 @@ func mustRegisterError(t *testing.T, r *Registry, m Metric, want string) {
 	}
 	if !strings.Contains(err.Error(), want) {
 		t.Fatalf("Register error = %q, want it to contain %q", err, want)
+	}
+	assertNoOperandRendered(t, err)
+}
+
+// assertNoOperandRendered holds every refusal this suite registers to the
+// declaration contract: a *DeclarationError renders "measure: " and its fixed
+// problem exactly, and renders neither of its operands, whatever the test
+// asserting it matched on. A refusal of anything other than a declaration is
+// one of the wiring refusals below, which carry no operand at all; any other
+// untyped refusal is a defect, since a declaration's refusal owes the type.
+func assertNoOperandRendered(t *testing.T, err error) {
+	t.Helper()
+	de, ok := errors.AsType[*DeclarationError](err)
+	if !ok {
+		if !isWiringRefusal(err) {
+			t.Errorf("Register error = %q is neither a *DeclarationError nor a wiring refusal", err)
+		}
+		return
+	}
+	if want := "measure: " + de.Problem; err.Error() != want {
+		t.Errorf("Register error = %q, want exactly %q", err, want)
+	}
+	for name, operand := range map[string]string{"Metric()": de.Metric(), "Value()": de.Value()} {
+		// An operand the fixed problem names itself, such as the reserved
+		// label name "le", cannot be told from the problem's own words. Every
+		// other operand must be absent, however short.
+		if operand == "" || strings.Contains(de.Problem, operand) {
+			continue
+		}
+		if strings.Contains(err.Error(), operand) {
+			t.Errorf("Register error = %q renders %s (%q)", err, name, operand)
+		}
+	}
+}
+
+// isWiringRefusal reports whether err is one of the refusals that is about how
+// a collector was built or registered rather than about a declaration. They
+// are the only registration refusals measure answers with an ordinary error,
+// and docs/declarations.md says so.
+func isWiringRefusal(err error) bool {
+	msg := err.Error()
+	for _, fixed := range []string{
+		"measure: NewCollector called with",
+		"measure: Collector was not built with NewCollector",
+		"measure: desc was not built by a NewXDesc constructor",
+		"measure: Register called with nil metric",
+		"already registered",
+	} {
+		if strings.Contains(msg, fixed) {
+			return true
+		}
+	}
+	return false
+}
+
+// mustRegisterDeclarationError asserts that registering m fails with a
+// DeclarationError whose message is exactly "measure: " and problem, and whose
+// fields carry metric and value, which the message must not render.
+func mustRegisterDeclarationError(t *testing.T, r *Registry, m Metric, problem, metric, value string) {
+	t.Helper()
+	err := r.Register(m)
+	de, ok := errors.AsType[*DeclarationError](err)
+	if !ok {
+		t.Fatalf("Register = %v, want a *DeclarationError", err)
+	}
+	if want := "measure: " + problem; err.Error() != want {
+		t.Errorf("Register error = %q, want exactly %q", err, want)
+	}
+	if de.Metric() != metric || de.Value() != value {
+		t.Errorf("DeclarationError Metric, Value = %q, %q, want %q, %q", de.Metric(), de.Value(), metric, value)
 	}
 }
 
@@ -234,34 +305,57 @@ func newSeriesLabelValues(runs, nLabels, valueLen int) [][]string {
 	return out
 }
 
-// loggedValueAttr returns the raw "value" attribute of the captured log line
-// mentioning metric, unquoting it when the TextHandler quoted it (it quotes and
-// \x-escapes anything that is not a plain printable string, which includes any
-// value carrying U+FFFD). Used by the log-truncation tests, whose subject is the
-// exact bytes of that attribute. value is the last attribute the sanitization
-// warnings carry, so everything after " value=" belongs to it.
-func loggedValueAttr(t *testing.T, logs, metric string) string {
+// loggedLine returns the first captured log line containing msg.
+func loggedLine(t *testing.T, logs, msg string) string {
 	t.Helper()
-	var line string
 	for l := range strings.SplitSeq(logs, "\n") {
-		if strings.Contains(l, metric) {
-			line = l
-			break
+		if strings.Contains(l, msg) {
+			return l
 		}
 	}
-	if line == "" {
-		t.Fatalf("logs = %q, want a line mentioning metric %s", logs, metric)
-	}
-	_, attr, ok := strings.Cut(line, " value=")
+	t.Fatalf("logs = %q, want a line containing %q", logs, msg)
+	return ""
+}
+
+// loggedAttr returns the text of attribute key on a TextHandler line,
+// unquoting it when the handler quoted it (it quotes and escapes anything that
+// is not a plain printable string).
+func loggedAttr(t *testing.T, line, key string) string {
+	t.Helper()
+	_, attr, ok := strings.Cut(line, " "+key+"=")
 	if !ok {
-		t.Fatalf("log line %q, want a value attribute", line)
+		t.Fatalf("log line %q, want a %s attribute", line, key)
 	}
 	if !strings.HasPrefix(attr, `"`) {
-		return attr
+		v, _, _ := strings.Cut(attr, " ")
+		return v
 	}
-	unquoted, err := strconv.Unquote(attr)
+	quoted, err := strconv.QuotedPrefix(attr)
 	if err != nil {
-		t.Fatalf("unquote value attribute %q: %v", attr, err)
+		t.Fatalf("quoted %s attribute %q: %v", key, attr, err)
 	}
-	return unquoted
+	v, err := strconv.Unquote(quoted)
+	if err != nil {
+		t.Fatalf("unquote %s attribute %q: %v", key, quoted, err)
+	}
+	return v
+}
+
+// jsonAttr returns the text of attribute key on a JSONHandler line, as
+// loggedAttr does for a TextHandler line.
+func jsonAttr(t *testing.T, line, key string) string {
+	t.Helper()
+	rec := map[string]any{}
+	if err := json.Unmarshal([]byte(line), &rec); err != nil {
+		t.Fatalf("unmarshal log line %q: %v", line, err)
+	}
+	v, ok := rec[key]
+	if !ok {
+		t.Fatalf("log line %q, want a %s attribute", line, key)
+	}
+	s, ok := v.(string)
+	if !ok {
+		t.Fatalf("log line %q has %s = %v, want a string", line, key, v)
+	}
+	return s
 }

@@ -82,7 +82,7 @@ func TestCollectorTakesAnyNumberOfLabels(t *testing.T) {
 	if !strings.Contains(body(t, r), "plays{") {
 		t.Error("the 21-label family is missing from the page")
 	}
-	mustRegisterError(t, NewRegistry(""), NewLabeledGauge("wide", "h", UnitNone, labelNames(9)), "at most 8 labels")
+	mustRegisterError(t, NewRegistry(""), NewLabeledGauge("wide", "h", UnitNone, labelNames(9)), "more than 8 labels")
 }
 
 func TestCollectorConstructionErrorsSurfaceAtRegister(t *testing.T) {
@@ -100,7 +100,7 @@ func TestCollectorConstructionErrorsSurfaceAtRegister(t *testing.T) {
 		"no descs":       {NewCollector(func(context.Context, *Emitter) {}), "no descs"},
 		"nil desc":       {NewCollector(func(context.Context, *Emitter) {}, nil), "nil desc"},
 		"nil collect":    {NewCollector(nil, ok()), "nil collect"},
-		"same name":      {NewCollector(func(context.Context, *Emitter) {}, ok(), ok()), "declares \"ok\" twice"},
+		"same name":      {NewCollector(func(context.Context, *Emitter) {}, ok(), ok()), "collector declares one family twice"},
 		"shared desc":    {NewCollector(func(context.Context, *Emitter) {}, shared), "another collector"},
 		"desc repeated":  {NewCollector(func(context.Context, *Emitter) {}, twice, twice), "twice"},
 		"zero desc":      {NewCollector(func(context.Context, *Emitter) {}, &Desc{}), "not built by a NewXDesc constructor"},
@@ -498,16 +498,22 @@ func TestGatherListsTheSameFamiliesInThePagesOrder(t *testing.T) {
 }
 
 func TestGatherJoinsEveryCollectorsDrops(t *testing.T) {
-	a := NewGaugeDesc("a", "h", UnitNone, []string{"k"})
-	b := NewGaugeDesc("b", "h", UnitNone, nil)
+	a := NewGaugeDesc("alpha_marker", "h", UnitNone, []string{"k"})
+	b := NewGaugeDesc("beta_marker", "h", UnitNone, nil)
 	r := NewRegistry("")
 	r.MustRegister(
 		staticCollector(func(e *Emitter) { e.Emit(a, 1) }, a),
 		staticCollector(func(e *Emitter) { e.Emit(b, 1, "extra") }, b),
 	)
 	_, err := r.Gather(t.Context())
-	if err == nil || !strings.Contains(err.Error(), `"a"`) || !strings.Contains(err.Error(), `"b"`) {
-		t.Fatalf("Gather = %v, want an error naming both families", err)
+	if err == nil {
+		t.Fatalf("Gather = nil, want one error per collector")
+	}
+	if strings.Count(err.Error(), "collector family 0: 1 sample(s) dropped") != 2 {
+		t.Fatalf("Gather = %v, want both collectors to report their family by position", err)
+	}
+	if strings.Contains(err.Error(), "marker") {
+		t.Errorf("Gather = %v, renders a registered family name", err)
 	}
 	var joined interface{ Unwrap() []error }
 	if !errors.As(err, &joined) || len(joined.Unwrap()) != 2 {
@@ -816,5 +822,70 @@ func TestRegistryWithLogger_routesCollectorProblems(t *testing.T) {
 	}
 	if out := buf.String(); !strings.Contains(out, "measure: collector problem") || !strings.Contains(out, "reg=r1") {
 		t.Errorf("registry logger got %q, want the attributed collector problem", out)
+	}
+}
+
+// redactingError is an application's own redacted error: Error returns the
+// text it read, LogValue returns a placeholder, so an application that hands
+// slog the object protects itself.
+type redactingError struct{ secret string }
+
+func (e redactingError) Error() string { return e.secret }
+
+func (e redactingError) LogValue() slog.Value { return slog.StringValue("REDACTED") }
+
+// TestKeepCauseNeverLogged pins that an Emitter.Keep cause reaches no attribute
+// of the kept warning under either standard handler: the record carries the
+// family, the kind's fixed problem and the cause's fixed class. A cause that
+// redacts itself is the case rendering Error() broke, since that bypasses the
+// application's own slog.LogValuer.
+func TestKeepCauseNeverLogged(t *testing.T) {
+	const secret = "s3cr3t-store-dsn"
+	causes := []struct {
+		name  string
+		cause error
+		class string
+	}{
+		{"redacting", redactingError{secret: secret}, "other"},
+		{"plain", errors.New(secret), "other"},
+		{"deadline", fmt.Errorf("read %s: %w", secret, context.DeadlineExceeded), "deadline"},
+		{"canceled", fmt.Errorf("read %s: %w", secret, context.Canceled), "canceled"},
+		{"none", nil, "none"},
+	}
+	handlers := []struct {
+		name string
+		new  func(w *bytes.Buffer) slog.Handler
+		attr func(t *testing.T, line, key string) string
+	}{
+		{"text", func(w *bytes.Buffer) slog.Handler { return slog.NewTextHandler(w, nil) }, loggedAttr},
+		{"json", func(w *bytes.Buffer) slog.Handler { return slog.NewJSONHandler(w, nil) }, jsonAttr},
+	}
+	for _, c := range causes {
+		for _, h := range handlers {
+			t.Run(c.name+"_"+h.name, func(t *testing.T) {
+				var buf bytes.Buffer
+				g := NewGaugeDesc("g", "h", UnitNone, nil)
+				r := NewRegistry("", WithLogger(slog.New(h.new(&buf))))
+				r.MustRegister(NewCollector(func(_ context.Context, e *Emitter) { e.Keep(c.cause) }, g))
+				if _, err := r.Gather(t.Context()); err != nil {
+					t.Fatalf("Gather = %v, want nil", err)
+				}
+				line := loggedLine(t, buf.String(), "measure: collector problem")
+				if strings.Contains(line, secret) || strings.Contains(line, "REDACTED") {
+					t.Errorf("kept warning %q renders the Keep cause, want no text from it", line)
+				}
+				if got := h.attr(t, line, "cause"); got != c.class {
+					t.Errorf("cause attribute is %q, want the fixed class %q", got, c.class)
+				}
+				if got := h.attr(t, line, "problem"); got != problemKept.String() {
+					t.Errorf("problem attribute is %q, want the kind's fixed %q", got, problemKept.String())
+				}
+				for _, key := range []string{"reason", "error", "err"} {
+					if strings.Contains(line, key+"=") || strings.Contains(line, `"`+key+`":`) {
+						t.Errorf("kept warning %q carries a %s attribute, want the cause omitted", line, key)
+					}
+				}
+			})
+		}
 	}
 }

@@ -106,7 +106,7 @@ func TestLabeledCounterArityPanic(t *testing.T) {
 // a ninth label is captured at construction and surfaces at registration.
 func TestNewLabeledCounter_TooManyLabelsErrorsAtRegister(t *testing.T) {
 	lc := NewLabeledCounter("test_lc_many", "test", UnitCount, []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"})
-	mustRegisterError(t, NewRegistry(""), lc, `LabeledCounter "test_lc_many" supports at most 8 labels`)
+	mustRegisterError(t, NewRegistry(""), lc, `metric declares more than 8 labels`)
 }
 
 // TestNewLabeledCounter_ExactlyMaxLabelsAllowed pins the arity guard at its
@@ -400,7 +400,8 @@ func TestCounter_Inc_Concurrent(t *testing.T) {
 
 // TestLabeledMetricCardinalityWarning pins the one-time cardinality-threshold
 // warning in loadOrStore: it fires exactly once when the series count reaches
-// cardinalityWarnThreshold and names the metric and series count. Serial: it
+// cardinalityWarnThreshold and carries the series count, never the metric's
+// name. Serial: it
 // captures slog.Default().
 func TestLabeledMetricCardinalityWarning(t *testing.T) {
 	buf := captureDebugLogs(t)
@@ -414,8 +415,8 @@ func TestLabeledMetricCardinalityWarning(t *testing.T) {
 	if !strings.Contains(logs, "possible label-cardinality explosion") {
 		t.Fatalf("cardinality warning log = %q, want threshold warning", logs)
 	}
-	if !strings.Contains(logs, "metric=cardinality_warn_total") {
-		t.Errorf("cardinality warning log = %q, want metric name", logs)
+	if strings.Contains(logs, "metric=") || strings.Contains(logs, "cardinality_warn_total") {
+		t.Errorf("cardinality warning log = %q, want no metric name", logs)
 	}
 	if !strings.Contains(logs, "series=1000") {
 		t.Errorf("cardinality warning log = %q, want series=1000", logs)

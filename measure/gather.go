@@ -3,7 +3,6 @@ package measure
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -153,7 +152,7 @@ func (r *Registry) gatherInstruments(decls []Declared) ([]Family, []*Collector, 
 			return nil, nil, errNilDeclared
 		}
 		if _, ok := r.members[meta]; !ok {
-			return nil, nil, fmt.Errorf("measure: GatherOf: %q is not registered in this registry", meta.base)
+			return nil, nil, declarationError(meta.base, "", "GatherOf: a declaration is not registered in this registry", nil)
 		}
 		switch m := d.(type) {
 		case instrument:
