@@ -156,7 +156,7 @@ func keysOf(text string) []string {
 // stream holds a key, a sealed value, the key file's path or an error's
 // text, and every reference is escaped.
 func TestRotateKeyOutputGolden(t *testing.T) {
-	const rotated = "rotated at <T>; retire after this plus the app's longest sealing lifetime\n"
+	const rotated = "rotated at <T>; retire after this plus the larger of the recorded and live ttl bounds\n"
 	const resume = "run rotate-key again, which resumes where it stopped"
 	const unknownFix = "fix: the key file changed outside rotate-key and admin retire-key: docs/rotation.md says how to decide which key file is right\n"
 	stray := New(k3)

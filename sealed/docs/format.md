@@ -77,7 +77,7 @@ A reader refuses a record that breaks one of these rules, at most 1,077,504 byte
 4. The hook lines are in strictly increasing byte order, at most 4,096 of them.
 5. The ttl is at most 9,223,372,036.
 
-`rotated` is the time the rotation's key file write returned, in Unix seconds rounded up, so the retire's wait never ends early. A resume that finds the rotation landed with no time recorded, and a rotation adopted from outside the two verbs, record the run's own time, which is later.
+`rotated` is the time the rotation's key file write returned, in Unix seconds rounded up, so the retire's wait never ends early while the wall clock does not step backward between a `Seal` and the rotation. A resume that finds the rotation landed with no time recorded, and a rotation adopted from outside the two verbs, record the run's own time, which is later.
 
 `ttl` is the bound the key file was opened with in the run that first named the new key (`WithLongestTTL`), in whole seconds rounded up, and at most the 9,223,372,036 seconds a Go `time.Duration` holds. A record with a new line and no ttl line is refused.
 

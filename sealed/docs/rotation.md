@@ -26,7 +26,7 @@ An unexpired session, sign-in cookie or other expiring value never stops `rotate
 
 ## The longest ttl
 
-The retire's wait covers every value sealed under the bound the rotation recorded or the running key file's own, and the key file's `Sealer` enforces that bound at `Seal`. A value sealed under a larger bound that was lowered at or before the rotation is the operator's to wait out, as below. Open the key file with `OpenKeyFile(ctx, path, sealed.WithLongestTTL(d))`, where `d` is the longest ttl any code passes to `Seal` on the key file's `Sealer`: the app's own sessions and flows, and every library the app hands that `Sealer` to, such as httpwire's page cursors. The host command that runs `rotate-key` and the running app pass the same `d`, from the app's configuration. `KeyFile.LongestTTL` reads it back, so the program that composes both can compare them.
+The retire's wait covers every value sealed under the bound the rotation recorded or the running key file's own, and the key file's `Sealer` enforces that bound at `Seal`. A value sealed under a larger bound that was lowered at or before the rotation is the operator's to wait out, as below. Open the key file with `OpenKeyFile(ctx, path, sealed.WithLongestTTL(d))`, where `d` is the longest ttl any code passes to `Seal` on the key file's `Sealer`: the app's own sessions and flows, and every library the app hands that `Sealer` to. A value on a `Sealer` built from a `Subkey`, such as httpwire's page cursors, is not counted. The host command that runs `rotate-key` and the running app pass the same `d`, from the app's configuration. `KeyFile.LongestTTL` reads it back, so the program that composes both can compare them.
 
 - The key file's `Sealer` refuses a `Seal` whose ttl is over `d` with `ErrLongTTL`. A key file opened with no bound, or with one under a second, refuses every `Seal`. `SealAtRest` takes no bound. A missed issuer therefore fails at its first `Seal`, in the app's tests, instead of outliving the retire.
 - `rotate-key` records the offline key file's `d` in the rotation record, in whole seconds rounded up, when the record first names the new key.
@@ -69,7 +69,7 @@ Exit 3, locked, belongs to a host command that answers it before `rotate-key` ru
 
 ## What it prints
 
-stdout holds one line per step: the case it took (`case: fresh`, `case: Rotate never landed`, `case: resumed after Rotate`, `case: check again`, `case: copy taken` or `case: rotated outside rotate-key, adopted`), each copy's name in the rotation directory with the key ids it holds, each hook's name with how many values it sealed again, and on exit 0 the line `rotated at <time>; retire after this plus the app's longest sealing lifetime`.
+stdout holds one line per step: the case it took (`case: fresh`, `case: Rotate never landed`, `case: resumed after Rotate`, `case: check again`, `case: copy taken` or `case: rotated outside rotate-key, adopted`), each copy's name in the rotation directory with the key ids it holds, each hook's name with how many values it sealed again, and on exit 0 the line `rotated at <time>; retire after this plus the larger of the recorded and live ttl bounds`: the recorded bound is the record's `ttl`, and the live one is the `WithLongestTTL` of the key file `admin retire-key` opens.
 
 stderr holds a refusal: a first line `rotate-key: <name>` with the error's name, a line per fact the command computed (key ids, hook names, counts, a value's reference, a copy's name), then a last line `fix: <fix>` with the fix below. Neither stream holds a key, a sealed value, a value's plaintext, the key file's path or an error's own text, which can carry the path or a holder's detail. A reference is printed in Go's quoted form, with every byte outside printable ASCII escaped. Neither verb writes a log line: `rotate-key` reports on its two streams, and `RetireKey` returns its report or refusal to the admin verb that calls it, which logs it.
 
@@ -101,7 +101,7 @@ stderr holds a refusal: a first line `rotate-key: <name>` with the error's name,
 
 ## The rotation directory
 
-The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory: for `/keys/sealed.key`, `/keys/sealed.key.rotation/`. It is made at 0700 on first use and refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory).
+The verbs keep their progress and their copies in the key file's path with `.rotation` added, inside the key directory: for `/keys/sealed.key`, `/keys/sealed.key.rotation/`. It is made at 0700 on first use and refused (`ErrUnsafeKeyFile`) when it is a symlink, not a directory, another user's or open to group or other. Its files are 0600, written whole and synced before the next step. Their format is in [Key file and sealed value formats](format.md#the-rotation-directory). Its copies hold usable keys: keep the directory out of served roots and data backups, as [Backup and restore](durability.md#backup-and-restore) says.
 
 | Name | Written by | Holds | Needed for |
 | --- | --- | --- | --- |

@@ -569,11 +569,12 @@ func (r *rotateRun) names() []string {
 // sayRotated prints the rotation time and when the retire may run.
 func (r *rotateRun) sayRotated(rotated int64) {
 	at := time.Unix(rotated, 0).UTC().Format(time.RFC3339)
-	r.say("rotated at %s; retire after this plus the app's longest sealing lifetime", at)
+	r.say("rotated at %s; retire after this plus the larger of the recorded and live ttl bounds", at)
 }
 
 // rotationTime is the record's rotation time for a rotate seen at t: its
-// Unix second rounded up, so the retire's wait never ends early.
+// Unix second rounded up, so the retire's wait never ends early while the
+// wall clock does not step backward between a Seal and the rotation.
 func rotationTime(t time.Time) int64 {
 	s := t.Unix()
 	if t.Nanosecond() != 0 {
