@@ -539,12 +539,14 @@ func TestRetireKeyInPlace(t *testing.T) {
 	})
 }
 
-// TestRetireKeyFinishesCopy checks a call stopped after the retire:
-// rotate-key meanwhile refuses ErrRetireUnfinished with exit 1, and the
-// next RetireKey, in a new process, takes retired-N and answers Retired
-// empty. A stop before the record's done is finished by the next call on
-// the same KeyFile; a retire write this KeyFile could not install is
-// finished by the next call, which then retires.
+// TestRetireKeyFinishesCopy checks each stop after the retire's write
+// resumed to done: with retired-N missing, rotate-key refuses
+// ErrRetireUnfinished and the next RetireKey takes it, answering Retired
+// empty; a write the KeyFile could not install, the file holding N alone
+// while the Sealer serves both keys, is finished with after-N gone, since
+// no condition is checked again; a retired-N published and unchecked is
+// checked, ending done holding N alone and refusing ErrCopyMismatch,
+// writing nothing, holding both keys.
 func TestRetireKeyFinishesCopy(t *testing.T) {
 	landed := map[string]func(n string, d []byte) bool{
 		"stop at retired-N":                func(n string, _ []byte) bool { return strings.HasPrefix(n, retiredPrefix) },
@@ -603,6 +605,13 @@ func TestRetireKeyFinishesCopy(t *testing.T) {
 				if got := fx.f.Sealer().KeyIDs(); got != (KeyIDs{Current: fx.n, Previous: fx.c}) {
 					t.Errorf("Sealer ids after the stop = %+v, want both keys", got)
 				}
+				if got := fileIDs(t, fx.path); got != (KeyIDs{Current: fx.n}) {
+					t.Fatalf("key file ids after the stop = %+v, want the retire's write landed", got)
+				}
+				after := fx.rotationPath(afterPrefix + fx.n)
+				if err := os.Rename(after, after+".aside"); err != nil {
+					t.Fatal(err)
+				}
 				rep, err := RetireKey(t.Context(), fx.input())
 				if want := (RetireReport{Retired: fx.c, Current: fx.n, Copy: "retired-" + fx.n}); err != nil || rep != want {
 					t.Fatalf("next RetireKey = %+v, %v; want %+v", rep, err, want)
@@ -614,6 +623,45 @@ func TestRetireKeyFinishesCopy(t *testing.T) {
 			})
 		})
 	}
+	isRetiredN := func(n string, _ []byte) bool { return strings.HasPrefix(n, retiredPrefix) }
+	for name, kind := range map[string]stopKind{"retired-N not durable": stopNotDurable, "retired-N renamed, not reported": stopRenameTook} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fx := rotatedForRetire(t, "a")
+				pastWait()
+				stopOnce(t, kind, nil, isRetiredN)
+				if _, err := RetireKey(t.Context(), fx.input()); err == nil {
+					t.Fatal("stopped call = nil, want an error")
+				}
+				if _, err := os.Lstat(fx.rotationPath(retiredPrefix + fx.n)); err != nil {
+					t.Fatalf("retired-N after the stop: %v; want it published", err)
+				}
+				if rec := readFile(t, fx.rotationPath(recordName)); !strings.Contains(rec, "state retired\n") {
+					t.Fatalf("record after the stop = %q, want state retired", rec)
+				}
+				rep, err := RetireKey(t.Context(), fx.input())
+				if want := (RetireReport{Current: fx.n, Copy: "retired-" + fx.n}); err != nil || rep != want {
+					t.Fatalf("next RetireKey = %+v, %v; want %+v", rep, err, want)
+				}
+				checkRetired(t, fx)
+			})
+		})
+	}
+	t.Run("retired-N published, holding both keys", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			fx := rotatedForRetire(t, "a")
+			pastWait()
+			stopOnce(t, stopNotDurable, nil, isRetiredN)
+			if _, err := RetireKey(t.Context(), fx.input()); err == nil {
+				t.Fatal("stopped call = nil, want an error")
+			}
+			placeCopy(t, fx.path, retiredPrefix+fx.n, readFile(t, fx.rotationPath(afterPrefix+fx.n)))
+			before := treeState(t, fx.path)
+			_, err := RetireKey(t.Context(), fx.input())
+			checkRetireRefusal(t, err, ErrCopyMismatch, "key_copy_mismatch", KeyIDs{Current: fx.n})
+			checkTreeUnchanged(t, fx.path, before)
+		})
+	})
 }
 
 // checkRetired checks the state a finished retire of fx leaves: the key

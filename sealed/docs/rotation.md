@@ -134,14 +134,14 @@ Each holder of the key file, a store or file whose values are sealed under it, g
 
 `admin retire-key` calls `RetireKey` with the app's key file, opened with its `WithLongestTTL`, and every holder's count under its holder name. It writes nothing until every condition holds:
 
-1. A retire already landed: it finishes the missing `retired-<new id>` and the record, or does nothing.
+1. A retire already landed: it checks that a present `retired-<new id>` holds the new key alone, or takes a missing one, then marks the record done. A finished retire is left as it is.
 2. The key file holds a previous key.
 3. The record shows a completed rotation of exactly these two keys.
 4. `after-<new id>` is present, matches the key file and holds both ids.
 5. The larger of the bound the rotation recorded and the key file's own has passed since the recorded rotation time.
 6. Every holder's count, judged with `before-<old id>` as `ResealInput.Before`, is zero, and the counts' holder names are exactly the record's hook names.
 
-Then it removes the previous key from the key file, from the `Sealer` the app already holds at once, and takes `retired-<new id>`, checked to hold the new key alone. A call stopped after the key file changed finishes on the next call.
+Then it removes the previous key from the key file, from the `Sealer` the app already holds at once, and takes `retired-<new id>`, checked to hold the new key alone. A call stopped after the key file changed finishes on the next call. While the running app still holds both keys, because the key file's write landed and was not reported durable, the next call finishes that write without checking conditions 4 to 6 again: the key file already holds the new key alone, so `after-<new id>` no longer matches it. After a restart the key file holds the new key alone, and condition 1 applies.
 
 A refusal is a `*RetireRefusalError` carrying facts, never prose: its code, the key ids, the time the wait ends and each holder's count.
 

@@ -121,10 +121,10 @@ func (e *RetireRefusalError) Code() string {
 // from the running app's admin verb. It refuses, writing nothing, until
 // docs/rotation.md's "Retiring the previous key" holds, its wait the larger
 // of the recorded bound and the KeyFile's WithLongestTTL, then retires the
-// key in place and copies the key file. It rebuilds no Subkey holder, since
-// Subkey derives from the current key alone and the app's start after
-// rotate-key, run with the app stopped, took every one. A call after a stop
-// finishes the retire and its copy; calls on one KeyFile run one at a time.
+// key in place, rebuilding no Subkey holder, and copies the key file. A
+// call after a stop finishes a retire write the KeyFile could not install,
+// checking no condition again, and ends once the copy is checked to hold
+// the current key alone. Calls on one KeyFile run one at a time.
 func RetireKey(ctx context.Context, in RetireInput) (RetireReport, error) {
 	names, err := retireNames(in)
 	if err != nil {
