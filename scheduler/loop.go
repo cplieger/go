@@ -6,48 +6,47 @@ import (
 	"time"
 )
 
-// LoopOptions configures RunLoop. Interval must be positive; Jitter,
-// FirstDelay, FireOnStart and Scheduled are optional.
+// LoopOptions configures RunLoop. Cadence must be Scheduled or Daily; Last,
+// Jitter and Scheduled are optional.
 type LoopOptions struct {
+	// Last is when the last run that counts ended, zero for none: pass
+	// Stamp.LastRun so a restart keeps the schedule, or time.Now() to wait a
+	// whole cadence before the first run. RunLoop does not cap a future Last.
+	Last time.Time
 	// Scheduled, when set, is called with the time the job will run each time
 	// RunLoop arms its timer, on RunLoop's goroutine after the arm, so a
 	// Scheduled still running at that time delays that run only.
 	Scheduled func(next time.Time)
-	// Interval is the gap between ticks; RunLoop returns at once unless positive.
-	Interval time.Duration
-	// Jitter spreads each tick uniformly across ±(Jitter × Interval), so
-	// instances restarted together do not reach a shared upstream at once.
+	// Cadence times the runs. Its Retry is unused, since a job reports no
+	// result; RunLoop returns at once on TriggerOnly.
+	Cadence Cadence
+	// Jitter spreads each wait of an interval cadence, the first included,
+	// uniformly across ±(Jitter × interval), so instances restarted together
+	// do not reach a shared upstream at once; a Daily cadence never jitters.
 	// 0 or less (NaN included) disables it; 1 or more uses the full band.
 	Jitter float64
-	// FirstDelay, when positive, replaces the first tick's delay, unjittered,
-	// so a schedule's phase survives a restart: pass Stamp.Remaining. Ignored
-	// when FireOnStart is true.
-	FirstDelay time.Duration
-	// FireOnStart runs the job at once, unjittered, before the first interval;
-	// compute it from Stamp.Due to skip a startup run a recent run covers.
-	FireOnStart bool
 }
 
-// RunLoop runs job, passing it ctx, on a schedule until ctx is cancelled, and
+// RunLoop runs job, passing it ctx, on opts.Cadence until ctx is cancelled:
+// at once when the cadence's next instant after opts.Last has passed, else at
+// that instant, then each next instant after the previous run ended. It
 // returns once the running job has returned, so its return is a completed
 // drain. Runs never overlap in-process; guard cross-process overlap with
 // TryLock inside the job. A panic in job is not recovered. It covers
-// ModeBuiltin only and returns at once if Interval is not positive.
+// ModeBuiltin only.
 func RunLoop(ctx context.Context, job func(ctx context.Context), opts LoopOptions) {
-	if opts.Interval <= 0 {
+	if _, ok := opts.Cadence.Every(); !ok {
 		return
 	}
 
-	delay := JitteredDelay(opts.Interval, opts.Jitter)
-	if opts.FirstDelay > 0 {
-		delay = opts.FirstDelay
-	}
-	if opts.FireOnStart {
-		delay = 0
-	}
+	last := opts.Last
 	for {
-		next := time.Now().Add(delay)
-		timer := time.NewTimer(delay)
+		now := time.Now()
+		next := opts.Cadence.next(last, true, opts.Jitter)
+		if next.Before(now) {
+			next = now
+		}
+		timer := time.NewTimer(next.Sub(now))
 		if opts.Scheduled != nil {
 			opts.Scheduled(next)
 		}
@@ -64,7 +63,7 @@ func RunLoop(ctx context.Context, job func(ctx context.Context), opts LoopOption
 			}
 			job(ctx)
 		}
-		delay = JitteredDelay(opts.Interval, opts.Jitter)
+		last = time.Now()
 	}
 }
 
