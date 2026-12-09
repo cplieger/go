@@ -69,7 +69,7 @@ func TestVectors(t *testing.T) {
 		}
 	})
 	t.Run("subkey", func(t *testing.T) {
-		got, err := ringSealer(t, v.key(t, v.Subkey.Key)).Subkey(Label(v.Subkey.Label))
+		got, err := derivedBytes(ringSealer(t, v.key(t, v.Subkey.Key)), Label(v.Subkey.Label))
 		if err != nil || !bytes.Equal(got[:], v.Subkey.OKM) {
 			t.Errorf("Subkey = %x, %v; want %x", got, err, v.Subkey.OKM)
 		}

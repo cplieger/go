@@ -36,8 +36,8 @@ const (
 var errHookFailed = errors.New("sealed: re-seal hook failed")
 
 // RunRotateKey is the rotate-key command. Run it only with the app stopped,
-// from the host command that holds the app's store leases: the running
-// app's Subkey holders are not rebuilt. It takes no argument, copies the key
+// from the host command that holds the app's store leases, so no running
+// app seals under the old key while its hooks re-seal. It takes no argument, copies the key
 // file before and after the rotation, runs every hook's Reseal once, and
 // answers 5 while a hook still counts a value needing the previous key;
 // RetireKey, never this, retires that key. It resumes an interrupted run,
@@ -476,7 +476,8 @@ func (r *rotateRun) afterCopy(ctx context.Context, newID string) error {
 
 // input opens before-<old> read-only as Before, beside the live Sealer.
 // The live Sealer is never Before once rotate landed: it follows the new
-// key in place, so a Subkey holder would take the new subkey twice.
+// key in place, so a holder on a derived Sealer would judge with the new
+// derived key twice.
 func (r *rotateRun) input(ctx context.Context, oldID string) (ResealInput, error) {
 	name := beforePrefix + oldID
 	before, err := r.dir.openCopy(ctx, name, KeyIDs{Current: oldID})

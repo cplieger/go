@@ -9,7 +9,7 @@ import (
 )
 
 // Label names a key derived for one use outside this package's values, by
-// Subkey or MAC: any bytes, compared exactly. Declare each label once, in
+// Derive or MAC: any bytes, compared exactly. Declare each label once, in
 // the package that uses it, under that package's path.
 type Label string
 
@@ -20,7 +20,7 @@ const (
 	useKeyID use = iota
 	useExpiring
 	useAtRest
-	useSubkey
+	useDerived
 	useMAC
 )
 
@@ -32,13 +32,13 @@ var infoWords = [...]string{
 	useKeyID:    "sealed/key-id",
 	useExpiring: "sealed/v1/expiring",
 	useAtRest:   "sealed/v1/at-rest",
-	useSubkey:   "sealed/subkey",
+	useDerived:  "sealed/subkey",
 	useMAC:      "sealed/mac",
 }
 
 const (
 	// keyLen is the length of a ring key and of every key derived from one:
-	// AES-256's K_LEN (RFC 5116 §5.2), a Subkey and an HMAC-SHA256 key.
+	// AES-256's K_LEN (RFC 5116 §5.2), a Derive key and an HMAC-SHA256 key.
 	keyLen = 32
 	// idLen is the length of a key id before hex.
 	idLen = 16
@@ -78,24 +78,18 @@ func keyID(key []byte) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// Subkey returns a key derived from the current key for label, the same at
-// every call and across restarts while that key is current. It is a copy:
-// it, and a Sealer New builds over it, keep the old key until the caller
-// takes a new Subkey, so use it only for values a rotation may invalidate,
-// and keep values a store holds on the KeyFile's Sealer. RunRotateKey runs
-// with the app stopped, so the app's start after it takes every Subkey from
-// the new key, and RetireKey needs no rebuild. It answers ErrNoKey from a
-// Sealer holding none.
-func (s *Sealer) Subkey(label Label) ([32]byte, error) {
-	r := s.load()
-	if r == nil {
-		return [keyLen]byte{}, ErrNoKey
+// Derive returns a Sealer over the key derived from s's current key for
+// label, which follows s: it holds no key while s holds none, takes s's new
+// key at its next call, and holds none once s's KeyFile closes. It holds no
+// previous key and no ttl bound, so put on it only values a rotation may
+// invalidate, such as cursors and handles, and keep values a store holds on
+// s. RunRotateKey runs with the app stopped, so RetireKey rebuilds nothing
+// derived. Derive of a nil or zero Sealer never holds a key.
+func (s *Sealer) Derive(label Label) *Sealer {
+	if s == nil || s.src == nil {
+		return &Sealer{}
 	}
-	key, err := derivedKey(r.keys[0].bytes(), useSubkey, string(label))
-	if err != nil {
-		return [keyLen]byte{}, fmt.Errorf("sealed: %w", err)
-	}
-	return key, nil
+	return &Sealer{src: &keySource{parent: s.src, label: label}}
 }
 
 // MAC returns the HMAC-SHA256 tag of msg under a key derived from the

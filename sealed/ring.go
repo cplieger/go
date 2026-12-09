@@ -2,6 +2,7 @@ package sealed
 
 import (
 	"crypto/rand"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -28,13 +29,23 @@ type ringKey struct {
 // and set under its mu. Held here, it stays reachable while any Sealer is,
 // so the lock file's finalizer cannot close it and drop the lease early.
 // bound, where bounded, is the longest ttl Seal takes: a KeyFile's source
-// alone has one, set before any Sealer reads it.
+// alone has one, set before any Sealer reads it. A source with a parent is
+// Derive's: its ring is the parent's current key derived for label, and ring
+// is unused.
 type keySource struct {
 	lease   *filesafe.Lease
+	parent  *keySource
 	ring    atomic.Pointer[ring]
+	derived atomic.Pointer[derivedRing]
+	label   Label
 	bound   time.Duration
 	bounded bool
 }
+
+// derivedRing caches a derived source's ring r, built from its parent's
+// ring from: the ring pointer changes at every install, so a match means
+// the parent's key has not changed.
+type derivedRing struct{ from, r *ring }
 
 func newRingKey(key [keyLen]byte) (ringKey, error) {
 	id, err := keyID(key[:])
@@ -57,10 +68,31 @@ func (k ringKey) bytes() []byte { return []byte(k.key.Reveal()) }
 
 // load returns s's ring, or nil when s holds no key.
 func (s *keySource) load() *ring {
-	if s == nil {
+	switch {
+	case s == nil:
+		return nil
+	case s.parent == nil:
+		return s.ring.Load()
+	}
+	from := s.parent.load()
+	if from == nil {
 		return nil
 	}
-	return s.ring.Load()
+	if d := s.derived.Load(); d != nil && d.from == from {
+		return d.r
+	}
+	key, err := derivedKey(from.keys[0].bytes(), useDerived, string(s.label))
+	if err == nil {
+		var rk ringKey
+		if rk, err = newRingKey(key); err == nil {
+			r := &ring{keys: [2]ringKey{rk}, n: 1}
+			s.derived.Store(&derivedRing{from: from, r: r})
+			return r
+		}
+	}
+	// Unreachable, as in newSealer: hkdf.Key fails only for an over-long
+	// output or a short key, and a nil ring would hide it behind ErrNoKey.
+	panic(fmt.Errorf("sealed: %w", err))
 }
 
 // ids returns the ids of r's keys, both empty for a nil r.

@@ -119,7 +119,10 @@ func ExampleRunRotateKey() {
 	// true
 }
 
-func ExampleSealer_Subkey() {
+// A library handed the key file's Sealer, such as a page cursor sealer,
+// derives its own under a label its package declares, once, even before the
+// key exists: the derived Sealer follows the key file's key and its close.
+func ExampleSealer_Derive() {
 	dir, err := os.MkdirTemp("", "sealed-example-")
 	if err != nil {
 		log.Fatal(err)
@@ -130,47 +133,40 @@ func ExampleSealer_Subkey() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer keys.Close()
+	const cursorLabel sealed.Label = "example/cursor"
+	const cursorPurpose sealed.Purpose = "example/page"
+	cursors := keys.Sealer().Derive(cursorLabel)
+	_, err = cursors.Seal(cursorPurpose, []byte("page 2"), time.Hour)
+	fmt.Println(errors.Is(err, sealed.ErrNoKey))
+
 	if err := keys.Create(ctx); err != nil {
 		log.Fatal(err)
 	}
-	s := keys.Sealer()
+	cursor, err := cursors.Seal(cursorPurpose, []byte("page 2"), time.Hour)
+	if err != nil {
+		log.Fatal(err)
+	}
+	p, _, err := cursors.Open(cursorPurpose, cursor)
+	fmt.Println(string(p), err)
 
-	// A library that takes one key, such as a page cursor sealer, gets a
-	// Subkey under a label its own package declares.
-	const cursorLabel sealed.Label = "example/cursor"
-	const cursorPurpose sealed.Purpose = "example/page"
-	cursorKey, err := s.Subkey(cursorLabel)
-	if err != nil {
-		log.Fatal(err)
-	}
-	cursor, err := sealed.New(cursorKey).Seal(cursorPurpose, []byte("page 2"), time.Hour)
-	if err != nil {
-		log.Fatal(err)
-	}
-	again, err := s.Subkey(cursorLabel)
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(again == cursorKey)
-
-	// rotate-key, run with the app stopped; the app's start after it takes
-	// the Subkey again and rebuilds what holds it.
+	// rotate-key, run with the app stopped, invalidates every cursor.
 	store := &tokenStore{}
 	in := sealed.RotateInput{KeyFile: keys, Hooks: map[string]sealed.ResealHook{"example.tokens": store.hook()}}
 	if code := sealed.RunRotateKey(ctx, in, nil, io.Discard, os.Stderr); code != 0 {
 		log.Fatal("rotate-key exit ", code)
 	}
-	newKey, err := s.Subkey(cursorLabel)
-	if err != nil {
+	_, _, err = cursors.Open(cursorPurpose, cursor)
+	fmt.Println(errors.Is(err, sealed.ErrInvalid))
+
+	if err := keys.Close(); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(newKey == cursorKey)
-	_, _, err = sealed.New(newKey).Open(cursorPurpose, cursor)
-	fmt.Println(errors.Is(err, sealed.ErrInvalid))
+	_, err = cursors.Seal(cursorPurpose, []byte("page 2"), time.Hour)
+	fmt.Println(errors.Is(err, sealed.ErrNoKey))
 	// Output:
 	// true
-	// false
+	// page 2 <nil>
+	// true
 	// true
 }
 

@@ -467,7 +467,7 @@ func TestSubkeyAcrossRotation(t *testing.T) {
 	const label Label = "example/cursor"
 	path := filepath.Join(privateDir(t), "sealing.key")
 	a := createKeyFile(t, path)
-	before, err := a.Sealer().Subkey(label)
+	before, err := derivedBytes(a.Sealer(), label)
 	if err != nil {
 		t.Fatalf("Subkey: %v", err)
 	}
@@ -478,7 +478,7 @@ func TestSubkeyAcrossRotation(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 	b := openKeyFile(t, path)
-	if again, err := b.Sealer().Subkey(label); err != nil || again != before {
+	if again, err := derivedBytes(b.Sealer(), label); err != nil || again != before {
 		t.Errorf("Subkey after a restart = %x, %v; want %x", again, err, before)
 	}
 	value, err := New(before).SealAtRest("example/cursor", []byte("c"))
@@ -488,7 +488,7 @@ func TestSubkeyAcrossRotation(t *testing.T) {
 	if err := b.rotate(t.Context()); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}
-	after, err := b.Sealer().Subkey(label)
+	after, err := derivedBytes(b.Sealer(), label)
 	if err != nil || after == before {
 		t.Fatalf("Subkey after rotate = %x, %v; want a new key", after, err)
 	}

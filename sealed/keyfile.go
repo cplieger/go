@@ -854,8 +854,8 @@ func (f *KeyFile) rotate(ctx context.Context) error {
 }
 
 // retire removes the previous key from the file and from f, so f's Sealer
-// no longer opens what was sealed under it, though a Subkey taken earlier
-// keeps it. Its caller has seen f hold a previous key. Its errors are
+// no longer opens what was sealed under it. Its caller has seen f hold a
+// previous key. Its errors are
 // rotate's, less errRotationPending.
 func (f *KeyFile) retire(ctx context.Context) error {
 	return f.rewrite(ctx, opRetire, func(r *ring) (*ring, error) {

@@ -867,7 +867,7 @@ func TestRetireKeySubkeyPending(t *testing.T) {
 		path := filepath.Join(privateDir(t), "sealing.key")
 		f := createKeyFile(t, path)
 		c := fileIDs(t, path).Current
-		sub, err := f.Sealer().Subkey(holderLabel)
+		sub, err := derivedBytes(f.Sealer(), holderLabel)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -923,7 +923,7 @@ func TestRetireKeySubkeyPending(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		newSub, err := f.Sealer().Subkey(holderLabel)
+		newSub, err := derivedBytes(f.Sealer(), holderLabel)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -953,7 +953,7 @@ func TestRetireNeedsNoRestart(t *testing.T) {
 		labels := []Label{"example/totp", "example/device", "example/csrf"}
 		check := func(when string) {
 			for _, l := range labels {
-				got, err := fx.f.Sealer().Subkey(l)
+				got, err := derivedBytes(fx.f.Sealer(), l)
 				if want := refHKDF(newKey, nil, "sealed/subkey\x00"+string(l), keyLen); err != nil || string(got[:]) != string(want) {
 					t.Errorf("%s: Subkey(%s) = %x, %v; want the new key's %x", when, l, got, err, want)
 				}

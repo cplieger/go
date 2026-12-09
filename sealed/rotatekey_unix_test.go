@@ -542,11 +542,11 @@ type subkeyHolder struct {
 
 func subkeySealers(t *testing.T, in ResealInput) (live, before *Sealer) {
 	t.Helper()
-	l, err := in.Sealer.Subkey(holderLabel)
+	l, err := derivedBytes(in.Sealer, holderLabel)
 	if err != nil {
 		t.Fatalf("Subkey: %v", err)
 	}
-	b, err := in.Before.Subkey(holderLabel)
+	b, err := derivedBytes(in.Before, holderLabel)
 	if err != nil {
 		t.Fatalf("Before.Subkey: %v", err)
 	}
@@ -600,7 +600,7 @@ func (h *subkeyHolder) hook(t *testing.T) ResealHook {
 func TestRotateKeySubkeyHolder(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := createKeyFile(t, path)
-	sub, err := f.Sealer().Subkey(holderLabel)
+	sub, err := derivedBytes(f.Sealer(), holderLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +622,7 @@ func TestRotateKeySubkeyHolder(t *testing.T) {
 	if p := h.pendings[1]; p.Stale != 1 || len(p.Unopenable) != 0 {
 		t.Errorf("count after rotate = %+v, want one stale", p)
 	}
-	newSub, err := f.Sealer().Subkey(holderLabel)
+	newSub, err := derivedBytes(f.Sealer(), holderLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -636,11 +636,11 @@ type subkeyPair struct{ before, live [32]byte }
 
 func pairOf(t *testing.T, in ResealInput) subkeyPair {
 	t.Helper()
-	b, err := in.Before.Subkey(holderLabel)
+	b, err := derivedBytes(in.Before, holderLabel)
 	if err != nil {
 		t.Fatalf("Before.Subkey: %v", err)
 	}
-	l, err := in.Sealer.Subkey(holderLabel)
+	l, err := derivedBytes(in.Sealer, holderLabel)
 	if err != nil {
 		t.Fatalf("Sealer.Subkey: %v", err)
 	}
@@ -669,7 +669,7 @@ func TestRotateKeyBeforeIsOldKey(t *testing.T) {
 		t.Run(map[bool]string{false: "fresh", true: "resumed"}[resumed], func(t *testing.T) {
 			path := filepath.Join(privateDir(t), "sealing.key")
 			f := createKeyFile(t, path)
-			oldSub, err := f.Sealer().Subkey(holderLabel)
+			oldSub, err := derivedBytes(f.Sealer(), holderLabel)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -683,7 +683,7 @@ func TestRotateKeyBeforeIsOldKey(t *testing.T) {
 			if code, _, errOut := runRotate(t, f, map[string]ResealHook{"a": recording(t, &pending, &reseal)}); code != 0 {
 				t.Fatalf("exit %d, stderr %q; want 0", code, errOut)
 			}
-			newSub, err := f.Sealer().Subkey(holderLabel)
+			newSub, err := derivedBytes(f.Sealer(), holderLabel)
 			if err != nil {
 				t.Fatal(err)
 			}
