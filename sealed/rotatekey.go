@@ -506,7 +506,7 @@ func (r *rotateRun) reseal(ctx context.Context, in ResealInput, precheck bool) e
 	}
 	var facts []string
 	for _, h := range r.hooks {
-		p, fault := r.pending(ctx, h, in)
+		p, fault := hookPending(ctx, h, in)
 		if fault != "" {
 			return stopAfter(errHookFailed, fault)
 		}
@@ -526,7 +526,7 @@ func (r *rotateRun) reseal(ctx context.Context, in ResealInput, precheck bool) e
 func (r *rotateRun) precheck(ctx context.Context, in ResealInput, rotated bool) error {
 	var facts []string
 	for _, h := range r.hooks {
-		p, fault := r.pending(ctx, h, in)
+		p, fault := hookPending(ctx, h, in)
 		switch {
 		case fault != "" && rotated:
 			return stopAfter(errHookFailed, fault)
@@ -546,8 +546,8 @@ func (r *rotateRun) precheck(ctx context.Context, in ResealInput, rotated bool) 
 	return stopWith(exitRefused, ErrUnopenable, facts...)
 }
 
-// pending runs h's Pending; fault names h's error or negative count.
-func (r *rotateRun) pending(ctx context.Context, h namedHook, in ResealInput) (p ResealPending, fault string) {
+// hookPending runs h's Pending; fault names h's error or negative count.
+func hookPending(ctx context.Context, h namedHook, in ResealInput) (p ResealPending, fault string) {
 	p, err := h.Pending(ctx, in)
 	switch {
 	case err != nil:
