@@ -1,7 +1,7 @@
 github.com/cplieger/go/errcode v1.0.0-dev.3 h1:rmSVM7HDovLI/ypeRi94kpfp1jHpfV24k5Onu9Nu8vE=
 github.com/cplieger/go/errcode v1.0.0-dev.3/go.mod h1:kyOTv+X5E9WRY3yS184oHZSnwU0g2m83IScx8a1mqMw=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.6 h1:HtsWPOS14NuJqZx8Grz1jk3Dw9jWSQQSnqPLn5aLEvU=
-github.com/cplieger/go/httpserver/v3 v3.0.0-dev.6/go.mod h1:JXjWdkFdXmGcv+ibfXABVSYbIctoEBmMfxAGlNFRuRM=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.7 h1:sfIlyLah4ZUvkQxVX367d0suDHxdprUwHdn02Kw1DDA=
+github.com/cplieger/go/httpserver/v3 v3.0.0-dev.7/go.mod h1:e4O60+yx/05/XLDQPx8DMSd2i/ayjH0Cw5s5pwxefag=
 github.com/cplieger/go/ssrf v1.1.0 h1:gyP7pYm1415RkHmIdod1YCvuX+I1xD1dXiRa8tvz8Bg=
 github.com/cplieger/go/ssrf v1.1.0/go.mod h1:95hUJ04+tP4FHFyd9Vp+egJpNDuf8d+jtgvcxzf7Mkw=
 github.com/cplieger/go/textsafe v1.2.0-dev.1 h1:HgwI8adSjlg5SDZdmSEXoFm1CvsWC/GsUdbaADNCFP8=
