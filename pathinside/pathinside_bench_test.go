@@ -59,8 +59,8 @@ var (
 
 	// uncomparableTarget is relative where benchRoot is absolute, so Contains
 	// refuses the pair on absoluteness before filepath.Rel runs. Kept deep on
-	// purpose: Rel's own refusal concatenates BOTH paths into its error, so a
-	// pair handed to Rel shows here as bytes per op that track the input.
+	// purpose: Rel's own refusal concatenates BOTH paths into its error, so the
+	// rel_error row's bytes per op track the input.
 	uncomparableTarget = relPath(deepDepth)
 )
 
@@ -126,20 +126,20 @@ func relPath(depth int) string {
 }
 
 // skipAllocContractOnWindows skips an allocation-contract test on Windows, where
-// filepath.ToSlash rewrites every backslash and filepath.Clean rewrites
-// separators, so both return a fresh string for input that needs no other
-// change. The contract asserted below is therefore a Unix one.
+// filepath.ToSlash, which HasDotDot calls, returns a fresh string for any path
+// holding a backslash, and a slash-rooted root is not absolute, so Contains hands
+// the uncomparable fixture to Clean and Rel. The contracts are Unix ones.
 func skipAllocContractOnWindows(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		t.Skipf("allocation contract is Unix-only: on %s filepath.ToSlash and "+
-			"filepath.Clean rewrite separators and so allocate", runtime.GOOS)
+		t.Skipf("allocation contract is Unix-only: on %s filepath.ToSlash "+
+			"rewrites backslashes and a slash-rooted path is not absolute", runtime.GOOS)
 	}
 }
 
-// TestHasDotDotAllocations pins the one allocation property this package's own
-// code decides: HasDotDot never calls filepath.Clean, so it is allocation-free
-// for every input. strings.Split in place of strings.SplitSeq, or any rewrite
+// TestHasDotDotAllocations pins a Unix zero that HasDotDot itself decides: there
+// filepath.ToSlash and filepath.VolumeName return their input and the walk uses
+// strings.SplitSeq. strings.Split in place of strings.SplitSeq, or any rewrite
 // that materializes the components, passes every behavioural test in this repo.
 //
 // No t.Parallel: testing.AllocsPerRun pins GOMAXPROCS to 1 and measures
@@ -177,6 +177,25 @@ func TestHasDotDotAllocations(t *testing.T) {
 	}
 }
 
+// TestRootContainsUncomparableRefusalAllocations pins Contains' own work before
+// filepath.Rel at zero on Unix: an absolute root against a relative target runs
+// only the volume and device helpers and the absoluteness refusal, never Clean
+// or Rel. An allocating helper, or a refusal moved after Rel, keeps every answer.
+//
+// No t.Parallel, for the reason TestHasDotDotAllocations gives.
+func TestRootContainsUncomparableRefusalAllocations(t *testing.T) {
+	skipAllocContractOnWindows(t)
+
+	if got := testing.AllocsPerRun(200, func() {
+		boolSink = benchRoot.Contains(uncomparableTarget)
+	}); got != 0 {
+		t.Errorf("Root(%s).Contains(%s) allocated %v times per run, want 0: an "+
+			"absolute root against a relative target is refused before filepath.Rel, "+
+			"and nothing before that refusal may build a string",
+			short(string(benchRoot)), short(uncomparableTarget), got)
+	}
+}
+
 // BenchmarkRootContains measures the containment accept path across depths.
 //
 // Size-parameterised because the cost model is the claim: filepath.Rel compares
@@ -201,14 +220,16 @@ func BenchmarkRootContains(b *testing.B) {
 	}
 }
 
-// BenchmarkRootContainsRefusal measures the four ways containment says no, the
-// number that matters under attack, since none is a shape a caller chooses.
+// BenchmarkRootContainsRefusal measures containment's refusals of a long target,
+// the number that matters under attack, since none is a shape a caller chooses.
 //
 // The first two rows are a deliberate pair at a similar total length: diverging
 // at the FIRST component copies nearly the whole target into Rel's "../" result
 // and diverging at the LAST walks every component first, so neither is a cheap
 // refusal to route hostile input through. uncomparable_pair is the refusal
-// Contains makes itself, on absoluteness, before Rel runs.
+// Contains makes itself, on absoluteness, before Rel runs. rel_error is Rel's
+// own refusal of a target it cannot reach from a root above the current
+// directory, whose error message concatenates both paths.
 func BenchmarkRootContainsRefusal(b *testing.B) {
 	cases := []struct {
 		name   string
@@ -219,6 +240,7 @@ func BenchmarkRootContainsRefusal(b *testing.B) {
 		{"escape_at_last_component", benchDeepRoot, escapeLastComponent},
 		{"prefix_sibling", benchRoot, prefixSibling},
 		{"uncomparable_pair", benchRoot, uncomparableTarget},
+		{"rel_error", pathinside.Root(fs("../data")), uncomparableTarget},
 	}
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {

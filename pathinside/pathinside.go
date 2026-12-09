@@ -16,20 +16,21 @@ import (
 //
 // A Root is constructed by plain conversion: pathinside.Root("/srv/data"). The
 // conversion IS the construction — no constructor, no validation, no hidden
-// state. Nothing is normalized at conversion time either: cleaning happens
-// inside filepath.Rel at judgment time, so Root("/a/b/"), Root("/a/./b") and
-// Root("/a/b") judge every target identically, and a root is cleaned again for
-// every target it judges. Each judgment makes a fixed number of
-// standard-library calls whatever the paths, and refuses a pair on opposite
-// sides of the absolute boundary before filepath.Rel runs; what a long hostile
-// target costs is those calls' cost in the Go release that built the program,
-// which BenchmarkRootContainsRefusal in pathinside_bench_test.go measures for
-// each way Contains refuses. Store a filepath.Clean'd root when the value
-// comes from configuration and will judge many paths, PROVIDED cleaning leaves
-// filepath.IsAbs unchanged AND a second cleaning leaves the result unchanged:
-// on Plan 9 cleaning "./#c" to "#c" moves the root from the current directory
-// into the kernel device tree, and on Windows `\??\C:` cleans to `\??\C:.` and
-// then to `\??\C:..`, each a different starting point and a different answer.
+// state. Nothing is normalized at conversion time either: cleaning happens at
+// judgment time, so Root("/a/b/"), Root("/a/./b") and Root("/a/b") judge every
+// target identically, and a non-empty root is cleaned again on every call that
+// reaches the cleaned-absoluteness check or filepath.Rel. Each judgment makes at
+// most a fixed number of standard-library calls however long the paths, and
+// refuses a pair on opposite sides of the absolute boundary before filepath.Rel
+// runs; what a long hostile target costs is those calls' cost in the Go release
+// that built the program, which BenchmarkRootContainsRefusal in
+// pathinside_bench_test.go measures for the refusals a long target reaches. A
+// caller that stores a filepath.Clean'd root keeps every answer only when
+// cleaning leaves filepath.IsAbs unchanged AND a second cleaning leaves the
+// result unchanged: on Plan 9 cleaning "./#c" to "#c" moves the root from the
+// current directory into the kernel device tree, and on Windows `\??\C:` cleans
+// to `\??\C:.` and then to `\??\C:..`, each a different starting point and a
+// different answer.
 //
 // The zero value Root("") CONTAINS NOTHING: every Contains answer is false. An
 // empty root is almost always an unset field or a missed configuration value,
