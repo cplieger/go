@@ -80,9 +80,9 @@ func waitForWedge(t *testing.T, h *Hub, queued int) {
 	})
 }
 
-// drainFrame is the drain method's frame in a goroutine dump, by the package's
-// full import path, which carries the module's major-version suffix.
-var drainFrame = reflect.TypeFor[Hub]().PkgPath() + ".(*Hub).drain("
+// drainFrame is drain's frame in a goroutine dump, by the package's full
+// import path, which carries the module's major-version suffix.
+var drainFrame = reflect.TypeFor[Hub]().PkgPath() + ".drain("
 
 // drainParkedInWrite reports whether a stream's drain goroutine is parked in
 // the network poller waiting for its socket to take a write. No test in this

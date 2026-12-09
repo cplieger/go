@@ -225,7 +225,7 @@ func (h *Hub) stream(ctx context.Context, sw *Writer, c *client) departure {
 		case <-c.reset:
 			return h.writeReset(sw, c)
 		case e := <-c.ch:
-			if err := h.drain(sw, c, &e); err != nil {
+			if err := drain(sw, c, &e); err != nil {
 				return h.endOnWriteError(sw, c, PresenceWriteFrame, err)
 			}
 		case <-ticker.C:
@@ -285,7 +285,7 @@ func (h *Hub) mark(sw *Writer, c *client) error {
 // first refused admission or failed reset check; the loop top then writes
 // the reset. Whatever is still queued is dropped, which is safe because the
 // client's cursor never passed a frame it did not receive.
-func (h *Hub) drain(sw *Writer, c *client, first *entry) error {
+func drain(sw *Writer, c *client, first *entry) error {
 	return sw.writeAndFlush(sw.timeout, func(w io.Writer) error {
 		e := *first
 		for {

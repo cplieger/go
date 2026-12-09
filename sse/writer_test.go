@@ -185,13 +185,6 @@ func TestWriterEvent_refusalsWriteNothing(t *testing.T) {
 	}
 }
 
-// realStream serves handler on a loopback listener and opens a stream to it;
-// the body closes at cleanup.
-func realStream(t *testing.T, handler http.HandlerFunc) io.Reader {
-	t.Helper()
-	return realStreamOn(t, httptest.NewServer(handler))
-}
-
 // realH2Stream serves handler over TLS HTTP/2, where a Write never refreshes
 // a deadline the stream left armed.
 func realH2Stream(t *testing.T, handler http.HandlerFunc) io.Reader {
@@ -202,6 +195,7 @@ func realH2Stream(t *testing.T, handler http.HandlerFunc) io.Reader {
 	return realStreamOn(t, srv)
 }
 
+// realStreamOn opens a stream to srv; the body and srv close at cleanup.
 func realStreamOn(t *testing.T, srv *httptest.Server) io.Reader {
 	t.Helper()
 	t.Cleanup(func() {
@@ -230,7 +224,7 @@ func TestWriterEvent_stalledPeerTimesOut(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	payload := bytes.Repeat([]byte{'x'}, MaxFrameBytes-frameSize(0, [][]byte{nil}, 0))
-	realStream(t, func(w http.ResponseWriter, r *http.Request) {
+	realStreamOn(t, httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sw, err := NewWriter(w, r, realWriteTimeout)
 		if err != nil {
 			done <- result{err: err}
@@ -243,7 +237,7 @@ func TestWriterEvent_stalledPeerTimesOut(t *testing.T) {
 				return
 			}
 		}
-	})
+	})))
 	select {
 	case got := <-done:
 		if !errors.Is(got.err, os.ErrDeadlineExceeded) {
