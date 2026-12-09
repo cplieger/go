@@ -6,7 +6,7 @@ This page lists, newest first, what each release of sse asks you to change. A re
 
 These changes ship in `sse/v3.0.0-dev.6`, the Go module and `@cplieger/sse` `3.0.0-dev.6` together, so move both halves in one change. An app still on `sse/v2` takes the v3.0.0-dev.1 steps below first.
 
-New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingUnsupported` ([A stream without a hub](hub.md#a-stream-without-a-hub)), `Feed.onDelivered(listener)`, `Feed.reset(change)`, which every tab calls from its transport's account-change announcement with that change's generation (`onAccountChanged((generation) => feed.reset(generation))`), and `TabAttachment.reset(change)` ([web/README.md](../web/README.md)).
+New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingUnsupported` ([A stream without a hub](hub.md#a-stream-without-a-hub)), `Feed.onDelivered(listener)`, `Feed.reset(change)`, which every tab calls from its transport's account-change announcement with that change's generation, and `TabAttachment.reset(change)` ([web/README.md](../web/README.md)).
 
 ### The Go hub
 
@@ -48,7 +48,7 @@ New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingU
 2. A feed the app attaches itself, with `reconnect` in place of `stream`, also takes `reset: (change) => link.reset(change)`, which `Feed.reset(change)` calls; `reconnect` keeps the cursor and is called only to recover lost track.
 3. `FeedSink.stale()` is now `read(seed, signal)`, and a sink implements `clear()`. `watch(kind, sink)` loses its `seed` parameter and starts the first read itself, so move your first load into the sink's `read`, and `Subscription.seed` becomes `reread()`, for a screen's Retry. The sink calls `seed` with every page's headers, passes `signal` to its requests and commits no row once it aborted ([The change feed](feed.md)).
 4. A paged read pages by keyset or over a stable snapshot, or restarts an offset traversal when the collection changes during it, and stages pages by key until the read succeeds.
-5. A read is positioned at its lowest seed. A read that rejects after a seed has failed. A subscription read during a catch-up takes none of that catch-up's answer. A read with no position that heard a frame is read again once. A connection's `listening` frame that omits a source aborts that source's reads, drops its catch-up and calls `clear()` on its sinks.
+5. A read is positioned at its lowest seed. A read that rejects after a seed has failed. A subscription read during a catch-up takes none of that catch-up's answer. A read with no position that heard a frame is read again once. A connection's `listening` frame that omits a source, or names it under a new epoch, aborts that source's reads, drops its catch-up and calls `clear()` on its sinks.
 
 ### In marotte
 
