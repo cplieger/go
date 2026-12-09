@@ -3,14 +3,15 @@ package ssetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cplieger/go/sse/v3"
@@ -20,36 +21,13 @@ import (
 // the test's context.
 var testClient = &http.Client{}
 
-// logBuffer collects slog output from stream goroutines that may still be
-// logging when the test reads it.
-type logBuffer struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (l *logBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *logBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
-}
-
-func captureLog() (*slog.Logger, *logBuffer) {
-	buf := &logBuffer{}
-	return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})), buf
-}
-
 func mustHub(t *testing.T, opts ...sse.Option) *sse.Hub {
 	t.Helper()
 	h, err := sse.New(opts...)
 	if err != nil {
 		t.Fatalf("Setup: sse.New: %v", err)
 	}
+	h.Position(sse.All())
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -79,14 +57,14 @@ func get(t *testing.T, url string, header http.Header) *http.Response {
 
 func TestReadFrames_parsesEncoderOutput(t *testing.T) {
 	h := mustHub(t, sse.WithReplay(8), sse.WithReplayTTL(10*time.Minute))
-	if _, err := h.Publish(sse.Event{Data: []byte("line one\r\nline two\nline three")}); err != nil {
+	if err := h.Publish(sse.Event{Data: []byte("line one\r\nline two\nline three")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Publish(sse.Event{Name: "named", Data: []byte(`{"n":2}`)}); err != nil {
+	if err := h.Publish(sse.Event{Name: "named", Data: []byte(`{"n":2}`)}); err != nil {
 		t.Fatal(err)
 	}
-	epoch := h.Position().Epoch
-	url := Serve(t, h)
+	epoch := h.Position(sse.All()).Epoch
+	url := Serve(t, h, sse.All())
 	resp := get(t, url, http.Header{"Last-Event-ID": {epoch + ":0"}})
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -118,14 +96,14 @@ func TestReadFrames_parsesEncoderOutput(t *testing.T) {
 }
 
 func TestReadFrames_skipsCommentsAndEmptyDispatch(t *testing.T) {
-	input := ": keepalive\n\n\n\nevent: ping\n\ndata: a\ndata:b\n\nid: x\ndata: last"
+	input := ": keepalive\n\n\n\nevent: ping\n\ndata: a\ndata:b\n\n"
 	frames, err := ReadFrames(strings.NewReader(input), 0)
 	if err != nil {
 		t.Fatalf("ReadFrames = %v, want nil", err)
 	}
 	want := []Frame{{Data: "a\nb"}}
 	if len(frames) != len(want) || frames[0] != want[0] {
-		t.Errorf("ReadFrames(%q) = %+v, want %+v (comments, blank lines, a data-less event and an unterminated frame dispatch nothing)", input, frames, want)
+		t.Errorf("ReadFrames(%q) = %+v, want %+v (comments, blank lines and a data-less event dispatch nothing)", input, frames, want)
 	}
 	if _, err := ReadFrames(strings.NewReader("data: a\n\n"), 2); err == nil {
 		t.Error("ReadFrames asked for 2 frames of a 1-frame stream = nil error, want io.ErrUnexpectedEOF")
@@ -184,27 +162,80 @@ func TestFrameReader_readsAreIndependentOfChunking(t *testing.T) {
 	}
 }
 
-func TestRecorder_hidesDeadlineSetters(t *testing.T) {
-	logger, logged := captureLog()
-	h := mustHub(t, sse.WithLogger(logger))
-	rec := NewRecorder()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	h.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", http.NoBody).WithContext(ctx))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
+func TestRecorder_holdsALiveStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := mustHub(t, sse.WithLogger(slog.New(slog.DiscardHandler)))
+		rec := NewRecorder()
+		ctx, cancel := context.WithCancel(t.Context())
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			h.Serve(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/events", http.NoBody), sse.All())
+		}()
+		synctest.Wait()
+		if err := h.Publish(sse.Event{Name: "note", Data: []byte("one")}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		cancel()
+		<-served
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		frames, err := rec.Frames()
+		if err != nil {
+			t.Fatalf("Frames = %v, want nil", err)
+		}
+		if len(frames) != 3 || frames[0].Event != RetryEvent || frames[1].Event != "sse:hello" || frames[2].Event != "note" || frames[2].Data != "one" {
+			t.Errorf("Frames = %+v, want the retry field, the hello and the published frame", frames)
+		}
+	})
+}
+
+func TestReadFrames_retryField(t *testing.T) {
+	rows := []struct {
+		name, in string
+		want     []Frame
+	}{
+		{name: "retry_only", in: "retry: 1500\n\n", want: []Frame{{Event: RetryEvent, Data: "1500"}}},
+		{name: "retry_then_data", in: "retry: 1500\ndata: x\n\n", want: []Frame{{Event: RetryEvent, Data: "1500"}, {Data: "x"}}},
+		{name: "not_digits", in: "retry: 15x0\n\nretry: -1\n\nretry:\n\n"},
 	}
-	if !strings.Contains(logged.String(), "sse: response writer does not support write deadlines") || !strings.Contains(logged.String(), "sse: clear read deadline") {
-		t.Errorf("log = %q, want both deadline setters reported unsupported", logged)
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			got, err := ReadFrames(strings.NewReader(row.in), 0)
+			if err != nil {
+				t.Fatalf("ReadFrames = %v, want nil", err)
+			}
+			if !slices.Equal(got, row.want) {
+				t.Errorf("ReadFrames = %+v, want %+v", got, row.want)
+			}
+		})
 	}
-	frames, err := rec.Frames()
-	if err != nil {
-		t.Fatalf("Frames = %v, want nil", err)
+	fr := NewFrameReader(strings.NewReader("retry: 1500\ndata: x\n\n"))
+	first, err := fr.Read(1)
+	if err != nil || !slices.Equal(first, []Frame{{Event: RetryEvent, Data: "1500"}}) {
+		t.Fatalf("Read(1) = %+v, %v, want the RetryEvent frame", first, err)
 	}
-	if len(frames) != 2 || frames[0].Event != RetryEvent || frames[1].Event != "sse:hello" {
-		t.Errorf("Frames = %+v, want the retry field then the hello", frames)
+	if second, err := fr.Read(1); err != nil || !slices.Equal(second, []Frame{{Data: "x"}}) {
+		t.Errorf("second Read(1) = %+v, %v, want the data frame of the same block", second, err)
 	}
-	if err := http.NewResponseController(rec).SetWriteDeadline(time.Now()); err == nil {
-		t.Error("SetWriteDeadline through a ResponseController = nil, want http.ErrNotSupported")
+}
+
+func TestReadFrames_parserRefusals(t *testing.T) {
+	rows := map[string]struct {
+		in   string
+		want error
+	}{
+		"unterminated_frame": {in: "data: a\n\nid: x\ndata: last", want: io.ErrUnexpectedEOF},
+		"invalid_utf8":       {in: "data: a\xffb\n\n", want: sse.ErrInvalidUTF8},
+		"over_the_cap":       {in: "data: " + strings.Repeat("x", sse.MaxFrameBytes) + "\n\n", want: sse.ErrFrameTooLarge},
+	}
+	for name, row := range rows {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ReadFrames(strings.NewReader(row.in), 0); !errors.Is(err, row.want) {
+				t.Errorf("ReadFrames = %v, want %v", err, row.want)
+			}
+		})
 	}
 }

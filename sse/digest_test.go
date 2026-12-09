@@ -178,7 +178,7 @@ func TestDigest_unknownFieldsIgnored(t *testing.T) {
 func TestDigest_emptySubjectsAnswersPosition(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithReplay(8), WithReplayTTL(replayTTL))
 	for range 3 {
-		if _, err := h.Publish(Event{Data: []byte("x")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -374,11 +374,10 @@ func TestDigest_headReadAfterResolver(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithReplay(8), WithReplayTTL(replayTTL))
 	var published uint64
 	handler := mustDigestHandler(t, h, func(_ context.Context, held []Held) ([]State, error) {
-		off, err := h.Publish(Event{Data: []byte("during-resolve")})
-		if err != nil {
+		if err := h.Publish(Event{Data: []byte("during-resolve")}); err != nil {
 			return nil, err
 		}
-		published = off
+		published = h.Position(All()).Head
 		return []State{current("chat", "c1", "1")}, nil
 	})
 	rec, got := postDigest(t, handler, digestBody(t, testEpoch, Held{Subject{"chat", "c1"}, "1"}))
@@ -393,7 +392,7 @@ func TestDigest_headReadAfterResolver(t *testing.T) {
 func TestDigest_stringOffsets(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch), WithReplay(8), WithReplayTTL(replayTTL))
 	for range 12 {
-		if _, err := h.Publish(Event{Data: []byte("x")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -433,13 +432,20 @@ func TestDigest_worstCaseBatchFitsDefaultCap(t *testing.T) {
 func TestDigestHandler_refusesBadConfiguration(t *testing.T) {
 	h := mustNew(t, withEpoch(testEpoch))
 	for name, build := range map[string]func() (http.Handler, error){
-		"nil resolver":      func() (http.Handler, error) { return h.DigestHandler(nil) },
-		"zero max subjects": func() (http.Handler, error) { return h.DigestHandler(staticResolver(nil), WithDigestMaxSubjects(0)) },
-		"negative max subjects": func() (http.Handler, error) {
-			return h.DigestHandler(staticResolver(nil), WithDigestMaxSubjects(-1))
+		"nil resolver": func() (http.Handler, error) { return h.DigestHandler(allGrant, nil) },
+		"nil grant":    func() (http.Handler, error) { return h.DigestHandler(nil, staticResolver(nil)) },
+		"zero max subjects": func() (http.Handler, error) {
+			return h.DigestHandler(allGrant, staticResolver(nil), WithDigestMaxSubjects(0))
 		},
-		"zero max body":     func() (http.Handler, error) { return h.DigestHandler(staticResolver(nil), WithDigestMaxBody(0)) },
-		"negative max body": func() (http.Handler, error) { return h.DigestHandler(staticResolver(nil), WithDigestMaxBody(-1)) },
+		"negative max subjects": func() (http.Handler, error) {
+			return h.DigestHandler(allGrant, staticResolver(nil), WithDigestMaxSubjects(-1))
+		},
+		"zero max body": func() (http.Handler, error) {
+			return h.DigestHandler(allGrant, staticResolver(nil), WithDigestMaxBody(0))
+		},
+		"negative max body": func() (http.Handler, error) {
+			return h.DigestHandler(allGrant, staticResolver(nil), WithDigestMaxBody(-1))
+		},
 	} {
 		if handler, err := build(); !errors.Is(err, ErrConfig) || handler != nil {
 			t.Errorf("%s: DigestHandler = (%v, %v), want (nil, ErrConfig)", name, handler, err)
@@ -455,7 +461,7 @@ func TestDigestHandler_refusalsCarryNoOperand(t *testing.T) {
 		"max subjects": WithDigestMaxSubjects(-4242),
 		"max body":     WithDigestMaxBody(-4242),
 	} {
-		_, err := h.DigestHandler(staticResolver(nil), opt)
+		_, err := h.DigestHandler(allGrant, staticResolver(nil), opt)
 		if !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: DigestHandler error = %v, want ErrConfig", name, err)
 			continue

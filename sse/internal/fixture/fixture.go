@@ -93,8 +93,16 @@ func NewFixture(opts ...sse.Option) *Fixture {
 		sse.WithClientBuffer(fixtureClientBuffer),
 		sse.WithPresence(func(ev sse.PresenceEvent) { f.recordPresence(&ev) }),
 	}, opts...)
-	f.hub = sse.MustNew(f.hubOpts...)
+	f.hub = newHub(f.hubOpts)
 	return f
+}
+
+// newHub builds a hub with its All() audience created, so a frame published
+// before the first connection is in the ring that connection resumes from.
+func newHub(opts []sse.Option) *sse.Hub {
+	h := sse.MustNew(opts...)
+	h.Position(sse.All())
+	return h
 }
 
 // currentHub returns the current hub; /control/restart replaces it.
@@ -196,11 +204,12 @@ func (f *Fixture) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if tag := r.Header.Get("SSE-Client"); tag != "" {
 		opts = append(opts, sse.WithClientTag(tag))
 	}
+	grant := sse.All()
 	if topic := r.URL.Query().Get("topic"); topic != "" {
-		opts = append(opts, sse.WithTopic(topic))
+		grant = sse.Topics(topic)
 	}
 	time.Sleep(delay)
-	hub.Serve(&streamWriter{ResponseWriter: w, f: f}, r, opts...)
+	hub.Serve(&streamWriter{ResponseWriter: w, f: f}, r, grant, opts...)
 }
 
 // connectHook applies the hook-sleep and hook-fail flags, then writes the
@@ -286,7 +295,7 @@ func (f *Fixture) handleDigest(w http.ResponseWriter, r *http.Request) {
 	hub, delay := f.hub, f.delayDigest
 	f.mu.Unlock()
 	time.Sleep(delay)
-	handler, err := hub.DigestHandler(f.resolve)
+	handler, err := hub.DigestHandler(func(*http.Request) sse.Scope { return sse.All() }, f.resolve)
 	if err != nil {
 		panic(err) // f.resolve is never nil and no option is passed: a harness bug
 	}
@@ -349,7 +358,7 @@ func (f *Fixture) handleRest(w http.ResponseWriter, r *http.Request) {
 		f.store[key] = e
 	}
 	entry := *e
-	epoch := f.hub.Position().Epoch
+	epoch := f.hub.Position(sse.All()).Epoch
 	f.mu.Unlock()
 	switch entry.status {
 	case sse.StatusGone:
@@ -411,25 +420,25 @@ func (f *Fixture) handlePublish(w http.ResponseWriter, r *http.Request) {
 	for range count {
 		data := []byte(req.Data)
 		if req.Size > 0 {
-			data = dataOfFrameSize(req.Size, req.Name, hub.Position())
+			data = dataOfFrameSize(req.Size, req.Name, hub.Position(sse.All()).Epoch)
 		}
-		off, err := hub.Publish(sse.Event{Topic: req.Topic, Name: req.Name, Data: data})
-		if err != nil {
+		if err := hub.Publish(sse.Event{Topic: req.Topic, Name: req.Name, Data: data}); err != nil {
 			httpserver.WriteError(w, r, http.StatusUnprocessableEntity, "publish_refused", err.Error())
 			return
 		}
-		offsets = append(offsets, strconv.FormatUint(off, 10))
+		offsets = append(offsets, strconv.FormatUint(hub.Position(sse.All()).Head, 10))
 	}
-	httpserver.WriteJSON(w, publishResponse{Offsets: offsets, Head: strconv.FormatUint(hub.Position().Head, 10)})
+	httpserver.WriteJSON(w, publishResponse{Offsets: offsets, Head: strconv.FormatUint(hub.Position(sse.All()).Head, 10)})
 }
 
 // dataOfFrameSize builds a one-line payload whose encoded frame is exactly
-// size bytes at the next offset: the id line is "id: <epoch>:<offset>\n", the
-// optional event line, "data: " plus the payload plus LF, and the blank line.
-// A size below the overhead yields an empty payload, never a negative count.
-func dataOfFrameSize(size int, name string, pos sse.Position) []byte {
-	next := strconv.FormatUint(pos.Head+1, 10)
-	overhead := len("id: ") + len(pos.Epoch) + 1 + len(next) + 1
+// size bytes at MaxOffset's id width, the width Publish sizes every frame at:
+// the id line is "id: <epoch>:<offset>\n", the optional event line, "data: "
+// plus the payload plus LF, and the blank line. A size below the overhead
+// yields an empty payload, never a negative count.
+func dataOfFrameSize(size int, name, epoch string) []byte {
+	widest := strconv.FormatUint(sse.MaxOffset, 10)
+	overhead := len("id: ") + len(epoch) + 1 + len(widest) + 1
 	if name != "" {
 		overhead += len("event: ") + len(name) + 1
 	}
@@ -461,7 +470,7 @@ type restartResponse struct {
 // handleRestart replaces the hub, so the epoch changes and every open stream
 // receives sse:reset shutdown from the old one.
 func (f *Fixture) handleRestart(w http.ResponseWriter, r *http.Request) {
-	next := sse.MustNew(f.hubOpts...)
+	next := newHub(f.hubOpts)
 	f.mu.Lock()
 	old := f.hub
 	f.hub = next
@@ -469,7 +478,7 @@ func (f *Fixture) handleRestart(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), restartShutdownWait)
 	defer cancel()
 	_ = old.Shutdown(ctx)
-	httpserver.WriteJSON(w, restartResponse{Epoch: next.Position().Epoch})
+	httpserver.WriteJSON(w, restartResponse{Epoch: next.Position(sse.All()).Epoch})
 }
 
 type durationRequest struct {
@@ -601,7 +610,6 @@ type transitionsJSON struct {
 type presenceEvent struct {
 	At       time.Time         `json:"at"`
 	Kind     sse.PresenceKind  `json:"kind"`
-	Topic    string            `json:"topic"`
 	Verdict  sse.Verdict       `json:"verdict"`
 	Cause    sse.PresenceCause `json:"cause"`
 	Write    string            `json:"write"`
@@ -615,7 +623,7 @@ func (f *Fixture) handleState(w http.ResponseWriter, _ *http.Request) {
 	now := time.Now()
 	f.refreshLocked(now)
 	hub := f.hub
-	pos := hub.Position()
+	pos := hub.Position(sse.All())
 	resp := stateResponse{
 		Clients:  hub.ClientCount(),
 		Queued:   hub.QueuedFrames(),
@@ -635,7 +643,7 @@ func (f *Fixture) handleState(w http.ResponseWriter, _ *http.Request) {
 	for i := range f.events {
 		ev := &f.events[i]
 		resp.Events = append(resp.Events, presenceEvent{
-			At: ev.At, Kind: ev.Kind, Topic: ev.Topic, Verdict: ev.Verdict, Cause: ev.Cause,
+			At: ev.At, Kind: ev.Kind, Verdict: ev.Verdict, Cause: ev.Cause,
 			Write: string(ev.Write), Epoch: ev.Epoch, Tag: ev.Tag, ClientID: ev.ClientID,
 		})
 	}

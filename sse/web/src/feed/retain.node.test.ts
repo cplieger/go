@@ -11,6 +11,7 @@ import {
   listening,
   position,
   sink,
+  watchAt,
 } from "./test-helpers/feed-harness.js";
 import { FEED_VERSION } from "./version.js";
 import { parseListening } from "./wire.js";
@@ -88,6 +89,29 @@ describe("retainListening", () => {
       listening([{ source: "live", epoch: E1, floors: { queue: 6 } }]),
     );
     expect(held(raised).sources["live"]).toEqual({ epoch: E1, floors: { queue: 6 } });
+  });
+
+  it("a connection's frame keeps only the sources it names, after a replayed source-only frame", () => {
+    const got = fold(
+      listening(
+        [
+          { source: "store", epoch: E1, floors: { runs: 1 } },
+          { source: "settings", epoch: E1, floors: { settings: 1 } },
+        ],
+        W1,
+      ),
+      listening([{ source: "settings", epoch: E1, floors: { settings: 2 } }]),
+      listening([{ source: "store", epoch: E1, floors: { runs: 3 } }], W1),
+    );
+    expect(held(got).sources).toEqual({ store: { epoch: E1, floors: { runs: 3 } } });
+  });
+
+  it("a frame without wire merges into the sources held", () => {
+    const got = fold(
+      listening([{ source: "store", epoch: E1, floors: { runs: 1 } }], W1),
+      listening([{ source: "settings", epoch: E1, floors: { settings: 2 } }]),
+    );
+    expect(Object.keys(held(got).sources).sort()).toEqual(["settings", "store"]);
   });
 
   it("a changed frame for a source it holds nothing for, or on another epoch, leaves it unchanged", () => {
@@ -250,7 +274,7 @@ describe("retainListening into a tab's feed", () => {
     });
     const h = harness();
     const runs = sink();
-    h.feed.watch("runs", runs, position(["store", E1, 10]));
+    await watchAt(h.feed, "runs", runs, position(["store", E1, 10]));
     expect(() => h.feed.onFrame(must(retained))).not.toThrow();
     await advance(1_000);
     expect(h.calls.map((c) => c.q)).toEqual([
@@ -260,13 +284,13 @@ describe("retainListening into a tab's feed", () => {
     expect(h.reconnect).not.toHaveBeenCalled();
   });
 
-  it("a tab attaching to a lost retained frame is lost track and reconnects once", () => {
+  it("a tab attaching to a lost retained frame is lost track and reconnects once", async () => {
     const lost = fold(
       listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], W1),
       malformed("changed", "{"),
     );
     const h = harness();
-    h.feed.watch("runs", sink(), position(["store", E1, 10]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 10]));
     expect(() => h.feed.onFrame(must(lost))).toThrow();
     expect(h.reconnect).toHaveBeenCalledTimes(1);
     expect(h.wires).toEqual([W1]);

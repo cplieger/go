@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LifecycleEvent } from "./lifecycle.js";
 import { createOnlineManager } from "./online.js";
 import type { TabToWorker, WorkerToTab } from "./port-protocol.js";
+import type { StreamState } from "./state.js";
 import type { RevalidateContext } from "./stream.js";
 import {
   type SharedWorkerLike,
@@ -1062,6 +1063,30 @@ describe("port protocol", () => {
     untagged.spawned[0]!.fireError();
     await settle();
     expect(untagged.fallbackHeaders).toEqual({});
+  });
+
+  it("a tab's state() inside the state record to open carries the hello's build", async () => {
+    const h = track(hostHarness());
+    const seen: (StreamState | null)[] = [];
+    const tab = attachToWorker({
+      supported: true,
+      heartbeatMs: HB,
+      visibility: createVisibilityManager(fakeVisibility(true).source),
+      online: createOnlineManager(fakeOnline(true).source),
+      onFrame: () => undefined,
+      onLifecycle(ev) {
+        if (ev.kind === "state" && ev.to === "open") {
+          seen.push(tab.state());
+        }
+      },
+      spawn: () => fakeWorker(h.host).worker,
+      fallback: () => {
+        throw new Error("not reached");
+      },
+    });
+    tabs.push(tab);
+    await hello(h, { build: "b1" });
+    expect(seen).toEqual([expect.objectContaining({ kind: "open", build: "b1" })]);
   });
 
   it("a state record reaches the tab after the state broadcast, so state() is current inside the handler; a tab attaching to a live stream receives state then tab_attached naming that state", async () => {

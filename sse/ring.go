@@ -10,26 +10,32 @@ type entry struct {
 	size   int
 }
 
-// ring is a fixed-capacity replay buffer bounded by count, age and bytes. Not
-// concurrency-safe on its own; the Hub guards it with its mutex.
+// ring is a replay buffer bounded by count, age and bytes, which grows to its
+// capacity as it fills, so an audience costs one entry per frame it holds.
+// Not concurrency-safe on its own; the Hub guards it with its mutex.
 type ring struct {
-	buf   []entry
-	head  int // next write position
-	n     int // occupied count
-	bytes int // sum of the occupied entries' sizes
+	buf      []entry
+	capacity int
+	head     int // next write position
+	n        int // occupied count
+	bytes    int // sum of the occupied entries' sizes
 }
 
 func newRing(capacity int) *ring {
-	return &ring{buf: make([]entry, capacity)}
+	return &ring{capacity: capacity}
 }
 
 // append stores e, dropping the oldest entry when the ring is full.
 func (r *ring) append(e *entry) {
-	if len(r.buf) == 0 {
+	if r.capacity == 0 {
 		return
 	}
 	if r.n == len(r.buf) {
-		r.dropOldest()
+		if len(r.buf) == r.capacity {
+			r.dropOldest()
+		} else {
+			r.grow()
+		}
 	}
 	r.buf[r.head] = *e
 	r.head = (r.head + 1) % len(r.buf)
@@ -46,6 +52,19 @@ func (r *ring) evict(now time.Time, ttl time.Duration, maxBytes int) {
 	for r.n > 0 && r.bytes > maxBytes {
 		r.dropOldest()
 	}
+}
+
+// grow doubles the buffer, up to capacity, laying the entries out oldest
+// first so head follows the last of them.
+func (r *ring) grow() {
+	buf := make([]entry, min(max(2*len(r.buf), 8), r.capacity))
+	if r.n > 0 {
+		start := r.oldest()
+		for i := range r.n {
+			buf[i] = r.buf[(start+i)%len(r.buf)]
+		}
+	}
+	r.buf, r.head = buf, r.n
 }
 
 func (r *ring) dropOldest() {

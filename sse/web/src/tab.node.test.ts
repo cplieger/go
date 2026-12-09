@@ -390,6 +390,21 @@ describe("attachToWorker: the port conversation", () => {
     expect(h.attachment.state()).toEqual(state);
   });
 
+  it("reads an open state broadcast with no build, as an older host sends it, as build null", async () => {
+    const h = harness({ supported: true });
+    const open = {
+      kind: "open" as const,
+      generation: 2,
+      attempt: 0,
+      keepaliveMs: 15000,
+      visible: true,
+      online: true,
+    };
+    h.latest().host({ type: "state", state: open });
+    await waitFor("state", () => h.attachment.state() !== null);
+    expect(h.attachment.state()).toEqual({ ...open, build: null });
+  });
+
   it("answers a routed run with revalidate_done when its body resolves", async () => {
     const seen: TabRevalidateContext[] = [];
     const h = harness({
@@ -705,6 +720,29 @@ describe("attachToWorker: the tab's verbs", () => {
     h.attachment.reconnect({ resetCursor: true });
     h.attachment.reconnect();
     expect(h.fallbacks[0]?.calls).toEqual(["start", "resetCursor", "reconnect", "reconnect"]);
+  });
+
+  it("reset in worker mode posts the change and delivers no frame until the host confirms that change", async () => {
+    const h = harness({ supported: true });
+    const frame = (data: string) => ({ type: "chat", data, id: null });
+    h.attachment.reset("b");
+    h.latest().host({ type: "frame", frame: frame("before"), generation: 1 });
+    h.latest().host({ type: "reset_done", change: "a" });
+    h.latest().host({ type: "frame", frame: frame("other change"), generation: 1 });
+    h.latest().host({ type: "reset_done", change: "b" });
+    h.latest().host({ type: "frame", frame: frame("after"), generation: 2 });
+    await waitFor("the frame after the confirmation", () => h.frames.length >= 1);
+    await tick(10);
+    expect({ sent: h.latest().sent.slice(1), frames: h.frames }).toEqual({
+      sent: [{ type: "reset", change: "b" }],
+      frames: [frame("after")],
+    });
+  });
+
+  it("reset in fallback mode drops the cursor and starts the stopped stream", () => {
+    const h = harness({ supported: false });
+    h.attachment.reset("b");
+    expect(h.fallbacks[0]?.calls).toEqual(["start", "resetCursor", "start"]);
   });
 
   it("reads the per-tab stream's own state in fallback mode", () => {

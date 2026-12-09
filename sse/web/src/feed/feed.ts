@@ -33,20 +33,30 @@ interface Watermark {
   readonly rev: number;
 }
 
+/** One `sink.read` call: the fold of its seeds, which settles into the subscription's position. */
+interface Read {
+  readonly controller: AbortController;
+  /** A page carried no position for the source. */
+  missing: boolean;
+  /** The lowest seed on the one epoch its pages named, or `"two"` once they named two. */
+  at: Watermark | "two" | null;
+  /** A frame of its kind or source arrived while it was in flight. */
+  dirty: boolean;
+}
+
 interface Sub {
   readonly kind: string;
   readonly src: Src;
   readonly sink: FeedSink<unknown>;
   watermark: Watermark | null;
   marked: boolean;
-  rereading: boolean;
-  /** The newest seed since `stale()`: `undefined` while none arrived, `null` for one with no position. */
-  reseed: Watermark | null | undefined;
-  /** Rule 1's allowance: an other-epoch seed was staled since the source's last listening frame. */
+  /** The read in flight: frames only mark the subscription until it settles. */
+  read: Read | null;
+  /** Rule 1's allowance: an other-epoch read was read again since the source's last listening frame. */
   otherEpochStaled: boolean;
-  /** Consecutive failed re-reads; the next seed resets it. */
+  /** Consecutive failed reads; a read that settles with a seed resets it. */
   failures: number;
-  /** The backoff wait after a failed re-read. */
+  /** The backoff wait after a failed read. */
   wait: ReturnType<typeof setTimeout> | null;
   stopped: boolean;
 }
@@ -57,7 +67,8 @@ type Held = Sub & { watermark: Watermark };
 interface Flight {
   readonly epoch: string;
   readonly since: number;
-  readonly subs: readonly Sub[];
+  /** The subscriptions its answer applies to: one the feed starts reading leaves it. */
+  readonly subs: Set<Sub>;
   readonly controller: AbortController;
 }
 
@@ -195,6 +206,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     kindSource.set(kind, src);
   }
   const listeners = new Map<string, Set<() => void>>();
+  const delivered = new Set<(frame: Frame) => void>();
   // Rule 8. `otherFormat`: the newest listening frame was written in another feed format.
   // `lostTrack`: the sources whose next valid listening frame ends the lost-track episode, or
   // `null` outside one; a connection's frame ends it whatever it names.
@@ -211,6 +223,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       ? o.reconnect
       : () => {
           attachment?.reconnect();
+        };
+  const resetStream =
+    o.stream === undefined
+      ? o.reset
+      : (change: string) => {
+          attachment?.reset(change);
         };
 
   // The wait after the nth consecutive failure: the stream runtime's reconnect delay for attempt n.
@@ -252,12 +270,11 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
   }
 
-  // Rule 1. A seed with no watermark waits for rule 3's next frame; one before the source's first
-  // listening frame waits for that frame.
-  function check(sub: Sub, wm: Watermark | null): void {
+  // Rule 1. A position before the source's first listening frame waits for that frame.
+  function check(sub: Sub, wm: Watermark): void {
     sub.watermark = wm;
     const epoch = sub.src.epoch;
-    if (wm === null || epoch === null) {
+    if (epoch === null) {
       return;
     }
     if (wm.epoch === epoch) {
@@ -271,53 +288,86 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
   }
 
-  function stale(sub: Sub): void {
-    endWait(sub);
-    sub.watermark = null;
-    sub.marked = false;
-    sub.rereading = true;
-    sub.reseed = undefined;
-    let read: PromiseLike<unknown>;
-    try {
-      read = sub.sink.stale();
-    } catch {
-      // A throw is a read that settles with no seed: a failed read.
-      read = Promise.resolve();
+  function fold(r: Read, wm: Watermark | null): void {
+    if (wm === null) {
+      r.missing = true;
+    } else if (r.at === null) {
+      r.at = wm;
+    } else if (r.at !== "two") {
+      r.at = r.at.epoch !== wm.epoch ? "two" : wm.rev < r.at.rev ? wm : r.at;
     }
-    const done = (): void => {
-      settleReread(sub);
-    };
-    Promise.resolve(read).then(done, done);
   }
 
-  function settleReread(sub: Sub): void {
-    if (sub.stopped) {
+  function stale(sub: Sub): void {
+    endWait(sub);
+    // A replaced read left running could still commit rows the new one does not vouch for.
+    sub.read?.controller.abort();
+    sub.watermark = null;
+    sub.marked = false;
+    // After the reset above: leaving may flush the source, which must not ask for this sub.
+    leaveFlight(sub);
+    const r: Read = { controller: new AbortController(), missing: false, at: null, dirty: false };
+    sub.read = r;
+    // A seed after the read settled or aborted folds into a read nothing reads again.
+    const seed = (headers: Headers): void => {
+      fold(r, positionOf(sub.src, headers));
+    };
+    let read: PromiseLike<unknown>;
+    try {
+      read = sub.sink.read(seed, r.controller.signal);
+    } catch {
+      // A throw is a failed read, whatever it seeded.
+      read = Promise.reject(new Error("feed: sink.read threw"));
+    }
+    Promise.resolve(read).then(
+      () => {
+        settleRead(sub, r, true);
+      },
+      () => {
+        settleRead(sub, r, false);
+      },
+    );
+  }
+
+  function settleRead(sub: Sub, r: Read, ok: boolean): void {
+    if (sub.read !== r) {
       return;
     }
-    sub.rereading = false;
-    const wm = sub.reseed;
-    sub.reseed = undefined;
-    if (wm !== undefined) {
-      sub.marked = false;
-      check(sub, wm);
+    sub.read = null;
+    if (!ok || (!r.missing && r.at === null)) {
+      sub.failures++;
+      sub.wait = setTimeout(() => {
+        sub.wait = null;
+        // During the source's retry wait the subscription stays marked: the wait's end flushes it.
+        if (sub.marked && sub.src.retryWait === null) {
+          stale(sub);
+        }
+      }, backoff(sub.failures));
       return;
     }
-    sub.failures++;
-    sub.wait = setTimeout(() => {
-      sub.wait = null;
-      // During the source's retry wait the subscription stays marked: the wait's end flushes it.
-      if (sub.marked && sub.src.retryWait === null) {
+    sub.failures = 0;
+    sub.marked = false;
+    if (r.at === "two") {
+      if (!sub.otherEpochStaled) {
+        sub.otherEpochStaled = true;
         stale(sub);
       }
-    }, backoff(sub.failures));
+    } else if (r.missing) {
+      if (r.dirty) {
+        mark(sub);
+      }
+    } else if (r.at !== null) {
+      check(sub, r.at);
+    }
   }
 
   // Rule 3's check of one subscription of a kind a frame names. A watermark on another epoch is a
   // seed rule 1 holds for the source's next listening frame.
   function touch(sub: Sub): void {
     const wm = sub.watermark;
-    if (sub.rereading) {
+    if (sub.read !== null) {
       sub.marked = true;
+      sub.read.dirty = true;
     } else if (wm === null) {
       mark(sub);
     } else if (wm.epoch === sub.src.epoch) {
@@ -334,7 +384,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
     const ask: Sub[] = [];
     for (const sub of src.subs) {
-      if (!sub.marked || sub.rereading || sub.wait !== null) {
+      if (!sub.marked || sub.read !== null || sub.wait !== null) {
         continue;
       }
       if (sub.watermark === null || !src.logged) {
@@ -359,7 +409,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     for (const s of subs) {
       s.marked = false;
     }
-    const flight: Flight = { epoch, since, subs, controller: new AbortController() };
+    const flight: Flight = { epoch, since, subs: new Set(subs), controller: new AbortController() };
     src.inFlight = flight;
     let answer: Promise<CatchUpResult>;
     try {
@@ -394,19 +444,20 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
   }
 
-  // The answer covers only the commits after since on the request's epoch, so a subscription
-  // re-seeded below since or onto another epoch takes none of it, and its seed's own check
-  // decides it.
-  function holds(s: Sub, flight: Flight): s is Held {
-    return (
-      !s.stopped &&
-      !s.rereading &&
-      s.watermark?.epoch === flight.epoch &&
-      s.watermark.rev >= flight.since
-    );
+  // A flight that serves no subscription would hold back the source's next catch-up.
+  function leaveFlight(sub: Sub): void {
+    const flight = sub.src.inFlight;
+    if (flight?.subs.delete(sub) === true && flight.subs.size === 0) {
+      flight.controller.abort();
+      endFlight(sub.src, flight);
+    }
   }
 
-  // Checked at each subscription's turn: a sink's callback may stop or re-seed a later one.
+  function holds(s: Sub, flight: Flight): s is Held {
+    return !s.stopped && s.watermark?.epoch === flight.epoch;
+  }
+
+  // Checked at each subscription's turn: a sink's callback may stop or re-read a later one.
   function eachHeld(flight: Flight, fn: (s: Held) => void): void {
     for (const s of flight.subs) {
       if (holds(s, flight)) {
@@ -464,7 +515,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         applyRows(s, epoch, a.rev, signals.has(s.kind), own(upserts, s.kind), own(removed, s.kind));
       } catch (e: unknown) {
         reportError(e);
-        if (!s.stopped && !s.rereading) {
+        if (!s.stopped && s.read === null) {
           stale(s);
         }
       }
@@ -492,7 +543,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       compare(s, wm);
       return;
     }
-    // The sink's own upsert may stop or re-seed it, and that seed's check then stands.
+    // The sink's own upsert may stop or re-read it, and that read then decides it.
     const untouched = (): boolean => !s.stopped && s.watermark === wm;
     if (rows.length > 0) {
       sink.upsert(rows);
@@ -589,6 +640,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         continue;
       }
       const floors = [...ls.floors].filter(([k]) => kindSource.get(k) === src);
+      // A connection's view may have narrowed under the same source name: what was read or is
+      // being read under the old epoch may hold rows the new view withholds.
+      const moved = l.wire !== null && src.epoch !== null && src.epoch !== ls.epoch;
+      if (moved) {
+        lose(src);
+      }
       if (src.retryWait !== null) {
         clearTimeout(src.retryWait);
         src.retryWait = null;
@@ -604,9 +661,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       for (const sub of src.subs) {
         sub.otherEpochStaled = false;
         const wm = sub.watermark;
-        if (sub.wait !== null) {
+        if (moved) {
+          sub.otherEpochStaled = true;
           stale(sub);
-        } else if (!sub.rereading && wm !== null && wm.epoch !== src.epoch) {
+        } else if (sub.wait !== null) {
+          stale(sub);
+        } else if (sub.read === null && wm !== null && wm.epoch !== src.epoch) {
           sub.otherEpochStaled = true;
           stale(sub);
         } else {
@@ -618,6 +678,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
     // Only a connection's frame carries wire, and it names every source of that connection's view:
     // a source the new view no longer holds never sends a frame again.
+    if (l.wire !== null) {
+      const named = new Set(l.sources.map((ls) => ls.source));
+      for (const src of sources.values()) {
+        if (!named.has(src.name)) {
+          lose(src);
+        }
+      }
+    }
     if (l.wire !== null || lostTrack?.size === 0) {
       lostTrack = null;
     }
@@ -625,6 +693,32 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       for (const listener of [...(listeners.get(name) ?? [])]) {
         callApp(listener);
       }
+    }
+  }
+
+  // The source's subscriptions wait with no position for the next listening frame that names it.
+  function lose(src: Src): void {
+    src.epoch = null;
+    src.floors = new Map();
+    src.again = false;
+    for (const t of [src.timer, src.retryWait]) {
+      if (t !== null) {
+        clearTimeout(t);
+      }
+    }
+    src.timer = null;
+    src.retryWait = null;
+    src.inFlight?.controller.abort();
+    src.inFlight = null;
+    for (const sub of src.subs) {
+      sub.read?.controller.abort();
+      sub.read = null;
+      endWait(sub);
+      sub.watermark = null;
+      sub.marked = false;
+      callApp(() => {
+        sub.sink.clear();
+      });
     }
   }
 
@@ -652,16 +746,14 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       return;
     }
     sub.stopped = true;
+    sub.read?.controller.abort();
+    sub.read = null;
     endWait(sub);
     sub.src.subs.delete(sub);
-    const flight = sub.src.inFlight;
-    if (flight?.subs.every((s) => s.stopped) === true) {
-      flight.controller.abort();
-      endFlight(sub.src, flight);
-    }
+    leaveFlight(sub);
   }
 
-  function onFrame(frame: Frame): boolean {
+  function take(frame: Frame): boolean {
     if (frame.type === "changed") {
       onChangedData(frame.data);
       return true;
@@ -673,6 +765,19 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     return false;
   }
 
+  // The one closure every path hands its frames to, so each path reports the same frames.
+  function onFrame(frame: Frame): boolean {
+    const taken = take(frame);
+    if (taken && delivered.size > 0) {
+      for (const listener of [...delivered]) {
+        callApp(() => {
+          listener(frame);
+        });
+      }
+    }
+    return taken;
+  }
+
   if (o.stream !== undefined) {
     attachment = attachStream(o.stream, onFrame);
   }
@@ -680,7 +785,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
   return {
     attachment,
     onFrame,
-    watch(kind, sink, seed): Subscription {
+    watch(kind, sink): Subscription {
       const src = kindSource.get(kind);
       if (src === undefined) {
         throw new RangeError(`createFeed: kind "${kind}" is not declared`);
@@ -691,30 +796,21 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
         sink,
         watermark: null,
         marked: false,
-        rereading: false,
-        reseed: undefined,
+        read: null,
         otherEpochStaled: false,
         failures: 0,
         wait: null,
         stopped: false,
       };
       src.subs.add(sub);
-      check(sub, positionOf(src, seed));
+      stale(sub);
       return {
         stop: () => {
           stop(sub);
         },
-        seed: (headers) => {
-          if (sub.stopped) {
-            return;
-          }
-          const wm = positionOf(src, headers);
-          sub.failures = 0;
-          if (sub.rereading) {
-            sub.reseed = wm;
-          } else {
-            endWait(sub);
-            check(sub, wm);
+        reread: () => {
+          if (!sub.stopped && sub.read === null) {
+            stale(sub);
           }
         },
       };
@@ -731,6 +827,34 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       set.add(entry);
       return () => {
         set.delete(entry);
+      };
+    },
+    reset(change) {
+      for (const src of sources.values()) {
+        lose(src);
+        src.retries = 0;
+      }
+      // A sink's clear() may already have started a read, which is this account's.
+      for (const src of sources.values()) {
+        for (const sub of [...src.subs]) {
+          sub.failures = 0;
+          sub.otherEpochStaled = false;
+          if (!sub.stopped && sub.read === null) {
+            stale(sub);
+          }
+        }
+      }
+      callApp(() => {
+        resetStream(change);
+      });
+    },
+    onDelivered(listener) {
+      const entry = (frame: Frame): void => {
+        listener(frame);
+      };
+      delivered.add(entry);
+      return () => {
+        delivered.delete(entry);
       };
     },
   };

@@ -38,6 +38,7 @@ const (
 type config struct {
 	logger          *slog.Logger
 	now             func() time.Time
+	onAdmit         func(err error)
 	presence        func(PresenceEvent)
 	errs            ErrorResponder
 	keepaliveEvent  string
@@ -45,6 +46,7 @@ type config struct {
 	build           string
 	keepalive       time.Duration
 	ttl             time.Duration
+	lifetime        time.Duration
 	writeTimeout    time.Duration
 	reconnectDelay  time.Duration
 	ringSize        int
@@ -74,8 +76,11 @@ func defaultConfig() config {
 // applied, so option order never changes the verdict.
 type Option func(*config) error
 
-// WithReplay sets the ring capacity in events (default 0, no replay). A
-// non-zero capacity requires WithReplayTTL. Negative is refused.
+// WithReplay sets each audience's ring capacity in events (default 0, no
+// replay). A non-zero capacity requires WithReplayTTL. Negative is refused.
+// The hub holds one audience, and so up to one ring, per distinct grant with
+// a connection or used within one replay lifetime: WithReplayTTL when replay
+// is on, otherwise the client's reconnect window.
 func WithReplay(n int) Option {
 	return func(c *config) error {
 		if n < 0 {
@@ -86,8 +91,9 @@ func WithReplay(n int) Option {
 	}
 }
 
-// WithReplayTTL sets the maximum age of a ring entry (no default; required when
-// WithReplay is non-zero). Refused at or below zero, and refused below
+// WithReplayTTL sets the maximum age of a ring entry, and the time an
+// audience with no connection is kept (no default; required when WithReplay
+// is non-zero). Refused at or below zero, and refused below
 // max(3 × keepalive, 15s) + 30s, the window a client needs to reconnect after a
 // half-open stream.
 func WithReplayTTL(d time.Duration) Option {
@@ -100,9 +106,10 @@ func WithReplayTTL(d time.Duration) Option {
 	}
 }
 
-// WithReplayMaxBytes caps the sum of encoded frame bytes the ring holds
-// (default 64 × MaxFrameBytes); the oldest entries are evicted when an append
-// would exceed it. Refused below MaxFrameBytes.
+// WithReplayMaxBytes caps the sum of encoded frame bytes each audience's ring
+// holds (default 64 × MaxFrameBytes); the oldest entries are evicted when an
+// append would exceed it. A frame's Data is shared by every ring holding it.
+// Refused below MaxFrameBytes.
 func WithReplayMaxBytes(n int) Option {
 	return func(c *config) error {
 		if n < MaxFrameBytes {
@@ -141,8 +148,9 @@ func WithClientBuffer(n int) Option {
 	}
 }
 
-// WithMaxClients caps concurrent clients; Serve answers 503 beyond it. Zero or
-// negative means unlimited.
+// WithMaxClients caps each audience's concurrent connections; Serve answers
+// 503 sse_unavailable to a connection whose audience is at the cap. Zero or
+// negative means unlimited. Another audience's connections never count.
 func WithMaxClients(n int) Option {
 	return func(c *config) error {
 		c.maxClients = max(n, 0)
@@ -164,11 +172,14 @@ func WithKeepalive(d time.Duration) Option {
 
 // WithKeepaliveEvent names the keepalive frame's event (default
 // "sse:keepalive"). The empty string selects the comment form ": keepalive",
-// invisible to EventSource consumers. A name holding CR or LF is refused.
+// invisible to EventSource consumers. Any other name than these two holding
+// the "sse:" prefix, a CR or LF, or invalid UTF-8 is refused.
 func WithKeepaliveEvent(name string) Option {
 	return func(c *config) error {
-		if strings.ContainsAny(name, "\r\n") {
-			return fmt.Errorf("%w: WithKeepaliveEvent name spans lines", ErrConfig)
+		if name != defaultKeepaliveEvent {
+			if err := checkEventName(name, ""); err != nil {
+				return fmt.Errorf("%w: WithKeepaliveEvent: %w", ErrConfig, err)
+			}
 		}
 		c.keepaliveEvent = name
 		return nil
@@ -263,6 +274,10 @@ func validate(c *config) error {
 	}
 	if !c.clientBufferSet {
 		c.clientBuffer = max(c.ringSize, clientBufferFloor)
+	}
+	c.lifetime = replayTTLFloor(c.keepalive)
+	if c.ringSize > 0 {
+		c.lifetime = c.ttl
 	}
 	return checkHelloSize(c)
 }

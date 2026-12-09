@@ -55,17 +55,16 @@ func runRace(t testing.TB, publishBefore bool, framesAhead int) digestOutcome {
 	subject := Subject{Kind: "chat", Ref: "c1"}
 	h := mustNew(t, withEpoch(testEpoch), WithReplay(64), WithReplayTTL(replayTTL))
 	for range framesAhead {
-		if _, err := h.Publish(Event{Name: "other", Data: []byte("{}")}); err != nil {
+		if err := h.Publish(Event{Name: "other", Data: []byte("{}")}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var frame stampedFrame
 	publish42 := func() {
-		off, err := h.Publish(Event{Name: "chat", Data: []byte(`{"ref":"c1","version":"42"}`)})
-		if err != nil {
+		if err := h.Publish(Event{Name: "chat", Data: []byte(`{"ref":"c1","version":"42"}`)}); err != nil {
 			t.Fatal(err)
 		}
-		frame = stampedFrame{version: "42", offset: off}
+		frame = stampedFrame{version: "42", offset: h.Position(All()).Head}
 	}
 	handler := mustDigestHandler(t, h, func(_ context.Context, held []Held) ([]State, error) {
 		states := []State{{Subject: subject, Version: "41"}}

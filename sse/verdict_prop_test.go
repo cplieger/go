@@ -42,7 +42,7 @@ func drawRing(t *rapid.T) *ringModel {
 func (m *ringModel) resolveAndReplay(since uint64, topic string, replyCap int) (Verdict, bool, []entry) {
 	var replay []entry
 	matched := func() int {
-		replay = m.r.since(since, topicScope(topic))
+		replay = m.r.since(since, topicOrAll(topic))
 		return len(replay)
 	}
 	verdict, resumed := resolve(Cursor{Epoch: testEpoch, Offset: since}, true, testEpoch, m.r.floor(), m.head, m.r.len(), replyCap, matched)
@@ -56,7 +56,7 @@ func (m *ringModel) resolveAndReplay(since uint64, topic string, replyCap int) (
 func (m *ringModel) eligible(since uint64, topic string) int {
 	n := 0
 	for _, e := range m.survivors() {
-		if e.offset > since && topicScope(topic).matches(e.event.Topic) {
+		if e.offset > since && topicOrAll(topic).matches(e.event.Topic) {
 			n++
 		}
 	}
@@ -73,7 +73,7 @@ func TestResolve_replayIsFilteredOrderedSubset(t *testing.T) {
 
 		var want []uint64
 		for _, e := range m.survivors() {
-			if e.offset > since && topicScope(topic).matches(e.event.Topic) {
+			if e.offset > since && topicOrAll(topic).matches(e.event.Topic) {
 				want = append(want, e.offset)
 			}
 		}
@@ -211,3 +211,12 @@ func TestResolve_offsetZeroWithHeadZeroIsResumed(t *testing.T) {
 
 // noneMatched is the eligible count for a resolve that never reaches the cap.
 func noneMatched() int { return 0 }
+
+// topicOrAll is the model's scope: "" receives everything, any other topic
+// itself.
+func topicOrAll(topic string) Scope {
+	if topic == "" {
+		return All()
+	}
+	return Topics(topic)
+}

@@ -552,8 +552,9 @@ export function runtimeCases(get: () => CaseEnvironment): void {
       await fixture.publish({ size: MAX_FRAME_BYTES });
     }
     await app.waitEvent("held_discarded");
+    // The hold also holds the connect hook's frame, ahead of the 65.
     expect(app.ofKind("held_discarded")).toEqual([
-      { kind: "held_discarded", cause: "hold_overflow", length: 65 },
+      { kind: "held_discarded", cause: "hold_overflow", length: 66 },
     ]);
     expect(app.frames).toEqual([]);
   }, 30_000);
@@ -745,7 +746,7 @@ export function runtimeCases(get: () => CaseEnvironment): void {
     expect(after.legacy_connects - before.legacy_connects).toBe(0);
   });
 
-  it("a frame of exactly MaxFrameBytes is delivered and one byte more is refused server-side", async () => {
+  it("the largest frame Publish accepts is delivered and one byte more is refused server-side", async () => {
     const app = build({ body: "manual" });
     app.stream.start();
     await app.waitOpen();

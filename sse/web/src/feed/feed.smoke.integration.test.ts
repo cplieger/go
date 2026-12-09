@@ -51,7 +51,7 @@ describe.skipIf(!available)("the change feed over a worker against the sse fixtu
       ["store", 100, ["runs"], "rows"],
     ]);
     expect(state.reads).toEqual({ runs: 1 });
-    expect(runs.stales).toBe(0);
+    expect(runs.rereads).toBe(0);
     expect(page.attachment.mode()).toBe("worker");
   });
 });

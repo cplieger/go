@@ -25,7 +25,7 @@ func FuzzParseScope_admitsOnlyTheGrammar(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		s, err := parseScope(raw)
-		if err != nil || !s.scoped {
+		if err != nil || s.all {
 			return
 		}
 		if len(s.topics) > MaxScopeTopics {
@@ -67,7 +67,7 @@ func FuzzParseScope_admitsOnlyTheGrammar(f *testing.F) {
 // the grammar.
 func FuzzScopeHandler_neverFailsOpen(f *testing.F) {
 	h := mustNew(f, withEpoch(testEpoch))
-	sub, err := h.subscribe(subRequest{scope: All(), owner: "p", rescopable: true}, Cursor{}, false)
+	sub, err := h.subscribe(subRequest{grant: All(), scope: All(), owner: "p", rescopable: true}, Cursor{}, false)
 	if err != nil {
 		f.Fatal(err)
 	}

@@ -78,7 +78,7 @@ func (f *failingWriter) Unwrap() http.ResponseWriter { return f.ResponseWriter }
 func startFailingServer(t *testing.T, h *Hub, fail *atomic.Bool) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.Serve(&failingWriter{ResponseWriter: w, fail: fail}, r)
+		h.Serve(&failingWriter{ResponseWriter: w, fail: fail}, r, All())
 	}))
 	_ = srv.Client()
 	return srv
@@ -87,11 +87,12 @@ func startFailingServer(t *testing.T, h *Hub, fail *atomic.Bool) *httptest.Serve
 func TestPresence_connectedCarriesVerdict(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var p presenceLog
-		h := mustNew(t, withEpoch(testEpoch), WithPresence(p.record), WithReplay(8), WithReplayTTL(replayTTL))
-		if _, err := h.Publish(Event{Data: []byte("e1")}); err != nil {
+		h := bareHub(t, withEpoch(testEpoch), WithPresence(p.record), WithReplay(8), WithReplayTTL(replayTTL))
+		h.Position(Topics("chat"))
+		if err := h.Publish(Event{Data: []byte("e1")}); err != nil {
 			t.Fatal(err)
 		}
-		srv := startServer(t, h, WithTopic("chat"))
+		srv := startServer(t, h, Topics("chat"))
 		resp, sc := openStream(t, srv, srv.URL, http.Header{"Last-Event-ID": {testEpoch + ":1"}})
 		defer resp.Body.Close()
 		readHello(t, sc)
@@ -105,8 +106,8 @@ func TestPresence_connectedCarriesVerdict(t *testing.T) {
 		if ev.Kind != PresenceConnected || ev.Verdict != VerdictResumed || ev.Cause != "" || ev.Write != "" {
 			t.Errorf("connected = %+v, want Kind connected, Verdict resumed, no cause", ev)
 		}
-		if ev.Epoch != testEpoch || ev.Topic != "chat" || ev.ClientID == 0 || ev.At.IsZero() {
-			t.Errorf("connected = %+v, want the epoch, the topic, a non-zero ClientID and At", ev)
+		if ev.Epoch != testEpoch || ev.TopicCount != 1 || ev.ClientID == 0 || ev.At.IsZero() {
+			t.Errorf("connected = %+v, want the epoch, one topic, a non-zero ClientID and At", ev)
 		}
 	})
 }
@@ -115,7 +116,7 @@ func TestPresence_closedOnContextEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var p presenceLog
 		h := mustNew(t, WithPresence(p.record))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		readHello(t, sc)
 		resp.Body.Close()
@@ -151,7 +152,7 @@ func TestPresence_deadNamesTheFailingWrite(t *testing.T) {
 			name: "frame",
 			provoke: func(t *testing.T, h *Hub) {
 				t.Helper()
-				if _, err := h.Publish(Event{Data: []byte("live")}); err != nil {
+				if err := h.Publish(Event{Data: []byte("live")}); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -198,9 +199,9 @@ func TestPresence_evictedAndShutdownCauses(t *testing.T) {
 		logger, _ := captureLog()
 		var p presenceLog
 		h := mustNew(t, WithLogger(logger), WithPresence(p.record), WithClientBuffer(2))
-		srv := startServer(t, h, WithOnConnect(func(*Writer, Hello) error {
+		srv := startServer(t, h, All(), WithOnConnect(func(*Writer, Hello) error {
 			for range 3 {
-				if _, err := h.Publish(Event{Data: []byte("burst")}); err != nil {
+				if err := h.Publish(Event{Data: []byte("burst")}); err != nil {
 					return err
 				}
 			}
@@ -217,7 +218,7 @@ func TestPresence_evictedAndShutdownCauses(t *testing.T) {
 
 		var p2 presenceLog
 		h2 := mustNew(t, WithPresence(p2.record))
-		srv2 := startServer(t, h2)
+		srv2 := startServer(t, h2, All())
 		resp2, sc2 := openStream(t, srv2, srv2.URL, nil)
 		defer resp2.Body.Close()
 		readHello(t, sc2)
@@ -237,7 +238,7 @@ func TestPresence_exactlyOneDisconnectedPerConnected(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var p presenceLog
 		h := mustNew(t, WithPresence(p.record))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		const n = 32
 		var wg sync.WaitGroup
 		for i := range n {
@@ -272,7 +273,7 @@ func TestPresence_exactlyOneDisconnectedPerConnected(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if _, err := h.Publish(Event{Data: []byte("mid-stream")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("mid-stream")}); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -318,7 +319,7 @@ func TestPresence_slowHookDelaysOnlyItsStream(t *testing.T) {
 			}
 			p.record(ev)
 		}))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		respA, scA := openStream(t, srv, srv.URL, nil)
 		readHello(t, scA)
 		respB, scB := openStream(t, srv, srv.URL, nil)
@@ -329,7 +330,7 @@ func TestPresence_slowHookDelaysOnlyItsStream(t *testing.T) {
 		start := time.Now()
 		respA.Body.Close()
 		awaitClients(t, h, 1)
-		if _, err := h.Publish(Event{Data: []byte("to-b")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("to-b")}); err != nil {
 			t.Fatal(err)
 		}
 		readUntil(t, scB, func(l string) bool { return l == "data: to-b" })
@@ -353,12 +354,12 @@ func TestPresence_panicIsRecoveredAndLogged(t *testing.T) {
 		h := mustNew(t, WithLogger(logger), WithPresence(func(ev PresenceEvent) {
 			panic("hook exploded on " + ev.Kind)
 		}))
-		srv := startServer(t, h, WithTopic("t1"))
+		srv := startServer(t, h, Topics("t1"))
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		readHello(t, sc)
 		requireClients(t, h, 1)
-		if _, err := h.Publish(Event{Data: []byte("still-live")}); err != nil {
+		if err := h.Publish(Event{Data: []byte("still-live")}); err != nil {
 			t.Fatal(err)
 		}
 		readUntil(t, sc, func(l string) bool { return l == "data: still-live" })
@@ -386,7 +387,7 @@ func TestPresence_panicValueNeverReachesTheLog(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logger, logged := captureLog()
 		h := mustNew(t, WithLogger(logger), WithPresence(func(PresenceEvent) { panic(secret) }))
-		srv := startServer(t, h, WithTopic("t1"))
+		srv := startServer(t, h, Topics("t1"))
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		readHello(t, sc)
@@ -428,7 +429,7 @@ func TestPresence_noEventBeforeHello(t *testing.T) {
 		logger, _ := captureLog()
 		var p presenceLog
 		h := mustNew(t, WithLogger(logger), WithPresence(p.record), WithMaxClients(1))
-		srv := startServer(t, h)
+		srv := startServer(t, h, All())
 		resp, sc := openStream(t, srv, srv.URL, nil)
 		defer resp.Body.Close()
 		readHello(t, sc)
@@ -440,7 +441,7 @@ func TestPresence_noEventBeforeHello(t *testing.T) {
 			t.Fatalf("second connection status = %d, want 503", refused.StatusCode)
 		}
 		nf := &noFlushWriter{hdr: http.Header{}}
-		h.Serve(nf, httptest.NewRequest(http.MethodGet, "/events", http.NoBody))
+		h.Serve(nf, httptest.NewRequest(http.MethodGet, "/events", http.NoBody), All())
 		if nf.code != http.StatusInternalServerError {
 			t.Fatalf("non-flushing writer status = %d, want 500", nf.code)
 		}
@@ -457,7 +458,7 @@ func TestPresence_tagIsCarried(t *testing.T) {
 		var p presenceLog
 		h := mustNew(t, WithLogger(logger), WithPresence(p.record))
 		srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			h.Serve(w, r, WithClientTag(r.Header.Get("SSE-Client")))
+			h.Serve(w, r, All(), WithClientTag(r.Header.Get("SSE-Client")))
 		}))
 		_ = srv.Client()
 

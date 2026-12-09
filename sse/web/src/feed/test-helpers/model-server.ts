@@ -8,8 +8,8 @@ import { changed, listening, position } from "./feed-harness.js";
 
 // A server for the feed's model-based properties: logged and unlogged sources, each with its
 // epoch, revisions, per-kind floors, rows and change log, one stream that drops and reconnects,
-// and reads and catch-ups answered from a snapshot taken when they are asked, delivered whenever
-// the property picks them. Every breach of an invariant the feed promises is recorded in
+// reads paged by keyset two keys at a time, and every page and catch-up answered from a snapshot
+// taken when it is asked, delivered whenever the property picks it. Every breach of an invariant the feed promises is recorded in
 // `violations` instead of thrown, because the feed calls the sinks inside its own promise chains.
 
 export type ModelKind = keyof typeof KINDS;
@@ -26,6 +26,8 @@ type ModelRows = Readonly<Record<ModelKind, ModelRow>>;
 
 const SIGNAL_KINDS: ReadonlySet<string> = new Set(["settings"]);
 const WIRE = "0123456789abcdef";
+const PAGE = 2;
+const QUEUE_KEYS = ["q", "r", "s"];
 
 interface Change {
   readonly rev: number;
@@ -53,12 +55,12 @@ interface Sent {
 }
 
 interface Pending {
-  readonly what: "open" | "read" | "refresh" | "catchup";
+  readonly what: "page" | "catchup";
   readonly source: string;
-  /** The sink whose `stale()` asked for this read. */
+  /** The sink whose read asked for this page. */
   readonly sink: ModelSink | null;
-  /** The sink whose screen started this read on its own. */
-  readonly screen?: ModelSink;
+  /** The read's signal: an aborted read is no longer in flight. */
+  readonly signal?: AbortSignal;
   /** Answers it; `answer` is the catch-up answer the sinks' writes come from. */
   deliver(): ChangesAnswer<ModelRows> | null;
   fail(refused: boolean): void;
@@ -66,20 +68,14 @@ interface Pending {
 
 type CatchUpResult = Awaited<ReturnType<CatchUp<ModelRows>>>;
 
-interface Position {
-  readonly epoch: string;
-  readonly rev: number;
-}
-
-/** A screen's rows for one subscription, checked against the positions it is handed. */
+/** A screen's rows for one subscription: pages staged by key, shown once their read succeeded. */
 class ModelSink implements FeedSink<ModelRow> {
   readonly rows = new Map<string, ModelRow>();
   sub: Subscription | null = null;
-  /** Its newest `stale()` read failed, and no read since has answered. */
+  /** Its newest read failed, and no read since has answered. */
   failed = false;
-  /** A frame naming its kind, or a listening frame of its source, arrived since its newest `stale()`. */
+  /** A frame naming its kind, or a listening frame of its source, arrived since its newest read. */
   heard = false;
-  private at: Position | null = null;
 
   constructor(
     private readonly world: ModelWorld,
@@ -87,50 +83,44 @@ class ModelSink implements FeedSink<ModelRow> {
   ) {}
 
   upsert(rows: readonly ModelRow[]): void {
-    this.move(this.world.answering());
+    this.fromAnswer();
     for (const r of rows) {
+      const held = this.rows.get(r.id);
+      if (held?.epoch === r.epoch && r.v < held.v) {
+        this.world.violations.push(
+          `${this.kind}/${r.id}: moved back from ${String(held.v)} to ${String(r.v)} within one epoch`,
+        );
+      }
       this.rows.set(r.id, r);
     }
   }
 
   remove(keys: readonly string[]): void {
-    this.move(this.world.answering());
+    this.fromAnswer();
     for (const k of keys) {
       this.rows.delete(k);
     }
   }
 
-  stale(): Promise<void> {
-    return this.world.reread(this);
+  read(seed: (headers: Headers) => void, signal: AbortSignal): Promise<void> {
+    return this.world.read(this, seed, signal);
   }
 
-  /**
-   * A full read's answer, taken at `at`. A screen's own read is latest-wins and may answer older
-   * rows than the sink holds; only the feed's writes must never move it back.
-   */
-  replace(rows: readonly ModelRow[], at: Position, own = false): void {
-    if (own) {
-      this.at = at;
-    } else {
-      this.move(at);
-    }
+  clear(): void {
     this.rows.clear();
-    for (const r of rows) {
-      this.rows.set(r.id, r);
+  }
+
+  show(staged: ReadonlyMap<string, ModelRow>): void {
+    this.rows.clear();
+    for (const [k, r] of staged) {
+      this.rows.set(k, r);
     }
   }
 
-  private move(at: Position | null): void {
-    if (at === null) {
+  private fromAnswer(): void {
+    if (this.world.answering() === null) {
       this.world.violations.push(`${this.kind}: rows written outside a catch-up answer`);
-      return;
     }
-    if (this.at !== null && this.at.epoch === at.epoch && at.rev < this.at.rev) {
-      this.world.violations.push(
-        `${this.kind}: moved back from ${String(this.at.rev)} to ${String(at.rev)} within one epoch`,
-      );
-    }
-    this.at = at;
   }
 }
 
@@ -140,6 +130,7 @@ export class ModelWorld {
   readonly sinks: ModelSink[] = [];
   readonly feed: Feed<ModelRows>;
   readonly reconnect = vi.fn<() => void>();
+  readonly reset = vi.fn<(change: string) => void>();
   /** Catch-ups and re-reads the feed has asked for. */
   requests = 0;
   private readonly sources = new Map<string, ModelSource>();
@@ -169,7 +160,7 @@ export class ModelWorld {
         this.sources.set(name, src);
       }
       (src.kinds as ModelKind[]).push(kind);
-      const keys = SIGNAL_KINDS.has(kind) ? ["doc"] : src.logged ? ["a", "b"] : ["q"];
+      const keys = SIGNAL_KINDS.has(kind) ? ["doc"] : src.logged ? ["a", "b", "c"] : QUEUE_KEYS;
       src.rows.set(kind, new Map(keys.map((id) => [id, { id, v: 1, epoch: src.epoch }])));
     }
     this.feed = createFeed<ModelRows>({
@@ -178,13 +169,14 @@ export class ModelWorld {
       logged: LOGGED_SOURCES,
       catchUp: (q, signal) => this.catchUp(q, signal),
       reconnect: this.reconnect,
+      reset: this.reset,
       random: () => 0.5,
     });
   }
 
   /** The catch-up answer being delivered, which every sink write must come from. */
-  answering(): Position | null {
-    return this.current === null ? null : { epoch: this.current.epoch, rev: this.current.rev };
+  answering(): ChangesAnswer<ModelRows> | null {
+    return this.current;
   }
 
   /** What a fresh full read of `kind` returns now. */
@@ -261,7 +253,11 @@ export class ModelWorld {
       if (!src.logged) {
         src.rev = 1;
         for (const kind of src.kinds) {
-          this.rowsOf(kind).set("q", { id: "q", v: 1, epoch: src.epoch });
+          const rows = this.rowsOf(kind);
+          rows.clear();
+          for (const id of QUEUE_KEYS) {
+            rows.set(id, { id, v: 1, epoch: src.epoch });
+          }
         }
       }
       src.trimmedTo = src.rev;
@@ -289,43 +285,16 @@ export class ModelWorld {
     }
   }
 
-  /** A screen starts its first read of `kind`; its delivery creates the subscription. */
+  /** A screen watches `kind`, which starts its first read. */
   open(kind: ModelKind): void {
-    const snap = this.snapshot(kind);
-    const deliver = (): null => {
-      const sink = new ModelSink(this, kind);
-      sink.replace(snap.rows, snap.at);
-      this.sinks.push(sink);
-      sink.sub = this.feed.watch(kind, sink, snap.headers);
-      return null;
-    };
-    this.pending.push({ what: "open", source: KINDS[kind], sink: null, deliver, fail: deliver });
+    const sink = new ModelSink(this, kind);
+    this.sinks.push(sink);
+    sink.sub = this.feed.watch(kind, sink);
   }
 
-  /**
-   * The screen of one sink reads again on its own, as a Retry button or a refresh does. Its reads
-   * are latest-wins: a refresh joins a read in flight, and the feed's `stale()` aborts a refresh.
-   */
+  /** The screen of one sink reads again, as a Retry button or a refresh does. */
   refresh(pick: number): void {
-    const sink = this.sinks[pick % Math.max(1, this.sinks.length)];
-    if (sink === undefined || this.pending.some((p) => p.sink === sink || p.screen === sink)) {
-      return;
-    }
-    const snap = this.snapshot(sink.kind);
-    this.pending.push({
-      what: "refresh",
-      source: KINDS[sink.kind],
-      sink: null,
-      screen: sink,
-      deliver: () => {
-        sink.replace(snap.rows, snap.at, true);
-        sink.sub?.seed(snap.headers);
-        return null;
-      },
-      fail: () => {
-        // The screen shows its own failure; the feed hears nothing of it.
-      },
-    });
+    this.sinks[pick % Math.max(1, this.sinks.length)]?.sub?.reread();
   }
 
   /**
@@ -369,38 +338,57 @@ export class ModelWorld {
     this.violations.push("the feed never stops asking");
   }
 
-  reread(sink: ModelSink): Promise<void> {
+  /**
+   * One paged read: each page is its own pending step, asked when the page before it answered,
+   * so a commit can land between two pages. A failed page fails the read; a refused first page
+   * settles it with no seed.
+   */
+  read(sink: ModelSink, seed: (headers: Headers) => void, signal: AbortSignal): Promise<void> {
     this.requests++;
-    if (this.pending.some((p) => p.sink === sink)) {
-      this.violations.push(`${sink.kind}: a second re-read while one is in flight`);
-    }
-    const own = this.pending.findIndex((p) => p.screen === sink);
-    if (own >= 0) {
-      this.pending.splice(own, 1);
+    if (
+      this.pending.some((p) => p.what === "page" && p.sink === sink && p.signal?.aborted !== true)
+    ) {
+      this.violations.push(`${sink.kind}: a second read while one is in flight`);
     }
     sink.heard = false;
-    const snap = this.snapshot(sink.kind);
     const { promise, resolve, reject } = Promise.withResolvers<undefined>();
-    this.pending.push({
-      what: "read",
-      source: KINDS[sink.kind],
-      sink,
-      deliver: () => {
-        sink.failed = false;
-        sink.replace(snap.rows, snap.at);
-        sink.sub?.seed(snap.headers);
-        resolve(undefined);
-        return null;
-      },
-      fail: (noSeed) => {
-        sink.failed = true;
-        if (noSeed) {
-          resolve(undefined);
-        } else {
-          reject(new Error("read failed"));
-        }
-      },
-    });
+    const staged = new Map<string, ModelRow>();
+    const ask = (after: string | null): void => {
+      const page = this.page(sink.kind, after);
+      this.pending.push({
+        what: "page",
+        source: KINDS[sink.kind],
+        sink,
+        signal,
+        deliver: () => {
+          if (signal.aborted) {
+            reject(new Error("read aborted"));
+            return null;
+          }
+          seed(page.headers);
+          for (const r of page.rows) {
+            staged.set(r.id, r);
+          }
+          if (page.next === null) {
+            sink.failed = false;
+            sink.show(staged);
+            resolve(undefined);
+          } else {
+            ask(page.next);
+          }
+          return null;
+        },
+        fail: (refused) => {
+          sink.failed = true;
+          if (refused && after === null) {
+            resolve(undefined);
+          } else {
+            reject(new Error("read failed"));
+          }
+        },
+      });
+    };
+    ask(null);
     return promise;
   }
 
@@ -409,7 +397,11 @@ export class ModelWorld {
     signal: AbortSignal,
   ): Promise<CatchUpResult> {
     this.requests++;
-    if (this.pending.some((p) => p.what === "catchup" && p.source === q.source)) {
+    if (
+      this.pending.some(
+        (p) => p.what === "catchup" && p.source === q.source && p.signal?.aborted !== true,
+      )
+    ) {
       this.violations.push(`${q.source}: a second catch-up while one is in flight`);
     }
     if (this.issued.get(`${q.source}/${q.epoch}`)?.has(q.since) !== true) {
@@ -427,9 +419,12 @@ export class ModelWorld {
       what: "catchup",
       source: q.source,
       sink: null,
+      signal,
       deliver: () => {
+        // A fetch the feed aborted rejects, as the read path's does.
         if (signal.aborted) {
-          this.violations.push(`${q.source}: an aborted catch-up was answered`);
+          resolve({ ok: false, failure: "retry" });
+          return null;
         }
         resolve({ ok: true, answer });
         return answer;
@@ -474,17 +469,28 @@ export class ModelWorld {
     return { ...head, full: false, upserts, removed, signals };
   }
 
-  private snapshot(kind: ModelKind): {
+  /**
+   * The page after the key `after`, taken now: its rows, the key the next page starts after (null
+   * on the last page), and its headers, which carry no position for an unlogged source.
+   */
+  private page(
+    kind: ModelKind,
+    after: string | null,
+  ): {
     readonly rows: readonly ModelRow[];
-    readonly at: Position;
+    readonly next: string | null;
     readonly headers: Headers;
   } {
     const src = this.sourceOf(kind);
     this.record(src);
+    const rest = [...this.rowsOf(kind).values()]
+      .filter((r) => after === null || r.id > after)
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+    const rows = rest.slice(0, PAGE);
     return {
-      rows: [...this.rowsOf(kind).values()],
-      at: { epoch: src.epoch, rev: src.rev },
-      headers: position([src.name, src.epoch, src.rev]),
+      rows,
+      next: rest.length > PAGE ? (rows.at(-1)?.id ?? null) : null,
+      headers: src.logged ? position([src.name, src.epoch, src.rev]) : position(),
     };
   }
 
