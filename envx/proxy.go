@@ -1,12 +1,9 @@
 package envx
 
 import (
+	"errors"
 	"fmt"
-	"net/url"
-	"strconv"
 	"strings"
-
-	"github.com/cplieger/go/textsafe"
 )
 
 // proxyKeys are the outbound proxy settings Proxy reads, lowercase form
@@ -18,14 +15,26 @@ var proxyKeys = [3][2]Key{
 	{"no_proxy", "NO_PROXY"},
 }
 
+// proxyReasoner is the error a parser returns to give Proxy a reason it
+// may show: ProxyReason answers a fixed text from a closed set that never
+// holds a setting's value. httpclient.ProxyError is one.
+type proxyReasoner interface {
+	error
+	ProxyReason() string
+}
+
+// noProxyReason is the reason Proxy shows when the parser's error declares
+// none, since its free text may hold a value.
+const noProxyReason = "not a valid proxy setting"
+
 // Proxy reads the outbound proxy settings, http_proxy, https_proxy and
 // no_proxy, each falling back to its uppercase form when the lowercase one
 // is empty or unset, and passes them to build once, an unset one as "".
 // Pass httpclient.ProxyFunc as build. A refusal from build comes back
-// naming the keys that supplied a value, with build's text in which the
-// spellings proxyNeedles lists read "[redacted]", and wraps nothing, so no
-// error chain carries a value; build must not echo a value in another
-// spelling.
+// naming the keys that supplied a value, with the fixed reason build's
+// error declares through a ProxyReason method, or "not a valid proxy
+// setting" when it declares none. It never shows build's error text and
+// wraps nothing, so no rendering and no error chain shows a value.
 func Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) (T, error) {
 	return Source{}.Proxy(build)
 }
@@ -47,69 +56,15 @@ func (s Source) Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (
 	if err == nil {
 		return got, nil
 	}
+	reason := noProxyReason
+	if r, ok := errors.AsType[proxyReasoner](err); ok {
+		reason = r.ProxyReason()
+	}
 	var zero T
-	text := err.Error()
-	// One "[redacted]" per byte is the most redaction can grow the text, so
-	// this cap never cuts.
-	reason, _ := textsafe.RedactSingleLineCapped(text, len("[redacted]")*len(text), "...", proxyNeedles(values)...)
 	return zero, &proxyError{keys: from, reason: reason}
 }
 
-// proxyNeedles is the spellings net/url's and httpproxy's errors carry a
-// setting in: its single-line form, which also finds the raw value since
-// RedactSingleLineCapped matches against the sanitized text, its %q
-// spelling, and its password forms. A username alone is no needle.
-func proxyNeedles(values [3]string) []string {
-	var needles []string
-	for _, v := range values {
-		if v == "" {
-			continue
-		}
-		q := strconv.Quote(v)
-		needles = append(needles, textsafe.SanitizeSingleLine(v), q[1:len(q)-1])
-		needles = append(needles, passwordForms(v)...)
-	}
-	return needles
-}
-
-// passwordForms is v's userinfo and password as written, decoded and
-// re-encoded, parsed as written and with "http://" prepended as httpproxy
-// retries a value with no scheme, or nothing when v carries no password.
-func passwordForms(v string) []string {
-	var forms []string
-	if raw, ok := rawUserinfo(v); ok {
-		if _, pw, ok := strings.Cut(raw, ":"); ok && pw != "" {
-			forms = append(forms, raw, pw)
-		}
-	}
-	for _, spelling := range [2]string{v, "http://" + v} {
-		u, err := url.Parse(spelling)
-		if err != nil || u.User == nil {
-			continue
-		}
-		if pw, ok := u.User.Password(); ok && pw != "" {
-			enc := u.User.String()
-			_, encPw, _ := strings.Cut(enc, ":")
-			forms = append(forms, enc, pw, encPw)
-		}
-	}
-	return forms
-}
-
-// rawUserinfo is the userinfo of v as written: the authority, after "://"
-// when present, up to its first "@".
-func rawUserinfo(v string) (string, bool) {
-	if _, rest, ok := strings.Cut(v, "://"); ok {
-		v = rest
-	}
-	if i := strings.IndexAny(v, "/?#"); i >= 0 {
-		v = v[:i]
-	}
-	user, _, ok := strings.Cut(v, "@")
-	return user, ok
-}
-
-// proxyError is Proxy's refusal: the keys and the redacted reason.
+// proxyError is Proxy's refusal: the keys and the fixed reason.
 type proxyError struct {
 	reason string
 	keys   []string
