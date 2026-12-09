@@ -125,9 +125,45 @@ func TestPackagesError(t *testing.T) {
 	}
 }
 
-// TestLoadPackages_Race loads several module roots that share standard
-// library types, under the race detector its assertion, and checks every
-// root comes back type-checked.
+// TestLoadPackages_stdlibRoot loads a standard-library root beside a module
+// root that reaches it through export data, and checks the module root sees
+// the root's one package.
+func TestLoadPackages_stdlibRoot(t *testing.T) {
+	roots := []string{"time", "github.com/cplieger/go/httpwire"}
+	pkgs, err := loadUncached(t.Context(), roots)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := packagesError(pkgs, roots); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	byPath := make(map[string]*types.Package)
+	note := func(pkg *types.Package) {
+		if prev, ok := byPath[pkg.Path()]; ok && prev != pkg {
+			t.Errorf("two packages for %s", pkg.Path())
+		}
+		byPath[pkg.Path()] = pkg
+	}
+	packages.Visit(pkgs, nil, func(p *packages.Package) {
+		if p.Types == nil {
+			return
+		}
+		note(p.Types)
+		for _, imp := range p.Types.Imports() {
+			note(imp)
+		}
+	})
+	root := pkgs[slices.IndexFunc(pkgs, func(p *packages.Package) bool { return p.PkgPath == "time" })]
+	if byPath["time"] != root.Types {
+		t.Errorf("the time package the others import is not the time root's")
+	}
+	if byPath["context"] == nil {
+		t.Fatal("no loaded package imports context, which reads time from export data")
+	}
+}
+
+// TestLoadPackages_Race loads two module roots that share standard-library
+// imports and, run under -race, checks each root is type-checked.
 func TestLoadPackages_Race(t *testing.T) {
 	roots := []string{"github.com/cplieger/go/wiregen/v3/testdata/maps", "github.com/cplieger/go/httpwire"}
 	pkgs, err := loadUncached(t.Context(), roots)
