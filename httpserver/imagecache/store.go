@@ -39,8 +39,8 @@ func keyPartForLog(part string) string {
 }
 
 const (
-	// maxLoggedPart bounds a key part in a log line, the cap ssrf and
-	// httpserver use for a configured value quoted in a message.
+	// maxLoggedPart bounds a key part in a log line, the cap httpserver uses
+	// for a configured value quoted in a message.
 	maxLoggedPart = 64
 
 	maxPart = 128
