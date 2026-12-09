@@ -17,7 +17,10 @@
 //   - [NewRetryRoundTripper] retries transparently beneath any client, under a
 //     [TransportConfig].
 //
-// [New] and [NewRetry] build clients with a redirect policy in place. An
+// [New] and [NewRetry] build clients with a redirect policy in place. [New],
+// [CloneDefaultTransport] and [CATransport] dial every host direct unless
+// [WithProxy] passes a proxy, which [ProxyFunc] builds from the app's proxy
+// settings; httpclient never reads the environment. An
 // [Observer], set with [WithObserver] or TransportConfig.Observer, receives
 // each door's attempts and outcome.
 //

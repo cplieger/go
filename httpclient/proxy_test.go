@@ -1,0 +1,428 @@
+package httpclient_test
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/go/httpclient/v2/certtest"
+)
+
+// proxyTarget is a host no resolver answers (RFC 6761), so a direct dial
+// fails at once and only a proxy can have seen the request.
+const proxyTarget = "proxied.invalid"
+
+// proxyHit is one request a recordingProxy received.
+type proxyHit struct {
+	method, target, auth string
+}
+
+// recordingProxy records every request, a CONNECT or an absolute-form one,
+// and refuses it with 407.
+type recordingProxy struct {
+	*httptest.Server
+	mu   sync.Mutex
+	hits []proxyHit
+}
+
+func newRecordingProxy(t *testing.T) *recordingProxy {
+	t.Helper()
+	p := &recordingProxy{}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.mu.Lock()
+		p.hits = append(p.hits, proxyHit{r.Method, r.RequestURI, r.Header.Get("Proxy-Authorization")})
+		p.mu.Unlock()
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *recordingProxy) received() []proxyHit {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]proxyHit(nil), p.hits...)
+}
+
+// transportBuilders builds a transport through each constructor that takes
+// TransportOption.
+func transportBuilders(t *testing.T) map[string]func(...httpclient.TransportOption) *http.Transport {
+	t.Helper()
+	pem := certtest.SelfSignedCA(t)
+	must := func(tr *http.Transport, err error) *http.Transport {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tr
+	}
+	return map[string]func(...httpclient.TransportOption) *http.Transport{
+		"New": func(opts ...httpclient.TransportOption) *http.Transport {
+			tr, ok := httpclient.New(5*time.Second, opts...).Transport.(*http.Transport)
+			if !ok {
+				t.Fatal("New's client has no *http.Transport")
+			}
+			return tr
+		},
+		"CloneDefaultTransport": func(opts ...httpclient.TransportOption) *http.Transport {
+			return must(httpclient.CloneDefaultTransport(opts...))
+		},
+		"CATransport": func(opts ...httpclient.TransportOption) *http.Transport {
+			return must(httpclient.CATransport(pem, opts...))
+		},
+	}
+}
+
+func setProxyEnv(t *testing.T, proxyURL string) {
+	t.Helper()
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+		t.Setenv(k, proxyURL)
+	}
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+}
+
+// ProxyFromEnvironment reads the environment once per process, so the
+// listener check fails only when this test is the first to consult it; the
+// Proxy field check fails either way.
+func TestTransports_dial_direct_despite_proxy_environment(t *testing.T) {
+	proxy := newRecordingProxy(t)
+	setProxyEnv(t, proxy.URL)
+	for name, build := range transportBuilders(t) {
+		t.Run(name, func(t *testing.T) {
+			tr := build()
+			if tr.Proxy != nil {
+				t.Error("transport has a Proxy function, want none")
+			}
+			get(t, &http.Client{Transport: tr, Timeout: 5 * time.Second}, "https://"+proxyTarget+"/")
+			if hits := proxy.received(); len(hits) != 0 {
+				t.Errorf("proxy from HTTPS_PROXY received %+v, want nothing", hits)
+			}
+		})
+	}
+}
+
+func TestTransports_WithProxy_dials_through_the_proxy(t *testing.T) {
+	for name, build := range transportBuilders(t) {
+		t.Run(name, func(t *testing.T) {
+			proxy := newRecordingProxy(t)
+			fn, err := httpclient.ProxyFunc("", proxy.URL, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr := build(httpclient.WithProxy(fn))
+			get(t, &http.Client{Transport: tr, Timeout: 5 * time.Second}, "https://"+proxyTarget+"/")
+			want := []proxyHit{{method: http.MethodConnect, target: proxyTarget + ":443"}}
+			if hits := proxy.received(); len(hits) != 1 || hits[0] != want[0] {
+				t.Errorf("proxy received %+v, want %+v", hits, want)
+			}
+		})
+	}
+}
+
+func TestNew_ignores_DefaultTransport_Proxy_set_after_import(t *testing.T) {
+	proxy := newRecordingProxy(t)
+	global, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		t.Fatal("http.DefaultTransport is not *http.Transport")
+	}
+	saved := global.Proxy
+	t.Cleanup(func() { global.Proxy = saved })
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global.Proxy = http.ProxyURL(proxyURL)
+
+	get(t, httpclient.New(5*time.Second), "https://"+proxyTarget+"/")
+	if hits := proxy.received(); len(hits) != 0 {
+		t.Errorf("proxy set on http.DefaultTransport received %+v, want nothing", hits)
+	}
+}
+
+func TestProxyFunc_routes_requests(t *testing.T) {
+	const (
+		httpProxy  = "http://Zx9Q:Wq7Kp3Vm@plain.proxy.example:3128"
+		httpsProxy = "https://tls.proxy.example/"
+	)
+	cases := []struct {
+		name, httpProxy, httpsProxy, noProxy string
+		request                              string
+		want                                 string
+	}{
+		{"http_request_takes_http_proxy_with_userinfo", httpProxy, httpsProxy, "", "http://api.example/x", httpProxy},
+		{"https_request_takes_https_proxy_without_port", httpProxy, httpsProxy, "", "https://api.example/x", httpsProxy},
+		{"https_proxy_with_port_and_userinfo", "", "https://u:p@tls.proxy.example:8443", "", "https://api.example/", "https://u:p@tls.proxy.example:8443"},
+		{"http_proxy_without_port_or_userinfo", "http://plain.proxy.example", "", "", "http://api.example/", "http://plain.proxy.example"},
+		{"https_request_does_not_fall_back_to_http_proxy", httpProxy, "", "", "https://api.example/", ""},
+		{"all_empty_answers_nil", "", "", "", "https://api.example/", ""},
+		{"no_proxy_domain_excludes_subdomain", httpProxy, httpsProxy, "internal.example", "https://api.internal.example/", ""},
+		{"no_proxy_leaves_other_hosts", httpProxy, httpsProxy, "internal.example", "https://api.example/", httpsProxy},
+		{"no_proxy_cidr", httpProxy, httpsProxy, "10.0.0.0/8", "http://10.1.2.3/", ""},
+		{"no_proxy_star", httpProxy, httpsProxy, "*", "https://api.example/", ""},
+		{"loopback_v4_never_proxied", httpProxy, httpsProxy, "", "http://127.0.0.1:8080/", ""},
+		{"loopback_v6_never_proxied", httpProxy, httpsProxy, "", "https://[::1]/", ""},
+		{"localhost_never_proxied", httpProxy, httpsProxy, "", "https://localhost:8443/", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fn, err := httpclient.ProxyFunc(tc.httpProxy, tc.httpsProxy, tc.noProxy)
+			if err != nil {
+				t.Fatalf("ProxyFunc: %v", err)
+			}
+			req, err := http.NewRequest(http.MethodGet, tc.request, http.NoBody)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := fn(req)
+			if err != nil {
+				t.Fatalf("proxy func: %v", err)
+			}
+			if gotS := urlString(got); gotS != tc.want {
+				t.Errorf("proxy for %s = %q, want %q", tc.request, gotS, tc.want)
+			}
+		})
+	}
+}
+
+func urlString(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return u.String()
+}
+
+// Each value's scheme is mixed-case, which url.Parse accepts, so no 4-byte
+// run of it can match the error's own lower-case words by coincidence.
+func TestProxyFunc_refuses_without_echoing_the_value(t *testing.T) {
+	const cred = "Zx9Q:Wq7Kp3Vm@"
+	cases := []struct {
+		name   string
+		value  string
+		reason httpclient.ProxyReason
+	}{
+		{"bare_host_port", cred + "Yj4Rt8.Lk2:3128", httpclient.ProxyNoScheme},
+		{"bare_host", "Yj4Rt8.Lk2", httpclient.ProxyNoScheme},
+		{"unparsable_port", "hTTp://" + cred + "Yj4Rt8.Lk2:31x8", httpclient.ProxyUnparsable},
+		{"socks_scheme", "sOcKs5://" + cred + "Yj4Rt8.Lk2:1080", httpclient.ProxyBadScheme},
+		{"no_host", "hTTp://" + cred + ":3128", httpclient.ProxyNoHost},
+		{"port_out_of_range", "hTTpS://" + cred + "Yj4Rt8.Lk2:99999", httpclient.ProxyBadPort},
+		{"port_zero", "hTTp://" + cred + "Yj4Rt8.Lk2:0", httpclient.ProxyBadPort},
+		{"path", "hTTp://" + cred + "Yj4Rt8.Lk2:3128/Pq7Zt", httpclient.ProxyHasPath},
+		{"query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?Qz7k=Vb3n", httpclient.ProxyHasQuery},
+		{"empty_query", "hTTp://" + cred + "Yj4Rt8.Lk2:3128?", httpclient.ProxyHasQuery},
+		{"fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#Fr4gZ", httpclient.ProxyHasFragment},
+		{"empty_fragment", "hTTp://" + cred + "Yj4Rt8.Lk2:3128#", httpclient.ProxyHasFragment},
+	}
+	for _, tc := range cases {
+		for _, input := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
+			t.Run(tc.name+"_"+input.String(), func(t *testing.T) {
+				httpValue, httpsValue := tc.value, ""
+				if input == httpclient.ProxyHTTPS {
+					httpValue, httpsValue = "", tc.value
+				}
+				fn, err := httpclient.ProxyFunc(httpValue, httpsValue, "")
+				if fn != nil {
+					t.Error("ProxyFunc returned a function alongside a refusal")
+				}
+				pe, ok := errors.AsType[*httpclient.ProxyError](err)
+				if !ok {
+					t.Fatalf("err = %v, want a *ProxyError", err)
+				}
+				if pe.Input != input || pe.Reason != tc.reason {
+					t.Errorf("ProxyError = {%v %v}, want {%v %v}", pe.Input, pe.Reason, input, tc.reason)
+				}
+				for _, rendered := range []string{err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err)} {
+					if run := sharedRun(rendered, tc.value, 4); run != "" {
+						t.Errorf("rendering %q contains %q from the value", rendered, run)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Every character net/url refuses makes url.Parse quote the whole value in
+// its error, so each must come back as a fixed reason with no cause.
+func TestProxyFunc_unparsable_value_wraps_nothing(t *testing.T) {
+	const password = "s3cretPW"
+	values := map[string]string{
+		"trailing_newline": "http://user:" + password + "@proxy.example:3128\n",
+		"control_char":     "http://user:" + password + "@proxy.ex\x01ample:3128",
+		"space":            "http://user:" + password + "@proxy example:3128",
+	}
+	for name, value := range values {
+		for _, input := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
+			t.Run(name+"_"+input.String(), func(t *testing.T) {
+				httpValue, httpsValue := value, ""
+				if input == httpclient.ProxyHTTPS {
+					httpValue, httpsValue = "", value
+				}
+				_, err := httpclient.ProxyFunc(httpValue, httpsValue, "")
+				pe, ok := errors.AsType[*httpclient.ProxyError](err)
+				if !ok {
+					t.Fatalf("err = %v, want a *ProxyError", err)
+				}
+				if pe.Input != input || pe.Reason != httpclient.ProxyUnparsable {
+					t.Errorf("ProxyError = {%v %v}, want {%v unparsable}", pe.Input, pe.Reason, input)
+				}
+				if inner := errors.Unwrap(err); inner != nil {
+					t.Errorf("errors.Unwrap = %v, want nil", inner)
+				}
+				for _, rendered := range []string{err.Error(), fmt.Sprintf("%+v", err)} {
+					if run := sharedRun(rendered, value, 4); run != "" {
+						t.Errorf("rendering %q contains %q from the value", rendered, run)
+					}
+				}
+			})
+		}
+		// noProxy is handed to httpproxy unchecked, so no error exists to carry it.
+		t.Run(name+"_no_proxy", func(t *testing.T) {
+			fn, err := httpclient.ProxyFunc("", "", value)
+			if err != nil {
+				t.Fatalf("ProxyFunc refused noProxy: %v", err)
+			}
+			req, _ := http.NewRequest(http.MethodGet, "https://api.example/", http.NoBody)
+			if got, err := fn(req); got != nil || err != nil {
+				t.Errorf("proxy func = (%v, %v), want (nil, nil)", got, err)
+			}
+		})
+	}
+}
+
+func TestProxyError_ProxyReason_is_the_fixed_reason_text(t *testing.T) {
+	want := map[httpclient.ProxyReason]string{
+		httpclient.ProxyNoScheme:    "no_scheme",
+		httpclient.ProxyUnparsable:  "unparsable",
+		httpclient.ProxyBadScheme:   "bad_scheme",
+		httpclient.ProxyNoHost:      "no_host",
+		httpclient.ProxyBadPort:     "bad_port",
+		httpclient.ProxyHasPath:     "has_path",
+		httpclient.ProxyHasQuery:    "has_query",
+		httpclient.ProxyHasFragment: "has_fragment",
+		httpclient.ProxyReason(0):   "ProxyReason(0)",
+		httpclient.ProxyReason(99):  "ProxyReason(99)",
+	}
+	for reason, text := range want {
+		t.Run(text, func(t *testing.T) {
+			for _, input := range []httpclient.ProxyInput{httpclient.ProxyHTTP, httpclient.ProxyHTTPS} {
+				e := &httpclient.ProxyError{Input: input, Reason: reason}
+				if got := e.ProxyReason(); got != text {
+					t.Errorf("ProxyReason() = %q, want %q", got, text)
+				}
+			}
+		})
+	}
+	// Every refusal ProxyFunc returns answers a reason from the table and no
+	// part of the value.
+	const value = "hTTp://Zx9Q:Wq7Kp3Vm@Yj4Rt8.Lk2:3128/Pq7Zt"
+	_, err := httpclient.ProxyFunc("", value, "")
+	pe, ok := errors.AsType[*httpclient.ProxyError](err)
+	if !ok {
+		t.Fatalf("err = %v, want a *ProxyError", err)
+	}
+	if got := pe.ProxyReason(); got != "has_path" || sharedRun(got, value, 4) != "" {
+		t.Errorf("ProxyReason() = %q, want has_path with no part of the value", got)
+	}
+}
+
+func TestProxyError_nil_receiver_renders_fixed_fallback(t *testing.T) {
+	var e *httpclient.ProxyError
+	if got := e.Error(); got != "httpclient: invalid proxy setting" {
+		t.Errorf("nil Error() = %q, want the fixed fallback", got)
+	}
+	if got := e.ProxyReason(); got != "not a valid proxy setting" {
+		t.Errorf("nil ProxyReason() = %q, want the fixed fallback", got)
+	}
+}
+
+// A typed-nil *ProxyError in the error interface is non-nil to the caller.
+func TestProxyFunc_success_returns_untyped_nil_error(t *testing.T) {
+	for _, values := range [][3]string{
+		{"", "", ""},
+		{"http://proxy.example:3128", "https://u:p@proxy.example/", "internal.example"},
+		{"", "", "internal.example"},
+	} {
+		fn, err := httpclient.ProxyFunc(values[0], values[1], values[2])
+		if err != nil {
+			t.Errorf("ProxyFunc(%q) err = %#v, want a nil interface", values, err)
+		}
+		if fn == nil {
+			t.Errorf("ProxyFunc(%q) returned no function", values)
+		}
+	}
+}
+
+// sharedRun returns the first n-byte run of value that text contains, or "".
+func sharedRun(text, value string, n int) string {
+	for i := 0; i+n <= len(value); i++ {
+		if strings.Contains(text, value[i:i+n]) {
+			return value[i : i+n]
+		}
+	}
+	return ""
+}
+
+func TestProxy_credentials_reach_the_proxy_and_no_error(t *testing.T) {
+	const user, password = "Zx9Q", "Wq7Kp3Vm"
+	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
+	withCreds := func(t *testing.T, hostPort string) *http.Client {
+		t.Helper()
+		fn, err := httpclient.ProxyFunc("http://"+user+":"+password+"@"+hostPort, "http://"+user+":"+password+"@"+hostPort, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return httpclient.New(5*time.Second, httpclient.WithProxy(fn))
+	}
+	assertClean := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("request succeeded, want an error")
+		}
+		for _, e := range []error{err, httpclient.LogSafeError(err)} {
+			for _, rendered := range []string{e.Error(), fmt.Sprintf("%+v", e), fmt.Sprintf("%#v", e)} {
+				if strings.Contains(rendered, password) || strings.Contains(rendered, wantAuth[len("Basic "):]) {
+					t.Errorf("error rendering %q carries the proxy credential", rendered)
+				}
+			}
+		}
+	}
+
+	t.Run("connect_refused_with_407", func(t *testing.T) {
+		proxy := newRecordingProxy(t)
+		client := withCreds(t, proxy.Listener.Addr().String())
+		assertClean(t, get(t, client, "https://"+proxyTarget+"/"))
+		_, err := httpclient.GetBytes(t.Context(), client, "https://"+proxyTarget+"/", httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()))
+		assertClean(t, err)
+		want := proxyHit{method: http.MethodConnect, target: proxyTarget + ":443", auth: wantAuth}
+		if hits := proxy.received(); len(hits) != 2 || hits[0] != want || hits[1] != want {
+			t.Errorf("proxy received %+v, want two of %+v", hits, want)
+		}
+	})
+	t.Run("absolute_form_refused_with_407", func(t *testing.T) {
+		proxy := newRecordingProxy(t)
+		client := withCreds(t, proxy.Listener.Addr().String())
+		_, err := httpclient.GetBytes(t.Context(), client, "http://"+proxyTarget+"/x", httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()))
+		assertClean(t, err)
+		want := proxyHit{method: http.MethodGet, target: "http://" + proxyTarget + "/x", auth: wantAuth}
+		if hits := proxy.received(); len(hits) != 1 || hits[0] != want {
+			t.Errorf("proxy received %+v, want %+v", hits, want)
+		}
+	})
+	t.Run("proxy_unreachable", func(t *testing.T) {
+		client := withCreds(t, closedPort(t))
+		for _, target := range []string{"https://" + proxyTarget + "/", "http://" + proxyTarget + "/"} {
+			assertClean(t, get(t, client, target))
+			_, err := httpclient.GetBytes(t.Context(), client, target, httpclient.WithMaxAttempts(1), httpclient.WithLogger(discardLogger()))
+			assertClean(t, err)
+		}
+	})
+}

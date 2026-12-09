@@ -67,10 +67,9 @@ func TestCATransport(t *testing.T) {
 		if tr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
 			t.Errorf("MinVersion = %#x, want TLS 1.2 (%#x)", tr.TLSClientConfig.MinVersion, tls.VersionTLS12)
 		}
-		// Confirms it was cloned from http.DefaultTransport (which carries
-		// ProxyFromEnvironment) rather than built as a bare &http.Transport{}.
-		if tr.Proxy == nil {
-			t.Error("Proxy is nil; transport was not cloned from http.DefaultTransport")
+		// A bare &http.Transport{} has no idle timeout; http.DefaultTransport's is 90s.
+		if tr.IdleConnTimeout != 90*time.Second {
+			t.Errorf("IdleConnTimeout = %v; transport was not cloned from http.DefaultTransport", tr.IdleConnTimeout)
 		}
 	})
 
@@ -162,8 +161,8 @@ func TestCATransport_errors_when_DefaultTransport_replaced(t *testing.T) {
 }
 
 // TestCloneDefaultTransport_returns_private_clone pins the clone contract:
-// a distinct *http.Transport that keeps the default's config (Proxy hook)
-// but whose mutation cannot reconfigure http.DefaultTransport itself.
+// a distinct *http.Transport that keeps the default's config but whose
+// mutation cannot reconfigure http.DefaultTransport itself.
 func TestCloneDefaultTransport_returns_private_clone(t *testing.T) {
 	tr, err := CloneDefaultTransport()
 	if err != nil {
@@ -175,8 +174,8 @@ func TestCloneDefaultTransport_returns_private_clone(t *testing.T) {
 	if any(tr) == any(http.DefaultTransport) {
 		t.Fatal("CloneDefaultTransport() returned http.DefaultTransport itself, not a clone")
 	}
-	if tr.Proxy == nil {
-		t.Error("clone lost the default transport's Proxy hook")
+	if tr.IdleConnTimeout != 90*time.Second {
+		t.Errorf("clone IdleConnTimeout = %v, want http.DefaultTransport's 90s", tr.IdleConnTimeout)
 	}
 	tr.ResponseHeaderTimeout = 123 * time.Second
 	if dt := http.DefaultTransport.(*http.Transport); dt.ResponseHeaderTimeout == 123*time.Second {
@@ -198,4 +197,17 @@ func TestCloneDefaultTransport_errors_when_DefaultTransport_replaced(t *testing.
 	if err == nil || !strings.Contains(err.Error(), "not *http.Transport") {
 		t.Errorf("CloneDefaultTransport err = %v, want an error containing 'not *http.Transport'", err)
 	}
+}
+
+func TestNew_panics_when_init_found_no_transport(t *testing.T) {
+	saved := initTransport
+	t.Cleanup(func() { initTransport = saved })
+	initTransport = nil
+	defer func() {
+		msg, _ := recover().(string)
+		if !strings.Contains(msg, "http.DefaultTransport was not *http.Transport") {
+			t.Errorf("New panicked with %q, want the message naming http.DefaultTransport", msg)
+		}
+	}()
+	New(time.Second)
 }
