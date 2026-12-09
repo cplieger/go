@@ -42,6 +42,10 @@ type keySource struct {
 	bounded bool
 }
 
+// derivedPublishHook, when set by a test, runs in a derived source's load
+// just before it caches a new derived key.
+var derivedPublishHook func()
+
 // derivedRing caches a derived source's ring r, built from the parent's
 // current key whose id is from. Keying on the id, not the parent's ring,
 // keeps no reference to the parent's previous key.
@@ -91,7 +95,17 @@ func (s *keySource) load() *ring {
 		var rk ringKey
 		if rk, err = newRingKey(key); err == nil {
 			r := &ring{keys: [2]ringKey{rk}, n: 1}
-			s.derived.Store(&derivedRing{from: cur.id, r: r})
+			if derivedPublishHook != nil {
+				derivedPublishHook()
+			}
+			fresh := &derivedRing{from: cur.id, r: r}
+			s.derived.Store(fresh)
+			// A Close between the parent read and the Store would leave the
+			// key cached: undo only this publish, so a newer one survives.
+			if s.parent.load() == nil {
+				s.derived.CompareAndSwap(fresh, nil)
+				return nil
+			}
 			return r
 		}
 	}

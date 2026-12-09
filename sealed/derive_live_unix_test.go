@@ -144,3 +144,28 @@ func TestDeriveConcurrentWithCreateAndClose(t *testing.T) {
 	wg.Wait()
 	checkNoKey(t, d)
 }
+
+// TestDeriveCloseDuringFirstCall closes the key file inside a derived
+// Sealer's first call, after it read the parent's key and before it caches
+// the derived one, while another call on it sees the closed parent: the
+// first call answers ErrNoKey and leaves no derived key cached.
+func TestDeriveCloseDuringFirstCall(t *testing.T) {
+	f := createKeyFile(t, filepath.Join(privateDir(t), "sealing.key"))
+	d := f.Sealer().Derive(liveLabel)
+	derivedPublishHook = func() {
+		derivedPublishHook = nil
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+		if ids := d.KeyIDs(); ids.Current != "" {
+			t.Errorf("KeyIDs after Close = %+v, want none", ids)
+		}
+	}
+	t.Cleanup(func() { derivedPublishHook = nil })
+	if v, err := d.SealAtRest(livePurpose, []byte("p")); !errors.Is(err, ErrNoKey) {
+		t.Errorf("SealAtRest across the Close = %q, %v; want ErrNoKey", v, err)
+	}
+	if d.src.derived.Load() != nil {
+		t.Error("a derived key is cached after the key file closed")
+	}
+}

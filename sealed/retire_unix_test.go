@@ -857,10 +857,10 @@ func TestRetireKeyOneAtATime(t *testing.T) {
 
 // TestRetireKeyDerivedPending checks a derived holder's count, judged with
 // the before copy as Before: after a completed rotation its store is given
-// back a value under the old key's derivation and one under neither; it counts
-// 1 and RetireKey refuses naming it; with before-C moved aside it refuses
-// ErrCopyMismatch before any count runs; with the old derived value sealed
-// again it retires.
+// back a value under the old key's derivation and one under neither; it
+// counts 1 and RetireKey refuses naming it; with before-C moved aside it
+// refuses ErrCopyMismatch before any count runs; with the old derived
+// value sealed again it retires.
 func TestRetireKeyDerivedPending(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const holder = "accounts.totp"
@@ -876,7 +876,7 @@ func TestRetireKeyDerivedPending(t *testing.T) {
 			t.Fatal(err)
 		}
 		h := &derivedHolder{values: map[string]string{"user/1": v0}}
-		if code, _, errOut := runRotate(t, f, map[string]ResealHook{holder: h.hook(t)}); code != 0 {
+		if code, _, errOut := runRotate(t, f, map[string]ResealHook{holder: h.hook()}); code != 0 {
 			t.Fatalf("rotation: exit %d, stderr %q; want 0", code, errOut)
 		}
 		f = reopen(t, f, path)
@@ -891,7 +891,7 @@ func TestRetireKeyDerivedPending(t *testing.T) {
 		ran := 0
 		count := func(ctx context.Context, in ResealInput) (int, error) {
 			ran++
-			p, err := h.hook(t).Pending(ctx, in)
+			p, err := h.hook().Pending(ctx, in)
 			return p.Stale, err
 		}
 		in := RetireInput{KeyFile: f, Pending: map[string]PendingCount{holder: count}}

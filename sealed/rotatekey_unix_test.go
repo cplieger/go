@@ -544,7 +544,7 @@ func derivedSealers(in ResealInput) (live, before *Sealer) {
 	return in.Sealer.Derive(holderLabel), in.Before.Derive(holderLabel)
 }
 
-func (h *derivedHolder) hook(t *testing.T) ResealHook {
+func (h *derivedHolder) hook() ResealHook {
 	pending := func(_ context.Context, in ResealInput) (ResealPending, error) {
 		live, before := derivedSealers(in)
 		var p ResealPending
@@ -584,10 +584,11 @@ func (h *derivedHolder) hook(t *testing.T) ResealHook {
 	}
 }
 
-// TestRotateKeyDerivedHolder checks a holder on a Sealer from Derive: the pre-check
-// counts nothing stale or unopenable, its count after rotate (taken at the
-// start of its Reseal) is one stale value and none unopenable, the run
-// exits 0, and the value then opens under the new key's derivation.
+// TestRotateKeyDerivedHolder checks a holder on a Sealer from Derive: the
+// pre-check counts nothing stale or unopenable, its count after rotate
+// (taken at the start of its Reseal) is one stale value and none
+// unopenable, the run exits 0, and the value then opens under the new
+// key's derivation.
 func TestRotateKeyDerivedHolder(t *testing.T) {
 	path := filepath.Join(privateDir(t), "sealing.key")
 	f := createKeyFile(t, path)
@@ -600,7 +601,7 @@ func TestRotateKeyDerivedHolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &derivedHolder{values: map[string]string{"user/1": v}}
-	code, _, errOut := runRotate(t, f, map[string]ResealHook{"accounts.totp": h.hook(t)})
+	code, _, errOut := runRotate(t, f, map[string]ResealHook{"accounts.totp": h.hook()})
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %q; want 0", code, errOut)
 	}
