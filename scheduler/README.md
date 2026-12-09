@@ -11,7 +11,7 @@ It replaces the interval parsing, ticker loop, lock-file handling and graceful c
 scheduler is built for a long-running container with one job, such as a backup, sync or polling daemon, and for an app that runs many kinds of job and shows each one to a person.
 
 - `ParseInterval` reads a setting such as `JOB_INTERVAL` as a cadence, external-trigger mode or run-once mode.
-- `RunLoop` runs one job at a time on an interval or each day at a wall-clock time, at once when the last run is older than that, and waits for it on shutdown.
+- `RunLoop` runs one job at a time on an interval or each day at a wall-clock time, at once when a run has come due since the last one, and waits for it on shutdown.
 - `Stamp` records the last run on a volume, so a recreated container keeps its schedule and runs at start only when due.
 - `TryLock` lets a `docker exec` trigger skip its run during a timer run, and `Exclusive` queues it instead.
 - `NewCommandRunner` stops a child process with SIGTERM, then SIGKILL after a default 5-second grace.

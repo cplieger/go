@@ -62,12 +62,15 @@ func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 // ErrStoreUnavailable while that read fails. It answers nil in a Hold(all)
 // or after shutdown, which place then refuses.
 func (e *Executor[P]) restored(ctx context.Context, spec *KindSpec[P]) error {
-	if spec.Fresh == nil && spec.Kept == 0 {
-		return nil
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for e.holds == 0 && !e.closed && !e.restoredLocked() {
+	return e.restoredWaitLocked(ctx, spec)
+}
+
+// restoredWaitLocked is restored called holding mu; it releases mu while it
+// waits and holds it again on return.
+func (e *Executor[P]) restoredWaitLocked(ctx context.Context, spec *KindSpec[P]) error {
+	for spec.restores() && e.holds == 0 && !e.closed && !e.restoredLocked() {
 		if e.stale {
 			return &Error{Class: ErrStoreUnavailable, Op: "read last ends"}
 		}
@@ -83,6 +86,9 @@ func (e *Executor[P]) restored(ctx context.Context, spec *KindSpec[P]) error {
 	}
 	return nil
 }
+
+// restores reports whether k's answer depends on the last ends read.
+func (k *KindSpec[P]) restores() bool { return k.Fresh != nil || k.Kept != 0 }
 
 // replayOf answers rec, the stored job of req's key, replayed, or
 // ErrKeyMismatch unless rec's key carries req's Fingerprint.
@@ -162,11 +168,8 @@ const (
 func (e *Executor[P]) place(ctx context.Context, spec *KindSpec[P], en *job[P]) (Started, recorder, placement, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if s, from, err := e.matchLocked(ctx, spec, &en.j); from != nil || err != nil {
+	if s, from, err := e.matchRestoredLocked(ctx, spec, &en.j); from != nil || err != nil {
 		return s, from, placeAnswered, err
-	}
-	if e.holds > 0 || e.closed {
-		return Started{}, nil, placeAnswered, ErrQueueFull
 	}
 	if run, err := e.answerLocked(&en.j); run != nil || err != nil {
 		if err != nil {
@@ -181,6 +184,27 @@ func (e *Executor[P]) place(ctx context.Context, spec *KindSpec[P], en *job[P]) 
 	e.live = append(e.live, en)
 	e.waitLocked(en)
 	return Started{}, nil, placeAdmitted, nil
+}
+
+// matchRestoredLocked waits for the last ends again, as a Hold(all) and its
+// resume can come while Start runs with mu released, then answers j as
+// matchLocked does, or ErrQueueFull in a hold or after shutdown.
+func (e *Executor[P]) matchRestoredLocked(ctx context.Context, spec *KindSpec[P], j *Job[P]) (Started, recorder, error) {
+	for {
+		if err := e.restoredWaitLocked(ctx, spec); err != nil {
+			return Started{}, nil, err
+		}
+		if s, from, err := e.matchLocked(ctx, spec, j); from != nil || err != nil {
+			return s, from, err
+		}
+		if e.holds > 0 || e.closed {
+			return Started{}, nil, ErrQueueFull
+		}
+		// A resume may have begun while matchLocked waited with mu released.
+		if !spec.restores() || e.restoredLocked() {
+			return Started{}, nil, nil
+		}
+	}
 }
 
 // matchLocked answers j from its owner's held proposal or a waiting job,

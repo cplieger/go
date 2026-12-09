@@ -36,6 +36,23 @@ func endedBefore(t *testing.T, base *rig, ago time.Duration) time.Time {
 	return ended
 }
 
+// gatedInsert holds its first Insert, closing entered, until release closes,
+// and then fails it.
+type gatedInsert struct {
+	*pausedEnds
+	entered, release chan struct{}
+}
+
+func (g *gatedInsert) Insert(ctx context.Context, rec scheduler.Record, key *scheduler.Key) (scheduler.Record, bool, error) {
+	if entered := g.entered; entered != nil {
+		g.entered = nil
+		close(entered)
+		<-g.release
+		return scheduler.Record{}, false, errors.New("store down")
+	}
+	return g.Store.Insert(ctx, rec, key)
+}
+
 // pending fails the test when a, an async Start's answer, has arrived.
 func pending(t *testing.T, a <-chan answer, why string) {
 	t.Helper()
@@ -223,6 +240,102 @@ func TestStartWaitsForTheLastEnds(t *testing.T) {
 			<-resumed
 			if a := <-got; a.err != nil || a.s.Joined {
 				t.Errorf("Start after the resume's read = (%+v, %v), want a new job: the read restored no window", a.s, a.err)
+			}
+		})
+	})
+
+	t.Run("a start admitting through a hold and resume waits for the resume's read", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			base := &rig{store: memstore.New(), log: &runLog{}}
+			store := &pausedEnds{Store: base.store}
+			k := grab(done)
+			k.Fresh = func(string) time.Duration { return time.Hour }
+			k.Items = func(p payload) int {
+				if p.Gate != nil {
+					<-p.Gate
+				}
+				return p.N
+			}
+			r := base.open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{k}, Records: store})
+			r.start(t, api("grab", "", "alice", payload{N: 1}))
+			synctest.Wait()
+			gate := make(chan struct{})
+			got := startAsync(t.Context(), r.ex, api("grab", "", "bob", payload{N: 1, Gate: gate}))
+			synctest.Wait() // bob's Start is inside Items, past the first readiness check
+			resume, err := r.ex.Hold(t.Context(), true)
+			if err != nil {
+				t.Fatalf("Hold(all) = %v, want nil", err)
+			}
+			// The store was replaced during the hold by one with no end, so
+			// alice's window no longer applies once the resume's read answers.
+			store.Store = memstore.New()
+			release := store.pause()
+			resumed := make(chan struct{})
+			go func() {
+				defer close(resumed)
+				resume()
+			}()
+			synctest.Wait()
+			close(gate)
+			synctest.Wait()
+			select {
+			case a := <-got:
+				t.Errorf("Start answered (%+v, %v) before the resume's read answered, want it waiting", a.s, a.err)
+				close(release)
+				return
+			default:
+			}
+			close(release)
+			<-resumed
+			if a := <-got; a.err != nil || a.s.Joined {
+				t.Errorf("Start after the resume's read = (%+v, %v), want a new job: the read restored no window", a.s, a.err)
+			}
+		})
+	})
+
+	t.Run("a start joining a record being written through a hold and resume waits for the resume's read", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			other := &rig{store: memstore.New(), log: &runLog{}}
+			ended := endedBefore(t, other, 10*time.Minute)
+			base := &rig{store: memstore.New(), log: &runLog{}}
+			store := &pausedEnds{Store: base.store}
+			entered := make(chan struct{})
+			g := &gatedInsert{pausedEnds: store, entered: entered, release: make(chan struct{})}
+			r := base.open(t, scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{windowed()}, Records: g})
+			synctest.Wait()
+			startAsync(t.Context(), r.ex, api("refresh", "", "alice", payload{}))
+			<-entered
+			got := startAsync(t.Context(), r.ex, api("refresh", "", "bob", payload{}))
+			synctest.Wait() // bob's Start waits for alice's record, whose write fails
+			h := <-holdAsync(t.Context(), r.ex)
+			if h.err != nil {
+				t.Fatalf("Hold(all) = %v, want nil", h.err)
+			}
+			// The store was replaced during the hold by one whose end opens a
+			// window the executor did not hold before it.
+			store.Store = other.store
+			release := store.pause()
+			resumed := make(chan struct{})
+			go func() {
+				defer close(resumed)
+				h.resume()
+			}()
+			synctest.Wait()
+			close(g.release)
+			synctest.Wait()
+			select {
+			case a := <-got:
+				t.Errorf("Start answered (%+v, %v) before the resume's read answered, want it waiting", a.s, a.err)
+				close(release)
+				return
+			default:
+			}
+			close(release)
+			<-resumed
+			a := <-got
+			var recent *scheduler.RecentError
+			if !errors.As(a.err, &recent) || !recent.Until.Equal(ended.Add(time.Hour)) {
+				t.Errorf("Start after the resume's read = (%+v, %v), want *RecentError until %v: the stored end plus the window", a.s, a.err, ended.Add(time.Hour))
 			}
 		})
 	})
