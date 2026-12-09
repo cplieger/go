@@ -5,8 +5,9 @@ import "time"
 // PresenceCause says why a client left, on a disconnected PresenceEvent.
 type PresenceCause string
 
-// The causes a disconnected event carries. Closed and dead are the socket's
-// account; evicted and shutdown are the two sse:reset reasons; hook_failed is
+// The causes a disconnected event carries. Closed is the request context's
+// end ending the stream; dead is a write admitted while it was live that
+// failed; evicted and shutdown are the two sse:reset reasons; hook_failed is
 // the application ending its own connection from its WithOnConnect hook.
 const (
 	PresenceClosed     PresenceCause = "closed"

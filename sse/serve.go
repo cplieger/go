@@ -57,13 +57,16 @@ func WithClientTag(tag string) ServeOption {
 
 // Serve streams to one request whose principal may read grant (the zero
 // Scope is broadcasts only), or under WithRequestScope the client's scope
-// intersected with it; its hello, ids, replay and marks are its audience's.
-// It streams until the peer leaves, the request context ends, the client is
-// reset as slow, a write fails, or the hub shuts down. It answers 503
-// sse_unavailable when its audience is at the client cap or after Shutdown,
-// 500 streaming_unsupported when no http.Flusher, or no working write or read
-// deadline, is reachable through the Unwrap chain, and 400 sse_scope.
+// intersected with it, until the peer leaves, r's context ends, the client
+// is reset as slow, a write fails, or the hub shuts down. r's context is the
+// lifetime: no frame is admitted once it is done, so run Serve under one that
+// ends with the principal's credential and view. It answers 503
+// sse_unavailable at the audience's client cap or after Shutdown, 500
+// streaming_unsupported with no reachable flusher or deadlines, and 400 sse_scope.
 func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ...ServeOption) {
+	if r.Context().Err() != nil {
+		return
+	}
 	var sc serveConfig
 	for _, opt := range opts {
 		if opt != nil {
@@ -104,8 +107,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, grant Scope, opts ..
 	}
 	c := sub.c
 	writeStreamHeaders(w)
-	sw := &Writer{w: w, rc: rc, ctx: r.Context(), keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
-	err = sw.writeAndFlush(sw.timeout, func(w io.Writer) error { return h.writeHandshake(w, sub) })
+	sw := &Writer{w: w, rc: rc, ctx: r.Context(), onAdmit: h.cfg.onAdmit, keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
+	err = sw.writeAndFlush(sw.timeout, func(w io.Writer) error { return h.writeHandshake(sw, w, sub) })
 	if err == nil {
 		err = clearDeadlines(rc)
 	}
@@ -160,6 +163,9 @@ func (h *Hub) serveConnected(ctx context.Context, sw *Writer, sub *subscription,
 		if err := sc.onConnect(sw, sub.hello); err != nil {
 			if sw.failed {
 				return h.endOnWriteError(sw, c, PresenceWriteHook, err)
+			}
+			if sw.ended() {
+				return h.closedDeparture(c)
 			}
 			h.logger.Warn("sse: connect hook failed", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
 			if isClosed(c.reset) {
@@ -224,8 +230,7 @@ func (h *Hub) stream(ctx context.Context, sw *Writer, c *client) departure {
 				return h.endOnWriteError(sw, c, PresenceWriteFrame, err)
 			}
 		case <-ctx.Done():
-			h.logger.Debug("sse: peer disconnected", "client_id", c.id)
-			return departure{cause: PresenceClosed}
+			return h.closedDeparture(c)
 		}
 	}
 }
@@ -266,17 +271,16 @@ func (h *Hub) mark(sw *Writer, c *client) error {
 }
 
 // drain writes first plus everything queued behind it as one bounded write
-// and flush, stopping at the first frame whose reset check fails; the loop
-// top then writes the reset. Whatever is still queued is dropped, which is
-// safe because the client's cursor never passed a frame it did not receive.
+// and flush, admitting each frame as it leaves the queue and stopping at the
+// first refused admission or failed reset check; the loop top then writes
+// the reset. Whatever is still queued is dropped, which is safe because the
+// client's cursor never passed a frame it did not receive.
 func (h *Hub) drain(sw *Writer, c *client, first *entry) error {
 	return sw.writeAndFlush(sw.timeout, func(w io.Writer) error {
 		e := *first
 		for {
-			select {
-			case <-c.reset:
+			if isClosed(c.reset) {
 				return nil
-			default:
 			}
 			if err := writeEntry(w, c.aud.epoch, &e); err != nil {
 				return err
@@ -289,13 +293,17 @@ func (h *Hub) drain(sw *Writer, c *client, first *entry) error {
 			default:
 				return nil
 			}
+			if err := sw.admitNext(); err != nil {
+				return err
+			}
 		}
 	})
 }
 
-// writeHandshake writes the retry: field, the hello and the replay slice; the
-// caller flushes them together so they leave before any application code runs.
-func (h *Hub) writeHandshake(w io.Writer, sub *subscription) error {
+// writeHandshake writes the retry: field, the hello and the replay slice,
+// admitting each after the first; the caller flushes them together so they
+// leave before any application code runs.
+func (h *Hub) writeHandshake(sw *Writer, w io.Writer, sub *subscription) error {
 	if err := writeRetry(w, h.cfg.reconnectDelay); err != nil {
 		return err
 	}
@@ -303,10 +311,16 @@ func (h *Hub) writeHandshake(w io.Writer, sub *subscription) error {
 	if err != nil {
 		return err
 	}
+	if err := sw.admitNext(); err != nil {
+		return err
+	}
 	if err := writeFrame(w, "", helloEvent, [][]byte{hello}); err != nil {
 		return err
 	}
 	for i := range sub.replay {
+		if err := sw.admitNext(); err != nil {
+			return err
+		}
 		if err := writeEntry(w, sub.hello.Epoch, &sub.replay[i]); err != nil {
 			return err
 		}
@@ -335,6 +349,9 @@ func writeEntry(w io.Writer, epoch string, e *entry) error {
 // writeReset writes the sse:reset frame under its own short deadline and
 // returns; a failure there means the peer is gone and costs one Debug line.
 func (h *Hub) writeReset(sw *Writer, c *client) departure {
+	if sw.ended() {
+		return h.closedDeparture(c)
+	}
 	err := writeResetFrame(sw, c)
 	h.logger.Debug("sse: client reset", "reason", c.reason, "reset_unwritten", err != nil, "client_id", c.id)
 	return resetDeparture(c, err)
@@ -348,8 +365,15 @@ func writeResetFrame(sw *Writer, c *client) error {
 
 // endOnWriteError logs a failed write, then attempts the reset write if the
 // client was already signalled; on a timed-out socket that attempt fails at
-// once and is counted reset_unwritten.
+// once and is counted reset_unwritten. A write the context's end refused is
+// a closed departure. An admitted write that failed stays dead even though
+// net/http then cancels the request context
+// (https://github.com/golang/go/blob/go1.27.4/src/net/http/server.go#L4282),
+// and admission refuses its reset write.
 func (h *Hub) endOnWriteError(sw *Writer, c *client, write PresenceWrite, err error) departure {
+	if !sw.failed && sw.ended() {
+		return h.closedDeparture(c)
+	}
 	attrs := []any{"write", write, "write_timeout", errors.Is(err, os.ErrDeadlineExceeded), "client_id", c.id}
 	dep := departure{cause: PresenceDead, write: write}
 	if isClosed(c.reset) {
@@ -359,6 +383,12 @@ func (h *Hub) endOnWriteError(sw *Writer, c *client, write PresenceWrite, err er
 	}
 	h.logger.Debug("sse: stream write failed", attrs...)
 	return dep
+}
+
+// closedDeparture is a departure the request context's end caused.
+func (h *Hub) closedDeparture(c *client) departure {
+	h.logger.Debug("sse: peer disconnected", "client_id", c.id)
+	return departure{cause: PresenceClosed}
 }
 
 func isClosed(ch <-chan struct{}) bool {

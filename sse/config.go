@@ -38,6 +38,7 @@ const (
 type config struct {
 	logger          *slog.Logger
 	now             func() time.Time
+	onAdmit         func(err error)
 	presence        func(PresenceEvent)
 	errs            ErrorResponder
 	keepaliveEvent  string

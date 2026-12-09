@@ -22,6 +22,7 @@ type Writer struct {
 	w          http.ResponseWriter
 	rc         *http.ResponseController
 	ctx        context.Context
+	onAdmit    func(err error)
 	keepalive  string
 	timeout    time.Duration
 	lastOffset uint64 // the last frame or mark offset written, for position marks
@@ -133,20 +134,47 @@ func (sw *Writer) Event(name string, data []byte) error {
 // admit is a frame's one authorization point: nil while the request's
 // context is live, its cause once it is done.
 func (sw *Writer) admit() error {
-	return context.Cause(sw.ctx)
+	err := context.Cause(sw.ctx)
+	if sw.onAdmit != nil {
+		sw.onAdmit(err)
+	}
+	return err
 }
+
+// admitNext admits a later frame of one write; its refusal ends the write,
+// and the frames admitted before it are still flushed.
+func (sw *Writer) admitNext() error {
+	if err := sw.admit(); err != nil {
+		return notAdmittedError{cause: err}
+	}
+	return nil
+}
+
+// ended reports whether the request's context is done, admitting nothing.
+func (sw *Writer) ended() bool {
+	return sw.ctx.Err() != nil
+}
+
+// notAdmittedError is a write callback's stop at a frame admitNext refused.
+type notAdmittedError struct{ cause error }
+
+func (e notAdmittedError) Error() string { return e.cause.Error() }
+func (e notAdmittedError) Unwrap() error { return e.cause }
 
 // writeAndFlush is the one path every byte to the client takes: admission,
 // a deadline, the write, a flush, then the deadline cleared. The clear is
 // load-bearing: a deadline left armed across an idle gap kills a healthy
 // stream, and on HTTP/2 no later write can revive it. A write failure marks
 // the Writer failed, which is how Serve tells a hook's write error from the
-// hook's own error.
+// hook's own error; a refused admission returns the context's cause.
 func (sw *Writer) writeAndFlush(timeout time.Duration, write func(w io.Writer) error) error {
 	if err := sw.admit(); err != nil {
 		return err
 	}
 	err := sw.writeAndFlushOnce(timeout, write)
+	if refused, ok := errors.AsType[notAdmittedError](err); ok {
+		return refused.cause
+	}
 	sw.failed = err != nil
 	return err
 }
@@ -155,11 +183,15 @@ func (sw *Writer) writeAndFlushOnce(timeout time.Duration, write func(w io.Write
 	if err := sw.rc.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return err
 	}
-	if err := write(sw.w); err != nil {
+	err := write(sw.w)
+	if _, refused := errors.AsType[notAdmittedError](err); err != nil && !refused {
 		return err
 	}
-	if err := sw.rc.Flush(); err != nil {
-		return err
+	if ferr := sw.rc.Flush(); ferr != nil {
+		return ferr
 	}
-	return sw.rc.SetWriteDeadline(time.Time{})
+	if cerr := sw.rc.SetWriteDeadline(time.Time{}); cerr != nil {
+		return cerr
+	}
+	return err
 }

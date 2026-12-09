@@ -55,6 +55,8 @@ The TTL floor is the client's watchdog window plus its 30-second backoff cap. Th
 
 `(*Hub).Serve(w, r, grant, opts ...ServeOption)` subscribes one request whose principal may read `grant` and streams until the peer leaves, the request context ends, the client is reset as slow, a write fails, or the hub shuts down. It writes the response headers, the `retry:` field, the hello, the replay, the keepalives and the `sse:reset` frame.
 
+The request context is the stream's lifetime. Each frame is admitted at the moment it leaves the connection's queue or its replay for the writer: every handshake part, replay frame, frame, keepalive, position mark, hook frame and `sse:reset`. Once the context is done, `Serve` admits nothing more and drops what is queued, and `Serve` on a context already done writes and subscribes nothing. A frame admitted before the end may finish within its write deadline, with the frames admitted before it in the same flush. Bytes net/http, the kernel or a proxy already accepted can still reach the client: the guarantee is the order of admission against the context's end at the server. Run `Serve` under a context that ends with the principal's credential and view. On an httpwire Stream row behind access's Guard, that is the hold context the Guard returns. sse runs no recheck of its own.
+
 Every write runs under `WithWriteTimeout`, and the deadline is cleared after it. A peer that stopped reading then ends its own connection, and the stream goroutine is not held. `Serve` answers 500 `streaming_unsupported` when no working write or read deadline is reachable through the `ResponseWriter`'s Unwrap chain, as it does for a missing flusher: net/http's HTTP/1.1 and HTTP/2 writers support both, and a wrapper that unwraps reaches them. The read deadline stays at the handshake flush's write deadline until that flush returns, so a client that never finishes its request body is disconnected within the write timeout; then `Serve` clears it, so a stream stays open on a server that sets `ReadTimeout`.
 
 `Serve` finds an `http.Flusher` through any `Unwrap()` chain of the `ResponseWriter`. It answers 500 `streaming_unsupported` only when no flusher exists at any depth. It answers 503 `sse_unavailable` to a connection whose audience is at the client cap, or after `Shutdown`.
@@ -104,8 +106,8 @@ Per client, the `Shutdown` wait is the rest of a running `WithOnConnect` hook pl
 
 A `PresenceEvent` carries `At`, `Kind`, `Verdict`, `Cause`, `Write`, `Epoch`, `Tag`, `ClientID`, `Scoped` and `TopicCount`. `Epoch` is the connection's audience's. `Scoped` is false for a connection that receives everything, and `TopicCount` counts the topics its scope names. Both describe the scope at connect and do not follow a later scope request. `Kind` is `PresenceConnected` or `PresenceDisconnected`, the strings `connected` and `disconnected`. An arrival carries the hello's `Verdict`. A departure's `Cause` is one of five values:
 
-- `closed`: the request context ended.
-- `dead`: a write failed with the socket still open. `Write` is `PresenceWriteKeepalive`, `PresenceWriteFrame` or `PresenceWriteHook`.
+- `closed`: the request context's end ended the stream: a frame refused at admission, a reset or a hook failure after the end, or the end itself.
+- `dead`: a write admitted while the context was live failed. `Write` is `PresenceWriteKeepalive`, `PresenceWriteFrame` or `PresenceWriteHook`. net/http cancels the request context when a connection write fails, which does not turn this into `closed`.
 - `evicted`: the client was reset as slow.
 - `shutdown`: the hub shut down.
 - `hook_failed`: the `WithOnConnect` hook returned an error.
