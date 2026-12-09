@@ -18,22 +18,18 @@ import (
 // conversion IS the construction — no constructor, no validation, no hidden
 // state. Nothing is normalized at conversion time either: cleaning happens
 // inside filepath.Rel at judgment time, so Root("/a/b/"), Root("/a/./b") and
-// Root("/a/b") judge every target identically — though not at identical cost: a
-// root whose spelling forces filepath.Clean to rewrite it (a "." component)
-// pays for that rewrite on every target it judges, for as long as the value
-// lives. On Unix a clean or trailing-separator root judges a clean or
-// trailing-separator CONTAINED target for zero allocations, which is the set
-// pathinside_bench_test.go measures; a target whose own spelling forces that
-// rewrite (a "." component, a doubled separator) allocates, and so does an
-// outside target wherever filepath.Rel builds the parent path it returns. A
-// root that is a bare complete UNC share (`\\host\share`) also builds its
-// root-directory spelling on every target. Store a filepath.Clean'd root when
-// the value comes from configuration and will judge many paths, PROVIDED
-// cleaning leaves filepath.IsAbs unchanged AND a second cleaning leaves the
-// result unchanged: on Plan 9 cleaning "./#c" to "#c" moves the root from the
-// current directory into the kernel device tree, and on Windows `\??\C:`
-// cleans to `\??\C:.` and then to `\??\C:..`, each a different starting point
-// and a different answer.
+// Root("/a/b") judge every target identically, and a root is cleaned again for
+// every target it judges. Each judgment makes a fixed number of
+// standard-library calls whatever the paths, and refuses a pair on opposite
+// sides of the absolute boundary before filepath.Rel runs; what a long hostile
+// target costs is those calls' cost in the Go release that built the program,
+// which BenchmarkRootContainsRefusal in pathinside_bench_test.go measures for
+// each way Contains refuses. Store a filepath.Clean'd root when the value
+// comes from configuration and will judge many paths, PROVIDED cleaning leaves
+// filepath.IsAbs unchanged AND a second cleaning leaves the result unchanged:
+// on Plan 9 cleaning "./#c" to "#c" moves the root from the current directory
+// into the kernel device tree, and on Windows `\??\C:` cleans to `\??\C:.` and
+// then to `\??\C:..`, each a different starting point and a different answer.
 //
 // The zero value Root("") CONTAINS NOTHING: every Contains answer is false. An
 // empty root is almost always an unset field or a missed configuration value,
