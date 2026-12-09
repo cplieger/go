@@ -74,6 +74,12 @@ Each way a present `KEY_FILE` can be unusable has its own error value, matched w
 
 `SecretFilePath` returns the path `KEY_FILE` names, for an app that reads the file itself, such as on every use to follow a rotated secret. It applies the blank and path checks above with the same errors, opens nothing, and returns `("", false, nil)` when `KEY_FILE` is absent.
 
+## Outbound proxy
+
+`Proxy(build)` reads the outbound proxy settings once: `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, each falling back to its lowercase form (`http_proxy`, `https_proxy`, `no_proxy`) when the uppercase one is empty or unset, the order Go's `golang.org/x/net/http/httpproxy` reads them in. It passes the three values to `build` once, an unset one as an empty string, and returns what `build` returns. envx parses no proxy URL: pass `httpclient.ProxyFunc`, which validates the values and returns the chooser `http.Transport.Proxy` takes, so an app's wiring is `proxy, err := envx.Proxy(httpclient.ProxyFunc)`.
+
+A refusal from `build` comes back as `environment variable https_proxy, NO_PROXY: <build's reason>`, naming the keys that supplied a value, or `outbound proxy settings: <reason>` when none did. It never shows a value, since a proxy URL can carry a password: when `build`'s error text holds one of the values, envx shows a fixed sentence in its place. The error still wraps `build`'s, so `errors.Is` and `errors.As` reach it. `Source.Proxy` reads through the injected `Lookup`, so a test passes a map.
+
 ## Injected environment
 
 `Source{Lookup: lookupenv}` carries every getter, the strict getters, `Require` and the secret calls as methods over the lookup you inject, such as the `lookupenv` of a `run(os.Args, os.LookupEnv)` main. `os.LookupEnv` fits `Lookup` as it is, and a map fits as `func(k string) (string, bool) { v, ok := m[k]; return v, ok }`. `Lookup` reports presence, which the secret calls need to tell an absent `KEY_FILE` from a blank one. It must keep `os.LookupEnv`'s contract: a value reported with `ok` false panics on first use, naming the variable and never the value, since reading it as absent would let a configured `KEY_FILE` fall through to `KEY`. A secret call reads `KEY` and `KEY_FILE` once each, both before it opens anything, so `Lookup` must answer from one stable environment while the call runs. The process environment is stable unless the app calls `os.Setenv` at the same time.
