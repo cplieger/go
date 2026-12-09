@@ -683,6 +683,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   function reset(entry: PortEntry, change: string): void {
     if (change !== pendingChange) {
       pendingChange = change;
+      controls.abandonRun();
       stream.resetCursor();
       if (stream.state().kind === "stopped") {
         stream.start();

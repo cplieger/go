@@ -82,7 +82,8 @@ type PortStreamState =
  * Every message the host sends a tab. A `heartbeat` must be answered with `heartbeat_ack`, or the
  * host expires the port and stops folding this tab's readings; a `revalidate_run` must be answered
  * with `revalidate_done` or `revalidate_failed` carrying its `runId`, or the run stays pending until
- * the port expires or leaves, or the run's signal aborts (at `revalidateTimeoutMs` and on `stop()`).
+ * the port expires or leaves, or the run's signal aborts (at `revalidateTimeoutMs`, on `stop()` and
+ * on a reset).
  * A `state` message precedes the `lifecycle` record of the same transition, so a handler of that
  * record reads the new state.
  */

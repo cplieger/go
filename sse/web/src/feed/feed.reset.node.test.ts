@@ -12,6 +12,11 @@ import {
   type TabFallback,
   attachToWorker,
 } from "../tab.js";
+import { createOnlineManager } from "../online.js";
+import { createStream } from "../stream.js";
+import { fakeOnline, fakeVisibility } from "../test-helpers/stream-harness.js";
+import { createVersionMap } from "../versions.js";
+import { createVisibilityManager } from "../visibility.js";
 import { type WorkerHost, createWorkerHost } from "../worker.js";
 import { createFeed } from "./feed.js";
 import { feedHostOptions } from "./host-options.js";
@@ -354,5 +359,125 @@ describe("Feed.reset over the shared worker", () => {
     b.feed.reset("B");
     await flush(10);
     expect(sf.connections).toHaveLength(2);
+  });
+});
+
+describe("Feed.reset on an app-attached stream with its own revalidate", () => {
+  let sf: ScriptedFetch;
+  let host: WorkerHost;
+  const runs: { readonly signal: AbortSignal; reject(e: unknown): void }[] = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers(FAKE_CLOCK);
+    sf = scriptedFetch();
+    const h = createWorkerHost({
+      ...feedHostOptions("https://app.test/w.js?stream=/api/events"),
+      revalidate: (ctx) =>
+        new Promise<void>((_resolve, reject) => {
+          runs.push({ signal: ctx.signal, reject });
+        }),
+      fetch: sf.fetch,
+      onlineSeed: true,
+    });
+    host = h;
+    vi.stubGlobal(
+      "SharedWorker",
+      class {
+        readonly port: MessagePort;
+        readonly addEventListener = (): void => undefined;
+        constructor() {
+          const channel = new MessageChannel();
+          h.attach(channel.port1);
+          this.port = channel.port2;
+        }
+      },
+    );
+  });
+  afterEach(async () => {
+    runs.length = 0;
+    host.close();
+    await flush();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("the previous account's digest 401 released after the reset leaves the stream running", async () => {
+    let link: TabAttachment | null = null;
+    const feed = createFeed<Record<string, Row>>({
+      feedVersion: FEED_VERSION,
+      kinds: KINDS,
+      logged: LOGGED_SOURCES,
+      catchUp: () => new Promise(() => undefined),
+      reconnect: () => link?.reconnect(),
+      reset: (change) => link?.reset(change),
+    });
+    const Worker = (globalThis as unknown as { SharedWorker: new () => SharedWorkerLike })
+      .SharedWorker;
+    link = attachToWorker({
+      supported: true,
+      spawn: () => new Worker(),
+      fallback: (): TabFallback => {
+        throw new Error("no fallback in this test");
+      },
+      onFrame: (f) => {
+        feed.onFrame(f);
+      },
+    });
+    await flush(10);
+    sf.connections[0]?.push(helloFrame());
+    await flush(10);
+    const old = runs[0];
+    if (old === undefined) {
+      throw new Error("no revalidate run started");
+    }
+    feed.reset("b");
+    await flush(10);
+    const aborted = old.signal.aborted;
+    old.reject(Object.assign(new Error("signed out"), { status: 401 }));
+    await flush(10);
+    expect({
+      aborted,
+      state: host.stream().state().kind,
+      connects: sf.connections.length,
+    }).toEqual({ aborted: true, state: "connecting", connects: 2 });
+    link.detach();
+  });
+
+  it("in fallback mode, the previous account's digest 401 released after the reset leaves the stream running", async () => {
+    const versions = createVersionMap();
+    const stream = createStream({
+      url: "/api/events",
+      fetch: sf.fetch,
+      versions,
+      visibility: createVisibilityManager(fakeVisibility().source),
+      online: createOnlineManager(fakeOnline().source),
+      onFrame: () => undefined,
+      revalidate: (ctx) =>
+        new Promise<void>((_resolve, reject) => {
+          runs.push({ signal: ctx.signal, reject });
+        }),
+    });
+    const link = attachToWorker({
+      supported: false,
+      spawn: () => {
+        throw new Error("no worker in this test");
+      },
+      fallback: (): TabFallback => ({ stream, versions, headers: {} }),
+      onFrame: () => undefined,
+    });
+    await flush(10);
+    sf.connections.at(-1)?.push(helloFrame());
+    await flush(10);
+    const old = runs[0];
+    if (old === undefined) {
+      throw new Error("no revalidate run started");
+    }
+    link.reset("b");
+    await flush(10);
+    const aborted = old.signal.aborted;
+    old.reject(Object.assign(new Error("signed out"), { status: 401 }));
+    await flush(10);
+    expect({ aborted, state: stream.state().kind }).toEqual({ aborted: true, state: "connecting" });
+    link.detach();
   });
 });

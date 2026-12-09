@@ -10,6 +10,7 @@ import type { StreamState } from "./state.js";
 import {
   type Frame,
   ScopeError,
+  abandonRun,
   type ScopeFailure,
   type Stream,
   coversScope,
@@ -652,6 +653,7 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         if (fallback === null) {
           return;
         }
+        abandonRun(fallback.stream);
         fallback.stream.resetCursor();
         if (fallback.stream.state().kind === "stopped") {
           fallback.stream.start();

@@ -50,6 +50,9 @@ New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingU
 4. A paged read pages by keyset or over a stable snapshot, or restarts an offset traversal when the collection changes during it, and stages pages by key until the read succeeds.
 5. A read is positioned at its lowest seed. A read that rejects after a seed has failed. A subscription read during a catch-up takes none of that catch-up's answer. A read with no position that heard a frame is read again once. A connection's `listening` frame that omits a source, or names it under a new epoch, aborts that source's reads, drops its catch-up and calls `clear()` on its sinks.
 
+6. `reset(change)` abandons the in-flight `revalidate` run as `stop()` does: its `signal` aborts and its answer, a 401 included, is dropped, and the run stays owed for the next hello. `RevalidateContext.signal` is aborted by `stop()`, at the timeout and by a reset; `reconnect()` and `reconnect({ resetCursor: true })` still leave it running. A `revalidate` body that passes `signal` to its requests needs no change.
+7. Serve the worker script under a content-hashed URL, as webbundle does, so a tab never attaches to a host from an older build, which would never confirm its `reset(change)`.
+
 ### In marotte
 
 marotte takes the v3.0.0-dev.1 steps, then:
