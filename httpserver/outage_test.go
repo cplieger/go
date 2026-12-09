@@ -18,18 +18,20 @@ import (
 // The class sentences and the closing lines docs/spa.md publishes for the
 // page, with "seadex-scout" as the app.
 var outageSentences = map[httpserver.OutageClass]string{
-	httpserver.OutageDamaged:    "The file is damaged.",
-	httpserver.OutageFormat:     "The file was written by another version of seadex-scout, or is not seadex-scout's file.",
-	httpserver.OutageNewer:      "The file was written by a newer version of seadex-scout.",
-	httpserver.OutageUnreadable: "The file cannot be read.",
-	httpserver.OutageKey:        "The key file is missing or does not match this accounts file.",
-	httpserver.OutageUnwritable: "The file cannot be written. Free space on its disk.",
+	httpserver.OutageDamaged:        "The file is damaged.",
+	httpserver.OutageFormat:         "The file was written by another version of seadex-scout, or is not seadex-scout's file.",
+	httpserver.OutageNewer:          "The file was written by a newer version of seadex-scout.",
+	httpserver.OutageUnreadable:     "The file cannot be read.",
+	httpserver.OutageKey:            "The key file is missing or does not match this accounts file.",
+	httpserver.OutageUnwritable:     "The file cannot be written. Free space on its disk.",
+	httpserver.OutageUpgradeBlocked: "The file needs an upgrade step or a fix that this version of seadex-scout cannot apply.",
 }
 
-// The six classes in the order docs/spa.md lists them.
+// The seven classes in the order docs/spa.md lists them.
 var outageClassList = []httpserver.OutageClass{
 	httpserver.OutageDamaged, httpserver.OutageFormat, httpserver.OutageNewer,
 	httpserver.OutageUnreadable, httpserver.OutageKey, httpserver.OutageUnwritable,
+	httpserver.OutageUpgradeBlocked,
 }
 
 const (
@@ -233,7 +235,7 @@ func TestOutagePageWritesNoErrorText(t *testing.T) {
 }
 
 func TestOutagePageRefusesUnknownClass(t *testing.T) {
-	for _, class := range []httpserver.OutageClass{"", "Damaged", "corrupt", "locked", " key", "Unwritable", "unwritable ", "unwriteable", "full"} {
+	for _, class := range []httpserver.OutageClass{"", "Damaged", "corrupt", "locked", " key", "Unwritable", "unwritable ", "unwriteable", "full", "upgrade-blocked", "Upgrade_Blocked", "upgrade"} {
 		t.Run(strconv.Quote(string(class)), func(t *testing.T) {
 			c := outageConfig(t)
 			c.Files = []httpserver.OutageFile{{Name: "DATA_PATH, /config/data.db", Class: httpserver.OutageDamaged}, {Name: accountsRow, Class: class}}
