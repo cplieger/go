@@ -14,7 +14,13 @@ import (
 	"time"
 
 	"github.com/cplieger/go/filesafe"
-	"github.com/cplieger/go/textsafe"
+)
+
+// errBadPath and errLiveServer are Listen's refusals that need no detail;
+// neither names c.Path, which the caller passed.
+var (
+	errBadPath    = errors.New("ownersock: the socket path is not an absolute, clean file path")
+	errLiveServer = errors.New("ownersock: a server is already listening on the socket path")
 )
 
 // maxPathLen is the longest socket path that binds: unix(7) gives sun_path
@@ -61,8 +67,7 @@ func Listen(c Config) (net.Listener, error) {
 	}
 	dir := filepath.Dir(path)
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || dir == path {
-		return nil, fmt.Errorf("ownersock: socket path %q is not an absolute, clean file path",
-			textsafe.SanitizeSingleLine(path))
+		return nil, errBadPath
 	}
 	if _, err := filesafe.EnsurePrivateDir(dir); err != nil {
 		return nil, fmt.Errorf("ownersock: socket directory: %w", err)
@@ -102,8 +107,8 @@ func checkPathLen(path string) error {
 	if len(path) <= maxPathLen {
 		return nil
 	}
-	return fmt.Errorf("ownersock: socket path %q is %d bytes, over the %d a unix socket path holds",
-		textsafe.SanitizeSingleLine(path), len(path), maxPathLen)
+	return fmt.Errorf("ownersock: the socket path is %d bytes, over the %d a unix socket path holds",
+		len(path), maxPathLen)
 }
 
 // bind binds first, so nothing is removed while the path is free.
@@ -121,7 +126,7 @@ func bind(path string) (*net.UnixListener, error) {
 	}
 	ul, err = listenUnix(path)
 	if errors.Is(err, syscall.EADDRINUSE) {
-		return nil, liveServer(path)
+		return nil, errLiveServer
 	}
 	return ul, err
 }
@@ -139,7 +144,6 @@ func listenUnix(path string) (*net.UnixListener, error) {
 // free. A live socket, a file that is not a socket (a symlink included) and
 // a probe that fails any other way are refused and nothing is removed.
 func removeDeadSocket(path string) error {
-	name := textsafe.SanitizeSingleLine(path)
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -148,7 +152,7 @@ func removeDeadSocket(path string) error {
 		return fmt.Errorf("ownersock: %w", err)
 	}
 	if fi.Mode().Type() != fs.ModeSocket {
-		return fmt.Errorf("ownersock: %q is a %s, not a socket; refusing to replace it", name, fileKind(fi.Mode()))
+		return fmt.Errorf("ownersock: the socket path is a %s, not a socket; refusing to replace it", fileKind(fi.Mode()))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
@@ -156,11 +160,11 @@ func removeDeadSocket(path string) error {
 	switch {
 	case err == nil:
 		_ = conn.Close()
-		return liveServer(path)
+		return errLiveServer
 	case errors.Is(err, syscall.ENOENT):
 		return nil
 	case !errors.Is(err, syscall.ECONNREFUSED):
-		return fmt.Errorf("ownersock: probing the socket at %q: %w", name, err)
+		return &probeError{err: err}
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("ownersock: removing a dead socket: %w", err)
@@ -168,9 +172,20 @@ func removeDeadSocket(path string) error {
 	return nil
 }
 
-func liveServer(path string) error {
-	return fmt.Errorf("ownersock: a server is already listening on %q", textsafe.SanitizeSingleLine(path))
+// probeError is the failure of the dial that asks whether a socket left at
+// the path still has a server behind it. Its message renders the operating
+// system's reason and never the path or the dial error's own text, which
+// names it; the cause stays matchable with errors.Is.
+type probeError struct{ err error }
+
+func (e *probeError) Error() string {
+	if reason := osReason(e.err); reason != "" {
+		return "ownersock: probing the socket: " + reason
+	}
+	return "ownersock: probing the socket failed"
 }
+
+func (e *probeError) Unwrap() error { return e.err }
 
 func fileKind(m fs.FileMode) string {
 	switch m.Type() {
@@ -243,9 +258,13 @@ func (l *listener) warn(uid int, cause error) {
 	if seen {
 		return
 	}
-	args := []any{"uid", uid, "server_uid", l.uid, "path", l.ul.Addr().String()}
+	args := []any{"uid", uid, "server_uid", l.uid}
 	if cause != nil {
-		args = append(args, "err", cause)
+		reason := osReason(cause)
+		if reason == "" {
+			reason = "the peer's uid could not be read"
+		}
+		args = append(args, "reason", reason)
 	}
 	l.log.Warn("ownersock: refused a connection from another user", args...)
 }
