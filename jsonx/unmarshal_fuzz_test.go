@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,9 +16,10 @@ import (
 // FuzzUnmarshalNeverLooserThanUnmarshal pins the containment that makes
 // Unmarshal safe as a replacement for json.Unmarshal on an untrusted body:
 // anything it accepts is valid whole-input JSON, valid UTF-8 with no lone
-// surrogate as encoding/json/v2's default options read it, free of
-// noncharacters, and decodes to the value a stdlib UseNumber decoder
-// produces; anything it refuses leaves the destination untouched.
+// surrogate as encoding/json/v2's default options read it, and decodes to the
+// value a stdlib UseNumber decoder produces; RefuseNoncharacters refuses it
+// exactly when that value holds a noncharacter; anything it refuses leaves
+// the destination untouched.
 func FuzzUnmarshalNeverLooserThanUnmarshal(f *testing.F) {
 	for _, seed := range []string{
 		`null`, `1`, `"s"`, `{}`, `[]`, `true`,
@@ -51,8 +53,11 @@ func FuzzUnmarshalNeverLooserThanUnmarshal(f *testing.F) {
 		if !jsontext.Value(data).IsValid() {
 			t.Fatalf("Unmarshal accepted %q but jsontext's default options refuse it", data)
 		}
-		if s, ok := noncharacterIn(got); ok {
-			t.Fatalf("Unmarshal accepted %q, which decodes to the noncharacter-bearing %q", data, s)
+		strict := lim
+		strict.RefuseNoncharacters = true
+		err := jsonx.Unmarshal(data, new(any), strict)
+		if s, has := noncharacterIn(got); has != errors.Is(err, jsonx.ErrInvalidUTF8) || !has && err != nil {
+			t.Fatalf("RefuseNoncharacters on %q = %v, which decodes to %q", data, err, s)
 		}
 		dec := json.NewDecoder(bytes.NewReader(data))
 		dec.UseNumber()

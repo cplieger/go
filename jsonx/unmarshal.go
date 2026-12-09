@@ -16,8 +16,8 @@ import (
 // unless the whole document passes, and on success *v is REPLACED by a copy, so a
 // type whose UnmarshalJSON keeps its own address decodes through a pointer. A key
 // repeated case-insensitively into a struct, or exactly into a map, is
-// [ErrDuplicateKey]; invalid UTF-8, a lone surrogate or a noncharacter is
-// [ErrInvalidUTF8]. docs/capped-decoding.md has every rule and error.
+// [ErrDuplicateKey]; invalid UTF-8 or a lone surrogate, and a noncharacter under
+// lim.RefuseNoncharacters, is [ErrInvalidUTF8]. docs/capped-decoding.md has all.
 func Unmarshal(data []byte, v any, lim Limits) error {
 	dst := reflect.ValueOf(v)
 	if dst.Kind() != reflect.Pointer || dst.IsNil() {
@@ -130,17 +130,21 @@ func (b *bounder) step() error {
 }
 
 // str applies the text rule and the bounds for one string, a name or a value.
+// A value is unescaped only for the noncharacter check, which is all it is
+// read for.
 func (b *bounder) str(raw jsontext.Value) error {
 	text := raw[1 : len(raw)-1]
-	if bytes.IndexByte(text, '\\') >= 0 {
-		// ReadValue has validated raw, so the unquote cannot fail.
-		b.text, _ = jsontext.AppendUnquote(b.text[:0], raw)
-		text = b.text
+	if b.lim.RefuseNoncharacters || b.isName() {
+		if bytes.IndexByte(text, '\\') >= 0 {
+			// ReadValue has validated raw, so the unquote cannot fail.
+			b.text, _ = jsontext.AppendUnquote(b.text[:0], raw)
+			text = b.text
+		}
 	}
-	if hasNoncharacter(text) {
+	if b.lim.RefuseNoncharacters && hasNoncharacter(text) {
 		return b.invalidText(b.dec.InputOffset() - int64(len(raw)))
 	}
-	if f := b.open(); f != nil && f.object && f.expectName {
+	if b.isName() {
 		return b.name(string(text))
 	}
 	if err := b.element(); err != nil {
@@ -150,10 +154,15 @@ func (b *bounder) str(raw jsontext.Value) error {
 	return nil
 }
 
-// hasNoncharacter reports a Unicode noncharacter in valid UTF-8 text. RFC 7493
-// §2.1 bars them from I-JSON, and jsontext accepts them raw and escaped. Every
-// noncharacter is at or above U+FDD0, which keeps the table lookup off the
-// common path.
+// isName reports whether the next string is an object member's name.
+func (b *bounder) isName() bool {
+	f := b.open()
+	return f != nil && f.object && f.expectName
+}
+
+// hasNoncharacter reports a Unicode noncharacter in valid UTF-8 text, which
+// jsontext accepts raw and escaped. Every noncharacter is at or above U+FDD0,
+// which keeps the table lookup off the common path.
 func hasNoncharacter(text []byte) bool {
 	for len(text) > 0 {
 		r, n := utf8.DecodeRune(text)

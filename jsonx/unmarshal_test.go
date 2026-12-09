@@ -788,10 +788,9 @@ func TestAMalformedErrorNamesTheEndOfTheLastCompleteToken(t *testing.T) {
 	}
 }
 
-// TestUnmarshalRefusesTextThatIsNotInterchangeableUnicode pins the text rule
-// of RFC 8259 §8.1 and RFC 7493 §2.1 in names and values, where json.Unmarshal
-// substitutes U+FFFD or keeps the code point.
-func TestUnmarshalRefusesTextThatIsNotInterchangeableUnicode(t *testing.T) {
+// TestUnmarshalRefusesTextThatIsNotUTF8 pins the text rule of RFC 8259 §8.1
+// in names and values, where json.Unmarshal substitutes U+FFFD.
+func TestUnmarshalRefusesTextThatIsNotUTF8(t *testing.T) {
 	t.Parallel()
 	type held struct {
 		Data json.RawMessage `json:"data"`
@@ -809,13 +808,6 @@ func TestUnmarshalRefusesTextThatIsNotInterchangeableUnicode(t *testing.T) {
 		{"a lone low surrogate", `["\udc00"]`, nil},
 		{"a high surrogate before a non-surrogate escape", `["\ud800\u0041"]`, nil},
 		{"a lone surrogate in a name", `{"\ud800":1}`, nil},
-		{"a raw U+FFFE", "[\"x\uFFFE\"]", nil},
-		{"an escaped U+FFFE", `["x\ufffe"]`, nil},
-		{"a raw U+FDD0", "[\"\uFDD0\"]", nil},
-		{"an escaped U+FDD0", `["\uFDD0"]`, nil},
-		{"a raw U+1FFFF", "[\"\U0001FFFF\"]", nil},
-		{"an escaped U+1FFFF", `["\ud83f\udfff"]`, nil},
-		{"a noncharacter in a name", `{"\uffff":1}`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -833,16 +825,64 @@ func TestUnmarshalRefusesTextThatIsNotInterchangeableUnicode(t *testing.T) {
 	}
 }
 
+// TestUnmarshalRefusesNoncharactersWhenAsked pins RefuseNoncharacters, I-JSON's
+// string rule (RFC 7493 §2.1): off, a noncharacter decodes as the valid
+// Unicode it is; on, it is refused raw or escaped, in a name or a value.
+func TestUnmarshalRefusesNoncharactersWhenAsked(t *testing.T) {
+	t.Parallel()
+	strict := generous()
+	strict.RefuseNoncharacters = true
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{"raw U+FFFE and U+FDD0", "\"a\uFFFEb\uFDD0c\"", "a\uFFFEb\uFDD0c"},
+		{"escaped U+FFFE and U+FDD0", `"a\ufffeb\ufdd0c"`, "a\uFFFEb\uFDD0c"},
+		{"a raw U+1FFFF", "\"\U0001FFFF\"", "\U0001FFFF"},
+		{"an escaped U+1FFFF", `"\ud83f\udfff"`, "\U0001FFFF"},
+		{"a raw U+10FFFE", "\"\U0010FFFE\"", "\U0010FFFE"},
+		{"an escaped U+FDEF", `"\ufdef"`, "\uFDEF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got string
+			if err := jsonx.Unmarshal([]byte(tc.body), &got, jsonx.Limits{}); err != nil || got != tc.want {
+				t.Errorf("Unmarshal(%q) at the zero Limits = %q, %v, want %q, nil", tc.body, got, err, tc.want)
+			}
+			if err := jsonx.Unmarshal([]byte(tc.body), new(string), strict); !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Errorf("Unmarshal(%q) with RefuseNoncharacters = %v, want ErrInvalidUTF8", tc.body, err)
+			}
+			name := `{` + tc.body + `:1}`
+			if err := jsonx.Unmarshal([]byte(name), new(any), strict); !errors.Is(err, jsonx.ErrInvalidUTF8) {
+				t.Errorf("Unmarshal(%q) with RefuseNoncharacters = %v, want ErrInvalidUTF8", name, err)
+			}
+		})
+	}
+	t.Run("the neighbours of a noncharacter", func(t *testing.T) {
+		t.Parallel()
+		const body = "[\"\uFDCF\uFDF0\uFFFD\U0001FFFD\U00020000\", \"\\ufdcf\\ufdf0\\ufffd\"]"
+		if err := jsonx.Unmarshal([]byte(body), new(any), strict); err != nil {
+			t.Errorf("Unmarshal(%q) with RefuseNoncharacters = %v, want nil", body, err)
+		}
+	})
+}
+
 // TestUnmarshalAcceptsASupplementaryPlanePair pins the other side of the
 // surrogate rule: a high surrogate followed by its low half is one code point.
 func TestUnmarshalAcceptsASupplementaryPlanePair(t *testing.T) {
 	t.Parallel()
-	var got map[string]string
-	if err := jsonx.Unmarshal([]byte(`{"\ud83d\ude00":"\ud83d\ude00"}`), &got, generous()); err != nil {
-		t.Fatalf("Unmarshal = %v, want nil", err)
-	}
-	if got["\U0001F600"] != "\U0001F600" {
-		t.Errorf("Unmarshal = %q, want map[U+1F600:U+1F600]", got)
+	for _, refuse := range []bool{false, true} {
+		lim := generous()
+		lim.RefuseNoncharacters = refuse
+		var got map[string]string
+		if err := jsonx.Unmarshal([]byte(`{"\ud83d\ude00":"\ud83d\ude00"}`), &got, lim); err != nil {
+			t.Errorf("Unmarshal with RefuseNoncharacters %v = %v, want nil", refuse, err)
+			continue
+		}
+		if got["\U0001F600"] != "\U0001F600" {
+			t.Errorf("Unmarshal with RefuseNoncharacters %v = %q, want map[U+1F600:U+1F600]", refuse, got)
+		}
 	}
 }
 
@@ -852,6 +892,8 @@ func TestUnmarshalAcceptsASupplementaryPlanePair(t *testing.T) {
 func TestAnInvalidTextErrorCarriesNoDocumentBytes(t *testing.T) {
 	t.Parallel()
 	const marker = "MARKERabcdefghij"
+	lim := generous()
+	lim.RefuseNoncharacters = true
 	for _, tc := range []struct {
 		name    string
 		body    string
@@ -864,7 +906,7 @@ func TestAnInvalidTextErrorCarriesNoDocumentBytes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := jsonx.Unmarshal([]byte(tc.body), new(any), generous())
+			err := jsonx.Unmarshal([]byte(tc.body), new(any), lim)
 			if !errors.Is(err, jsonx.ErrInvalidUTF8) {
 				t.Fatalf("Unmarshal(%q) = %v, want ErrInvalidUTF8", tc.body, err)
 			}

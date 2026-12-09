@@ -138,7 +138,7 @@ err := jsonx.Unmarshal(body, &rep, jsonx.Limits{MaxBytes: 8 << 20, MaxElements: 
 - A zero field of `Limits` takes its `DefaultLimits` value, which is 8 MiB, 100,000 elements and depth 64. No bound is ever read as unbounded.
 - Nothing is built into your destination unless the whole document passes, so a refusal leaves it as it was. On success it is replaced, not merged.
 - An object that repeats a key is refused. Into a struct, keys are matched case-insensitively, because `json.Unmarshal` fills one struct field from either spelling; into a map, only an exact repeat is refused.
-- A string that is not valid Unicode text, such as invalid UTF-8, a lone surrogate escape or a noncharacter, is refused rather than replaced with U+FFFD.
+- A string holding invalid UTF-8 or a lone surrogate escape is refused rather than replaced with U+FFFD. A server decoding request bodies sets `RefuseNoncharacters` to refuse noncharacters as well, as I-JSON asks.
 - `LimitError` names the bound that fired. `ErrLimit`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey`, `ErrInvalidUTF8` and `ErrInvalidLimits` match with `errors.Is`.
 
 For a shape you walk yourself, a `Decoder` reads the token stream and refuses the element that would cross your cap before it is allocated, while matching `json.Unmarshal` on well-formed input.

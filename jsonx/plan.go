@@ -30,18 +30,30 @@ type plan struct {
 // unresolved is the plan of a destination the walk cannot see into.
 var unresolved = &plan{canon: foldKey}
 
-var plans sync.Map // reflect.Type to *plan
+var plans struct {
+	m map[reflect.Type]*plan
+	sync.RWMutex
+}
 
 // planFor returns the cached plan for decoding a container into t.
 func planFor(t reflect.Type) *plan {
 	if t == nil {
 		return unresolved
 	}
-	if p, ok := plans.Load(t); ok {
-		return p.(*plan)
+	plans.RLock()
+	p, ok := plans.m[t]
+	plans.RUnlock()
+	if ok {
+		return p
 	}
-	p, _ := plans.LoadOrStore(t, buildPlan(t))
-	return p.(*plan)
+	p = buildPlan(t)
+	plans.Lock()
+	if plans.m == nil {
+		plans.m = make(map[reflect.Type]*plan)
+	}
+	plans.m[t] = p
+	plans.Unlock()
+	return p
 }
 
 func buildPlan(t reflect.Type) *plan {
@@ -124,8 +136,7 @@ func decodesItself(t reflect.Type) bool {
 // json.Unmarshal picks then depends on its dominance rules.
 func structPlan(t reflect.Type) *plan {
 	p := &plan{canon: foldKey, exact: map[string]reflect.Type{}, folded: map[string]reflect.Type{}, fields: true}
-	for i := range t.NumField() {
-		sf := t.Field(i)
+	for sf := range t.Fields() {
 		if sf.Anonymous {
 			p.folded = nil
 			continue

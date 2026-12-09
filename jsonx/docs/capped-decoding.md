@@ -1,6 +1,6 @@
 # Capped decoding
 
-jsonx decodes untrusted JSON in Go and refuses the element that would cross your cap before it is allocated. Where `Unmarshal` accepts a document, four things differ from `json.Unmarshal`, each stated below: a repeated key is refused, text that is not valid Unicode is refused, numbers decode through `UseNumber`, and the destination is replaced rather than merged.
+jsonx decodes untrusted JSON in Go and refuses the element that would cross your cap before it is allocated. Where `Unmarshal` accepts a document, four things differ from `json.Unmarshal`, each stated below: a repeated key is refused, text that is not UTF-8 is refused, numbers decode through `UseNumber`, and the destination is replaced rather than merged.
 
 There are two entry points. `Unmarshal` decodes one whole body under four bounds and needs no walk of your own. A `Decoder` walks the token stream, for a schema decoder you write yourself.
 
@@ -13,7 +13,7 @@ jsonx is built for Go code that decodes JSON from a third-party API or service.
 - `Unmarshal` bounds the bytes, the elements at every depth, the nesting depth, and anything after the value, in one call. Nothing is built into your destination unless the whole document passes.
 - Each array read through `Array` and map read through `Map` gets its own cap. Both share one element budget, checked before each entry is allocated.
 - On that body, jsonx with a cap of 16 refuses the seventeenth object before it is allocated, so the decode costs the cap rather than the body.
-- A fuzz test checks every body `Unmarshal` accepts: it is valid JSON for `json.Valid`, its text is valid for `encoding/json/v2`'s default options and holds no noncharacter, and the value matches what a fresh `json.Decoder` with `UseNumber` decodes. A second target checks that a schema walk returns what `json.Unmarshal` returns.
+- A fuzz test checks every body `Unmarshal` accepts: it is valid JSON for `json.Valid`, its text is valid for `encoding/json/v2`'s default options, and the value matches what a fresh `json.Decoder` with `UseNumber` decodes. A second target checks that a schema walk returns what `json.Unmarshal` returns.
 - `Preflight` rejects repeated object keys before `json.Unmarshal` can replace or merge their values.
 - Cap errors name the container and bound, budget errors name the bound, and none quotes document bytes.
 
@@ -47,7 +47,8 @@ Keep `MaxDepth` far below the nesting ceiling `encoding/json` carries of its own
 - On success the destination is replaced, not merged, which breaks one pattern on a destination you have already filled. Filling a destination with defaults and decoding a document over them does not work, because a field the document omits becomes the zero value instead of keeping the earlier one. `json.Unmarshal` of `{"a":1}` over `{A:9, B:9}` gives `{A:1, B:9}`, and `Unmarshal` gives `{A:1, B:0}`. Apply your defaults after the decode, or use a `Decoder`. Where an explicit zero must be told apart from an absent field, track presence yourself with a pointer field or a `Decoder` walk, because neither entry point reports which fields the document carried.
 - The destination must be a non-nil pointer, or you get `ErrNoDestination` and no byte is read.
 - Numbers decode with `UseNumber`, as every `Decoder` walk does, so an integer above 2^53 stays exact in an untyped `any`. A `float64` would round it, and an upstream object id is the one value that cannot be rounded silently.
-- Every string, each object name included, is valid Unicode text, or you get `ErrInvalidUTF8` and nothing is decoded. RFC 8259 §8.1 requires JSON exchanged between systems to be UTF-8, and RFC 7493 §2.1 bars surrogates and noncharacters. So `Unmarshal` refuses invalid UTF-8, an escaped surrogate with no partner such as `"\ud800"`, and a noncharacter, raw or escaped, such as U+FFFE, U+FDD0 or U+1FFFF. `json.Unmarshal` replaces the first two with U+FFFD and keeps the third, so your code would receive text the client never sent. A valid surrogate pair such as `"\ud83d\ude00"` is one code point and is accepted. The rule covers a destination that keeps the encoded bytes, such as a `json.RawMessage` field, as well.
+- Every string, each object name included, is UTF-8 text, or you get `ErrInvalidUTF8` and nothing is decoded. RFC 8259 §8.1 requires JSON exchanged between systems to be UTF-8, so `Unmarshal` refuses invalid UTF-8 and an escaped surrogate with no partner, such as `"\ud800"`. `json.Unmarshal` replaces both with U+FFFD, so your code would receive text the sender never sent. A valid surrogate pair such as `"\ud83d\ude00"` is one code point and is accepted. The rule covers a destination that keeps the encoded bytes, such as a `json.RawMessage` field, as well.
+- A noncharacter, such as U+FFFE, U+FDD0 or U+1FFFF, is valid Unicode and is accepted unless you set `Limits.RefuseNoncharacters`. With it set, a noncharacter, raw or escaped, is `ErrInvalidUTF8` too. That is the string rule of I-JSON (RFC 7493 §2.1), a profile a receiver applies to senders it can hold to it: set it in a server decoding request bodies. Leave it off when you decode a third party's answers, because a service can store and send a noncharacter and refusing it would refuse a legitimate response.
 
 ### Why a repeated key is refused
 
@@ -67,7 +68,7 @@ The rule applies at every depth, in subtrees your destination ignores as well. F
 | `*ConfigError`, matching `ErrInvalidLimits` | A negative bound, which is a mistake in your code. |
 | `*LimitError`, matching `ErrLimit` | A bound fired. `Kind` names which one and `Offset` says where. |
 | `ErrDuplicateKey` | An object repeated a key. |
-| `ErrInvalidUTF8` | A string or an object name is not valid Unicode text. The error gives a byte offset at or before the string. |
+| `ErrInvalidUTF8` | A string or an object name is not UTF-8, or holds a noncharacter under `RefuseNoncharacters`. The error gives a byte offset at or before the string. |
 | `ErrTrailingData` | A second value, or other data, after the top-level value. |
 | `ErrMalformed` | The document is not valid JSON. The error gives the byte offset where the last complete token ends, which is at or before the fault. |
 
@@ -81,10 +82,10 @@ On a legitimate body, one run on go1.27.5, linux/amd64, decoded an 8,387,832 byt
 
 | Decode | Time | Bytes allocated | Allocations |
 | --- | --- | --- | --- |
-| `Unmarshal` | 46.5 ms | 30,886,259 | 179,425 |
-| `json.Unmarshal` | 23.7 ms | 13,624,147 | 129,565 |
-| `json.Decoder` with `UseNumber` | 32.7 ms | 30,797,203 | 149,512 |
-| `json.Decoder` without `UseNumber` | 35.8 ms | 30,405,147 | 129,593 |
+| `Unmarshal` | 68.9 ms | 30,886,213 | 179,425 |
+| `json.Unmarshal` | 39.1 ms | 13,624,271 | 129,566 |
+| `json.Decoder` with `UseNumber` | 57.0 ms | 30,797,645 | 149,513 |
+| `json.Decoder` without `UseNumber` | 58.5 ms | 30,405,304 | 129,594 |
 
 `Unmarshal` allocates 2.3 times the bytes of `json.Unmarshal`. Most of that gap is the streaming decoder, which buffers the body: a `json.Decoder` alone allocates 2.2 times the bytes of `json.Unmarshal` with `UseNumber` off. `UseNumber` adds 19,919 allocations on a body of 19,930 numbers, about one per number, each kept as a `json.Number` string. To measure it yourself, run this in the jsonx directory:
 
@@ -96,10 +97,10 @@ A caller moving a whole-value decode from `NewDecoder` and `Decode` to `Unmarsha
 
 | Body | Decode | Time | Bytes allocated | Allocations |
 | --- | --- | --- | --- | --- |
-| 21,790 records, 8,378,041 bytes | `NewDecoder` and `Decode` | 26.2 ms | 27,723,914 | 21,839 |
-| 21,790 records, 8,378,041 bytes | `Unmarshal` | 53.5 ms | 28,779,510 | 152,598 |
-| 125,000 records, 500,000 elements | `NewDecoder` and `Decode` | 61.8 ms | 39,175,443 | 60 |
-| 125,000 records, 500,000 elements | `Unmarshal` | 130.1 ms | 45,185,081 | 750,080 |
+| 21,790 records, 8,378,041 bytes | `NewDecoder` and `Decode` | 43.4 ms | 27,724,912 | 21,840 |
+| 21,790 records, 8,378,041 bytes | `Unmarshal` | 68.3 ms | 28,780,280 | 152,599 |
+| 125,000 records, 500,000 elements | `NewDecoder` and `Decode` | 96.3 ms | 39,175,527 | 60 |
+| 125,000 records, 500,000 elements | `Unmarshal` | 190.0 ms | 45,185,819 | 750,081 |
 
 `Unmarshal` allocates 1.04 and 1.15 times the bytes. Nearly all of its allocations are the counting pass's duplicate-key check, which keeps two strings for each member name of an object decoded into a struct, the name and its folded form, and one for each member name of an object decoded into a map. The decoder allocates almost nothing on the second body because it matches field names without building them, and `encoding/json` reuses one string for each repeated string value of 2 to 256 bytes. [How capped decoding works](capped-decoding-internals.md#the-bounded-whole-value-decode) has the counting rule.
 
@@ -183,7 +184,7 @@ if err := jsonx.Preflight(bytes.NewReader(body)); err != nil {
 ## API
 
 - `Unmarshal(data, v, lim)` decodes one whole value under `Limits`. `DefaultLimits()` returns the starting bounds, and a zero field takes its default.
-- `Limits` carries `MaxBytes`, `MaxElements` and `MaxDepth`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `ConfigError` names a negative bound.
+- `Limits` carries `MaxBytes`, `MaxElements`, `MaxDepth` and `RefuseNoncharacters`. `LimitError` reports which bound fired, as a `Kind` of `KindBytes`, `KindElements` or `KindDepth`, with the configured `Limit` and the byte `Offset`. `ConfigError` names a negative bound.
 - `ErrLimit`, `ErrInvalidLimits`, `ErrNoDestination`, `ErrTrailingData`, `ErrMalformed`, `ErrDuplicateKey` and `ErrInvalidUTF8` match with `errors.Is`.
 - `NewDecoder(r, elementBudget)` starts a walk over one JSON value. A budget of zero or less turns the aggregate bound off, so pass a real one. `Next(r)` continues the same budget over the next body of a paginated response. A `Decoder` is not safe for concurrent use.
 - `Array`, `Map` and `Object` decode a slice, a Go map and a struct-shaped object with `json.Unmarshal`'s null, empty and repeated-key handling.
@@ -214,5 +215,5 @@ A schema decoder built from these calls returns what `json.Unmarshal` would retu
 - Schema validation. Whether a field is required, or a number is in range, stays your check at your decode site.
 - Per-key counts. A rule such as "at most N of key X" stays in your decode function, and `Map` passes each key to it for that. The per-container caps and the budget cover the totals.
 - Byte limits on a `Decoder` walk. The caps count elements and entries, not bytes, so keep a byte cap on the body to bound one long string, key or number. `Unmarshal` has `MaxBytes` for that.
-- Invalid UTF-8 in a `Decoder` walk or `Preflight`. `json.Unmarshal` replaces invalid bytes with the replacement character U+FFFD in the strings it decodes, and so does a `Decoder`, because it matches `json.Unmarshal`; a destination that keeps the encoded bytes keeps them as they arrived. Use `Unmarshal` when text must be valid Unicode.
+- Invalid UTF-8 in a `Decoder` walk or `Preflight`. `json.Unmarshal` replaces invalid bytes with the replacement character U+FFFD in the strings it decodes, and so does a `Decoder`, because it matches `json.Unmarshal`; a destination that keeps the encoded bytes keeps them as they arrived. Use `Unmarshal` when text must be UTF-8.
 - A build without the `jsontext` package. `Unmarshal` reads its counting pass through `encoding/json/jsontext`, so jsonx does not build under `GOEXPERIMENT=nojsonv2`.
