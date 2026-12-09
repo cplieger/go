@@ -286,6 +286,37 @@ describe("Feed.reset over the shared worker", () => {
     expect({ aborted: old?.request.aborted, delivered }).toEqual({ aborted: true, delivered: [] });
   });
 
+  it("two tabs hearing two changes in crossed order both clear their fence on one surviving connection", async () => {
+    const a = tab();
+    const b = tab();
+    await openLatest();
+    sf.expect({ holdHeaders: true });
+    sf.expect({ holdHeaders: true });
+    sf.expect({ holdHeaders: true });
+    const seen = { a: [] as string[], b: [] as string[] };
+    a.feed.onDelivered((f) => seen.a.push(f.data));
+    b.feed.onDelivered((f) => seen.b.push(f.data));
+    a.feed.reset("X");
+    await flush(10);
+    b.feed.reset("Y");
+    await flush(10);
+    a.feed.reset("Y");
+    await flush(10);
+    b.feed.reset("X");
+    await flush(10);
+    const last = sf.connections.at(-1);
+    last?.respond();
+    last?.push(helloFrame());
+    const next = store({ runs: 1 });
+    last?.push(`event: listening\ndata: ${next.data}\n\n`);
+    await flush(10);
+    expect({
+      live: sf.connections.slice(1).filter((c) => !c.request.aborted).length,
+      a: seen.a,
+      b: seen.b,
+    }).toEqual({ live: 1, a: [next.data], b: [next.data] });
+  });
+
   it("a signed-out 401 answering after the next account's reset leaves the new connection running", async () => {
     const a = tab();
     await openLatest();
