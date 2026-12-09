@@ -35,11 +35,11 @@ type timed struct {
 	check   *time.Timer    // fires just after the watch's deadline
 	lead    ScheduledScope // the scope whose end base is; zero when base is no end
 	standIn ID             // the job whose wake armed the timer, until a re-arm
-	lease   health.Lease   // the kind's Watch(every), or {every, Cycles: 3}
 	cadence Cadence
-	gen     uint64 // bumped at each arm, so a superseded timer's func does nothing
-	done    bool   // base is an end whose work was done, or no end, so the wait is the interval
-	passed  bool   // the deadline passed and its ERROR line was logged
+	lease   health.Lease // the kind's Watch(every), or {every, Cycles: 3}
+	gen     uint64       // bumped at each arm, so a superseded timer's func does nothing
+	done    bool         // base is an end whose work was done, or no end, so the wait is the interval
+	passed  bool         // the deadline passed and its ERROR line was logged
 }
 
 // Schedule sets a scheduled scope's live cadence c, which the app committed
