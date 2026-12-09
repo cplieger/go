@@ -184,6 +184,12 @@ func (c *blockCounter) Read(p []byte) (int, error) {
 	for _, b := range p[:n] {
 		if c.pendingCR && b == '\n' {
 			c.pendingCR = false
+			// The LF is a wire byte of its line, unless that line was the
+			// blank one ending the block.
+			if c.since > 0 {
+				c.since++
+				c.maxSeen = max(c.maxSeen, c.since)
+			}
 			continue
 		}
 		c.pendingCR = b == '\r'
