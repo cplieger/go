@@ -4,6 +4,7 @@ import {
   E2,
   changed,
   harness,
+  lastRead,
   listening,
   position,
   sink,
@@ -40,11 +41,12 @@ describe("onListening", () => {
       h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 1 } }]));
       const s = sink();
       h.feed.onListening("store", () => {
-        h.feed.watch("runs", s, position(["store", E2, 1]));
+        h.feed.watch("runs", s);
       });
       h.feed.onFrame(listening([{ source: "store", epoch: E2, floors: { runs: 5 } }]));
+      await lastRead(s).answer(position(["store", E2, 1]));
       await vi.advanceTimersByTimeAsync(50);
-      expect(s.log).toEqual([]);
+      expect(s.log).toEqual(["read"]);
       expect(h.calls.map((c) => c.q)).toEqual([
         { source: "store", epoch: E2, since: 1, kinds: ["runs"] },
       ]);

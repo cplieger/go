@@ -38,7 +38,7 @@ async function epochOf(session: FeedSession, source: string): Promise<string> {
 /** Lost track, in the worker setup and on the per-tab fallback. */
 function lostTrackRows(supported: boolean): void {
   it(
-    "lost track: one malformed frame gives one reconnect, then one catch-up per logged source and one stale() per unlogged subscription",
+    "lost track: one malformed frame gives one reconnect, then one catch-up per logged source and one read per unlogged subscription",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE, LIVE]);
       const page = open(session, { supported });
@@ -68,7 +68,7 @@ function lostTrackRows(supported: boolean): void {
       expect(page.reconnects()).toBe(1);
       expect(page.throws()).toBe(2);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect([runs.stales, budgets.stales, detail.stales, queue.stales]).toEqual([0, 0, 0, 1]);
+      expect([runs.rereads, budgets.rereads, detail.rereads, queue.rereads]).toEqual([0, 0, 0, 1]);
     },
     CASE_MS,
   );
@@ -88,7 +88,7 @@ function lostTrackRows(supported: boolean): void {
       expect(page.reconnects()).toBe(1);
       expect(page.throws()).toBe(1);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );
@@ -151,7 +151,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await sleep(QUIET_MS);
       expect(hellos(second).at(-1)?.resumed).toBe(true);
       expect(changedFrames(second)).toBe(2);
-      expect([second.reconnects(), second.throws(), runs.stales]).toEqual([0, 0, 0]);
+      expect([second.reconnects(), second.throws(), runs.rereads]).toEqual([0, 0, 0]);
       expect(await queries(session)).toEqual([]);
       const third = open(session);
       await waitFor("the retained frame", () => listenings(third) === 1);
@@ -166,7 +166,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       const { session, second, runs } = await attachBetweenConnections(true);
       await waitFor("the commit's row", () => runs.rows.get("r101") === "c");
       await sleep(QUIET_MS);
-      expect([second.reconnects(), second.throws(), runs.stales]).toEqual([0, 0, 0]);
+      expect([second.reconnects(), second.throws(), runs.rereads]).toEqual([0, 0, 0]);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
     },
     CASE_MS,
@@ -225,7 +225,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
   );
 
   it(
-    "unlogged churn: 20 Bumps give one stale(), 20 more during its re-read give none, and a seed at the floor gives none",
+    "unlogged churn: 20 Bumps give one read, 20 more during its re-read give none, and a seed at the floor gives none",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session);
@@ -237,18 +237,18 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.bump("live", ["queue"], 20);
       await waitFor("the 40 frames", () => changedFrames(page) === 40);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(1);
+      expect(queue.rereads).toBe(1);
       paused.release();
       await waitFor("the re-read's seed", () => queue.seeds === 1);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(1);
+      expect(queue.rereads).toBe(1);
       expect((await session.state()).reads).toEqual({ queue: 2 });
     },
     CASE_MS,
   );
 
   it(
-    "unlogged churn: a re-read's seed below the post-burst floor gives exactly one more stale() after coalesceMs",
+    "unlogged churn: a re-read's seed below the post-burst floor gives exactly one more read after coalesceMs",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session);
@@ -263,8 +263,8 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       paused.release();
       await waitFor("the second re-read's seed", () => queue.seeds === 2);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(2);
-      expect((queue.staleAt[1] ?? 0) - releasedAt).toBeGreaterThanOrEqual(45);
+      expect(queue.rereads).toBe(2);
+      expect((queue.rereadAt[1] ?? 0) - releasedAt).toBeGreaterThanOrEqual(45);
     },
     CASE_MS,
   );
@@ -286,14 +286,14 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       paused.release();
       await waitFor("the retry's seed", () => queue.seeds === 1);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(2);
-      expect((queue.staleAt[1] ?? 0) - releasedAt).toBeGreaterThanOrEqual(490);
+      expect(queue.rereads).toBe(2);
+      expect((queue.rereadAt[1] ?? 0) - releasedAt).toBeGreaterThanOrEqual(490);
     },
     CASE_MS,
   );
 
   it(
-    "re-read in flight: an unlogged source's epoch change then 20 Bumps give one stale(), and a seed at the last Bump's floor gives none",
+    "re-read in flight: an unlogged source's epoch change then 20 Bumps give one read, and a seed at the last Bump's floor gives none",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session);
@@ -305,17 +305,17 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.bump("live", ["queue"], 20);
       await waitFor("the 20 frames", () => changedFrames(page) === 20);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(1);
+      expect(queue.rereads).toBe(1);
       paused.release();
       await waitFor("the re-read's seed", () => queue.seeds === 1);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(1);
+      expect(queue.rereads).toBe(1);
     },
     CASE_MS,
   );
 
   it(
-    "re-read in flight: an unlogged source's epoch change then 20 Bumps, and a seed below their floor gives one more stale()",
+    "re-read in flight: an unlogged source's epoch change then 20 Bumps, and a seed below their floor gives one more read",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session);
@@ -327,17 +327,17 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.bump("live", ["queue"], 20);
       await waitFor("the 20 frames", () => changedFrames(page) === 20);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(1);
+      expect(queue.rereads).toBe(1);
       paused.release();
       await waitFor("the second re-read's seed", () => queue.seeds === 2);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(2);
+      expect(queue.rereads).toBe(2);
     },
     CASE_MS,
   );
 
   it(
-    "re-read in flight: a full answer then 20 changed frames give one stale(), and a seed below the raised floor gives one catch-up from the seed",
+    "re-read in flight: a full answer then 20 changed frames give one read, and a seed below the raised floor gives one catch-up from the seed",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
       const page = open(session);
@@ -354,12 +354,12 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.commit("store", [{ kind: "runs", key: "r2", value: "b" }]);
       await waitFor("the 21 frames", () => changedFrames(page) === 21);
       await sleep(QUIET_MS);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "full"]]);
       paused.release();
       await waitFor("the caught-up row", () => runs.rows.get("r2") === "b");
       await sleep(QUIET_MS);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       expect(await queries(session)).toEqual([
         ["store", 100, ["runs"], "full"],
         ["store", 101, ["runs"], "rows"],
@@ -369,7 +369,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
   );
 
   it(
-    "re-read in flight: a rejected re-read with frames meanwhile gives one retry stale() when its 500 ms wait ends",
+    "re-read in flight: a rejected re-read with frames meanwhile gives one retry read when its 500 ms wait ends",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session, { failedRead: "reject", random: () => 1 });
@@ -385,8 +385,8 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       paused.release();
       await waitFor("the retry's seed", () => queue.seeds === 1);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(2);
-      expect((queue.staleAt[1] ?? 0) - releasedAt).toBeGreaterThanOrEqual(490);
+      expect(queue.rereads).toBe(2);
+      expect((queue.rereadAt[1] ?? 0) - releasedAt).toBeGreaterThanOrEqual(490);
     },
     CASE_MS,
   );
@@ -402,18 +402,18 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.bump("live", ["queue"]);
       await waitFor("the failed re-read", async () => (await session.state()).reads["queue"] === 2);
       await sleep(1500);
-      expect(queue.stales).toBe(1);
+      expect(queue.rereads).toBe(1);
       await session.drop(true);
       await waitFor("the re-read's seed", () => queue.seeds === 1);
       await sleep(QUIET_MS);
-      expect(queue.stales).toBe(2);
+      expect(queue.rereads).toBe(2);
       expect(listenings(page)).toBe(2);
       expect((await session.state()).sources[0]?.floors).toEqual({ queue: 8 });
     },
     CASE_MS,
   );
 
-  it("failed re-read backs off: under a Bump every 10 ms for 10 s, 5 stale() calls at 0.999 and at most 6 at 0.5, rejected or resolved with no seed", async () => {
+  it("failed re-read backs off: under a Bump every 10 ms for 10 s, 5 reads at 0.999 and at most 6 at 0.5, rejected or resolved with no seed", async () => {
     async function run(random: number, failedRead: "reject" | "resolve"): Promise<number> {
       const session = await createFeedSession(fixtureUrl(), [LIVE]);
       const page = open(session, { failedRead, random: () => random });
@@ -422,7 +422,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await session.readFail(100, "unavailable", "queue");
       await session.churn("live", ["queue"], 10, 10_000);
       await sleep(10_300);
-      return queue.stales;
+      return queue.rereads;
     }
     const counts = await Promise.all([
       run(0.999, "reject"),
@@ -436,53 +436,6 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       expect(n).toBeLessThanOrEqual(6);
     }
   }, 40_000);
-
-  it(
-    "one end condition: a screen's own seed below the floor during a re-read starts nothing until it settles, then one more stale() after coalesceMs",
-    async () => {
-      const session = await createFeedSession(fixtureUrl(), [LIVE]);
-      const page = open(session);
-      const queue = await page.watch("queue");
-      await waitFor("the listening frame", () => listenings(page) === 1);
-      const paused = page.pause(queue, "settle");
-      await session.bump("live", ["queue"]);
-      await paused.reached;
-      const screen = await readOrThrow(session, "queue");
-      await session.bump("live", ["queue"], 2);
-      await waitFor("the 3 frames", () => changedFrames(page) === 3);
-      queue.subscription.seed(screen.headers);
-      await sleep(QUIET_MS);
-      expect(queue.stales).toBe(1);
-      const releasedAt = performance.now();
-      paused.release();
-      await waitFor("the second re-read's seed", () => queue.seeds === 2);
-      await sleep(QUIET_MS);
-      expect(queue.stales).toBe(2);
-      expect((queue.staleAt[1] ?? 0) - releasedAt).toBeGreaterThanOrEqual(45);
-    },
-    CASE_MS,
-  );
-
-  it(
-    "one end condition: a screen's own seed at the floor during a re-read gives none at the settling",
-    async () => {
-      const session = await createFeedSession(fixtureUrl(), [LIVE]);
-      const page = open(session);
-      const queue = await page.watch("queue");
-      await waitFor("the listening frame", () => listenings(page) === 1);
-      const paused = page.pause(queue, "settle");
-      await session.bump("live", ["queue"]);
-      await paused.reached;
-      await session.bump("live", ["queue"], 2);
-      await waitFor("the 3 frames", () => changedFrames(page) === 3);
-      await page.reread(queue);
-      paused.release();
-      await sleep(QUIET_MS);
-      expect(queue.stales).toBe(1);
-      expect((await session.state()).reads).toEqual({ queue: 3 });
-    },
-    CASE_MS,
-  );
 
   it(
     "rules: subscriptions of one kind seeded at 100 and 200 both show the commit at 150 after one catch-up from 100",
@@ -504,7 +457,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       );
       await sleep(QUIET_MS);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect([atList.stales, atDetail.stales]).toEqual([0, 0]);
+      expect([atList.rereads, atDetail.rereads]).toEqual([0, 0]);
     },
     CASE_MS,
   );
@@ -534,7 +487,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       expect(state.queries.map((q) => [q.epoch, q.since, q.kinds])).toEqual([
         [epoch, 50, ["budgets"]],
       ]);
-      expect([runs.stales, budgets.stales]).toEqual([2, 1]);
+      expect([runs.rereads, budgets.rereads]).toEqual([2, 1]);
     },
     CASE_MS,
   );
@@ -555,7 +508,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
         ["store", 100, ["runs"], "maintenance"],
         ["store", 100, ["runs"], "rows"],
       ]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );
@@ -600,7 +553,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's recovery paths over a Sha
       await waitFor("the re-read", () => runs.seeds === 1);
       // Past the end of the wait the reopen replaced: no catch-up of the old epoch follows.
       await sleep(3500);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "maintenance"]]);
     },
     CASE_MS,
@@ -639,7 +592,7 @@ describe.skipIf(!fixture)("the feed's recovery paths on the per-tab fallback", (
       expect(listenings(page)).toBe(1);
       expect(hellos(page)).toHaveLength(2);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );

@@ -53,8 +53,11 @@ describe("createFeed", () => {
 
   it("refuses to watch an undeclared kind, naming it", () => {
     const feed = createFeed(base);
-    const sink = { stale: () => Promise.resolve() };
-    expect(() => feed.watch("constructor", sink, new Headers())).toThrow(
+    const sink = {
+      read: () => Promise.resolve(),
+      clear: () => undefined,
+    };
+    expect(() => feed.watch("constructor", sink)).toThrow(
       new RangeError('createFeed: kind "constructor" is not declared'),
     );
   });

@@ -90,7 +90,7 @@ headerStatus.connection(connectionOf(attachment.state(), lostAt).state);
 
 ### The change feed (`@cplieger/sse/feed`)
 
-The `./feed` entry keeps a tab's stores current from the server's `changed` and `listening` frames ([the feed](https://github.com/cplieger/go/blob/main/sse/feedwire/README.md)). Every store is read once in full, its response's `Feed-Position` header seeds its subscription, and from then on each frame either says nothing that store has not seen, or names the kinds to catch up from the store's position. A source whose log the server keeps answers a catch-up with rows; any other kind is read again in full.
+The `./feed` entry keeps a tab's stores current from the server's `changed` and `listening` frames ([the feed](https://github.com/cplieger/go/blob/main/sse/feedwire/README.md)). Every store is read in full through its sink's `read`, which the feed calls, and the lowest `Feed-Position` among that read's responses is the store's position; from then on each frame either says nothing that store has not seen, or names the kinds to catch up from the store's position. A source whose log the server keeps answers a catch-up with rows; any other kind is read again in full.
 
 ```ts
 import { createFeed } from "@cplieger/sse/feed";
@@ -117,14 +117,23 @@ const feed = createFeed({
   },
 });
 
-const res = await readBudgets();
-const sub = feed.watch("budgets", budgetsSink, res.headers);
+const sub = feed.watch("budgets", {
+  read: (seed, signal) => readBudgetPages({ signal, onPage: (res) => seed(res.headers) }),
+  clear: () => budgets.clear(),
+  upsert: (rows) => budgets.upsert(rows),
+  remove: (keys) => budgets.remove(keys),
+});
+retryButton.onclick = () => {
+  sub.reread();
+};
 ```
 
 - `feedVersion` is the feed format the app was built for, the server's `feedwire.Version`. `createFeed` throws `FeedVersionMismatch`, naming both numbers, when it is not this package's, so a build that pairs a frame encoder and a parser of different formats fails its first test that creates a feed.
-- `catchUp` sends one catch-up request for `{ source, epoch, since, kinds }` and resolves to `{ ok: true, answer }` with the changed rows, or `{ ok: false, failure }`, where `failure` is `"retry"` for a request that may succeed if sent again and `"refused"` otherwise. The feed aborts its signal once every subscription in the request has stopped.
+- `catchUp` sends one catch-up request for `{ source, epoch, since, kinds }` and resolves to `{ ok: true, answer }` with the changed rows, or `{ ok: false, failure }`, where `failure` is `"retry"` for a request that may succeed if sent again and `"refused"` otherwise. The feed aborts its signal once every subscription the request still answers has stopped, or the connection's view no longer holds its source.
 - `stream` attaches the tab before `createFeed` returns, to the `SharedWorker` at `worker` with `path` in its query, or to the tab's own stream at `path` where there is no `SharedWorker`; `feed.attachment` is that `TabAttachment`, and `null` with `reconnect`. `path` must be root-relative, or `createFeed` throws a `RangeError`. `worker` is the served URL of the `@cplieger/sse/feed/worker` entry, resolved against the document's base URL; `createFeed` throws a `RangeError` for one that is not a URL, has a fragment or already has a `stream` parameter, which webbundle never writes, and `type` (default `"classic"`) is how it loads; a dev server that serves the entry as ESM needs `"module"`. `onLifecycle` receives the tab's lifecycle records, from the shared stream or the tab's own: the `state` records that set `lostAt` for the [connection state](#connection-state), and `auth_lost` when the server no longer takes the credential.
-- A sink's `stale()` re-reads in full, calls `sub.seed(headers)` with that read's headers before its promise settles, and returns the promise. A read that settles with no seed backs off on the stream's reconnect curve (`timing` and `random` take the stream's). A sink that shows a loading skeleton during that read wraps it in `@cplieger/ui/skeleton`'s `skeletonTiming` itself.
+- Every read is the feed's: `watch` starts the first through `sink.read` before it returns, a frame that calls for one starts a re-read, and a screen's Retry calls `sub.reread()`, which does nothing while a read is in flight. `read(seed, signal)` reads the kind in full, calls `seed` with each response's headers, every page's for a paged read, before its promise settles, and returns the promise. The read is positioned at its lowest seed; seeds on two epochs read it again, and a page with no position leaves it with none. A read that rejects, throws or settles with no seed has failed and backs off on the stream's reconnect curve (`timing` and `random` take the stream's). A sink that shows a loading skeleton during a read wraps it in `@cplieger/ui/skeleton`'s `skeletonTiming` itself.
+- A paged read pages by keyset (each page starts after the previous page's last key) or over a stable snapshot, or restarts an offset traversal when the collection changes during it: offset pages can skip a key that a deletion shifts. The sink stages pages by key, replaces the rows it shows only after the read succeeded with `signal` not aborted, and passes `signal` to its requests. Its keyed `upsert` and `remove` tolerate a repeat delivery of a row, since a later page may already hold a change a catch-up then delivers.
+- `clear()` drops every row the sink shows. The feed calls it, and aborts the source's reads, when a connection's `listening` frame omits the sink's source: the person's view no longer holds it. The next frame that names the source reads each of its subscriptions in full.
 - `feed.onDelivered(listener)` is called after each frame the feed took, on whichever path it arrived, with the frame itself, and returns the unsubscribe. A frame `onFrame` threw on or returned `false` for never reaches it, and a listener that throws is reported with `reportError`.
 - `onWire` gets every `listening` frame's `wire`, in any feed format. A `listening` frame of another feed format stops the feed applying frames until one of its own format arrives, with no read and no reconnect, so the page shows its reload banner instead of reading in a loop.
 

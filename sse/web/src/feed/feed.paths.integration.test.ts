@@ -39,7 +39,7 @@ function sharedRows(supported: boolean): void {
       await waitFor("the commit's row", () => runs.rows.get("r1") === "a");
       await sleep(QUIET_MS);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
       expect(page.attachment.mode()).toBe(supported ? "worker" : "fallback");
     },
     CASE_MS,
@@ -56,7 +56,7 @@ function sharedRows(supported: boolean): void {
       await waitFor("the listening frame", () => listenings(page) === 1);
       await sleep(QUIET_MS);
       expect(await queries(session)).toEqual([]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );
@@ -77,7 +77,7 @@ function sharedRows(supported: boolean): void {
       await sleep(QUIET_MS);
       expect(hellos(page).at(-1)?.verdict).toBe("gap_floor");
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect([runs.stales, budgets.stales]).toEqual([0, 0]);
+      expect([runs.rereads, budgets.rereads]).toEqual([0, 0]);
     },
     CASE_MS,
   );
@@ -98,7 +98,7 @@ function sharedRows(supported: boolean): void {
       await waitFor("the commit's row", () => runs.rows.get("r1") === "a");
       await sleep(QUIET_MS);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );
@@ -120,7 +120,7 @@ function sharedRows(supported: boolean): void {
       await waitFor("the commit's row", () => runs.rows.get("r1") === "a");
       await sleep(QUIET_MS);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );
@@ -163,7 +163,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       await sleep(QUIET_MS);
       expect(runs.rows.get("r1")).toBe("a");
       expect(await queries(session)).toEqual([]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );
@@ -180,7 +180,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       await sleep(QUIET_MS);
       expect(hellos(page).at(-1)?.resumed).toBe(true);
       expect(await queries(session)).toEqual([]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );
@@ -196,8 +196,8 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       page.send({ type: "test:silence" });
       const silencedAt = performance.now();
       await session.commit("store", [{ kind: "runs", key: "r1", value: "a" }]);
-      // The second kind's fresh read passes the commit, so a catch-up from the highest
-      // watermark would miss the first kind's row.
+      // The second kind's Retry passes the commit, so a catch-up from the highest watermark
+      // would miss the first kind's row.
       await page.reread(budgets);
       await waitFor("the commit's row", () => runs.rows.get("r1") === "a");
       const shownAfterMs = performance.now() - silencedAt;
@@ -208,14 +208,14 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       expect(page.frames.filter((f) => f.type === "changed")).toEqual([]);
       expect(shownAfterMs).toBeLessThan(WATCHDOG_MS + 3000);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect([runs.stales, budgets.stales]).toEqual([0, 0]);
+      expect([runs.rereads, budgets.rereads]).toEqual([0, 1]);
       expect((await session.state()).reads).toEqual({ runs: 1, budgets: 2 });
     },
     CASE_MS,
   );
 
   it(
-    "epoch change across connections: an epoch_changed hello stales each subscription once and their re-reads send nothing more",
+    "epoch change across connections: an epoch_changed hello reads each subscription again once and their re-reads send nothing more",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
       const page = open(session);
@@ -226,7 +226,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       await waitFor("both re-reads", () => runs.seeds === 1 && budgets.seeds === 1);
       await sleep(QUIET_MS);
       expect(hellos(page).at(-1)?.verdict).toBe("epoch_changed");
-      expect([runs.stales, budgets.stales]).toEqual([1, 1]);
+      expect([runs.rereads, budgets.rereads]).toEqual([1, 1]);
       expect(await queries(session)).toEqual([]);
       expect((await session.state()).reads).toEqual({ runs: 2, budgets: 2 });
     },
@@ -234,7 +234,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
   );
 
   it(
-    "reopen: one source's subscriptions are staled once, another's keep their watermarks, and the next frame is caught up",
+    "reopen: one source's subscriptions are read again once, another's keep their watermarks, and the next frame is caught up",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE, ACCOUNTS]);
       const page = open(session);
@@ -251,7 +251,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       await session.commit("accounts", [{ kind: "users", key: "u1", value: "b" }]);
       await waitFor("the other source's row", () => users.rows.get("u1") === "b");
       await sleep(QUIET_MS);
-      expect([runs.stales, users.stales]).toEqual([1, 0]);
+      expect([runs.rereads, users.rereads]).toEqual([1, 0]);
       expect(await queries(session)).toEqual([
         ["store", 50, ["runs"], "rows"],
         ["accounts", 10, ["users"], "rows"],
@@ -261,7 +261,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
   );
 
   it(
-    "seed on another epoch: an older seed received after the reopen's frame is staled once and its re-read is covered",
+    "seed on another epoch: an older seed received after the reopen's frame is read again once and its re-read is covered",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
       const page = open(session);
@@ -272,14 +272,14 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       const runs = await page.watch("runs", older);
       await waitFor("the re-read", () => runs.seeds === 1);
       await sleep(QUIET_MS);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       expect(await queries(session)).toEqual([]);
     },
     CASE_MS,
   );
 
   it(
-    "seed on another epoch: a newer seed received before the frame is staled once, its re-read waits and the frame covers it",
+    "seed on another epoch: a newer seed received before the frame is read again once, its re-read waits and the frame covers it",
     async () => {
       const session = await createFeedSession(fixtureUrl(), [STORE]);
       const page = open(session);
@@ -290,11 +290,11 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       const runs = await page.watch("runs");
       await waitFor("the re-read", () => runs.seeds === 1);
       await sleep(QUIET_MS);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       await session.release();
       await waitFor("the replayed reopen frame", () => listenings(page) >= 3);
       await sleep(QUIET_MS);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       expect(await queries(session)).toEqual([]);
       expect((await session.state()).reads).toEqual({ runs: 2 });
     },
@@ -317,11 +317,11 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       await session.changesHold(false);
       await waitFor("the re-read", () => runs.seeds === 1);
       await sleep(QUIET_MS);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       await session.release();
       await waitFor("the replayed reopen frame", () => listenings(page) >= 3);
       await sleep(QUIET_MS);
-      expect(runs.stales).toBe(1);
+      expect(runs.rereads).toBe(1);
       expect(runs.rows.get("r1")).toBe("a");
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "full"]]);
     },
@@ -342,11 +342,11 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       await session.startSource("accounts");
       const users = await page.watch("users");
       await sleep(QUIET_MS);
-      expect(users.stales).toBe(0);
+      expect(users.rereads).toBe(0);
       await session.release();
       await waitFor("the start's frame", () => listenings(page) >= 3);
       await sleep(QUIET_MS);
-      expect(users.stales).toBe(0);
+      expect(users.rereads).toBe(0);
       expect(await queries(session)).toEqual([]);
       await session.commit("accounts", [{ kind: "users", key: "u1", value: "b" }]);
       await waitFor("the new source's row", () => users.rows.get("u1") === "b");
@@ -368,7 +368,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed's path table over a SharedW
       await session.startSource("accounts");
       await waitFor("the re-read", () => users.seeds === 1);
       await sleep(QUIET_MS);
-      expect(users.stales).toBe(1);
+      expect(users.rereads).toBe(1);
       expect(await queries(session)).toEqual([]);
     },
     CASE_MS,

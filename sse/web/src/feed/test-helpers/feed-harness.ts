@@ -8,6 +8,7 @@ import type {
   Feed,
   FeedOptions,
   FeedSink,
+  Subscription,
 } from "../types.js";
 import { FEED_VERSION } from "../version.js";
 import { encodeChanged, encodeListening, formatPosition } from "./wire-encode.js";
@@ -93,13 +94,17 @@ interface CatchUpCall {
   fail(failure: CatchUpFailure): Promise<void>;
 }
 
-/** One `stale()` read, settled by the test: `resolve` without a seed is a failed read. */
-interface Read {
+/** One `read` call, which the test seeds and settles in any order: `resolve` without a seed is a failed read. */
+export interface Read {
+  seed(headers: Headers): void;
+  readonly signal: AbortSignal;
   resolve(): void;
   reject(e: unknown): void;
+  /** Seeds each of `pages` in order, resolves, and lets the feed settle the read. */
+  answer(...pages: readonly Headers[]): Promise<void>;
 }
 
-/** A sink that records every call; each `stale()` returns a read the test settles. */
+/** A sink that records every call (`read`, `upsert`, `remove`, `clear`); each `read` returns a read the test settles. */
 export interface RecordingSink extends FeedSink<Row> {
   readonly log: string[];
   readonly reads: Read[];
@@ -119,16 +124,29 @@ export function sink(
     reads,
     upserted,
     removed,
-    stale() {
-      log.push("stale");
+    read(seed, signal) {
+      log.push("read");
       const d = deferred<undefined>();
-      reads.push({
+      const read: Read = {
+        seed,
+        signal,
         resolve: () => {
           d.resolve(undefined);
         },
         reject: d.reject,
-      });
+        async answer(...pages) {
+          for (const p of pages) {
+            seed(p);
+          }
+          d.resolve(undefined);
+          await settle();
+        },
+      };
+      reads.push(read);
       return d.promise;
+    },
+    clear() {
+      log.push("clear");
     },
   };
   if (opts.remove !== false) {
@@ -146,9 +164,34 @@ export function sink(
   return s;
 }
 
-/** A sink whose every `stale()` fails at once; `times` holds the fake clock at each call. */
+/** The newest read `s` was asked for. */
+export function lastRead(s: RecordingSink): Read {
+  const r = s.reads.at(-1);
+  if (r === undefined) {
+    throw new Error("the sink was asked for no read");
+  }
+  return r;
+}
+
+/** Watches `kind` and answers its first read with `pages`, as a screen's first load does. */
+export async function watchAt(
+  feed: Feed<Rows>,
+  kind: string,
+  s: RecordingSink,
+  ...pages: readonly Headers[]
+): Promise<Subscription> {
+  const sub = feed.watch(kind, s);
+  await lastRead(s).answer(...pages);
+  return sub;
+}
+
+/**
+ * A sink whose every `read` fails at once, or every read after a first that seeds `first`;
+ * `times` holds the fake clock at each call.
+ */
 export function failingSink(
   how: "reject" | "noseed" = "reject",
+  first?: Headers,
 ): FeedSink<Row> & { readonly times: number[] } {
   const times: number[] = [];
   return {
@@ -156,9 +199,16 @@ export function failingSink(
     upsert() {
       // Rows are not this sink's subject.
     },
-    stale() {
+    read(seed) {
       times.push(Date.now());
+      if (first !== undefined && times.length === 1) {
+        seed(first);
+        return Promise.resolve();
+      }
       return how === "reject" ? Promise.reject(new Error("read failed")) : Promise.resolve();
+    },
+    clear() {
+      // Rows are not this sink's subject.
     },
   };
 }

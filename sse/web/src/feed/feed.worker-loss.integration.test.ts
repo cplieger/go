@@ -48,7 +48,7 @@ describe.skipIf(!fixture || !sharedWorker)("the feed when its worker is lost", (
       ]);
       expect(page.frames.filter((f) => f.type === "changed")).toEqual([]);
       expect(await queries(session)).toEqual([["store", 100, ["runs"], "rows"]]);
-      expect(runs.stales).toBe(0);
+      expect(runs.rereads).toBe(0);
     },
     CASE_MS,
   );

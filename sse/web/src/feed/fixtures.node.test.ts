@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Frame } from "../stream.js";
-import { advance, harness, listening, position, sink } from "./test-helpers/feed-harness.js";
+import {
+  advance,
+  harness,
+  listening,
+  position,
+  sink,
+  watchAt,
+} from "./test-helpers/feed-harness.js";
 import type { Harness, RecordingSink } from "./test-helpers/feed-harness.js";
 import { encodeChanged, encodeListening, formatPosition } from "./test-helpers/wire-encode.js";
 import { retainListening } from "./retain.js";
@@ -216,26 +223,26 @@ describe("feed fixtures through createFeed, with the set's declared kinds", () =
   const every = (epochOf: (source: string) => string): Frame =>
     listening(declaredSources.map((source) => ({ source, epoch: epochOf(source), floors: {} })));
 
-  // One subscription per declared kind, seeded at `rev` on its source's `epochOf`.
-  function watchAll(
+  // One subscription per declared kind, its first read at `rev` on its source's `epochOf`.
+  async function watchAll(
     h: Harness,
     epochOf: (source: string) => string,
     rev: number,
-  ): Map<string, RecordingSink> {
+  ): Promise<Map<string, RecordingSink>> {
     const sinks = new Map<string, RecordingSink>();
     for (const [kind, source] of Object.entries(kinds)) {
       const s = sink();
-      h.feed.watch(kind, s, position([source, epochOf(source), rev]));
+      await watchAt(h.feed, kind, s, position([source, epochOf(source), rev]));
       sinks.set(kind, s);
     }
     return sinks;
   }
 
-  // The kinds a frame moved: those a catch-up asked for and those whose sink was staled.
+  // The kinds a frame moved: those a catch-up asked for and those whose sink was read again.
   function acted(h: Harness, sinks: ReadonlyMap<string, RecordingSink>): string[] {
     const asked = h.calls.flatMap((c) => c.q.kinds);
-    const staled = [...sinks].filter(([, s]) => s.log.includes("stale")).map(([k]) => k);
-    return [...new Set([...asked, ...staled])].sort();
+    const reread = [...sinks].filter(([, s]) => s.reads.length > 1).map(([k]) => k);
+    return [...new Set([...asked, ...reread])].sort();
   }
 
   it.each(cases.changed.filter((c) => c.valid))(
@@ -245,7 +252,7 @@ describe("feed fixtures through createFeed, with the set's declared kinds", () =
       const h = harness({ kinds, logged });
       const epochOf = (source: string): string => (source === d.source ? d.epoch : UNNAMED);
       h.feed.onFrame(every(epochOf));
-      const sinks = watchAll(h, epochOf, d.rev - 1);
+      const sinks = await watchAll(h, epochOf, d.rev - 1);
       expect(() => h.feed.onFrame(frameOf("changed", c))).not.toThrow();
       await advance(1_000);
       expect(acted(h, sinks)).toEqual(d.kinds.filter((k) => sourceOf(k) === d.source).sort());
@@ -260,7 +267,7 @@ describe("feed fixtures through createFeed, with the set's declared kinds", () =
       const h = harness({ kinds, logged });
       const epochOf = (source: string): string =>
         d.sources.find((s) => s.source === source)?.epoch ?? UNNAMED;
-      const sinks = watchAll(h, epochOf, 0);
+      const sinks = await watchAll(h, epochOf, 0);
       expect(() => h.feed.onFrame(frameOf("listening", c))).not.toThrow();
       await advance(1_000);
       const want = d.sources.flatMap((s) =>
@@ -277,7 +284,7 @@ describe("feed fixtures through createFeed, with the set's declared kinds", () =
     async (c) => {
       const h = harness({ kinds, logged });
       h.feed.onFrame(every(() => UNNAMED));
-      const sinks = watchAll(h, () => UNNAMED, 0);
+      const sinks = await watchAll(h, () => UNNAMED, 0);
       expect(() => h.feed.onFrame(frameOf("listening", c))).not.toThrow();
       for (const source of declaredSources) {
         const named = Object.keys(kinds)

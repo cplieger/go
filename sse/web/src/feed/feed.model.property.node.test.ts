@@ -8,6 +8,7 @@ import {
   listening,
   position,
   sink,
+  watchAt,
 } from "./test-helpers/feed-harness.js";
 import { type ModelKind, ModelWorld } from "./test-helpers/model-server.js";
 
@@ -54,7 +55,7 @@ const opArb: fc.Arbitrary<Op> = fc.oneof(
         "runs",
         "settings",
       ),
-      key: fc.constantFrom("a", "b", "c"),
+      key: fc.constantFrom("a", "b", "c", "d"),
       del: fc.nat(3).map((n) => n === 0),
     }),
   },
@@ -171,7 +172,7 @@ describe("the feed against a model server", () => {
     );
   });
 
-  it("a screen's older read answered during a catch-up loses no change", async () => {
+  it("a reread answered during a catch-up loses no change", async () => {
     const ops: readonly Op[] = [
       { op: "answer", pick: 1352270679 },
       { op: "refresh", pick: 0 },
@@ -219,7 +220,7 @@ describe("bursts", () => {
     const h = harness();
     const s = sink();
     h.feed.onFrame(listening([{ source: "store", epoch: E1, floors: { runs: 100 } }]));
-    h.feed.watch("runs", s, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", s, position(["store", E1, 100]));
     for (let rev = 101; rev <= 150; rev++) {
       h.feed.onFrame(changed("store", E1, rev, ["runs"]));
     }
@@ -230,6 +231,6 @@ describe("bursts", () => {
     await h.calls[0]?.answer({ rev: 150, upserts: { runs: [{ id: "r1" }] } });
     await advance(1_000);
     expect(h.calls).toHaveLength(1);
-    expect(s.log).toEqual(["upsert r1"]);
+    expect(s.log).toEqual(["read", "upsert r1"]);
   });
 });

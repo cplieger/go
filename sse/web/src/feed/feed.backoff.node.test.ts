@@ -13,6 +13,7 @@ import {
   position,
   settle,
   sink,
+  watchAt,
 } from "./test-helpers/feed-harness.js";
 import type { Harness } from "./test-helpers/feed-harness.js";
 
@@ -33,10 +34,10 @@ const store = (floors: Readonly<Record<string, number>>, epoch = E1) =>
 // setTimeout truncates its delay to an integer (WebIDL `long`), and the fake clock does the same.
 const fired = (ms: readonly number[]): number[] => ms.map(Math.trunc);
 
-/** A queue subscription staled at 0 by an other-epoch seed, then a Bump every 10 ms until `to`. */
+/** A queue subscription whose first read at 0 fails, then a Bump every 10 ms until `to`. */
 async function churn(h: Harness, s: ReturnType<typeof failingSink>, to: number): Promise<void> {
   h.feed.onFrame(live({ queue: 10 }));
-  h.feed.watch("queue", s, position(["live", E2, 10]));
+  h.feed.watch("queue", s);
   await bumper(h.feed, "queue", "live", E1)(to);
 }
 
@@ -54,8 +55,8 @@ function reconnectDelay(n: number, rand: number): number {
   return arm.ms;
 }
 
-describe("a failed re-read backs off on the reconnect curve", () => {
-  it("failed re-read backs off: random 0.999 and a Bump every 10 ms for 10 s give stale() at 0, 499.5, 1498.5, 3496.5 and 7492.5 ms", async () => {
+describe("a failed read backs off on the reconnect curve", () => {
+  it("failed read backs off: random 0.999 and a Bump every 10 ms for 10 s give a read at 0, 499.5, 1498.5, 3496.5 and 7492.5 ms", async () => {
     const h = harness({ random: () => 0.999 });
     const s = failingSink();
     await churn(h, s, 10_000);
@@ -86,11 +87,11 @@ describe("a failed re-read backs off on the reconnect curve", () => {
     expect(waits).toEqual(draws.map((r, i) => reconnectDelay(i + 1, r)));
   });
 
-  it("a listening frame during a wait gives one stale() at once and the next wait is the following step", async () => {
+  it("a listening frame during a wait gives one read at once and the next wait is the following step", async () => {
     const h = harness({ random: () => 1 });
     const s = failingSink();
     h.feed.onFrame(live({ queue: 10 }));
-    h.feed.watch("queue", s, position(["live", E2, 10]));
+    h.feed.watch("queue", s);
     const bump = bumper(h.feed, "queue", "live", E1);
     await bump(200);
     h.feed.onFrame(live({ queue: 10 }));
@@ -111,12 +112,11 @@ describe("a failed re-read backs off on the reconnect curve", () => {
     const waiting = failingSink();
     const other = sink();
     h.feed.onFrame(live({ queue: 10 }));
-    h.feed.watch("queue", waiting, position(["live", E2, 10]));
-    h.feed.watch("queue", other, position(["live", E1, 10]));
-    await settle();
+    h.feed.watch("queue", waiting);
+    await watchAt(h.feed, "queue", other, position(["live", E1, 10]));
     h.feed.onFrame(changed("live", E1, 11, ["queue"]));
     await advance(COALESCE);
-    expect(other.log).toEqual(["stale"]);
+    expect(other.log).toEqual(["read", "read"]);
     expect(waiting.times).toEqual([0]);
     await advance(450);
     expect(waiting.times).toEqual([0, 500]);
@@ -126,7 +126,7 @@ describe("a failed re-read backs off on the reconnect curve", () => {
     const h = harness({ random: () => 1 });
     const s = failingSink();
     h.feed.onFrame(live({ queue: 10 }));
-    const sub = h.feed.watch("queue", s, position(["live", E2, 10]));
+    const sub = h.feed.watch("queue", s);
     await settle();
     h.feed.onFrame(changed("live", E1, 11, ["queue"]));
     sub.stop();
@@ -134,34 +134,16 @@ describe("a failed re-read backs off on the reconnect curve", () => {
     expect(s.times).toEqual([0]);
   });
 
-  it("a seed during a wait ends it and is checked at once", async () => {
-    const h = harness({ random: () => 1 });
-    const s = sink();
-    h.feed.onFrame(store({ runs: 100 }));
-    const sub = h.feed.watch("runs", s, position(["store", E2, 10]));
-    s.reads[0]?.reject(new Error("read failed"));
-    await settle();
-    h.feed.onFrame(changed("store", E1, 120, ["runs"]));
-    sub.seed(position(["store", E1, 110]));
-    await advance(COALESCE);
-    expect(h.calls.map((c) => c.q)).toEqual([
-      { source: "store", epoch: E1, since: 110, kinds: ["runs"] },
-    ]);
-    await advance(10_000);
-    expect(s.log).toEqual(["stale"]);
-  });
-
-  it("a seed resets the count", async () => {
+  it("a read that settles with a seed resets the count", async () => {
     const h = harness({ random: () => 1 });
     const s = sink();
     h.feed.onFrame(live({ queue: 10 }));
-    const sub = h.feed.watch("queue", s, position(["live", E2, 10]));
+    h.feed.watch("queue", s);
     s.reads[0]?.reject(new Error("read failed"));
     await settle();
     await bumper(h.feed, "queue", "live", E1)(500);
     expect(s.reads).toHaveLength(2);
-    sub.seed(position(["live", E1, 900_000]));
-    s.reads[1]?.resolve();
+    await s.reads[1]?.answer(position(["live", E1, 900_000]));
     await advance(500);
     expect(s.reads).toHaveLength(2);
 
@@ -182,7 +164,7 @@ describe("rule 7: a catch-up that fails as retry", () => {
     const h = harness({ random: () => 1 });
     const s = sink();
     h.feed.onFrame(store({ runs: 150 }));
-    h.feed.watch("runs", s, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", s, position(["store", E1, 100]));
     await advance(COALESCE);
     const at: number[] = [];
     for (const wait of [500, 1_000, 2_000]) {
@@ -205,7 +187,7 @@ describe("rule 7: a catch-up that fails as retry", () => {
       })),
     );
     await h.calls[3]?.answer({ rev: 200, upserts: { runs: [{ id: "r1" }] } });
-    expect(s.log).toEqual(["upsert r1"]);
+    expect(s.log).toEqual(["read", "upsert r1"]);
 
     // The watermark is now 200, so a frame at 200 is covered.
     h.feed.onFrame(changed("store", E1, 200, ["runs"]));
@@ -225,31 +207,32 @@ describe("rule 7: a catch-up that fails as retry", () => {
   it("frames during a retry wait only mark", async () => {
     const h = harness({ random: () => 1 });
     h.feed.onFrame(store({ runs: 150 }));
-    h.feed.watch("runs", sink(), position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 100]));
     await advance(COALESCE);
     await h.calls[0]?.fail("retry");
     const unseeded = sink();
-    h.feed.watch("runs", unseeded, position());
+    await watchAt(h.feed, "runs", unseeded, position());
     for (let t = 1; t <= 49; t++) {
       await advance(10);
       h.feed.onFrame(changed("store", E1, 150 + t, ["runs"]));
     }
     expect(h.calls).toHaveLength(1);
-    expect(unseeded.log).toEqual([]);
+    expect(unseeded.log).toEqual(["read"]);
     await advance(10);
-    expect(unseeded.log).toEqual(["stale"]);
+    expect(unseeded.log).toEqual(["read", "read"]);
     expect(h.calls.map((c) => c.q)).toEqual([
       { source: "store", epoch: E1, since: 100, kinds: ["runs"] },
       { source: "store", epoch: E1, since: 100, kinds: ["runs"] },
     ]);
   });
 
-  it("a failed re-read's wait that ends inside a retry wait leaves the next stale() to the retry wait's end", async () => {
+  it("a failed re-read's wait that ends inside a retry wait leaves the next read to the retry wait's end", async () => {
     const h = harness({ random: () => 1 });
-    const unseeded = failingSink("noseed");
+    const unseeded = failingSink("noseed", position());
     h.feed.onFrame(store({ runs: 100 }));
-    h.feed.watch("runs", unseeded, position());
-    h.feed.watch("runs", sink(), position(["store", E1, 100]));
+    h.feed.watch("runs", unseeded);
+    await settle();
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 100]));
     h.feed.onFrame(changed("store", E1, 110, ["runs"]));
     // At 50 the unseeded re-read fails (its wait ends at 550) and the catch-up goes out.
     await advance(COALESCE);
@@ -259,19 +242,19 @@ describe("rule 7: a catch-up that fails as retry", () => {
     await advance(40);
     h.feed.onFrame(changed("store", E1, 120, ["runs"]));
     await advance(459);
-    expect(unseeded.times).toEqual([50]);
+    expect(unseeded.times).toEqual([0, 50]);
     expect(h.calls).toHaveLength(1);
     await advance(1);
-    expect(unseeded.times).toEqual([50, 560]);
+    expect(unseeded.times).toEqual([0, 50, 560]);
     expect(h.calls).toHaveLength(2);
     await advance(10_000);
-    expect(unseeded.times).toEqual([50, 560]);
+    expect(unseeded.times).toEqual([0, 50, 560]);
   });
 
   it("a listening frame ends a retry wait at once", async () => {
     const h = harness({ random: () => 1 });
     h.feed.onFrame(store({ runs: 150 }));
-    h.feed.watch("runs", sink(), position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 100]));
     await advance(COALESCE);
     await h.calls[0]?.fail("retry");
     await advance(50);
@@ -289,13 +272,13 @@ describe("rule 7: a catch-up that fails as retry", () => {
 
   it("a refused catch-up's re-read that fails backs off and never loops at the frame rate", async () => {
     const h = harness({ random: () => 1 });
-    const s = failingSink();
+    const s = failingSink("reject", position(["store", E1, 100]));
     h.feed.onFrame(store({ runs: 150 }));
-    h.feed.watch("runs", s, position(["store", E1, 100]));
+    h.feed.watch("runs", s);
     await advance(COALESCE);
     await h.calls[0]?.fail("refused");
     await bumper(h.feed, "runs", "store", E1)(5_000);
-    expect(s.times).toEqual([50, 550, 1_550, 3_550]);
+    expect(s.times).toEqual([0, 50, 550, 1_550, 3_550]);
     expect(h.calls).toHaveLength(1);
   });
 
@@ -304,24 +287,23 @@ describe("rule 7: a catch-up that fails as retry", () => {
     const a = sink();
     const b = sink();
     h.feed.onFrame(store({ runs: 100, budgets: 100 }));
-    const subA = h.feed.watch("runs", a, position(["store", E1, 100]));
-    const subB = h.feed.watch("budgets", b, position(["store", E1, 100]));
+    await watchAt(h.feed, "runs", a, position(["store", E1, 100]));
+    await watchAt(h.feed, "budgets", b, position(["store", E1, 100]));
     h.feed.onFrame(store({ runs: 50, budgets: 50 }, E2));
-    expect([a.log, b.log]).toEqual([["stale"], ["stale"]]);
+    expect([a.log, b.log]).toEqual([
+      ["read", "read"],
+      ["read", "read"],
+    ]);
 
-    a.reads[0]?.reject(new Error("network"));
-    subB.seed(position(["store", E2, 40]));
-    b.reads[0]?.resolve();
-    await settle();
+    a.reads[1]?.reject(new Error("network"));
+    await b.reads[1]?.answer(position(["store", E2, 40]));
     h.feed.onFrame(changed("store", E2, 60, ["budgets", "runs"]));
     await advance(COALESCE);
     await h.calls[0]?.answer({ rev: 60 });
 
     await advance(500);
-    expect(a.log).toEqual(["stale", "stale"]);
-    subA.seed(position(["store", E2, 55]));
-    a.reads[1]?.resolve();
-    await settle();
+    expect(a.log).toEqual(["read", "read", "read"]);
+    await a.reads[2]?.answer(position(["store", E2, 55]));
     await advance(COALESCE);
     expect(h.calls.map((c) => c.q)).toEqual([
       { source: "store", epoch: E2, since: 40, kinds: ["budgets"] },

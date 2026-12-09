@@ -11,6 +11,7 @@ import {
   listening,
   position,
   sink,
+  watchAt,
 } from "./test-helpers/feed-harness.js";
 import { FEED_VERSION } from "./version.js";
 import { parseListening } from "./wire.js";
@@ -250,7 +251,7 @@ describe("retainListening into a tab's feed", () => {
     });
     const h = harness();
     const runs = sink();
-    h.feed.watch("runs", runs, position(["store", E1, 10]));
+    await watchAt(h.feed, "runs", runs, position(["store", E1, 10]));
     expect(() => h.feed.onFrame(must(retained))).not.toThrow();
     await advance(1_000);
     expect(h.calls.map((c) => c.q)).toEqual([
@@ -260,13 +261,13 @@ describe("retainListening into a tab's feed", () => {
     expect(h.reconnect).not.toHaveBeenCalled();
   });
 
-  it("a tab attaching to a lost retained frame is lost track and reconnects once", () => {
+  it("a tab attaching to a lost retained frame is lost track and reconnects once", async () => {
     const lost = fold(
       listening([{ source: "store", epoch: E1, floors: { runs: 5 } }], W1),
       malformed("changed", "{"),
     );
     const h = harness();
-    h.feed.watch("runs", sink(), position(["store", E1, 10]));
+    await watchAt(h.feed, "runs", sink(), position(["store", E1, 10]));
     expect(() => h.feed.onFrame(must(lost))).toThrow();
     expect(h.reconnect).toHaveBeenCalledTimes(1);
     expect(h.wires).toEqual([W1]);
