@@ -4,6 +4,7 @@
 package wide
 
 import (
+	"encoding/json"
 	"net/http"
 	"reflect"
 
@@ -139,5 +140,27 @@ func Table() *httpwire.Table {
 				Request: reflect.TypeFor[Order](), Response: reflect.TypeFor[Counter](),
 			},
 		},
+	}
+}
+
+// Cmd is a request body the registry declares a union tagged by type: the
+// send case alone carries a wide chat id, and the post case's payload is a
+// Wide64.
+type Cmd struct {
+	Payload *json.RawMessage `json:"payload,omitempty"`
+	Type    string           `json:"type"`
+	ChatID  int64            `json:"chat_id,string,omitempty"`
+}
+
+// CmdTable answers a fresh, underived table of one row taking a Cmd.
+func CmdTable() *httpwire.Table {
+	return &httpwire.Table{
+		Catalog: httpwire.NewCatalog(),
+		Prefix:  "/api",
+		Endpoints: []httpwire.Endpoint{{
+			Name: "cmds.send", Method: http.MethodPost, Path: "/cmds", Access: public,
+			Summary: "Send a command", Description: "Runs the command and answers the counters.",
+			Request: reflect.TypeFor[Cmd](), Response: reflect.TypeFor[Counter](),
+		}},
 	}
 }

@@ -56,15 +56,7 @@ func (c *sendChecks) typeChecked(name string) bool {
 		if ti == nil {
 			return false
 		}
-		if ti.Map != nil && holds(ti.Map, walk) {
-			return true
-		}
-		for i := range ti.Fields {
-			if holds(&ti.Fields[i], walk) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(ti.graphFields(), func(f *fieldInfo) bool { return holds(f, walk) })
 	}
 	c.reaches[name] = walk(name)
 	return c.reaches[name]
@@ -95,16 +87,47 @@ func (c *sendChecks) emit(w *strings.Builder, used *usedIdents) {
 		ts := c.engine.requestForms().name(name)
 		used.typeRef(ts)
 		w.WriteString("function " + sendCheckName(name) + "(v: " + ts + "): void {\n")
-		if ti.Map != nil {
+		switch {
+		case ti.Map != nil:
 			c.value(w, ti.Map, "v", 1, used)
-		}
-		for j := range ti.Fields {
-			f := &ti.Fields[j]
-			if c.checked(f) {
-				c.value(w, f, "v[\""+tsStringLiteral(f.WireName)+"\"]", 1, used)
+		case ti.Union != nil:
+			c.unionCases(w, ti, ts, used)
+		default:
+			for j := range ti.Fields {
+				c.member(w, &ti.Fields[j], "v", 1, used)
 			}
 		}
 		w.WriteString("}\n\n")
+	}
+}
+
+// unionCases writes the check of union ti's value v, of TS type ts, per
+// case: a member only some cases carry is no property of the union type,
+// and a typed payload is a property only of its case's type.
+func (c *sendChecks) unionCases(w *strings.Builder, ti *typeInfo, ts string, used *usedIdents) {
+	w.WriteString("  switch (v[\"" + tsStringLiteral(ti.Union.tag) + "\"]) {\n")
+	for i := range ti.Union.cases {
+		uc := &ti.Union.cases[i]
+		fields := ti.caseFields(uc)[1:]
+		if !slices.ContainsFunc(fields, c.checked) {
+			continue
+		}
+		lit := "\"" + tsStringLiteral(uc.value) + "\""
+		w.WriteString("    case " + lit + ": {\n")
+		w.WriteString("      const c = v as globalThis.Extract<" + ts + ", { " + tsPropName(ti.Union.tag) + ": " + lit + " }>;\n")
+		for _, f := range fields {
+			c.member(w, f, "c", 3, used)
+		}
+		w.WriteString("      break;\n    }\n")
+	}
+	w.WriteString("  }\n")
+}
+
+// member writes the check of f, a member of object obj, at depth d, or
+// nothing when f holds no checked value.
+func (c *sendChecks) member(w *strings.Builder, f *fieldInfo, obj string, d int, used *usedIdents) {
+	if c.checked(f) {
+		c.value(w, f, obj+"[\""+tsStringLiteral(f.WireName)+"\"]", d, used)
 	}
 }
 
