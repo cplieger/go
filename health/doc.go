@@ -15,5 +15,9 @@
 // first Set that can write. One that sets its verdict only at startup makes
 // no later Set, so once the cause is fixed it needs a restart.
 //
-// The package starts no goroutine and takes no context.
+// A service with several event-driven loops hands the Status to Loops, which
+// sets it from every loop's lease.
+//
+// The package starts no goroutine. Loops.Run is the one call that takes a
+// context: it blocks in the caller's goroutine until the context ends.
 package health
