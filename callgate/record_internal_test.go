@@ -17,15 +17,17 @@ func (noRecords) Verify(context.Context, string, masked.Secret) (bool, error) {
 	return false, nil
 }
 
-// TestUncheckedCredentialNeverAdmitted: a credential whose memory was evicted
-// after its record check is checked again before it is sent, so a disabled
-// key never runs on lost memory.
+// TestUncheckedCredentialNeverAdmitted: a credential whose record check has
+// not passed, at Bind or since its memory was evicted, is checked again
+// before it is sent, so a disabled key never runs on lost memory.
 func TestUncheckedCredentialNeverAdmitted(t *testing.T) {
 	g, err := New(Config{Service: "svc", Destinations: []string{"http://svc.test/"}, Classify: func(error) Answer { return Answer{Kind: OK} }, Disables: &noRecords{}})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	b := g.Bind(masked.NewSecret("key-a"))
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	b := g.Bind(ended, masked.NewSecret("key-a"))
 	_, wait, _, err := b.admitOnce(Person, false, nil)
 	if wait == nil || err != nil {
 		t.Errorf("admitOnce of an unchecked credential = wait %v, err %v; want a wait to check its record", wait, err)

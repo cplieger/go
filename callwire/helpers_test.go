@@ -65,7 +65,7 @@ func returns(err error) func(context.Context) error {
 // bind is the zero credential's binding on a new gate for service.
 func bind(t *testing.T) *callgate.Binding {
 	t.Helper()
-	return gate(t, &callgate.Config{}).Bind(masked.Secret{})
+	return gate(t, &callgate.Config{}).Bind(t.Context(), masked.Secret{})
 }
 
 // gate is a new gate configured as cfg, which it completes with service, its

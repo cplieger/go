@@ -14,7 +14,7 @@ import (
 func TestTransientCooldown(t *testing.T) {
 	inBubble(t, "five_in_window_curve", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		var got []time.Duration
 		for range 6 {
 			cool(t, b)
@@ -32,7 +32,7 @@ func TestTransientCooldown(t *testing.T) {
 		}
 	})
 	inBubble(t, "success_keeps_the_window", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		for range 4 {
 			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
 			time.Sleep(time.Minute)
@@ -47,7 +47,7 @@ func TestTransientCooldown(t *testing.T) {
 		refusal(t, err, "upstream_cooling")
 	})
 	inBubble(t, "four_do_not_cool", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		for range 4 {
 			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseTimeout)))
 		}
@@ -56,7 +56,7 @@ func TestTransientCooldown(t *testing.T) {
 		}
 	})
 	inBubble(t, "window_slides", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		for range 4 {
 			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
 		}
@@ -68,7 +68,7 @@ func TestTransientCooldown(t *testing.T) {
 	})
 	inBubble(t, "success_ends_running_cooldown", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		cool(t, b)
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		if called, err := ran(t, b, callgate.Background); !called || err != nil {
@@ -77,7 +77,7 @@ func TestTransientCooldown(t *testing.T) {
 	})
 	inBubble(t, "reason_names_cause", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 5 {
 			_ = b.Call(t.Context(), callgate.Person, returns(transient(httpclient.CauseDNS)))
 		}
@@ -94,7 +94,7 @@ func TestTransientCooldown(t *testing.T) {
 	} {
 		inBubble(t, "reason_"+strings.ReplaceAll(want, " ", "_"), func(t *testing.T) {
 			g := newGate(t, newStore())
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			for range 5 {
 				_ = b.Call(t.Context(), callgate.Person, returns(transient(cause)))
 			}
@@ -105,7 +105,7 @@ func TestTransientCooldown(t *testing.T) {
 	}
 	inBubble(t, "reason_names_status", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 5 {
 			_ = b.Call(t.Context(), callgate.Person, returns(answer(callgate.Answer{Kind: callgate.Transient, Status: http.StatusServiceUnavailable})))
 		}

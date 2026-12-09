@@ -21,7 +21,7 @@ func pooled(t *testing.T, mods ...func(*callgate.Config)) (*callgate.Gate, *call
 	t.Helper()
 	u := &upstream{}
 	g := newGate(t, newStore(), append([]func(*callgate.Config){func(c *callgate.Config) { c.PoolOf = poolOf }}, mods...)...)
-	return g, g.Bind(secret("key-a")), g.Wrap(u), u
+	return g, g.Bind(t.Context(), secret("key-a")), g.Wrap(u), u
 }
 
 // sendOn sends one Person attempt on pool through rt and returns its error.
@@ -201,7 +201,7 @@ func TestHoldOutlivesSuccess(t *testing.T) {
 		runsOn(t, b, rt, u, "search")
 	})
 	inBubble(t, "service", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, func(context.Context) error {
 			_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Hour})))
@@ -219,7 +219,7 @@ func TestPoolHoldWithoutPoolOf(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		u := &upstream{}
 		g := newGate(t, newStore())
-		b, rt := g.Bind(secret("key-a")), g.Wrap(u)
+		b, rt := g.Bind(t.Context(), secret("key-a")), g.Wrap(u)
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{Pool: "download", RetryAfter: 2 * time.Minute})))
 		if called, err := ran(t, b, callgate.Person); !called || err != nil {
@@ -318,7 +318,7 @@ func TestLimitedWithoutEndHoldsOneMinute(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st, func(c *callgate.Config) { c.PoolOf = poolOf })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		var got []time.Duration
 		for range 3 {
 			// The message-only 403 at remaining 4000 with a reset 50 minutes
@@ -429,7 +429,7 @@ func TestGitHubRowsAsAnswers(t *testing.T) {
 	}
 	inBubble(t, "request_refused_teaches_nothing", func(t *testing.T) {
 		st := newStore()
-		b := newGate(t, st).Bind(secret("key-a"))
+		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
 		for range 5 {
 			_ = b.Call(t.Context(), callgate.Person, returns(okErr(http.StatusForbidden)))
 		}
@@ -542,7 +542,7 @@ func TestLimitJoinedWithDeadline(t *testing.T) {
 	} {
 		inBubble(t, name, func(t *testing.T) {
 			g := newGate(t, newStore())
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			start := time.Now()
 			err := run(t, g, b)
 			if _, limit := errors.AsType[*upErr](err); !limit || !errors.Is(err, context.DeadlineExceeded) {
@@ -571,7 +571,7 @@ func TestClassifyPanicClosesBody(t *testing.T) {
 					t.Error("the classifier's panic did not reach the caller")
 				}
 			}()
-			_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/missing") })
+			_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error { return fetch(ctx, client, "/missing") })
 		}()
 		if !body.closed {
 			t.Error("the response body was left open after the classifier panicked")

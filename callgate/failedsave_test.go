@@ -19,7 +19,7 @@ import (
 // on bs; the refusing call's error arrives once bs is released.
 func refuseWriting(t *testing.T, g *callgate.Gate, bs *blockingPut) <-chan error {
 	t.Helper()
-	b := g.Bind(secret("key-a"))
+	b := g.Bind(t.Context(), secret("key-a"))
 	_ = b.Call(t.Context(), callgate.Person, returns(nil))
 	bs.block.Store(true)
 	done := make(chan error, 1)
@@ -34,7 +34,7 @@ func refuseWriting(t *testing.T, g *callgate.Gate, bs *blockingPut) <-chan error
 func refuseUnsaved(t *testing.T, st *store, fault *error, mods ...func(*callgate.Config)) (*callgate.Gate, *callgate.Binding) {
 	t.Helper()
 	g := newGate(t, st, mods...)
-	b := g.Bind(secret("key-a"))
+	b := g.Bind(t.Context(), secret("key-a"))
 	_ = b.Call(t.Context(), callgate.Person, returns(nil))
 	st.fault(fault, errBusy)
 	err := b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
@@ -97,7 +97,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		st := newStore()
 		g, b := refuseUnsaved(t, st, &st.putErr)
 		for _, k := range []string{"key-b", "key-c", "key-d", "key-e"} {
-			g.Bind(secret(k))
+			g.Bind(t.Context(), secret(k))
 		}
 		called, err := ran(t, b, callgate.Person)
 		if called {
@@ -114,7 +114,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		}
 		st.fault(&st.putErr, nil)
 		restarted := newGate(t, st)
-		if called, err := ran(t, restarted.Bind(secret("key-a")), callgate.Background); !called || err != nil {
+		if called, err := ran(t, restarted.Bind(t.Context(), secret("key-a")), callgate.Background); !called || err != nil {
 			t.Errorf("after a restart: ran %v, err %v; want the unsaved block gone", called, err)
 		}
 	})
@@ -149,7 +149,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		st := newStore()
 		g, b := refuseUnsaved(t, st, &st.putErr)
 		st.fault(&st.putErr, nil)
-		next := g.Bind(secret("key-b"))
+		next := g.Bind(t.Context(), secret("key-b"))
 		if s := g.State(); s.Health != callgate.HealthOK {
 			t.Errorf("State %+v with a new key bound, want ok", s)
 		}
@@ -185,7 +185,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		if _, found := st.record(t); found {
 			t.Error("a write that ended during the Probe left its record")
 		}
-		if called, err := ran(t, g.Bind(secret("key-a")), callgate.Background); !called || err != nil {
+		if called, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Background); !called || err != nil {
 			t.Errorf("after the Probe: ran %v, err %v", called, err)
 		}
 	})
@@ -206,7 +206,7 @@ func TestFailedSaveKeepsKeyOff(t *testing.T) {
 		st.fault(&st.putErr, errBusy)
 		bs := make([]*callgate.Binding, 65)
 		for i := range bs {
-			bs[i] = g.Bind(secret(fmt.Sprintf("tok-%d", i)))
+			bs[i] = g.Bind(t.Context(), secret(fmt.Sprintf("tok-%d", i)))
 			_ = bs[i].Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		}
 		for i, b := range bs {

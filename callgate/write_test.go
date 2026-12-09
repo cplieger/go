@@ -33,7 +33,7 @@ func capped(t *testing.T, ws *writeStore, windows ...callgate.WriteWindow) (*cal
 	g := newGate(t, newStore(), func(c *callgate.Config) {
 		c.WriteCap = &callgate.WriteCap{Store: ws, Windows: windows}
 	})
-	return g.Bind(secret("key-a")), g.Wrap(u), u
+	return g.Bind(t.Context(), secret("key-a")), g.Wrap(u), u
 }
 
 // write sends one POST through rt, which the cap counts by its method.
@@ -53,7 +53,7 @@ func TestWriteCapCommitsBeforeSend(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
 		})
 		g := newGate(t, newStore(), githubWrites(ws))
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(probe)
 		for range 3 {
 			if err := write(t, b, rt); err != nil {
@@ -118,7 +118,7 @@ func TestWriteCapCountsEachWrite(t *testing.T) {
 			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 400, Window: time.Hour}}, Mutates: func(r *http.Request) bool { return r.Header.Get("X-Pool") == "write" }}
 		})
 		rt := g.Wrap(u)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		if err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error { return send(ctx, rt, http.MethodPost, "read", nil) }); err != nil {
 			t.Errorf("a POST Mutates does not mark: %v; want it sent uncounted", err)
 		}
@@ -157,7 +157,7 @@ func TestWriteCapNeverOverCounts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ws := &writeStore{}
 		g := newGate(t, newStore(), githubWrites(ws))
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(&upstream{})
 		var ok, capped atomic.Int32
 		var wg sync.WaitGroup
@@ -188,7 +188,7 @@ func TestWriteCapMinuteWindow(t *testing.T) {
 	inBubble(t, "fits_hour_not_minute", func(t *testing.T) {
 		ws := &writeStore{}
 		g := newGate(t, newStore(), githubWrites(ws))
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(&upstream{})
 		start := time.Now()
 		for i := range 60 {
@@ -319,7 +319,7 @@ func sentThenRefused(t *testing.T, first roundTripFunc) (*callgate.Binding, func
 		}
 		return resp.Body.Close()
 	}
-	return g.Bind(secret("key-a")), fn
+	return g.Bind(t.Context(), secret("key-a")), fn
 }
 
 // cut is an attempt the connection reset before any answer.
@@ -376,7 +376,7 @@ func TestRefusedRetryAfterRateLimit(t *testing.T) {
 			c.PoolOf = poolOf
 			c.TimeCap = &callgate.TimeCap{Window: time.Hour, PoolCap: map[string]time.Duration{"download": time.Second}}
 		})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := httpclient.NewRetryRoundTripper(g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if poolOf(r) != "download" {
 				return status(http.StatusOK)(r)
@@ -424,7 +424,7 @@ func TestWriteCapCountsByWriteOf(t *testing.T) {
 			g := newGate(t, newStore(), writesBy, func(c *callgate.Config) {
 				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: window}
 			})
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			u := &upstream{}
 			rt := g.Wrap(u)
 			var err error
@@ -445,7 +445,7 @@ func TestWriteCapCountsByWriteOf(t *testing.T) {
 			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: window}
 		})
 		u := &upstream{}
-		err := g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, attempt(g.Wrap(u), "", nil))
+		err := g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, attempt(g.Wrap(u), "", nil))
 		if err != nil || len(ws.writes()) != 0 {
 			t.Errorf("err %v, counted %d; want a GET sent and never counted", err, len(ws.writes()))
 		}
@@ -455,7 +455,7 @@ func TestWriteCapCountsByWriteOf(t *testing.T) {
 		g := newGate(t, newStore(), writesBy, func(c *callgate.Config) {
 			c.WriteCap = &callgate.WriteCap{Store: ws, Windows: window}
 		})
-		err := g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
+		err := g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, func(ctx context.Context) error {
 			return send(ctx, g.Wrap(&upstream{}), http.MethodPost, "", nil)
 		})
 		if err != nil || len(ws.writes()) != 1 {
@@ -469,7 +469,7 @@ func TestWriteCapCountsByWriteOf(t *testing.T) {
 		})
 		u := &upstream{}
 		rt := g.Wrap(u)
-		res := g.Bind(secret("key-a")).Act(t.Context(), callgate.Person, func(ctx context.Context) error {
+		res := g.Bind(t.Context(), secret("key-a")).Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			return sendAs(ctx, rt, http.MethodPost, "", "write", nil)
 		})
 		if res.Outcome != callgate.OutcomeOK || len(u.sends()) != 1 || len(ws.writes()) != 0 {
@@ -512,7 +512,7 @@ func TestWriteCapCoarseStoreRefuses(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) {
 			c.WriteCap = &callgate.WriteCap{Store: ss, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
 		})
-		if re := refusal(t, write(t, g.Bind(secret("key-a")), g.Wrap(&upstream{})), "write_cap_reached"); !re.Until.IsZero() {
+		if re := refusal(t, write(t, g.Bind(t.Context(), secret("key-a")), g.Wrap(&upstream{})), "write_cap_reached"); !re.Until.IsZero() {
 			t.Errorf("Until = %v, want zero: a store that still counts the oldest write gives no known moment", re.Until)
 		}
 		if ss.calls != 2 {
@@ -527,7 +527,7 @@ func TestWriteCapCoarseStoreRefuses(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) {
 			c.WriteCap = &callgate.WriteCap{Store: ss, Windows: []callgate.WriteWindow{{Limit: 2, Window: time.Hour}, {Limit: 1, Window: time.Minute}}}
 		})
-		if re := refusal(t, write(t, g.Bind(secret("key-a")), g.Wrap(&upstream{})), "write_cap_reached"); !re.Until.IsZero() {
+		if re := refusal(t, write(t, g.Bind(t.Context(), secret("key-a")), g.Wrap(&upstream{})), "write_cap_reached"); !re.Until.IsZero() {
 			t.Errorf("Until = %v, want zero: one refusing window has no known moment", re.Until)
 		}
 	})
@@ -559,6 +559,6 @@ func TestWriteCapSharedStoreUntil(t *testing.T) {
 		})
 		// The write at now-50m leaves at now+10m, but the sibling's write
 		// keeps the count level; the one at now-40m leaves at now+20m.
-		refusedUntil(t, write(t, g.Bind(secret("key-a")), g.Wrap(&upstream{})), "write_cap_reached", now.Add(20*time.Minute))
+		refusedUntil(t, write(t, g.Bind(t.Context(), secret("key-a")), g.Wrap(&upstream{})), "write_cap_reached", now.Add(20*time.Minute))
 	})
 }

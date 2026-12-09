@@ -16,7 +16,7 @@ func TestReconfigureSpacing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st, func(c *callgate.Config) { c.Spacing = 5 * time.Second })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(nil))
 		if err := g.Reconfigure(config(st, func(c *callgate.Config) { c.Spacing = 20 * time.Second })); err != nil {
 			t.Fatalf("Reconfigure: %v", err)
@@ -51,7 +51,7 @@ func TestReconfigureRefusesInvalid(t *testing.T) {
 				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 400, Window: time.Hour}}}
 			}
 			g := newGate(t, st, base)
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			_ = b.Call(t.Context(), callgate.Background, returns(nil))
 			err := g.Reconfigure(config(st, base, func(c *callgate.Config) { c.Spacing = time.Minute }, tc.mod))
 			if err == nil || !strings.Contains(err.Error(), tc.names) {
@@ -70,7 +70,7 @@ func TestReconfigureLeavesCallInFlight(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		release := make(chan struct{})
 		var (
 			wg      sync.WaitGroup
@@ -103,7 +103,7 @@ func TestReconfigureLeavesCallInFlight(t *testing.T) {
 		if _, found := st.record(t); !found {
 			t.Error("the call admitted before Reconfigure was not classified under its own Config")
 		}
-		other := g.Bind(secret("key-b"))
+		other := g.Bind(t.Context(), secret("key-b"))
 		_ = other.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		if called, err := ran(t, other, callgate.Person); !called || err != nil {
 			t.Errorf("a call after Reconfigure: ran %v, err %v; want the new classifier's OK", called, err)
