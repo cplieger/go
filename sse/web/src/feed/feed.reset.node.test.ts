@@ -340,4 +340,19 @@ describe("Feed.reset over the shared worker", () => {
       connects: 2,
     });
   });
+
+  it("a second tab's reset for the change that started a stopped stream joins its connection", async () => {
+    sf.expect({ status: 401, noBody: true, holdHeaders: true });
+    const a = tab();
+    const b = tab();
+    await flush(10);
+    sf.connections[0]?.respond();
+    await flush(10);
+    expect(host.stream().state().kind).toBe("stopped");
+    a.feed.reset("B");
+    await flush(10);
+    b.feed.reset("B");
+    await flush(10);
+    expect(sf.connections).toHaveLength(2);
+  });
 });

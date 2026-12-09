@@ -226,4 +226,24 @@ describe("a reread leaving a catch-up", () => {
       sent: [1, 2],
     });
   });
+
+  it("a reread leaving a catch-up that another change joined sends no catch-up for itself", async () => {
+    const h = harness();
+    h.feed.onFrame(store({ runs: 1 }));
+    const s = sink();
+    const sub = await watchAt(h.feed, "runs", s, position(["store", E1, 1]));
+    h.feed.onFrame(changed("store", E1, 2, ["runs"]));
+    await advance(COALESCE);
+    h.feed.onFrame(changed("store", E1, 3, ["runs"]));
+    await advance(COALESCE);
+    sub.reread();
+    const atReread = h.calls.length;
+    await lastRead(s).answer(position(["store", E1, 3]));
+    h.feed.onFrame(changed("store", E1, 4, ["runs"]));
+    await advance(COALESCE);
+    expect({ atReread, sent: h.calls.map((c) => c.q.since) }).toEqual({
+      atReread: 1,
+      sent: [1, 3],
+    });
+  });
 });

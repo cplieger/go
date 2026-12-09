@@ -300,11 +300,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
 
   function stale(sub: Sub): void {
     endWait(sub);
-    leaveFlight(sub);
     // A replaced read left running could still commit rows the new one does not vouch for.
     sub.read?.controller.abort();
     sub.watermark = null;
     sub.marked = false;
+    // After the reset above: leaving may flush the source, which must not ask for this sub.
+    leaveFlight(sub);
     const r: Read = { controller: new AbortController(), missing: false, at: null, dirty: false };
     sub.read = r;
     // A seed after the read settled or aborted folds into a read nothing reads again.
