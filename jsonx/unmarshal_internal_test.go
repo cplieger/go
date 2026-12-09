@@ -27,7 +27,7 @@ func wideObject(n int) string {
 func TestAWideObjectsFoldSetIsNotReusedBySiblings(t *testing.T) {
 	t.Parallel()
 	data := []byte(`[` + wideObject(4*maxReusedSeen) + `,{}]`)
-	b := newBounder(data, DefaultLimits())
+	b := newBounder(data, DefaultLimits(), nil)
 	if err := b.run(); err != nil {
 		t.Fatalf("run = %v, want nil", err)
 	}
@@ -41,7 +41,7 @@ func TestAWideObjectsFoldSetIsNotReusedBySiblings(t *testing.T) {
 func TestASmallObjectsFoldSetIsReusedBySiblings(t *testing.T) {
 	t.Parallel()
 	data := []byte(`[` + wideObject(maxReusedSeen) + `,{}]`)
-	b := newBounder(data, DefaultLimits())
+	b := newBounder(data, DefaultLimits(), nil)
 	if err := b.run(); err != nil {
 		t.Fatalf("run = %v, want nil", err)
 	}

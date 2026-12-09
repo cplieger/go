@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -248,30 +249,29 @@ func TestUnmarshalRefusesTrailingData(t *testing.T) {
 	}
 }
 
-// TestUnmarshalRefusesARepeatedKey pins the fold-matched duplicate rule and
-// its boundary: a repeat is per object, so two sibling objects may each carry
-// the same key.
+// TestUnmarshalRefusesARepeatedKey pins the duplicate rule's boundary: a
+// repeat is per object, so two sibling objects may each carry the same key.
 func TestUnmarshalRefusesARepeatedKey(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		body    string
+		dst     any
 		refused bool
 	}{
-		{"an exact repeat", `{"a":1,"a":2}`, true},
-		{"a case-only repeat", `{"id":1,"ID":2}`, true},
-		{"a repeat in a nested object", `{"o":{"a":1,"a":2}}`, true},
-		{"a repeat deeper than the first object", `{"o":{"p":{"a":1,"A":2}}}`, true},
-		{"a repeat inside an array element", `[{"a":1,"A":2}]`, true},
-		{"sibling objects in an array reusing a key", `[{"a":1},{"a":2}]`, false},
-		{"sibling objects in an object reusing a key", `{"x":{"a":1},"y":{"a":2}}`, false},
-		{"a key reused one level down", `{"a":{"a":1}}`, false},
-		{"three siblings reusing a key", `[{"a":1},{"a":2},{"a":3}]`, false},
+		{"an exact repeat", `{"a":1,"a":2}`, new(any), true},
+		{"a case-only repeat into a struct", `{"id":1,"ID":2}`, new(struct{ ID int }), true},
+		{"a repeat in a nested object", `{"o":{"a":1,"a":2}}`, new(any), true},
+		{"a repeat deeper than the first object", `{"o":{"p":{"a":1,"A":2}}}`, new(struct{ O struct{ P struct{ A int } } }), true},
+		{"a repeat inside an array element", `[{"a":1,"A":2}]`, new([]struct{ A int }), true},
+		{"sibling objects in an array reusing a key", `[{"a":1},{"a":2}]`, new(any), false},
+		{"sibling objects in an object reusing a key", `{"x":{"a":1},"y":{"a":2}}`, new(any), false},
+		{"a key reused one level down", `{"a":{"a":1}}`, new(any), false},
+		{"three siblings reusing a key", `[{"a":1},{"a":2},{"a":3}]`, new(any), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var got any
-			err := jsonx.Unmarshal([]byte(tc.body), &got, generous())
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, generous())
 			if refused := errors.Is(err, jsonx.ErrDuplicateKey); refused != tc.refused {
 				t.Fatalf("Unmarshal(%s) duplicate-key refusal = %v (%v), want %v", tc.body, refused, err, tc.refused)
 			}
@@ -282,6 +282,81 @@ func TestUnmarshalRefusesARepeatedKey(t *testing.T) {
 				t.Errorf("Unmarshal(%s) = %v, want nil", tc.body, err)
 			}
 		})
+	}
+}
+
+// embeddedBase is promoted into withEmbedded, so a folded name there
+// resolves to no field.
+type embeddedBase struct{ ID int }
+
+type withEmbedded struct {
+	embeddedBase
+	Env map[string]string
+}
+
+// TestUnmarshalFollowsTheDestinationForRepeatedKeys pins which repeat each
+// destination refuses: names equal under strings.EqualFold where a struct
+// takes them, since json.Unmarshal matches its fields case-insensitively;
+// exact repeats only where a map or an interface keeps each name; and the
+// folded rule wherever the walk cannot resolve the destination.
+func TestUnmarshalFollowsTheDestinationForRepeatedKeys(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		body    string
+		dst     any
+		refused bool
+	}{
+		{"case-different keys of a map field", `{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`, new(struct{ Env map[string]string }), false},
+		{"case-different names of struct fields", `{"Name":1,"name":2}`, new(struct{ Name int }), true},
+		{"an exact repeat in a map field", `{"env":{"a":"1","a":"2"}}`, new(struct{ Env map[string]string }), true},
+		{"case-different keys of a top-level map", `{"a":1,"A":2}`, new(map[string]int), false},
+		{"case-different keys of a map behind a pointer", `{"env":{"a":"1","A":"2"}}`, new(struct{ Env *map[string]string }), false},
+		{"case-different keys of an interface field", `{"extra":{"a":1,"A":2}}`, new(struct{ Extra any }), false},
+		{"case-different keys in a slice of maps", `[{"a":1,"A":2}]`, new([]map[string]int), false},
+		{"case-different names of a struct in a map", `{"x":{"Name":1,"name":2}}`, new(map[string]struct{ Name int }), true},
+		{"case-different keys of a type that decodes itself", `{"raw":{"a":1,"A":2}}`, new(struct{ Raw json.RawMessage }), true},
+		{"case-different keys of a map whose key type decodes itself", `{"::a":1,"::A":2}`, new(map[netip.Addr]int), true},
+		{"case-different keys of a member with no field", `{"drop":{"a":1,"A":2}}`, new(struct{ Keep int }), true},
+		{"integer keys equal by value", `{"1":"a","01":"b"}`, new(map[int]string), true},
+		{"float keys equal by value", `{"1":"a","1e0":"b"}`, new(map[float64]string), true},
+		{"float keys of zero and negative zero", `{"0":"a","-0":"b"}`, new(map[float64]string), true},
+		{"integer keys of different values", `{"1":"a","2":"b"}`, new(map[uint8]string), false},
+		{"case-different keys of a map with a named string key", `{"a":1,"A":2}`, new(map[jsonx.Reason]int), false},
+		{"a map field named exactly beside an embedded struct", `{"Env":{"a":"1","A":"2"}}`, new(withEmbedded), false},
+		{"a map field reached by folding beside an embedded struct", `{"env":{"a":"1","A":"2"}}`, new(withEmbedded), true},
+		{"the exact field name before a folded one", `{"a":{"x":1,"X":2}}`, new(struct {
+			M map[string]int  `json:"a"`
+			S struct{ X int } `json:"A"`
+		}), false},
+		{"the exact field name of a struct before a folded map", `{"A":{"x":1,"X":2}}`, new(struct {
+			M map[string]int  `json:"a"`
+			S struct{ X int } `json:"A"`
+		}), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := jsonx.Unmarshal([]byte(tc.body), tc.dst, generous())
+			if refused := errors.Is(err, jsonx.ErrDuplicateKey); refused != tc.refused {
+				t.Fatalf("Unmarshal(%s) duplicate-key refusal = %v (%v), want %v", tc.body, refused, err, tc.refused)
+			}
+			if !tc.refused && err != nil {
+				t.Errorf("Unmarshal(%s) = %v, want nil", tc.body, err)
+			}
+		})
+	}
+}
+
+// TestUnmarshalKeepsCaseDifferentMapKeys pins the decoded value behind the
+// map rule: both keys reach the destination, as json.Unmarshal builds them.
+func TestUnmarshalKeepsCaseDifferentMapKeys(t *testing.T) {
+	t.Parallel()
+	var got struct{ Env map[string]string }
+	if err := jsonx.Unmarshal([]byte(`{"env":{"http_proxy":"a","HTTP_PROXY":"b"}}`), &got, generous()); err != nil {
+		t.Fatalf("Unmarshal = %v, want nil", err)
+	}
+	if want := map[string]string{"http_proxy": "a", "HTTP_PROXY": "b"}; !maps.Equal(got.Env, want) {
+		t.Errorf("Env = %v, want %v", got.Env, want)
 	}
 }
 
@@ -358,7 +433,7 @@ func TestUnmarshalLeavesTheDestinationUnchangedOnEveryError(t *testing.T) {
 func TestUnmarshalLeavesANilReferenceDestinationUnchanged(t *testing.T) {
 	t.Parallel()
 	var m map[string]int
-	if err := jsonx.Unmarshal([]byte(`{"a":1,"A":2}`), &m, jsonx.Limits{}); err == nil {
+	if err := jsonx.Unmarshal([]byte(`{"a":1,"a":2}`), &m, jsonx.Limits{}); err == nil {
 		t.Fatal("Unmarshal = nil, want ErrDuplicateKey")
 	}
 	if m != nil {
@@ -534,7 +609,7 @@ func TestADuplicateKeyErrorIsBounded(t *testing.T) {
 	t.Parallel()
 	key := strings.Repeat("k", 4096)
 	body := `{"` + key + `":1,"` + strings.ToUpper(key) + `":2}`
-	err := jsonx.Unmarshal([]byte(body), new(any), generous())
+	err := jsonx.Unmarshal([]byte(body), new(struct{}), generous())
 	if !errors.Is(err, jsonx.ErrDuplicateKey) {
 		t.Fatalf("Unmarshal = %v, want ErrDuplicateKey", err)
 	}

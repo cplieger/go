@@ -29,7 +29,7 @@ func Unmarshal(data []byte, v any, lim Limits) error {
 	if len(data) > lim.MaxBytes {
 		return &LimitError{Kind: KindBytes, Limit: lim.MaxBytes}
 	}
-	if err := applyBounds(data, lim); err != nil {
+	if err := applyBounds(data, lim, dst.Type().Elem()); err != nil {
 		return err
 	}
 	// The decode runs into fresh storage and is assigned afterwards, which is
@@ -50,12 +50,12 @@ func Unmarshal(data []byte, v any, lim Limits) error {
 // alone. It runs on jsontext rather than encoding/json's own tokenizer because
 // ReadToken returns a struct: a v1 Token is an any, which allocates a Go value
 // for every string value this walk never reads.
-func applyBounds(data []byte, lim Limits) error {
-	return newBounder(data, lim).run()
+func applyBounds(data []byte, lim Limits, dst reflect.Type) error {
+	return newBounder(data, lim, dst).run()
 }
 
-func newBounder(data []byte, lim Limits) *bounder {
-	return &bounder{dec: newTokenizer(data, false), data: data, lim: lim}
+func newBounder(data []byte, lim Limits, dst reflect.Type) *bounder {
+	return &bounder{dec: newTokenizer(data, false), data: data, lim: lim, root: dst}
 }
 
 // newTokenizer allows duplicate names because the bounder's own key rule
@@ -72,7 +72,9 @@ type bounder struct {
 	// a run of small sibling containers reuses one fold set per depth level
 	// rather than allocating one per container.
 	stack []boundFrame
-	data  []byte
+	// root is the destination type of the top-level value.
+	root reflect.Type
+	data []byte
 	// text holds the last unescaped string, reused across strings.
 	text     []byte
 	lim      Limits
@@ -84,8 +86,12 @@ type bounder struct {
 
 // boundFrame is one open container's state.
 type boundFrame struct {
-	// seen holds the fold-canonicalized names of this container's members.
-	seen       map[string]struct{}
+	// seen holds this object's member names as its plan compares them.
+	seen map[string]struct{}
+	plan *plan
+	// next is the destination type of the member or element being read, nil
+	// where the walk cannot resolve one.
+	next       reflect.Type
 	object     bool
 	expectName bool
 }
@@ -199,24 +205,26 @@ func (b *bounder) element() error {
 	return b.charge()
 }
 
-// name charges one object member and refuses the first repeat of a key.
-// Matching is folded, not exact, because json.Unmarshal matches struct fields
-// case-insensitively: two names that fold together are one field at the
-// destination, and nothing downstream can tell which occurrence won.
+// name charges one object member, refuses the first repeat of a key under
+// the object's plan, and resolves the member's destination type.
 func (b *bounder) name(key string) error {
 	if err := b.charge(); err != nil {
 		return err
 	}
 	f := b.open()
 	f.expectName = false
-	folded := foldKey(key)
-	if _, dup := f.seen[folded]; dup {
+	seen := key
+	if f.plan.canon != nil {
+		seen = f.plan.canon(key)
+	}
+	if _, dup := f.seen[seen]; dup {
 		return fmt.Errorf("%w: %q", ErrDuplicateKey, keySnippet(key))
 	}
 	if f.seen == nil {
 		f.seen = make(map[string]struct{})
 	}
-	f.seen[folded] = struct{}{}
+	f.seen[seen] = struct{}{}
+	f.next = f.plan.member(key, seen)
 	return nil
 }
 
@@ -242,10 +250,16 @@ func (b *bounder) push(object bool) error {
 	if b.depth >= b.lim.MaxDepth {
 		return b.limit(KindDepth, b.lim.MaxDepth)
 	}
+	dst := b.root
+	if p := b.open(); p != nil {
+		dst = p.next
+	}
 	if b.depth == len(b.stack) {
 		b.stack = append(b.stack, boundFrame{})
 	}
 	f := &b.stack[b.depth]
+	f.plan = planFor(dst)
+	f.next = f.plan.elem
 	f.object = object
 	f.expectName = object
 	if len(f.seen) > maxReusedSeen {
