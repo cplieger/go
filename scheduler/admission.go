@@ -12,8 +12,8 @@ import (
 // stored job of its Key (Replayed), its owner's held proposal of its scope, a
 // queued job of its scope or covering it, a running or, for a proposing kind,
 // yielded one of its scope. A Hold(all) or shutdown during the write ends it
-// interrupted. Errors: *RecentError; ErrQueueFull past a bound (record ended
-// skipped, queue_full) or in a Hold(all) or after shutdown (no record);
+// interrupted. Errors: ErrKeyMismatch (its Key stored for another
+// Fingerprint), *RecentError, ErrQueueFull (a bound, a Hold(all), shutdown),
 // ErrStoreUnavailable, ctx's error, ErrBatchSize, ErrUnknownKind, ErrScope.
 func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 	spec, ok := e.kinds[j.Kind]
@@ -43,16 +43,29 @@ func (e *Executor[P]) Start(ctx context.Context, j Job[P]) (Started, error) {
 	if from != nil {
 		// Read with mu released: recMu is held across Records.Put.
 		s.Record = from.record()
-		if s.Replayed = s.Record.Key.answers(j.Key, time.Now()); s.Replayed {
+		if s.Record.Key.answers(j.Key, time.Now()) {
 			// Reached when ByKey missed a key the store holds, as Insert's lookup covers.
-			s.JoinUntil = time.Time{} // a replay is not a join
+			pos := s.Position
+			if s, err = replayOf(&s.Record, j.Key); err == nil {
+				s.Position = pos
+			}
 		}
 	}
 	return s, err
 }
 
+// replayOf answers rec, the stored job of req's key, replayed, or
+// ErrKeyMismatch unless rec's key carries req's Fingerprint.
+func replayOf(rec *Record, req *Key) (Started, error) {
+	if rec.Key == nil || rec.Key.Fingerprint != req.Fingerprint {
+		return Started{}, ErrKeyMismatch
+	}
+	return Started{Record: *rec, Job: rec.ID, Joined: true, Replayed: true}, nil
+}
+
 // replay answers the stored job key names, false for none, a kind that keeps
-// no records, or in a Hold(all) or after shutdown, which place refuses.
+// no records, or in a Hold(all) or after shutdown, which place refuses; a job
+// stored for another request answers ErrKeyMismatch before any wait.
 // Insert's own lookup still answers a key stored between this read and the
 // write. A job still admitting is waited for, so its position is read.
 func (e *Executor[P]) replay(ctx context.Context, spec *KindSpec[P], key *Key) (Started, bool, error) {
@@ -66,7 +79,10 @@ func (e *Executor[P]) replay(ctx context.Context, spec *KindSpec[P], key *Key) (
 	case !ok:
 		return Started{}, false, nil
 	}
-	s := Started{Record: rec, Job: rec.ID, Joined: true, Replayed: true}
+	s, err := replayOf(&rec, key)
+	if err != nil {
+		return Started{}, false, err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	q := e.findLocked(rec.ID)
@@ -188,7 +204,7 @@ func (e *Executor[P]) admit(ctx context.Context, en *job[P]) (Started, error) {
 		return Started{}, err
 	case replayed:
 		e.drop(en)
-		return Started{Record: rec, Job: rec.ID, Joined: true, Replayed: true}, nil
+		return replayOf(&rec, en.j.Key)
 	}
 	e.mu.Lock()
 	if en.stopEnd == nil && (e.closed || e.holds > 0) {
@@ -368,7 +384,7 @@ func (e *Executor[P]) refuse(ctx context.Context, en *job[P]) (Started, error) {
 	case err != nil:
 		return Started{}, err
 	case replayed:
-		return Started{Record: rec, Job: rec.ID, Joined: true, Replayed: true}, nil
+		return replayOf(&rec, en.j.Key)
 	}
 	e.post(en, &Transition{Phase: PhaseQueued, At: en.rec.QueuedAt})
 	e.ended(ctx, en, queueFull)

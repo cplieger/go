@@ -26,6 +26,9 @@ func Records(t *testing.T, open func() scheduler.Records, prune func(scheduler.R
 	t.Helper()
 	t.Run("insert then get", func(t *testing.T) { insertThenGet(t, open()) })
 	t.Run("a keyed resend answers the stored record", func(t *testing.T) { keyedResend(t, open()) })
+	t.Run("a keyed resend under another fingerprint answers the held record", func(t *testing.T) {
+		keyedResendOtherFingerprint(t, open())
+	})
 	t.Run("a key past its Until is absent", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) { keyExpires(t, open()) })
 	})
@@ -194,6 +197,33 @@ func keyedResend(t *testing.T, r scheduler.Records) {
 	}
 
 	byKey(t, r, first.ID)
+}
+
+// keyedResendOtherFingerprint resends a held key for another request: the
+// store answers the held record and writes nothing, since the executor, not
+// the store, compares the fingerprint.
+func keyedResendOtherFingerprint(t *testing.T, r scheduler.Records) {
+	f := &fixture{t: t, r: r}
+	key := &scheduler.Key{Credential: credential, Row: row, Key: "k1", Fingerprint: [32]byte{1}, Window: 24 * time.Hour}
+	first := f.insert(f.record(kindScan, ""), key)
+
+	other := *key
+	other.Fingerprint = [32]byte{2}
+	resend := f.record(kindScan, "")
+	got, replayed, err := r.Insert(t.Context(), *resend, &other)
+	if err != nil || !replayed || got.ID != first.ID {
+		t.Errorf("a resend under another fingerprint = id %s replayed %v, %v; want id %s, true, nil", got.ID, replayed, err, first.ID)
+	}
+	if got.Key == nil || got.Key.Fingerprint != key.Fingerprint {
+		t.Errorf("the answered key = %+v, want the held one's fingerprint %x", got.Key, key.Fingerprint)
+	}
+	if _, ok, _ := r.Get(t.Context(), resend.ID); ok {
+		t.Error("a resend under another fingerprint wrote its own record, want none")
+	}
+	held, ok, err := r.ByKey(t.Context(), credential, row, "k1")
+	if err != nil || !ok || held.ID != first.ID || held.Key == nil || held.Key.Fingerprint != key.Fingerprint {
+		t.Errorf("ByKey = id %s key %+v found %v, %v; want id %s under the held fingerprint", held.ID, held.Key, ok, err, first.ID)
+	}
 }
 
 // keyExpires inserts under a one-minute window, waits past its Until, and
