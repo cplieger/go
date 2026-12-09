@@ -415,7 +415,10 @@ export function attachToWorker(opts: AttachOptions): TabAttachment {
         runRevalidate(link.port, message.runId, message.ctx);
         return;
       case "state":
-        lastState = message.state;
+        lastState =
+          message.state.kind === "open"
+            ? { ...message.state, build: message.state.build ?? null }
+            : message.state;
         if (capability === "unknown") {
           capability = message.scope === true ? "yes" : "no";
           flushScopes();

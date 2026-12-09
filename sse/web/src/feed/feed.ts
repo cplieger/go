@@ -195,6 +195,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     kindSource.set(kind, src);
   }
   const listeners = new Map<string, Set<() => void>>();
+  const delivered = new Set<(frame: Frame) => void>();
   // Rule 8. `otherFormat`: the newest listening frame was written in another feed format.
   // `lostTrack`: the sources whose next valid listening frame ends the lost-track episode, or
   // `null` outside one; a connection's frame ends it whatever it names.
@@ -661,7 +662,7 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
     }
   }
 
-  function onFrame(frame: Frame): boolean {
+  function take(frame: Frame): boolean {
     if (frame.type === "changed") {
       onChangedData(frame.data);
       return true;
@@ -671,6 +672,19 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       return true;
     }
     return false;
+  }
+
+  // The one closure every path hands its frames to, so each path reports the same frames.
+  function onFrame(frame: Frame): boolean {
+    const taken = take(frame);
+    if (taken && delivered.size > 0) {
+      for (const listener of [...delivered]) {
+        callApp(() => {
+          listener(frame);
+        });
+      }
+    }
+    return taken;
   }
 
   if (o.stream !== undefined) {
@@ -731,6 +745,15 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       set.add(entry);
       return () => {
         set.delete(entry);
+      };
+    },
+    onDelivered(listener) {
+      const entry = (frame: Frame): void => {
+        listener(frame);
+      };
+      delivered.add(entry);
+      return () => {
+        delivered.delete(entry);
       };
     },
   };

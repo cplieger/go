@@ -71,6 +71,11 @@ export type TabToWorker =
   | { readonly type: "frame_failed"; readonly generation: number; readonly cursor: Cursor | null }
   | { readonly type: "set_scope"; readonly seq: number; readonly topics: readonly string[] | null };
 
+/** A StreamState as a host posts it: an older host's `open` record carries no `build`. */
+type PortStreamState =
+  | Exclude<StreamState, { kind: "open" }>
+  | (Omit<Extract<StreamState, { kind: "open" }>, "build"> & { readonly build?: string | null });
+
 /**
  * Every message the host sends a tab. A `heartbeat` must be answered with `heartbeat_ack`, or the
  * host expires the port and stops folding this tab's readings; a `revalidate_run` must be answered
@@ -87,7 +92,7 @@ export type WorkerToTab =
   | { readonly type: "revalidate_run"; readonly runId: number; readonly ctx: PortRevalidateContext }
   | { readonly type: "stale" }
   /** `scope` is true from a host that takes `set_scope`; an older host omits it. */
-  | { readonly type: "state"; readonly state: StreamState; readonly scope?: true }
+  | { readonly type: "state"; readonly state: PortStreamState; readonly scope?: true }
   /** Answers `set_scope` seq `seq`, and every earlier pending seq the same answer covers. */
   | {
       readonly type: "scope_set";

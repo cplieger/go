@@ -487,15 +487,16 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         entry.retryRun = true;
       },
     });
+    const state = stream.state();
     post(entry, {
       type: "revalidate_run",
       runId,
       ctx: {
         cause: "hello",
         epoch: opts.versions.epoch(),
-        generation: stream.state().generation,
+        generation: state.generation,
         full: true,
-        build: controls.build(),
+        build: state.kind === "open" ? state.build : null,
       },
     });
   }

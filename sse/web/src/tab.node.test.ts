@@ -390,6 +390,21 @@ describe("attachToWorker: the port conversation", () => {
     expect(h.attachment.state()).toEqual(state);
   });
 
+  it("reads an open state broadcast with no build, as an older host sends it, as build null", async () => {
+    const h = harness({ supported: true });
+    const open = {
+      kind: "open" as const,
+      generation: 2,
+      attempt: 0,
+      keepaliveMs: 15000,
+      visible: true,
+      online: true,
+    };
+    h.latest().host({ type: "state", state: open });
+    await waitFor("state", () => h.attachment.state() !== null);
+    expect(h.attachment.state()).toEqual({ ...open, build: null });
+  });
+
   it("answers a routed run with revalidate_done when its body resolves", async () => {
     const seen: TabRevalidateContext[] = [];
     const h = harness({

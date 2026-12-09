@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StreamState } from "./state.js";
 import { createStream, streamInternals } from "./stream.js";
 import {
   FAKE_CLOCK,
@@ -932,5 +933,48 @@ describe("stream runtime: losing authorisation", () => {
     expect(h.ofKind("auth_lost")).toEqual([]);
     expect(h.ofKind("revalidate_failed").map((e) => e.cause)).toEqual(["forbidden"]);
     expect(h.stream.state().kind).toBe("backoff");
+  });
+});
+
+describe("stream runtime: the hello's build on open", () => {
+  beforeEach(() => {
+    vi.useFakeTimers(FAKE_CLOCK);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Opens on `hello` and returns `stream.state()` read inside the handler of the record to open. */
+  async function stateAtOpen(hello: Record<string, unknown>): Promise<StreamState[]> {
+    const seen: StreamState[] = [];
+    const h = harness({
+      onLifecycle(ev) {
+        if (ev.kind === "state" && ev.to === "open") {
+          seen.push(h.stream.state());
+        }
+      },
+    });
+    await h.open(hello);
+    return seen;
+  }
+
+  it("a hello that did not resume: the open state carries its build", async () => {
+    const seen = await stateAtOpen({ build: "b1" });
+    expect(seen).toEqual([expect.objectContaining({ kind: "open", build: "b1" })]);
+  });
+
+  it("a resumed hello: the open state carries its build", async () => {
+    const seen = await stateAtOpen({ resumed: true, verdict: "resumed", build: "b2" });
+    expect(seen).toEqual([expect.objectContaining({ kind: "open", build: "b2" })]);
+  });
+
+  it("a hello with no build: build is null, and every other field and record is as with one", async () => {
+    const stamped = harness();
+    const bare = harness();
+    await stamped.open({ build: "b1" });
+    await bare.open();
+    expect(bare.stream.state()).toMatchObject({ kind: "open", build: null });
+    expect(bare.stream.state()).toEqual({ ...stamped.stream.state(), build: null });
+    expect(bare.events).toEqual(stamped.events);
   });
 });

@@ -158,8 +158,6 @@ export interface StreamInternals {
    * while `assured()` does not cover it or the cursor is null.
    */
   coveredSince(scope: readonly string[] | null): Cursor | null;
-  /** The open connection's hello build stamp; null when the stream is not open or the hello carried none. */
-  build(): string | null;
 }
 
 type HeldEntry =
@@ -1376,7 +1374,6 @@ export function createStream(opts: StreamOptions): Stream {
       };
     },
     coveredSince,
-    build: () => (state.kind === "open" ? serverBuild : null),
   });
   return stream;
 }

@@ -17,6 +17,8 @@ export type ClientState =
       lastByteAt: number;
       /** The hello's keepalive_ms; the watchdog interval derives from it on every re-arm. */
       keepaliveMs: number;
+      /** The hello's build stamp; null when it carried none. */
+      build: string | null;
       visible: boolean;
       /** Invariant: hiddenAt !== null exactly when visible === false. */
       hiddenAt: number | null;
@@ -349,6 +351,7 @@ function reduceConnecting(
           openedAt: event.now,
           lastByteAt: event.now,
           keepaliveMs: hello.keepalive_ms,
+          build: hello.build ?? null,
           visible: true,
           hiddenAt: null,
           online: state.online,

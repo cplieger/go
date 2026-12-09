@@ -117,6 +117,14 @@ export interface Feed<R extends Record<string, unknown>> {
   onFrame(frame: Frame): boolean;
   /** Called after each applied listening frame of `source`; returns the unsubscribe. */
   onListening(source: string, listener: () => void): () => void;
+  /**
+   * Called after each frame the feed took: one `onFrame` returned `true` for without throwing,
+   * on whichever path it arrived (the app's `onFrame`, the shared worker, the fallback stream).
+   * `frame` is the delivered frame itself, not a copy: a listener must not mutate it. A
+   * `listening` frame of another feed format, or a `changed` frame of an undeclared source, is
+   * taken and reported though it changes nothing. Returns the unsubscribe.
+   */
+  onDelivered(listener: (frame: Frame) => void): () => void;
   /** This tab's attachment to the stream `stream` named; null when the app attaches it itself. */
   readonly attachment: TabAttachment | null;
 }
