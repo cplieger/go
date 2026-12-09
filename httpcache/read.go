@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/cplieger/go/httpclient"
+	"github.com/cplieger/go/httpclient/v2"
 )
 
 // ReadConfig is what one read begins with.
