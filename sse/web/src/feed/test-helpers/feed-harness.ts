@@ -95,7 +95,7 @@ interface CatchUpCall {
 }
 
 /** One `read` call, which the test seeds and settles in any order: `resolve` without a seed is a failed read. */
-export interface Read {
+interface Read {
   seed(headers: Headers): void;
   readonly signal: AbortSignal;
   resolve(): void;
