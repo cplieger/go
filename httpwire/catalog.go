@@ -197,15 +197,24 @@ func (c *Catalog) add(code errcode.Code, s Spec) error {
 	return nil
 }
 
+// PlainSpecs lifts a code set of a library below httpwire into one of
+// NewCatalog's sets: each entry keeps its Status, Remediation and NoEffect,
+// with no PreLookup, Detail or RetryAfter. The map is the caller's own.
+func PlainSpecs(set map[errcode.Code]errcode.Spec) map[errcode.Code]Spec {
+	out := make(map[errcode.Code]Spec, len(set))
+	for code, s := range set {
+		out[code] = Spec{Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect}
+	}
+	return out
+}
+
 func builtinSpecs() map[errcode.Code]Spec {
-	out := map[errcode.Code]Spec{}
-	for _, set := range []map[errcode.Code]errcode.Spec{libraryCodes, httpserver.CodeSpecs()} {
-		for code, s := range set {
-			out[code] = Spec{
-				Status: s.Status, Remediation: s.Remediation, NoEffect: s.NoEffect, RetryAfter: libraryDelays[code],
-				PreLookup: serverPreLookup[code] || slices.Contains(preLookupCodes, code),
-			}
-		}
+	out := PlainSpecs(libraryCodes)
+	maps.Copy(out, PlainSpecs(httpserver.CodeSpecs()))
+	for code, s := range out {
+		s.RetryAfter = libraryDelays[code]
+		s.PreLookup = serverPreLookup[code] || slices.Contains(preLookupCodes, code)
+		out[code] = s
 	}
 	internal := out[codeInternal]
 	internal.Remediation = internalRemediation
