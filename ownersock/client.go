@@ -3,7 +3,6 @@ package ownersock
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -22,7 +21,30 @@ const (
 	CodeUnavailable = "admin_unavailable"
 	// CodeDenied: the socket's directory or file refused the caller (EACCES).
 	CodeDenied = "admin_denied"
+	// CodeDialFailed: the dial failed for any other reason.
+	CodeDialFailed = "admin_dial_failed"
 )
+
+// The hints an [*Error] carries, each a sentence a command-line tool prints
+// as it is. None names the socket path: [Error.Path] carries it, and the
+// caller passed it to [Client].
+const (
+	deniedHint = "only the server's user can use the admin socket; " +
+		"run the command as that user (docker exec --user <PUID>:<PGID>)"
+	unavailableHint = "no server is listening on the admin socket; is the app running? " +
+		"A command runs in-process only when the app cannot start"
+	dialFailedHint = "the admin socket could not be dialled; check the path and whether the app is running"
+)
+
+// osReason returns the operating system's own reason for err, "" when err
+// holds none. A syscall.Errno's text is a fixed table entry, so it names no
+// path, unlike the *net.OpError or *os.SyscallError around it.
+func osReason(err error) string {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
+		return errno.Error()
+	}
+	return ""
+}
 
 // Error is a [Client] failure with a stable code and a hint a command-line
 // tool can print as it is. Err is the cause and matches with errors.Is.
@@ -30,35 +52,34 @@ type Error struct {
 	Err  error
 	Code string
 	Hint string
+	// Path is the socket the dial was for. Error never renders it: a caller
+	// that logs an error logs no path it did not choose to log, and the
+	// caller passed this one to [Client].
 	Path string
 }
 
+// Error renders the code, the hint and the operating system's reason for
+// Err. It renders neither Path nor Err's own text.
 func (e *Error) Error() string {
-	if e.Err == nil {
-		return "ownersock: " + e.Code + ": " + e.Hint
+	msg := "ownersock: " + e.Code
+	if e.Hint != "" {
+		msg += ": " + e.Hint
 	}
-	return "ownersock: " + e.Code + ": " + e.Err.Error() + ": " + e.Hint
+	if reason := osReason(e.Err); reason != "" {
+		msg += ": " + reason
+	}
+	return msg
 }
 
 // Unwrap returns the cause.
 func (e *Error) Unwrap() error { return e.Err }
 
-func deniedHint(path string) string {
-	return "only the server's user can use the admin socket at " + path +
-		"; run the command as that user (docker exec --user <PUID>:<PGID>)"
-}
-
-func unavailableHint(path string) string {
-	return "no server is listening on " + path + "; is the app running? " +
-		"A command runs in-process only when the app cannot start"
-}
-
 // Client returns an *http.Client that dials the socket at path whatever a
 // request's host, with keep-alives off so each request has its own
 // connection. Its errors match [*Error] with errors.As when the server
 // refused the caller's uid ([CodePeerRefused]), no server listens
-// ([CodeUnavailable]) or the caller may not reach the socket ([CodeDenied]);
-// any other failure is returned wrapped, with no code. It sets no timeout:
+// ([CodeUnavailable]), the caller may not reach the socket ([CodeDenied]) or
+// the dial failed any other way ([CodeDialFailed]). It sets no timeout:
 // the caller bounds a call with its request's context or Client's Timeout.
 func Client(path string) *http.Client {
 	return &http.Client{Transport: &http.Transport{
@@ -79,11 +100,11 @@ func Client(path string) *http.Client {
 func dialError(path string, err error) error {
 	switch {
 	case errors.Is(err, syscall.EACCES):
-		return &Error{Code: CodeDenied, Hint: deniedHint(path), Path: path, Err: err}
+		return &Error{Code: CodeDenied, Hint: deniedHint, Path: path, Err: err}
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ECONNREFUSED):
-		return &Error{Code: CodeUnavailable, Hint: unavailableHint(path), Path: path, Err: err}
+		return &Error{Code: CodeUnavailable, Hint: unavailableHint, Path: path, Err: err}
 	}
-	return fmt.Errorf("ownersock: dial %s: %w", path, err)
+	return &Error{Code: CodeDialFailed, Hint: dialFailedHint, Path: path, Err: err}
 }
 
 // verdictWait bounds how long a failed write waits for the first read's
@@ -110,7 +131,7 @@ func (c *clientConn) Read(p []byte) (int, error) {
 	if n > 0 || err != nil {
 		c.once.Do(func() {
 			if n == 0 && closedByPeer(err) {
-				c.refusal = &Error{Code: CodePeerRefused, Hint: deniedHint(c.path), Path: c.path, Err: err}
+				c.refusal = &Error{Code: CodePeerRefused, Hint: deniedHint, Path: c.path, Err: err}
 			}
 			close(c.decided)
 		})

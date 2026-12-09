@@ -1,0 +1,12 @@
+# Upgrading
+
+This page lists, newest first, what each release of ownersock asks you to change. A release not listed here needs no change on your side.
+
+## Upgrading to v1.1.0-dev.2
+
+These changes ship first in `ownersock/v1.1.0-dev.2`, the next dev tag above `ownersock/v1.1.0-dev.1`.
+
+1. A `Client` dial that fails for a reason other than a denied, missing or refused socket now returns an `*Error` with the new code `CodeDialFailed` (`admin_dial_failed`) and a hint, where it used to return a wrapped error with no code. Give a switch over `Code` a fourth arm.
+2. No `*Error` message or hint names the socket path. Read `Error.Path` for it. The message is `ownersock: <code>: <hint>`, followed by the operating system's reason when the cause holds one, and no longer renders the cause's own text. Match the cause with `errors.Is`, and update a test or a monitor that matches the old text.
+3. `Listen`'s refusals no longer name the path: a path that is not absolute and clean, a live server at the path, a file at the path that is not a socket and a failed probe of a left-over socket each read as fixed text, and a probe failure adds the operating system's reason when it has one. An over-long path, from `Listen` or from `Client`, names the path's length and the 107-byte limit. Update a test that matches the old text.
+4. The refusal warning `ownersock: refused a connection from another user` no longer carries `path` or `err`. When the peer's uid could not be read it carries `reason`, the operating system's reason or `the peer's uid could not be read`. Update a log query on those attributes.
