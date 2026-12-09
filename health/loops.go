@@ -11,12 +11,6 @@ import (
 	"time"
 )
 
-// ErrMisuse is the error NewLoops, Loops.Add and Loops.Run wrap for a call
-// the API does not allow: a nil Status, a negative Tick, a nil Also entry, a
-// loop id outside the grammar or taken, a lease the loop cannot hold, an Add
-// after Run began, or a second Run.
-var ErrMisuse = errors.New("health: misuse")
-
 // defaultLoopsTick is the Tick a zero LoopsOptions.Tick means.
 const defaultLoopsTick = 5 * time.Second
 
@@ -57,25 +51,25 @@ type LoopsOptions struct {
 	Logger *slog.Logger
 	// Also holds level verdicts ANDed into every Set, values that turn false
 	// by themselves when their cause fails, such as a supervisor's last
-	// ping; a per-pass beat is a loop instead. A nil entry is ErrMisuse.
+	// ping; a per-pass beat is a loop instead. A nil entry is refused.
 	Also []Signal
-	// Tick is how often the owner sets the Status. Every loop's lease must
-	// be longer. Zero means 5 seconds; a negative Tick is ErrMisuse.
+	// Tick is how often the owner sets the Status, and so how late it reads
+	// a stall. Zero means 5 seconds; a negative Tick is refused.
 	Tick time.Duration
 }
 
-// NewLoops returns the owner of status's verdict. It wraps ErrMisuse for a
-// nil status, a negative Tick or a nil Also entry. It sets nothing until Run.
+// NewLoops returns the owner of status's verdict. It refuses a nil status, a
+// negative Tick or a nil Also entry, and sets nothing until Run.
 func NewLoops(status *Status, o LoopsOptions) (*Loops, error) {
 	if status == nil {
-		return nil, fmt.Errorf("%w: NewLoops with a nil Status", ErrMisuse)
+		return nil, errors.New("health: NewLoops with a nil Status")
 	}
 	if o.Tick < 0 {
-		return nil, fmt.Errorf("%w: NewLoops with a negative Tick", ErrMisuse)
+		return nil, errors.New("health: NewLoops with a negative Tick")
 	}
 	for i, s := range o.Also {
 		if s == nil {
-			return nil, fmt.Errorf("%w: NewLoops with a nil Also[%d]", ErrMisuse, i)
+			return nil, fmt.Errorf("health: NewLoops with a nil Also[%d]", i)
 		}
 	}
 	tick := o.Tick
@@ -94,28 +88,27 @@ func NewLoops(status *Status, o LoopsOptions) (*Loops, error) {
 // Add registers a loop under id before Run. id is the loop's constant name,
 // logged as loop_id: one or more bytes from a-z, 0-9 and _, the grammar of an
 // errcode.Code, and unique in l. lease is the loop's deadline: its Duration
-// must be longer than both its Interval, the beat tick C delivers, and
-// l's Tick. Add wraps ErrMisuse otherwise, or once Run has begun.
+// must be longer than its Interval, the beat tick C delivers, or a turning
+// loop would read stale between beats. Add refuses otherwise, or once Run
+// has begun.
 func (l *Loops) Add(id string, lease Lease) (*Loop, error) {
 	if !validLoopID(id) {
-		return nil, fmt.Errorf("%w: Add with a loop id outside a-z, 0-9 and _", ErrMisuse)
+		return nil, errors.New("health: Add with a loop id outside a-z, 0-9 and _")
 	}
 	d := lease.Duration()
 	switch {
 	case d <= 0:
-		return nil, fmt.Errorf("%w: Add %s with a lease whose Duration is not positive", ErrMisuse, id)
+		return nil, fmt.Errorf("health: Add %s with a lease whose Duration is not positive", id)
 	case d <= lease.Interval:
-		return nil, fmt.Errorf("%w: Add %s with a lease no longer than its Interval", ErrMisuse, id)
-	case d <= l.tick:
-		return nil, fmt.Errorf("%w: Add %s with a lease no longer than the Loops Tick", ErrMisuse, id)
+		return nil, fmt.Errorf("health: Add %s with a lease no longer than its Interval", id)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.run {
-		return nil, fmt.Errorf("%w: Add %s after Run began", ErrMisuse, id)
+		return nil, fmt.Errorf("health: Add %s after Run began", id)
 	}
 	if _, taken := l.ids[id]; taken {
-		return nil, fmt.Errorf("%w: Add %s twice", ErrMisuse, id)
+		return nil, fmt.Errorf("health: Add %s twice", id)
 	}
 	l.ids[id] = struct{}{}
 	lp := &Loop{id: id, lease: d, ticker: time.NewTicker(lease.Interval)}
@@ -144,12 +137,12 @@ func validLoopID(id string) bool {
 // goroutine and starts none. Each loop's lease counts from Run's start until
 // its first Beat. Call BeginDrain on the Status before ending ctx, so the
 // shutdown reads unhealthy at once rather than when the owner's lease runs
-// out. A second Run wraps ErrMisuse.
+// out. A second Run is refused.
 func (l *Loops) Run(ctx context.Context) error {
 	l.mu.Lock()
 	if l.run {
 		l.mu.Unlock()
-		return fmt.Errorf("%w: a second Run", ErrMisuse)
+		return errors.New("health: a second Loops.Run")
 	}
 	l.run = true
 	loops := l.loops
@@ -162,7 +155,7 @@ func (l *Loops) Run(ctx context.Context) error {
 	}()
 	start := now()
 	for _, lp := range loops {
-		lp.arm(start)
+		lp.last.Store(&start)
 	}
 	stalled := make([]time.Time, len(loops))
 	l.set(loops, stalled)
@@ -218,7 +211,8 @@ func (l *Loops) Lease() Lease {
 }
 
 // Loop is one loop Loops.Add registered. It is a Signal: list it in a Check
-// with a reason that names the loop.
+// with a reason that names the loop. The zero Loop is not usable and reads
+// unhealthy; use the one Add returns.
 type Loop struct {
 	ticker *time.Ticker
 	last   atomic.Pointer[time.Time]
@@ -243,26 +237,13 @@ func (lp *Loop) Beat() {
 	lp.last.Store(&t)
 }
 
-// arm starts the lease at Run's start for a loop that has not beaten since.
-func (lp *Loop) arm(start time.Time) {
-	for {
-		prev := lp.last.Load()
-		if prev != nil && !prev.Before(start) {
-			return
-		}
-		if lp.last.CompareAndSwap(prev, &start) {
-			return
-		}
-	}
-}
-
-// Healthy reports whether the loop's last Beat, or Run's start when that is
-// later, is within its lease. A loop that has neither beaten nor been armed
-// by Run is unhealthy, and so is a nil *Loop.
+// Healthy reports whether the loop's last Beat, or Run's start when it has
+// not beaten since, is within its lease. A loop that has not beaten before
+// Run starts is unhealthy, and so is a nil or zero Loop.
 func (lp *Loop) Healthy() bool {
 	if lp == nil {
 		return false
 	}
 	last := lp.last.Load()
-	return last != nil && !stale(now().Sub(*last), lp.lease)
+	return last != nil && lp.lease > 0 && !stale(now().Sub(*last), lp.lease)
 }

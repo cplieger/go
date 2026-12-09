@@ -91,7 +91,7 @@ func ExampleLoops() {
 	st := health.NewStatus()
 	loops, _ := health.NewLoops(st, health.LoopsOptions{Tick: time.Millisecond})
 	syncLoop, _ := loops.Add("sync", health.Lease{Interval: time.Millisecond, Floor: time.Second})
-	importLoop, _ := loops.Add("import", health.Lease{Interval: time.Millisecond, Cycles: 3})
+	importLoop, _ := loops.Add("import", health.Lease{Interval: time.Millisecond, Floor: 200 * time.Millisecond})
 	h := health.CheckHandler(
 		health.Check{Signal: st, Reason: "the service is not running all its work loops"},
 		health.Check{Signal: st.Fresh(loops.Lease().Duration()), Reason: "the loop owner has stopped"},
@@ -114,15 +114,22 @@ func ExampleLoops() {
 		}
 	}()
 	go func() { _ = loops.Run(ctx) }()
-	time.Sleep(100 * time.Millisecond)
-	for deadline := time.Now().Add(5 * time.Second); st.Healthy() && time.Now().Before(deadline); {
-		time.Sleep(time.Millisecond)
+	// Wait for Run to set the Status healthy, then for the import loop's
+	// lease to run out.
+	wait := func(want bool) bool {
+		for deadline := time.Now().Add(5 * time.Second); st.Healthy() != want && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+		return st.Healthy() == want
 	}
+	fmt.Println(wait(true), wait(false))
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	fmt.Print(rec.Code, " ", rec.Body.String())
-	// Output: 503 {"status":"unhealthy","reasons":["the service is not running all its work loops","the import loop has stopped"]}
+	// Output:
+	// true true
+	// 503 {"status":"unhealthy","reasons":["the service is not running all its work loops","the import loop has stopped"]}
 }
 
 // SignalFunc turns any condition the service already tracks into a Check.

@@ -1,13 +1,41 @@
 package health
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+// lockedLog is jsonLog for a logger that Run writes from its own goroutine.
+type lockedLog struct {
+	buf bytes.Buffer
+	mu  sync.Mutex
+}
+
+func (b *lockedLog) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// msgs returns the records whose message is msg.
+func (b *lockedLog) msgs(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return withMsg(t, &b.buf, msg)
+}
+
+func newLockedLog() (*slog.Logger, *lockedLog) {
+	b := &lockedLog{}
+	return slog.New(slog.NewJSONHandler(b, nil)), b
+}
 
 func TestNewLoopsMisuse(t *testing.T) {
 	st := NewStatus(WithLogger(discard))
@@ -23,8 +51,8 @@ func TestNewLoopsMisuse(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			l, err := NewLoops(c.status, c.o)
-			if !errors.Is(err, ErrMisuse) || l != nil {
-				t.Errorf("NewLoops = %v, %v; want nil, ErrMisuse", l, err)
+			if err == nil || l != nil {
+				t.Errorf("NewLoops = %v, %v; want nil and an error", l, err)
 			}
 		})
 	}
@@ -49,13 +77,12 @@ func TestLoopsAddMisuse(t *testing.T) {
 		{name: "id outside the grammar", id: "Sweep-1", lease: ok},
 		{name: "zero lease", id: "sweep"},
 		{name: "lease no longer than its Interval", id: "sweep", lease: Lease{Interval: 10 * time.Second, Floor: 5 * time.Second}},
-		{name: "lease no longer than the Tick", id: "sweep", lease: Lease{Interval: 100 * time.Millisecond, Floor: time.Second}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			lp, err := newLoops(t).Add(c.id, c.lease)
-			if !errors.Is(err, ErrMisuse) || lp != nil {
-				t.Errorf("Add = %v, %v; want nil, ErrMisuse", lp, err)
+			if err == nil || lp != nil {
+				t.Errorf("Add = %v, %v; want nil and an error", lp, err)
 			}
 		})
 	}
@@ -64,26 +91,36 @@ func TestLoopsAddMisuse(t *testing.T) {
 		if _, err := l.Add("sweep_2", ok); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := l.Add("sweep_2", ok); !errors.Is(err, ErrMisuse) {
-			t.Errorf("second Add = %v, want ErrMisuse", err)
+		if _, err := l.Add("sweep_2", ok); err == nil {
+			t.Error("a second Add of one id was accepted")
 		}
 	})
 	t.Run("after Run and a second Run", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			l := newLoops(t)
+			lp, err := l.Add("early", ok)
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() { done <- l.Run(ctx) }()
 			synctest.Wait()
-			if _, err := l.Add("late", ok); !errors.Is(err, ErrMisuse) {
-				t.Errorf("Add after Run = %v, want ErrMisuse", err)
+			if _, err := l.Add("late", ok); err == nil {
+				t.Error("an Add after Run was accepted")
 			}
-			if err := l.Run(ctx); !errors.Is(err, ErrMisuse) {
-				t.Errorf("second Run = %v, want ErrMisuse", err)
+			if err := l.Run(ctx); err == nil || errors.Is(err, context.Canceled) {
+				t.Errorf("second Run = %v, want its refusal", err)
 			}
 			cancel()
 			if err := <-done; !errors.Is(err, context.Canceled) {
 				t.Errorf("Run = %v, want context.Canceled", err)
+			}
+			time.Sleep(10 * time.Second)
+			select {
+			case <-lp.C():
+				t.Error("C delivered after Run returned")
+			default:
 			}
 		})
 	})
@@ -91,7 +128,7 @@ func TestLoopsAddMisuse(t *testing.T) {
 
 func TestLoopsVerdict(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		log, buf := jsonLog()
+		log, buf := newLockedLog()
 		st := NewStatus(WithLogger(discard))
 		l, err := NewLoops(st, LoopsOptions{Logger: log, Tick: time.Second})
 		if err != nil {
@@ -138,7 +175,7 @@ func TestLoopsVerdict(t *testing.T) {
 		if st.Healthy() || events.Healthy() {
 			t.Errorf("a stopped loop: Status %v, loop %v; want both unhealthy", st.Healthy(), events.Healthy())
 		}
-		stalled := withMsg(t, buf, eventLoopStalled)
+		stalled := buf.msgs(t, eventLoopStalled)
 		if len(stalled) != 1 {
 			t.Fatalf("stalled lines = %d, want 1 across the stale ticks", len(stalled))
 		}
@@ -152,12 +189,23 @@ func TestLoopsVerdict(t *testing.T) {
 		if !st.Healthy() {
 			t.Error("a loop that beat again left the Status unhealthy")
 		}
-		resumed := withMsg(t, buf, eventLoopResumed)
+		resumed := buf.msgs(t, eventLoopResumed)
 		if len(resumed) != 1 {
 			t.Fatalf("resumed lines = %d, want 1", len(resumed))
 		}
 		if resumed[0]["level"] != "INFO" || resumed[0]["loop_id"] != "events" || resumed[0]["duration"] == nil {
 			t.Errorf("resumed line = %v", resumed[0])
+		}
+
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		if n := len(buf.msgs(t, eventLoopResumed)); n != 1 {
+			t.Errorf("resumed lines after more healthy ticks = %d, want 1", n)
+		}
+		time.Sleep(31 * time.Second) // the beating goroutine is gone
+		synctest.Wait()
+		if n := len(buf.msgs(t, eventLoopStalled)); n != 2 {
+			t.Errorf("stalled lines after a second stall = %d, want 2", n)
 		}
 
 		st.BeginDrain()
@@ -171,6 +219,48 @@ func TestLoopsVerdict(t *testing.T) {
 		cancel()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Errorf("Run = %v, want context.Canceled", err)
+		}
+	})
+}
+
+func TestLoopsOneStoppedLoopFailsTheVerdict(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log, buf := newLockedLog()
+		st := NewStatus(WithLogger(discard))
+		l, err := NewLoops(st, LoopsOptions{Logger: log, Tick: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease := Lease{Interval: 10 * time.Second, Cycles: 3}
+		stopped, err := l.Add("stopped", lease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, err := l.Add("live", lease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { _ = l.Run(ctx) }()
+		go func() {
+			for {
+				select {
+				case <-live.C():
+				case <-ctx.Done():
+					return
+				}
+				live.Beat()
+			}
+		}()
+		time.Sleep(31 * time.Second)
+		synctest.Wait()
+		if st.Healthy() || stopped.Healthy() || !live.Healthy() {
+			t.Errorf("Status %v, stopped %v, live %v; want false, false, true", st.Healthy(), stopped.Healthy(), live.Healthy())
+		}
+		stalled := buf.msgs(t, eventLoopStalled)
+		if len(stalled) != 1 || stalled[0]["loop_id"] != "stopped" {
+			t.Errorf("stalled lines = %v, want one for the stopped loop", stalled)
 		}
 	})
 }
@@ -239,5 +329,10 @@ func TestLoopsLease(t *testing.T) {
 	var nilLoop *Loop
 	if nilLoop.Healthy() {
 		t.Error("a nil *Loop reads healthy")
+	}
+	var zero Loop
+	zero.Beat()
+	if zero.Healthy() {
+		t.Error("a zero Loop reads healthy after a Beat")
 	}
 }
