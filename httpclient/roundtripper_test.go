@@ -918,7 +918,7 @@ func TestRetryRoundTripper_nil_callbacks_no_panic(t *testing.T) {
 }
 
 // TestRetryRoundTripper_nil_transport_does_not_panic verifies the constructor
-// falls back to http.DefaultTransport when next is nil.
+// accepts a nil next.
 func TestRetryRoundTripper_nil_transport_does_not_panic(t *testing.T) {
 	t.Parallel()
 	rt := httpclient.NewRetryRoundTripper(nil, httpclient.TransportConfig{MaxAttempts: 1})

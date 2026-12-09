@@ -4,7 +4,7 @@
 
 httpclient makes your Go HTTP calls survive flaky servers, with retries, backoff and Retry-After built in.
 
-It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. It uses only the standard library at run time and is licensed under Apache-2.0.
+It replaces the retry loop, status check and redirect policy you would otherwise write around `net/http`, and it hands back a plain `*http.Client`. At run time it uses the standard library, `golang.org/x/net` and, through it, `golang.org/x/text`, and it is licensed under Apache-2.0.
 
 ## Why use it
 
@@ -77,6 +77,7 @@ if err := httpclient.CheckStatus(resp); err != nil {
 - Status and errors: `CheckStatus`, the `StatusError` type with its `ErrUnauthorized`, `ErrForbidden`, `ErrRateLimited` and `ErrServerError` sentinels, and the `ResponseTooLargeError` type.
 - Redirects: `DefaultRedirectPolicy`, `RefuseAllRedirects` and `RedirectPolicy` with its `RedirectOption` options, the `CheckRedirect` shape they share, and the `RedirectRefusedError` every hard refusal returns, whose `RedirectReason` names the rule.
 - TLS: `CATransport` pins a private CA and returns `ErrNoCertsInPEM` for PEM data holding no certificate, `CloneDefaultTransport`, and the `certtest` package for tests.
+- Proxy: `WithProxy`, the `TransportOption` that `New`, `CloneDefaultTransport` and `CATransport` take, and `ProxyFunc`, which builds its function and refuses a bad value with a `ProxyError` whose `ProxyInput` and `ProxyReason` name the setting and the rule.
 - Redaction: `LogSafeError`, `RedactSecret`, `RedactSecretString`, `RedactTransportError`.
 - Bodies: `ReadLimitedBody`, `Drain`, `DrainClose`.
 
@@ -103,6 +104,24 @@ Go forwards custom headers such as `X-Api-Key` across a redirect. `DefaultRedire
 In its log lines and error messages, `GetBytes` renders a URL as its scheme and host alone, and `WithLabel` names the call. It reduces transport errors to their cause, so their text carries no raw URL. `RedactSecretString` takes the secret as the `Secret` type, so swapping the two arguments does not compile.
 
 [Redirects, TLS and redaction](docs/security-model.md) covers each policy option, the pinned-CA transport and the order to redact in.
+
+## Outbound proxy
+
+`New`, `CloneDefaultTransport` and `CATransport` build transports that dial every host direct, and so does a `NewRetry` or `NewRetryRoundTripper` given a `nil` base. httpclient never reads `HTTP_PROXY`, `HTTPS_PROXY` or `NO_PROXY`. Your app reads them once at start and passes the result:
+
+```go
+proxy, err := httpclient.ProxyFunc(cfg.HTTPProxy, cfg.HTTPSProxy, cfg.NoProxy)
+if err != nil {
+    return err // names the setting and the rule, never the value
+}
+client := httpclient.New(30*time.Second, httpclient.WithProxy(proxy))
+```
+
+A refusal is a `*ProxyError`. Its `ProxyReason()` method returns the rule alone, a fixed text such as `has_path`, for a config layer that names the setting itself. envx's `Proxy`, in envx's next dev tag, reads the three variables and calls `ProxyFunc` in one line.
+
+`ProxyFunc` matches hosts as net/http does for the same three variables: an `https` request takes the HTTPS proxy, an `http` request takes the HTTP proxy, a host `NO_PROXY` names dials direct, and `localhost` and loopback addresses are never proxied. Each proxy must be a full `http://` or `https://` URL with a host and an optional port, and no path, query or fragment. A bare `host:port` is refused rather than read as `http`. Credentials in the URL are sent to the proxy as `Proxy-Authorization`, and no error renders them. An empty value is unset, and three empty values give a function that never proxies.
+
+`New` clones `http.DefaultTransport` as it stood when httpclient was initialized, so a program that changes the global later does not change its clients. A retry round tripper with a `nil` base sends through one shared clone of that same snapshot, with no proxy. To proxy its requests, pass it a base built with `WithProxy`.
 
 ## Unsupported by design
 

@@ -1354,11 +1354,49 @@ func RefuseAllRedirects(*http.Request, []*http.Request) error {
 // RedirectPolicy) is a CheckRedirect.
 type CheckRedirect = func(req *http.Request, via []*http.Request) error
 
-// New returns an *http.Client with the given timeout and the
-// DefaultRedirectPolicy (same-host only). For a custom redirect allowlist,
-// configure CheckRedirect with RedirectPolicy.
-func New(timeout time.Duration) *http.Client {
+// initTransport is http.DefaultTransport cloned when this package
+// initialized, nil when another package had already replaced it with a
+// RoundTripper that is not an *http.Transport.
+var initTransport = cloneTransport(http.DefaultTransport)
+
+func cloneTransport(rt http.RoundTripper) *http.Transport {
+	if t, ok := rt.(*http.Transport); ok {
+		return t.Clone()
+	}
+	return nil
+}
+
+// sharedDirect is the proxy-cleared transport a RetryRoundTripper with no
+// base sends through; one value, so those round trippers share its pool.
+var sharedDirect = newSharedDirect()
+
+func newSharedDirect() *http.Transport {
+	if initTransport == nil {
+		return nil
+	}
+	return configureTransport(initTransport.Clone(), nil)
+}
+
+// directTransport returns sharedDirect, checked as an interface value so a
+// missing snapshot panics here instead of as a typed nil in RoundTrip.
+func directTransport() http.RoundTripper {
+	if sharedDirect == nil {
+		panic("httpclient: http.DefaultTransport was not *http.Transport when httpclient initialized")
+	}
+	return sharedDirect
+}
+
+// New returns an *http.Client with the given timeout, DefaultRedirectPolicy
+// and its own clone of http.DefaultTransport as it stood when this package
+// initialized, so no later change to the global reaches it. The transport
+// dials every host direct unless opts carry [WithProxy]. New panics when
+// http.DefaultTransport was not an *http.Transport at that point.
+func New(timeout time.Duration, opts ...TransportOption) *http.Client {
+	if initTransport == nil {
+		panic("httpclient.New: http.DefaultTransport was not *http.Transport when httpclient initialized")
+	}
 	return &http.Client{
+		Transport:     configureTransport(initTransport.Clone(), opts),
 		Timeout:       timeout,
 		CheckRedirect: DefaultRedirectPolicy,
 	}

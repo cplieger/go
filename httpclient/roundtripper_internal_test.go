@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,11 +43,37 @@ func TestSchedule_run_surfaces_sleep_error(t *testing.T) {
 }
 
 // TestRetryRoundTripper_transport_defaults_when_next_nil pins the nil-transport
-// fallback in transport(): a zero-value RetryRoundTripper (next == nil) routes
-// through http.DefaultTransport.
+// fallback: a zero value and NewRetryRoundTripper(nil, ...) both send through
+// one proxy-cleared transport that is not http.DefaultTransport.
 func TestRetryRoundTripper_transport_defaults_when_next_nil(t *testing.T) {
-	rt := &RetryRoundTripper{} // zero value: next == nil
-	if got := rt.transport(); got != http.DefaultTransport {
-		t.Errorf("(&RetryRoundTripper{}).transport() = %v, want http.DefaultTransport", got)
+	for name, rt := range map[string]*RetryRoundTripper{
+		"zero value":                {},
+		"NewRetryRoundTripper(nil)": NewRetryRoundTripper(nil, TransportConfig{}),
+	} {
+		got := rt.transport()
+		if got == http.DefaultTransport {
+			t.Errorf("%s: transport() is http.DefaultTransport, want a private clone", name)
+		}
+		tr, ok := got.(*http.Transport)
+		if !ok || tr != sharedDirect {
+			t.Errorf("%s: transport() = %T, want the shared direct transport", name, got)
+			continue
+		}
+		if tr.Proxy != nil {
+			t.Errorf("%s: transport() has a Proxy function, want none", name)
+		}
 	}
+}
+
+func TestNewRetryRoundTripper_panics_when_init_found_no_transport(t *testing.T) {
+	saved := sharedDirect
+	t.Cleanup(func() { sharedDirect = saved })
+	sharedDirect = nil
+	defer func() {
+		msg, _ := recover().(string)
+		if !strings.Contains(msg, "http.DefaultTransport was not *http.Transport") {
+			t.Errorf("NewRetryRoundTripper panicked with %q, want the message naming http.DefaultTransport", msg)
+		}
+	}()
+	NewRetryRoundTripper(nil, TransportConfig{})
 }

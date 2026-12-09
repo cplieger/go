@@ -2,4 +2,9 @@ module github.com/cplieger/go/httpclient/v2
 
 go 1.27.5
 
-require pgregory.net/rapid v1.3.0
+require (
+	golang.org/x/net v0.65.0
+	pgregory.net/rapid v1.3.0
+)
+
+require golang.org/x/text v0.45.0 // indirect

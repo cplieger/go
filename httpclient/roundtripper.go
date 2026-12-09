@@ -71,8 +71,9 @@ type TransportConfig struct {
 // Unlike hashicorp/go-retryablehttp, it takes a plain *http.Request and counts
 // total attempts (TransportConfig.MaxAttempts), not retries.
 //
-// The zero value retries over http.DefaultTransport with the TransportConfig{}
-// defaults; NewRetryRoundTripper sets the rest.
+// The zero value retries over the transport NewRetryRoundTripper(nil, ...)
+// uses, with the TransportConfig{} defaults; NewRetryRoundTripper sets the
+// rest.
 type RetryRoundTripper struct {
 	observer           Observer
 	next               http.RoundTripper
@@ -86,11 +87,13 @@ type RetryRoundTripper struct {
 }
 
 // NewRetryRoundTripper creates a RetryRoundTripper wrapping next with the
-// given configuration. If next is nil, http.DefaultTransport is used.
+// given configuration. A nil next means one transport shared by every
+// RetryRoundTripper without a base: a clone of the snapshot [New] clones,
+// with no proxy. It panics, as New does, when that snapshot is missing.
 // TransportConfig{} gives the defaults (see its field docs).
 func NewRetryRoundTripper(next http.RoundTripper, cfg TransportConfig) *RetryRoundTripper {
 	if next == nil {
-		next = http.DefaultTransport
+		next = directTransport()
 	}
 	return &RetryRoundTripper{
 		observer:           cfg.Observer,
@@ -172,7 +175,7 @@ func (rt *RetryRoundTripper) transport() http.RoundTripper {
 	if rt.next != nil {
 		return rt.next
 	}
-	return http.DefaultTransport
+	return directTransport()
 }
 
 func (rt *RetryRoundTripper) getCheckRetry() CheckRetry {
@@ -334,7 +337,7 @@ func drainResp(resp *http.Response) {
 }
 
 // NewRetry returns an *http.Client whose Transport is a
-// RetryRoundTripper over base (nil means http.DefaultTransport) and whose
+// RetryRoundTripper over base (nil as in [NewRetryRoundTripper]) and whose
 // CheckRedirect is policy. It panics on a nil policy, because nil means
 // net/http's follow-anywhere default; pass DefaultRedirectPolicy,
 // RefuseAllRedirects or a RedirectPolicy. It sets no Client.Timeout, which

@@ -14,7 +14,7 @@ Each has a different owner for the request, the body and the response. All three
 
 `NewRetry(base, policy, cfg)` builds an `*http.Client` from a `RetryRoundTripper` and the redirect policy you pass. The policy is required and a nil one panics, because a nil `CheckRedirect` means net/http follows redirects to any host. The client sets no `Client.Timeout`, for the reason in [Timeouts and deadlines](timeouts.md).
 
-`New(timeout)` is a plain client with that timeout and `DefaultRedirectPolicy` installed. It does not retry by itself, so it is the client to hand to `GetBytes`.
+`New(timeout)` is a plain client with that timeout, `DefaultRedirectPolicy` installed and a transport of its own that dials direct unless you pass `WithProxy`. It does not retry by itself, so it is the client to hand to `GetBytes`.
 
 `ContextWithDefaultTimeout(ctx, def)` bounds `ctx` by `def` only when the caller set no deadline. A caller's deadline is never shortened or extended, a `def` of zero or less means no default, and the returned cancel function is never nil.
 
