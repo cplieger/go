@@ -2,7 +2,6 @@ package wiregen_test
 
 import (
 	"context"
-	"math"
 	"strconv"
 	"testing"
 
@@ -80,17 +79,6 @@ func mustGen(t testing.TB, fn func(context.Context) (string, error)) string {
 		t.Fatalf("generate: %v", err)
 	}
 	return out
-}
-
-// nativeIntBounds is the range an arbitrary draws a Go int map key from on
-// the target the tests load under, which is the test binary's own unless a
-// test sets GOARCH: 32 bits, or 64 held to ±(2^53-1), fc.integer's widest
-// (https://go.dev/ref/spec#Numeric_types, ECMA-262 Number.MAX_SAFE_INTEGER).
-func nativeIntBounds() (lo, hi int64) {
-	if strconv.IntSize == 32 {
-		return math.MinInt32, math.MaxInt32
-	}
-	return -(1<<53 - 1), 1<<53 - 1
 }
 
 // pinGoldenTarget loads the fixtures for linux/amd64, so a golden holding a
