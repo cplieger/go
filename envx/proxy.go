@@ -22,10 +22,10 @@ var proxyKeys = [3][2]Key{
 // no_proxy, each falling back to its uppercase form when the lowercase one
 // is empty or unset, and passes them to build once, an unset one as "".
 // Pass httpclient.ProxyFunc as build. A refusal from build comes back
-// naming the keys that supplied a value, with build's text in which every
-// form of a value, or its userinfo, reads "[redacted]"; it wraps build's
-// error only when nothing was redacted, so no rendering reachable from it
-// shows a value.
+// naming the keys that supplied a value, with build's text in which the
+// spellings proxyNeedles lists read "[redacted]", and wraps nothing, so no
+// error chain carries a value; build must not echo a value in another
+// spelling.
 func Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) (T, error) {
 	return Source{}.Proxy(build)
 }
@@ -49,17 +49,16 @@ func (s Source) Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (
 	}
 	var zero T
 	text := err.Error()
-	reason, _ := textsafe.RedactSingleLineCapped(text, 4*len(text)+64, "...", proxyNeedles(values)...)
-	pe := &proxyError{keys: from, reason: reason}
-	if reason == textsafe.SanitizeSingleLine(text) {
-		pe.err = err
-	}
-	return zero, pe
+	// One "[redacted]" per byte is the most redaction can grow the text, so
+	// this cap never cuts.
+	reason, _ := textsafe.RedactSingleLineCapped(text, len("[redacted]")*len(text), "...", proxyNeedles(values)...)
+	return zero, &proxyError{keys: from, reason: reason}
 }
 
-// proxyNeedles is every form in which a parser's error can carry a
-// setting: the value, its %q spelling (net/url's and httpproxy's errors
-// quote the URL), and the userinfo and password of one that parses.
+// proxyNeedles is the spellings net/url's and httpproxy's errors carry a
+// setting in: its single-line form, which also finds the raw value since
+// RedactSingleLineCapped matches against the sanitized text, its %q
+// spelling, and its password forms. A username alone is no needle.
 func proxyNeedles(values [3]string) []string {
 	var needles []string
 	for _, v := range values {
@@ -67,18 +66,51 @@ func proxyNeedles(values [3]string) []string {
 			continue
 		}
 		q := strconv.Quote(v)
-		needles = append(needles, v, q[1:len(q)-1])
-		if u, err := url.Parse(v); err == nil && u.User != nil {
-			p, _ := u.User.Password()
-			needles = append(needles, u.User.String(), p)
-		}
+		needles = append(needles, textsafe.SanitizeSingleLine(v), q[1:len(q)-1])
+		needles = append(needles, passwordForms(v)...)
 	}
 	return needles
 }
 
+// passwordForms is v's userinfo and password as written, decoded and
+// re-encoded, parsed as written and with "http://" prepended as httpproxy
+// retries a value with no scheme, or nothing when v carries no password.
+func passwordForms(v string) []string {
+	var forms []string
+	if raw, ok := rawUserinfo(v); ok {
+		if _, pw, ok := strings.Cut(raw, ":"); ok && pw != "" {
+			forms = append(forms, raw, pw)
+		}
+	}
+	for _, spelling := range [2]string{v, "http://" + v} {
+		u, err := url.Parse(spelling)
+		if err != nil || u.User == nil {
+			continue
+		}
+		if pw, ok := u.User.Password(); ok && pw != "" {
+			enc := u.User.String()
+			_, encPw, _ := strings.Cut(enc, ":")
+			forms = append(forms, enc, pw, encPw)
+		}
+	}
+	return forms
+}
+
+// rawUserinfo is the userinfo of v as written: the authority, after "://"
+// when present, up to its first "@".
+func rawUserinfo(v string) (string, bool) {
+	if _, rest, ok := strings.Cut(v, "://"); ok {
+		v = rest
+	}
+	if i := strings.IndexAny(v, "/?#"); i >= 0 {
+		v = v[:i]
+	}
+	user, _, ok := strings.Cut(v, "@")
+	return user, ok
+}
+
 // proxyError is Proxy's refusal: the keys and the redacted reason.
 type proxyError struct {
-	err    error
 	reason string
 	keys   []string
 }
@@ -89,5 +121,3 @@ func (e *proxyError) Error() string {
 	}
 	return fmt.Sprintf("environment variable %s: %s", strings.Join(e.keys, ", "), e.reason)
 }
-
-func (e *proxyError) Unwrap() error { return e.err }
