@@ -198,7 +198,7 @@ func TestServe_wedgedPeerWriteTimeout(t *testing.T) {
 }
 
 func TestServe_h2IdleGapDoesNotExpireDeadline(t *testing.T) {
-	logger, logged := captureLog()
+	logger, _ := captureLog()
 	h := mustNew(t, WithLogger(logger), WithKeepalive(realKeepalive), WithWriteTimeout(realWriteTimeout))
 	hookErr := make(chan error, 1)
 	// Keepalives beat faster than the write timeout by construction, so the one
@@ -231,9 +231,6 @@ func TestServe_h2IdleGapDoesNotExpireDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	readUntil(t, sc, func(l string) bool { return l == "data: live" })
-	if strings.Contains(logged.String(), "does not support write deadlines") {
-		t.Errorf("log = %q, the h2 writer must support write deadlines for this test to mean anything", logged)
-	}
 }
 
 func TestServe_survivesServerReadTimeout(t *testing.T) {
@@ -266,7 +263,7 @@ func TestServe_survivesServerReadTimeout(t *testing.T) {
 // the client's reset closes mid-batch with frames still queued, and counts the
 // frames written after that moment.
 type resetOnWrite struct {
-	*httptest.ResponseRecorder
+	*liveRecorder
 	trigger   func()
 	triggered bool
 	after     int
@@ -281,7 +278,7 @@ func (r *resetOnWrite) Write(b []byte) (int, error) {
 			r.trigger()
 		}
 	}
-	return r.ResponseRecorder.Write(b)
+	return r.liveRecorder.Write(b)
 }
 
 func TestServe_atMostOneFrameAfterReset(t *testing.T) {
@@ -297,7 +294,7 @@ func TestServe_atMostOneFrameAfterReset(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		rec := &resetOnWrite{ResponseRecorder: httptest.NewRecorder()}
+		rec := &resetOnWrite{liveRecorder: newLiveRecorder()}
 		rec.trigger = func() {
 			// One publish fills the slot the drain just freed; the next overflows
 			// and evicts this client under the hub lock.
@@ -307,7 +304,7 @@ func TestServe_atMostOneFrameAfterReset(t *testing.T) {
 				}
 			}
 		}
-		sw := &Writer{w: rec, rc: http.NewResponseController(rec), keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
+		sw := &Writer{w: rec, rc: http.NewResponseController(rec), ctx: t.Context(), keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
 		h.stream(t.Context(), sw, sub.c)
 		h.unsubscribe(sub.c)
 
@@ -323,26 +320,6 @@ func TestServe_atMostOneFrameAfterReset(t *testing.T) {
 		if body := rec.Body.String(); !strings.HasSuffix(body, "event: sse:reset\ndata: {\"reason\":\"slow\"}\n\n") {
 			t.Fatalf("run %d: body = %q, want it to end with the slow reset", run, body)
 		}
-	}
-}
-
-func TestServe_writeDeadlineUnsupportedWarnsOnce(t *testing.T) {
-	logger, logged := captureLog()
-	h := mustNew(t, WithLogger(logger))
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	for range 2 {
-		rec := httptest.NewRecorder()
-		h.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", http.NoBody).WithContext(ctx))
-		if rec.Code != http.StatusOK {
-			t.Errorf("status = %d, want 200 (a writer without deadlines still streams)", rec.Code)
-		}
-	}
-	if got := strings.Count(logged.String(), "sse: response writer does not support write deadlines"); got != 1 {
-		t.Errorf("deadline Warn logged %d times over two connections, want 1; log = %s", got, logged)
-	}
-	if !strings.Contains(logged.String(), "writer=*httptest.ResponseRecorder") {
-		t.Errorf("log = %q, want the writer type named", logged)
 	}
 }
 

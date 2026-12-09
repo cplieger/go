@@ -259,7 +259,7 @@ func TestServe_refusesABadScopeHeader(t *testing.T) {
 	for _, value := range []string{`["run a"]`, `[""]`, `{"x":1}`, `["` + strings.Repeat("x", 129) + `"]`} {
 		r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
 		r.Header.Set(scopeHeader, value)
-		w := httptest.NewRecorder()
+		w := newLiveRecorder()
 		h.Serve(w, r, WithRequestScope("p"))
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"sse_scope"`) {
 			t.Errorf("SSE-Topics %s answered %d %s, want 400 sse_scope", value, w.Code, w.Body.String())
@@ -711,7 +711,7 @@ func TestScope_markWritesOutsideTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	rw := &blockingWriter{header: http.Header{}, entered: make(chan struct{}), release: make(chan struct{})}
-	sw := &Writer{w: rw, rc: http.NewResponseController(rw), timeout: time.Second}
+	sw := &Writer{w: rw, rc: http.NewResponseController(rw), ctx: t.Context(), timeout: time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- h.mark(sw, sub.c) }()
 	<-rw.entered
@@ -740,8 +740,8 @@ func TestScope_markWritesOutsideTheLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	quiet := &bytes.Buffer{}
-	rec := &recorderWriter{ResponseRecorder: httptest.NewRecorder(), buf: quiet}
-	if err := h.mark(&Writer{w: rec, rc: http.NewResponseController(rec), timeout: time.Second, lastOffset: 1}, sub.c); err != nil {
+	rec := &recorderWriter{liveRecorder: newLiveRecorder(), buf: quiet}
+	if err := h.mark(&Writer{w: rec, rc: http.NewResponseController(rec), ctx: t.Context(), timeout: time.Second, lastOffset: 1}, sub.c); err != nil {
 		t.Fatal(err)
 	}
 	if quiet.Len() != 0 {
@@ -760,6 +760,8 @@ type blockingWriter struct {
 func (b *blockingWriter) Header() http.Header { return b.header }
 func (*blockingWriter) WriteHeader(int)       {}
 func (*blockingWriter) Flush()                {}
+
+func (*blockingWriter) SetWriteDeadline(time.Time) error { return nil }
 func (b *blockingWriter) Write(p []byte) (int, error) {
 	b.once.Do(func() { close(b.entered) })
 	<-b.release
@@ -767,7 +769,7 @@ func (b *blockingWriter) Write(p []byte) (int, error) {
 }
 
 type recorderWriter struct {
-	*httptest.ResponseRecorder
+	*liveRecorder
 	buf io.Writer
 }
 

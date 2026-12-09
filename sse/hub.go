@@ -91,19 +91,18 @@ type subRequest struct {
 // zero value and a nil *Hub are not usable; construct with New or MustNew.
 // Safe for concurrent use by any number of publishers and subscribers.
 type Hub struct {
-	logger       *slog.Logger
-	ring         *ring
-	clients      map[*client]struct{}
-	byConn       map[string]*client
-	epoch        string
-	cfg          config
-	wg           sync.WaitGroup
-	mu           sync.Mutex
-	seq          uint64
-	nextClientID uint64
-	flusherOnce  sync.Once
-	deadlineOnce sync.Once
-	closed       bool
+	logger          *slog.Logger
+	ring            *ring
+	clients         map[*client]struct{}
+	byConn          map[string]*client
+	epoch           string
+	cfg             config
+	wg              sync.WaitGroup
+	mu              sync.Mutex
+	seq             uint64
+	nextClientID    uint64
+	unsupportedOnce sync.Once
+	closed          bool
 }
 
 // New returns a Hub configured by opts, or an error wrapping ErrConfig for an

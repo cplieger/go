@@ -2,7 +2,6 @@ package sse
 
 import (
 	"bytes"
-	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 // framingCase is one row of testdata/framing.golden.json, shared with the
@@ -116,12 +116,11 @@ func TestHello_golden(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := append([]Option{withEpoch(testEpoch), WithLogger(slog.New(slog.DiscardHandler))}, tc.opts...)
-			h := mustNew(t, opts...)
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-			rec := httptest.NewRecorder()
-			h.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", http.NoBody).WithContext(ctx))
-			got := rec.Body.Bytes()
+			var got []byte
+			synctest.Test(t, func(t *testing.T) {
+				h := mustNew(t, opts...)
+				got = serveLive(t, h, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/events", http.NoBody)).Body.Bytes()
+			})
 			_, data, _ := bytes.Cut(got, []byte("data: "))
 			var hello Hello
 			if err := json.Unmarshal(bytes.TrimSpace(data), &hello); err != nil {

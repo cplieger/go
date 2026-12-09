@@ -7,14 +7,17 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cplieger/go/sse/v3/internal/eventstream"
 )
 
 // Wire is the revision of the stream contract every hello declares.
 const Wire = 1
 
 // MaxFrameBytes is the largest encoded frame, terminating blank line
-// included. Publish and Writer.Event return ErrFrameTooLarge above it.
-const MaxFrameBytes = 1 << 20
+// included. Publish and Writer.Event return ErrFrameTooLarge above it, and
+// Reader.Next for a block above it.
+const MaxFrameBytes = eventstream.MaxFrameBytes
 
 const (
 	reservedPrefix        = "sse:"
@@ -25,11 +28,12 @@ const (
 
 var (
 	// ErrFrameTooLarge is returned by Publish and Writer.Event when the encoded
-	// frame would exceed MaxFrameBytes; it is wrapped with the size and the cap.
-	ErrFrameTooLarge = errors.New("sse: frame exceeds MaxFrameBytes")
-	// ErrInvalidUTF8 is returned by Publish and Writer.Event when Data is not
-	// valid UTF-8; it is wrapped with the byte offset of the first invalid byte.
-	ErrInvalidUTF8 = errors.New("sse: data is not valid UTF-8")
+	// frame would exceed MaxFrameBytes, wrapped with the size and the cap, and
+	// by Reader.Next for a block that passes it.
+	ErrFrameTooLarge = eventstream.ErrFrameTooLarge
+	// ErrInvalidUTF8 is returned by Publish and Writer.Event when Data or the
+	// event name is not valid UTF-8, and by Reader.Next for such a line.
+	ErrInvalidUTF8 = eventstream.ErrInvalidUTF8
 	// ErrEventName is returned by Publish and Writer.Event for a name the
 	// encoder or the client would misread: one with the reserved "sse:"
 	// prefix, a CR or LF, or the hub's configured keepalive name.
@@ -37,7 +41,8 @@ var (
 )
 
 // checkEventName refuses a name the encoder or the client would misread: the
-// reserved "sse:" prefix, a CR or LF, or the hub's configured keepalive name.
+// reserved "sse:" prefix, a CR or LF, invalid UTF-8, or the hub's configured
+// keepalive name.
 // It is an error, not a panic, because a name can come from configuration.
 // The error never quotes the name, which may carry the CR or LF it refuses.
 func checkEventName(name, keepalive string) error {
@@ -46,6 +51,9 @@ func checkEventName(name, keepalive string) error {
 	}
 	if strings.ContainsAny(name, "\r\n") {
 		return fmt.Errorf("%w: a name cannot hold CR or LF", ErrEventName)
+	}
+	if !utf8.ValidString(name) {
+		return fmt.Errorf("%w: invalid byte in the event name at offset %d", ErrInvalidUTF8, invalidUTF8Offset([]byte(name)))
 	}
 	if name != "" && name == keepalive {
 		return fmt.Errorf("%w: it is the configured keepalive event", ErrEventName)

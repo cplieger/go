@@ -75,75 +75,16 @@ func WithClientTag(tag string) ServeOption {
 	return func(c *serveConfig) { c.tag = tag }
 }
 
-// Writer is handed to the WithOnConnect hook only; frames it writes carry no id. Serve
-// always supplies it, so there is no constructor and no useful zero value.
-type Writer struct {
-	w          http.ResponseWriter
-	rc         *http.ResponseController
-	keepalive  string
-	timeout    time.Duration
-	lastOffset uint64 // the last frame or mark offset written, for position marks
-	failed     bool
-	deadlines  bool
-}
-
-// Event writes one frame as its own bounded write and flush; name may be
-// empty. It returns ErrEventName, ErrFrameTooLarge or ErrInvalidUTF8 exactly
-// as Publish does (the size check has no id line here), and returns the
-// deadline error when the peer stopped reading, which the hook propagates.
-func (sw *Writer) Event(name string, data []byte) error {
-	if err := checkEventName(name, sw.keepalive); err != nil {
-		return err
-	}
-	if err := checkData(data); err != nil {
-		return err
-	}
-	lines := splitDataLines(data)
-	if size := frameSize(len(name), lines, 0); size > MaxFrameBytes {
-		return tooLarge(size)
-	}
-	return sw.writeAndFlush(sw.timeout, func(w io.Writer) error {
-		return writeFrame(w, "", name, lines)
-	})
-}
-
-// writeAndFlush is the one path every byte to the client takes: a deadline,
-// the write, a flush, then the deadline cleared. The clear is load-bearing: a
-// deadline left armed across an idle gap kills a healthy stream, and on
-// HTTP/2 no later write can revive it. A failure marks the Writer failed, which
-// is how Serve tells a hook's write error from the hook's own error.
-func (sw *Writer) writeAndFlush(timeout time.Duration, write func(w io.Writer) error) error {
-	err := sw.writeAndFlushOnce(timeout, write)
-	sw.failed = err != nil
-	return err
-}
-
-func (sw *Writer) writeAndFlushOnce(timeout time.Duration, write func(w io.Writer) error) error {
-	if sw.deadlines {
-		if err := sw.rc.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-			return err
-		}
-	}
-	if err := write(sw.w); err != nil {
-		return err
-	}
-	if err := sw.rc.Flush(); err != nil {
-		return err
-	}
-	if sw.deadlines {
-		return sw.rc.SetWriteDeadline(time.Time{})
-	}
-	return nil
-}
-
 // Serve subscribes the request to the hub and streams until the peer leaves,
 // the request context ends, the client is reset as slow, a write fails, or
 // the hub shuts down. It owns the response headers, the retry: field, the
 // hello, the Last-Event-ID replay, keepalives and the sse:reset frame.
 //
 // It answers 503 sse_unavailable over the client cap or after Shutdown, 500
-// streaming_unsupported when no http.Flusher is reachable through the
-// ResponseWriter's Unwrap chain, and 400 sse_scope (WithRequestScope).
+// streaming_unsupported when no http.Flusher, or no working write or read
+// deadline, is reachable through the ResponseWriter's Unwrap chain, and 400
+// sse_scope (WithRequestScope). The read deadline stays at the handshake
+// flush's write deadline until that flush returns.
 func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, opts ...ServeOption) {
 	var sc serveConfig
 	for _, opt := range opts {
@@ -163,9 +104,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, opts ...ServeOption)
 		cur = c
 	}
 
-	if !canFlush(w) {
-		h.flusherOnce.Do(func() {
-			h.logger.Error("sse: response writer cannot flush; streaming refused", "writer", fmt.Sprintf("%T", w))
+	rc, err := boundStream(w, h.cfg.writeTimeout)
+	if err != nil {
+		h.unsupportedOnce.Do(func() {
+			h.logger.Error("sse: response writer cannot flush or bound its writes; streaming refused", "writer", fmt.Sprintf("%T", w))
 		})
 		h.cfg.errs(w, r, http.StatusInternalServerError, "streaming_unsupported", "streaming not supported")
 		return
@@ -184,19 +126,12 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request, opts ...ServeOption)
 	}
 	c := sub.c
 	writeStreamHeaders(w)
-	rc := http.NewResponseController(w)
-	sw := &Writer{w: w, rc: rc, keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout, deadlines: true}
-	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
-		sw.deadlines = false
-		h.deadlineOnce.Do(func() {
-			h.logger.Warn("sse: response writer does not support write deadlines; streams run unbounded", "writer", fmt.Sprintf("%T", w))
-		})
+	sw := &Writer{w: w, rc: rc, ctx: r.Context(), keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
+	err = sw.writeAndFlush(sw.timeout, func(w io.Writer) error { return h.writeHandshake(w, sub) })
+	if err == nil {
+		err = clearDeadlines(rc)
 	}
-	if err := rc.SetReadDeadline(time.Time{}); err != nil {
-		h.logger.Debug("sse: clear read deadline")
-	}
-
-	if err := sw.writeAndFlush(sw.timeout, func(w io.Writer) error { return h.writeHandshake(w, sub) }); err != nil {
+	if err != nil {
 		h.endOnWriteError(sw, c, "handshake", err)
 		h.unsubscribe(c)
 		return
@@ -275,22 +210,6 @@ func (h *Hub) maxClients() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.cfg.maxClients
-}
-
-// canFlush reports whether w or something in its Unwrap chain implements
-// http.Flusher, the discovery http.ResponseController performs, without
-// writing anything so the refusal can still be a JSON 500.
-func canFlush(w http.ResponseWriter) bool {
-	for {
-		switch t := w.(type) {
-		case http.Flusher:
-			return true
-		case interface{ Unwrap() http.ResponseWriter }:
-			w = t.Unwrap()
-		default:
-			return false
-		}
-	}
 }
 
 // stream is the live loop. reset is checked before every frame written: a

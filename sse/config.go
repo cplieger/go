@@ -164,11 +164,14 @@ func WithKeepalive(d time.Duration) Option {
 
 // WithKeepaliveEvent names the keepalive frame's event (default
 // "sse:keepalive"). The empty string selects the comment form ": keepalive",
-// invisible to EventSource consumers. A name holding CR or LF is refused.
+// invisible to EventSource consumers. Any other name than these two holding
+// the "sse:" prefix, a CR or LF, or invalid UTF-8 is refused.
 func WithKeepaliveEvent(name string) Option {
 	return func(c *config) error {
-		if strings.ContainsAny(name, "\r\n") {
-			return fmt.Errorf("%w: WithKeepaliveEvent name spans lines", ErrConfig)
+		if name != defaultKeepaliveEvent {
+			if err := checkEventName(name, ""); err != nil {
+				return fmt.Errorf("%w: WithKeepaliveEvent: %w", ErrConfig, err)
+			}
 		}
 		c.keepaliveEvent = name
 		return nil

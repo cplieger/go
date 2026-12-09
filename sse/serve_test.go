@@ -2,7 +2,6 @@ package sse
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -669,25 +668,4 @@ func TestServe_flushesThroughUnwrapChain(t *testing.T) {
 		}
 		readUntil(t, sc, func(l string) bool { return l == "data: via-unwrap" })
 	})
-}
-
-func TestServe_readDeadlineUnsupportedDebug(t *testing.T) {
-	logger, logged := captureLog()
-	h := mustNew(t, WithLogger(logger))
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	rec := httptest.NewRecorder()
-	h.Serve(rec, httptest.NewRequest(http.MethodGet, "/events", http.NoBody).WithContext(ctx))
-	if rec.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200 (an unclearable read deadline must not refuse the stream)", rec.Code)
-	}
-	if body := rec.Body.String(); !strings.HasPrefix(body, "retry: 1500\n\nevent: sse:hello\n") {
-		t.Errorf("body = %q, want the retry field and the hello", body)
-	}
-	if !strings.Contains(logged.String(), "level=DEBUG msg=\"sse: clear read deadline\"") {
-		t.Errorf("log = %q, want the read-deadline Debug line", logged)
-	}
-	if got := h.ClientCount(); got != 0 {
-		t.Errorf("ClientCount() after the pre-cancelled request = %d, want 0", got)
-	}
 }

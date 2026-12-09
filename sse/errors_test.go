@@ -92,9 +92,9 @@ var hubRefusals = []hubRefusal{
 		if err := h.Shutdown(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		rec := httptest.NewRecorder()
+		rec := newLiveRecorder()
 		h.Serve(rec, r)
-		return rec
+		return rec.ResponseRecorder
 	}},
 }
 
@@ -164,7 +164,7 @@ func TestWithErrors_handlerRefusalsGoThroughTheResponder(t *testing.T) {
 
 	connect := httptest.NewRequest(http.MethodGet, "/events", http.NoBody)
 	connect.Header.Set(scopeHeader, `[""]`)
-	h.Serve(httptest.NewRecorder(), connect, WithRequestScope("p"))
+	h.Serve(newLiveRecorder(), connect, WithRequestScope("p"))
 	scopeGet := httptest.NewRequest(http.MethodGet, "/scope", http.NoBody)
 	scope.ServeHTTP(httptest.NewRecorder(), scopeGet)
 	digestGet := httptest.NewRequest(http.MethodGet, "/digest", http.NoBody)

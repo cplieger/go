@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -103,8 +102,8 @@ func TestPublish_frameTooLargeLeavesNoTrace(t *testing.T) {
 
 func TestWriterEvent_frameTooLargeBoundary(t *testing.T) {
 	h := mustNew(t)
-	rec := httptest.NewRecorder()
-	sw := &Writer{w: rec, rc: http.NewResponseController(rec), keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
+	rec := newLiveRecorder()
+	sw := &Writer{w: rec, rc: http.NewResponseController(rec), ctx: t.Context(), keepalive: h.cfg.keepaliveEvent, timeout: h.cfg.writeTimeout}
 	exact := bytes.Repeat([]byte{'x'}, MaxFrameBytes-frameSize(0, [][]byte{nil}, 0))
 	if err := sw.Event("", exact); err != nil {
 		t.Errorf("Writer.Event(%d-byte frame) error = %v, want nil", MaxFrameBytes, err)
@@ -181,8 +180,8 @@ func TestPublish_keepaliveNameCollisionRefused(t *testing.T) {
 		t.Errorf("Publish(heartbeat) error = %v, want ErrEventName", err)
 	}
 
-	rec := httptest.NewRecorder()
-	sw := &Writer{w: rec, rc: http.NewResponseController(rec), keepalive: "heartbeat", timeout: h.cfg.writeTimeout}
+	rec := newLiveRecorder()
+	sw := &Writer{w: rec, rc: http.NewResponseController(rec), ctx: t.Context(), keepalive: "heartbeat", timeout: h.cfg.writeTimeout}
 	if err := sw.Event("heartbeat", nil); !errors.Is(err, ErrEventName) {
 		t.Errorf("Writer.Event(heartbeat) error = %v, want ErrEventName", err)
 	}

@@ -51,7 +51,7 @@ The TTL floor is the client's watchdog window plus its 30-second backoff cap. Th
 
 `(*Hub).Serve(w, r, opts ...ServeOption)` subscribes one request and streams until the peer leaves, the request context ends, the client is reset as slow, a write fails, or the hub shuts down. It writes the response headers, the `retry:` field, the hello, the replay, the keepalives and the `sse:reset` frame.
 
-When the `ResponseWriter` supports write deadlines, every write runs under `WithWriteTimeout`, and the deadline is cleared after it. A peer that stopped reading then ends its own connection, and the stream goroutine is not held. When it does not support them, `Serve` logs one warning and its streams run with no write bound. `Serve` also clears the read deadline when the stream opens, so a stream stays open on a server that sets `ReadTimeout`.
+Every write runs under `WithWriteTimeout`, and the deadline is cleared after it. A peer that stopped reading then ends its own connection, and the stream goroutine is not held. `Serve` answers 500 `streaming_unsupported` when no working write or read deadline is reachable through the `ResponseWriter`'s Unwrap chain, as it does for a missing flusher: net/http's HTTP/1.1 and HTTP/2 writers support both, and a wrapper that unwraps reaches them. The read deadline stays at the handshake flush's write deadline until that flush returns, so a client that never finishes its request body is disconnected within the write timeout; then `Serve` clears it, so a stream stays open on a server that sets `ReadTimeout`.
 
 `Serve` finds an `http.Flusher` through any `Unwrap()` chain of the `ResponseWriter`. It answers 500 `streaming_unsupported` only when no flusher exists at any depth. It answers 503 `sse_unavailable` to a connection over the client cap or after `Shutdown`.
 
@@ -117,6 +117,6 @@ On an `evicted` or `shutdown` departure whose reset frame could not be written, 
 `github.com/cplieger/go/sse/v3/ssetest` holds test helpers for code that uses the hub:
 
 - `Serve(t, hub, opts...)` starts an `httptest` server for a hub and returns its URL.
-- `ReadFrames(r, n)` parses dispatched frames off the wire in one call. A `retry:` field comes back as a frame whose `Event` is `RetryEvent` (`sse:retry`), a name no hub can publish.
+- `ReadFrames(r, n)` parses dispatched frames off the wire in one call, through the parser behind `sse.Reader`, with its `MaxFrameBytes` bound and its refusals. A `retry:` field of ASCII digits comes back as a frame whose `Event` is `RetryEvent` (`sse:retry`), a name no hub can publish, followed by the block's data frame when it has one.
 - `NewFrameReader(r)` returns a `FrameReader` whose `Read(n)` reads successive batches off one live stream through a single buffered reader. Use it when you read one stream more than once, because each `ReadFrames` call discards the bytes it read past frame `n`.
-- `NewRecorder()` returns a `Recorder`, a `ResponseRecorder` that flushes but answers `http.ErrNotSupported` to the deadline setters.
+- `NewRecorder()` returns a `Recorder`, a `ResponseRecorder` whose deadline setters accept a deadline and enforce none, so `Serve` streams into it in process. A bare `httptest.NewRecorder()` answers "not supported" to both setters, so `Serve` into one answers 500.

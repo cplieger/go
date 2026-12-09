@@ -2,10 +2,13 @@ package sse
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -84,4 +87,34 @@ func mustDigestHandler(t testing.TB, h *Hub, resolve Resolver, opts ...DigestOpt
 // topicReq is the subscription WithTopic(topic) asks for.
 func topicReq(topic string) subRequest {
 	return subRequest{scope: topicScope(topic), topic: topic}
+}
+
+// liveRecorder is a ResponseRecorder whose deadline setters accept and
+// enforce nothing, the shape of ssetest.Recorder, which these internal tests
+// cannot import.
+type liveRecorder struct{ *httptest.ResponseRecorder }
+
+func newLiveRecorder() *liveRecorder {
+	return &liveRecorder{ResponseRecorder: httptest.NewRecorder()}
+}
+
+func (*liveRecorder) SetWriteDeadline(time.Time) error { return nil }
+func (*liveRecorder) SetReadDeadline(time.Time) error  { return nil }
+
+// serveLive serves r on h into a liveRecorder inside the caller's synctest
+// bubble, cancels the request once the stream is idle, and returns the
+// recorder after Serve returned.
+func serveLive(t *testing.T, h *Hub, r *http.Request, opts ...ServeOption) *liveRecorder {
+	t.Helper()
+	rec := newLiveRecorder()
+	ctx, cancel := context.WithCancel(r.Context())
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		h.Serve(rec, r.WithContext(ctx), opts...)
+	}()
+	synctest.Wait()
+	cancel()
+	<-served
+	return rec
 }
