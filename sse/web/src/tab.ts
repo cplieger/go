@@ -91,7 +91,10 @@ export interface TabAttachment {
   mode(): "worker" | "fallback";
   /** Reports a stamp this tab applied, into the host's version map or the fallback's. */
   observe(subject: Subject, version: string, epoch: string): void;
-  /** Reconnects the stream this tab is attached to; `resetCursor` drops the cursor first. */
+  /**
+   * Reconnects the stream this tab is attached to; `resetCursor` drops the cursor first. In worker
+   * mode a `resetCursor` call joins the one any tab made until that call's connection opens.
+   */
   reconnect(opts?: { readonly resetCursor?: boolean }): void;
   /** Presents `tag` as SSE-Client from the next connect, reconnecting once; "" is ignored. */
   setTag(tag: string): void;

@@ -224,6 +224,12 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       : () => {
           attachment?.reconnect();
         };
+  const reconnectFresh =
+    o.stream === undefined
+      ? o.reconnect
+      : () => {
+          attachment?.reconnect({ resetCursor: true });
+        };
 
   // The wait after the nth consecutive failure: the stream runtime's reconnect delay for attempt n.
   function backoff(n: number): number {
@@ -805,6 +811,22 @@ export function createFeed<R extends Record<string, unknown>>(o: FeedOptions<R>)
       return () => {
         set.delete(entry);
       };
+    },
+    reset() {
+      for (const src of sources.values()) {
+        lose(src);
+        src.retries = 0;
+      }
+      for (const src of sources.values()) {
+        for (const sub of [...src.subs]) {
+          if (!sub.stopped) {
+            sub.failures = 0;
+            sub.otherEpochStaled = false;
+            stale(sub);
+          }
+        }
+      }
+      callApp(reconnectFresh);
     },
     onDelivered(listener) {
       const entry = (frame: Frame): void => {

@@ -153,6 +153,8 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   let union: readonly string[] | null = null;
   let helloGeneration = -1;
   let retained: Frame | null = null;
+  /** A cursor-dropping reconnect's connection has not opened yet. */
+  let freshPending = false;
 
   const now = (): number => Date.now();
 
@@ -285,6 +287,9 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     },
     onLifecycle(event) {
       if (event.kind === "state") {
+        if (event.to === "open" || event.to === "stopped") {
+          freshPending = false;
+        }
         if (event.from === "open") {
           retained = null;
         }
@@ -621,7 +626,13 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         opts.versions.observe(message.subject, message.version, message.epoch);
         return;
       case "reconnect":
+        // Every tab's feed resets on one account change, so their cursor-dropping reconnects join
+        // the first until its connection opens; one after that opens another.
         if (message.resetCursor) {
+          if (freshPending) {
+            return;
+          }
+          freshPending = true;
           stream.resetCursor();
         }
         stream.reconnect();
