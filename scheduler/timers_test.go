@@ -13,6 +13,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	// Europe/Paris must load on a host with no zoneinfo.
+	_ "time/tzdata"
 
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/scheduler/v3"
@@ -1556,5 +1558,229 @@ func TestLastEndsHeldBound(t *testing.T) {
 			t.Errorf("own old after a restart counts from %v (from an end %v), want %v (from an end %v) as in process",
 				got.Base, got.FromEnd, inProcess.Base, inProcess.FromEnd)
 		}
+	})
+}
+
+// utc2000 is an instant of 2000 in UTC, the year a synctest bubble's clock
+// starts in.
+func utc2000(mo time.Month, d, h, m int) time.Time {
+	return time.Date(2000, mo, d, h, m, 0, 0, time.UTC)
+}
+
+func loadParis(t *testing.T) *time.Location {
+	t.Helper()
+	l, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatalf("LoadLocation(Europe/Paris) = %v", err)
+	}
+	return l
+}
+
+// dailyRig sleeps to now, opens a rig whose store answers one ok end of
+// scan/source:a at end, with scan's Run run, and schedules c on that scope.
+func dailyRig(t *testing.T, now, end time.Time, run func(context.Context, *scheduler.Run[payload]) scheduler.End, c scheduler.Cadence) *rig {
+	t.Helper()
+	sleepUntil(now)
+	scan := spec("scan", "")
+	scan.Run = run
+	inner := memstore.New()
+	r := (&rig{store: inner, log: &runLog{}}).open(t, scheduler.Config[payload]{
+		Kinds:   []scheduler.KindSpec[payload]{scan},
+		Records: &lastEndsAt{Store: inner, at: end},
+	})
+	synctest.Wait()
+	r.schedule(t, "scan", "source:a", c)
+	return r
+}
+
+// timerJobsTake is a Run whose timer jobs take d and end with results in
+// order, then ok.
+func timerJobsTake(d time.Duration, results ...scheduler.Result) func(context.Context, *scheduler.Run[payload]) scheduler.End {
+	var mu sync.Mutex
+	return func(ctx context.Context, r *scheduler.Run[payload]) scheduler.End {
+		if r.Job().Trigger == scheduler.TriggerSchedule {
+			select {
+			case <-time.After(d):
+			case <-ctx.Done():
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(results) == 0 {
+			return scheduler.End{Result: scheduler.ResultOK}
+		}
+		res := results[0]
+		results = results[1:]
+		return scheduler.End{Result: res}
+	}
+}
+
+// wakeAt is wakeIn for a wake exactly at at, and fails the test on any timer
+// record queued after base and before at.
+func (r *rig) wakeAt(t *testing.T, base, at time.Time) scheduler.Record {
+	t.Helper()
+	d := at.Sub(base)
+	return r.wakeIn(t, "scan", "source:a", base, d, d)
+}
+
+// endOf waits for timer record rec's job to end and answers its record.
+func (r *rig) endOf(t *testing.T, rec scheduler.Record) scheduler.Record {
+	t.Helper()
+	for range 48 * 60 {
+		if got := r.rec(t, rec.ID); got.End != nil {
+			return got
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+	}
+	t.Fatalf("timer job %s did not end within 48 hours", rec.ID)
+	return scheduler.Record{}
+}
+
+// The instants below come from the EU rule (clocks move on the last Sunday of
+// March and of October at 01:00 UTC: 2000-03-26 CET +1 to CEST +2, and
+// 2000-10-29 back) and the wall-clock time 02:30 in Europe/Paris.
+func TestDailyScope(t *testing.T) {
+	t.Run("wakes at the wall-clock time across the spring change", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			end := utc2000(time.March, 25, 1, 40)
+			r := dailyRig(t, utc2000(time.March, 25, 12, 0), end, timerJobsTake(0), scheduler.Daily(2, 30, paris))
+			gap := r.endOf(t, r.wakeAt(t, end, utc2000(time.March, 26, 1, 0)))
+			r.wakeAt(t, gap.EndedAt, utc2000(time.March, 27, 0, 30))
+		})
+	})
+
+	t.Run("wakes once across the autumn repeat", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			end := utc2000(time.October, 28, 0, 45)
+			r := dailyRig(t, utc2000(time.October, 28, 12, 0), end, timerJobsTake(0), scheduler.Daily(2, 30, paris))
+			first := r.endOf(t, r.wakeAt(t, end, utc2000(time.October, 29, 0, 30)))
+			r.wakeAt(t, first.EndedAt, utc2000(time.October, 30, 1, 30))
+		})
+	})
+
+	t.Run("a run that ran long does not move the next", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			end := utc2000(time.March, 9, 1, 40)
+			r := dailyRig(t, utc2000(time.March, 9, 12, 0), end, timerJobsTake(2*time.Hour), scheduler.Daily(2, 30, paris))
+			long := r.endOf(t, r.wakeAt(t, end, utc2000(time.March, 10, 1, 30)))
+			if want := utc2000(time.March, 10, 3, 30); !long.EndedAt.Equal(want) {
+				t.Fatalf("the two-hour job ended at %v, want %v", long.EndedAt, want)
+			}
+			r.wakeAt(t, long.EndedAt, utc2000(time.March, 11, 1, 30))
+		})
+	})
+
+	t.Run("one catch-up after missed days", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			now := utc2000(time.March, 10, 12, 0)
+			r := dailyRig(t, now, utc2000(time.March, 7, 1, 40), timerJobsTake(0), scheduler.Daily(2, 30, paris))
+			catchUp := r.endOf(t, r.wakeAt(t, now.Add(-time.Second), now))
+			r.wakeAt(t, catchUp.EndedAt, utc2000(time.March, 11, 1, 30))
+			if n := len(r.wakes("scan", "source:a")); n != 2 {
+				t.Errorf("%d timer records by 11 Mar 01:30Z, want 2: one catch-up, then the due instant", n)
+			}
+		})
+	})
+
+	t.Run("a failed end retries after Retry's d", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			end := utc2000(time.March, 9, 1, 40)
+			c := scheduler.Daily(2, 30, paris).Retry(15 * time.Minute)
+			r := dailyRig(t, utc2000(time.March, 9, 12, 0), end, timerJobsTake(10*time.Minute, scheduler.ResultFailed), c)
+			failed := r.endOf(t, r.wakeAt(t, end, utc2000(time.March, 10, 1, 30)))
+			retried := r.endOf(t, r.wakeAt(t, failed.EndedAt, utc2000(time.March, 10, 1, 55)))
+			r.wakeAt(t, retried.EndedAt, utc2000(time.March, 11, 1, 30))
+		})
+	})
+
+	t.Run("a retry never passes the next due instant", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			end := utc2000(time.March, 9, 1, 40)
+			c := scheduler.Daily(2, 30, paris).Retry(24 * time.Hour)
+			r := dailyRig(t, utc2000(time.March, 9, 12, 0), end, timerJobsTake(10*time.Minute, scheduler.ResultFailed), c)
+			failed := r.endOf(t, r.wakeAt(t, end, utc2000(time.March, 10, 1, 30)))
+			r.wakeAt(t, failed.EndedAt, utc2000(time.March, 11, 1, 30))
+		})
+	})
+
+	t.Run("the deadline is the most recent due instant plus the lease", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			r := dailyRig(t, utc2000(time.March, 10, 12, 0), utc2000(time.March, 10, 1, 40), timerJobsTake(0), scheduler.Daily(2, 30, paris))
+			// The default lease is {Interval: 24h, Cycles: 3}, 72 hours.
+			if got, want := r.ex.Deadline("scan", "source:a"), utc2000(time.March, 13, 1, 30); !got.Equal(want) {
+				t.Errorf("Deadline = %v, want %v: 10 Mar 02:30 CET plus 72 hours", got, want)
+			}
+		})
+	})
+}
+
+// droppedEnds is a store whose LastEnds answers no end, as one whose
+// 10,000-row bound dropped every end.
+type droppedEnds struct{ *memstore.Store }
+
+func (droppedEnds) LastEnds(context.Context) (map[scheduler.ScheduledScope]scheduler.LastEnd, error) {
+	return map[scheduler.ScheduledScope]scheduler.LastEnd{}, nil
+}
+
+// restartWithoutTheEnd runs one scan/source:a job, then at restart reopens
+// the store with that end dropped and schedules c; it answers the restart.
+func restartWithoutTheEnd(t *testing.T, restart time.Time, c scheduler.Cadence) *rig {
+	t.Helper()
+	cfg := scheduler.Config[payload]{Kinds: []scheduler.KindSpec[payload]{spec("scan", "")}}
+	base := &rig{store: memstore.New(), log: &runLog{}}
+	before, stop := base.openUntil(t, cfg)
+	before.start(t, api("scan", "source:a", "alice", payload{}))
+	synctest.Wait()
+	stop()
+	sleepUntil(restart)
+	cfg.Records = droppedEnds{Store: base.store}
+	r := base.open(t, cfg)
+	synctest.Wait()
+	r.schedule(t, "scan", "source:a", c)
+	return r
+}
+
+// wantNoWakeYet fails the test when r's scope has a timer record.
+func wantNoWakeYet(t *testing.T, r *rig, after time.Time) {
+	t.Helper()
+	sleepUntil(after)
+	if n := len(r.wakes("scan", "source:a")); n != 0 {
+		t.Fatalf("%d timer records by %v, want none: a scope with no end counts from the read's base", n, after)
+	}
+}
+
+func TestDroppedEndCountsFromTheReadsBase(t *testing.T) {
+	t.Run("an interval scope wakes one interval after the restart", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			restart := utc2000(time.January, 1, 3, 0)
+			r := restartWithoutTheEnd(t, restart, scheduler.Scheduled(6*time.Hour))
+			// The default lease is three intervals.
+			if got, want := r.ex.Deadline("scan", "source:a"), restart.Add(18*time.Hour); !got.Equal(want) {
+				t.Errorf("Deadline = %v, want %v: the restart plus the lease", got, want)
+			}
+			wantNoWakeYet(t, r, restart.Add(time.Second))
+			r.nextWake(t, "scan", "source:a", restart, 6*time.Hour)
+		})
+	})
+
+	t.Run("a Daily scope waits for its next due instant", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			paris := loadParis(t)
+			restart := utc2000(time.March, 10, 12, 0)
+			r := restartWithoutTheEnd(t, restart, scheduler.Daily(2, 30, paris))
+			if got, want := r.ex.Deadline("scan", "source:a"), utc2000(time.March, 13, 1, 30); !got.Equal(want) {
+				t.Errorf("Deadline = %v, want %v: 10 Mar 02:30 CET plus 72 hours", got, want)
+			}
+			wantNoWakeYet(t, r, restart.Add(time.Second))
+			r.wakeAt(t, restart, utc2000(time.March, 11, 1, 30))
+		})
 	})
 }

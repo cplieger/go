@@ -18,8 +18,8 @@ func (e *Executor[P]) Fresh(kind Kind, scope string) health.Signal {
 }
 
 // Deadline answers the time by which the scheduled scope's next job must end:
-// its last moving end, or its covering kind's, plus its lease. It answers zero
-// for a scope that is not scheduled.
+// its last moving end, or its covering kind's (for Daily the most recent due
+// instant at or before it), plus its lease; zero for a scope not scheduled.
 //
 // An app exports it as the gauge <app>_job_deadline_timestamp_seconds{kind,
 // scope}, read at scrape time for each scheduled scope and dropped when
