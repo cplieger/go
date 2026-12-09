@@ -1,6 +1,7 @@
 package httpwire_test
 
 import (
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -18,7 +19,11 @@ var plainSet = map[errcode.Code]errcode.Spec{
 // A lifted entry carries the plain set's status, words and NoEffect, and
 // nothing the plain set cannot state.
 func TestPlainSpecsCarriesOnlyThePlainFields(t *testing.T) {
+	before := maps.Clone(plainSet)
 	got := httpwire.PlainSpecs(plainSet)
+	if !maps.Equal(plainSet, before) {
+		t.Errorf("PlainSpecs changed its input: %v, want %v", plainSet, before)
+	}
 	if len(got) != len(plainSet) {
 		t.Fatalf("PlainSpecs answered %d entries, want %d", len(got), len(plainSet))
 	}
@@ -27,10 +32,6 @@ func TestPlainSpecsCarriesOnlyThePlainFields(t *testing.T) {
 		if g := got[code]; g != want {
 			t.Errorf("PlainSpecs[%s] = %+v, want %+v", code, g, want)
 		}
-	}
-	got["feed_closed"] = httpwire.Spec{}
-	if plainSet["feed_closed"].Status != http.StatusServiceUnavailable {
-		t.Error("PlainSpecs shares its map with the caller's set")
 	}
 }
 
@@ -48,24 +49,23 @@ func TestPlainSpecsJoinsTheCatalog(t *testing.T) {
 	}
 }
 
-// The built-in catalog is httpserver's codes lifted as PlainSpecs lifts
-// them, plus httpwire's own flags and delays.
+// The built-in catalog holds each of httpserver's codes with its status,
+// words and NoEffect.
 func TestBuiltinsLiftHTTPServersCodesAsPlainSpecs(t *testing.T) {
 	c, err := httpwire.NewCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lifted := httpwire.PlainSpecs(httpserver.CodeSpecs())
-	if len(lifted) == 0 {
-		t.Fatal("httpserver.CodeSpecs lifted to no entries")
+	server := httpserver.CodeSpecs()
+	if len(server) == 0 {
+		t.Fatal("httpserver.CodeSpecs is empty")
 	}
-	for code, want := range lifted {
+	for code, want := range server {
 		if code == "internal_error" {
 			continue // httpwire gives it its own words
 		}
-		got, found := c.Lookup(code)
-		if !found || got.Status != want.Status || got.NoEffect != want.NoEffect || got.Remediation != want.Remediation {
-			t.Errorf("Lookup(%s) = %+v, want the lifted %+v", code, got, want)
+		if got, found := c.Lookup(code); !found || got != want {
+			t.Errorf("Lookup(%s) = %+v, %t, want %+v", code, got, found, want)
 		}
 	}
 }
