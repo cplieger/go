@@ -113,7 +113,7 @@ func TestOutcomeOfCommandTable(t *testing.T) {
 func TestActCompletesAfterCallerCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		ctx, cancel := context.WithCancel(t.Context())
 		type key struct{}
 		ctx = context.WithValue(ctx, key{}, "press")
@@ -136,7 +136,7 @@ func TestActCompletesAfterCallerCancel(t *testing.T) {
 
 func TestActKeepsCallerDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		start := time.Now()
@@ -163,7 +163,7 @@ func TestActNotSentAfterCallerLeft(t *testing.T) {
 		}
 	}
 	inBubble(t, "left_before_act", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		called := false
@@ -174,7 +174,7 @@ func TestActNotSentAfterCallerLeft(t *testing.T) {
 		}
 	})
 	inBubble(t, "left_waiting_for_a_slot", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		var wg sync.WaitGroup
 		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
 		free2 := hold(t, t.Context(), b, callgate.Person, &wg)
@@ -193,7 +193,7 @@ func TestActNotSentAfterCallerLeft(t *testing.T) {
 		notSent(t, r, called, context.Canceled)
 	})
 	inBubble(t, "left_waiting_for_a_trial", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		curveHeld(t, b)
 		var entered atomic.Int32
 		release := make(chan struct{})
@@ -215,7 +215,7 @@ func TestActNotSentAfterCallerLeft(t *testing.T) {
 		notSent(t, <-got, called.Load(), context.Canceled)
 	})
 	inBubble(t, "left_waiting_for_spacing", func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(t.Context(), secret("key-a"))
 		if r := b.Act(t.Context(), callgate.Background, returns(nil)); r.Outcome != callgate.OutcomeOK {
 			t.Fatalf("the first Background action = %+v", r)
 		}
@@ -230,7 +230,7 @@ func TestActNotSentAfterCallerLeft(t *testing.T) {
 		notSent(t, r, called, context.Canceled)
 	})
 	inBubble(t, "deadline_passed_waiting", func(t *testing.T) {
-		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(secret("key-a"))
+		b := newGate(t, newStore(), func(c *callgate.Config) { c.Spacing = time.Minute }).Bind(t.Context(), secret("key-a"))
 		_ = b.Act(t.Context(), callgate.Background, returns(nil))
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
@@ -242,7 +242,7 @@ func TestActNotSentAfterCallerLeft(t *testing.T) {
 
 func TestActResult(t *testing.T) {
 	inBubble(t, "upstream_refusal", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		fail := okErr(http.StatusConflict)
 		r := b.Act(t.Context(), callgate.Person, returns(fail))
 		if r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, fail) || r.Answer.Kind != callgate.OK || r.Answer.Status != http.StatusConflict {
@@ -250,14 +250,14 @@ func TestActResult(t *testing.T) {
 		}
 	})
 	inBubble(t, "may_have_run", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		r := b.Act(t.Context(), callgate.Person, returns(transient(httpclient.CauseReset)))
 		if r.Outcome != callgate.OutcomeUnknown || r.Answer.Cause != httpclient.CauseReset {
 			t.Errorf("Act = %+v, want OutcomeUnknown after a reset", r)
 		}
 	})
 	inBubble(t, "gate_refusal_sends_nothing", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Minute})))
 		called := false
 		r := b.Act(t.Context(), callgate.Person, func(context.Context) error { called = true; return nil })
@@ -268,7 +268,7 @@ func TestActResult(t *testing.T) {
 	})
 	inBubble(t, "learns", func(t *testing.T) {
 		st := newStore()
-		b := newGate(t, st).Bind(secret("key-a"))
+		b := newGate(t, st).Bind(t.Context(), secret("key-a"))
 		_ = b.Act(t.Context(), callgate.Person, returns(attributedRefused()))
 		if _, found := st.record(t); !found {
 			t.Error("an action's attributed refusal disabled nothing")
@@ -278,7 +278,7 @@ func TestActResult(t *testing.T) {
 
 func TestActBackgroundMeetsCooldownAndCap(t *testing.T) {
 	inBubble(t, "cooling", func(t *testing.T) {
-		b := newGate(t, newStore()).Bind(secret("key-a"))
+		b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 		cool(t, b)
 		called := false
 		r := b.Act(t.Context(), callgate.Background, func(context.Context) error { called = true; return nil })
@@ -295,7 +295,7 @@ func TestActBackgroundMeetsCooldownAndCap(t *testing.T) {
 			c.TimeCap = &callgate.TimeCap{Window: time.Minute, Cap: 30 * time.Second}
 		})
 		rt := g.Wrap(&upstream{took: 30 * time.Second})
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Person, attempt(rt, "", nil))
 		r := b.Act(t.Context(), callgate.Background, returns(nil))
 		if r.Outcome != callgate.OutcomeRefused {
@@ -309,7 +309,7 @@ func TestActBackgroundMeetsCooldownAndCap(t *testing.T) {
 }
 
 func TestActRefusesHeld(t *testing.T) {
-	b := newGate(t, newStore()).Bind(secret("key-a"))
+	b := newGate(t, newStore()).Bind(t.Context(), secret("key-a"))
 	called := false
 	r := b.Act(t.Context(), callgate.Held, func(context.Context) error { called = true; return nil })
 	if called || r.Outcome != callgate.OutcomeRefused || !errors.Is(r.Err, callgate.ErrActionClass) {
@@ -544,7 +544,7 @@ func TestActWriteThenRefusedRead(t *testing.T) {
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore(), writesBy, func(c *callgate.Config) { c.PoolOf = poolOf })
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodPost {
 					return tc.write(r)
@@ -577,7 +577,7 @@ func TestActUnsureAfterWrite(t *testing.T) {
 	}{{"read_after", 1}, {"write_last", 0}} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore(), writesBy)
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodPost {
 					return status(http.StatusAccepted)(r)
@@ -624,7 +624,7 @@ func TestActWriteByWriteOf(t *testing.T) {
 					c.WriteCap = &callgate.WriteCap{Store: &writeStore{}, Windows: []callgate.WriteWindow{{Limit: 10, Window: time.Hour}}, Mutates: func(*http.Request) bool { return false }}
 				}
 			})
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodPut {
 					return tc.put(r)
@@ -651,7 +651,7 @@ func TestActWriteByWriteOf(t *testing.T) {
 func TestActReadsOnly(t *testing.T) {
 	inBubble(t, "read_cut", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(roundTripFunc(cut))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			return send(ctx, rt, http.MethodGet, "", nil)
@@ -662,7 +662,7 @@ func TestActReadsOnly(t *testing.T) {
 	})
 	inBubble(t, "read_cut_then_held", func(t *testing.T) {
 		g := newGate(t, newStore(), writesBy, func(c *callgate.Config) { c.PoolOf = poolOf })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(roundTripFunc(cut))
 		_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{Pool: "core", Reset: time.Now().Add(20 * time.Minute)})))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
@@ -683,7 +683,7 @@ func TestActWriteOf(t *testing.T) {
 	conflict := okErr(http.StatusConflict)
 	inBubble(t, "token_mints_then_conflict", func(t *testing.T) {
 		g := newGate(t, newStore(), writesBy)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		sends := 0
 		rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			sends++
@@ -709,7 +709,7 @@ func TestActWriteOf(t *testing.T) {
 			g := newGate(t, newStore(), func(c *callgate.Config) {
 				c.WriteOf = func(*http.Request) (bool, bool) { return true, true }
 			})
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			rt := g.Wrap(status(code))
 			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 				return sendAs(ctx, rt, http.MethodGet, "", "write", conflict)
@@ -721,7 +721,7 @@ func TestActWriteOf(t *testing.T) {
 	}
 	inBubble(t, "post_read", func(t *testing.T) {
 		g := newGate(t, newStore(), writesBy)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		u := &upstream{}
 		rt := g.Wrap(u)
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
@@ -733,7 +733,7 @@ func TestActWriteOf(t *testing.T) {
 	})
 	inBubble(t, "post_write", func(t *testing.T) {
 		g := newGate(t, newStore(), writesBy)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		rt := g.Wrap(status(http.StatusCreated))
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 			return sendAs(ctx, rt, http.MethodPost, "", "write", conflict)
@@ -752,7 +752,7 @@ func TestActWriteOf(t *testing.T) {
 		inBubble(t, tc.name, func(t *testing.T) {
 			logs, buf := logTo()
 			g := newGate(t, newStore(), logs, tc.mod)
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			u := &upstream{}
 			rt := g.Wrap(u)
 			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
@@ -772,7 +772,7 @@ func TestActWriteOf(t *testing.T) {
 	}
 	inBubble(t, "get_nil_writeof", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		u := &upstream{}
 		rt := g.Wrap(u)
 		res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
@@ -784,7 +784,7 @@ func TestActWriteOf(t *testing.T) {
 	})
 	inBubble(t, "call_needs_none", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		u := &upstream{}
 		rt := g.Wrap(u)
 		err := b.Call(t.Context(), callgate.Person, func(ctx context.Context) error {
@@ -815,7 +815,7 @@ func TestActCallerReadsTwoHundred(t *testing.T) {
 		inBubble(t, tc.name, func(t *testing.T) {
 			st := newStore()
 			g := newGate(t, st, writesBy)
-			b := g.Bind(secret("key-a"))
+			b := g.Bind(t.Context(), secret("key-a"))
 			rt := g.Wrap(status(http.StatusOK))
 			res := b.Act(t.Context(), callgate.Person, func(ctx context.Context) error {
 				if err := sendAs(ctx, rt, http.MethodPost, "graphql", "write", nil); err != nil {

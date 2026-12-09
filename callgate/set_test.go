@@ -26,7 +26,7 @@ func add(t *testing.T, s *callgate.Set, st *store, key string, mods []func(*call
 	if g == nil {
 		t.Fatalf("Add(%q) returned a nil gate and no error", key)
 	}
-	return g, g.Bind(secret("key-" + key))
+	return g, g.Bind(t.Context(), secret("key-"+key))
 }
 
 func groupLimit(a callgate.Answer) error {
@@ -118,7 +118,7 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-		bb := b.Bind(secret("key-user:2"))
+		bb := b.Bind(t.Context(), secret("key-user:2"))
 		u := &upstream{}
 		rt := b.Wrap(u)
 		release := make(chan struct{})
@@ -155,7 +155,7 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 	})
 	inBubble(t, "standalone_gate_holds_its_service", func(t *testing.T) {
 		g := newGate(t, newStore(), func(c *callgate.Config) { c.PoolOf = poolOf })
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		start := time.Now()
 		_ = b.Call(t.Context(), callgate.Background, returns(groupLimit(callgate.Answer{Pool: "core", RetryAfter: time.Minute})))
 		stateIs(t, g, callgate.StateSlowed, start.Add(time.Minute))
@@ -188,7 +188,7 @@ func TestGroupLimitHoldsItsGroup(t *testing.T) {
 		if h := heardNow(); len(h) != 1 || h[0].Group != "app:1" || !h[0].Until.Equal(start.Add(5*time.Minute)) {
 			t.Errorf("the added gate's observer heard %+v before any Bind, want the group's running hold", h)
 		}
-		be := e.Bind(secret("key-user:9"))
+		be := e.Bind(t.Context(), secret("key-user:9"))
 		groupHeld(t, e, be, "app:1", start.Add(5*time.Minute))
 		time.Sleep(5 * time.Minute)
 		synctest.Wait()
@@ -345,7 +345,7 @@ func TestPrimaryLimitHoldsOneGate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add: %v", err)
 		}
-		b1, b2 := one.Bind(secret("key-1")), two.Bind(secret("key-2"))
+		b1, b2 := one.Bind(t.Context(), secret("key-1")), two.Bind(t.Context(), secret("key-2"))
 		u1, u2 := &upstream{}, &upstream{}
 		rt1, rt2 := one.Wrap(u1), two.Wrap(u2)
 		reset := time.Now().Add(20 * time.Minute)
@@ -805,7 +805,7 @@ func TestUserGateNeverHeldByAppGroup(t *testing.T) {
 func TestStatedEndHoldsExactly(t *testing.T) {
 	inBubble(t, "gate", func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for i := range 3 {
 			start := time.Now()
 			_ = b.Call(t.Context(), callgate.Background, returns(limited(callgate.Answer{RetryAfter: 90 * time.Second})))

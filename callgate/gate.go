@@ -1,6 +1,7 @@
 package callgate
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"slices"
@@ -80,7 +81,7 @@ type credState struct {
 	reason    string
 	failures  int
 	key       [32]byte
-	checked   bool // the first call compared it with the stored records
+	checked   bool // Bind or a call compared it with the stored records
 	disabled  bool
 }
 
@@ -152,8 +153,8 @@ const (
 	// maxRecords bounds a gate's stored records, so an app that forgets no
 	// credential still keeps a bounded store.
 	maxRecords = 64
-	// busyWait refuses a credential's first call while its record cannot be
-	// read or checked, so a disabled key is never sent on a guess.
+	// busyWait refuses a call while its credential's record cannot be read
+	// or checked, so a disabled key is never sent on a guess.
 	busyWait = 5 * time.Second
 )
 
@@ -220,17 +221,26 @@ func (g *Gate) Reconfigure(cfg Config) error { //nolint:gocritic // hugeParam: N
 	return nil
 }
 
-// Bind binds credential, the zero Secret for a service with none, and makes
-// it the newest binding. The gate never reveals the credential: only the
-// DisableStore's Hasher reads it.
-func (g *Gate) Bind(credential masked.Secret) *Binding {
+// Bind binds credential, the zero Secret for a service with none, makes it
+// the newest binding, and checks it against the stored disable records, so
+// State and the observer report a stored disable before Bind returns. A store
+// that cannot be read or checked, or ctx ending first, is logged, and the
+// credential's first call checks again, refused with a credential_wait until
+// a check succeeds. Bind never returns an error and never waits past ctx. The
+// gate never reveals the credential: only the DisableStore's Hasher reads it.
+func (g *Gate) Bind(ctx context.Context, credential masked.Secret) *Binding {
 	key := credential.Key()
 	g.mu.Lock()
 	g.credential(key)
 	g.latest = key
 	g.publish(time.Now())
+	logger := g.logger
 	g.unlock()
-	return &Binding{g: g, credential: credential, key: key}
+	b := &Binding{g: g, credential: credential, key: key}
+	if err := b.checkRecord(ctx); err != nil && !errors.Is(err, errUnchecked) {
+		logger.ErrorContext(ctx, msgRecordsUnread, "gate", g.name, "err_class", storeErrClass(err))
+	}
+	return b
 }
 
 // Release refuses every later call and attempt on b with a binding_released
@@ -240,7 +250,9 @@ func (b *Binding) Release() { b.released.Store(true) }
 
 // State returns the service's state now: a disabled credential first, then a
 // cooldown, the credential's wait, the latest hold and the time cap, and
-// each pool's row. It calls Config.Budget with no gate lock held.
+// each pool's row. A stored disable shows from the Bind that checked it, so
+// a gate built after a restart reports it before any call. It calls
+// Config.Budget with no gate lock held.
 func (g *Gate) State() State {
 	g.mu.Lock()
 	s, budget := g.stateAt(time.Now()), g.cfg.Budget

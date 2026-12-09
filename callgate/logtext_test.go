@@ -27,14 +27,14 @@ func TestStoreErrorTextNotLogged(t *testing.T) {
 	}{
 		{name: "put_fails", class: `err_class="store error"`, run: func(t *testing.T, mod func(*callgate.Config)) {
 			st := newStore()
-			b := newGate(t, st, mod).Bind(secret("key-a"))
+			b := newGate(t, st, mod).Bind(t.Context(), secret("key-a"))
 			_ = b.Call(t.Context(), callgate.Person, returns(nil))
 			st.fault(&st.putErr, plain)
 			_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		}},
 		{name: "hash_fails_deadline", class: `err_class="deadline exceeded"`, run: func(t *testing.T, mod func(*callgate.Config)) {
 			st := newStore()
-			b := newGate(t, st, mod).Bind(secret("key-a"))
+			b := newGate(t, st, mod).Bind(t.Context(), secret("key-a"))
 			_ = b.Call(t.Context(), callgate.Person, returns(nil))
 			st.fault(&st.hashErr, deadline)
 			_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
@@ -42,13 +42,13 @@ func TestStoreErrorTextNotLogged(t *testing.T) {
 		{name: "read_fails_canceled", class: `err_class="context canceled"`, run: func(t *testing.T, mod func(*callgate.Config)) {
 			st := newStore()
 			st.fault(&st.readErr, canceled)
-			_ = newGate(t, st, mod).Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(nil))
+			_ = newGate(t, st, mod).Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(nil))
 		}},
 		{name: "verify_fails", class: `err_class="store error"`, run: func(t *testing.T, mod func(*callgate.Config)) {
 			st := newStore()
 			st.recs[service] = []callgate.Record{{At: time.Now(), Fingerprint: "fp:other"}}
 			st.fault(&st.hashErr, plain)
-			_ = newGate(t, st, mod).Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(nil))
+			_ = newGate(t, st, mod).Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(nil))
 		}},
 		{name: "prune_fails", class: `err_class="store error"`, run: func(t *testing.T, mod func(*callgate.Config)) {
 			ws := &writeStore{}
@@ -56,7 +56,7 @@ func TestStoreErrorTextNotLogged(t *testing.T) {
 				c.WriteCap = &callgate.WriteCap{Store: ws, Windows: []callgate.WriteWindow{{Limit: 1, Window: time.Hour}}}
 			})
 			ws.fail(nil, nil, plain)
-			if err := write(t, g.Bind(secret("key-a")), g.Wrap(&upstream{})); err != nil {
+			if err := write(t, g.Bind(t.Context(), secret("key-a")), g.Wrap(&upstream{})); err != nil {
 				t.Fatalf("a write with a failing prune: %v; want it sent", err)
 			}
 		}},

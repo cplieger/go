@@ -23,7 +23,7 @@ func probe(t *testing.T, g *callgate.Gate, credential string, err error) (called
 func TestProbePassEndsWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		_ = b.Call(t.Context(), callgate.Background, returns(refused()))
 		if called, cleared, err := probe(t, g, "key-a", nil); !called || cleared || err != nil {
 			t.Fatalf("Probe: ran %v, cleared %v, err %v", called, cleared, err)
@@ -42,7 +42,7 @@ func TestProbeReenablesCredential(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		disable(t, b)
 		if called, cleared, err := probe(t, g, "key-a", nil); !called || !cleared || err != nil {
 			t.Fatalf("Probe of the disabled key: ran %v, cleared %v, err %v", called, cleared, err)
@@ -63,7 +63,7 @@ func TestDraftProbeKeepsRecord(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		a := g.Bind(secret("key-a"))
+		a := g.Bind(t.Context(), secret("key-a"))
 		disable(t, a)
 		if called, cleared, err := probe(t, g, "key-b", nil); !called || cleared || err != nil {
 			t.Errorf("a draft Probe: ran %v, cleared %v, err %v", called, cleared, err)
@@ -80,7 +80,7 @@ func TestProbeVerifyErrorIsErr(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		disable(t, b)
 		st.fault(&st.hashErr, errBusy)
 		called, cleared, err := probe(t, g, "key-a", nil)
@@ -97,21 +97,21 @@ func TestProbeVerifyErrorIsErr(t *testing.T) {
 func TestProbeAdmission(t *testing.T) {
 	inBubble(t, "disabled_runs", func(t *testing.T) {
 		g := newGate(t, newStore())
-		disable(t, g.Bind(secret("key-a")))
+		disable(t, g.Bind(t.Context(), secret("key-a")))
 		if called, _, _ := probe(t, g, "key-a", errBusy); !called {
 			t.Error("Probe of a disabled credential did not run")
 		}
 	})
 	inBubble(t, "credential_wait_runs", func(t *testing.T) {
 		g := newGate(t, newStore())
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(refused()))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(refused()))
 		if called, _, err := probe(t, g, "key-a", nil); !called || err != nil {
 			t.Errorf("Probe during a credential wait: ran %v, err %v", called, err)
 		}
 	})
 	inBubble(t, "cooldown_runs", func(t *testing.T) {
 		g := newGate(t, newStore())
-		cool(t, g.Bind(secret("key-a")))
+		cool(t, g.Bind(t.Context(), secret("key-a")))
 		if called, _, err := probe(t, g, "key-a", nil); !called || err != nil {
 			t.Errorf("Probe during a cooldown: ran %v, err %v", called, err)
 		}
@@ -119,7 +119,7 @@ func TestProbeAdmission(t *testing.T) {
 	inBubble(t, "hold_refuses", func(t *testing.T) {
 		g := newGate(t, newStore())
 		start := time.Now()
-		_ = g.Bind(secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Hour})))
+		_ = g.Bind(t.Context(), secret("key-a")).Call(t.Context(), callgate.Person, returns(limited(callgate.Answer{RetryAfter: time.Hour})))
 		called, _, err := probe(t, g, "key-a", nil)
 		if called {
 			t.Error("Probe ran during a whole-service hold")
@@ -132,7 +132,7 @@ func TestProbeLearnsOnlyLimited(t *testing.T) {
 	inBubble(t, "failures_feed_nothing", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for range 3 {
 			_, _, _ = probe(t, g, "key-a", attributedRefused())
 		}
@@ -150,7 +150,7 @@ func TestProbeLearnsOnlyLimited(t *testing.T) {
 		g := newGate(t, newStore())
 		start := time.Now()
 		_, _, _ = probe(t, g, "key-a", limited(callgate.Answer{RetryAfter: 10 * time.Minute}))
-		_, err := ran(t, g.Bind(secret("key-a")), callgate.Person)
+		_, err := ran(t, g.Bind(t.Context(), secret("key-a")), callgate.Person)
 		refusedUntil(t, err, "upstream_held", start.Add(10*time.Minute))
 	})
 }
@@ -158,7 +158,7 @@ func TestProbeLearnsOnlyLimited(t *testing.T) {
 func TestProbePassEndsCooldown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		for i := range 5 {
 			if i > 0 {
 				time.Sleep(2 * time.Minute)
@@ -194,7 +194,7 @@ func TestProbePassEndsCooldown(t *testing.T) {
 func TestProbeWaitsForSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newGate(t, newStore())
-		b := g.Bind(secret("key-a"))
+		b := g.Bind(t.Context(), secret("key-a"))
 		var wg sync.WaitGroup
 		free1 := hold(t, t.Context(), b, callgate.Person, &wg)
 		free2 := hold(t, t.Context(), b, callgate.Person, &wg)

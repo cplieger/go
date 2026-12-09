@@ -32,6 +32,11 @@ var recheck = func() chan struct{} { c := make(chan struct{}); close(c); return 
 // lockRecords takes the records lock, which serializes every store call:
 // g.mu is never held across one, and is taken after this lock, never before.
 func (g *Gate) lockRecords(ctx context.Context) error {
+	// A select with both cases ready picks at random, so an ended ctx would
+	// sometimes still reach the store.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case g.records <- struct{}{}:
 		return nil
@@ -143,8 +148,18 @@ func (g *Gate) saved(ctx context.Context, s *disableSave, err error) {
 	g.publish(time.Now())
 }
 
-// checkRecord compares b's credential, on its first call, with the stored
-// records. A nil error admits the call to the remaining rules.
+// msgRecordsUnread is the log line of a record check that could not read
+// the store.
+const msgRecordsUnread = "callgate: the credential's disable records could not be read"
+
+// errUnchecked is a record check that could not read or verify the store;
+// checkRecord has logged it.
+var errUnchecked = errors.New("callgate: the credential's disable records could not be checked")
+
+// checkRecord compares b's credential with the stored records, at Bind and
+// then on each call until one check succeeds. A nil error is a checked
+// credential or the zero one; errUnchecked is a store failure, and any other
+// error is ctx's, ended before the records lock was taken.
 func (b *Binding) checkRecord(ctx context.Context) error {
 	g := b.g
 	if b.credential.IsZero() {
@@ -168,13 +183,13 @@ func (b *Binding) checkRecord(ctx context.Context) error {
 	}
 	recs, err := st.Disables(ctx, g.storeName)
 	if err != nil {
-		logger.ErrorContext(ctx, "callgate: the credential's disable records could not be read", "gate", g.name, "err_class", storeErrClass(err))
-		return g.busy()
+		logger.ErrorContext(ctx, msgRecordsUnread, "gate", g.name, "err_class", storeErrClass(err))
+		return errUnchecked
 	}
 	found, err := naming(ctx, st, recs, b.credential)
 	if err != nil {
 		logger.ErrorContext(ctx, "callgate: the credential could not be checked against its disable records", "gate", g.name, "err_class", storeErrClass(err))
-		return g.busy()
+		return errUnchecked
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

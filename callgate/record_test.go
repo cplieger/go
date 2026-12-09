@@ -30,7 +30,7 @@ func warnLine(logs, want string) string {
 // refusal disable it.
 func refuseIn(t *testing.T, g *callgate.Gate, credential string) *callgate.Binding {
 	t.Helper()
-	b := g.Bind(secret(credential))
+	b := g.Bind(t.Context(), secret(credential))
 	_ = b.Call(t.Context(), callgate.Person, returns(nil))
 	_ = b.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 	return b
@@ -86,7 +86,7 @@ func TestRecordsPerCredential(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
 		a := refuseIn(t, g, "tok-a")
-		next := g.Bind(secret("tok-b"))
+		next := g.Bind(t.Context(), secret("tok-b"))
 		runsNow(t, next, "the new token")
 		if s := g.State(); s.Health != callgate.HealthOK {
 			t.Errorf("State = %+v, want the newest token's: ok", s)
@@ -126,8 +126,8 @@ func TestRecordsPerCredential(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add again: %v", err)
 		}
-		refusedNow(t, again.Bind(secret("tok-a")), "tok-a after Remove and Add")
-		refusedNow(t, again.Bind(secret("tok-b")), "tok-b after Remove and Add")
+		refusedNow(t, again.Bind(t.Context(), secret("tok-a")), "tok-a after Remove and Add")
+		refusedNow(t, again.Bind(t.Context(), secret("tok-b")), "tok-b after Remove and Add")
 		if fps := st.fingerprints(service + "/user:1"); !slices.Equal(fps, []string{"fp:tok-a", "fp:tok-b"}) {
 			t.Errorf("records = %v, want both kept", fps)
 		}
@@ -136,7 +136,7 @@ func TestRecordsPerCredential(t *testing.T) {
 		st := newStore()
 		bs := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
 		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bs })
-		b := g.Bind(secret("tok-a"))
+		b := g.Bind(t.Context(), secret("tok-a"))
 		_ = b.Call(t.Context(), callgate.Person, returns(nil))
 		release := make(chan struct{})
 		second := blocked(t, b, callgate.Person, release, attributedRefused())
@@ -158,9 +158,9 @@ func TestRecordsPerCredential(t *testing.T) {
 	inBubble(t, "old_token_attributed", func(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
-		old := g.Bind(secret("tok-a"))
+		old := g.Bind(t.Context(), secret("tok-a"))
 		_ = old.Call(t.Context(), callgate.Person, returns(nil))
-		newest := g.Bind(secret("tok-b"))
+		newest := g.Bind(t.Context(), secret("tok-b"))
 		_ = old.Call(t.Context(), callgate.Person, returns(attributedRefused()))
 		refusedNow(t, old, "the old token after an attributed refusal")
 		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
@@ -207,14 +207,14 @@ func TestRecordsPerCredential(t *testing.T) {
 		st := newStore()
 		g := newGate(t, st)
 		refuseIn(t, g, "tok-a")
-		g.Bind(secret("tok-b"))
+		g.Bind(t.Context(), secret("tok-b"))
 		if err := g.Forget(t.Context(), secret("tok-a")); err != nil {
 			t.Fatalf("Forget: %v", err)
 		}
 		if fps := st.fingerprints(service); len(fps) != 0 {
 			t.Errorf("records after Forget = %v, want none", fps)
 		}
-		runsNow(t, newGate(t, st).Bind(secret("tok-a")), "the forgotten token after a restart")
+		runsNow(t, newGate(t, st).Bind(t.Context(), secret("tok-a")), "the forgotten token after a restart")
 	})
 	inBubble(t, "cap_drops_oldest", func(t *testing.T) {
 		st := newStore()
@@ -286,7 +286,7 @@ func TestRecordNamespace(t *testing.T) {
 			t.Fatalf("Add gitlab: %v", err)
 		}
 		hubTok := refuseIn(t, gh, "tok")
-		labTok := gl.Bind(secret("tok"))
+		labTok := gl.Bind(t.Context(), secret("tok"))
 		if called, err := ran(t, labTok, callgate.Person); !called || err != nil {
 			t.Errorf("gitlab's user:1 with the token github refused: ran %v, err %v; want it run", called, err)
 		}
@@ -314,8 +314,8 @@ func TestRecordNamespace(t *testing.T) {
 		}
 		aloneTok := refuseIn(t, alone, "tok-a")
 		setTok := refuseIn(t, inSet, "tok-b")
-		runsNow(t, inSet.Bind(secret("tok-a")), "the Set gate with the token the New gate refused")
-		runsNow(t, alone.Bind(secret("tok-b")), "the New gate with the token the Set gate refused")
+		runsNow(t, inSet.Bind(t.Context(), secret("tok-a")), "the Set gate with the token the New gate refused")
+		runsNow(t, alone.Bind(t.Context(), secret("tok-b")), "the New gate with the token the Set gate refused")
 		if err := s.Forget(t.Context(), service, secret("tok-a")); err != nil {
 			t.Fatalf("Set Forget: %v", err)
 		}
@@ -388,7 +388,7 @@ func TestRecordsMeetingStoreCalls(t *testing.T) {
 		st := newStore()
 		br := &blockingRead{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
 		g := newGate(t, st, func(c *callgate.Config) { c.Disables = br })
-		b := g.Bind(secret("tok-a"))
+		b := g.Bind(t.Context(), secret("tok-a"))
 		runsNow(t, b, "tok-a")
 		br.block.Store(true)
 		forgot := make(chan error, 1)
@@ -412,22 +412,26 @@ func TestRecordsMeetingStoreCalls(t *testing.T) {
 		st := newStore()
 		bp := &blockingPut{store: st, entered: make(chan struct{}, 1), release: make(chan struct{})}
 		g := newGate(t, st, func(c *callgate.Config) { c.Disables = bp })
-		b := g.Bind(secret("tok-a"))
+		b := g.Bind(t.Context(), secret("tok-a"))
 		runsNow(t, b, "tok-a")
 		bp.block.Store(true)
 		called := make(chan error, 1)
 		go func() { called <- b.Call(t.Context(), callgate.Person, returns(attributedRefused())) }()
 		<-bp.entered
 		bp.block.Store(false)
+		// The write holds the records lock, so a live ctx would wait out
+		// its Bind check; an ended one still evicts tok-a.
+		ended, cancel := context.WithCancel(t.Context())
+		cancel()
 		for i := range 4 {
-			g.Bind(secret(fmt.Sprintf("tok-%d", i)))
+			g.Bind(ended, secret(fmt.Sprintf("tok-%d", i)))
 		}
 		close(bp.release)
 		<-called
 		if fps := st.fingerprints(service); !slices.Equal(fps, []string{"fp:tok-a"}) {
 			t.Errorf("records = %v, want tok-a's stored though it left the credential cache", fps)
 		}
-		refusedNow(t, g.Bind(secret("tok-a")), "tok-a bound again")
+		refusedNow(t, g.Bind(t.Context(), secret("tok-a")), "tok-a bound again")
 	})
 }
 
@@ -460,7 +464,7 @@ func TestForgetRecord(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add again: %v", err)
 		}
-		runsNow(t, again.Bind(secret("tok-a")), "the forgotten token on the key added again")
+		runsNow(t, again.Bind(t.Context(), secret("tok-a")), "the forgotten token on the key added again")
 	})
 	inBubble(t, "after_restart", func(t *testing.T) {
 		st := newStore()
@@ -482,7 +486,7 @@ func TestForgetRecord(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add after the restart: %v", err)
 		}
-		runsNow(t, g.Bind(secret("tok-a")), "the forgotten token after the restart")
+		runsNow(t, g.Bind(t.Context(), secret("tok-a")), "the forgotten token after the restart")
 	})
 	inBubble(t, "sibling_stays", func(t *testing.T) {
 		var s callgate.Set
@@ -504,8 +508,8 @@ func TestForgetRecord(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Add again: %v", err)
 		}
-		runsNow(t, again.Bind(secret("tok-a")), "tok-a after ForgetRecord")
-		refusedNow(t, again.Bind(secret("tok-b")), "tok-b after ForgetRecord of tok-a")
+		runsNow(t, again.Bind(t.Context(), secret("tok-a")), "tok-a after ForgetRecord")
+		refusedNow(t, again.Bind(t.Context(), secret("tok-b")), "tok-b after ForgetRecord of tok-a")
 	})
 	inBubble(t, "matches_through_the_hasher", func(t *testing.T) {
 		var s callgate.Set
@@ -570,7 +574,7 @@ func TestLateRefusalAfterRotation(t *testing.T) {
 	} {
 		inBubble(t, tc.name, func(t *testing.T) {
 			g := newGate(t, newStore())
-			old := g.Bind(secret("tok-a"))
+			old := g.Bind(t.Context(), secret("tok-a"))
 			runsNow(t, old, "tok-a before the rotation")
 			answer := make(chan struct{})
 			done := make(chan error, 1)
@@ -581,7 +585,7 @@ func TestLateRefusalAfterRotation(t *testing.T) {
 				})
 			}()
 			synctest.Wait()
-			rotated := g.Bind(secret("tok-b"))
+			rotated := g.Bind(t.Context(), secret("tok-b"))
 			runsNow(t, rotated, "tok-b after the rotation")
 			close(answer)
 			if err := <-done; err == nil {
