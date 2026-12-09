@@ -51,20 +51,24 @@ func TestListen_pathBound(t *testing.T) {
 			_ = ln.Close()
 			t.Fatal("Listen of a 108-byte path succeeded, want refused")
 		}
-		if msg := err.Error(); !strings.Contains(msg, path) || !strings.Contains(msg, "107") {
-			t.Errorf("error %q, want it to name the path and the 107-byte limit", msg)
+		msg := err.Error()
+		if strings.Contains(msg, path) {
+			t.Errorf("error %q names the path", msg)
+		}
+		if !strings.Contains(msg, "108") || !strings.Contains(msg, "107") {
+			t.Errorf("error %q, want the path's length and the 107-byte limit", msg)
 		}
 		absent(t, dir)
 	})
-	t.Run("an over-long path is named without its control characters", func(t *testing.T) {
+	t.Run("an over-long path is not named at all", func(t *testing.T) {
 		dir, path := pathOfLen(t, 120)
 		path = strings.Replace(path, "pp", "p\x1b[2J\n", 1)
 		_, err := Listen(Config{Path: path})
 		if err == nil {
 			t.Fatal("Listen succeeded, want refused")
 		}
-		if msg := err.Error(); strings.ContainsAny(msg, "\x1b\n") {
-			t.Errorf("error %q carries the path's control characters", msg)
+		if msg := err.Error(); strings.ContainsAny(msg, "\x1b\n") || strings.Contains(msg, path) {
+			t.Errorf("error %q carries the path", msg)
 		}
 		absent(t, dir)
 	})
@@ -178,8 +182,8 @@ func TestListen_whatIsAlreadyAtThePath(t *testing.T) {
 			_ = ln.Close()
 			t.Fatal("a second Listen on a live socket succeeded, want refused")
 		}
-		if !strings.Contains(err.Error(), path) {
-			t.Errorf("error %q, want it to name the path", err)
+		if msg := err.Error(); strings.Contains(msg, path) || !strings.Contains(msg, "already listening") {
+			t.Errorf("error %q, want the live-server refusal and no path", msg)
 		}
 		dials(t, path)
 	})
@@ -301,6 +305,9 @@ func TestListen_whatTheProbeFinds(t *testing.T) {
 			}
 			if !errors.Is(err, cause) {
 				t.Errorf("Listen: %v, want it to match %v", err, cause)
+			}
+			if msg := err.Error(); strings.Contains(msg, path) || !strings.HasPrefix(msg, "ownersock: probing the socket") {
+				t.Errorf("Listen: %q, want the probe refusal and no path", msg)
 			}
 			if fi, err := os.Lstat(path); err != nil || fi.Mode().Type() != fs.ModeSocket {
 				t.Errorf("Lstat after the refusal: %v, %v; want the socket left in place", fi, err)

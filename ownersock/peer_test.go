@@ -125,8 +125,11 @@ func TestAccept_refusesAPeerItCannotRead(t *testing.T) {
 	if n := s.hits.Load(); n != 0 {
 		t.Errorf("%d requests reached the handler, want 0", n)
 	}
-	if n := warnLines(logs.String(), "-1"); n != 1 || !strings.Contains(logs.String(), "getsockopt failed") {
-		t.Errorf("want one WARN line under uid -1 naming the cause; logs: %s", logs)
+	if n := warnLines(logs.String(), "-1"); n != 1 || !strings.Contains(logs.String(), `reason="the peer's uid could not be read"`) {
+		t.Errorf("want one WARN line under uid -1 carrying the fixed reason; logs: %s", logs)
+	}
+	if strings.Contains(logs.String(), "getsockopt failed") || strings.Contains(logs.String(), "path=") {
+		t.Errorf("the WARN line carries the cause's text or the path; logs: %s", logs)
 	}
 }
 
