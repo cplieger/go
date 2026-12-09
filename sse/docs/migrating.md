@@ -2,9 +2,9 @@
 
 This page lists, newest first, what each release of sse asks you to change. A release not listed here needs no change on your side.
 
-## Upgrading to v3.0.0-dev.4
+## Upgrading to v3.0.0-dev.6
 
-These changes ship in `sse/v3.0.0-dev.4`, the Go module and `@cplieger/sse` `3.0.0-dev.4` together, so move both halves in one change. An app still on `sse/v2` takes the v3.0.0-dev.1 steps below first.
+These changes ship in `sse/v3.0.0-dev.6`, the Go module and `@cplieger/sse` `3.0.0-dev.6` together, so move both halves in one change. An app still on `sse/v2` takes the v3.0.0-dev.1 steps below first.
 
 New, and needing no change: `NewWriter`, `NewReader`, `Frame` and `ErrStreamingUnsupported` ([A stream without a hub](hub.md#a-stream-without-a-hub)), `Feed.onDelivered(listener)`, `Feed.reset(change)`, which every tab calls from its transport's account-change announcement with that change's generation (`onAccountChanged((generation) => feed.reset(generation))`), and `TabAttachment.reset(change)` ([web/README.md](../web/README.md)).
 
