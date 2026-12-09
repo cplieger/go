@@ -13,7 +13,7 @@ health is built for container images with no shell, whether the main process is 
 - Your code decides what healthy means. `Set(true)` records a healthy verdict and `Set(false)` an unhealthy one.
 - `/healthz` reports the verdict your code recorded, because it reads memory and never a file.
 - Shutdown cannot be hidden by late work. After `BeginDrain`, a healthy `Set` is dropped.
-- A work loop that stops is caught. One lease, passed to `Fresh` and `WithMaxAge`, fails both `/healthz` and the healthcheck once the loop stops refreshing its verdict.
+- A work loop that stops is caught. One lease, passed to `Fresh` and `WithMaxAge`, fails both `/healthz` and the healthcheck once the loop stops refreshing its verdict. With several event-driven loops, `Loops` gives each its own lease and names the one that stopped.
 - A read-only root filesystem needs no extra mount. A service with no port keeps its marker file in `/dev/shm`, which stays writable.
 - `CheckHandler` serves `GET /healthz`: 200 with `{"status":"ok"}`, or 503 listing one plain reason for each failing check.
 - The `probe` binary checks a server you did not write: it passes only when every URL answers 2xx within one shared timeout, and it writes each failure to stderr.
@@ -129,6 +129,7 @@ Keep the probe's `-timeout` below Docker's `--timeout`, so the probe can write i
 - The verdict: `Status` from `NewStatus`, with the `WithLogger` and `WithMarker` options (`StatusOption`), and the `Set`, `BeginDrain`, `Healthy` and `Fresh` methods. `Signal` is the one-method interface a check reads, and `SignalFunc` adapts a function to it.
 - The endpoint: `CheckHandler` with `Check`.
 - The marker side: `MarkerPath`, `RunProbe` and its `WithMaxAge` option (`ProbeOption`), with `Lease` to build the deadline.
+- Several loops: `Loops` from `NewLoops` with `LoopsOptions`, its `Add`, `Run` and `Lease` methods, `Loop` with `C`, `Beat` and `Healthy`, and `ErrMisuse`.
 - The HTTP probe package: `probe.CheckSetting` for one named setting, `probe.Check` and `probe.Run` for a list of URLs, with `probe.DefaultTimeout`, `probe.LocalURL` and the `probe/cmd/probe` binary. A failure line names the setting, or the URL's position for `probe.Check`, and one reason, which never holds the address, the route or the text the answering server wrote. The one value the server picks is a validated status code from 300 to 599. By design, a native build of the probe refuses any informational (`1xx`) response and any redirect to another scheme, host or port. It speaks HTTP/1.1 only and makes one attempt per URL, leaving retries to the orchestrator. The [HTTP probe](docs/http-probe.md) page lists the reasons and the rule for your own setting label.
 
 The full reference is on pkg.go.dev for [health](https://pkg.go.dev/github.com/cplieger/go/health/v2) and [health/probe](https://pkg.go.dev/github.com/cplieger/go/health/v2/probe). Its `Example` functions are runnable, and `go test` keeps them true.
@@ -145,7 +146,7 @@ health leaves these out on purpose. The [non-goals](docs/non-goals.md) page give
 
 - Running dependency checks on each request. The Status is a verdict your code records, and `CheckHandler` never calls a database or an upstream itself.
 - Separate liveness and readiness signals. Serve two `CheckHandler`s over two Status values.
-- A `context.Context` or a shutdown hook. `BeginDrain` is the shutdown action.
+- A shutdown hook, or a `context.Context` outside `Loops.Run`. `BeginDrain` is the shutdown action.
 - Status-change callbacks. Wrap `Set` to add your own.
 - A staleness check by default. `Fresh` and `WithMaxAge` are opt-in for each service.
 - Prometheus metrics. A gauge over `Healthy` adds one.
@@ -153,7 +154,7 @@ health leaves these out on purpose. The [non-goals](docs/non-goals.md) page give
 
 ## Documentation
 
-- [The health verdict](docs/status.md) covers recording the verdict, serving it, shutdown, a work loop that stops, several work loops and the log lines.
+- [The health verdict](docs/status.md) covers recording the verdict, serving it, shutdown, a work loop that stops, several work loops with `Loops`, and the log lines.
 - [The marker file](docs/file-marker.md) covers a service with no port: where the marker lives, a shared `/dev/shm`, one writer, degraded mode and write failures.
 - [Freshness deadline](docs/freshness.md) covers arming one lease for `Fresh` and `WithMaxAge`, building it with `Lease`, and when to leave it off.
 - [HTTP probe](docs/http-probe.md) covers your own service's `health` subcommand and the `probe` binary for a server you did not write.

@@ -63,9 +63,53 @@ To test the stale case, create the Status inside `synctest.Test`, call `Set(true
 
 ## Several work loops
 
-A service with several work loops gives each loop its own deadline and one owner. Loops that each refresh one shared verdict hide a stopped loop behind a live one. The owner sets the Status on a tick shorter than the lease, healthy only while every loop's deadline holds, and `/healthz` lists one `Check` per loop, so its reasons name the loop that stopped.
+A service with several event-driven loops gives each loop its own lease and one owner of the Status. Loops that each refresh one shared verdict hide a stopped loop behind a live one. `Loops` is that owner: on every tick it sets the Status healthy only while every loop has beaten within its lease, and `/healthz` lists one `Check` per loop, so its reasons name the loop that stopped.
 
-The owner sets the verdict on every tick, not only when the value changes, because a healthy `Set` is what restarts the age that `Fresh` and `RunProbe` read. A loop that is idle by design never beats, so the owner treats it as holding its deadline.
+```go
+st := health.NewStatus()
+loops, err := health.NewLoops(st, health.LoopsOptions{Logger: logger})
+if err != nil {
+    return err
+}
+watch, err := loops.Add("watch", health.Lease{Interval: 10 * time.Second, Cycles: 3})
+if err != nil {
+    return err
+}
+mux.Handle("GET /healthz", health.CheckHandler(
+    health.Check{Signal: st, Reason: "the service is starting, shutting down or not running all its loops"},
+    health.Check{Signal: st.Fresh(loops.Lease().Duration()), Reason: "the loop owner has stopped"},
+    health.Check{Signal: watch, Reason: "the watch loop has stopped"},
+))
+go func() { _ = loops.Run(ctx) }()
+
+for {
+    select {
+    case ev := <-events:
+        handle(ev)
+    case <-watch.C():
+    case <-ctx.Done():
+        return
+    }
+    watch.Beat()
+}
+```
+
+- Once `NewLoops` has the Status, `Loops` is its only writer. A Status holds one verdict, so a second writer's verdict would last only until the next tick, and only a writer that ticks keeps `Fresh` passing.
+- The owner sets the Status on every tick, 5 seconds unless `LoopsOptions.Tick` says otherwise, not only when the value changes, because a healthy `Set` is what restarts the age `Fresh` and `RunProbe` read. `Lease` is the owner's own lease, three ticks, for `Fresh` and `WithMaxAge`, so an owner that stopped fails too.
+- An idle loop still beats: it selects on its own `C`, which ticks every `Interval` of its lease, in the same wait that receives its events, and beats after every wake. A loop that stopped turning, idle or busy, stops beating and goes stale. Treating a loop that is idle by design as holding its deadline would let a wedged idle loop read healthy for ever.
+- A loop's lease counts from `Run`'s start until its first `Beat`. `Add` refuses a lease no longer than its `Interval` or than the owner's tick, since either would read a turning loop as stale between ticks.
+- A verdict the service already keeps moves into `Loops` by its kind. A level verdict, true or false now and false by itself when its cause fails (a supervisor's last ping), goes in `LoopsOptions.Also` as a `Signal`, which `Loops` ANDs into every `Set`. A per-pass beat, a `Set(true)` after each pass (a sweeper's committed pass), becomes a loop: register it with a lease longer than its longest pass interval, call `Beat` where it called `Set(true)`, and never read its `C`. Folded into `Also`, the stored value would stay true after the passes stop, and a stalled sweeper would read healthy for ever.
+- After `BeginDrain` every healthy `Set` the owner makes is dropped, so a shutdown never reads healthy. Call `BeginDrain` before ending `Run`'s context. Once `Run` returns, every loop's `C` stops ticking, so a loop also selects on that context.
+- `NewLoops`, `Add` and `Run` wrap `ErrMisuse` for a call the API does not allow: a nil Status, a negative tick, a nil `Also` entry, a loop id outside `a-z`, `0-9` and `_` or taken twice, a lease `Add` refuses, an `Add` after `Run` began, or a second `Run`.
+
+`Loops` logs a loop's lease running out and its return through `LoopsOptions.Logger`, or `slog.Default()` at the time of each line. Its events are part of the module's API: an alert may key on them, so a rename waits for a major release.
+
+| `msg` | Level | Attributes |
+| --- | --- | --- |
+| `health.loop.stalled` | Warn | `loop_id`, the id `Add` took, and `code=loop_stalled` |
+| `health.loop.resumed` | Info | `loop_id`, and `duration`, how long the loop was stale |
+
+`loop_id` is the service's constant loop name, never a setting's value. The Status logs its own changes of verdict as well, as [Logging](#logging) says.
 
 ## Other signals
 
