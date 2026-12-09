@@ -47,6 +47,9 @@ type streamProbe struct {
 	deadline   time.Time
 	blockWrite func(p []byte) bool
 	blockFlush func(pending []byte) bool
+	// blockedArmed is the deadline the blocked Flush saw: positive when one
+	// was armed in the future, so a zero deadline cannot pass as a timeout.
+	blockedArmed time.Duration
 	// fail answers errPeerGone to every Write it matches, cancelling the
 	// request's context first when cancelOnFail is set, as net/http does.
 	fail         func(p []byte) bool
@@ -104,6 +107,9 @@ func (p *streamProbe) FlushError() error {
 		p.blockFlush = nil
 	}
 	deadline := p.deadline
+	if block && !deadline.IsZero() {
+		p.blockedArmed = time.Until(deadline)
+	}
 	p.mu.Unlock()
 	if block {
 		time.Sleep(time.Until(deadline))
@@ -419,6 +425,57 @@ func TestRecheck_hookEventAfterTheCancel(t *testing.T) {
 	})
 }
 
+// A hook that retries a failed Event after the cancel and returns the
+// refusal departs closed: the error it returned is the refusal's.
+func TestRecheck_hookReturningARefusedRetryIsClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rc := newRecheck(t)
+		rc.p.fail = blockOn("first")
+		rc.serve(t, All(), nil, WithOnConnect(func(w *Writer, _ Hello) error {
+			if err := w.Event("state", []byte("first")); err == nil {
+				t.Error("the probe's failing Write answered nil")
+			}
+			rc.p.cancelNow()
+			return w.Event("state", []byte("retry"))
+		}))
+		<-rc.served
+		if cause := rc.presence.departure(t); cause != PresenceClosed {
+			t.Errorf("cause = %q, want %q", cause, PresenceClosed)
+		}
+	})
+}
+
+// A drain whose later frame is refused keeps the refusal as its end when
+// the admitted frames' flush then fails.
+func TestRecheck_refusalBeforeAFailedFlushIsClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rc := newRecheck(t)
+		const one = 3 // after the retry field, the hello and "zero"
+		rc.p.blockWrite = blockOn(dataBlock("zero"))
+		rc.p.blockFlush = blockOn(dataBlock("one"))
+		rc.p.afterAdmit = func(n int) {
+			if n == one {
+				rc.p.cancelNow()
+			}
+		}
+		rc.serve(t, All(), nil)
+		synctest.Wait()
+		publishOn(t, rc.h, "", "zero")
+		synctest.Wait()
+		publishOn(t, rc.h, "", "one")
+		publishOn(t, rc.h, "", "two")
+		close(rc.p.release)
+		<-rc.served
+		if rc.p.wrote(dataBlock("two")) {
+			t.Error("the frame behind the cancel was written")
+		}
+		checkAdmissions(t, rc.p.entries())
+		if cause := rc.presence.departure(t); cause != PresenceClosed {
+			t.Errorf("cause = %q, want %q", cause, PresenceClosed)
+		}
+	})
+}
+
 // Serve on a context already done writes nothing and subscribes nothing.
 func TestRecheck_serveOnADoneContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -573,6 +630,9 @@ func TestRecheck_blockedFlushEndsWithinTheWriteTimeout(t *testing.T) {
 		<-rc.served
 		if d := time.Since(start); d > writeTimeout+time.Second {
 			t.Errorf("Serve returned %v after the cancel, want within %v", d, writeTimeout+time.Second)
+		}
+		if armed := rc.p.blockedArmed; armed <= 0 || armed > writeTimeout {
+			t.Errorf("the blocked flush ran under a deadline %v ahead, want one armed within %v", armed, writeTimeout)
 		}
 		log := rc.p.entries()
 		if w := writesAfterCancel(log); len(w) != 0 {

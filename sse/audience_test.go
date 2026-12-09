@@ -2,6 +2,7 @@ package sse
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -431,26 +432,48 @@ func TestAudience_frameLimitIsFixed(t *testing.T) {
 		t.Errorf("head after the refusal = %d, want 1", got)
 	}
 
-	run := func(bFrames int) []string {
+	// Each candidate gets fresh audiences, so B's next offset is 9 or 10 when
+	// that candidate is published.
+	probe := func(bFrames int, data []byte) (string, error) {
 		h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL), WithReplayMaxBytes(64*MaxFrameBytes))
 		h.Position(Topics("ta"))
 		h.Position(Topics("tb"))
+		publishOn(t, h, "ta", "a")
 		for range bFrames {
 			publishOn(t, h, "tb", "b")
 		}
-		var obs []string
-		for size := MaxFrameBytes - 20; size <= MaxFrameBytes+1; size++ {
-			err := h.Publish(Event{Data: dataOfFrameSize(size, digits(MaxOffset))})
-			obs = append(obs, fmt.Sprintf("%d %v", size, err))
-		}
+		err := h.Publish(Event{Data: data})
+		obs := fmt.Sprint(err)
 		for _, e := range h.Snapshot(Topics("ta")) {
-			obs = append(obs, fmt.Sprintf("%d %d", e.Offset, len(e.Event.Data)))
+			obs += fmt.Sprintf(" %d:%d", e.Offset, len(e.Event.Data))
 		}
 		pos := h.Position(Topics("ta"))
-		return append(obs, fmt.Sprintf("%d %d", pos.Floor, pos.Head))
+		return obs + fmt.Sprintf(" %d-%d", pos.Floor, pos.Head), err
 	}
-	if nine, ten := run(8), run(9); !slices.Equal(nine, ten) {
-		t.Errorf("A's view differs across B's digit transition:\nnext 9  %q\nnext 10 %q", nine, ten)
+	type candidate struct {
+		name   string
+		data   []byte
+		refuse bool
+	}
+	var candidates []candidate
+	for size := MaxFrameBytes - 20; size <= MaxFrameBytes+1; size++ {
+		candidates = append(candidates, candidate{fmt.Sprint(size), dataOfFrameSize(size, digits(MaxOffset)), size > MaxFrameBytes})
+	}
+	candidates = append(candidates,
+		candidate{"fits a one-digit id", dataOfFrameSize(MaxFrameBytes, 1), true},
+		candidate{"fits a two-digit id", dataOfFrameSize(MaxFrameBytes, 2), true})
+	for _, c := range candidates {
+		nine, errNine := probe(8, c.data)
+		ten, errTen := probe(9, c.data)
+		if nine != ten {
+			t.Errorf("%s: A's view differs across B's digit transition:\nnext 9  %s\nnext 10 %s", c.name, nine, ten)
+		}
+		if c.refuse && (!errors.Is(errNine, ErrFrameTooLarge) || !errors.Is(errTen, ErrFrameTooLarge)) {
+			t.Errorf("%s: Publish = %v and %v, want ErrFrameTooLarge in both", c.name, errNine, errTen)
+		}
+		if c.refuse && nine != fmt.Sprint(errNine)+" 1:1 1-1" {
+			t.Errorf("%s: A after the refusal = %q, want its one frame and head 1", c.name, nine)
+		}
 	}
 }
 
@@ -684,6 +707,44 @@ func TestAudience_shutdownResetsEveryAudience(t *testing.T) {
 			if f := nextFrame(t, s.sc); f.event != resetEvent || f.data != `{"reason":"shutdown"}` {
 				t.Errorf("%s after Shutdown = %+v, want sse:reset shutdown", name, f)
 			}
+		}
+	})
+}
+
+// Snapshot evicts what passed the TTL, as Position does, on a connected
+// audience no sweep visits.
+func TestAudience_snapshotEvictsExpiredEntries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := bareHub(t, WithReplay(64), WithReplayTTL(replayTTL))
+		subscribeUnder(t, h, Topics("a"), Cursor{}, false)
+		publishOn(t, h, "a", "a1")
+		time.Sleep(replayTTL + time.Second)
+		if got := h.Snapshot(Topics("a")); len(got) != 0 {
+			t.Errorf("Snapshot past the TTL = %+v, want nothing", got)
+		}
+	})
+}
+
+// A digest whose audience retires while its resolver runs answers refetch at
+// the new epoch, not its changes under it.
+func TestAudience_digestAcrossRetirement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const keepalive = time.Second
+		ttl := replayTTLFloor(keepalive)
+		h := bareHub(t, WithKeepalive(keepalive), WithReplay(16), WithReplayTTL(ttl))
+		before := h.Position(Topics("ta")).Epoch
+		slow := func(context.Context, []Held) ([]State, error) {
+			time.Sleep(2 * ttl)
+			return []State{current("chat", "c1", "2")}, nil
+		}
+		digest := mustDigestHandlerFor(t, h, func(*http.Request) Scope { return Topics("ta") }, slow)
+		_, got := postDigest(t, digest, digestBody(t, before, Held{Subject{"chat", "c1"}, "1"}))
+		after := h.Position(Topics("ta")).Epoch
+		if after == before {
+			t.Fatalf("epoch after 2T = %q, want a fresh one", after)
+		}
+		if got["must_refetch"] != true || got["epoch"] != after || got["checked"] != float64(0) {
+			t.Errorf("digest across retirement = %v, want must_refetch at epoch %q, checked 0", got, after)
 		}
 	})
 }

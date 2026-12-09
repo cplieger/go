@@ -189,7 +189,21 @@ func TestWriterEvent_refusalsWriteNothing(t *testing.T) {
 // the body closes at cleanup.
 func realStream(t *testing.T, handler http.HandlerFunc) io.Reader {
 	t.Helper()
-	srv := httptest.NewServer(handler)
+	return realStreamOn(t, httptest.NewServer(handler))
+}
+
+// realH2Stream serves handler over TLS HTTP/2, where a Write never refreshes
+// a deadline the stream left armed.
+func realH2Stream(t *testing.T, handler http.HandlerFunc) io.Reader {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(handler)
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	return realStreamOn(t, srv)
+}
+
+func realStreamOn(t *testing.T, srv *httptest.Server) io.Reader {
+	t.Helper()
 	t.Cleanup(func() {
 		srv.CloseClientConnections()
 		srv.Close()
@@ -203,6 +217,9 @@ func realStream(t *testing.T, handler http.HandlerFunc) io.Reader {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { resp.Body.Close() })
+	if srv.EnableHTTP2 && resp.ProtoMajor != 2 {
+		t.Fatalf("Setup: response protocol = %s, want HTTP/2", resp.Proto)
+	}
 	return resp.Body
 }
 
@@ -242,7 +259,7 @@ func TestWriterEvent_stalledPeerTimesOut(t *testing.T) {
 
 func TestWriterEvent_idleGapKeepsTheStream(t *testing.T) {
 	second := make(chan error, 1)
-	body := realStream(t, func(w http.ResponseWriter, r *http.Request) {
+	body := realH2Stream(t, func(w http.ResponseWriter, r *http.Request) {
 		sw, err := NewWriter(w, r, realWriteTimeout)
 		if err != nil {
 			second <- err

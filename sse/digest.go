@@ -225,6 +225,12 @@ func (h *Hub) answerDigest(w http.ResponseWriter, r *http.Request, req *digestRe
 		writeDigest(w, h.Position(grant), nil, nil, 0, true)
 		return
 	}
+	// The audience may have retired while the resolver ran: its versions were
+	// compared under the request's epoch, not the one the answer would carry.
+	if pos := h.Position(grant); pos.Epoch != req.Epoch {
+		writeDigest(w, pos, nil, nil, 0, true)
+		return
+	}
 	writeDigest(w, h.Position(grant), changed, removed, len(held), false)
 }
 

@@ -161,20 +161,30 @@ func (h *Hub) serveConnected(ctx context.Context, sw *Writer, sub *subscription,
 	}
 	if sc.onConnect != nil {
 		if err := sc.onConnect(sw, sub.hello); err != nil {
-			if sw.failed {
-				return h.endOnWriteError(sw, c, PresenceWriteHook, err)
-			}
-			if sw.ended() {
-				return h.closedDeparture(c)
-			}
-			h.logger.Warn("sse: connect hook failed", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
-			if isClosed(c.reset) {
-				return resetDeparture(c, nil)
-			}
-			return departure{cause: PresenceHookFailed}
+			return h.hookDeparture(sw, sub, err)
 		}
 	}
 	return h.stream(ctx, sw, c)
+}
+
+// hookDeparture classifies a connect hook's error by the operation it came
+// from: a refused admission, a failed write, or the hook's own.
+func (h *Hub) hookDeparture(sw *Writer, sub *subscription, err error) departure {
+	c := sub.c
+	if sw.refused(err) {
+		return h.closedDeparture(c)
+	}
+	if sw.failed {
+		return h.endOnWriteError(sw, c, PresenceWriteHook, err)
+	}
+	if sw.ended() {
+		return h.closedDeparture(c)
+	}
+	h.logger.Warn("sse: connect hook failed", "epoch", c.aud.epoch, "verdict", sub.hello.Verdict, "client_id", c.id)
+	if isClosed(c.reset) {
+		return resetDeparture(c, nil)
+	}
+	return departure{cause: PresenceHookFailed}
 }
 
 // clientTag applies the tag grammar; a failing tag is absent, with one Warn.
@@ -349,10 +359,10 @@ func writeEntry(w io.Writer, epoch string, e *entry) error {
 // writeReset writes the sse:reset frame under its own short deadline and
 // returns; a failure there means the peer is gone and costs one Debug line.
 func (h *Hub) writeReset(sw *Writer, c *client) departure {
-	if sw.ended() {
+	err := writeResetFrame(sw, c)
+	if sw.refused(err) {
 		return h.closedDeparture(c)
 	}
-	err := writeResetFrame(sw, c)
 	h.logger.Debug("sse: client reset", "reason", c.reason, "reset_unwritten", err != nil, "client_id", c.id)
 	return resetDeparture(c, err)
 }
@@ -371,7 +381,7 @@ func writeResetFrame(sw *Writer, c *client) error {
 // (https://github.com/golang/go/blob/go1.27.4/src/net/http/server.go#L4282),
 // and admission refuses its reset write.
 func (h *Hub) endOnWriteError(sw *Writer, c *client, write PresenceWrite, err error) departure {
-	if !sw.failed && sw.ended() {
+	if sw.refused(err) || (!sw.failed && sw.ended()) {
 		return h.closedDeparture(c)
 	}
 	attrs := []any{"write", write, "write_timeout", errors.Is(err, os.ErrDeadlineExceeded), "client_id", c.id}

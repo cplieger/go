@@ -61,6 +61,9 @@ type Parser struct {
 	blockBytes int
 	haveData   bool
 	started    bool
+	// skipLF: a blank line ended on a CR at the end of a read, so an LF
+	// opening the next read is that CR's.
+	skipLF bool
 }
 
 // New returns a Parser over r.
@@ -102,8 +105,9 @@ func (p *Parser) held() int {
 func (p *Parser) readLine() (line []byte, spanning bool, err error) {
 	lineStart := len(p.hold)
 	for {
+		p.dropSkippedLF()
 		win := p.buf[p.start:p.end]
-		if i, term := p.terminator(win); term > 0 {
+		if i, term := p.terminator(win, spanning); term > 0 {
 			if err := p.count(i + term); err != nil {
 				return nil, false, err
 			}
@@ -125,10 +129,24 @@ func (p *Parser) readLine() (line []byte, spanning bool, err error) {
 	}
 }
 
+// dropSkippedLF drops an LF opening the window that belongs to the CR a blank
+// line already dispatched on.
+func (p *Parser) dropSkippedLF() {
+	if !p.skipLF || p.start == p.end {
+		return
+	}
+	p.skipLF = false
+	if p.buf[p.start] == '\n' {
+		p.start++
+	}
+}
+
 // terminator finds the first line terminator in win, or term 0. A CR that
 // ends the window waits for the next read, which can hold its LF; once the
-// reader has failed it is a terminator alone.
-func (p *Parser) terminator(win []byte) (i, term int) {
+// reader has failed it is a terminator alone. A CR ending a blank line
+// dispatches at once when its LF would still fit the block, so a live
+// stream's block is not held for the next read; that LF is then skipped.
+func (p *Parser) terminator(win []byte, spanning bool) (i, term int) {
 	i = bytes.IndexAny(win, "\r\n")
 	switch {
 	case i < 0:
@@ -138,6 +156,9 @@ func (p *Parser) terminator(win []byte) (i, term int) {
 	case i+1 < len(win) && win[i+1] == '\n':
 		return i, 2
 	case i+1 < len(win) || p.rerr != nil:
+		return i, 1
+	case i == 0 && !spanning && p.blockBytes+2 <= MaxFrameBytes:
+		p.skipLF = true
 		return i, 1
 	}
 	return 0, 0
@@ -261,11 +282,13 @@ func (p *Parser) processLine(line []byte, spanning bool) (Block, bool, error) {
 }
 
 // dropLine drops the line from hold and gives back capacity a later id,
-// event or retry field took from the bound.
+// event or retry field took from the bound. It shrinks to halfway between the
+// data and the bound, so a run of ever longer fields copies the data a
+// logarithmic number of times, not once per line.
 func (p *Parser) dropLine() {
 	p.hold = p.hold[:p.dataLen]
 	if limit := MaxFrameBytes - len(p.id) - len(p.event) - len(p.retry); cap(p.hold) > limit {
-		p.hold = append(make([]byte, 0, limit), p.hold...)
+		p.hold = append(make([]byte, 0, p.dataLen+(limit-p.dataLen)/2), p.hold...)
 	}
 }
 

@@ -203,9 +203,15 @@ func TestServe_h2IdleGapDoesNotExpireDeadline(t *testing.T) {
 	hookErr := make(chan error, 1)
 	// Keepalives beat faster than the write timeout by construction, so the one
 	// place a stream can idle for 2 × writeTimeout with no write is inside the
-	// hook; a deadline left armed by the handshake flush fires there.
+	// hook; a deadline left armed by the handshake flush or by an Event fires
+	// there.
 	unstarted := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.Serve(w, r, All(), WithOnConnect(func(sw *Writer, _ Hello) error {
+			time.Sleep(2 * realWriteTimeout)
+			if err := sw.Event("after-handshake", []byte("first")); err != nil {
+				hookErr <- err
+				return err
+			}
 			time.Sleep(2 * realWriteTimeout)
 			err := sw.Event("after-gap", []byte("ok"))
 			hookErr <- err

@@ -20,8 +20,9 @@ var ErrStreamingUnsupported = errors.New("sse: response writer cannot flush or b
 // concurrent use: one handler-owned loop writes every frame.
 type Writer struct {
 	w          http.ResponseWriter
-	rc         *http.ResponseController
 	ctx        context.Context
+	refusal    error // the cause of the first refused admission
+	rc         *http.ResponseController
 	onAdmit    func(err error)
 	keepalive  string
 	timeout    time.Duration
@@ -131,7 +132,16 @@ func (sw *Writer) admit() error {
 	if sw.onAdmit != nil {
 		sw.onAdmit(err)
 	}
+	if err != nil && sw.refusal == nil {
+		sw.refusal = err
+	}
 	return err
+}
+
+// refused reports whether err is a refused admission's, so the context's end
+// ended the write that returned it.
+func (sw *Writer) refused(err error) bool {
+	return sw.refusal != nil && errors.Is(err, sw.refusal)
 }
 
 // admitNext admits a later frame of one write; its refusal ends the write,
@@ -177,14 +187,18 @@ func (sw *Writer) writeAndFlushOnce(timeout time.Duration, write func(w io.Write
 		return err
 	}
 	err := write(sw.w)
-	if _, refused := errors.AsType[notAdmittedError](err); err != nil && !refused {
+	_, refused := errors.AsType[notAdmittedError](err)
+	if err != nil && !refused {
 		return err
 	}
-	if ferr := sw.rc.Flush(); ferr != nil {
-		return ferr
+	// The refusal came first, so a flush or clear failing after it does not
+	// replace it as the write's end.
+	ferr := sw.rc.Flush()
+	if ferr == nil {
+		ferr = sw.rc.SetWriteDeadline(time.Time{})
 	}
-	if cerr := sw.rc.SetWriteDeadline(time.Time{}); cerr != nil {
-		return cerr
+	if refused {
+		return err
 	}
-	return err
+	return ferr
 }

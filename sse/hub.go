@@ -255,12 +255,16 @@ func (h *Hub) Position(grant Scope) Position {
 	return Position{Epoch: a.epoch, Floor: a.ring.floor(), Head: a.seq}
 }
 
-// Snapshot returns grant's audience's ring, oldest first, each entry with
-// that audience's offset and a copy of its Data, creating the audience as
-// Position does. A diagnostic for tests and debugging.
+// Snapshot returns grant's audience's ring after evicting expired entries,
+// oldest first, each entry with that audience's offset and a copy of its Data,
+// creating the audience as Position does. A diagnostic for tests and
+// debugging.
 func (h *Hub) Snapshot(grant Scope) []ReplayEvent {
 	h.mu.Lock()
-	entries := h.observeLocked(grant, h.cfg.now()).ring.since(0, All())
+	now := h.cfg.now()
+	a := h.observeLocked(grant, now)
+	a.ring.evict(now, h.cfg.ttl, h.cfg.maxBytes)
+	entries := a.ring.since(0, All())
 	h.mu.Unlock()
 	out := make([]ReplayEvent, len(entries))
 	for i, e := range entries {
