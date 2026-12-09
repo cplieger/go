@@ -481,15 +481,16 @@ func TestSource_Lookup_breaking_the_LookupEnv_contract_panics(t *testing.T) {
 
 // TestSource_callback_failures_propagate pins the callback contract Source
 // documents: envx recovers no panic from Lookup, Open or the file Open
-// returned, and an Open breaking fs.FS.Open's contract
-// (https://pkg.go.dev/io/fs#FS) with a nil file and a nil error, or with a
-// nil *fs.PathError, whose Unwrap dereferences it, panics rather than answers.
+// returned. Each case panics explicitly: a case that panics by a nil
+// dereference raises a hardware exception, which Go 1.27.5 on some Windows
+// hosts turns into a fatal error on a small goroutine stack
+// (https://go.dev/issue/81238).
 func TestSource_callback_failures_propagate(t *testing.T) {
 	env := mapLookup(map[string]string{"ENVX_CB_FILE": "token"})
 	files := fstest.MapFS{"token": {Data: []byte("s3cret\n")}}
 	for name, tc := range map[string]struct {
 		src     Source
-		payload any // the panic value, or nil for any panic
+		payload string
 	}{
 		"a panicking Lookup": {
 			src:     Source{Lookup: func(string) (string, bool) { panic("lookup-payload") }},
@@ -505,15 +506,6 @@ func TestSource_callback_failures_propagate(t *testing.T) {
 			}}).Open},
 			payload: "read-payload",
 		},
-		"a nil file with a nil error": {
-			src: Source{Lookup: env, Open: func(string) (fs.File, error) { return nil, nil }},
-		},
-		"a nil *fs.PathError": {
-			src: Source{Lookup: env, Open: func(string) (fs.File, error) {
-				var pe *fs.PathError
-				return nil, pe
-			}},
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -521,7 +513,7 @@ func TestSource_callback_failures_propagate(t *testing.T) {
 				if r == nil {
 					t.Fatal("no panic, want the callback's failure to propagate")
 				}
-				if tc.payload != nil && r != tc.payload {
+				if r != tc.payload {
 					t.Errorf("panic = %v, want %v", r, tc.payload)
 				}
 			}()
