@@ -15,9 +15,10 @@ var proxyKeys = [3][2]Key{
 	{"no_proxy", "NO_PROXY"},
 }
 
-// proxyReasoner is the error a parser returns to give Proxy a reason it
-// may show: ProxyReason answers a fixed text from a closed set that never
-// holds a setting's value. httpclient.ProxyError is one.
+// proxyReasoner is the error a parser returns to give Proxy a reason to
+// show. Proxy copies ProxyReason's answer into the refusal unchanged, so
+// its implementer must answer a fixed text that holds no setting, as
+// httpclient.ProxyError's does.
 type proxyReasoner interface {
 	error
 	ProxyReason() string
@@ -31,10 +32,10 @@ const noProxyReason = "not a valid proxy setting"
 // no_proxy, each falling back to its uppercase form when the lowercase one
 // is empty or unset, and passes them to build once, an unset one as "".
 // Pass httpclient.ProxyFunc as build. A refusal from build comes back
-// naming the keys that supplied a value, with the fixed reason build's
-// error declares through a ProxyReason method, or "not a valid proxy
-// setting" when it declares none. It never shows build's error text and
-// wraps nothing, so no rendering and no error chain shows a value.
+// naming the keys that supplied a value, with the reason build's error
+// declares through a ProxyReason method copied unchanged, or "not a valid
+// proxy setting" when it declares none or an empty one. It never shows
+// build's error text, wraps nothing, and returns the zero T.
 func Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (T, error)) (T, error) {
 	return Source{}.Proxy(build)
 }
@@ -57,7 +58,7 @@ func (s Source) Proxy[T any](build func(httpProxy, httpsProxy, noProxy string) (
 		return got, nil
 	}
 	reason := noProxyReason
-	if r, ok := errors.AsType[proxyReasoner](err); ok {
+	if r, ok := errors.AsType[proxyReasoner](err); ok && r.ProxyReason() != "" {
 		reason = r.ProxyReason()
 	}
 	var zero T

@@ -2,6 +2,7 @@ package envx
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -32,12 +33,13 @@ func TestProxyReadsTheKeys(t *testing.T) {
 		env  map[string]string
 		want proxyArgs
 	}{
-		"none set":            {env: map[string]string{}, want: proxyArgs{calls: 1}},
-		"uppercase alone":     {env: map[string]string{"HTTP_PROXY": "http://a:1", "HTTPS_PROXY": "http://b:2", "NO_PROXY": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c", 1}},
-		"lowercase alone":     {env: map[string]string{"http_proxy": "http://a:1", "https_proxy": "http://b:2", "no_proxy": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c", 1}},
-		"lowercase wins":      {env: map[string]string{"HTTPS_PROXY": "http://up:1", "https_proxy": "http://low:2"}, want: proxyArgs{https: "http://low:2", calls: 1}},
-		"empty lowercase":     {env: map[string]string{"https_proxy": "", "HTTPS_PROXY": "http://up:2"}, want: proxyArgs{https: "http://up:2", calls: 1}},
-		"empty both is unset": {env: map[string]string{"NO_PROXY": "", "no_proxy": ""}, want: proxyArgs{calls: 1}},
+		"none set":              {env: map[string]string{}, want: proxyArgs{calls: 1}},
+		"uppercase alone":       {env: map[string]string{"HTTP_PROXY": "http://a:1", "HTTPS_PROXY": "http://b:2", "NO_PROXY": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c", 1}},
+		"lowercase alone":       {env: map[string]string{"http_proxy": "http://a:1", "https_proxy": "http://b:2", "no_proxy": "c"}, want: proxyArgs{"http://a:1", "http://b:2", "c", 1}},
+		"lowercase wins":        {env: map[string]string{"HTTPS_PROXY": "http://up:1", "https_proxy": "http://low:2"}, want: proxyArgs{https: "http://low:2", calls: 1}},
+		"empty lowercase":       {env: map[string]string{"https_proxy": "", "HTTPS_PROXY": "http://up:2"}, want: proxyArgs{https: "http://up:2", calls: 1}},
+		"empty both is unset":   {env: map[string]string{"NO_PROXY": "", "no_proxy": ""}, want: proxyArgs{calls: 1}},
+		"a blank value is kept": {env: map[string]string{"http_proxy": " ", "HTTP_PROXY": "http://up"}, want: proxyArgs{http: " ", calls: 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var got proxyArgs
@@ -86,16 +88,19 @@ func TestProxyRefusal(t *testing.T) {
 		"a declared reason, wrapped":     {&url.Error{Op: "proxy", URL: value, Err: &reasoned{reason: "scheme not allowed", text: value}}, "environment variable https_proxy, NO_PROXY: scheme not allowed"},
 		"url.Parse's error":              {parseErr, "environment variable https_proxy, NO_PROXY: not a valid proxy setting"},
 		"free text holding the password": {errors.New("rejected password p@ss#w/rd"), "environment variable https_proxy, NO_PROXY: not a valid proxy setting"},
+		"a declared reason, joined":      {errors.Join(errors.New("free "+value), &reasoned{reason: "host not allowed", text: value}), "environment variable https_proxy, NO_PROXY: host not allowed"},
+		"a declared reason, two levels":  {fmt.Errorf("outer: %w", fmt.Errorf("inner %s: %w", value, &reasoned{reason: "port not allowed", text: value})), "environment variable https_proxy, NO_PROXY: port not allowed"},
+		"an empty declared reason":       {&reasoned{reason: "", text: value}, "environment variable https_proxy, NO_PROXY: not a valid proxy setting"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var got proxyArgs
-			_, err := Source{Lookup: mapLookup(env)}.Proxy(recordProxy(&got, tc.err))
+			v, err := Source{Lookup: mapLookup(env)}.Proxy(func(string, string, string) (int, error) { return 7, tc.err })
 			if err == nil || err.Error() != tc.want {
 				t.Errorf("Proxy error = %q, want %q", err, tc.want)
 			}
-			if errors.Unwrap(err) != nil {
-				t.Errorf("Proxy = %v, want it to wrap nothing", err)
+			if v != 0 {
+				t.Errorf("Proxy value = %d on a refusal, want the zero value", v)
 			}
+			assertErrorOmits(t, err, "p@ss")
 		})
 	}
 	t.Run("no key set", func(t *testing.T) {
