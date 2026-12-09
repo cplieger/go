@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/cplieger/go/filesafe"
 )
@@ -30,24 +32,34 @@ var errClosed = fmt.Errorf("sealed: %w", fs.ErrClosed)
 // errNoPath is every write's answer on the zero KeyFile.
 var errNoPath = fmt.Errorf("sealed: key file path: %w", filesafe.ErrEmptyPath)
 
+// errRotationPending is rotate's answer while the KeyFile holds a previous
+// key.
+var errRotationPending = errors.New("sealed: previous key not retired")
+
 // errOtherDir is why a key path that now names another directory than the
 // one its KeyFile opened is ErrKeyFileChanged.
 var errOtherDir = errors.New("not the key directory this KeyFile opened")
 
+// quietFS goes to every filesafe call that can log: sealed never logs, each
+// outcome filesafe would warn of reaches the caller as an error or a mode
+// re-checked after it, and filesafe's default logger names the directory.
+var quietFS = filesafe.WithLogger(slog.New(slog.DiscardHandler))
+
 // The seams over filesafe, so a test reaches answers an unprivileged
-// process cannot make: another user's lock file or unreadable key file, a
-// mode the filesystem did not store, a removed file or directory between
-// two steps, a write not durable or held while Close runs, a failed parent
-// sync, lookup, open or Lstat.
+// process cannot make: another user's lock file, rotation directory or
+// unreadable key file, a mode the filesystem did not store, a removed file
+// or directory between two steps, a write not durable or held while Close
+// runs, a failed parent sync, lookup, open or Lstat.
 var (
-	acquireLease      = filesafe.AcquireLease
-	checkPrivateDir   = filesafe.CheckPrivateDir
-	ensurePrivateDir  = filesafe.EnsurePrivateDir
-	leaseCovers       = (*filesafe.Lease).Covers
-	lstatPath         = os.Lstat
-	lstatInRoot       = (*os.Root).Lstat
-	openRegularInRoot = filesafe.OpenRegularInRootNoFollow
-	writeFileInRoot   = filesafe.WriteFileInRoot
+	acquireLease          = filesafe.AcquireLease
+	checkPrivateDir       = filesafe.CheckPrivateDir
+	checkPrivateDirInRoot = filesafe.CheckPrivateDirInRoot
+	ensurePrivateDir      = filesafe.EnsurePrivateDir
+	leaseCovers           = (*filesafe.Lease).Covers
+	lstatPath             = os.Lstat
+	lstatInRoot           = (*os.Root).Lstat
+	openRegularInRoot     = filesafe.OpenRegularInRootNoFollow
+	writeFileInRoot       = filesafe.WriteFileInRoot
 )
 
 // refusals are filesafe's verdicts that another user could read or replace
@@ -57,14 +69,14 @@ var refusals = [...]error{
 	filesafe.ErrNotOwned, filesafe.ErrModeTooOpen,
 }
 
-// KeyFile is the key file at one path: a current key and, between Rotate
-// and Retire, the previous one. Build one with OpenKeyFile and share the
-// pointer; go vet reports a copy of the value. While it holds a key, or a
-// file it wrote and could not install (ErrNotDurable), it holds the file's
-// lease, so its writes run in the process serving the file. Its methods are
-// safe for concurrent use. The zero KeyFile has no path: its Sealer holds
-// no key, its writes fail with filesafe.ErrEmptyPath, and its Close answers
-// nil.
+// KeyFile is the key file at one path: a current key and, between
+// RunRotateKey and RetireKey, the previous one. Build one with OpenKeyFile
+// and share the pointer; go vet reports a copy of the value. While it holds
+// a key, or a file it wrote and could not install (ErrNotDurable), it holds
+// the file's lease, so its writes run in the process serving the file. Its
+// methods are safe for concurrent use. The zero KeyFile has no path: its
+// Sealer holds no key, its writes fail with filesafe.ErrEmptyPath, and its
+// Close answers nil.
 type KeyFile struct {
 	_    noCopy
 	st   *fileState
@@ -91,6 +103,9 @@ type fileState struct {
 	// install it. dropLease clears it, so a lease taken later starts with
 	// none.
 	pending pendingWrite
+	// opMu serializes RunRotateKey and RetireKey, whose steps take mu one
+	// at a time; it is taken before mu.
+	opMu sync.Mutex
 	// mu serializes the writes and Close; it is taken before closeMu.
 	mu      sync.Mutex
 	closeMu sync.Mutex
@@ -135,15 +150,33 @@ type noCopy struct{}
 func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
-// OpenKeyFile reads the key file at path, an absolute path. Where no file
-// is, it creates nothing and returns a KeyFile holding no key. Otherwise it
-// takes the lease on path+".lock", creating that empty file if needed and
-// waiting until ctx ends (ErrKeyFileInUse), refuses a file another user
-// could read or replace (ErrUnsafeKeyFile) or this release does not read
-// (ErrKeyFileFormat), and writes the file again, serving its keys only once
-// that write is durable (ErrNotDurable). On any error a caller that keeps
-// running hands its stores a nil *Sealer, which holds no key.
-func OpenKeyFile(ctx context.Context, path string) (*KeyFile, error) {
+// KeyFileOption configures OpenKeyFile.
+type KeyFileOption func(*keyFileConfig)
+
+type keyFileConfig struct {
+	longestTTL time.Duration
+}
+
+// WithLongestTTL declares d as the longest ttl the KeyFile's Sealer takes
+// in Seal: a Seal over it answers ErrLongTTL, so the bound covers every
+// issuer that holds that Sealer. RunRotateKey records it with the
+// rotation, and RetireKey waits for the larger of the recorded and the
+// live bound. Without it, or with a d under one second, the Sealer refuses
+// every Seal; a negative d counts as zero. SealAtRest takes no bound. The
+// last WithLongestTTL wins.
+func WithLongestTTL(d time.Duration) KeyFileOption {
+	return func(c *keyFileConfig) { c.longestTTL = max(d, 0) }
+}
+
+// OpenKeyFile reads the key file at path, an absolute path, skipping a nil
+// option. Where no file is, it creates nothing and returns a KeyFile holding
+// no key. Otherwise it takes the lease on path+".lock", creating that empty
+// file if needed and waiting until ctx ends (ErrKeyFileInUse), refuses a
+// file another user could read or replace (ErrUnsafeKeyFile) or this release
+// does not read (ErrKeyFileFormat), and writes the file again, serving its
+// keys only once that write is durable (ErrNotDurable). On any error a
+// caller that keeps running hands its stores a nil *Sealer, holding no key.
+func OpenKeyFile(ctx context.Context, path string, opts ...KeyFileOption) (*KeyFile, error) {
 	if err := filesafe.ValidatePath(path); err != nil {
 		return nil, fmt.Errorf("sealed: key file path: %w", err)
 	}
@@ -151,7 +184,13 @@ func OpenKeyFile(ctx context.Context, path string) (*KeyFile, error) {
 	if platformRefusal != "" {
 		return nil, unsupportedErr(path)
 	}
-	st := &fileState{src: &keySource{}, closing: make(chan struct{})}
+	var cfg keyFileConfig
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
+	st := &fileState{src: &keySource{bound: cfg.longestTTL, bounded: true}, closing: make(chan struct{})}
 	if err := st.open(ctx, path); err != nil {
 		return nil, err
 	}
@@ -346,6 +385,11 @@ type keyBytes struct {
 // most maxKeyFileLen bytes of that descriptor, as many as its fstat
 // reported. A missing file is an error matching fs.ErrNotExist.
 func readKeyBytes(ctx context.Context, root *os.Root, path string) keyBytes {
+	return readBytes(ctx, root, path, maxKeyFileLen)
+}
+
+// readBytes is readKeyBytes for a file of at most limit bytes.
+func readBytes(ctx context.Context, root *os.Root, path string, limit int64) keyBytes {
 	b := keyBytes{path: path}
 	name := filepath.Base(path)
 	f, fi, err := openRegularInRoot(root, name)
@@ -361,7 +405,7 @@ func readKeyBytes(ctx context.Context, root *os.Root, path string) keyBytes {
 	defer func() { _ = f.Close() }() // opened read-only: a failed close loses nothing
 	b.fi = fi
 	b.refused = ownerModeErr(path, fi)
-	data, err := filesafe.ReadBoundedFile(ctx, f, maxKeyFileLen)
+	data, err := filesafe.ReadBoundedFile(ctx, f, limit)
 	switch {
 	case errors.Is(err, filesafe.ErrFileTooLarge):
 		b.err = fmt.Errorf("%w: %s: %w", ErrKeyFileFormat, path, err)
@@ -433,7 +477,7 @@ func (b *keyBytes) mode() os.FileMode {
 // path already holds, unproven.
 func publish(ctx context.Context, root *os.Root, path string, data []byte, mode os.FileMode, again bool) (written bool, at os.FileInfo, err error) {
 	name := filepath.Base(path)
-	res, err := writeFileInRoot(ctx, root, name, data, filesafe.WithMode(mode))
+	res, err := writeFileInRoot(ctx, root, name, data, filesafe.WithMode(mode), quietFS)
 	var we *filesafe.WriteError
 	switch {
 	case errors.As(err, &we) && we.Phase == filesafe.PhaseRename:
@@ -504,9 +548,9 @@ func refused(err error) bool {
 	return false
 }
 
-// dirErr maps an EnsurePrivateDir error for the key directory dir: a
-// failed parent sync leaves the directory's entry where a power loss can
-// take it, with any key file in it.
+// dirErr maps an EnsurePrivateDir error for dir, a key or rotation
+// directory: a failed parent sync leaves the directory's entry where a
+// power loss can take it, with every file in it.
 func dirErr(dir string, err error) error {
 	if errors.Is(err, filesafe.ErrParentNotSynced) {
 		return fmt.Errorf("%w: %s: %w", ErrNotDurable, dir, err)
@@ -526,10 +570,10 @@ func unsupportedErr(path string) error {
 }
 
 // Sealer returns the Sealer of f's keys. It reads them at each call, so it
-// seals under the key Create or Rotate installs from the moment they return,
-// and an app keeps the one Sealer for the process's life; it holds no key
-// once f is closed. A nil f, what a failed OpenKeyFile returns, gives a
-// Sealer that holds no key.
+// seals under the key Create or RunRotateKey installs from the moment it
+// returns, and an app keeps the one Sealer for the process's life; it holds
+// no key once f is closed. A nil f, what a failed OpenKeyFile returns,
+// gives a Sealer that holds no key.
 func (f *KeyFile) Sealer() *Sealer {
 	switch {
 	case f == nil:
@@ -540,11 +584,20 @@ func (f *KeyFile) Sealer() *Sealer {
 	return &Sealer{src: f.st.src}
 }
 
-// Close releases f's lease and its keys: f's Sealer holds no key, and
-// f's writes fail with fs.ErrClosed. A Create waiting for another holder's
-// lease stops at once. A Create, Rotate or Retire whose filesystem step is
-// running (a directory step, the lease check, read or write) holds Close
-// until filesafe returns, since that call's ctx is checked only between
+// LongestTTL returns the bound WithLongestTTL declared when f was opened,
+// zero where none was. A nil or zero f answers zero.
+func (f *KeyFile) LongestTTL() time.Duration {
+	if f == nil || f.st == nil {
+		return 0
+	}
+	return f.st.src.bound
+}
+
+// Close releases f's lease and its keys: f's Sealer holds no key, and f's
+// writes fail with fs.ErrClosed. A Create waiting for another holder's
+// lease stops at once. A key file write whose filesystem step is running (a
+// directory step, the lease check, read or write) holds Close until
+// filesafe returns, since that call's ctx is checked only between
 // filesafe's steps; one that has not begun its write then answers
 // fs.ErrClosed, whatever its steps found, and writes nothing. Close it
 // last, after the stores that use its Sealer. A second Close answers nil.
@@ -566,7 +619,7 @@ func (f *KeyFile) Close() error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	// The ring goes first, so no Sealer seals under a key once the lease,
-	// and with it any guard against a later holder's Retire, is gone.
+	// and with it any guard against a later holder's retire, is gone.
 	st.src.ring.Store(nil)
 	lease := st.src.lease
 	st.dropLease()
@@ -619,7 +672,7 @@ func (f *KeyFile) create(ctx context.Context) error {
 		}
 	}
 	dir := filepath.Dir(f.path)
-	if _, err := ensurePrivateDir(dir); err != nil {
+	if _, err := ensurePrivateDir(dir, quietFS); err != nil {
 		return f.unlessClosing(dirErr(dir, err))
 	}
 	if err := f.takeKeyDir(ctx, dir); err != nil {
@@ -780,18 +833,17 @@ func (f *KeyFile) look(ctx context.Context) (b keyBytes, lost bool, err error) {
 	return b, !covered, nil
 }
 
-// Rotate makes a new random key current and keeps the current key as the
-// previous one, which opens values with current false: seal each stored
-// value again and let each expiring one expire (Sealer.Open), then call
-// Retire. The Sealer f handed out seals under the new key once Rotate
-// returns; only a Subkey, a copy that keeps the old key, is taken again. It
-// answers ErrNoKey when f holds no key, and checks the file and the key
-// directory (ErrKeyFileChanged, ErrUnsafeKeyFile) before it answers
-// ErrRotationPending while a previous key is held, and ErrNotDurable.
-func (f *KeyFile) Rotate(ctx context.Context) error {
+// rotate makes a new random key current and keeps the current key as the
+// previous one, which opens values with current false. The Sealer f handed
+// out seals under the new key once rotate returns. It answers ErrNoKey when
+// f holds no key, and checks the file and the key directory
+// (ErrKeyFileChanged, ErrUnsafeKeyFile) before it answers
+// errRotationPending while a previous key is held, which keeps one key
+// change at a time whoever calls it, and ErrNotDurable.
+func (f *KeyFile) rotate(ctx context.Context) error {
 	return f.rewrite(ctx, opRotate, func(r *ring) (*ring, error) {
 		if r.n == 2 {
-			return nil, ErrRotationPending
+			return nil, errRotationPending
 		}
 		rk, err := newRingKey(randomKey())
 		if err != nil {
@@ -801,24 +853,25 @@ func (f *KeyFile) Rotate(ctx context.Context) error {
 	})
 }
 
-// Retire removes the previous key from the file and from f, so f's Sealer no
-// longer opens what was sealed under it, though a Subkey taken earlier keeps
-// it: rebuild what holds one, or restart. Nothing calls it for you: call it
-// once every stored value under that key is sealed again and every expiring
-// one has expired. With no previous key it answers nil, unless the file
-// changed (ErrKeyFileChanged) or holds a Rotate's write f did not install
-// (ErrNotDurable): retry the Rotate. Its errors are Rotate's, less
-// ErrRotationPending.
-func (f *KeyFile) Retire(ctx context.Context) error {
+// retire removes the previous key from the file and from f, so f's Sealer
+// no longer opens what was sealed under it, though a Subkey taken earlier
+// keeps it. Its caller has seen f hold a previous key. Its errors are
+// rotate's, less errRotationPending.
+func (f *KeyFile) retire(ctx context.Context) error {
 	return f.rewrite(ctx, opRetire, func(r *ring) (*ring, error) {
-		if r.n == 1 {
-			return nil, nil
-		}
 		return &ring{keys: [2]ringKey{r.keys[0]}, n: 1}, nil
 	})
 }
 
-// rewrite runs Rotate or Retire, op. Over the file f installed it writes
+// retiring reports whether f holds a retire's write it could not install
+// (ErrNotDurable), which only retire again finishes.
+func (f *KeyFile) retiring() bool {
+	f.st.mu.Lock()
+	defer f.st.mu.Unlock()
+	return f.st.pending.set() && f.st.pending.op == opRetire
+}
+
+// rewrite runs rotate or retire, op. Over the file f installed it writes
 // next of the installed ring; a nil ring from next writes nothing. Over
 // op's own pending write it writes that file again and installs it, so a
 // retry finishes the failed call; over another call's it writes nothing.

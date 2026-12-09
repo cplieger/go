@@ -81,10 +81,11 @@ type KeyIDs struct {
 
 // Sealer seals and opens values under a ring of at most two keys: the
 // current key seals, and the current and previous keys open. Build one with
-// KeyFile.Sealer, New or NewEphemeral. The zero Sealer and a nil *Sealer
-// hold no key, so every call that needs one answers ErrNoKey, though Seal
-// and SealAtRest answer ErrTooLarge or ErrShortTTL first. A Sealer is safe
-// for concurrent use, and no printer shows its keys.
+// KeyFile.Sealer, New or NewEphemeral; only a KeyFile's has a ttl bound
+// (WithLongestTTL). The zero Sealer and a nil *Sealer hold no key, so every
+// call that needs one answers ErrNoKey, though Seal and SealAtRest answer
+// ErrTooLarge or ErrShortTTL first. A Sealer is safe for concurrent use,
+// and no printer shows its keys.
 type Sealer struct {
 	src *keySource
 }
@@ -121,7 +122,7 @@ func newSealer(key [keyLen]byte) *Sealer {
 }
 
 // loadSealRing is Seal's load of the ring, a seam so a test can complete a
-// Rotate while Seal holds the ring it loaded.
+// rotate while Seal holds the ring it loaded.
 var loadSealRing = (*Sealer).load
 
 // load returns s's ring, or nil when s holds no key.
@@ -136,10 +137,10 @@ func (s *Sealer) load() *ring {
 // from now, rounded down to the whole second, sealed under the current key
 // with a fresh random 96-bit nonce. Past 2^32 seals of one purpose under one
 // key (NIST SP 800-38D §8.3), a repeated nonce reveals the XOR of two
-// payloads and that purpose's authentication key, after which forgeries are
-// trivial (RFC 5116 §5.1.1). It refuses a payload over MaxPayload
-// (ErrTooLarge) and a ttl under one second (ErrShortTTL), with or without a
-// key, and answers ErrNoKey from a Sealer holding none.
+// payloads and that purpose's authentication key, making forgeries trivial
+// (RFC 5116 §5.1.1). With or without a key it refuses a payload over
+// MaxPayload (ErrTooLarge), a ttl under one second (ErrShortTTL) and one over
+// a KeyFile's WithLongestTTL (ErrLongTTL); keyless, it answers ErrNoKey.
 func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (string, error) {
 	if len(payload) > MaxPayload {
 		return "", ErrTooLarge
@@ -147,8 +148,11 @@ func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (strin
 	if ttl < time.Second {
 		return "", ErrShortTTL
 	}
+	if s != nil && s.src != nil && s.src.bounded && ttl > s.src.bound {
+		return "", ErrLongTTL
+	}
 	// The clock is read before the keys, so a value sealed under a key that
-	// Rotate replaces expires within ttl of that Rotate's return.
+	// a rotation replaces expires within ttl of the rotation.
 	expiry := time.Now().Add(ttl).Unix()
 	r := loadSealRing(s)
 	if r == nil {
@@ -162,8 +166,8 @@ func (s *Sealer) Seal(purpose Purpose, payload []byte, ttl time.Duration) (strin
 
 // Open returns the payload of a value Seal made for purpose, before its
 // expiry, and current, false when the previous key sealed it. Sealing it
-// again would give it a new life: let it expire, and Retire that key once
-// every value Seal made under it has expired. It answers ErrExpired for an
+// again would give it a new life: let it expire, as RetireKey's wait for
+// the longest ttl does. It answers ErrExpired for an
 // authentic value past its expiry, ErrInvalid for any other value it cannot
 // authenticate, one longer than ExpiringLen(MaxPayload) refused before
 // decoding, and ErrNoKey from a Sealer holding none; current is false

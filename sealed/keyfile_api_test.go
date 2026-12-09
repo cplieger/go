@@ -1,0 +1,62 @@
+package sealed
+
+import (
+	"go/ast"
+	"go/build"
+	"go/doc"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+// TestNoExportedKeyChange reads the package's exported API as go doc
+// builds it (go/doc over this build's non-test files) and checks that
+// KeyFile's only exported methods are Close, Create, LongestTTL and Sealer,
+// so the rotate-key command and RetireKey stay an app's only key changes,
+// and that ErrRotationPending, whose only producer is unexported, is gone.
+func TestNoExportedKeyChange(t *testing.T) {
+	bp, err := build.Default.ImportDir(".", 0)
+	if err != nil {
+		t.Fatalf("ImportDir: %v", err)
+	}
+	fset := token.NewFileSet()
+	files := make([]*ast.File, 0, len(bp.GoFiles))
+	for _, name := range bp.GoFiles {
+		f, err := parser.ParseFile(fset, filepath.Join(bp.Dir, name), nil, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		files = append(files, f)
+	}
+	pkg, err := doc.NewFromFiles(fset, files, "github.com/cplieger/go/sealed/v2")
+	if err != nil {
+		t.Fatalf("NewFromFiles: %v", err)
+	}
+	var methods []string
+	for _, typ := range pkg.Types {
+		if typ.Name != "KeyFile" {
+			continue
+		}
+		for _, m := range typ.Methods {
+			methods = append(methods, m.Name)
+		}
+	}
+	slices.Sort(methods)
+	if want := []string{"Close", "Create", "LongestTTL", "Sealer"}; !slices.Equal(methods, want) {
+		t.Errorf("KeyFile's exported methods = %v, want %v", methods, want)
+	}
+	var vars []string
+	for _, v := range pkg.Vars {
+		vars = append(vars, v.Names...)
+	}
+	for _, typ := range pkg.Types {
+		for _, v := range typ.Vars {
+			vars = append(vars, v.Names...)
+		}
+	}
+	if slices.Contains(vars, "ErrRotationPending") {
+		t.Errorf("exported vars hold ErrRotationPending: %v", vars)
+	}
+}
