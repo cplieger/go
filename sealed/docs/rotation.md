@@ -137,7 +137,7 @@ Each holder of the key file, a store or file whose values are sealed under it, g
 1. A retire already landed: it checks that a present `retired-<new id>` holds the new key alone, or takes a missing one, then marks the record done. A finished retire is left as it is.
 2. The key file holds a previous key.
 3. The record shows a completed rotation of exactly these two keys.
-4. `after-<new id>` is present, matches the key file and holds both ids.
+4. `after-<new id>` is present, matches the key file and holds both ids, and a present `retired-<new id>` holds the new key alone.
 5. The larger of the bound the rotation recorded and the key file's own has passed since the recorded rotation time.
 6. Every holder's count, judged with `before-<old id>` as `ResealInput.Before`, is zero, and the counts' holder names are exactly the record's hook names.
 

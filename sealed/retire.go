@@ -250,7 +250,9 @@ func (r *retireRun) twoKeys(ctx context.Context) (RetireReport, error) {
 	return r.finish(ctx, c)
 }
 
-// check is steps 4 to 6: the after copy, the wait and the counts.
+// check is steps 4 to 6: the after and retired copies, the wait and the
+// counts. A retired copy is checked here because finish, past the write,
+// can no longer refuse it.
 func (r *retireRun) check(ctx context.Context) error {
 	data, ids, err := r.f.keyFileBytes(ctx)
 	if err != nil {
@@ -260,6 +262,13 @@ func (r *retireRun) check(ctx context.Context) error {
 	switch {
 	case errors.Is(err, ErrCopyMismatch) || (err == nil && !found):
 		return r.refuseCopy("after")
+	case err != nil:
+		return err
+	}
+	_, err = r.dir.checkCopy(ctx, retiredPrefix+r.rec.newID, KeyIDs{Current: r.rec.newID}, nil)
+	switch {
+	case errors.Is(err, ErrCopyMismatch):
+		return r.refuseCopy("retired")
 	case err != nil:
 		return err
 	}

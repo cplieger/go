@@ -259,12 +259,13 @@ func TestRetireKeyRefusesBeforeWrite(t *testing.T) {
 	}
 }
 
-// TestRetireKeyCopyFixes checks each copy's key_copy_mismatch against its
-// fix in docs/rotation.md: a missing or mismatched after-N refuses with
-// Copy "after" and retires once rotate-key, run with the app stopped and the
-// bad copy moved aside, takes it again; a missing or mismatched before-C
-// refuses with Copy "before", which rotate-key cannot fix, and retires once
-// the protected backup is put back.
+// TestRetireKeyCopyFixes checks each copy's key_copy_mismatch, writing
+// nothing, against its fix in docs/rotation.md: a missing or mismatched
+// after-N refuses with Copy "after" and retires once rotate-key, run with the
+// app stopped and the bad copy moved aside, takes it again; a missing or
+// mismatched before-C refuses with Copy "before", which rotate-key cannot
+// fix, and retires once the protected backup is put back; a mismatched
+// retired-N refuses with Copy "retired" and retires once moved aside.
 func TestRetireKeyCopyFixes(t *testing.T) {
 	remove := func(t *testing.T, path string) {
 		if err := os.Remove(path); err != nil {
@@ -297,18 +298,25 @@ func TestRetireKeyCopyFixes(t *testing.T) {
 		}
 		placeCopy(t, fx.path, name, backup)
 	}
+	moveAside := func(t *testing.T, fx *retireFixture, name, _ string) {
+		if err := os.Rename(fx.rotationPath(name), fx.rotationPath(name+".aside")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	after := func(fx *retireFixture) string { return afterPrefix + fx.n }
 	before := func(fx *retireFixture) string { return beforePrefix + fx.c }
+	retired := func(fx *retireFixture) string { return retiredPrefix + fx.n }
 	cases := map[string]struct {
 		name   func(fx *retireFixture) string
 		damage func(t *testing.T, path string)
 		fix    func(t *testing.T, fx *retireFixture, name, backup string)
 		copy   string
 	}{
-		"after missing":     {after, remove, rerunRotate, "after"},
-		"after mismatched":  {after, replace, rerunRotate, "after"},
-		"before missing":    {before, remove, restoreBackup, "before"},
-		"before mismatched": {before, replace, restoreBackup, "before"},
+		"after missing":      {after, remove, rerunRotate, "after"},
+		"after mismatched":   {after, replace, rerunRotate, "after"},
+		"before missing":     {before, remove, restoreBackup, "before"},
+		"before mismatched":  {before, replace, restoreBackup, "before"},
+		"retired mismatched": {retired, replace, moveAside, "retired"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -316,13 +324,18 @@ func TestRetireKeyCopyFixes(t *testing.T) {
 				fx := rotatedForRetire(t, "a")
 				pastWait()
 				copyName := tc.name(fx)
-				backup := readFile(t, fx.rotationPath(copyName))
+				backup, err := os.ReadFile(fx.rotationPath(copyName))
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
 				tc.damage(t, fx.rotationPath(copyName))
-				_, err := RetireKey(t.Context(), fx.input())
+				state := treeState(t, fx.path)
+				_, err = RetireKey(t.Context(), fx.input())
 				if ref := checkRetireRefusal(t, err, ErrCopyMismatch, "key_copy_mismatch", KeyIDs{Current: fx.n, Previous: fx.c}); ref.Copy != tc.copy {
 					t.Errorf("Copy = %q, want %q", ref.Copy, tc.copy)
 				}
-				tc.fix(t, fx, copyName, backup)
+				checkTreeUnchanged(t, fx.path, state)
+				tc.fix(t, fx, copyName, string(backup))
 				fx.f = reopen(t, fx.f, fx.path)
 				rep, err := RetireKey(t.Context(), fx.input())
 				if want := (RetireReport{Retired: fx.c, Current: fx.n, Copy: retiredPrefix + fx.n}); err != nil || rep != want {
