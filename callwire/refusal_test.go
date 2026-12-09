@@ -78,7 +78,7 @@ func TestRefusal(t *testing.T) {
 func TestRefusalHidesCause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reset := time.Now().Add(30 * time.Second)
-		b := gate(t, &callgate.Config{Budget: func() []callgate.Pool { return []callgate.Pool{{Name: "core", Reset: reset}} }}).Bind(masked.Secret{})
+		b := gate(t, &callgate.Config{Budget: func() []callgate.Pool { return []callgate.Pool{{Name: "core", Reset: reset}} }}).Bind(t.Context(), masked.Secret{})
 		markers := []string{"url-marker.test", "cred-marker", "body-marker"}
 		cause := fmt.Errorf("POST https://url-marker.test/items?token=cred-marker: 429 {\"error\":\"body-marker\"}: %w", &upErr{callgate.Answer{Kind: callgate.Deferred, Pool: "core"}})
 		err := b.Call(t.Context(), callgate.Person, returns(cause))
@@ -240,7 +240,7 @@ func TestRefusalInternal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Set.Add: %v", err)
 	}
-	removed := g.Bind(masked.Secret{})
+	removed := g.Bind(t.Context(), masked.Secret{})
 	set.Remove("items")
 	own := map[httpserver.ErrorCode]httpserver.CodeSpec{"gate_removed": {Status: http.StatusConflict, NoEffect: true, Remediation: "The app's own gate_removed."}}
 	codes := append(slices.Sorted(maps.Keys(callwire.CodeSpecs())), "outcome_unknown", "gate_removed")

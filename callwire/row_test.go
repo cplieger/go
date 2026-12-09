@@ -113,7 +113,7 @@ func TestWriteThenRefusedRead(t *testing.T) {
 		PoolOf:  func(r *http.Request) string { return r.Header.Get("X-Pool") },
 		WriteOf: func(*http.Request) (write, known bool) { return true, true },
 	})
-	b := g.Bind(masked.Secret{})
+	b := g.Bind(t.Context(), masked.Secret{})
 	var writes atomic.Int32
 	rt := g.Wrap(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodPost {
