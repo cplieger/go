@@ -21,7 +21,7 @@ func FuzzOpenAPI_encodingsValidate(f *testing.F) {
 	f.Add(false, uint8(1), "a\"b\u2028", int64(42), true, uint16(1000), uint8(255))
 	doc := mustGen(f, fullReg(f).openapiFile)
 	detailSchema := compiled(f, doc, "#/components/schemas/Detail")
-	createSchema := compiled(f, doc, "#/components/schemas/CreateInput")
+	createSchema := compiled(f, doc, "#/components/schemas/Create")
 	f.Fuzz(func(t *testing.T, hasItem bool, items uint8, name string, id int64, high bool, limit uint16, files uint8) {
 		if !utf8.ValidString(name) || len(name) > 510 || strings.Contains(name, "/") {
 			return // outside Name's bounds, which the binder refuses
@@ -33,7 +33,7 @@ func FuzzOpenAPI_encodingsValidate(f *testing.F) {
 		if high {
 			level = openapi.LevelHigh
 		}
-		item := openapi.Item{Name: openapi.Name(name), ID: id}
+		item := openapi.Item{Name: openapi.Name(name), ID: openapi.ID(id)}
 		d := openapi.Detail{Level: level, At: time.Unix(id%1e10, 0).UTC(), Count: uint32(limit), Enabled: high}
 		if hasItem {
 			d.Item = &item

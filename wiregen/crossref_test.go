@@ -52,3 +52,15 @@ func TestTypes_RecurringFieldDocScoped(t *testing.T) {
 		}
 	}
 }
+
+// A field promoted from an unregistered package keeps its doc: the engine
+// reads that package's syntax, so a load that type-checks it from export data
+// alone drops the doc.
+func TestTypes_PromotedFieldDocFromAnotherPackage(t *testing.T) {
+	r := newTestRegistry()
+	r.Types = []wiregen.Type{wiregen.TypeRef[crossref.Wrapped]()}
+	out := mustGen(t, r.typesFile)
+	if !strings.Contains(out, "BaseNoteDoc marks the embedded note") {
+		t.Errorf("promoted field doc missing in:\n%s", out)
+	}
+}

@@ -309,7 +309,11 @@ func tableEndpoint(t *httpwire.Table, schemes map[string]httpwire.Scheme, row *h
 		if t.Catalog.PreLookup(code) {
 			entry["pre_lookup"] = true
 		}
-		e.Errors = append(e.Errors, errorRef{Code: string(code), Status: spec.Status, entry: entry})
+		ref := errorRef{Code: string(code), Status: spec.Status, entry: entry}
+		if dt, ok := t.Catalog.Detail(code); ok {
+			ref.detail = TypeOf(dt)
+		}
+		e.Errors = append(e.Errors, ref)
 	}
 	return e, nil
 }

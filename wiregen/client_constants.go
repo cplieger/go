@@ -58,11 +58,15 @@ func (g *generator) emitTableMaps(w *strings.Builder) {
 			noEffect, _ := er.entry["no_effect"].(bool)
 			preLookup, _ := er.entry["pre_lookup"].(bool)
 			codes = append(codes, er.Code)
-			entries = append(entries, "{ status: "+strconv.Itoa(spec.Status)+", remediation: "+tsQuote(spec.Remediation)+
-				", noEffect: "+strconv.FormatBool(noEffect)+", preLookup: "+strconv.FormatBool(preLookup)+" }")
+			entry := "{ status: " + strconv.Itoa(spec.Status) + ", remediation: " + tsQuote(spec.Remediation) +
+				", noEffect: " + strconv.FormatBool(noEffect) + ", preLookup: " + strconv.FormatBool(preLookup)
+			if er.detail != (Type{}) {
+				entry += ", detail: " + decoderName(er.detail.Name)
+			}
+			entries = append(entries, entry+" }")
 		}
 	}
-	writeRecord(w, "Each error code a row answers: its status, remediation, noEffect and preLookup.", "ERROR_CODES", codes, entries)
+	writeRecord(w, "Each error code a row answers: its status, remediation, noEffect, preLookup and, for a code that declares one, its detail's decoder.", "ERROR_CODES", codes, entries)
 
 	kinds := make([]string, 0, len(t.Kinds))
 	sources := make([]string, 0, len(t.Kinds))

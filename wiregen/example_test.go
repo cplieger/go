@@ -73,6 +73,7 @@ func Example_table() {
 	// document parses: true
 	// client.gen.ts
 	// decoders.gen.ts
+	// events.gen.ts
 	// types.gen.ts
 	// validators.gen.ts
 }

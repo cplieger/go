@@ -20,5 +20,5 @@ type Map struct {
 
 // TypeError is an event's data.
 type TypeError struct {
-	At int `json:"at"`
+	At int32 `json:"at"`
 }

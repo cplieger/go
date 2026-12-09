@@ -170,7 +170,7 @@ func TestUnionRequired_OpenAPI(t *testing.T) {
 		`{"state":"error","failure":"f"}`:                 false,
 		`{"state":"error","detail":1}`:                    false,
 		`{"state":"unchanged","stored":{"path":"p"}}`:     true,
-		`{"state":"updated","stored":{"path":"p"},"x":1}`: false,
+		`{"state":"updated","stored":{"path":"p"},"x":1}`: true,
 	} {
 		if err := validates(t, s, body); (err == nil) != ok {
 			t.Errorf("%s: validates = %v, want ok %v", body, err, ok)
@@ -183,13 +183,13 @@ func TestUnionRequired_OpenAPI(t *testing.T) {
 func TestUnionRequired_OpenAPIRequest(t *testing.T) {
 	r := withRows(t, checkedReg(), httpwire.Endpoint{Name: "check", Method: "POST", Path: "/api/check", Request: typ[unions.Checked]()})
 	doc := mustGen(t, r.openapiFile)
-	if got := requiredOf(t, component(t, doc, "CheckedInput.gone")); !slices.Equal(got, []string{"state", "stored"}) {
-		t.Errorf("CheckedInput.gone required = %v, want [state stored]", got)
+	if got := requiredOf(t, component(t, doc, "Checked.gone")); !slices.Equal(got, []string{"state", "stored"}) {
+		t.Errorf("Checked.gone required = %v, want [state stored]", got)
 	}
-	if got := prop(t, component(t, doc, "CheckedInput.gone"), "stored"); got != `{"$ref":"#/components/schemas/Stored"}` {
+	if got := prop(t, component(t, doc, "Checked.gone"), "stored"); got != `{"$ref":"#/components/schemas/Stored"}` {
 		t.Errorf("the request gone's stored = %s, want a Stored $ref with no null", got)
 	}
-	if got := prop(t, component(t, doc, "CheckedInput.unchanged"), "stored"); got != `{"anyOf":[{"$ref":"#/components/schemas/Stored"},{"type":"null"}]}` {
+	if got := prop(t, component(t, doc, "Checked.unchanged"), "stored"); got != `{"anyOf":[{"$ref":"#/components/schemas/Stored"},{"type":"null"}]}` {
 		t.Errorf("the request unchanged's stored = %s, want a nullable Stored $ref", got)
 	}
 }

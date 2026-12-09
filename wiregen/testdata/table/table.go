@@ -118,10 +118,19 @@ type NoteChanged struct {
 	ID string `json:"id"`
 }
 
+// ArrFailure is arr_failure's detail: the media server that refused and
+// how.
+type ArrFailure struct {
+	App       string `json:"app"`
+	Status    int32  `json:"status,omitzero"`
+	Transient bool   `json:"transient"`
+}
+
 // Remediations of the fixture's own codes.
 const (
 	NoteMissingRemediation = "Read the note list again; this note is gone."
 	JobBusyRemediation     = "Wait for the running job to end, then start again."
+	ArrFailureRemediation  = "Check the media server the detail names, then retry."
 )
 
 // The fixture's schemes: a session cookie and an API key as a bearer token.
@@ -140,10 +149,14 @@ func Catalog() *httpwire.Catalog {
 		"job_busy":       {Status: http.StatusConflict, Remediation: JobBusyRemediation, NoEffect: true},
 		"auth_required":  {Status: http.StatusUnauthorized, Remediation: "Sign in, then retry.", NoEffect: true},
 		"auth_forbidden": {Status: http.StatusForbidden, Remediation: "Use a key with the scope this needs.", NoEffect: true},
+		"arr_failure":    {Status: http.StatusBadGateway, Remediation: ArrFailureRemediation, NoEffect: true},
 	} {
 		if err := c.Add(code, s); err != nil {
 			panic(err)
 		}
+	}
+	if err := httpwire.SetDetail[ArrFailure](c, "arr_failure"); err != nil {
+		panic(err)
 	}
 	// New refuses a guard code the catalog does not flag PreLookup: the
 	// guard answers it before a Keyed row's slot is read.
@@ -187,7 +200,7 @@ func Table() *httpwire.Table {
 			{
 				Name: "jobs.start", Method: http.MethodPost, Path: "/jobs", Summary: "Start a job", Description: "Starts a job.",
 				Request: reflect.TypeFor[JobStart](), Response: reflect.TypeFor[Job](), Status: http.StatusAccepted,
-				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy"}, Keyed: true,
+				Access: httpwire.Access{Class: httpwire.Scoped, Scope: "operate", Schemes: []string{SchemeKey}}, Codes: []httpserver.ErrorCode{"job_busy", "arr_failure"}, Keyed: true,
 			},
 			{
 				Name: "users.register", Method: http.MethodPost, Path: "/users", Summary: "Register", Description: "Registers a user, or answers the one already registered.",

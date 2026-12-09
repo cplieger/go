@@ -7,7 +7,7 @@ export const decodePage: Decoder<Page> = (v) => {
   const o = asObject(v, "$.page");
   const out: Page = {
     items: own(o, "items") === null ? [] : decodeArray(own(o, "items"), decodePeer, "$.page.items"),
-    total: checkRange(reqNum(o, "total", "$.page"), -9007199254740991, 9007199254740991, "$.page.total"),
+    total: checkRange(reqNum(o, "total", "$.page"), -2147483648, 2147483647, "$.page.total"),
   };
   {
     const $v = own(o, "next");
@@ -20,7 +20,7 @@ export const decodePeer: Decoder<Peer> = (v) => {
   const o = asObject(v, "$.peer");
   const out: Peer = {
     name: reqStr(o, "name", "$.peer"),
-    id: checkRange(reqNum(o, "id", "$.peer"), -9007199254740991, 9007199254740991, "$.peer.id"),
+    id: checkRange(reqNum(o, "id", "$.peer"), -2147483648, 2147483647, "$.peer.id"),
   };
   return out;
 };

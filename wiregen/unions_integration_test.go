@@ -10,7 +10,7 @@ import (
 )
 
 // The union decoders type-check under tsc and, under node, decode each case,
-// refusing a field another case owns and an unknown tag.
+// dropping a member only another case carries and refusing an unknown tag.
 func TestUnion_DecoderRuns(t *testing.T) {
 	out := runTS(t, unionReg(), map[string]string{"main.ts": `import { decodeHolder } from "./decoders.gen.js";
 import type { Holder } from "./types.gen.js";
@@ -36,10 +36,10 @@ for (const body of bodies) {
 		`ok {"timing":{"kind":"identity"},"shapes":[]}`,
 		`ok {"timing":{"kind":"shift","ms":5},"shapes":[{"type":"circle","tags":[],"radius":1}]}`,
 		`ok {"timing":{"kind":"linear","scale":1.5,"offset_ms":-3},"shapes":[{"type":"square","tags":["a"],"side":2}]}`,
-		`refused $.timing.ms: not allowed in this case`,
-		`refused $.timing.scale: not allowed in this case`,
+		`ok {"timing":{"kind":"identity"},"shapes":[]}`,
+		`ok {"timing":{"kind":"shift"},"shapes":[]}`,
 		`refused $.timing.kind: expected one of identity|shift|linear, got "other"`,
-		`refused $.holder.shapes[0]: $.shape.side: not allowed in this case`,
+		`ok {"timing":{"kind":"shift"},"shapes":[{"type":"circle","tags":[]}]}`,
 		"",
 	}, "\n")
 	if out != want {
@@ -48,8 +48,9 @@ for (const body of bodies) {
 }
 
 // A payload-typed union type-checks under tsc and, under node, decodes each
-// case's payload with that case's decoder, refusing a payload in a case with
-// none and a payload of another case's shape; a null payload is absent.
+// case's payload with that case's decoder, dropping a payload in a case with
+// none and refusing a payload of another case's shape; a null payload is
+// absent.
 func TestUnion_PayloadDecoderRuns(t *testing.T) {
 	out := runTS(t, commandReg(), map[string]string{"main.ts": `import { decodeCommand } from "./decoders.gen.js";
 import type { Command } from "./types.gen.js";
@@ -80,7 +81,7 @@ for (const body of bodies) {
 		`ok {"type":"rename","chat_id":"c","payload":{"name":"n"}}`,
 		`ok {"type":"close","chat_id":"c"}`,
 		`ok {"type":"create"}`,
-		`refused $.command.payload: not allowed in this case`,
+		`ok {"type":"close"}`,
 		`refused $.create_chat.title: expected string, got undefined`,
 		`ok {"type":"rename"}`,
 		"",
@@ -92,7 +93,9 @@ for (const body of bodies) {
 
 // A case's required fields are non-optional members under tsc, and node
 // refuses each one absent or null, while the case that does not list stored
-// reads it as optional; a required json.RawMessage passes null as data.
+// reads it as optional; a required json.RawMessage passes null as data. A
+// newer server's updated answer carrying the error case's members reads as
+// updated, those members dropped.
 func TestUnionRequired_DecoderRuns(t *testing.T) {
 	out := runTS(t, checkedReg(), map[string]string{"main.ts": `import { decodeChecked } from "./decoders.gen.js";
 import type { Checked } from "./types.gen.js";
@@ -105,6 +108,7 @@ const bodies = [
   '{"state":"error","failure":"f","detail":null}',
   '{"state":"error","detail":1}',
   '{"state":"error","failure":"f"}',
+  '{"state":"updated","stored":{"path":"p"},"failure":"f","detail":{"x":1}}',
 ];
 for (const body of bodies) {
   try {
@@ -128,6 +132,7 @@ for (const body of bodies) {
 		`ok {"state":"error","failure":"f","detail":null}`,
 		`refused $.checked.failure: expected string, got undefined`,
 		`refused $.checked.detail: expected a JSON value, got undefined`,
+		`ok {"state":"updated","stored":{"path":"p"}}`,
 		"",
 	}, "\n")
 	if out != want {

@@ -7,12 +7,12 @@ import "encoding/json"
 // Base is embedded through a pointer, whose fields encoding/json skips when
 // it is nil.
 type Base struct {
-	ID int `json:"id"`
+	ID int32 `json:"id"`
 }
 
 // Inner is a collection element and an omitempty struct.
 type Inner struct {
-	A int `json:"a"`
+	A int32 `json:"a"`
 }
 
 // Wire holds every pointer, collection and embed shape whose null or
@@ -20,15 +20,15 @@ type Inner struct {
 type Wire struct {
 	*Base
 	Items   *[]string          `json:"items,omitempty"`
-	Map     *map[string]int    `json:"map,omitempty"`
+	Map     *map[string]int32  `json:"map,omitempty"`
 	Bytes   *[]byte            `json:"bytes,omitempty"`
-	Deep    **int              `json:"deep,omitempty"`
-	DeepReq **int              `json:"deep_req"`
-	Elems   []*int             `json:"elems"`
+	Deep    **int32            `json:"deep,omitempty"`
+	DeepReq **int32            `json:"deep_req"`
+	Elems   []*int32           `json:"elems"`
 	Vals    map[string]*string `json:"vals"`
 	Nested  []*Inner           `json:"nested"`
 	Struct  Inner              `json:"struct,omitempty"`
-	Quoted  *int               `json:"quoted,string"`
+	Quoted  *int32             `json:"quoted,string"`
 	Some    *Some              `json:"some"`
 	Octets  []Octet            `json:"octets"`
 	Name    string             `json:"name"`
@@ -65,7 +65,7 @@ type Required struct {
 }
 
 // Named is a registered map type.
-type Named map[string]int
+type Named map[string]int32
 
 // Nullable holds pointers encoding/json always writes, as null when nil,
 // beside one omitempty drops.
@@ -79,5 +79,5 @@ type Nullable struct {
 // Node reaches itself through a pointer encoding/json always writes.
 type Node struct {
 	Next *Node `json:"next"`
-	V    int   `json:"v"`
+	V    int32 `json:"v"`
 }

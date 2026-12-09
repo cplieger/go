@@ -4,12 +4,12 @@ package other
 
 // List_Peer is spelled as generics.List[generics.Peer]'s derived name.
 type List_Peer struct {
-	Y int `json:"y"`
+	Y int32 `json:"y"`
 }
 
 // Peer shares generics.Peer's name.
 type Peer struct {
-	Z int `json:"z"`
+	Z int32 `json:"z"`
 }
 
 // Status shares generics.Status's name.

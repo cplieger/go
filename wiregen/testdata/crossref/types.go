@@ -56,3 +56,9 @@ const (
 type Palette struct {
 	Primary Color `json:"primary"`
 }
+
+// Wrapped promotes dep.Base's documented field.
+type Wrapped struct {
+	dep.Base
+	ID string `json:"id"`
+}

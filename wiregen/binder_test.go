@@ -124,13 +124,6 @@ func productOptions(t *testing.T) []httpwire.Option {
 	}
 }
 
-func hostBindings() []httpwire.Binding {
-	return []httpwire.Binding{
-		stub[none, none, none, hosttable.Status]("host.status"),
-		stub[none, none, hosttable.Restart, none]("host.restart"),
-	}
-}
-
 // generatedDoc renders tbl's document as Generate writes it, from the
 // table Derive answers under guardCodes.
 func generatedDoc(t *testing.T, tbl *httpwire.Table, guardCodes func(httpwire.Access) []httpserver.ErrorCode) []byte {
@@ -317,7 +310,7 @@ func TestTablesGenerateApart(t *testing.T) {
 	product := generatedDoc(t, table.Table(), table.GuardCodes)
 	host := generatedDoc(t, hosttable.Table(), nil)
 	t.Run("each document holds only its table's rows", func(t *testing.T) {
-		if got, want := operationIDs(t, host), []string{"host.restart", "host.status"}; !slices.Equal(got, want) {
+		if got, want := operationIDs(t, host), []string{"events.stream", hosttable.DocumentRow, "runners.delete", "runners.list", "status.get"}; !slices.Equal(got, want) {
 			t.Errorf("the host document's operations = %v, want %v", got, want)
 		}
 		var rows []string
@@ -346,7 +339,7 @@ func TestTablesGenerateApart(t *testing.T) {
 			t.Errorf("New(host table, host document): %v", err)
 		}
 		_, err := httpwire.New(hosttable.Table(), hostBindings(), httpwire.WithSchema(product))
-		if err == nil || !strings.Contains(err.Error(), `row "host.status" has no operation`) {
+		if err == nil || !strings.Contains(err.Error(), `row "status.get" has no operation`) {
 			t.Errorf("New(host table, product document) = %v, want the host rows refused", err)
 		}
 	})

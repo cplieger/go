@@ -446,19 +446,6 @@ func (ti *typeInfo) graphFields() []*fieldInfo {
 	return out
 }
 
-// otherFields returns the wire names of ti's non-tag fields uc does not
-// allow.
-func (ti *typeInfo) otherFields(uc *unionCase) []string {
-	var out []string
-	for i := range ti.Fields {
-		name := ti.Fields[i].WireName
-		if name != ti.Union.tag && !slices.Contains(uc.fields, name) {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
 // isComponentNamePart reports whether s may appear in an OpenAPI component
 // name (https://spec.openapis.org/oas/v3.1.0#components-object).
 func isComponentNamePart(s string) bool {
@@ -473,13 +460,12 @@ func isComponentNamePart(s string) bool {
 	return true
 }
 
-// emitUnionType writes ti's union alias, each case a multi-line object type
-// in prettier's layout. tsc and typedoc attach no JSDoc written inside a
-// one-line object type, and a case that is multi-line whether documented or
-// not changes only its doc lines when a field gains a doc.
-func emitUnionType(w *strings.Builder, ti *typeInfo) {
-	w.WriteString(ti.Doc)
-	w.WriteString("export type " + ti.Name + " =")
+// writeUnionCases writes ti's cases, its tag a literal, in the request form
+// in names, or the response form when in is nil. Each case is a multi-line
+// object type in prettier's layout: tsc and typedoc attach no JSDoc written
+// inside a one-line object type, and a case that is multi-line whether
+// documented or not changes only its doc lines when a field gains a doc.
+func writeUnionCases(w *strings.Builder, ti *typeInfo, in *inputs) {
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		fields := ti.caseFields(uc)
@@ -488,11 +474,10 @@ func emitUnionType(w *strings.Builder, ti *typeInfo) {
 		fields[0] = &tag
 		w.WriteString("\n  | {\n")
 		for _, f := range fields {
-			emitInterfaceField(w, f, "      ")
+			emitInterfaceField(w, f, "      ", in)
 		}
 		w.WriteString("    }")
 	}
-	w.WriteString(";\n\n")
 }
 
 func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *usedIdents) {
@@ -513,15 +498,9 @@ func (g *generator) emitUnionDecoder(w *strings.Builder, ti *typeInfo, used *use
 	for i := range ti.Union.cases {
 		uc := &ti.Union.cases[i]
 		lit := "\"" + tsStringLiteral(uc.value) + "\""
+		// The case reads only its own fields: an answer is open, so another
+		// case's member a newer server added is dropped, never refused.
 		var body strings.Builder
-		if others := ti.otherFields(uc); len(others) > 0 {
-			used.helper("refuseKeys")
-			quoted := make([]string, 0, len(others))
-			for _, o := range others {
-				quoted = append(quoted, "\""+tsStringLiteral(o)+"\"")
-			}
-			body.WriteString("  refuseKeys(o, [" + strings.Join(quoted, ", ") + "], \"" + path + "\");\n")
-		}
 		outType := "globalThis.Extract<" + tn + ", { " + tsPropName(ti.Union.tag) + ": " + lit + " }>"
 		g.emitFieldDecodes(&body, outType, tsLiteralKey(ti.Union.tag)+": tag", ti.caseFields(uc)[1:], path, used)
 		w.WriteString("    case " + lit + ": {\n")

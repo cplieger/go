@@ -68,40 +68,33 @@ func writeQuoted(w *strings.Builder, values []string, sep string) {
 func emitUnionTypes(w *strings.Builder, engine *astEngine) {
 	for _, ti := range engine.types {
 		if ti.Union != nil {
-			emitUnionType(w, ti)
+			engine.requestForms().emitForms(w, ti)
 		}
 	}
 }
 
 func emitStructInterfaces(w *strings.Builder, engine *astEngine) {
 	for _, ti := range engine.types {
-		if ti.Union != nil {
-			continue
+		if ti.Union == nil {
+			engine.requestForms().emitForms(w, ti)
 		}
-		if ti.Doc != "" {
-			w.WriteString(ti.Doc)
-		}
-		if ti.Map != nil {
-			w.WriteString("export type " + ti.Name + " = " + ti.Map.TSType + ";\n\n")
-			continue
-		}
-		w.WriteString("export interface " + ti.Name + " {\n")
-		for i := range ti.Fields {
-			emitInterfaceField(w, &ti.Fields[i], "  ")
-		}
-		w.WriteString("}\n\n")
 	}
 }
 
 // emitInterfaceField writes one `name: type;` (or `name?: type;`) object
-// type member at indent, prefixed by its JSDoc when present.
-func emitInterfaceField(w *strings.Builder, f *fieldInfo, indent string) {
+// type member at indent, prefixed by its JSDoc when present, in the request
+// form in names, or the response form when in is nil.
+func emitInterfaceField(w *strings.Builder, f *fieldInfo, indent string, in *inputs) {
 	writeDoc(w, f.Doc, indent)
+	optional, ts := f.optional(), f.memberTS()
+	if in != nil {
+		optional, ts = f.optionalIn(), in.member(f)
+	}
 	q := ""
-	if f.optional() {
+	if optional {
 		q = "?"
 	}
-	w.WriteString(indent + tsPropName(f.WireName) + q + ": " + f.memberTS() + ";\n")
+	w.WriteString(indent + tsPropName(f.WireName) + q + ": " + ts + ";\n")
 }
 
 // writeDoc writes doc, a JSDoc block or "", each line at indent.
@@ -271,6 +264,7 @@ func (g *generator) emitMapDecoder(w *strings.Builder, ti *typeInfo, tn, path st
 	// nested path names the body as a field's
 	// value would.
 	decode := helperDecodeRecord + "(v, " + g.elemDecoderExpr(ti.Map.Elem, strings.TrimPrefix(path, "$."), "$", used) + ", \"" + path + "\")"
+	decode = ti.Map.keyCheck(decode, "\""+path+"\"", used)
 	w.WriteString("export const " + decoderName(ti.Name) + ": Decoder<" + tn + "> = (v) => v === null ? {} : " + decode + ";\n\n")
 }
 
@@ -388,6 +382,7 @@ func (g *generator) collectionDecode(f *fieldInfo, wn, path string, used *usedId
 	}
 	used.helper(helper)
 	decode := helper + "(" + read + ", " + g.elemDecoderExpr(f.Elem, wn, path, used) + ", \"" + path + "." + wn + "\")"
+	decode = f.keyCheck(decode, "\""+path+"."+wn+"\"", used)
 	if f.refusesNull() || f.nullable() {
 		return decode
 	}
@@ -443,6 +438,7 @@ func (g *generator) elemDecode(elem *fieldInfo, wn, path string, used *usedIdent
 		}
 		used.helper(helper)
 		decode := helper + "(v, " + g.elemDecoderExpr(elem.Elem, wn, path, used) + ", \"" + path + "." + wn + "\")"
+		decode = elem.keyCheck(decode, "\""+path+"."+wn+"\"", used)
 		if elem.refusesNull() || elem.nullable() {
 			return "(v) => " + decode
 		}
@@ -773,7 +769,7 @@ func (g *generator) arbElemValue(f *fieldInfo) string {
 		keys := "fc.string()"
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text.
-			keys = fmt.Sprintf("fc.integer({ min: %d, max: %d }).map(globalThis.String)", r[0], r[1])
+			keys = "fc.bigInt({ min: globalThis.BigInt(\"" + r[0] + "\"), max: globalThis.BigInt(\"" + r[1] + "\") }).map(globalThis.String)"
 		}
 		return "fc.dictionary(" + keys + ", " + g.arbElemExpr(f.Elem) + ", " + arbRecordConstraints + ")"
 	case kindStruct:
@@ -817,6 +813,8 @@ func arbBoundedPrim(tsType string, b *bounds) string {
 	}
 	expr := arbString
 	switch {
+	case b.decimal != nil:
+		return "fc.bigInt({ min: globalThis.BigInt(\"" + b.decimal[0] + "\"), max: globalThis.BigInt(\"" + b.decimal[1] + "\") }).map(globalThis.String)"
 	case b.pattern != "":
 		expr = "fc.stringMatching(new globalThis.RegExp(" + jsString(b.pattern) + ", \"u\"))"
 	case b.maxBytes > 0:
@@ -1087,20 +1085,9 @@ export function decodeRecord<T>(v: unknown, decode: Decoder<T>, path = "$"): glo
   );
 }
 
-/** Refuses a present, non-null value at any of keys: a field another union
- *  case owns. */
-export function refuseKeys(o: globalThis.Record<string, unknown>, keys: readonly string[], path = "$"): void {
-  for (const k of keys) {
-    const v = own(o, k);
-    if (v !== undefined && v !== null) {
-      fail(` + "`${path}.${k}`" + `, "not allowed in this case");
-    }
-  }
-}
-
 /** Checks v is an integer from lo to hi. */
 export function checkRange(v: number, lo: number, hi: number, path = "$"): number {
-  if (!globalThis.Number.isInteger(v) || v < lo || v > hi) {
+  if (!globalThis.Number.isSafeInteger(v) || v < lo || v > hi) {
     fail(path, ` + "`expected an integer from ${globalThis.String(lo)} to ${globalThis.String(hi)}, got ${globalThis.String(v)}`" + `);
   }
   return v;
@@ -1131,6 +1118,33 @@ export function checkPattern<T extends string>(s: T, pattern: string, path = "$"
     fail(path, ` + "`expected a match of ${pattern}`" + `);
   }
   return s;
+}
+
+/** Checks s, decimal text checkPattern already matched, names an integer
+ *  from lo to hi, given as decimal text: a 64-bit integer passes the
+ *  numbers a JavaScript number holds exactly. */
+export function checkDecimal<T extends string>(s: T, lo: string, hi: string, path = "$"): T {
+  const n = globalThis.BigInt(s);
+  if (n < globalThis.BigInt(lo) || n > globalThis.BigInt(hi)) {
+    fail(path, ` + "`expected an integer from ${lo} to ${hi}, got ${s}`" + `);
+  }
+  return s;
+}
+
+/** Checks each of o's keys matches pattern and names an integer from lo
+ *  to hi, given as decimal text, and that no two keys name one integer,
+ *  which encoding/json would read into one entry ("0" and "-0"). */
+export function checkKeys<T extends object>(o: T, pattern: string, lo: string, hi: string, path = "$"): T {
+  const seen = new globalThis.Set<bigint>();
+  for (const k of globalThis.Object.keys(o)) {
+    const at = ` + "`${path}.${k}`" + `;
+    const n = globalThis.BigInt(checkDecimal(checkPattern(k, pattern, at), lo, hi, at));
+    if (seen.has(n)) {
+      fail(at, "names the same integer key as another member");
+    }
+    seen.add(n);
+  }
+  return o;
 }
 
 /** Checks a holds lo to hi items. */

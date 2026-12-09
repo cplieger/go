@@ -33,12 +33,12 @@ func (k Kind) MarshalText() ([]byte, error) {
 type Timing struct {
 	// Kind names the case.
 	Kind Kind   `json:"kind"`
-	Ms   *int64 `json:"ms,omitempty"`
+	Ms   *int32 `json:"ms,omitempty"`
 	// Scale multiplies each instant.
 	//
 	// One leaves the timing unchanged.
 	Scale    *float64 `json:"scale,omitempty"`
-	OffsetMs *int64   `json:"offset_ms,omitempty"`
+	OffsetMs *int32   `json:"offset_ms,omitempty"`
 }
 
 // Shape is a union tagged by a string.
@@ -58,14 +58,14 @@ type Holder struct {
 // Tree is a union that reaches itself.
 type Tree struct {
 	Type     string `json:"type"`
-	Value    int    `json:"value,omitempty"`
+	Value    int32  `json:"value,omitempty"`
 	Children []Tree `json:"children,omitempty"`
 }
 
 // ProtoTag is a union tagged by a field named __proto__.
 type ProtoTag struct {
 	Tag string `json:"__proto__"`
-	N   int    `json:"n,omitempty"`
+	N   int32  `json:"n,omitempty"`
 }
 
 // Untagged has no field a union could be tagged by.
@@ -156,7 +156,7 @@ type Stored struct {
 type Chain struct {
 	Type  string `json:"type"`
 	Next  *Chain `json:"next,omitempty"`
-	Value int    `json:"value,omitempty"`
+	Value int32  `json:"value,omitempty"`
 }
 
 // Loop is a union whose every case requires a field leading back to it,

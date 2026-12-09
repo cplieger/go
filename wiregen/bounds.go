@@ -7,7 +7,11 @@ import (
 	"go/constant"
 	"go/types"
 	"math"
+	"reflect"
 	"strconv"
+	"strings"
+
+	"github.com/cplieger/go/httpwire"
 )
 
 // bounds are the limits a field type declares through its bound methods.
@@ -15,6 +19,9 @@ import (
 // generated validator checks have one source. pattern is never an app's: only
 // the ,string option sets it, to one of httpwire's fixed patterns.
 type bounds struct {
+	// decimal is a ,string integer's lowest and highest value as decimal
+	// text, which a uint64's top needs; nil for any other field.
+	decimal  *[2]string
 	pattern  string
 	min, max int64
 	maxBytes int
@@ -230,7 +237,10 @@ func (b *bounds) misfit(fi *fieldInfo) string {
 	switch {
 	case b.list && fi.Kind != kindSlice:
 		return "declares MaxItems, which bounds a query list, a slice type"
-	case b.hasRange && fi.Kind != kindInt && fi.Kind != kindUint:
+	case b.hasRange && fi.Kind == kindUint:
+		// httpwire refuses it on every table type (typeRangeProblem).
+		return "declares Range, which only a signed integer type takes"
+	case b.hasRange && fi.Kind != kindInt:
 		return "declares Range, which bounds an integer type"
 	case b.maxBytes > 0 && fi.Kind != kindString:
 		return "declares MaxBytes, which bounds a string type"
@@ -260,6 +270,67 @@ func (fi *fieldInfo) checkedBounds() *bounds {
 	return &c
 }
 
+// wideRefusal is why an integer whose checked range passes ±(2^53 - 1) cannot
+// cross: a JavaScript number is exact only within it
+// (https://tc39.es/ecma262/#sec-number.max_safe_integer).
+const wideRefusal = "can pass ±(2^53 - 1), past which a JavaScript number is not exact; give its type a Range within that, or send the field as decimal text with ,string"
+
+// refuseWide refuses fi when it is an integer whose checked range passes
+// ±(2^53 - 1).
+func (fi *fieldInfo) refuseWide() {
+	if fi.Kind != kindInt && fi.Kind != kindUint {
+		return
+	}
+	if c := fi.checkedBounds(); c.min < -maxSafeInteger || c.max > maxSafeInteger {
+		fi.refuse(wideRefusal)
+	}
+}
+
+// libraryTypes are httpwire's own wire types with integer members, whose
+// ranges httpwire.Bounds answers by reflect type; every List instance has
+// List's.
+var libraryTypes = map[string]reflect.Type{
+	"Envelope":   reflect.TypeFor[httpwire.Envelope](),
+	"FieldRange": reflect.TypeFor[httpwire.FieldRange](),
+	"List":       reflect.TypeFor[httpwire.List[struct{}]](),
+	"Upstream":   reflect.TypeFor[httpwire.Upstream](),
+}
+
+// libraryBounds is the range httpwire.Bounds states for field f, of wire
+// name wire, of one of httpwire's own types; nil for any other field.
+func libraryBounds(f *types.Var, wire string) *bounds {
+	pkg := f.Pkg()
+	if pkg == nil || pkg.Path() != libraryTypes["Envelope"].PkgPath() {
+		return nil
+	}
+	f = f.Origin()
+	for name, rt := range libraryTypes {
+		obj := pkg.Scope().Lookup(name)
+		if obj == nil {
+			continue
+		}
+		st, ok := obj.Type().Underlying().(*types.Struct)
+		if !ok || !declares(st, f) {
+			continue
+		}
+		if r, ok := httpwire.Bounds(rt); ok {
+			if ib, ok := r[wire]; ok {
+				return &bounds{hasRange: true, min: ib.Min, max: ib.Max}
+			}
+		}
+	}
+	return nil
+}
+
+func declares(st *types.Struct, f *types.Var) bool {
+	for field := range st.Fields() {
+		if field == f {
+			return true
+		}
+	}
+	return false
+}
+
 // validatorCheck returns the TS expression that checks the value expr
 // against b at path, or expr unchanged when b is nil.
 func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
@@ -278,6 +349,10 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 		used.helper("checkPattern")
 		expr = "checkPattern(" + expr + ", " + jsString(b.pattern) + ", " + path + ")"
 	}
+	if b.decimal != nil {
+		used.helper("checkDecimal")
+		expr = "checkDecimal(" + expr + ", \"" + b.decimal[0] + "\", \"" + b.decimal[1] + "\", " + path + ")"
+	}
 	if b.hasCount {
 		used.helper("checkCount")
 		expr = "checkCount(" + expr + ", " + strconv.Itoa(b.minItems) + ", " + strconv.Itoa(b.maxItems) + ", " + path + ")"
@@ -288,3 +363,22 @@ func (b *bounds) validatorCheck(expr, path string, used *usedIdents) string {
 // refusesNull reports whether a collection bounded by b may not be null:
 // encoding/json decodes null to an empty collection, below a lower bound.
 func (b *bounds) refusesNull() bool { return b != nil && b.hasCount && b.minItems >= 1 }
+
+// keyCheck wraps expr, fi's decoded map, in the check of its integer keys,
+// at path; expr as is for a map whose keys are strings.
+func (fi *fieldInfo) keyCheck(expr, path string, used *usedIdents) string {
+	r := fi.KeyRange
+	if r == nil {
+		return expr
+	}
+	used.helper("checkKeys")
+	return "checkKeys(" + expr + ", " + jsString(keyPattern(r)) + ", \"" + r[0] + "\", \"" + r[1] + "\", " + path + ")"
+}
+
+// keyPattern is the text encoding/json writes for an integer key in range r.
+func keyPattern(r *[2]string) string {
+	if strings.HasPrefix(r[0], "-") {
+		return httpwire.PatternJSONInt
+	}
+	return httpwire.PatternJSONUint
+}

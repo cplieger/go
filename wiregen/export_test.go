@@ -23,12 +23,17 @@ import (
 // cancellation tests see the real error.
 const loadsKept = 8
 
+// loadUncached is the loader the cache wraps, for a test that must run a
+// load itself.
+var loadUncached func(context.Context, []string) ([]*packages.Package, error)
+
 func init() {
 	type kept struct {
 		load func() ([]*packages.Package, error)
 		key  string
 	}
 	load := loadPackages
+	loadUncached = load
 	var mu sync.Mutex
 	var recent []kept // the most recently used last
 	loadPackages = func(ctx context.Context, paths []string) ([]*packages.Package, error) {

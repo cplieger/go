@@ -2,6 +2,8 @@ package wiregen_test
 
 import (
 	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -274,8 +276,11 @@ func TestMapType_IntegerKeys(t *testing.T) {
 	if got := mustJSON(t, component(t, doc, "Ranked")); !strings.Contains(got, `"propertyNames":{"pattern":"^-?(?:0|[1-9][0-9]*)$"}`) {
 		t.Errorf("Ranked = %s, want decimal property names", got)
 	}
-	lo, hi := nativeIntBounds()
-	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, "Ranked: fc.dictionary(fc.integer({ min: "+itoa(lo)+", max: "+itoa(hi)+" }).map(globalThis.String), ") {
+	lo, hi := itoa(math.MinInt64), itoa(math.MaxInt64)
+	if strconv.IntSize == 32 {
+		lo, hi = itoa(math.MinInt32), itoa(math.MaxInt32)
+	}
+	if arbs := mustGen(t, r.arbitrariesFile); !strings.Contains(arbs, `Ranked: fc.dictionary(fc.bigInt({ min: globalThis.BigInt("`+lo+`"), max: globalThis.BigInt("`+hi+`") }).map(globalThis.String), `) {
 		t.Errorf("Ranked arbitrary does not draw integer keys:\n%s", arbs)
 	}
 }
@@ -311,15 +316,15 @@ func TestMapType_GenericsAndSelfSlices(t *testing.T) {
 	ok := newTestRegistry()
 	ok.Types = []wiregen.Type{wiregen.TypeRef[maps.Nested]()}
 	types := mustGen(t, ok.typesFile)
-	for _, want := range []string{"maps: G_G_int;", "export type G_G_int = { [key: string]: G_int };", "export type G_int = { [key: string]: number };", "slices: string[][];"} {
+	for _, want := range []string{"maps: G_G_int16;", "export type G_G_int16 = { [key: string]: G_int16 };", "export type G_int16 = { [key: string]: number };", "slices: string[][];"} {
 		if !strings.Contains(types, want) {
 			t.Errorf("types file missing %q:\n%s", want, types)
 		}
 	}
 	loop := newTestRegistry()
 	loop.Types = []wiregen.Type{wiregen.TypeRef[maps.HasGLoop]()}
-	if got := ifaceBody(mustGen(t, loop.typesFile), "HasGLoop"); !strings.Contains(got, "loop: GLoop_int;") {
-		t.Errorf("HasGLoop.loop should reference the registered GLoop[int], got:\n%s", got)
+	if got := ifaceBody(mustGen(t, loop.typesFile), "HasGLoop"); !strings.Contains(got, "loop: GLoop_int16;") {
+		t.Errorf("HasGLoop.loop should reference the registered GLoop[int16], got:\n%s", got)
 	}
 	sl := newTestRegistry()
 	sl.Types = []wiregen.Type{wiregen.TypeRef[maps.HasSL]()}

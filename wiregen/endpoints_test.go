@@ -219,7 +219,7 @@ func TestQueryTypeArgument(t *testing.T) {
 // and no headers.
 func TestEndpointWithoutArguments(t *testing.T) {
 	plain := mustGen(t, newEndpointRegistry(t, get("ping", "/api/ping")).clientFile)
-	for _, unwanted := range []string{"headers", "PingArgs", "args"} {
+	for _, unwanted := range []string{"const headers", "headers[", "PingArgs", "args"} {
 		if strings.Contains(plain, unwanted) {
 			t.Errorf("an endpoint with no arguments emits %q:\n%s", unwanted, plain)
 		}
@@ -259,7 +259,7 @@ func TestKindsEmit(t *testing.T) {
 		"  decode: (v: unknown, status: number): Item => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return decodeItem(v);\n  },\n",
-		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError, 200>> {\n  return clientRequest<Item, GetItemError, 200>(buildSpec(() => getItemEndpoint.request()), getItemEndpoint.decode, opts);\n}",
+		"export function getItem(opts?: ClientOpts): globalThis.Promise<ClientResult<Item, GetItemError, 200>> {\n  return noDetail(clientRequest<Item, GetItemError, 200>(buildSpec(() => getItemEndpoint.request()), getItemEndpoint.decode, opts));\n}",
 		"  decode: (v: unknown, status: number): Item[] => {\n" +
 			"    if (status !== 200) {\n      throw new globalThis.TypeError(`$: expected status 200, got ${status}`);\n    }\n" +
 			"    return v === null ? [] : decodeArray(v, decodeItem, \"$\");\n  },\n",
@@ -343,7 +343,7 @@ func TestSuccessesEmit(t *testing.T) {
 			"      default:\n        throw new globalThis.TypeError(`$: expected status 201 or 200, got ${status}`);\n" +
 			"    }\n  },\n",
 		"export function register(opts?: ClientOpts): globalThis.Promise<ClientResult<Job, RegisterError, 201 | 200>> {\n" +
-			"  return clientRequest<Job, RegisterError, 201 | 200>(buildSpec(() => registerEndpoint.request()), registerEndpoint.decode, opts);\n}",
+			"  return noDetail(clientRequest<Job, RegisterError, 201 | 200>(buildSpec(() => registerEndpoint.request()), registerEndpoint.decode, opts));\n}",
 		"  decode: (v: unknown, status: number): Position | undefined => {\n" +
 			"    switch (status) {\n" +
 			"      case 200:\n        return decodePosition(v);\n" +

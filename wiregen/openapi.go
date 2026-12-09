@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"reflect"
 	"slices"
@@ -35,6 +36,7 @@ const (
 	kwParameters  = "parameters"
 	kwPattern     = "pattern"
 	kwAddlProps   = "additionalProperties"
+	kwEnum        = "enum"
 	inHeader      = "header"
 	schemaString  = "string"
 	schemaInteger = "integer"
@@ -194,7 +196,7 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 	c := components{schemas: map[string]any{}, owner: map[string]string{}}
 	for _, name := range enumNamesSlice(b.g.enums) {
 		values := b.g.enums[name].values
-		if err := c.add(name, b.g.enumLabel(name), map[string]any{kwType: schemaString, "enum": slices.Clone(values)}); err != nil {
+		if err := c.add(name, b.g.enumLabel(name), map[string]any{kwType: schemaString, kwEnum: slices.Clone(values)}); err != nil {
 			return nil, err
 		}
 	}
@@ -207,7 +209,74 @@ func (b *docBuilder) componentSchemas() (map[string]any, error) {
 			}
 		}
 	}
+	if err := b.addVariants(&c); err != nil {
+		return nil, err
+	}
 	return c.schemas, nil
+}
+
+// addVariants files the envelope variant of each code detailVariants names.
+func (b *docBuilder) addVariants(c *components) error {
+	variants := b.g.detailVariants()
+	for _, code := range slices.Sorted(maps.Keys(variants)) {
+		if err := c.add(b.variantName(code), "error code "+code, b.envelopeSchema(map[string]any{kwType: schemaString, kwConst: code}, variants[code])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// detailVariants is every code an error answer is discriminated by, with its
+// Catalog.Detail type or zero: each code at a row's status where any code
+// declares a detail type.
+func (g *generator) detailVariants() map[string]Type {
+	out := map[string]Type{}
+	for i := range g.endpoints {
+		for _, refs := range g.endpoints[i].errorsByStatus() {
+			if detailed(refs) {
+				for _, er := range refs {
+					out[er.Code] = er.detail
+				}
+			}
+		}
+	}
+	return out
+}
+
+// errorsByStatus is e's errors grouped by status, each in union order.
+func (e *endpoint) errorsByStatus() map[int][]errorRef {
+	byStatus := map[int][]errorRef{}
+	for _, er := range e.Errors {
+		byStatus[er.Status] = append(byStatus[er.Status], er)
+	}
+	return byStatus
+}
+
+// detailed reports whether a code of refs declares a detail type.
+func detailed(refs []errorRef) bool {
+	return slices.ContainsFunc(refs, func(er errorRef) bool { return er.detail != (Type{}) })
+}
+
+// variantName is code's envelope component: the envelope with code fixed.
+func (b *docBuilder) variantName(code string) string {
+	return b.g.errorEnvelope.Name + "." + code
+}
+
+// envelopeSchema is the envelope's schema with code's schema codeSchema and
+// detail of type detail, or a detail no value satisfies when detail is zero:
+// httpwire answers internal_error for a detail on a code that declares none,
+// and the open answer would otherwise admit one as an unknown member.
+func (b *docBuilder) envelopeSchema(codeSchema map[string]any, detail Type) map[string]any {
+	env := b.engine.byName[b.g.errorEnvelope.Name]
+	override := map[string]any{"code": codeSchema, "detail": map[string]any{kwEnum: []any{}}}
+	if detail != (Type{}) {
+		override["detail"] = b.ref(detail.Name, dirResponse)
+	}
+	fields := make([]*fieldInfo, 0, len(env.Fields))
+	for i := range env.Fields {
+		fields = append(fields, &env.Fields[i])
+	}
+	return b.objectSchema(fields, dirResponse, override)
 }
 
 // components collects component schemas by name, with the registered type or
@@ -252,9 +321,10 @@ func (b *docBuilder) componentDirections(name string) []direction {
 }
 
 // componentName is the component of registered type goName in direction d:
-// its name, suffixed Input for a request form that differs.
+// its name, suffixed Input for the request form of a type that crosses both
+// ways with forms that differ.
 func (b *docBuilder) componentName(goName string, d direction) string {
-	if d == dirRequest && b.differs[goName] {
+	if d == dirRequest && b.differs[goName] && b.used[goName][dirResponse] {
 		return goName + "Input"
 	}
 	return goName
@@ -307,12 +377,12 @@ func (b *docBuilder) typeSchemas(ti *typeInfo, d direction) map[string]any {
 	return out
 }
 
-// objectSchema is the closed object schema of fields in direction d,
-// override replacing a property's schema by wire name. Required follows
-// optional in a response and optionalIn in a request (presence.go). It states
-// additionalProperties false because JSON Schema 2020-12 section 10.3.2.3
-// reads an omitted one as open, while httpwire's binder and its detail
-// decoder refuse a member the struct lacks.
+// objectSchema is the object schema of fields in direction d, override
+// replacing a property's schema by wire name. Required follows optional in a
+// response and optionalIn in a request (presence.go). A request object is
+// closed, as httpwire's binder refuses a member the struct lacks; an answer
+// is open, so a client reads a newer server's added members. Both are stated,
+// since JSON Schema 2020-12 section 10.3.2.3 reads an omitted one as open.
 func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map[string]any) map[string]any {
 	props := map[string]any{}
 	required := []any{}
@@ -325,7 +395,7 @@ func (b *docBuilder) objectSchema(fields []*fieldInfo, d direction, override map
 			required = append(required, f.WireName)
 		}
 	}
-	s := map[string]any{kwType: schemaObject, "properties": props, kwAddlProps: false}
+	s := map[string]any{kwType: schemaObject, "properties": props, kwAddlProps: d == dirResponse}
 	if len(required) > 0 {
 		s[kwRequired] = required
 	}
@@ -387,11 +457,7 @@ func (b *docBuilder) valueSchema(f *fieldInfo, d direction) map[string]any {
 		if r := f.KeyRange; r != nil {
 			// encoding/json writes an integer key as its decimal text, and
 			// reads back only that.
-			pattern := httpwire.PatternJSONUint
-			if r[0] < 0 {
-				pattern = httpwire.PatternJSONInt
-			}
-			s["propertyNames"] = map[string]any{kwPattern: pattern}
+			s["propertyNames"] = map[string]any{kwPattern: keyPattern(r)}
 		}
 	default:
 		s = map[string]any{kwType: scalarTypes[f.Kind]}
@@ -408,7 +474,7 @@ var scalarTypes = map[wireKind]string{
 // nullable widens s to admit null: a plain type keyword becomes a type list,
 // anything else is wrapped in anyOf.
 func nullable(s map[string]any) map[string]any {
-	if t, ok := s[kwType].(string); ok && s["enum"] == nil && s[kwConst] == nil {
+	if t, ok := s[kwType].(string); ok && s[kwEnum] == nil && s[kwConst] == nil {
 		out := maps.Clone(s)
 		out[kwType] = []any{t, schemaNull}
 		return out
@@ -470,14 +536,14 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 	if e.Params != (Type{}) {
 		ti := b.engine.byName[e.Params.Name]
 		for _, name := range pathParams(e.Path) {
-			out = append(out, map[string]any{kwName: name, "in": "path", kwRequired: true, kwSchema: b.valueSchema(ti.field(name), dirRequest)})
+			out = append(out, map[string]any{kwName: name, "in": "path", kwRequired: true, kwSchema: b.urlSchema(ti.field(name))})
 		}
 	}
 	if e.Query != (Type{}) {
 		ti := b.engine.byName[e.Query.Name]
 		for i := range ti.Fields {
 			f := &ti.Fields[i]
-			p := map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.valueSchema(f, dirRequest)}
+			p := map[string]any{kwName: f.WireName, "in": "query", kwRequired: !f.optionalIn(), kwSchema: b.urlSchema(f)}
 			if f.Kind == kindSlice {
 				// The client sends a list as one name=value per element,
 				// which httpwire.New requires the parameter to state.
@@ -490,6 +556,21 @@ func (b *docBuilder) parameters(e *endpoint) []any {
 		out = append(out, omitEmpty(map[string]any{kwName: h.name, "in": inHeader, kwRequired: h.required, kwSchema: h.schema, kwDescription: h.description}))
 	}
 	return out
+}
+
+// urlSchema is the schema of a path or query field's value as the binder
+// checks it: the parsed scalar, since a URL value carries no JSON quotes and
+// the binder reads no ,string option there.
+func (b *docBuilder) urlSchema(f *fieldInfo) map[string]any {
+	if f.Quoted == nil {
+		return b.valueSchema(f, dirRequest)
+	}
+	s := b.valueSchema(f.Quoted, dirRequest)
+	if f.Quoted.Kind == kindUint && f.Quoted.IntRange[1] == math.MaxInt64 {
+		// A 64-bit unsigned kind, whose IntRange stops at the int64 top.
+		s["maximum"] = uint64(math.MaxUint64)
+	}
+	return s
 }
 
 // successResponse renders one of e's 2xx or redirect responses: a JSON body,
@@ -555,14 +636,12 @@ func etagHeader() map[string]any {
 }
 
 // errorResponses renders e's errors grouped by status, each code's
-// extensions under x-error-codes.
+// extensions under x-error-codes. A status where a code declares a detail
+// type answers a oneOf of each code's envelope variant, discriminated by
+// code, so each detail is checked as its code's type.
 func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
-	byStatus := map[int][]errorRef{}
-	for _, er := range e.Errors {
-		byStatus[er.Status] = append(byStatus[er.Status], er)
-	}
 	out := map[string]any{}
-	for status, refs := range byStatus {
+	for status, refs := range e.errorsByStatus() {
 		codes := map[string]any{}
 		names := make([]string, 0, len(refs))
 		for _, er := range refs {
@@ -576,9 +655,31 @@ func (b *docBuilder) errorResponses(e *endpoint) map[string]any {
 			"x-error-codes": codes,
 		}
 		if b.g.errorEnvelope != (Type{}) {
-			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.bodyRef(b.g.errorEnvelope.Name, dirResponse)}}
+			resp[kwContent] = map[string]any{mediaJSON: map[string]any{kwSchema: b.errorSchema(refs)}}
 		}
 		out[strconv.Itoa(status)] = resp
 	}
 	return out
+}
+
+// errorSchema is the body schema of one status's errors refs: the envelope
+// inline with code an enum of refs' codes, or, where one declares a detail,
+// the oneOf of their variants. It takes no allOf, which httpwire's schema
+// reader does not read.
+func (b *docBuilder) errorSchema(refs []errorRef) map[string]any {
+	if !detailed(refs) {
+		codes := make([]any, 0, len(refs))
+		for _, er := range refs {
+			codes = append(codes, er.Code)
+		}
+		return b.envelopeSchema(map[string]any{kwType: schemaString, kwEnum: codes}, Type{})
+	}
+	cases := make([]any, 0, len(refs))
+	mapping := map[string]any{}
+	for _, er := range refs {
+		ref := componentsRef + b.variantName(er.Code)
+		cases = append(cases, map[string]any{kwRef: ref})
+		mapping[er.Code] = ref
+	}
+	return map[string]any{"oneOf": cases, "discriminator": map[string]any{"propertyName": "code", "mapping": mapping}}
 }

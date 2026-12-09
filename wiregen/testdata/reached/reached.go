@@ -17,7 +17,7 @@ type Summary struct {
 
 // Totals sits two levels below Report.
 type Totals struct {
-	Count int `json:"count"`
+	Count int32 `json:"count"`
 }
 
 // Peers is a named map two levels below Report.

@@ -9,7 +9,7 @@ const OutcomeDone Outcome = "done-b"
 
 // Thing shares its bare name with a.Thing.
 type Thing struct {
-	Y int `json:"y"`
+	Y int32 `json:"y"`
 }
 
 // Report uses this package's Outcome and Thing.

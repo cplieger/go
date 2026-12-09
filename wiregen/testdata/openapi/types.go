@@ -61,10 +61,16 @@ type Files []Name
 // Count bounds Files.
 func (Files) Count() (lo, hi int) { return 1, 3 }
 
+// ID is a row's id, within the integers a JavaScript number holds exactly.
+type ID int64
+
+// Range bounds an ID to ±(2^53 - 1).
+func (ID) Range() (lo, hi int64) { return -(1<<53 - 1), 1<<53 - 1 }
+
 // Item is one row, alike in both directions.
 type Item struct {
-	Name Name  `json:"name"`
-	ID   int64 `json:"id"`
+	Name Name `json:"name"`
+	ID   ID   `json:"id"`
 }
 
 // Shared crosses both ways, and a nil pointer is required in a response but
@@ -101,7 +107,7 @@ type Create struct {
 
 // ItemParams are a path's placeholders.
 type ItemParams struct {
-	ID int64 `json:"id"`
+	ID ID `json:"id"`
 }
 
 // ListQuery is a query string.
@@ -118,7 +124,7 @@ type Problem struct {
 
 // Tick is an event's data.
 type Tick struct {
-	Seq uint64 `json:"seq"`
+	Seq uint32 `json:"seq"`
 }
 
 // ShiftKind tags a Shift.
@@ -133,7 +139,7 @@ const (
 // Shift is a union tagged by a string enum.
 type Shift struct {
 	Kind ShiftKind `json:"kind"`
-	Ms   *int64    `json:"ms,omitempty"`
+	Ms   *int32    `json:"ms,omitempty"`
 }
 
 // Retime is a request carrying a union.
@@ -188,7 +194,7 @@ type Misbound struct {
 // Inner's request and response schemas differ: P is optional only in a
 // request.
 type Inner struct {
-	P *int `json:"p"`
+	P *int32 `json:"p"`
 }
 
 // Wrapper is reached from no endpoint and names a request-only type and a

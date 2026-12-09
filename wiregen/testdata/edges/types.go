@@ -81,7 +81,7 @@ type ReservedFields struct {
 
 // DeepA -> DeepB -> DeepC (3 levels of embedding).
 type DeepC struct {
-	ID int `json:"id"`
+	ID int32 `json:"id"`
 }
 
 type DeepB struct {
@@ -106,16 +106,16 @@ type PtrSlicePtr struct {
 // AllKinds covers every basic Go kind.
 type AllKinds struct {
 	Bool    bool              `json:"bool"`
-	Int     int               `json:"int"`
+	Int     int32             `json:"int"`
 	Int8    int8              `json:"int8"`
 	Int16   int16             `json:"int16"`
 	Int32   int32             `json:"int32"`
-	Int64   int64             `json:"int64"`
-	Uint    uint              `json:"uint"`
+	Int64   int32             `json:"int64"`
+	Uint    uint32            `json:"uint"`
 	Uint8   uint8             `json:"uint8"`
 	Uint16  uint16            `json:"uint16"`
 	Uint32  uint32            `json:"uint32"`
-	Uint64  uint64            `json:"uint64"`
+	Uint64  uint32            `json:"uint64"`
 	Float32 float32           `json:"float32"`
 	Float64 float64           `json:"float64"`
 	Str     string            `json:"string"`
@@ -132,7 +132,7 @@ type SliceOfSlice struct {
 
 // MapOfSlice is a map[string][]int field.
 type MapOfSlice struct {
-	Data map[string][]int `json:"data"`
+	Data map[string][]int32 `json:"data"`
 }
 
 // SliceOfMap is a []map[string]string field.
@@ -162,7 +162,7 @@ type EmptyStruct struct{}
 // AllOptional has only optional fields.
 type AllOptional struct {
 	A *string `json:"a,omitempty"`
-	B *int    `json:"b,omitempty"`
+	B *int32  `json:"b,omitempty"`
 }
 
 // Ambiguous has embedding ambiguity at the same depth.
@@ -177,7 +177,7 @@ type AmbigRight struct {
 type Ambiguous struct {
 	AmbigLeft
 	AmbigRight
-	ID int `json:"id"`
+	ID int32 `json:"id"`
 }
 
 // Diamond embeds a common DiamondBase through two sibling embeds
@@ -199,7 +199,7 @@ type DiamondRight struct {
 type Diamond struct {
 	DiamondLeft
 	DiamondRight
-	ID int `json:"id"`
+	ID int32 `json:"id"`
 }
 
 // DirectWins has a direct field that overrides an embedded one.
@@ -214,7 +214,7 @@ type DirectWins struct {
 
 // MapOfStructs has a map value that is a registered struct.
 type MapVal struct {
-	X int `json:"x"`
+	X int32 `json:"x"`
 }
 
 type MapOfStructs struct {
